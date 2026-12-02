@@ -21,6 +21,7 @@ add_executable(km_tests
     unit/test_voice_lifecycle.cpp
     unit/test_voice_aliasing.cpp
     # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
+    unit/test_repitch.cpp
     unit/test_reprocess.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

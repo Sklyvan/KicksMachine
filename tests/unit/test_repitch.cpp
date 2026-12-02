@@ -1,0 +1,178 @@
+// P3-DSP-021: render and repitch. Windowed-sinc polyphase varispeed (BRIEF 6.1: 32 taps live, 64 to
+// 128 reference, Kaiser beta about 8.5, 256 to 512 phases with linear interpolation between phases,
+// cutoff scaled by the ratio when pitching up). Acceptance: a 1 kHz sine repitched up one octave
+// has aliased energy below -80 dBFS (reference) and -60 dBFS (live); pitch error under 1 cent
+// across 24 semitones. Aliased energy uses the coherent-sampling measure of D-012.
+#include "dsp/Repitch.h"
+#include "TestUtils.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <vector>
+
+using namespace km::dsp;
+
+namespace {
+constexpr double kSr = 48000.0;
+
+/// Base-rate source: a sine at `hz` (computed in double, so the source itself is exact).
+struct SineSource {
+    double hz;
+    std::int64_t n = 0;
+    void operator()(float* dst, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i, ++n)
+            dst[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(n) / kSr));
+    }
+};
+
+std::vector<float> repitch(const SincKernel& k, double ratio, double hz, std::size_t n, int seed = 0) {
+    Repitcher r;
+    r.setKernel(&k);
+    r.start(ratio);
+    SineSource src{hz};
+    std::vector<float> out(n);
+    if (seed == 0) {
+        r.process(src, out.data(), n);
+    } else {
+        std::mt19937 rng(static_cast<unsigned>(seed));
+        for (std::size_t p = 0; p < n;) {
+            const std::size_t c = std::min<std::size_t>(n - p, 1 + rng() % 300);
+            r.process(src, out.data() + p, c);
+            p += c;
+        }
+    }
+    return out;
+}
+
+/// Aliased energy of a repitched sine whose output lands exactly on odd bin `bin` (n = 16384).
+double aliasDb(const SincKernel& k, double ratio, std::size_t bin) {
+    constexpr std::size_t kN = 16384;
+    const double outHz = static_cast<double>(bin) * kSr / static_cast<double>(kN);
+    const auto y = repitch(k, ratio, outHz / ratio, 4096 + kN);
+    return km::test::aliasedEnergyDbfs(y.data() + 4096, kN, bin, kSr, 24000.0);
+}
+
+/// Frequency from upward zero crossings (linear interpolation), over the whole signal after `skip`.
+double zeroCrossingHz(const std::vector<float>& y, std::size_t skip) {
+    double first = -1.0, last = -1.0;
+    int count = 0;
+    for (std::size_t i = skip + 1; i < y.size(); ++i) {
+        if (y[i - 1] < 0.0f && y[i] >= 0.0f) {
+            const double t = static_cast<double>(i - 1) + y[i - 1] / (y[i - 1] - y[i]);
+            if (first < 0.0) first = t;
+            last = t;
+            ++count;
+        }
+    }
+    return static_cast<double>(count - 1) * kSr / (last - first);
+}
+} // namespace
+
+TEST_CASE("kernels follow the brief: taps, phases and Kaiser beta", "[repitch]") {
+    const auto& live = SincKernel::live();
+    const auto& ref = SincKernel::reference();
+    CHECK(live.taps() == 32);
+    CHECK(ref.taps() >= 64);
+    CHECK(ref.taps() <= 128);
+    CHECK(live.phases() >= 256);
+    CHECK(ref.phases() >= 256);
+    CHECK(live.phases() <= 512);
+    CHECK(ref.phases() <= 512);
+    CHECK(std::abs(live.beta() - 8.5) < 0.5);
+    CHECK(std::abs(ref.beta() - 8.5) < 0.5);
+    CHECK(live(0.0) > 0.0f);
+    CHECK(live(static_cast<double>(live.taps()) / 2.0 + 0.01) == 0.0f); // finite support
+}
+
+TEST_CASE("a 1 kHz sine repitched up one octave stays below the aliasing gates", "[repitch]") {
+    // Output on odd bin 683 of 16384 (2000.7 Hz): the input is the 1000.4 Hz sine.
+    const double live = aliasDb(SincKernel::live(), 2.0, 683);
+    const double ref = aliasDb(SincKernel::reference(), 2.0, 683);
+    INFO("live " << live << " dBFS, reference " << ref << " dBFS");
+    CHECK(live < -60.0);
+    CHECK(ref < -80.0);
+}
+
+TEST_CASE("fractional ratios and pitching down stay below the aliasing gates", "[repitch]") {
+    for (int semis : {-24, -13, -7, -1, 1, 5, 7, 13, 19, 24}) {
+        const double ratio = std::exp2(semis / 12.0);
+        for (std::size_t bin : {341u, 1365u, 4095u}) { // about 1, 4 and 12 kHz at the output
+            const double outHz = static_cast<double>(bin) * kSr / 16384.0;
+            if (outHz / ratio > 0.40 * kSr) continue; // source must be a valid base-rate signal
+            INFO(semis << " semitones, output bin " << bin);
+            const double live = aliasDb(SincKernel::live(), ratio, bin);
+            const double ref = aliasDb(SincKernel::reference(), ratio, bin);
+            INFO("live " << live << " dBFS, reference " << ref << " dBFS");
+            CHECK(live < -60.0);
+            CHECK(ref < -80.0);
+        }
+    }
+}
+
+TEST_CASE("content pitched above Nyquist is removed, not folded back", "[repitch]") {
+    // The cutoff scales with the ratio when pitching up, so a 15 kHz tone pitched up an octave
+    // (30 kHz) or a 13 kHz tone up 13 semitones (27.5 kHz) must vanish.
+    struct Case {
+        double ratio, hz;
+    };
+    for (const Case c : {Case{2.0, 15000.0}, Case{std::exp2(13.0 / 12.0), 13000.0}, Case{4.0, 7000.0}}) {
+        INFO("ratio " << c.ratio << ", source " << c.hz << " Hz");
+        const auto live = repitch(SincKernel::live(), c.ratio, c.hz, 4096 + 16384);
+        const auto ref = repitch(SincKernel::reference(), c.ratio, c.hz, 4096 + 16384);
+        const double l = km::test::levelDbfs(live.data() + 4096, 16384);
+        const double r = km::test::levelDbfs(ref.data() + 4096, 16384);
+        INFO("live " << l << " dBFS, reference " << r << " dBFS");
+        CHECK(l < -60.0);
+        CHECK(r < -80.0);
+    }
+}
+
+TEST_CASE("pitch error stays under 1 cent across 24 semitones", "[repitch]") {
+    const double base = 110.0;
+    for (int semis = -12; semis <= 12; ++semis) {
+        const double ratio = std::exp2(semis / 12.0);
+        for (const SincKernel* k : {&SincKernel::live(), &SincKernel::reference()}) {
+            const auto y = repitch(*k, ratio, base, 96000);
+            const double hz = zeroCrossingHz(y, 512);
+            const double cents = 1200.0 * std::log2(hz / (base * ratio));
+            INFO(semis << " semitones: " << hz << " Hz, error " << cents << " cents");
+            CHECK(std::abs(cents) < 1.0);
+        }
+    }
+}
+
+TEST_CASE("repitch output does not depend on the block size", "[repitch]") {
+    for (double ratio : {0.5, 1.0, std::exp2(5.0 / 12.0), 4.0}) {
+        const auto whole = repitch(SincKernel::live(), ratio, 440.0, 20000);
+        CHECK(repitch(SincKernel::live(), ratio, 440.0, 20000, 7) == whole);
+        CHECK(repitch(SincKernel::reference(), ratio, 440.0, 20000, 11) ==
+              repitch(SincKernel::reference(), ratio, 440.0, 20000));
+    }
+}
+
+TEST_CASE("ratio 1 passes the base render through unchanged", "[repitch]") {
+    Repitcher r;
+    r.setKernel(&SincKernel::reference());
+    r.start(1.0);
+    SineSource src{440.0};
+    std::vector<float> y(5000);
+    r.process(src, y.data(), y.size());
+    SineSource ref{440.0};
+    std::vector<float> x(5000);
+    ref(x.data(), x.size());
+    CHECK(y == x);
+}
+
+TEST_CASE("the ratio is limited to two octaves either way", "[repitch]") {
+    Repitcher r;
+    r.setKernel(&SincKernel::live());
+    r.start(100.0);
+    CHECK(r.ratio() == kMaxRepitchRatio);
+    r.start(0.001);
+    CHECK(r.ratio() == kMinRepitchRatio);
+    CHECK(kMaxRepitchRatio == 4.0);
+    CHECK(kMinRepitchRatio == 0.25);
+}
