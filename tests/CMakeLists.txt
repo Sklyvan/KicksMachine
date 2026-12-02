@@ -16,6 +16,7 @@ add_executable(km_tests
     unit/alloc_counter.cpp
     unit/test_automation_lane.cpp
     unit/test_parametric_eq.cpp
+    unit/test_numerics_p3.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
