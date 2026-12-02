@@ -16,6 +16,7 @@
 // for every drive: energy can only be removed.
 
 #include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <cstdint>
 #include <type_traits>
@@ -33,6 +34,16 @@ inline T clampv(T x, T lo, T hi) noexcept {
         return std::min(std::max(x, lo), hi);
     } else {
         return min(max(x, lo), hi);
+    }
+}
+
+/// Square root for float and for xsimd batches; IEEE correctly rounded on every path.
+template <class T>
+inline T sqrtv(T x) noexcept {
+    if constexpr (std::is_same_v<T, float>) {
+        return std::sqrt(x);
+    } else {
+        return sqrt(x);
     }
 }
 
@@ -56,10 +67,17 @@ struct Tanh {
     }
 };
 
+/// Hard-knee clip without a corner: x / (1 + x^4)^(1/4), on x clamped to +-64 (where the curve
+/// equals +-1 to float precision, and x^4 cannot overflow). Odd, monotonic, slope in (0, 1],
+/// |f(x)| <= |x|, saturates at 1; harder than tanh (f(1) = 0.84 against 0.76). A plain clamp has
+/// a slope step whose 1 / n harmonics recirculate in the loop and fold back even at 16x; this
+/// curve is smooth, so its harmonics fall off fast (D-075, D-076).
 struct HardClip {
     template <class T>
     static T apply(T x) noexcept {
-        return clampv(x, T(-1.0f), T(1.0f));
+        const T c = clampv(x, T(-64.0f), T(64.0f));
+        const T c2 = c * c;
+        return c / sqrtv(sqrtv(T(1.0f) + c2 * c2));
     }
 };
 

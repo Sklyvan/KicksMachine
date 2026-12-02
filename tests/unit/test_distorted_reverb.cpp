@@ -46,17 +46,50 @@ std::unique_ptr<DistortedReverb> make(double sr, LoopShape shape, float drive, f
 
 } // namespace
 
+TEST_CASE("Loop shapes are passive: odd, monotonic, |f(x)| <= |x|, slope <= 1, saturating at 1", "[distorted][shape]") {
+    const auto check = [](auto f, const char* name) {
+        float prev = f(-100.0f);
+        for (int i = -100000; i <= 100000; ++i) {
+            const float x = static_cast<float>(i) * 1e-3f;
+            const float y = f(x);
+            INFO(name << " at " << x);
+            REQUIRE(y == -f(-x));
+            REQUIRE(std::abs(y) <= std::abs(x));
+            REQUIRE(y >= prev - 3e-7f); // monotonic to float rounding (a few ulps just below 1)
+            REQUIRE(y - prev <= 1e-3f * 1.0001f + 1e-7f);
+            prev = y;
+        }
+        CHECK(f(1e6f) == f(100.0f));
+        CHECK(std::abs(f(100.0f)) <= 1.0f);
+        CHECK(f(100.0f) > 0.999f);
+    };
+    check([](float x) { return loopshape::Tanh::apply(x); }, "Tanh");
+    check([](float x) { return loopshape::HardClip::apply(x); }, "HardClip");
+    CHECK(loopshape::HardClip::apply(64.0f) == 1.0f); // the clamp point is already 1 in float
+    CHECK(loopshape::HardClip::apply(1.0f) > loopshape::Tanh::apply(1.0f)); // the harder knee
+}
+
 TEST_CASE("DistortedReverb: the loop is oversampled for every render quality", "[distorted]") {
+    // D-076: Reference 16x at every drive; Live 4x up to +3 dB of drive and 8x above (D-018); the
+    // default maximum drive is the full range.
     struct Q {
         RenderQuality q;
+        float maxDrive;
         int factor;
     };
-    for (const Q c : {Q{RenderQuality::Eco, 2}, Q{RenderQuality::Live, 4}, Q{RenderQuality::LiveHq, 8}, Q{RenderQuality::Reference, 8}}) {
+    const float hot = DistortedReverb::kMaxDrive;
+    for (const Q c : {Q{RenderQuality::Eco, 1.0f, 2}, Q{RenderQuality::Live, 1.0f, 4}, Q{RenderQuality::Live, 1.41f, 4},
+                      Q{RenderQuality::Live, 1.42f, 8}, Q{RenderQuality::Live, hot, 8}, Q{RenderQuality::LiveHq, 1.0f, 8},
+                      Q{RenderQuality::Reference, 1.0f, 16}, Q{RenderQuality::Reference, hot, 16}}) {
         DistortedReverb r;
-        r.prepare(48000.0, 64, c.q);
+        r.prepare(48000.0, 64, c.q, c.maxDrive);
+        INFO("quality " << static_cast<int>(c.q) << " max drive " << c.maxDrive);
         CHECK(r.oversamplingFactor() == c.factor);
         CHECK(r.coreRate() == 48000.0 * c.factor);
     }
+    DistortedReverb def;
+    def.prepare(48000.0, 64);
+    CHECK(def.oversamplingFactor() == 8); // Live at the full drive range
 }
 
 TEST_CASE("DistortedReverb: loop with drive at maximum stays bounded below 4.0 over 60 s of noise", "[distorted][stability]") {
@@ -76,6 +109,40 @@ TEST_CASE("DistortedReverb: loop with drive at maximum stays bounded below 4.0 o
         CHECK(finite);
         CHECK(peak < 4.0f);
     }
+}
+
+TEST_CASE("DistortedReverb: maximum drive and decay stay bounded over 60 s of noise at 192 kHz and in Reference",
+          "[distorted][stability][sweep]") {
+    // Same check as above for the other loop rates: Live at 192 kHz (8x, 1.5 MHz loop), Reference
+    // at 48 and 192 kHz (16x FIR, loop at 768 kHz and 3.1 MHz).
+    struct C {
+        double sr;
+        RenderQuality q;
+    };
+    for (const C c : {C{192000.0, RenderQuality::Live}, C{48000.0, RenderQuality::Reference}, C{192000.0, RenderQuality::Reference}}) {
+        for (LoopShape shape : {LoopShape::Tanh, LoopShape::HardClip}) {
+            auto r = make(c.sr, shape, DistortedReverb::kMaxDrive, FdnCore::kMaxDecay, c.q, 512);
+            const auto x = noise(static_cast<std::size_t>(60.0 * c.sr), 1.0f, 31u);
+            float peak = 0.0f;
+            bool finite = true;
+            std::vector<float> buf(512);
+            for (std::size_t i = 0; i < x.size(); i += 512) {
+                std::copy(x.begin() + static_cast<std::ptrdiff_t>(i), x.begin() + static_cast<std::ptrdiff_t>(i + 512), buf.begin());
+                r->process(buf.data(), 512);
+                finite = finite && allFinite(buf);
+                peak = std::max(peak, peakAbs(buf));
+            }
+            INFO("sr " << c.sr << " quality " << static_cast<int>(c.q) << " (" << r->oversamplingFactor() << "x) shape "
+                       << static_cast<int>(shape) << ": peak " << peak);
+            CHECK(finite);
+            CHECK(peak < 4.0f);
+        }
+    }
+}
+
+TEST_CASE("DistortedReverb: a copy is an independent reverb", "[distorted][copy]") {
+    const auto proc = [](DistortedReverb& r, std::vector<float>& x) { r.process(x.data(), x.size()); };
+    CHECK(copyIsIndependent([] { return make(48000.0, LoopShape::Tanh, 6.0f, 1.0f); }, proc, 4800, 9600));
 }
 
 TEST_CASE("DistortedReverb: every drive and shape decays to silence after the input stops", "[distorted][stability]") {

@@ -1,6 +1,7 @@
 // DistortedReverb (feature P3-DSP-015). DECISIONS D-075 and D-076.
 #include "dsp/DistortedReverb.h"
 
+#include "dsp/Denormals.h"
 #include "dsp/Simd.h"
 
 #include <algorithm>
@@ -8,12 +9,16 @@
 
 namespace km::dsp {
 
-void DistortedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+void DistortedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality, float maxDrive) {
+    const QualitySettings q = loopQuality(quality, maxDrive);
+    prepare(sampleRate, maxBlock, q.factor, q.filter);
+}
+
+void DistortedReverb::prepare(double sampleRate, int maxBlock, int factor, OversamplingFilter filter) {
     maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
     wet_.assign(maxBlock_, 0.0f);
     pre_.prepare(sampleRate, kMaxPreDelayMs);
-    const QualitySettings q = qualitySettings(quality);
-    os_.prepare(sampleRate, static_cast<int>(maxBlock_), q.factor, q.filter);
+    os_.prepare(sampleRate, static_cast<int>(maxBlock_), factor, filter);
     core_.prepare(sampleRate * os_.factor());
     core_.setLoopShape(shape_, drive_);
     dc_.prepare(sampleRate, maxBlock);
@@ -41,6 +46,9 @@ void DistortedReverb::setShape(LoopShape s) noexcept {
 }
 
 void DistortedReverb::process(float* data, std::size_t n) noexcept {
+    // FTZ/DAZ for the whole call (primary rule); the explicit flushes in the loop, the
+    // oversampler and the DC blocker stay as the defence for callers without the guard (D-078).
+    const ScopedNoDenormals noDenormals;
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
         float* wet = wet_.data();

@@ -336,12 +336,14 @@ static void BM_ReverbTypeSwitch(benchmark::State& state) {
 }
 BENCHMARK(BM_ReverbTypeSwitch)->Arg(0)->Arg(1);
 
-// Arg: render quality (1 Live 4x IIR, 2 LiveHq 8x IIR, 3 Reference 8x FIR).
+// Args: render quality (1 Live, 2 LiveHq, 3 Reference) and maximum drive. Loop factor (D-076):
+// Live 4x IIR at drive 1, 8x above +3 dB; LiveHq 8x IIR; Reference 16x FIR. Drive 8 when above 1.
 static void BM_DistortedReverb(benchmark::State& state) {
     km::dsp::DistortedReverb r;
-    r.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
+    const float drive = state.range(1) > 1 ? 8.0f : 1.0f;
+    r.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)), drive);
     r.setDecay(1.5f);
-    r.setDrive(8.0f);
+    r.setDrive(drive);
     r.setMix(1.0f);
     r.reset();
     const auto in = reverbBenchInput(128);
@@ -353,7 +355,7 @@ static void BM_DistortedReverb(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_DistortedReverb)->Arg(1)->Arg(2)->Arg(3);
+BENCHMARK(BM_DistortedReverb)->Args({1, 1})->Args({1, 8})->Args({2, 8})->Args({3, 8});
 
 // Arg: render quality (1 Live, 2 LiveHq, 3 Reference). Gate driven per sample, as a lane would.
 static void BM_GatedReverb(benchmark::State& state) {

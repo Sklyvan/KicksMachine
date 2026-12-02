@@ -22,6 +22,7 @@ add_executable(km_tests
     unit/test_fdn_reverb.cpp
     unit/test_plate_reverb.cpp
     unit/test_distorted_reverb.cpp
+    unit/test_distorted_reverb_aliasing.cpp
     unit/test_gated_reverb.cpp
     unit/test_reverb_tails.cpp
 )
