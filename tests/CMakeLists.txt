@@ -10,6 +10,8 @@ add_executable(km_tests
     unit/test_adaa2.cpp
     unit/test_nonlinear_stage.cpp
     unit/test_aliasing.cpp
+    # Parameters, presets, macros, velocity, tempo and key tracking (P3 plugin-engineer)
+    unit/test_param_registry.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
