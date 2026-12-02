@@ -1,0 +1,46 @@
+name: bench
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugin/Source/**", "bench/**", "cmake/**", "CMakeLists.txt"]
+  schedule:
+    - cron: "41 4 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Google Benchmark + host simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # push history to gh-pages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python -m pip install -r tools/requirements-build.txt
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKM_BUILD_PLUGIN=OFF -DKM_BUILD_TESTS=OFF -DKM_BUILD_BENCH=ON
+          cmake --build build --parallel
+      - name: Run benchmarks
+        run: build/bench/km_bench --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_out=bench.json --benchmark_out_format=json
+      - name: Store history on gh-pages
+        uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        with:
+          tool: googlecpp
+          output-file-path: bench.json
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: ${{ github.event_name != 'pull_request' }}
+          alert-threshold: "120%"
+          fail-on-alert: false
+          comment-on-alert: false

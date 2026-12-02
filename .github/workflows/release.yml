@@ -1,0 +1,126 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# No cancel-in-progress for releases.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
+  PLUGINVAL_VERSION: v1.0.4
+
+jobs:
+  build:
+    name: Release build (${{ matrix.key }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            key: windows
+            cmake_extra: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+          - os: macos-latest
+            key: macos
+            cmake_extra: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r tools/requirements-build.txt
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+      - name: Configure and build
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR" ${{ matrix.cmake_extra }}
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure --timeout 600
+      - name: Locate bundle
+        id: vst3
+        shell: bash
+        run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
+      - name: pluginval (strictness 10)
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            Windows) asset=pluginval_Windows.zip; bin=./pluginval.exe ;;
+            macOS) asset=pluginval_macOS.zip; bin=./pluginval.app/Contents/MacOS/pluginval ;;
+          esac
+          curl -fsSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${asset}"
+          unzip -q -o pv.zip
+          "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
+
+      # ---- Windows packaging ----
+      - name: Sign (Windows, skipped until secrets exist)
+        if: runner.os == 'Windows' && env.AZURE_CLIENT_ID != ''
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        shell: pwsh
+        run: Write-Host "Azure Artifact Signing step goes here once secrets are configured (docs/FOR_JOAN.md)."
+      - name: Package (Windows installer + zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "${{ steps.vst3.outputs.path }}" -DestinationPath "dist/KicksMachine-$ver-windows-vst3.zip"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DSourceBundle=$(Resolve-Path '${{ steps.vst3.outputs.path }}')" "/Odist" packaging/windows/KicksMachine.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+
+      # ---- macOS packaging ----
+      - name: Sign and notarize (macOS, skipped until secrets exist)
+        if: runner.os == 'macOS' && env.APPLE_NOTARY_APPLE_ID != ''
+        env:
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+        run: echo "codesign, productsign and notarytool steps go here once secrets are configured (docs/FOR_JOAN.md)."
+      - name: Package (macOS pkg + zip)
+        if: runner.os == 'macOS'
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p dist pkgroot/Library/Audio/Plug-Ins/VST3
+          cp -R "${{ steps.vst3.outputs.path }}" pkgroot/Library/Audio/Plug-Ins/VST3/
+          (cd pkgroot/Library/Audio/Plug-Ins/VST3 && ditto -c -k --keepParent KicksMachine.vst3 "$GITHUB_WORKSPACE/dist/KicksMachine-$ver-macos-vst3.zip")
+          pkgbuild --root pkgroot --identifier com.sklyvan.kicksmachine.vst3 --version "$ver" --install-location / KicksMachine-vst3.pkg
+          productbuild --package KicksMachine-vst3.pkg "dist/KicksMachine-$ver-macos.pkg"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.key }}
+          path: dist/*
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release notes from conventional commits
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME}" > notes.md && cat notes.md
+      - name: Privacy scan release notes
+        run: python3 scripts/privacy_scan.py --stdin < notes.md
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          body_path: notes.md
+          files: dist/*
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}

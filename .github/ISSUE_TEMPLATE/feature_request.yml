@@ -1,0 +1,11 @@
+name: Feature or style request
+description: A new block, style preset family or workflow
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What and why}
+    validations: {required: true}
+  - type: textarea
+    id: construction
+    attributes: {label: Known construction, description: How producers build this sound, if known}

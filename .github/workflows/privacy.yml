@@ -1,0 +1,43 @@
+name: privacy
+
+on:
+  push:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: privacy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: privacy scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Scan tracked files
+        run: python scripts/privacy_scan.py --all
+      - name: Scan commit messages
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          else
+            before="${{ github.event.before }}"
+            if [ -z "$before" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then range="HEAD~1..HEAD"; else range="$before..HEAD"; fi
+          fi
+          git log --format='%B' "$range" | python scripts/privacy_scan.py --stdin
+      - name: Scan pull request title and body
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TEXT: "${{ github.event.pull_request.title }}\n${{ github.event.pull_request.body }}"
+        run: printf '%s' "$PR_TEXT" | python scripts/privacy_scan.py --stdin

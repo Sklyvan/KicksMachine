@@ -1,0 +1,39 @@
+# JUCE plugin target: VST3 + Standalone (BRIEF 8). JUCE glue only; DSP lives in km::engine.
+juce_add_plugin(KicksMachine
+    COMPANY_NAME "Sklyvan"
+    COMPANY_WEBSITE "https://github.com/Sklyvan/KicksMachine"
+    BUNDLE_ID "com.sklyvan.kicksmachine"
+    PLUGIN_MANUFACTURER_CODE Skly
+    PLUGIN_CODE KcMc
+    PRODUCT_NAME "KicksMachine"
+    VERSION ${PROJECT_VERSION}
+    FORMATS VST3 Standalone
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    VST3_CATEGORIES Instrument Drum Synth
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+
+target_include_directories(KicksMachine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+
+target_sources(KicksMachine PRIVATE
+    Source/plugin/PluginProcessor.cpp
+    Source/plugin/PluginEditor.cpp)
+
+target_compile_definitions(KicksMachine PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_REPORT_APP_USAGE=0)
+
+target_link_libraries(KicksMachine
+    PRIVATE
+        km::engine
+        juce::juce_audio_utils
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags)

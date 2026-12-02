@@ -1,0 +1,4315 @@
+{
+  "schema_version": 1,
+  "features": [
+    {
+      "id": "P0-BLD-001",
+      "phase": "P0",
+      "area": "build",
+      "priority": 1,
+      "depends_on": [],
+      "description": "Repository skeleton matches BRIEF section 2 layout with top-level CMakeLists.txt, C++20, and plugin/, render_cli/, bench/, tests/, tools/, scripts/, data/, docs/ directories.",
+      "acceptance_tests": [
+        "cmake -S . -B build configures with zero errors and CMAKE_CXX_STANDARD 20 reported",
+        "tests/scripts/test_layout.py asserts every directory listed in BRIEF section 2 exists"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-BLD-002",
+      "phase": "P0",
+      "area": "build",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "DSP-only build mode (scripts/build.ps1 -DspOnly) builds the JUCE-free DSP core, Catch2 tests and render_cli without fetching JUCE.",
+      "acceptance_tests": [
+        "Building with -DspOnly succeeds on a clean checkout with no JUCE download",
+        "tests/scripts/test_dsp_no_juce.py finds zero juce includes under plugin/Source/dsp"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-BLD-003",
+      "phase": "P0",
+      "area": "build",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "JUCE is pinned by full commit hash via CMake FetchContent (latest stable JUCE 9.0.x, or JUCE 8 with a DECISIONS entry).",
+      "acceptance_tests": [
+        "CMake configure shows GIT_TAG as a 40-character hex hash",
+        "docs/DECISIONS.md records the JUCE version choice and how to revert"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-BLD-004",
+      "phase": "P0",
+      "area": "build",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "Third-party C++ dependencies (Catch2, Google Benchmark, xsimd, xxHash, pybind11) are pinned by commit hash via FetchContent and recorded in docs/LICENSES.md.",
+      "acceptance_tests": [
+        "Configure succeeds offline after first fetch",
+        "tests/scripts/test_licenses.py checks every FetchContent dependency has a LICENSES.md row"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-BLD-005",
+      "phase": "P0",
+      "area": "build",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "ctest labels split tests into fast, golden, aliasing, equivalence, fuzz and perf groups.",
+      "acceptance_tests": [
+        "ctest -L fast runs in under 90 s on the dev machine",
+        "ctest -N -L golden and ctest -N -L aliasing each list at least one test once those features land"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-001",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "scripts/init.ps1 creates the venv, configures, builds and runs the fast test suite in one command.",
+      "acceptance_tests": [
+        "Running scripts/init.ps1 from a clean clone exits 0 in under 90 s for the fast suite",
+        "Script uses only PowerShell syntax and quotes every path"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-002",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "scripts/build.ps1 supports -Config Release|Debug and -DspOnly.",
+      "acceptance_tests": [
+        "build.ps1 -Config Release exits 0 where MSVC is present",
+        "build.ps1 -DspOnly exits 0 without MSVC-only targets"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-003",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-005"
+      ],
+      "description": "scripts/test.ps1 runs ctest -L fast, pytest and the privacy scan; -Full adds golden, aliasing and equivalence.",
+      "acceptance_tests": [
+        "test.ps1 returns nonzero if any of the three stages fails (verified by injecting a failing test in a temp copy)",
+        "test.ps1 -Full output lists golden, aliasing and equivalence labels"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-004",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "scripts/bench.ps1 runs Google Benchmark and writes build/bench.json.",
+      "acceptance_tests": [
+        "bench.ps1 produces build/bench.json parseable by json.load with a 'benchmarks' array",
+        "Output includes the machine description for the recorded reference machine"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-REL-001",
+      "phase": "P0",
+      "area": "release",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "scripts/install_vst3.ps1 copies the built VST3 to the system VST3 folder, tells the user to run as administrator and to rescan in Live.",
+      "acceptance_tests": [
+        "Running without admin prints the exact elevated command and exits nonzero without copying",
+        "Script contains no hard-coded user paths (privacy scan clean)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-PRV-001",
+      "phase": "P0",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": ".gitignore covers build/, out/, renders/, data/private/, docs/private/, tools/.venv/, audio extensions (except tests/fixtures/), IDE folders and .env.",
+      "acceptance_tests": [
+        "git check-ignore -v confirms each listed path and a sample .wav outside tests/fixtures are ignored",
+        "A .wav under tests/fixtures is NOT ignored"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-001",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "AGPLv3 LICENSE file added and the README summarises the obligations (distributors must offer source).",
+      "acceptance_tests": [
+        "LICENSE text matches the canonical AGPLv3 SHA-256",
+        "README contains a Licence section mentioning AGPLv3, the JUCE AGPLv3 option and the VST3 SDK MIT licence"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-002",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P0-DOC-001"
+      ],
+      "description": "README explains what KicksMachine is, build steps, licence and states 'no samples included'.",
+      "acceptance_tests": [
+        "README contains sections What it is, Build, Licence and a sentence stating no samples are included",
+        "No em dash and no absolute paths in README (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-003",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 3,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "CONTRIBUTING.md, SECURITY.md, issue templates and CODEOWNERS exist.",
+      "acceptance_tests": [
+        "All four artefacts exist under repo root or .github/",
+        "CODEOWNERS reports no errors via the GitHub codeowners errors API after push"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-005",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "CLAUDE.md is under 150 lines and contains mission, rules, PowerShell commands, directory map, definition of done, pickup routine, skills list and escalation rule.",
+      "acceptance_tests": [
+        "wc -l CLAUDE.md is below 150",
+        "tests/scripts/test_claude_md.py asserts the required sections are present"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-004",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "docs/BRIEF.md is a verbatim copy of the brief and is treated as the source of truth.",
+      "acceptance_tests": [
+        "docs/BRIEF.md hash recorded in docs/DECISIONS.md at creation",
+        "File contains no U+2014 character"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-006",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "feature_list.json schema validator: schema_version 1, unique ids, valid depends_on, 200 to 280 features, passes boolean, no em dash.",
+      "acceptance_tests": [
+        "scripts/check_feature_list.py exits 0 on the committed file",
+        "Validator fails when a depends_on id is unknown, an id is duplicated or the file contains U+2014 (pytest in tests/scripts)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-005",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "docs/PROGRESS.md exists with phase, done, next, open issues and numbers sections.",
+      "acceptance_tests": [
+        "File has the five headings",
+        "A hook script test asserts PROGRESS.md is modified in any commit that flips a feature"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-006",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "docs/DECISIONS.md exists and every entry records decision, alternatives, why and how to revert.",
+      "acceptance_tests": [
+        "tests/scripts/test_decisions_format.py parses each entry and finds the four fields",
+        "Hook check rejects a diff that deletes lines from the file"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-007",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 3,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "docs/BLOCKERS.md exists with a BLOCKED entry template (feature id, symptom, attempts, flag name).",
+      "acceptance_tests": [
+        "Template present and referenced from CLAUDE.md",
+        "Template contains the four required fields"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-008",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "docs/FOR_JOAN.md collects admin commands, credentials needed, MSVC install, gh auth, mascot artwork request and signing secret list.",
+      "acceptance_tests": [
+        "File lists the install_vst3.ps1 admin command, gh repo create command, signing secret names and artwork request",
+        "Contains no secret values and no em dash (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-DOC-009",
+      "phase": "P0",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "docs/LICENSES.md records the licence of every third-party dependency, font and data asset.",
+      "acceptance_tests": [
+        "Every dependency in CMake and requirements.txt has a row with name, version, SPDX licence",
+        "Check script fails when a new FetchContent entry has no row"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-BLD-006",
+      "phase": "P0",
+      "area": "build",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "Python 3.12 venv in tools/.venv with pinned tools/requirements.txt (numpy, scipy, soundfile, librosa, pandas, pyarrow, cma, pytest, ruff, black and the pitch-tracker dependency).",
+      "acceptance_tests": [
+        "pip install -r tools/requirements.txt succeeds on Windows and Ubuntu",
+        "tests/scripts/test_requirements_pinned.py asserts every line has an exact == pin"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-ANA-001",
+      "phase": "P0",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-006"
+      ],
+      "description": "kicklab Python package skeleton with explicit __init__.py files, CLI entry 'python -m kicklab --help', logging config and type-hinted public API.",
+      "acceptance_tests": [
+        "python -m kicklab --help lists scan, classify, analyze, targets, fit, report subcommands",
+        "pytest tools/kicklab/tests passes with a smoke test per subcommand"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-ANA-002",
+      "phase": "P0",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P0-ANA-001"
+      ],
+      "description": "Windows path-safety helpers: pathlib everywhere, long paths (over 260 chars) and non-ASCII names handled, unreadable files reported not crashed.",
+      "acceptance_tests": [
+        "pytest creates a 300-character nested path and a file with accents and brackets in a temp dir and reads both",
+        "A permission-denied file yields a logged 'unreadable' record and the run continues"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-PRV-002",
+      "phase": "P0",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P0-PRV-001"
+      ],
+      "description": "scripts/privacy_scan.py fails on the library root, absolute drive paths, scan-derived pack or file names, and audio files outside tests/fixtures/.",
+      "acceptance_tests": [
+        "pytest in tests/scripts plants each violation type in a temp repo and the scan exits nonzero for every one",
+        "python scripts/privacy_scan.py --all exits 0 on the repo"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-PRV-003",
+      "phase": "P0",
+      "area": "privacy",
+      "priority": 2,
+      "depends_on": [
+        "P0-PRV-002"
+      ],
+      "description": "Privacy scan also inspects preset JSON and binary resources (string extraction) for paths and library names.",
+      "acceptance_tests": [
+        "A planted path string inside a binary blob under plugin/ is detected by test",
+        "Scan reads its denylist from data/private (git-ignored) and still passes when it is absent"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-PRV-004",
+      "phase": "P0",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "scripts/check_emdash.py and an attribution check fail on U+2014 or AI attribution lines (Co-Authored-By, 'Generated with') in any tracked file or commit message.",
+      "acceptance_tests": [
+        "pytest with a planted U+2014 and a planted Co-Authored-By trailer both exit nonzero",
+        "Run over the whole repo exits 0"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-007",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": ".claude/settings.json disables co-author attribution, sets the permission allowlist, denies writes to the library and outside the repo, and enables auto-compact.",
+      "acceptance_tests": [
+        "JSON parses and contains includeCoAuthoredBy false",
+        "Allowlist includes cmake, ninja, ctest, py, pip, git (no push to main), gh, pluginval and scripts/ entries"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-008",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-HAR-007",
+        "P0-PRV-002",
+        "P0-PRV-004"
+      ],
+      "description": "PreToolUse Edit|Write hooks block (exit code 2) edits to tests/golden/**, passes fields in feature_list.json for non-evaluators, workflow edits outside ci-release-engineer, and content with library path, U+2014 or AI attribution.",
+      "acceptance_tests": [
+        "tests/scripts/test_hooks.py feeds synthetic hook JSON for each case and asserts exit code 2",
+        "An allowed edit (normal source file) exits 0"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-009",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P0-HAR-008"
+      ],
+      "description": "PreToolUse Bash hooks block git push --force, --no-verify, test-skip flags, pushes to main and write commands touching the library path; git commit/push run privacy, em dash and attribution checks.",
+      "acceptance_tests": [
+        "test_hooks.py asserts exit code 2 for each blocked command and 0 for 'git status'",
+        "A commit with a planted violation is refused"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-010",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P0-HAR-007"
+      ],
+      "description": "PostToolUse hooks run clang-format on C++ and Ruff/Black on Python edits; Stop and SubagentStop hooks run the fast suite and exit 2 on failure with a cap on consecutive blocks.",
+      "acceptance_tests": [
+        "Editing a mis-formatted .cpp or .py in a test harness leaves the file formatted",
+        "Stop hook blocks at most N consecutive times (N configured and asserted in test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-011",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P0-HAR-007"
+      ],
+      "description": "All eleven subagents from BRIEF 13.3 exist in .claude/agents with explicit effort, tools, model and isolation as specified.",
+      "acceptance_tests": [
+        "tests/scripts/test_agents.py checks 11 files with frontmatter fields effort and tools",
+        "Only the evaluator agent definition permits flipping passes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-012",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P0-HAR-005"
+      ],
+      "description": "All eleven skills from BRIEF 13.4 exist in .claude/skills/<name>/SKILL.md, CLAUDE.md lists them, and the athagoras-active-customer-check policy note is present.",
+      "acceptance_tests": [
+        "Eleven SKILL.md files exist with name and description frontmatter",
+        "CLAUDE.md mentions the athagoras-active-customer-check policy"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-001",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-002",
+        "P0-BLD-005",
+        "P0-PRV-002"
+      ],
+      "description": "ci.yml builds Release on windows-latest (x64 MSVC) and macos-latest (universal arm64+x86_64), runs unit, golden, tolerance and aliasing tests, runs pluginval strictness 10, uploads VST3 artifacts with 7-day retention and writes a job summary.",
+      "acceptance_tests": [
+        "Workflow run on a PR is green on both matrix legs",
+        "Artifacts per platform exist with retention-days 7"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-002",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "linux-quality.yml runs ASan/UBSan on DSP and render tests, TSan on cache/threading tests, RTSan (Clang 20+) on the audio path and Cachegrind instruction counts with a +10% regression gate.",
+      "acceptance_tests": [
+        "Workflow green on a PR",
+        "Injecting a 15% instruction-count regression in a bench fixture makes the gate fail (documented test run)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-003",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 2,
+      "depends_on": [
+        "P0-ANA-001"
+      ],
+      "description": "python.yml triggers on tools/ changes and runs Ruff/Black check and pytest for kicklab on Windows and Ubuntu.",
+      "acceptance_tests": [
+        "Workflow green on a PR touching tools/",
+        "Workflow does not run on a docs-only PR"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-004",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 2,
+      "depends_on": [
+        "P0-HAR-004"
+      ],
+      "description": "bench.yml runs on push to main, weekly and workflow_dispatch, storing history via benchmark-action/github-action-benchmark on gh-pages.",
+      "acceptance_tests": [
+        "workflow_dispatch run completes green",
+        "gh-pages branch contains benchmark history data after the first run"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-005",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 1,
+      "depends_on": [
+        "P0-PRV-002"
+      ],
+      "description": "privacy.yml runs scripts/privacy_scan.py on every push and PR.",
+      "acceptance_tests": [
+        "Workflow green on main",
+        "A PR with a planted absolute drive path fails the check"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-006",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 2,
+      "depends_on": [
+        "P0-CI-001"
+      ],
+      "description": "release.yml on tag v* builds both platforms, runs pluginval, packages, checksums and publishes a GitHub Release with notes from conventional commits; signing steps present but skipped without secrets.",
+      "acceptance_tests": [
+        "workflow_dispatch dry run builds both platforms",
+        "Signing steps are guarded by secret-presence conditions (yaml lint test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-007",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 1,
+      "depends_on": [
+        "P0-CI-001"
+      ],
+      "description": "All workflows follow the rules: concurrency with cancel-in-progress (not release), paths filters, caches for JUCE/sccache/pip, default permissions contents: read (release contents: write), actions pinned to full SHA, timeout-minutes on every job, no self-hosted runners.",
+      "acceptance_tests": [
+        "tests/scripts/test_workflows.py parses every workflow and asserts each rule",
+        "A docs-only change skips the C++ build jobs"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-008",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 3,
+      "depends_on": [
+        "P0-CI-001"
+      ],
+      "description": "Dependabot configured for GitHub Actions and pip; CodeQL configured for C++ and Python.",
+      "acceptance_tests": [
+        ".github/dependabot.yml has github-actions and pip ecosystems",
+        "CodeQL workflow green on main"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-CI-009",
+      "phase": "P0",
+      "area": "ci",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-001"
+      ],
+      "description": "GitHub repository exists (public, default branch main) and the branch ruleset requires PR plus status checks (Windows build, macOS build, Linux sanitizers, tests, pluginval, privacy scan) and forbids force push.",
+      "acceptance_tests": [
+        "gh repo view reports visibility PUBLIC and default branch main",
+        "gh api rulesets lists the required checks; if gh is unauthenticated, the command is in docs/FOR_JOAN.md"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P0-HAR-013",
+      "phase": "P0",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "Test utilities in tests/TestUtils.h: sine and sweep generators, NaN/Inf check, DC measurement, multi-resolution spectral distance and a synthetic fixture generator.",
+      "acceptance_tests": [
+        "Catch2 test exercises each utility",
+        "Fixtures under tests/fixtures are generated by code and total under 1 MB"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-001",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P0-BLD-002"
+      ],
+      "description": "DSP block interface convention: every block has prepare(sampleRate, maxBlock), reset() and process(); no virtual dispatch or std::function per sample; float32 audio path.",
+      "acceptance_tests": [
+        "tests/unit/test_block_interface.cpp static_asserts the interface for every block via a concept",
+        "grep for std::function and virtual in plugin/Source/dsp hot paths returns none (script check)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-002",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Scoped FTZ/DAZ guard (Denormals.h) applied at the top of every process call and on render threads.",
+      "acceptance_tests": [
+        "Catch2: decaying 1e-38 feedback tail processed with the guard has no slowdown over 10x versus the flush-free case measured by bench",
+        "Guard restores the previous MXCSR/FPCR state on scope exit (unit test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-003",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Fast math: tanh via Pade [7/6] or clamped rational (max error below 1e-4 on [-5, 5]); exp2/log2 via polynomial plus bit tricks; selectable std:: reference path.",
+      "acceptance_tests": [
+        "tests/unit/test_fastmath.cpp asserts max abs error of tanh below 1e-4 on [-5, 5] and documented bounds for exp2/log2",
+        "Reference path build flag produces std:: results bit-for-bit in test"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-004",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001",
+        "P1-DSP-003"
+      ],
+      "description": "Band-limited oscillators sine, triangle, saw, square (PolyBLEP or equivalent) with stored-phase reset on note-on.",
+      "acceptance_tests": [
+        "tests/unit/test_oscillator.cpp: saw at 5 kHz sampled at 48 kHz has aliased energy below -60 dBFS",
+        "Two note-ons produce bit-identical first 4096 samples (no phase randomness)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-005",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-004"
+      ],
+      "description": "Mip-mapped wavetable oscillator with band-limited mip selection by pitch and table-position morph.",
+      "acceptance_tests": [
+        "Unit test: wavetable saw sweep 100 Hz to 10 kHz has aliased energy below -70 dBFS",
+        "Table position 0 to 1 sweep is click-free (max sample step below 0.05 for a smooth table)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-006",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-004"
+      ],
+      "description": "Looped-slice oscillator over a buffer rendered by the plugin's own engine (never external audio), with loop crossfade and key tracking.",
+      "acceptance_tests": [
+        "Unit test loops a self-rendered 20 ms slice with loop-point discontinuity below -60 dB",
+        "Source type check: slice buffer can only be constructed from engine output (compile-time API test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-007",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Pitch and amp envelopes: multi-stage, per-sample, curve via tension parameter, sample-rate independent timing.",
+      "acceptance_tests": [
+        "tests/unit/test_envelope.cpp: stage durations within 1 sample at 44.1, 48, 96 and 192 kHz",
+        "Tension 0 gives a linear segment, positive and negative tension are monotone and bounded by endpoints"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-008",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-007"
+      ],
+      "description": "Kick pitch envelope preset forms: 0.5 ms attack, ~290 ms decay to coarse pitch, tail fall from C4..C5 to F1..C2 within 100 to 200 ms then hold on key.",
+      "acceptance_tests": [
+        "Unit test measures a reference-rendered sine: start and end frequency within 2% of programmed values",
+        "Hold stage stays within 1 cent of target after the fall"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-009",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "RBJ biquad static EQ (peak, shelf, low cut, high cut) with coefficient recompute off the audio path.",
+      "acceptance_tests": [
+        "Frequency response at 20 log-spaced points matches analytic RBJ within 0.05 dB",
+        "Impulse response decays below -120 dB with no NaN"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-010",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "DC blocker (1-pole HPF 5 to 10 Hz) after every asymmetric stage and before the final clipper.",
+      "acceptance_tests": [
+        "Unit test: DC offset input of 0.5 decays below 1e-3 within 1 s",
+        "Cutoff within 10% of design at 48 kHz"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-011",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-003"
+      ],
+      "description": "Memoryless shapers hard clip, soft clip, square-ish overdrive with 1st-order ADAA.",
+      "acceptance_tests": [
+        "tests/unit/test_shapers.cpp: ADAA1 output equals direct evaluation within 1e-6 for DC input",
+        "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB below non-ADAA output"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-012",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-011"
+      ],
+      "description": "ADAA ill-conditioning rule: when consecutive inputs differ by less than a relative epsilon, evaluate at the midpoint.",
+      "acceptance_tests": [
+        "Unit test feeds a constant and a 1e-9-step ramp: output finite and equals f(midpoint) within 1e-6",
+        "No NaN or Inf across 1e6 random near-equal input pairs"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-013",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-011",
+        "P1-DSP-012"
+      ],
+      "description": "2nd-order ADAA variant for hard and soft clip used only in the HQ reference render.",
+      "acceptance_tests": [
+        "Reference-quality sweep aliasing improves by at least 6 dB over ADAA1 for each shaper",
+        "Selecting live quality never instantiates the ADAA2 path (unit test on quality enum)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-014",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-013"
+      ],
+      "description": "LUT-integrated ADAA for drawn and fitted curves: antiderivative table pre-integrated on a non-audio thread when the curve changes.",
+      "acceptance_tests": [
+        "Unit test: a table with a known antiderivative matches analytic ADAA within 1e-4",
+        "RTSan/allocation guard test shows no audio-thread allocation when the table is swapped"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-015",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Reference oversampler: linear-phase FIR half-band cascades, stopband at least 100 dB, leading delay trimmed exactly; 2x, 4x, 8x and offline 16x.",
+      "acceptance_tests": [
+        "Measured stopband attenuation at least 100 dB for each factor",
+        "Round-trip of a 1 kHz sine shows delay trimmed to exactly 0 samples (cross-correlation peak at lag 0)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-016",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Live oversampler: polyphase IIR half-band cascades, minimum phase, 1 to 3 samples latency, default 4x, eco 2x, HQ 8x.",
+      "acceptance_tests": [
+        "Reported latency between 1 and 3 samples at 4x",
+        "Impulse test shows no pre-ringing before the main peak (energy before peak below -80 dB)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-017",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-015",
+        "P1-DSP-016",
+        "P1-DSP-011"
+      ],
+      "description": "Consecutive nonlinear stages of a layer run inside one up/down pair with inter-stage EQs at the high rate.",
+      "acceptance_tests": [
+        "Unit test counts up/down conversions for a 3-stage chain and asserts exactly one pair",
+        "Output matches a per-stage oversampled chain within -80 dB RMS difference"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-018",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-015",
+        "P1-DSP-011"
+      ],
+      "description": "Aliasing test harness: 1 kHz to 20 kHz sine sweep at 0 dBFS, measure non-harmonic (aliased) energy in dBFS; used by every nonlinear block.",
+      "acceptance_tests": [
+        "tests/unit/test_aliasing.cpp measures a known-aliasing naive clipper above -40 dBFS and an ADAA+4x clipper below -80 dBFS in reference mode",
+        "Harness labelled 'aliasing' in ctest"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-019",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-018",
+        "P1-DSP-013"
+      ],
+      "description": "Aliasing gate for the base shapers: aliased energy below -80 dBFS in the reference render and below -60 dBFS live for a 1 to 20 kHz 0 dBFS sweep.",
+      "acceptance_tests": [
+        "ctest -L aliasing passes for hard, soft and overdrive shapers in both quality modes",
+        "CI job runs the same test and fails the PR on regression"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-020",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-015"
+      ],
+      "description": "True-peak safety clipper (4x detect) and short-term LUFS loudness normaliser to a common target.",
+      "acceptance_tests": [
+        "Output true peak at or below -0.1 dBTP for a 6 dB over-driven input",
+        "Normaliser brings two different-level renders to the same short-term LUFS within 0.1 LU"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-001",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Engine processes internally in fixed 32-sample sub-blocks regardless of host buffer size.",
+      "acceptance_tests": [
+        "Unit test asserts sub-block size constant 32 and that host buffers of 1, 32, 64, 127, 128, 512, 1024 are chopped identically",
+        "Odd sizes carry remainder state with no sample loss"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-002",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-004",
+        "P1-DSP-007",
+        "P1-ENG-001"
+      ],
+      "description": "Monophonic kick voice: note-on resets phase to a stored value, retrigger restarts with a 2 to 5 ms declick crossfade, no randomness.",
+      "acceptance_tests": [
+        "Same note-on twice yields identical output (bit-exact) in the reference path",
+        "Retrigger mid-voice shows no click: max sample step below 0.1 around the crossfade at -6 dBFS"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-003",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-002",
+        "P1-DSP-009",
+        "P1-DSP-011"
+      ],
+      "description": "Layer graph with Tok (+ optional Tick), Punch, Tail, Rumble and Bus, each with a configurable block chain.",
+      "acceptance_tests": [
+        "Unit test builds each layer from a JSON description and renders finite output",
+        "Bus receives the sum and applies its own chain (verified by gain-only chain test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-004",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-003",
+        "P1-DSP-015",
+        "P1-DSP-013",
+        "P1-DSP-020"
+      ],
+      "description": "Reference renderer: deterministic, block-size independent, HQ settings (FIR oversampling, ADAA2, 64 to 128 tap repitch where used) that defines the sound.",
+      "acceptance_tests": [
+        "tests/unit/test_kick_renderer.cpp: two runs are bit-identical",
+        "Rendering with host blocks of 32 and 1024 yields bit-identical output"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-005",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "Determinism rule: same state, note, sample rate and quality give identical output on every run (seeded noise, no uninitialised state).",
+      "acceptance_tests": [
+        "Test runs 20 renders across threads and processes: all SHA-256 identical",
+        "MSan or valgrind run over a render reports no uninitialised read"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-006",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "Block-size independence test for the full engine at buffer sizes 1 to 4096.",
+      "acceptance_tests": [
+        "Catch2 test renders a preset at sizes {1,7,32,64,128,333,512,2048,4096} and requires bit-identical output",
+        "Test is in the fast suite"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-007",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "Sample-rate support 44.1 to 192 kHz with sample-rate-invariant sound.",
+      "acceptance_tests": [
+        "Renders at 44.1, 48, 88.2, 96, 192 kHz resampled for comparison: multi-resolution log-spectral distance below the frozen tolerance",
+        "Tail fundamental pitch identical within 5 cents across rates"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-008",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "Render invariants: no NaN/Inf, no DC drift, bounded output, silence after the tail for every preset and several notes.",
+      "acceptance_tests": [
+        "Catch2 test over all presets and notes F1, A1, C2, G2 asserts max abs below 1.0 and DC below 1e-3 after 100 ms",
+        "Final 100 ms RMS below -90 dBFS after the kick ends"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-009",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "render_cli renders a preset + note + BPM + quality to WAV, plus a batch mode over a list.",
+      "acceptance_tests": [
+        "render_cli --preset X --note F#1 --bpm 160 --quality reference --out Y produces a valid mono or stereo 48 kHz float WAV",
+        "Batch mode renders N entries from a JSON list and exits nonzero if any fails"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-010",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "pybind11 module exposing the reference renderer for fitting (render(params, note, bpm) returning a numpy array).",
+      "acceptance_tests": [
+        "pytest imports the module and renders a preset matching render_cli output bit-for-bit",
+        "Module releases the GIL during render (threaded pytest shows speedup above 1.5x on 2 threads)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-HAR-001",
+      "phase": "P1",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "Golden test harness: per-preset hash comparison with tolerance fallback; tolerances live in protected tests/golden/tolerances.json.",
+      "acceptance_tests": [
+        "Mismatching hash triggers tolerance comparison and passes only if inside tolerance",
+        "tests/golden/** edits are blocked by the pre-tool hook (test_hooks.py)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-HAR-002",
+      "phase": "P1",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P1-HAR-001",
+        "P1-ENG-009"
+      ],
+      "description": "Initial golden hashes for every preset available at the time and for a fixed set of synthetic unit-kick renders.",
+      "acceptance_tests": [
+        "ctest -L golden passes on Windows, macOS and Linux CI",
+        "Golden hash file lists preset id, note, sample rate, quality and DSP version"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-PRE-001",
+      "phase": "P1",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-003"
+      ],
+      "description": "Preset JSON schema (version field, metadata with style, family, verified flag, parameters only); validator rejects audio, paths and file names.",
+      "acceptance_tests": [
+        "pytest validates a good preset and rejects a preset with a string containing a path separator or a base64 audio blob",
+        "Schema includes metadata.verified boolean required"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-ENG-011",
+      "phase": "P1",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "DSP version constant included in golden and cache keys and bumped on any sound-affecting change.",
+      "acceptance_tests": [
+        "Test asserts DSP_VERSION appears in the golden record",
+        "Changing a coefficient without bumping the version fails the golden test (documented procedure)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-001",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P0-ANA-001",
+        "P0-ANA-002"
+      ],
+      "description": "kicklab scan: recursive audio discovery (wav aif aiff flac mp3 ogg) recording path, size, mtime, content hash, sample rate, bit depth, channels, duration.",
+      "acceptance_tests": [
+        "pytest on a synthetic fixture tree finds every audio file and records all listed fields",
+        "Library root is read from KICKLAB_LIBRARY_ROOT or data/private/library_root.txt, never a committed value"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-002",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Scan cache in data/private/scan.parquet; only changed files (size or mtime) are re-read; run is resumable after interruption.",
+      "acceptance_tests": [
+        "pytest: second scan of an unchanged tree reads zero audio headers (counter check)",
+        "Killing the scan mid-run and restarting completes with identical final parquet"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-003",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Content-hash dedupe across packs, keeping duplicate links.",
+      "acceptance_tests": [
+        "Fixture with 3 identical files across folders yields one canonical entry with 3 links",
+        "Duplicates counted in the report"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-PRV-001",
+      "phase": "P2",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Library read-only guarantee: kicklab opens library files only in read mode and a test fails on any write call under the library root.",
+      "acceptance_tests": [
+        "pytest monkeypatches open/write APIs and runs scan+classify on a fixture root: zero write attempts",
+        "Library root mtime and file hashes are unchanged after a run"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-PRV-002",
+      "phase": "P2",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Anonymised IDs: ref_NNNNNN from a stable salted hash of the path; id_map in data/private/id_map.parquet.",
+      "acceptance_tests": [
+        "IDs are stable across two scans and different for different salts",
+        "No committed file contains a path from id_map (privacy scan test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-004",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Kick detection by name and parent folders with kick keywords and exclusion rules (snare, clap, hat, cymbal, lead, screech unless kick, vocal, fx unless kick fx, riser, sweep).",
+      "acceptance_tests": [
+        "pytest table of at least 60 synthetic names: precision and recall each at least 95%",
+        "'screech kick' included, 'screech lead' excluded"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-005",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-004"
+      ],
+      "description": "Categories full_kick, kick_part:tick|tok|punch|tail|crunch|rumble, kick_loop/kick_roll and kick_fx kept separate.",
+      "acceptance_tests": [
+        "pytest assigns each category correctly on a labelled name table",
+        "Kick parts are never counted as full_kick"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-006",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-005"
+      ],
+      "description": "tools/config/style_keywords.yaml seeded with all BRIEF 3 and 4 style names and spellings (zaag, kloenk, pvc, rainbow, up-tempo, krach, downtempo, slowtempo, traagkore, millennium, piep, peep, klaplong, pingpong, barrel, microwave, tonal and others).",
+      "acceptance_tests": [
+        "pytest loads the yaml and asserts every style in the BRIEF 4 catalogue has at least one keyword",
+        "Spelling variants map to the same style id"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-007",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-006"
+      ],
+      "description": "Style matching: multi-style per file with a primary (most specific), pack-name styles inherited from parent folders.",
+      "acceptance_tests": [
+        "'Color Zaag' yields {color, zaag} with color-zaag primary; folder 'Uptempo' plus file 'Zaag 03' yields uptempo and zaag",
+        "Property test: primary always belongs to the matched set"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-008",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Parse key and BPM tokens from names (e.g. F#, Gm, 150bpm).",
+      "acceptance_tests": [
+        "pytest table of 30 name patterns parsed correctly including sharps and flats and enharmonics",
+        "Names without tokens return null, never a guess"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-009",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-004",
+        "P2-ANA-008"
+      ],
+      "description": "Pitched-copy grouping by stem; one representative analysed, group weighted as one sample.",
+      "acceptance_tests": [
+        "Fixture with the same kick in 12 key variants forms one group with weight 1",
+        "Targets computation uses group weights (checked in targets test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-010",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-007",
+        "P2-ANA-003",
+        "P2-ANA-005",
+        "P2-ANA-009"
+      ],
+      "description": "kicklab classify writes docs/private/01_library_report.md: totals, counts per category and style, unclassified candidates, ambiguous matches, duplicates, unreadable files, styles with few or no samples.",
+      "acceptance_tests": [
+        "Report on the fixture tree contains every listed section",
+        "File is written only under docs/private (git-ignored) and the privacy scan confirms nothing leaked"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-DOC-001",
+      "phase": "P2",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-010"
+      ],
+      "description": "MILESTONE 1: review the library report, refine keyword mapping until unclassified kick candidates are below 5% or clearly not kicks; log mapping decisions in DECISIONS and a PROGRESS summary.",
+      "acceptance_tests": [
+        "docs/PROGRESS.md has a Milestone 1 entry with unclassified percentage below 5%",
+        "DECISIONS.md has the mapping decisions entry"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-011",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-001"
+      ],
+      "description": "Per-file loudness: integrated and short-term LUFS and true peak at 48 kHz internal resample.",
+      "acceptance_tests": [
+        "pytest synthetic -23 LUFS-calibrated sine is measured within 0.2 LU",
+        "True peak of a +3 dBFS intersample test signal measured within 0.3 dB"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-012",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-011"
+      ],
+      "description": "RMS envelope with 1 ms hop for the first 50 ms then 5 ms.",
+      "acceptance_tests": [
+        "Known exponential decay fixture recovers the time constant within 3%",
+        "Hop schedule asserted in test"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-013",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-012"
+      ],
+      "description": "Segmentation: onset, tok length, punch/tail boundary (spectral flux plus envelope knee), useful length, gate shape (hold, release slope, natural decay vs hard cut).",
+      "acceptance_tests": [
+        "Synthetic kick with known 10 ms tok and 120 ms punch boundary recovered within 5 ms",
+        "Hard-cut gate classified as hard cut and natural decay as natural on two fixtures"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-014",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-013"
+      ],
+      "description": "Pitch estimator 1: pYIN on a low-passed copy (cutoff about 1 kHz).",
+      "acceptance_tests": [
+        "Synthetic falling sine 300 Hz to 55 Hz recovered within 20 cents on confident frames",
+        "Frames before 30 ms are never tracked"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-015",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-013"
+      ],
+      "description": "Pitch estimator 2: harmonic-comb or subharmonic-summation peak tracking on the STFT.",
+      "acceptance_tests": [
+        "Heavily clipped synthetic tonal tail fundamental recovered within 30 cents where pYIN fails",
+        "Per-frame confidence output in 0 to 1"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-016",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-013"
+      ],
+      "description": "Pitch estimator 3: neural tracker (CREPE or PESTO) with pinned model version, run offline.",
+      "acceptance_tests": [
+        "Estimator returns frame-wise pitch and confidence for the synthetic fixture within 50 cents",
+        "Model weights are downloaded at runtime only, never committed (privacy and licence check)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-017",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-014",
+        "P2-ANA-015",
+        "P2-ANA-016"
+      ],
+      "description": "Three-way pitch consensus: reject frames where estimators disagree by more than 50 cents; store per-frame confidence.",
+      "acceptance_tests": [
+        "Fixture with one estimator forced 100 cents off has those frames rejected",
+        "Rejected frame ratio reported in output"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-018",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-017"
+      ],
+      "description": "Parametric pitch-envelope fit (start, end, curvature, time constant) on confident tail frames, extrapolated backwards, with fit error reported.",
+      "acceptance_tests": [
+        "Synthetic exponential pitch fall recovers start, end and time constant within 5%",
+        "Fit error field present and below 10 cents RMS on clean fixtures"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-019",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-013"
+      ],
+      "description": "Spectrum-over-time features: centroid, rolloff, flatness, harmonic vs inharmonic energy, odd/even ratio, strongest resonant peaks over time.",
+      "acceptance_tests": [
+        "Square wave fixture has odd/even ratio above 10 and saw fixture below 2",
+        "Injected narrow bell at 700 Hz appears in the top resonant peaks"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-020",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-019"
+      ],
+      "description": "Resonance features: peak list of long-term average spectrum after harmonic removal; comb-notch spacing via cepstrum.",
+      "acceptance_tests": [
+        "Fixture with a comb filter of 2 ms delay yields notch spacing 500 Hz within 3%",
+        "Harmonic removal leaves an injected inharmonic peak"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-021",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-013"
+      ],
+      "description": "Time-structure features: onset envelope with secondary-onset detection and tail-length-to-beat ratio from the BPM in the name.",
+      "acceptance_tests": [
+        "Two-hit fixture with 1/16 spacing at 160 BPM detects offset within 2 ms and relative level within 1 dB",
+        "Beat ratio is null when BPM unknown"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-022",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-017"
+      ],
+      "description": "Tail modulation features: AM and FM rates and depths, offbeat bounce.",
+      "acceptance_tests": [
+        "Fixture with 25 Hz AM at 30% depth recovers rate within 1 Hz and depth within 5 points",
+        "FM fixture recovers deviation within 10%"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-023",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 3,
+      "depends_on": [
+        "P2-ANA-022"
+      ],
+      "description": "Optional joint time-frequency scattering experiment for AM/FM rate features, kept out of the fitting loop.",
+      "acceptance_tests": [
+        "Experiment script runs on fixtures and writes a result table",
+        "Test asserts fitting code never imports the scattering module"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-024",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-013"
+      ],
+      "description": "Stereo features: per-band side/mid ratio and mono crossover frequency.",
+      "acceptance_tests": [
+        "Fixture mono below 150 Hz and wide above yields crossover within 20 Hz",
+        "Mono file gives side/mid at -inf (or floor) in all bands"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-025",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 3,
+      "depends_on": [
+        "P2-ANA-018",
+        "P2-ANA-008"
+      ],
+      "description": "Key consistency: detected tail fundamental vs the key token in the name.",
+      "acceptance_tests": [
+        "Fixture named in key F with tail at 43.65 Hz is flagged consistent; one named in G flagged inconsistent",
+        "Output includes cents offset"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-026",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 3,
+      "depends_on": [
+        "P2-ANA-019"
+      ],
+      "description": "Embeddings (CLAP, OpenL3 or PANN) plus features for clustering only; cluster within and across styles; list outliers and likely mislabeled files.",
+      "acceptance_tests": [
+        "Cluster run on fixtures outputs outlier list with anonymised IDs only",
+        "Static test asserts no embedding or ViSQOL import in kicklab/fit"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-027",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-002",
+        "P2-ANA-018",
+        "P2-ANA-019"
+      ],
+      "description": "kicklab analyze runs all per-file analyses with a resumable feature cache and reports unreadable files without crashing.",
+      "acceptance_tests": [
+        "Interrupt and restart yields identical feature table",
+        "Corrupt file fixture is logged as unreadable and others complete"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-028",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-027",
+        "P2-ANA-009",
+        "P2-ANA-026"
+      ],
+      "description": "kicklab targets writes data/targets/<style>.json: median, IQR, 5th to 95th percentile per feature, 5 medoid anonymised IDs and outliers, with group weighting.",
+      "acceptance_tests": [
+        "JSON schema test on the fixture-driven output",
+        "Only anonymised IDs and statistics present; privacy scan passes on data/targets"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-ANA-029",
+      "phase": "P2",
+      "area": "analysis",
+      "priority": 2,
+      "depends_on": [
+        "P2-ANA-028"
+      ],
+      "description": "Targets produced for every style in the catalogue that has samples; styles without samples get an explicit 'no_samples' stub.",
+      "acceptance_tests": [
+        "Every style id from the keywords yaml has a file in data/targets",
+        "Stub files are marked no_samples true and are rejected by the loss validator"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-DOC-002",
+      "phase": "P2",
+      "area": "docs",
+      "priority": 1,
+      "depends_on": [
+        "P2-ANA-028"
+      ],
+      "description": "docs/02_analysis_report.md (public, anonymised IDs only) with per-style overlaid pitch curves, average spectrogram, feature table and hypothesis verdicts, plots in docs/img with no file or pack names; microwave, downtempo, klaplong/pingpong, barrel, tonal covered explicitly when samples exist.",
+      "acceptance_tests": [
+        "Report contains a section for each style in the catalogue",
+        "Privacy scan passes on docs/02_analysis_report.md and docs/img (including PNG text metadata)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P2-DOC-003",
+      "phase": "P2",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P2-DOC-002"
+      ],
+      "description": "MILESTONE 2: per-style findings and chosen DSP blocks per style written into the report and DECISIONS.",
+      "acceptance_tests": [
+        "PROGRESS has a Milestone 2 entry",
+        "DECISIONS has per-style entries stating confirmed, refuted or refined hypotheses"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-001",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-007"
+      ],
+      "description": "Automation lanes: 3 to 5 breakpoints with tension, targeting any parameter, over 0 to 4 beats or 0 to 2 s.",
+      "acceptance_tests": [
+        "Unit test: lane value at each breakpoint exact within 1e-6 and monotone between with positive tension",
+        "Lane length in beats converts correctly at 100 and 260 BPM (tempo-relative test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-002",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-001"
+      ],
+      "description": "Lane evaluation per-sample only while active and per-block otherwise, with no zipper noise on targeted parameters.",
+      "acceptance_tests": [
+        "Zipper test: sweep via lane on a gain produces no step above 0.01 between samples",
+        "Bench shows inactive lanes cost under 1% of an active lane"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-003",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-009",
+        "P3-DSP-001"
+      ],
+      "description": "Parametric EQ with up to 20 bells; TPT/ZDF SVF for automated bells (per-sample coefficients only while lane active), RBJ for static bells.",
+      "acceptance_tests": [
+        "Response of 20 static bells matches analytic cascade within 0.1 dB",
+        "Automated bell sweep 200 Hz to 900 Hz in 50 ms shows no clicks (max step below 0.02) and is stable at 192 kHz"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-004",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-011",
+        "P1-DSP-013"
+      ],
+      "description": "Remaining shapers: diode, waveshaper with selectable curves, inflator curve, sine fold, half-sine shaper, wavefolder, bitcrusher (ADAA on pre-quantiser).",
+      "acceptance_tests": [
+        "Each shaper has transfer-curve unit test against analytic reference within 1e-4",
+        "Each passes the aliasing sweep gate (-80 dBFS reference, -60 dBFS live)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-005",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-004",
+        "P1-DSP-014"
+      ],
+      "description": "Drawn waveshaper curve editor model: curve points to LUT with antiderivative rebuilt off the audio thread.",
+      "acceptance_tests": [
+        "Curve change triggers rebuild on the worker thread; audio thread only swaps a pointer (RTSan clean)",
+        "Identity curve passes signal within 1e-6"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-006",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-015"
+      ],
+      "description": "Static flanger/comb: fractional delay, key-tracked delay k/f0, Thiran allpass for static delays, 3rd-order Lagrange for modulated delays, feedback polarity switch.",
+      "acceptance_tests": [
+        "Notch spacing equals f0 for k=1 within 1% across notes F1 to C3",
+        "Thiran static delay accuracy within 0.01 sample; feedback stable for gain up to 0.95"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-007",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-004"
+      ],
+      "description": "Ring modulator with dry/wet and carrier ratio relative to the note.",
+      "acceptance_tests": [
+        "Sine in at f0 with ratio 2 produces sidebands at f0 and 3 f0 only (spectrum test)",
+        "Wet 0 is bit-identical to the input"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-008",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Allpass disperser: cascade of 2nd-order allpasses with group-delay bump, SIMD over 4 to 8 sections, up to 32 stages live and 128 in the reference render.",
+      "acceptance_tests": [
+        "Magnitude response flat within 0.01 dB; group delay bump at configured frequency within 5%",
+        "128-stage reference render stable (no NaN) at 192 kHz"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-009",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 3,
+      "depends_on": [
+        "P3-DSP-008"
+      ],
+      "description": "Static phaser: high-resonance allpass chain.",
+      "acceptance_tests": [
+        "Notch frequencies at predicted positions within 3% for a 6-stage chain",
+        "Stable for resonance at maximum setting"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-010",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-009"
+      ],
+      "description": "Resonator bank: 16 to 32 two-pole or TPT band-pass resonators tuned to note harmonics and a chosen scale, SIMD 8-wide.",
+      "acceptance_tests": [
+        "Impulse response peaks at the tuned frequencies within 1 cent",
+        "SIMD result equals scalar reference within 1e-6; 32-resonator bank bench within budget"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-011",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 3,
+      "depends_on": [
+        "P1-DSP-009"
+      ],
+      "description": "Channel vocoder with 16 to 24 bands and envelope followers (no FFT vocoder in live mode).",
+      "acceptance_tests": [
+        "Band count configurable 16 to 24 and band centres log-spaced within 1%",
+        "Carrier saw modulated by a decaying sine yields output envelope correlation above 0.9 per band"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-012",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 3,
+      "depends_on": [
+        "P1-DSP-009"
+      ],
+      "description": "Reference-render formant shifter via LPC or cepstral envelope warping.",
+      "acceptance_tests": [
+        "Shifting a synthetic vowel-like signal by +3 semitones moves the spectral envelope peak by 3 semitones within 0.5 semitone",
+        "Deterministic across runs"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-013",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 3,
+      "depends_on": [
+        "P3-DSP-012"
+      ],
+      "description": "Live formant approximation: 2 to 3 moving resonant band-passes approximating the reference result.",
+      "acceptance_tests": [
+        "Spectral-envelope distance to reference below the frozen tolerance for 5 test signals",
+        "Bench under 1% of one core at 48 kHz/128"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-014",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-001"
+      ],
+      "description": "Reverb: 8x8 FDN (Householder or Hadamard), modulated delays, per-line damping, dense first 50 ms with short prime delays 7 to 40 ms, 100% wet capable.",
+      "acceptance_tests": [
+        "Impulse response energy decay (RT60) matches target within 10% for 3 settings",
+        "Echo density in first 50 ms exceeds 1000 per second and no NaN over 10 s at 192 kHz"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-015",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-014",
+        "P1-DSP-011"
+      ],
+      "description": "Reverb with distortion inside the loop uses oversampling only (never ADAA in feedback) and stays stable.",
+      "acceptance_tests": [
+        "Static analysis test: ADAA shapers cannot be instantiated in a feedback template (compile-fail test)",
+        "Loop with drive at maximum stays bounded below 4.0 over 60 s of noise"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-016",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-014",
+        "P3-DSP-001"
+      ],
+      "description": "Reverb gain-automated gate: 100% wet reverb fed to distortion with gain lane low during punch and open after.",
+      "acceptance_tests": [
+        "Gate lane produces wet level below -40 dB during the first 20 ms and above -6 dB after 80 ms in test",
+        "No zipper noise on gate lane"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-017",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 3,
+      "depends_on": [
+        "P3-DSP-014"
+      ],
+      "description": "Dattorro plate reverb as an alternative colour.",
+      "acceptance_tests": [
+        "Impulse response decays smoothly with RT60 inside 10% of target",
+        "Selectable via reverb type param without a click (crossfade test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-018",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-009"
+      ],
+      "description": "Multiband dynamics, OTT-style, with upward-only mode (downward off).",
+      "acceptance_tests": [
+        "Upward-only mode never reduces any band level by more than 0.5 dB for a loud test signal",
+        "Crossover sum flat within 0.1 dB"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-019",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-DSP-009"
+      ],
+      "description": "Bus blocks: transient shaper, stereo widener with low bypass, mono-below-crossover (forces everything below about 200 Hz mono).",
+      "acceptance_tests": [
+        "Mono-below-crossover leaves side energy below 200 Hz under -60 dB for a wide input",
+        "Widener with low bypass leaves L=R below the bypass frequency"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-020",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-003",
+        "P3-DSP-004",
+        "P1-DSP-017"
+      ],
+      "description": "Reprocess passes: repeat an EQ/clip/distortion sub-chain N times as a first-class block.",
+      "acceptance_tests": [
+        "N=1..5 passes produce monotonically increasing odd-harmonic energy on a sine test",
+        "One oversampling pair per group regardless of N (unit test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-021",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004"
+      ],
+      "description": "Render and repitch: layer rendered at base note to a buffer, then varispeed per MIDI note with windowed-sinc polyphase interpolation (32 taps live, 64 to 128 reference, Kaiser beta about 8.5, 256 to 512 phases with linear interpolation, cutoff scaled when pitching up).",
+      "acceptance_tests": [
+        "Repitched 1 kHz sine up one octave has aliased energy below -80 dBFS (reference) and -60 dBFS (live)",
+        "Pitch error under 1 cent across 24 semitones"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-022",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-002",
+        "P3-DSP-021"
+      ],
+      "description": "Retrigger: second or Nth punch hit at a tempo-synced offset (1/16 and 1/8 start values) with level and pitch offset.",
+      "acceptance_tests": [
+        "Second hit appears at the programmed offset within 1 sample at 160 BPM",
+        "Level and pitch offsets verified by spectral analysis within 0.5 dB and 5 cents"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-023",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-010",
+        "P3-DSP-008"
+      ],
+      "description": "SIMD layer: xsimd or thin wrapper; SSE2 baseline on x64, NEON on arm64, AVX2 only behind runtime dispatch.",
+      "acceptance_tests": [
+        "Compile flags test confirms no /arch:AVX2 or -mavx2 in the baseline target",
+        "Dispatch test forces each path and outputs agree within 1e-6"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-024",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-001",
+        "P1-ENG-002"
+      ],
+      "description": "Tempo-relative lengths: tail hold and lanes can be specified in beats; downtempo/slowtempo kicks fill the beat at 100 to 140 BPM.",
+      "acceptance_tests": [
+        "Tail hold of 1 beat equals 600 ms at 100 BPM and 429 ms at 140 BPM within 1 ms",
+        "Cache key includes tempo only when a lane is tempo-synced (unit test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-025",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-002",
+        "P3-DSP-021"
+      ],
+      "description": "MIDI note sets tail pitch (key tracking) and punch pitch behaviour per layer settings; octave-down notes (D2..A#2 for uptempo) supported.",
+      "acceptance_tests": [
+        "Note F1 renders tail fundamental 43.65 Hz within 5 cents",
+        "Range test for notes 24..72 has no NaN"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-ENG-001",
+      "phase": "P3",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-002"
+      ],
+      "description": "Velocity maps to gain at playback and to timbre quantised into a few buckets.",
+      "acceptance_tests": [
+        "Bucket count in 2..4; velocity inside a bucket gives identical timbre buffers and different gain",
+        "Cache key includes bucket only if timbre mapping is nonzero"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-PAR-001",
+      "phase": "P3",
+      "area": "params",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-003",
+        "P1-PRE-001"
+      ],
+      "description": "Parameter registry: at most 128 to 256 automatable parameters, stable versioned IDs never renumbered, internal ones non-automatable, ranges, defaults, display resolution.",
+      "acceptance_tests": [
+        "tests/unit/test_param_registry.cpp asserts automatable count between 128 and 256 and unique IDs",
+        "Golden file of id-to-name map: renumbering fails the test (protected file)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-PAR-002",
+      "phase": "P3",
+      "area": "params",
+      "priority": 2,
+      "depends_on": [
+        "P3-PAR-001"
+      ],
+      "description": "Parameter schema freeze point before UI work: schema version tag recorded with an IDs snapshot test.",
+      "acceptance_tests": [
+        "Snapshot test passes and DECISIONS records the freeze",
+        "Adding a parameter appends a new ID only (test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-PRE-001",
+      "phase": "P3",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P3-PAR-001"
+      ],
+      "description": "Engine preset loader and saver using the registry; round-trips all parameters and metadata.",
+      "acceptance_tests": [
+        "Load, save, load yields byte-identical canonical JSON",
+        "Unknown parameter IDs in a file are ignored with a warning, missing IDs get defaults"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-PAR-003",
+      "phase": "P3",
+      "area": "params",
+      "priority": 2,
+      "depends_on": [
+        "P3-PAR-001"
+      ],
+      "description": "4 to 8 macros per style mapped to the parameters the analysis showed matter most (e.g. Growl = automated band-pass centre 300 to 900 Hz).",
+      "acceptance_tests": [
+        "Each style preset family declares macros; count between 4 and 8",
+        "Moving a macro changes at least one underlying parameter monotonically (test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-PRF-001",
+      "phase": "P3",
+      "area": "perf",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-023",
+        "P3-DSP-014",
+        "P3-DSP-003",
+        "P3-DSP-004",
+        "P3-DSP-021"
+      ],
+      "description": "Google Benchmark per DSP block (shapers, EQ, FDN, resonators, disperser, repitch, oversampling) with per-block time per sample recorded.",
+      "acceptance_tests": [
+        "bench/ contains a benchmark for each block and bench.json lists each",
+        "Cachegrind instruction counts stored as baseline for the +10% gate"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-026",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-019",
+        "P3-DSP-004",
+        "P3-DSP-020",
+        "P3-DSP-021",
+        "P3-DSP-007",
+        "P3-DSP-006"
+      ],
+      "description": "Aliasing gate for every nonlinear block and for the full chain: aliased energy below -80 dBFS reference and below -60 dBFS live on a 1 to 20 kHz 0 dBFS sweep.",
+      "acceptance_tests": [
+        "ctest -L aliasing lists one test per nonlinear block, all passing",
+        "Each test reports the measured dBFS value into the CI job summary"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-027",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-026"
+      ],
+      "description": "Numerics rules check: DC blockers after asymmetric stages and before the final clipper, denormal guard in feedback lines (1e-20 only where needed), no per-sample virtual dispatch.",
+      "acceptance_tests": [
+        "Test with decaying tail 10 s of every block shows CPU time within 1.5x of the non-denormal baseline",
+        "DC measured after each asymmetric shaper at the output is below 1e-3"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-ENG-001",
+      "phase": "P4",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-004",
+        "P3-DSP-021",
+        "P3-DSP-013",
+        "P1-DSP-016"
+      ],
+      "description": "Live renderer using the same algorithms with cheaper settings: IIR oversampling, ADAA1, fewer allpass stages, band-pass formants, 32-tap repitch.",
+      "acceptance_tests": [
+        "Live render of every preset finite and bounded",
+        "Live path never allocates after prepare (allocation guard test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-ENG-002",
+      "phase": "P4",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P4-ENG-001",
+        "P1-HAR-001"
+      ],
+      "description": "Equivalence tolerance: for every preset and a set of notes, live vs reference multi-resolution log-spectral distance below a calibrated threshold and peak sample difference below -40 dBFS on clean layers.",
+      "acceptance_tests": [
+        "tests/golden/tolerances.json holds the frozen thresholds",
+        "ctest -L equivalence passes for all presets and notes F1, A1, C2, G2"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-HAR-001",
+      "phase": "P4",
+      "area": "harness",
+      "priority": 2,
+      "depends_on": [
+        "P4-ENG-002"
+      ],
+      "description": "Tolerance calibration run once and frozen; recalibration prohibited without a DECISIONS entry (hook-protected file).",
+      "acceptance_tests": [
+        "DECISIONS has a calibration entry with metrics and margin",
+        "Pre-tool hook blocks edits to tolerances.json (test_hooks.py)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-001",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P3-PAR-001",
+        "P1-ENG-011",
+        "P3-ENG-001"
+      ],
+      "description": "Cache key: 64-bit xxHash3 of canonical snapshot (floats quantised to display resolution, sorted by stable ID) plus note, velocity bucket (only if timbre), sample rate, quality, DSP version, tempo (only if synced); full key stored for collision check.",
+      "acceptance_tests": [
+        "Same state hashes equal; changing any sound-affecting parameter changes the hash",
+        "Forced hash collision test shows full-key compare rejects the wrong entry"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-002",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-001"
+      ],
+      "description": "Cache storage with LRU, 32 MB cap per instance (about 768 KB per 2 s stereo float kick at 48 kHz).",
+      "acceptance_tests": [
+        "Inserting 100 kicks never exceeds 32 MB and evicts least recently used first",
+        "Size accounting matches buffer sizes exactly in test"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-003",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-002",
+        "P4-ENG-001"
+      ],
+      "description": "Note-on cache hit plays the buffer; cache miss processes through the live renderer and queues a background reference render.",
+      "acceptance_tests": [
+        "Hit output equals reference render bit-for-bit",
+        "Miss output equals live render and a reference job is enqueued"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-004",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-003"
+      ],
+      "description": "Never play a stale render for a different state.",
+      "acceptance_tests": [
+        "Test changes a parameter between note-ons: second note never uses the old buffer (compare to fresh live render)",
+        "Bounce simulation with parameter changes produces output equal to per-state live renders"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-005",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 2,
+      "depends_on": [
+        "P4-CCH-003"
+      ],
+      "description": "Debounce background renders: after a sound-affecting parameter change render only once parameters are stable for 150 to 250 ms; at most one pending render per instance; cancel stale.",
+      "acceptance_tests": [
+        "Automation storm of 1000 changes in 2 s enqueues at most 1 render after stability",
+        "Stale in-flight render is cancelled and discarded (test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-006",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 2,
+      "depends_on": [
+        "P4-CCH-003",
+        "P4-ENG-001"
+      ],
+      "description": "Automation inside a kick: if a sound-affecting change arrives before the voice ends, crossfade 5 ms from the cached buffer to the live renderer at the change point.",
+      "acceptance_tests": [
+        "Crossfade length 5 ms within 1 sample",
+        "No click: max sample step at crossfade below 0.1 at -6 dBFS"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-007",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-002"
+      ],
+      "description": "Lock-free SPSC queue for render handoff and a deferred-free queue so buffers are released off the audio thread.",
+      "acceptance_tests": [
+        "TSan clean stress test of 10 million items",
+        "Audio-thread consumer never frees memory (allocation guard asserts)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-008",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-007"
+      ],
+      "description": "One shared process-wide render pool for all instances (size max(1, cores/4)), below-normal priority on Windows without MMCSS, QoS utility on macOS, identical renders shared across instances by key.",
+      "acceptance_tests": [
+        "Two instances requesting the same key cause one render (counter test)",
+        "Pool size formula and priority settings asserted by unit test"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-009",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-003"
+      ],
+      "description": "Offline rendering: read isNonRealtime every processBlock; when true skip the queue and render reference quality synchronously; correctness never depends on the flag.",
+      "acceptance_tests": [
+        "Test with flag true yields reference-quality output on the first note",
+        "Test with flag false (host lying) still yields correct audio, differing only by quality within equivalence tolerance"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-010",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 2,
+      "depends_on": [
+        "P4-CCH-008"
+      ],
+      "description": "On state restore or sample-rate change invalidate the cache and pre-warm up to 12 most recently used notes of the current preset in the background.",
+      "acceptance_tests": [
+        "After restore, cache is empty then fills with at most 12 entries",
+        "Pre-warm does not block prepareToPlay (time under 5 ms)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CCH-011",
+      "phase": "P4",
+      "area": "cache",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-004",
+        "P4-CCH-006",
+        "P4-ENG-002"
+      ],
+      "description": "Fuzz test: 1000 random parameter/automation sequences; output equals a fresh live render within tolerance.",
+      "acceptance_tests": [
+        "ctest -L fuzz runs 1000 seeded sequences with seeds logged and all pass",
+        "Failing seed is printed and reproducible by a single command"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CI-001",
+      "phase": "P4",
+      "area": "ci",
+      "priority": 1,
+      "depends_on": [
+        "P4-ENG-001",
+        "P4-CCH-003"
+      ],
+      "description": "RealtimeSanitizer clean on the audio path in CI plus a debug-build allocation guard that asserts on audio-thread allocation.",
+      "acceptance_tests": [
+        "linux-quality.yml RTSan job green on host-simulator process() calls",
+        "Intentional malloc in a test branch triggers the guard (negative test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-CI-002",
+      "phase": "P4",
+      "area": "ci",
+      "priority": 2,
+      "depends_on": [
+        "P4-CCH-008"
+      ],
+      "description": "TSan on cache and threading tests with no data races between UI, render and audio threads.",
+      "acceptance_tests": [
+        "TSan job green on cache, pool and SPSC tests",
+        "Injected race fixture is detected (negative test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-001",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-003",
+        "P3-PRF-001"
+      ],
+      "description": "Host simulator in bench/ drives process() with MIDI notes at 48 kHz/128 and 64, measures per-block thread time (QueryThreadCycleTime on Windows) and reports p99.",
+      "acceptance_tests": [
+        "bench.json contains p99 per-block time fields",
+        "Measurement uses thread time not wall time (code check and unit test of timer)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-002",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-PRF-001"
+      ],
+      "description": "Cached playback budget: p99 per-block time under 0.3% of one core per instance at 48 kHz/128.",
+      "acceptance_tests": [
+        "bench host simulator p99 / (128/48000 s) below 0.003 on the reference machine",
+        "CI bench job fails the check above the budget"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-003",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-PRF-001"
+      ],
+      "description": "Idle budget: no note playing costs under 0.05% of one core.",
+      "acceptance_tests": [
+        "Host simulator idle p99 below 0.0005 of the block period",
+        "No denormal CPU spikes after a kick ends (p99 ratio idle-after-tail vs idle-fresh below 2)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-004",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-PRF-001",
+        "P4-ENG-001"
+      ],
+      "description": "Live renderer budget at 4x oversampling: under 5% of one core per instance.",
+      "acceptance_tests": [
+        "Host simulator forcing cache miss every note: p99 below 0.05 of the block period",
+        "Result recorded in docs/PROGRESS.md numbers section"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-005",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-008",
+        "P1-ENG-004"
+      ],
+      "description": "Background render time of a 2 s kick: under 60 ms standard and under 150 ms reference/HQ.",
+      "acceptance_tests": [
+        "Benchmark over all presets: max under 60 ms standard and under 150 ms reference",
+        "Reported per preset in bench.json"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-006",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 2,
+      "depends_on": [
+        "P4-CCH-002"
+      ],
+      "description": "Memory per instance under 64 MB including cache.",
+      "acceptance_tests": [
+        "Test fills cache to cap and measures process working-set delta below 64 MB",
+        "Budget recorded in PROGRESS"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P4-PRF-007",
+      "phase": "P4",
+      "area": "perf",
+      "priority": 3,
+      "depends_on": [
+        "P4-PRF-001"
+      ],
+      "description": "Reference machine description recorded in the repo (CPU, OS, compiler) and used by bench comparisons.",
+      "acceptance_tests": [
+        "docs/PERF.md or bench/MACHINE.md exists with CPU model and core count and no personal data",
+        "bench.json embeds the same identifier"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-001",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P3-PAR-002",
+        "P4-CCH-003",
+        "P0-BLD-003"
+      ],
+      "description": "JUCE AudioProcessor wrapper building VST3 (Windows, macOS) and Standalone with DSP in engine/ and only glue in plugin/.",
+      "acceptance_tests": [
+        "CI builds VST3 and Standalone artifacts on both platforms",
+        "grep confirms plugin/Source/plugin contains no DSP algorithms (review checklist script)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PAR-001",
+      "phase": "P5",
+      "area": "params",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-001",
+        "P3-PAR-001"
+      ],
+      "description": "Parameters exposed via APVTS from the registry; DSP reads through cached std::atomic<float>* once per block, no parameter listeners in DSP code.",
+      "acceptance_tests": [
+        "Host parameter count reported by pluginval at most 256",
+        "grep for addParameterListener in engine/ and dsp/ returns none"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PAR-002",
+      "phase": "P5",
+      "area": "params",
+      "priority": 1,
+      "depends_on": [
+        "P5-PAR-001"
+      ],
+      "description": "Sample-accurate automation implemented by splitting blocks at parameter-change offsets (VST3 point queues), not relying on framework behaviour.",
+      "acceptance_tests": [
+        "Test with a change at sample 77 of a 128 block shows the new value from sample 77 within 1 sample",
+        "Output independent of block split points within the sub-block tolerance"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PAR-003",
+      "phase": "P5",
+      "area": "params",
+      "priority": 1,
+      "depends_on": [
+        "P5-PAR-001"
+      ],
+      "description": "Parameter smoothing prevents zipper noise on continuous parameters while keeping sound-affecting changes cache-correct.",
+      "acceptance_tests": [
+        "Sweep of every smoothed parameter shows max sample step below 0.02 at -6 dBFS",
+        "Smoothing state resets on note-on only where documented"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-002",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-001",
+        "P1-ENG-002",
+        "P3-DSP-025"
+      ],
+      "description": "MIDI handling: monophonic note-on with key tracking, velocity to gain and timbre bucket, note-off behaviour, retrigger declick 2 to 5 ms.",
+      "acceptance_tests": [
+        "Host simulator MIDI test plays F1, A1, C2 and checks tail pitch within 5 cents",
+        "Retrigger crossfade click test passes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-003",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 2,
+      "depends_on": [
+        "P5-PLG-001",
+        "P1-DSP-016"
+      ],
+      "description": "Report IIR oversampling latency (whole samples) via setLatencySamples, constant across quality modes by padding to the maximum.",
+      "acceptance_tests": [
+        "Reported latency equal in eco, standard and HQ",
+        "Impulse alignment test: kick onset at note-on sample plus reported latency within 0 samples"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-004",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P5-PAR-001",
+        "P3-PRE-001"
+      ],
+      "description": "Versioned full state save/restore of parameters, preset metadata and UI-independent data; old versions migrate.",
+      "acceptance_tests": [
+        "Round trip produces identical canonical state and identical render hash",
+        "Migration test loads a stored v1 fixture state in later versions (fixture committed)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-005",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-004"
+      ],
+      "description": "State survives sample-rate changes, re-prepareToPlay, and instances created only for rendering without ever opening the editor.",
+      "acceptance_tests": [
+        "Test sequence: load state, change sample rate 44.1 to 96 kHz, prepare again, render: matches reference render at the new rate",
+        "Headless instance without editor renders correctly"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-006",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 2,
+      "depends_on": [
+        "P5-PLG-005"
+      ],
+      "description": "Instance without editor never touches UI classes and does not allocate UI resources.",
+      "acceptance_tests": [
+        "Test constructs processor and renders with no Editor created and no message-thread dependency",
+        "Static check: processor translation units do not include editor headers"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PRV-001",
+      "phase": "P5",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-001"
+      ],
+      "description": "No telemetry and no network access in the plugin.",
+      "acceptance_tests": [
+        "Link check: plugin binary imports no networking libraries (dumpbin/otool script test)",
+        "grep for http, socket and curl in plugin sources returns none"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PRE-001",
+      "phase": "P5",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P3-PRE-001",
+        "P5-PLG-001"
+      ],
+      "description": "Preset manager: browse by family and style, search, favourites, unverified badge data, load of bundled preset JSON from binary resources.",
+      "acceptance_tests": [
+        "Search 'zaag' returns all zaag-family presets",
+        "Favourites persist in user settings and not in preset JSON"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PAR-004",
+      "phase": "P5",
+      "area": "params",
+      "priority": 2,
+      "depends_on": [
+        "P3-PAR-003",
+        "P5-PAR-001"
+      ],
+      "description": "Macro engine wired to parameters with per-style mapping and range scaling, automatable as host parameters.",
+      "acceptance_tests": [
+        "Automating a macro in the host simulator moves mapped parameters per mapping within 1e-4",
+        "Macro state saved and restored"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PRE-002",
+      "phase": "P5",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P5-PRE-001",
+        "P3-PAR-001"
+      ],
+      "description": "Roll engine: samples a new preset from the fitted per-style parameter distributions within musical ranges.",
+      "acceptance_tests": [
+        "1000 rolls per style all pass schema validation and stay inside parameter ranges",
+        "Seeded rolls are reproducible"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-007",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 3,
+      "depends_on": [
+        "P5-PAR-004"
+      ],
+      "description": "Recordable macro motion (UX idea from competitors) stored in state, offline-deterministic.",
+      "acceptance_tests": [
+        "Record then play back reproduces the same macro curve within 1e-3",
+        "Rendered result equals live render equivalence tolerance"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-008",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-009",
+        "P5-PLG-001"
+      ],
+      "description": "Same sound in realtime and offline rendering (failure mode check).",
+      "acceptance_tests": [
+        "Host simulator offline versus realtime for all presets: equal within equivalence tolerance, equal bit-for-bit in reference mode",
+        "Behaviour holds when isNonRealtime is wrongly false"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-009",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-001",
+        "P4-CI-001"
+      ],
+      "description": "No locks, allocations, logging, I/O or syscalls on the audio thread in the full plugin processBlock; no repaint triggered from the audio thread.",
+      "acceptance_tests": [
+        "RTSan on the standalone process with MIDI input passes",
+        "grep for repaint and triggerAsyncUpdate in processBlock call graph returns none"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PLG-010",
+      "phase": "P5",
+      "area": "plugin",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-001",
+        "P5-PLG-004",
+        "P5-PLG-003"
+      ],
+      "description": "pluginval strictness 10 passes for VST3 on Windows and macOS in CI.",
+      "acceptance_tests": [
+        "CI step 'pluginval --strictness-level 10' exits 0 on both platforms",
+        "pluginval log attached to the job summary"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PAR-005",
+      "phase": "P5",
+      "area": "params",
+      "priority": 2,
+      "depends_on": [
+        "P5-PAR-001",
+        "P5-PLG-004"
+      ],
+      "description": "Old sessions keep loading: parameter IDs stable across versions.",
+      "acceptance_tests": [
+        "Test loads golden state captured at schema freeze and compares param values after load",
+        "CI fails if ID snapshot test changes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PRF-001",
+      "phase": "P5",
+      "area": "perf",
+      "priority": 2,
+      "depends_on": [
+        "P5-PLG-004"
+      ],
+      "description": "Load plus state restore under 200 ms to playable.",
+      "acceptance_tests": [
+        "Timing test constructs processor, restores a heavy state and plays the first note: wall time below 200 ms",
+        "Cache pre-warm happens in background, not in this path"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-PRF-002",
+      "phase": "P5",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-CCH-008",
+        "P5-PLG-001"
+      ],
+      "description": "20 instances in one host simulator run with no dropouts at 64 samples.",
+      "acceptance_tests": [
+        "Simulator with 20 instances and a note per beat at 150 BPM for 5 minutes: zero blocks over the block period",
+        "p99 total per-block time below 50% of the block period"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-DOC-001",
+      "phase": "P5",
+      "area": "docs",
+      "priority": 3,
+      "depends_on": [
+        "P5-PLG-001"
+      ],
+      "description": "docs/03_ableton_checklist.md: load in Live 12 and Live 13 beta, MIDI clip in key, tempo changes, freeze/flatten, export, save/reload, macro automation, CPU at 48 kHz/128 and 64.",
+      "acceptance_tests": [
+        "File contains each listed checklist item as a checkbox",
+        "File states tests are manual and never block progress"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-001",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 1,
+      "depends_on": [
+        "P1-ENG-010",
+        "P2-ANA-028",
+        "P2-ANA-011"
+      ],
+      "description": "Fitting loss part 1: LUFS normalisation of both signals, time-weighted multi-resolution log-magnitude STFT (FFT 256/1024/4096, tok weighted up) and multi-resolution mel L1.",
+      "acceptance_tests": [
+        "Loss of identical signals is 0 and invariant to gain changes within 1e-3",
+        "Loss monotone under increasing spectral perturbation in pytest"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-002",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-001",
+        "P2-ANA-018",
+        "P2-ANA-012"
+      ],
+      "description": "Fitting loss part 2: pitch-curve L1 in cents on confident frames, RMS-envelope L1 in dB, small centroid and MFCC-statistics terms; compare against medoid references and target ranges.",
+      "acceptance_tests": [
+        "Unit test for each term against hand-computed values",
+        "Loss against a set of medoids takes min or weighted mean as documented"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-003",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-002",
+        "P2-ANA-029"
+      ],
+      "description": "Loss validation (CI gate): per style the loss ranks the true target in the top 5 among 100 same-style distractors at 90% or better.",
+      "acceptance_tests": [
+        "Report per-style retrieval accuracy at least 0.90 or the style is flagged and the fit blocked",
+        "Gate runs in python.yml on fixtures and nightly on real targets locally"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-004",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-002",
+        "P1-ENG-010",
+        "P3-PRE-001"
+      ],
+      "description": "CMA-ES with IPOP restarts (population 4 + 3 ln n doubled per restart), parallel across cores, initialised from analysis (start/end note, drop time, harmonic profile, resonance peaks, retrigger offset).",
+      "acceptance_tests": [
+        "Recovery test: fit a preset rendered by the synth itself with 15 active parameters; loss below 1e-2 of initial",
+        "Initial mean taken from analysis output (unit test, not random)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-005",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-004",
+        "P3-PAR-001"
+      ],
+      "description": "Per-style active parameter subset of about 15 to 40 parameters, constrained to musical ranges.",
+      "acceptance_tests": [
+        "Each style config has between 15 and 40 active parameters",
+        "Fit never writes outside ranges (property test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-006",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-004",
+        "P3-PRF-001"
+      ],
+      "description": "CPU-cost penalty so the fit does not choose costly options.",
+      "acceptance_tests": [
+        "Fit with penalty has live-render cost at most that of the unpenalised fit on the synthetic test",
+        "Penalty weight stored in config"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-007",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-004"
+      ],
+      "description": "Optional Bayesian optimisation polish for 5 to 10 continuous parameters only.",
+      "acceptance_tests": [
+        "Polish step reduces or keeps loss on synthetic task",
+        "Raises if more than 10 parameters supplied"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-008",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-004"
+      ],
+      "description": "Keep several diverse good solutions per style as preset variations and store fitted per-style parameter distributions for Roll.",
+      "acceptance_tests": [
+        "Each fitted style outputs at least 3 variations with pairwise parameter distance above a threshold",
+        "Distribution file consumed by roll engine test"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRV-001",
+      "phase": "P6",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P1-PRE-001",
+        "P6-FIT-004"
+      ],
+      "description": "Fitted presets are parameter JSON only: no audio, paths or file names; fit logs stay in git-ignored locations.",
+      "acceptance_tests": [
+        "Privacy scan on plugin/presets passes",
+        "Schema validator rejects any non-parameter payload"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-009",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-003",
+        "P1-ENG-004"
+      ],
+      "description": "Catch2/pytest render-vs-target test: each shipped preset renders within the style's target ranges (pitch start/end, tail length, centroid).",
+      "acceptance_tests": [
+        "Test runs for all presets, tolerance from data/targets, fails with the offending feature named",
+        "Unverified styles without samples use construction-based expected ranges from the brief"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-FIT-010",
+      "phase": "P6",
+      "area": "fitting",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-008"
+      ],
+      "description": "A/B listening packs under renders/ab/<style>/ with listen.md listing the 3 to 5 closest reference paths (paths only, no copies) and an HTML page with side-by-side spectrograms generated at view time.",
+      "acceptance_tests": [
+        "Pack generation writes only under renders/ (git-ignored)",
+        "listen.md contains no copied audio and the HTML page references plugin renders only"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-DOC-001",
+      "phase": "P6",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-010",
+        "P6-FIT-003"
+      ],
+      "description": "docs/LISTENING_TODO.md lists the presets furthest from their targets so Joan reviews those first; no waiting for listening notes.",
+      "acceptance_tests": [
+        "File lists presets ordered by final loss descending with anonymised IDs only",
+        "Privacy scan passes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-DOC-002",
+      "phase": "P6",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P6-DOC-001",
+        "P6-FIT-008"
+      ],
+      "description": "MILESTONE 3: all style presets fitted; distances and retrieval accuracy per style in PROGRESS.",
+      "acceptance_tests": [
+        "PROGRESS table has one row per style with final loss and retrieval accuracy",
+        "Every preset file in plugin/presets has a corresponding row"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-001",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Euphoric / climax hardstyle (~150 BPM, cleaner, warmer, softer front, tail pitched per note, sine/909 source, EQ before distortion, resample): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/euphoric_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'euphoric' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-002",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Reverse bass hardstyle (saw/square, LPF 250 to 400 Hz, distortion before filter, mono, offbeat woof): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/reversebass_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'reversebass' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-003",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Mid-intro hardstyle (punch only, sine through very fast pitch envelope, optional saw tail): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/midintro_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'midintro' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-004",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Laser hardstyle (linear pitch envelope pew, open pitch decay, allpass dispersion near 380 Hz): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/laser_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'laser' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-005",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Hardpsy (hardstyle tail gated to short notes, 1/16 or triplet pattern): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/hardpsy_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'hardpsy' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-006",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Screech / FX kick (peak EQ 400 to 1000 Hz, heavy distortion or resonant band-pass, reverb): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/screech_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'screech' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-007",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Early hardstyle (~140 BPM, bouncier, minimal, less distortion): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/earlyhard_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'earlyhard' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-008",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Raw general (155 to 160+ BPM, heavy distortion, long dissonant tail, Growl macro band-pass sweep 300 to 900 Hz): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/raw_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'raw' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-009",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Gated raw (no pitched tail, rumble under wide atonal punch, abrupt cut, 100% wet gated reverb, hard clip): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/gated_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'gated' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-010",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Industrial / hollow raw (sine click plus rumble, hollowing phaser and 300 Hz cut, wavefolder on punch): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/industrial_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'industrial' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-011",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Kloenk / PVC raw (monotone saw punch, bass flanger as filter, ring mod, gated rumble tail via 100% wet reverb): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/kloenk_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'kloenk' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-012",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Zaag raw (saturated saw tail, 15 to 20 narrow bells, mono below 200 Hz, one bell automated for the punch): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/zaag_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'zaag' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-013",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Color / rainbow raw and color zaag (gated, allpass hollowing, resonator bank or vocoder tuned to scale, formant shift): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/color_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'color' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-014",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Tonal raw (static phaser, sine shapers and half-sine waveshaping, tuned resonator bank): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/tonal_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'tonal' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-015",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Klaplong / pingpong raw (Punch retrigger at tempo-synced offset, start 1/16 and 1/8, level and pitch offset fitted from secondary-onset data): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/klaplong_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'klaplong' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-016",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Barrel raw (tube-like comb or resonator plus bright tail end, hypothesis decided by clustering and comb analysis): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/barrel_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'barrel' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-017",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Gabber (150 to 200 BPM, 909-style long decay overdriven to near square, mono, single layer): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/gabber_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'gabber' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-018",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Millennium (160 to 180 BPM, distorted with heavy reverb as part of the kick): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/millennium_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'millennium' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-019",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Mainstream hardcore (165 to 180 BPM, very wide, intense, buzzy): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/mainstream_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'mainstream' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-020",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Frenchcore (~200 BPM, half punch half bass, fully distorted buzzy monotone tail, mono sub, resonant sub band automation): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/frenchcore_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'frenchcore' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-021",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 1,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Uptempo general (190 to 260 BPM, notes D2 to A#2, osc randomisation zero, sub sine on osc A, soft clipper last, repeated EQ step 3 to 4 times): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/uptempo_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'uptempo' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-022",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Uptempo bounce (2 osc 2 octaves down, 2x hard square and 2x soft clip, LFO on second EQ gain -9 to +24 dB, 1/4 LFO on sub): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/bounce_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'bounce' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-023",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Uptempo zaag (as bounce with shorter lower LFO, saw-like, little sub, fast attack): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/upzaag_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'upzaag' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-024",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Piep / peep uptempo (high-pitched resonant punch, static phaser as filter, 3rd osc octaves up with level LFO): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/piep_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'piep' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-025",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Helicopter (transient-less zaag whose punch retriggers several times per beat): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/helicopter_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'helicopter' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-026",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Krach / Deutscher Krach (saw tail with long hold, Sub-knock lane: automated sub bell cut 6 to 24 dB over 5 to 40 ms; tempo uncertain 130 to 220): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/krach_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'krach' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-027",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Microwave / Deutsche (~160 BPM, buzzy digital robotic, fast wavetable or FM movement, 2 to 3 kHz bell, very hard clipping): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/microwave_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'microwave' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-028",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 2,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Downtempo / Slowtempo (100 to 140 BPM, uptempo chain with tempo-relative tail hold in beats filling the beat): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/downtempo_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'downtempo' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-029",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Terrorcore / speedcore (above 230 BPM, near-square overdrive, optional bitcrusher): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/terrorcore_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'terrorcore' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-030",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Crossbreed (~175 BPM, hard distorted 4/4 kick, strict sub ownership): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/crossbreed_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'crossbreed' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-031",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Industrial hardcore (150 to 200 BPM gabber kick plus industrial noise textures): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/indhardcore_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'indhardcore' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-032",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Adjacent: hard techno main plus rumble (kick send into 3 to 5 s reverb, heavy distortion after, LPF, mono): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/hardtechno_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'hardtechno' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-033",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Adjacent: reverse bass techno kick: hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/revtechno_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'revtechno' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-034",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Adjacent: schranz (attack, body and rumble layers): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/schranz_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'schranz' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-035",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Adjacent: hardtek (FR): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/hardtek_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'hardtek' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-036",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Adjacent: hardtekk (DE): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/hardtekk_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'hardtekk' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P6-PRE-037",
+      "phase": "P6",
+      "area": "presets",
+      "priority": 3,
+      "depends_on": [
+        "P6-FIT-005",
+        "P1-PRE-001",
+        "P6-FIT-003"
+      ],
+      "description": "Preset family for Adjacent: jumpstyle (bouncy 909 plus clap): hand-written preset from BRIEF section 4 construction, at least 3 fitted variations, 4 to 8 macros, metadata verified true only if the library has sample evidence, else verified false.",
+      "acceptance_tests": [
+        "plugin/presets/jumpstyle_*.json validate against the preset schema and render finite, bounded, DC-free output for notes F1 to C2 (Catch2 plus render_cli)",
+        "render-vs-target test passes for style 'jumpstyle' (tail pitch, BPM-relative length and spectral centroid inside target or documented construction ranges) and its row exists in PROGRESS with loss and retrieval accuracy",
+        "metadata.verified is false when no samples exist for the style and the preset family file contains no audio, paths or file names (privacy scan)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-001",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 1,
+      "depends_on": [
+        "P3-PAR-002",
+        "P5-PLG-001"
+      ],
+      "description": "Theme object with only the palette: black tints, white text 90%/60%, orange ff6e00 accent, yellow ffe135 secondary (on black only), green 01b308 state only; 2 to 3 px outlines, flat, no gradients.",
+      "acceptance_tests": [
+        "Unit test lists theme colours and asserts each is in the allowed palette set or a tint/opacity of it",
+        "Contrast test: all text/background pairs at least 4.5:1 (computed in tests/unit/test_theme_contrast.cpp)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-002",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-001"
+      ],
+      "description": "Bundled fonts via BinaryData: bold display face for headers and style names, Inter or similar with tabular figures; licences recorded in docs/LICENSES.md.",
+      "acceptance_tests": [
+        "LICENSES.md has a row per font with SIL OFL or similar",
+        "Value readouts use tabular figures (screenshot width test: digits 0 to 9 equal advance)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-003",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 1,
+      "depends_on": [
+        "P7-UI-001",
+        "P7-UI-002"
+      ],
+      "description": "Static PNG mockups at 100% and 200% for states kick playing, block panel open and preset browser open, rendered with the real theme into docs/img/ui/ and self-checked for contrast, alignment and clipping.",
+      "acceptance_tests": [
+        "Six PNGs exist (3 states x 2 scales) and a script checks no component bounds exceed the window",
+        "docs/img/ui contains no text with paths (privacy scan, incl. PNG metadata)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-004",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-003",
+        "P5-PRE-001"
+      ],
+      "description": "Header: mascot, preset browser, Roll, A/B compare, undo/redo, quality selector, render status and CPU meter.",
+      "acceptance_tests": [
+        "UI test instantiates the editor headless and finds each control by accessibility title",
+        "Roll button triggers the roll engine once per click (test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-005",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 1,
+      "depends_on": [
+        "P7-UI-003",
+        "P4-CCH-003"
+      ],
+      "description": "Centre display: waveform of the current kick with pitch curve overlaid in orange and tok/punch/tail boundaries marked; redrawn only when a new render lands.",
+      "acceptance_tests": [
+        "Redraw counter test: 100 note-ons without a new render cause 0 waveform repaints",
+        "Boundary markers positions match engine segmentation within 1 ms"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-006",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-005"
+      ],
+      "description": "Editable pitch-curve nodes that write back to the pitch envelope parameters.",
+      "acceptance_tests": [
+        "Dragging a node updates the parameter value to the expected value within display resolution",
+        "Undo restores the previous value"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-007",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-005",
+        "P3-DSP-001"
+      ],
+      "description": "Automation lanes editor over the kick time axis (3 to 5 breakpoints with tension).",
+      "acceptance_tests": [
+        "Adding a 6th breakpoint is rejected; tension drag changes parameter within range",
+        "Lane length toggles beats and seconds"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-008",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-003",
+        "P1-ENG-003"
+      ],
+      "description": "Layer strip: cards for Tok, Punch, Tail, Rumble, Bus listing blocks as compact toggles with a green dot when enabled (and a non-colour state cue).",
+      "acceptance_tests": [
+        "Toggle changes the matching block enable parameter",
+        "Disabled state differs by shape or text as well as colour (screenshot test)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-009",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-008"
+      ],
+      "description": "Clicking a block opens its parameters in a side panel.",
+      "acceptance_tests": [
+        "UI test: clicking each block id opens a panel listing exactly the block's parameters",
+        "Panel focus order follows keyboard traversal"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-010",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 1,
+      "depends_on": [
+        "P7-UI-001",
+        "P5-PAR-004"
+      ],
+      "description": "Macro row: 4 to 8 large knobs with labels and mappings per style.",
+      "acceptance_tests": [
+        "Switching style updates labels to the style's macro names",
+        "Knob count between 4 and 8 for every preset"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-011",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 1,
+      "depends_on": [
+        "P7-UI-001",
+        "P5-PAR-001"
+      ],
+      "description": "Control interactions: double-click reset, Ctrl-drag fine, mouse wheel, right-click for MIDI learn and reset, typeable values.",
+      "acceptance_tests": [
+        "Headless UI test simulates each gesture and checks the value change (reset to default, fine step 10x smaller)",
+        "Typed value out of range clamps and shows the clamped value"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-012",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-011"
+      ],
+      "description": "Accessibility: titles and value text on every control and keyboard focus traversal.",
+      "acceptance_tests": [
+        "Test walks all controls and asserts non-empty accessibility title and value text",
+        "Tab order covers every control exactly once"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-013",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-004",
+        "P7-UI-005",
+        "P7-UI-008",
+        "P7-UI-010"
+      ],
+      "description": "Default 960 x 620, resizable 75% to 200%, crisp at 100 to 200% Windows DPI.",
+      "acceptance_tests": [
+        "Editor size constraints min 720x465 and max 1920x1240 asserted",
+        "Screenshots at 100%, 150%, 200% scale show no clipped components (script check)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-014",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 1,
+      "depends_on": [
+        "P7-UI-013"
+      ],
+      "description": "UI performance: native JUCE components only (no WebView), static layers cached as images invalidated only on resize or scale change, single VBlankAttachment for playhead and mascot stopped when nothing animates, atomic dirty flag, no timers when idle.",
+      "acceptance_tests": [
+        "Grep for WebBrowserComponent returns none",
+        "Idle UI test: after 5 s with no changes, timer count is 0 and repaint count is 0"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-PRF-001",
+      "phase": "P7",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P7-UI-014"
+      ],
+      "description": "UI idle CPU under 0.5%.",
+      "acceptance_tests": [
+        "Process-level CPU sampling over 30 s with the editor open and idle averages below 0.5% of one core",
+        "Result recorded in PROGRESS numbers section"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-015",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-014",
+        "P5-PLG-009"
+      ],
+      "description": "No repaint storms and no repaint from the audio thread (failure mode check).",
+      "acceptance_tests": [
+        "Test counts repaints during 60 s of automation: no more than 60 per second",
+        "Static check: audio-thread callers never call repaint or setValue on components"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-016",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 3,
+      "depends_on": [
+        "P7-UI-004"
+      ],
+      "description": "Vector placeholder mascot in the palette loaded from one replaceable SVG; one short reaction (about 120 ms) per hit, toggleable, no animation when idle or hidden; FOR_JOAN notes real artwork needed.",
+      "acceptance_tests": [
+        "Replacing the SVG asset requires no code change (test swaps the file)",
+        "Idle mascot animation frame count is 0 over 5 s and reaction lasts 120 ms within 20 ms"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-017",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P5-PRE-001",
+        "P7-UI-004"
+      ],
+      "description": "Preset browser UI by family and style with search, favourites, unverified badge (small badge) and verified green mark.",
+      "acceptance_tests": [
+        "Search filters list live; unverified presets show the badge with text",
+        "Favourite toggle persists"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-018",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 3,
+      "depends_on": [
+        "P7-UI-004",
+        "P5-PLG-004"
+      ],
+      "description": "A/B compare and undo/redo for parameter changes.",
+      "acceptance_tests": [
+        "A/B toggle swaps two full states and the render matches each",
+        "Undo then redo returns to identical state hash"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-019",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 3,
+      "depends_on": [
+        "P7-UI-004",
+        "P4-CCH-008"
+      ],
+      "description": "Render status indicator (ready in green with a text label, rendering) and quality selector.",
+      "acceptance_tests": [
+        "Status changes to ready after a background render completes (test)",
+        "Quality change updates cache key and invalidates stale entries"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-020",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-003",
+        "P7-UI-013"
+      ],
+      "description": "Final UI screenshots at 100% and 200% in docs/img/ui/ reproduce the mockups and are visually checked.",
+      "acceptance_tests": [
+        "Pixel-difference script against mockups below a documented threshold",
+        "Self-check notes in PROGRESS about contrast and alignment"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-REL-001",
+      "phase": "P8",
+      "area": "release",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-010",
+        "P0-CI-006"
+      ],
+      "description": "Windows packaging: Inno Setup installer installing to the common VST3 folder plus a zip.",
+      "acceptance_tests": [
+        "Release workflow produces installer and zip artifacts",
+        "Installer script installs the .vst3 to the system VST3 location in a silent test on the runner"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-REL-002",
+      "phase": "P8",
+      "area": "release",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-010",
+        "P0-CI-006"
+      ],
+      "description": "macOS packaging: universal .vst3 in a .pkg via pkgbuild/productbuild plus a zip.",
+      "acceptance_tests": [
+        "lipo -info reports arm64 and x86_64 for the binary",
+        "pkg contents list contains the vst3 bundle"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-REL-003",
+      "phase": "P8",
+      "area": "release",
+      "priority": 2,
+      "depends_on": [
+        "P8-REL-001",
+        "P8-REL-002"
+      ],
+      "description": "SHA-256 checksums published with the release.",
+      "acceptance_tests": [
+        "Release assets include a checksums file verifying every asset",
+        "sha256sum -c passes in the workflow"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-REL-004",
+      "phase": "P8",
+      "area": "release",
+      "priority": 3,
+      "depends_on": [
+        "P0-CI-006"
+      ],
+      "description": "Signing and notarization steps scaffolded (Apple Developer ID plus notarization; Windows Azure Artifact Signing or SignPath OSS) and skipped without secrets; secret names listed in FOR_JOAN.",
+      "acceptance_tests": [
+        "Workflow dry run without secrets skips signing steps and succeeds",
+        "FOR_JOAN lists each secret name needed and contains no values"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-REL-005",
+      "phase": "P8",
+      "area": "release",
+      "priority": 2,
+      "depends_on": [
+        "P0-CI-006"
+      ],
+      "description": "Release notes generated from conventional commits with no AI attribution.",
+      "acceptance_tests": [
+        "Generated notes for a test range list feat and fix entries",
+        "Attribution check passes on the generated notes"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-HAR-001",
+      "phase": "P8",
+      "area": "harness",
+      "priority": 1,
+      "depends_on": [
+        "P5-PLG-009",
+        "P4-CCH-011",
+        "P7-UI-015",
+        "P5-PLG-008",
+        "P3-DSP-027",
+        "P5-PLG-005"
+      ],
+      "description": "Failure-mode audit from BRIEF 13.7: explicit checks for allocation/locking in processBlock, denormal spikes, aliasing, ADAA in feedback, zipper noise, data races, repaint storms, state reload, realtime vs offline, stale cache, buffer-size dependence, phase randomness and weakened tests.",
+      "acceptance_tests": [
+        "tests/scripts/test_failure_modes.py maps each of the 12 failure modes to a named passing test id",
+        "git log check: no commit modified tests/golden/** or tolerances.json outside DECISIONS-recorded recalibration"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-PRV-001",
+      "phase": "P8",
+      "area": "privacy",
+      "priority": 1,
+      "depends_on": [
+        "P0-PRV-003",
+        "P2-DOC-002",
+        "P6-PRV-001",
+        "P7-UI-003"
+      ],
+      "description": "Final privacy audit of the whole repo history and release artifacts: no library paths, names, audio, secrets, em dashes or attribution.",
+      "acceptance_tests": [
+        "scripts/privacy_scan.py --all and --history both exit 0",
+        "Strings scan of release VST3 and installers shows no drive paths or library names"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-DOC-001",
+      "phase": "P8",
+      "area": "docs",
+      "priority": 2,
+      "depends_on": [
+        "P6-DOC-002",
+        "P6-DOC-001",
+        "P5-DOC-001"
+      ],
+      "description": "Documentation deliverables complete: PROGRESS final summary (what works, limitations), DECISIONS, LISTENING_TODO, 03_ableton_checklist, 02_analysis_report, FOR_JOAN (admin commands, signing secrets, mascot artwork, Live rescan), LICENSES.",
+      "acceptance_tests": [
+        "Each of the six files exists, is non-empty and has no U+2014",
+        "FOR_JOAN contains the install_vst3 admin command and Live rescan instruction"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-DOC-002",
+      "phase": "P8",
+      "area": "docs",
+      "priority": 3,
+      "depends_on": [
+        "P8-DOC-001"
+      ],
+      "description": "README final with build, usage, licence obligations, list of supported styles and the statement that no samples are included.",
+      "acceptance_tests": [
+        "README lists every style family in the catalogue",
+        "Links in README resolve (link check script)"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-PRF-001",
+      "phase": "P8",
+      "area": "perf",
+      "priority": 1,
+      "depends_on": [
+        "P4-PRF-002",
+        "P4-PRF-003",
+        "P4-PRF-004",
+        "P4-PRF-005",
+        "P4-PRF-006",
+        "P7-PRF-001",
+        "P5-PRF-001",
+        "P5-PRF-002"
+      ],
+      "description": "All BRIEF 9b budgets measured on the release candidate and recorded in PROGRESS with the reference machine.",
+      "acceptance_tests": [
+        "PROGRESS table has all 8 budget rows with measured values within budget",
+        "bench.yml run on the release commit is green"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P8-REL-006",
+      "phase": "P8",
+      "area": "release",
+      "priority": 1,
+      "depends_on": [
+        "P8-PRF-001",
+        "P8-HAR-001",
+        "P8-PRV-001",
+        "P8-DOC-001",
+        "P8-REL-003",
+        "P6-DOC-002",
+        "P7-UI-020"
+      ],
+      "description": "Tag v0.1.0 and release.yml publishes the GitHub Release for Windows and macOS with notes and checksums.",
+      "acceptance_tests": [
+        "gh release view v0.1.0 lists Windows installer, Windows zip, macOS pkg, macOS zip and checksums",
+        "pluginval strictness 10 passed in the release workflow run"
+      ],
+      "passes": false
+    }
+  ]
+}

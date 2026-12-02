@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kicklab"
+version = "0.1.0"
+description = "Offline analysis of reference kicks for KicksMachine style presets"
+requires-python = ">=3.12"
+license = "AGPL-3.0-only"
+
+[project.scripts]
+kicklab = "kicklab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["kicklab*"]
+exclude = ["kicklab.tests*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["kicklab/tests"]

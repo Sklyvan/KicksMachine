@@ -1,0 +1,45 @@
+"""Private configuration: library root and private data locations.
+
+The library root comes from ``KICKLAB_LIBRARY_ROOT`` or ``data/private/library_root.txt``
+(git-ignored). It must never be written to any committed file.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PRIVATE_DIR = REPO_ROOT / "data" / "private"
+PRIVATE_DOCS_DIR = REPO_ROOT / "docs" / "private"
+TARGETS_DIR = REPO_ROOT / "data" / "targets"
+
+
+def library_root() -> Path | None:
+    """Return the reference library root, or ``None`` if it is not configured.
+
+    Returns
+    -------
+    Path or None
+        Absolute path of the read-only sample library.
+    """
+    env = os.environ.get("KICKLAB_LIBRARY_ROOT", "").strip()
+    if env:
+        return Path(env)
+    cfg = PRIVATE_DIR / "library_root.txt"
+    if cfg.is_file():
+        value = cfg.read_text(encoding="utf-8").strip()
+        return Path(value) if value else None
+    return None
+
+
+def is_inside_library(path: Path) -> bool:
+    """Return True if ``path`` lies inside the read-only library (writes there are forbidden)."""
+    root = library_root()
+    if root is None:
+        return False
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True

@@ -1,0 +1,48 @@
+#pragma once
+// Scoped flush-to-zero / denormals-are-zero guard (BRIEF 6.3).
+// Put one at the top of every process call and on every render thread.
+
+#include <cstdint>
+
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_AMD64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 1)
+#include <xmmintrin.h>
+#define KM_HAS_SSE_CSR 1
+#else
+#define KM_HAS_SSE_CSR 0
+#endif
+
+namespace km::dsp {
+
+class ScopedNoDenormals {
+public:
+    ScopedNoDenormals() noexcept {
+#if KM_HAS_SSE_CSR
+        previous_ = _mm_getcsr();
+        _mm_setcsr(previous_ | 0x8040u); // FTZ (bit 15) | DAZ (bit 6)
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        std::uint64_t fpcr = 0;
+        asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+        previous_ = fpcr;
+        asm volatile("msr fpcr, %0" : : "r"(fpcr | (1ull << 24))); // FZ
+#endif
+    }
+
+    ~ScopedNoDenormals() noexcept {
+#if KM_HAS_SSE_CSR
+        _mm_setcsr(static_cast<unsigned int>(previous_));
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        asm volatile("msr fpcr, %0" : : "r"(previous_));
+#endif
+    }
+
+    ScopedNoDenormals(const ScopedNoDenormals&) = delete;
+    ScopedNoDenormals& operator=(const ScopedNoDenormals&) = delete;
+
+private:
+    std::uint64_t previous_ = 0;
+};
+
+/// Tiny offset for feedback lines that must not decay into denormals.
+inline constexpr float kAntiDenormal = 1.0e-20f;
+
+} // namespace km::dsp
