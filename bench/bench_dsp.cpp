@@ -4,6 +4,7 @@
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
+#include "dsp/ParametricEq.h"
 #include "dsp/Shapers.h"
 #include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
@@ -193,3 +194,32 @@ static void BM_AutomationLane(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 96000);
 }
 BENCHMARK(BM_AutomationLane)->Arg(1)->Arg(0)->Arg(2)->Unit(benchmark::kMicrosecond);
+
+// ---- Parametric EQ (P3-DSP-003), 128 samples per iteration at 48 kHz.
+// Arg 0: 20 static RBJ bells. Arg 1: 20 automated SVF bells, unmodulated (per-block coefficients).
+// Arg 2: one automated bell with per-sample frequency modulation (lane active).
+static void BM_ParametricEq(benchmark::State& state) {
+    const int mode = static_cast<int>(state.range(0));
+    km::dsp::ParametricEq eq;
+    eq.prepare(48000.0, 128);
+    const std::size_t count = mode == 2 ? 1 : 20;
+    for (std::size_t i = 0; i < count; ++i) {
+        km::dsp::BellSettings b;
+        b.enabled = true;
+        b.automated = mode != 0;
+        b.freqHz = 40.0f * static_cast<float>(i + 1);
+        b.gainDb = (i % 2 == 0) ? 4.0f : -3.0f;
+        b.q = 1.5f;
+        eq.setBell(i, b);
+    }
+    std::vector<float> buf(128), freq(128);
+    for (std::size_t i = 0; i < freq.size(); ++i) freq[i] = 200.0f + 5.0f * static_cast<float>(i);
+    for (auto _ : state) {
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.8f * static_cast<float>(i % 64) / 64.0f - 0.4f;
+        if (mode == 2) eq.setModulation(0, freq.data(), nullptr, nullptr);
+        eq.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_ParametricEq)->Arg(0)->Arg(1)->Arg(2);
