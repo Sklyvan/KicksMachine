@@ -283,6 +283,15 @@ private:
 struct Bitcrusher {
     Bitcrusher() noexcept { setBits(8.0); }
 
+    /// Registry mapping (DECISIONS D-020): the generic Character parameter 0..1 maps linearly to
+    /// 8..16 bits (clamped; NaN reads as 0). The aliasing gate holds over that whole range; depths
+    /// below 8 bits are not reachable from the parameter (BLOCKERS P3-DSP-004).
+    static constexpr double bitsForCharacter(double character) noexcept {
+        const double c = character >= 0.0 ? (character <= 1.0 ? character : 1.0) : 0.0;
+        return 8.0 + 8.0 * c;
+    }
+    void setCharacter(double character) noexcept { setBits(bitsForCharacter(character)); }
+
     /// bits in [1, 24]; fractional values give intermediate level counts.
     void setBits(double bits) noexcept {
         L_ = std::exp2(std::clamp(bits, 1.0, 24.0) - 1.0);

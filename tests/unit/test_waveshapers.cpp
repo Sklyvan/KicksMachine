@@ -167,6 +167,23 @@ TEST_CASE("P3 shaper known values", "[shapers][p3]") {
     CHECK(bc.f(0.3) == Approx(0.5).margin(1e-12));
     CHECK(bc.f(-0.8) == Approx(-1.0).margin(1e-12));
     CHECK(bc.f(5.0) == Approx(1.0).margin(1e-12));
+    // D-020: the generic Character parameter (0..1) maps linearly to 8..16 bits, clamped.
+    CHECK(shape::Bitcrusher::bitsForCharacter(0.0) == 8.0);
+    CHECK(shape::Bitcrusher::bitsForCharacter(0.5) == 12.0);
+    CHECK(shape::Bitcrusher::bitsForCharacter(1.0) == 16.0);
+    CHECK(shape::Bitcrusher::bitsForCharacter(-3.0) == 8.0);
+    CHECK(shape::Bitcrusher::bitsForCharacter(7.0) == 16.0);
+    CHECK(shape::Bitcrusher::bitsForCharacter(std::nan("")) == 8.0);
+    for (double c : {0.0, 0.3, 0.5, 1.0}) {
+        shape::Bitcrusher byChar, byBits;
+        byChar.setCharacter(c);
+        byBits.setBits(8.0 + 8.0 * c);
+        for (double x = -1.2; x <= 1.2; x += 0.0137) {
+            CHECK(byChar.f(x) == byBits.f(x));
+            CHECK(byChar.F(x) == byBits.F(x));
+            CHECK(byChar.F2(x) == byBits.F2(x));
+        }
+    }
     shape::Diode d;
     d.setAsymmetry(1.0); // negative half saturates at -1 / 0.2 = -5
     CHECK(d.f(100.0) == Approx(1.0).margin(1e-12));

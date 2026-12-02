@@ -120,6 +120,12 @@ TEST_CASE("aliasing sweep: bitcrusher", "[aliasing][sweep][p3]") {
     gate<ShaperStage<shape::Bitcrusher>>("Bitcrusher 8 bit", with(b));
     b.setBits(12.0f);
     gate<ShaperStage<shape::Bitcrusher>>("Bitcrusher 12 bit", with(b));
+    // The registry exposes the depth as Character 0..1 = 8..16 bits (D-020): its top end and a
+    // fractional depth.
+    b.setCharacter(1.0);
+    gate<ShaperStage<shape::Bitcrusher>>("Bitcrusher Character 1 (16 bit)", with(b));
+    b.setCharacter(0.3);
+    gate<ShaperStage<shape::Bitcrusher>>("Bitcrusher Character 0.3 (10.4 bit)", with(b));
 }
 
 TEST_CASE("aliasing sweep: waveshaper curves", "[aliasing][sweep][p3]") {
