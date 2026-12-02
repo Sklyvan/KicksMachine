@@ -6,7 +6,7 @@
 // starts from a clean state with its input faded in, the old engine keeps its input and its
 // output fades out (raised-cosine curves), then it is reset and stops. No step or kink reaches
 // the output, so the switch never clicks. A switch requested during a fade starts when that fade
-// ends. Common setters reach both engines.
+// ends. Common setters reach both engines; the decay range is the one both engines share.
 
 #include "dsp/FdnReverb.h"
 #include "dsp/ParamRamp.h"
@@ -23,6 +23,10 @@ enum class ReverbType : std::uint8_t { Fdn = 0, Plate = 1 };
 class Reverb {
 public:
     static constexpr float kDefaultCrossfadeMs = 20.0f;
+    /// One decay range for both engines, so a type switch never changes the decay: the larger
+    /// minimum (the plate's 0.5 s) and the smaller maximum (D-073).
+    static constexpr float kMinDecay = FdnCore::kMinDecay > PlateReverb::kMinDecay ? FdnCore::kMinDecay : PlateReverb::kMinDecay;
+    static constexpr float kMaxDecay = FdnCore::kMaxDecay < PlateReverb::kMaxDecay ? FdnCore::kMaxDecay : PlateReverb::kMaxDecay;
 
     /// Allocates both engines; call off the audio thread.
     void prepare(double sampleRate, int maxBlock);

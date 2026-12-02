@@ -162,6 +162,20 @@ TEST_CASE("Reverb: setters reach both engines and the inactive engine costs noth
     CHECK(std::abs(fit.t60 / 2.0 - 1.0) < 0.10);
 }
 
+TEST_CASE("PlateReverb: RT60 within 10% at both ends of the decay range, 44.1 and 192 kHz", "[plate][rt60]") {
+    for (double sr : {44100.0, 192000.0}) {
+        for (float t60 : {PlateReverb::kMinDecay, PlateReverb::kMaxDecay}) {
+            for (float depth : {0.0f, 0.5f}) {
+                auto p = makePlate(sr, t60, 1.0f, depth, 512);
+                const auto h = impulseResponse(*p, static_cast<std::size_t>(std::max(0.6, 0.75 * t60 + 0.3) * sr), 512);
+                const auto fit = fitDecay(h, sr);
+                INFO("sr " << sr << " T60 " << t60 << " depth " << depth << ": measured " << fit.t60 << " s");
+                CHECK(std::abs(fit.t60 / t60 - 1.0) < 0.10);
+            }
+        }
+    }
+}
+
 TEST_CASE("PlateReverb and Reverb: a copy is an independent reverb", "[plate][reverb][copy]") {
     const auto proc = [](auto& r, std::vector<float>& x) { r.process(x.data(), x.size()); };
     CHECK(copyIsIndependent([] { return makePlate(48000.0, 1.5f); }, proc, 4800, 9600));
@@ -183,6 +197,23 @@ TEST_CASE("PlateReverb and Reverb: a copy is an independent reverb", "[plate][re
     };
     // 500 warm-up samples end inside the first 960-sample fade.
     CHECK(copyIsIndependent(makeReverb, procSwitching, 500, 9600));
+}
+
+TEST_CASE("Reverb: one decay range for both engines, so a type switch keeps the decay", "[reverb][rt60]") {
+    static_assert(Reverb::kMinDecay == PlateReverb::kMinDecay && Reverb::kMinDecay >= FdnCore::kMinDecay);
+    static_assert(Reverb::kMaxDecay == FdnCore::kMaxDecay && Reverb::kMaxDecay == PlateReverb::kMaxDecay);
+    for (ReverbType t : {ReverbType::Fdn, ReverbType::Plate}) {
+        Reverb r;
+        r.prepare(48000.0, 64);
+        r.setType(t);
+        r.setDecay(0.1f); // below the shared minimum: both engines clamp to it
+        r.setMix(1.0f);
+        r.reset();
+        const auto h = impulseResponse(r, static_cast<std::size_t>(0.8 * 48000.0), 64);
+        const auto fit = fitDecay(h, 48000.0);
+        INFO("type " << static_cast<int>(t) << ": RT60 " << fit.t60 << " s for a request of 0.1 s");
+        CHECK(std::abs(fit.t60 / Reverb::kMinDecay - 1.0) < 0.10);
+    }
 }
 
 TEST_CASE("Reverb: a type switch during a running crossfade waits for it and never clicks", "[reverb][plate]") {

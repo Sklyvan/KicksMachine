@@ -205,6 +205,20 @@ TEST_CASE("FdnReverb: deterministic after reset", "[fdn]") {
     CHECK(maxAbsDiff(a, b) == 0.0f);
 }
 
+TEST_CASE("FdnReverb: RT60 within 10% at both ends of the decay range, 44.1 and 192 kHz", "[fdn][rt60]") {
+    for (double sr : {44100.0, 192000.0}) {
+        for (float t60 : {FdnCore::kMinDecay, FdnCore::kMaxDecay}) {
+            for (float depth : {0.0f, 0.5f}) {
+                const auto h = ir({sr, t60, 1.0f, depth, 0.7f, 0.0f, FdnMatrix::Hadamard}, std::max(0.6, 0.75 * t60 + 0.3));
+                const auto fit = fitDecay(h, sr);
+                INFO("sr " << sr << " T60 " << t60 << " depth " << depth << ": measured " << fit.t60 << " s, EDC deviation "
+                           << fit.maxDevDb << " dB");
+                CHECK(std::abs(fit.t60 / t60 - 1.0) < 0.10);
+            }
+        }
+    }
+}
+
 TEST_CASE("FdnReverb: a copy is an independent reverb (no shared delay memory)", "[fdn][copy]") {
     const FdnSettings s{48000.0, 1.0f, 0.5f, 0.3f, 0.7f, 4.0f, FdnMatrix::Hadamard};
     const auto proc = [](auto& r, std::vector<float>& x) { r.process(x.data(), x.size()); };

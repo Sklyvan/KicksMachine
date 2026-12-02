@@ -67,8 +67,9 @@ void Reverb::startSwitch() noexcept {
 }
 
 void Reverb::setDecay(float t60Seconds) noexcept {
-    fdn_.setDecay(t60Seconds);
-    plate_.setDecay(t60Seconds);
+    const float t = std::clamp(t60Seconds, kMinDecay, kMaxDecay);
+    fdn_.setDecay(t);
+    plate_.setDecay(t);
 }
 
 void Reverb::setHfDamping(float ratio) noexcept {

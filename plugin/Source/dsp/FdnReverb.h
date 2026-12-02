@@ -33,7 +33,9 @@ using simd::FdnMatrix;
 class FdnCore {
 public:
     static constexpr int kLines = 8;
-    static constexpr float kMinDecay = 0.05f;    // T60 seconds
+    // T60 seconds. Below 0.2 s the lines (7 to 38 ms) recirculate too few times for a single
+    // decay slope: 0.05 s measured 8 to 10% long with the EDC 7.8 dB off a straight line (D-073).
+    static constexpr float kMinDecay = 0.2f;
     static constexpr float kMaxDecay = 20.0f;
     static constexpr float kMinHfRatio = 0.05f;  // HF T60 / LF T60
     static constexpr float kMaxModDepthMs = 2.0f;
