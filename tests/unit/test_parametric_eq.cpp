@@ -298,10 +298,12 @@ TEST_CASE("EQ is stable, finite and allocation-free for extreme input and settin
             std::fill(x.begin(), x.end(), 0.0f);
         }
     }
-    CHECK(km::test::audioThreadAllocations() - before == 0);
     CHECK(km::test::allFinite(out));
     // Impulse response decays: the last 0.5 s is below -120 dB relative to the 1e6 kick.
     float tail = 0.0f;
     for (std::size_t i = out.size() - 96000; i < out.size(); ++i) tail = std::max(tail, std::abs(out[i]));
     CHECK(tail < 1.0e6f * 1.0e-6f);
+    if (!km::test::allocCounterActive())
+        SKIP("allocation counter compiled out (ASan build); RTSan and ASan cover this path");
+    CHECK(km::test::audioThreadAllocations() - before == 0);
 }

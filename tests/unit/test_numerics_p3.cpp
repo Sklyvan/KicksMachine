@@ -11,6 +11,7 @@
 #include "dsp/NonlinearStage.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Waveshapers.h"
+#include "AllocCounter.h"
 #include "TestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <new>
 #include <numbers>
 #include <string>
 #include <type_traits>
@@ -163,6 +165,26 @@ TEST_CASE("decaying 10 s tails cost at most 1.5x the denormal-free baseline", "[
         st.prepare(48000.0, 128, RenderQuality::Live);
         checkTail("NonlinearStage drawn curve live", st);
     }
+}
+
+TEST_CASE("the allocation counter sees plain and over-aligned allocations", "[numerics][p3][rt]") {
+    if (!km::test::allocCounterActive())
+        SKIP("allocation counter compiled out (ASan build)");
+    struct alignas(64) Wide {
+        float v[16];
+    };
+    const long before = km::test::audioThreadAllocations();
+    {
+        km::test::AudioThreadScope audio;
+        delete new int(1);
+        delete new Wide{};       // operator new(size, align_val_t)
+        delete[] new Wide[3]{};  // operator new[](size, align_val_t)
+        auto* p = new (std::nothrow) Wide{};
+        delete p;
+    }
+    CHECK(km::test::audioThreadAllocations() - before == 4);
+    delete new Wide{}; // outside the scope: not counted
+    CHECK(km::test::audioThreadAllocations() - before == 4);
 }
 
 TEST_CASE("automation lane tail has no denormal cost", "[numerics][p3][denormal]") {

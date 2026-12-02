@@ -257,6 +257,8 @@ TEST_CASE("lane sweep on a gain has no zipper steps", "[lane][p3][zipper]") {
 }
 
 TEST_CASE("lane processing does not allocate", "[lane][p3][rt]") {
+    if (!km::test::allocCounterActive())
+        SKIP("allocation counter compiled out (ASan build); RTSan and ASan cover this path");
     AutomationLane lane;
     lane.prepare(48000.0, 64);
     REQUIRE(lane.setBreakpoints(kFive));

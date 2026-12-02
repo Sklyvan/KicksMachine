@@ -3,8 +3,13 @@
 // the global operator new/delete in tests/unit/alloc_counter.cpp; allocations on a thread inside an
 // AudioThreadScope are counted. Use it to prove a block allocates nothing on the audio path.
 // Never call Catch2 macros inside the scope: they allocate.
+// Under AddressSanitizer the replacement is compiled out (ASan owns operator new/delete):
+// allocCounterActive() is then false, nothing is counted, and allocation checks must SKIP.
 
 namespace km::test {
+
+/// False when the replacement is compiled out (ASan builds): allocation checks cannot run.
+bool allocCounterActive() noexcept;
 
 /// Allocations counted so far on threads inside an AudioThreadScope (all threads, cumulative).
 long audioThreadAllocations() noexcept;

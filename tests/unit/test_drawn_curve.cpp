@@ -208,11 +208,13 @@ TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only 
 
     CHECK(torn == 0);
     CHECK(backwards == 0);
-    CHECK(audioAllocs == 0);
     CHECK(blocks > 0);
     CHECK(curve.rebuildCount() - rebuildsBefore == 299); // every rebuild happened in setPoints (worker)
     CHECK(lastScale == Approx(1.0).margin(1e-6));       // the audio thread ends on the newest curve
     CHECK(km::test::allFinite(buf));
+    if (!km::test::allocCounterActive())
+        SKIP("allocation counter compiled out (ASan build); RTSan and ASan cover this path");
+    CHECK(audioAllocs == 0);
 }
 
 TEST_CASE("drawn curve source swap keeps ADAA consistent and output finite", "[drawn-curve][p3][adaa]") {
