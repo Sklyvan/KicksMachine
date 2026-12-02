@@ -272,7 +272,8 @@ def load_style_overrides(path: Path | None = None) -> list[dict[str, Any]]:
     Each entry: ``folder`` (relative path), ``style``, optional ``unless_family`` and
     ``unless_bpm_at_least`` (files with a file-name style of that family, or a BPM at least that
     high, keep their style of that family, else ``keep_style``), optional ``bpm_regex`` (one group:
-    the BPM in the file name).
+    the BPM in the file name). Without ``unless_*`` keys the mapping is unconditional: every kick
+    in the folder takes ``style`` as its only style.
     """
     from kicklab.config import private_dir
 
@@ -296,6 +297,7 @@ def apply_style_overrides(frame: pd.DataFrame, rules: Rules, overrides: list[dic
         family = ov.get("unless_family")
         min_bpm = ov.get("unless_bpm_at_least")
         regex = ov.get("bpm_regex")
+        unconditional = family is None and min_bpm is None
         for i in frame.index[sel]:
             rel = frame.at[i, "relpath"]
             stem = rel.split("/")[-1].rsplit(".", 1)[0]
@@ -312,7 +314,7 @@ def apply_style_overrides(frame: pd.DataFrame, rules: Rules, overrides: list[dic
                 new = current if rules.family.get(current) == family else ov.get("keep_style", family)
             else:
                 new = ov["style"]
-            styles = [st for st in str(frame.at[i, "styles"]).split("|") if st]
+            styles = [] if unconditional else [st for st in str(frame.at[i, "styles"]).split("|") if st]
             frame.at[i, "primary_style"] = new
             frame.at[i, "styles"] = "|".join(dict.fromkeys([new, *styles]))
             flags = frame.at[i, "flags"]
