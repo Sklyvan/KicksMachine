@@ -1,4 +1,5 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+#include "dsp/AutomationLane.h"
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
@@ -153,3 +154,42 @@ static void BM_DrawnCurveRebuild(benchmark::State& state) {
     for (auto _ : state) benchmark::DoNotOptimize(curve.setPoints(pts));
 }
 BENCHMARK(BM_DrawnCurveRebuild)->Unit(benchmark::kMicrosecond);
+
+// ---- Automation lanes (P3-DSP-001/002): one 2 s kick at 48 kHz in 32-sample sub-blocks.
+// Arg 1: lane active for the whole kick (per-sample values). Arg 0: lane inactive (disabled), the
+// consumer reads value() once per sub-block. Arg 2: the same consumer loop with no lane at all
+// (baseline). Lane cost = time - baseline; acceptance: inactive lane cost under 1% of active.
+static void BM_AutomationLane(benchmark::State& state) {
+    if (state.range(0) == 2) {
+        const float v = 0.5f;
+        for (auto _ : state) {
+            float acc = 0.0f;
+            for (int b = 0; b < 3000; ++b) {
+                acc += v;
+                benchmark::DoNotOptimize(acc);
+            }
+        }
+        state.SetItemsProcessed(state.iterations() * 96000);
+        return;
+    }
+    const bool active = state.range(0) == 1;
+    const km::dsp::LaneBreakpoint bps[] = {{0.0f, 0.0f, 0.6f}, {0.1f, 1.0f, -0.5f}, {0.35f, 0.3f, 0.7f}, {0.7f, 0.8f, 0.0f},
+                                           {1.0f, 0.5f, 0.0f}};
+    km::dsp::AutomationLane lane;
+    lane.prepare(48000.0, 32);
+    lane.setBreakpoints(bps);
+    lane.setLengthSeconds(2.0);
+    lane.setEnabled(active);
+    alignas(64) float buf[32];
+    for (auto _ : state) {
+        lane.noteOn();
+        float acc = 0.0f;
+        for (int b = 0; b < 3000; ++b) {
+            if (lane.process(buf, 32)) acc += buf[31];
+            else acc += lane.value();
+            benchmark::DoNotOptimize(acc);
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * 96000);
+}
+BENCHMARK(BM_AutomationLane)->Arg(1)->Arg(0)->Arg(2)->Unit(benchmark::kMicrosecond);
