@@ -96,3 +96,134 @@ static void BM_RenderKick2s(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_RenderKick2s)->Unit(benchmark::kMillisecond);
+
+// ---------------------------------------------------------------------------------------------
+// P3 SIMD layer and linear colour blocks (features P3-DSP-006 to 010, 023). 128 samples per
+// iteration at 48 kHz: percent of one core = time / 2.667 ms (x4 when run inside a 4x
+// oversampled group). Path argument: 0 scalar, 1 baseline (SSE2 / NEON), 2 AVX2.
+// Kept as one self-contained section (own includes) to keep merges with other blocks simple.
+#include "dsp/AllpassDisperser.h"
+#include "dsp/CombFilter.h"
+#include "dsp/Phaser.h"
+#include "dsp/ResonatorBank.h"
+#include "dsp/RingModulator.h"
+#include "dsp/Simd.h"
+
+namespace {
+bool selectPath(benchmark::State& state, km::dsp::simd::Path p) {
+    if (km::dsp::simd::isAvailable(p)) return true;
+    state.SkipWithError("SIMD path not available on this CPU or build");
+    return false;
+}
+std::vector<float> benchNoise(std::size_t n) {
+    std::vector<float> x(n);
+    unsigned s = 1u;
+    for (auto& v : x) {
+        s = s * 1664525u + 1013904223u;
+        v = static_cast<float>(s >> 8) / 8388608.0f - 1.0f;
+    }
+    return x;
+}
+} // namespace
+
+// Arg: 0 static delay (Thiran), 1 modulated delay (Lagrange 3).
+static void BM_CombFilter(benchmark::State& state) {
+    km::dsp::CombFilter c;
+    c.prepare(48000.0, 128);
+    c.setNoteHz(55.0f);
+    c.setFeedback(0.8f);
+    c.setMix(1.0f);
+    c.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128), dl(128, static_cast<float>(c.delaySamples()));
+    for (auto _ : state) {
+        buf = in;
+        if (state.range(0) == 0) c.process(buf.data(), buf.size());
+        else c.processModulated(buf.data(), dl.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_CombFilter)->Arg(0)->Arg(1);
+
+static void BM_RingModulator(benchmark::State& state) {
+    km::dsp::RingModulator r;
+    r.prepare(48000.0, 128);
+    r.setNoteHz(55.0f);
+    r.setRatio(2.0f);
+    r.setMix(0.7f);
+    r.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_RingModulator);
+
+// Args: stages, path.
+static void BM_AllpassDisperser(benchmark::State& state) {
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
+    if (!selectPath(state, path)) return;
+    km::dsp::AllpassDisperser d;
+    d.prepare(48000.0, 128);
+    d.setStages(static_cast<int>(state.range(0)));
+    d.setFrequency(300.0f);
+    d.setPinch(4.0f);
+    d.setSimdPath(path);
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        d.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_AllpassDisperser)->ArgsProduct({{8, 32, 128}, {0, 1, 2}});
+
+// Arg: stages.
+static void BM_Phaser(benchmark::State& state) {
+    km::dsp::Phaser p;
+    p.prepare(48000.0, 128);
+    p.setStages(static_cast<int>(state.range(0)));
+    p.setFrequency(600.0f);
+    p.setResonance(0.9f);
+    p.setMix(0.5f);
+    p.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        p.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_Phaser)->Arg(6)->Arg(12);
+
+// Args: resonators, path.
+static void BM_ResonatorBank(benchmark::State& state) {
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
+    if (!selectPath(state, path)) return;
+    km::dsp::ResonatorBank b;
+    b.prepare(48000.0, 128);
+    b.setNoteHz(55.0f);
+    b.setCount(static_cast<int>(state.range(0)));
+    b.setDecay(1.0f);
+    b.setMix(1.0f);
+    b.setSimdPath(path);
+    b.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        b.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_ResonatorBank)->ArgsProduct({{16, 32}, {0, 1, 2}});
