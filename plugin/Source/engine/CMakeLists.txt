@@ -4,6 +4,8 @@ add_library(km_engine STATIC
     # Parameters, presets, macros, voice (P3-PAR-001..003, P3-PRE-001, P3-ENG-001, P3-DSP-024/025)
     Json.cpp
     ParamRegistry.cpp
+    Macros.cpp
+    Preset.cpp
 )
 add_library(km::engine ALIAS km_engine)
 target_include_directories(km_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
