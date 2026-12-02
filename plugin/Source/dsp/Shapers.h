@@ -208,6 +208,28 @@ double effectiveDrive(double drive) noexcept {
     else return drive;
 }
 
+/// Nominal to effective drive for the block processing functions, recomputed only when the
+/// nominal drive changes (a compare per block; the mapping itself costs a log10, a tanh and a pow).
+template <typename Fn>
+class EffectiveDrive {
+public:
+    float operator()(float nominal) noexcept {
+        if constexpr (!shaperHasBoundedDrive<Fn>()) {
+            return nominal;
+        } else {
+            if (!(nominal == nominal_)) {
+                nominal_ = nominal;
+                effective_ = static_cast<float>(boundedFoldDrive(nominal));
+            }
+            return effective_;
+        }
+    }
+
+private:
+    float nominal_ = 1.0f;
+    float effective_ = 1.0f;
+};
+
 /// True when Fn declares itself asymmetric (not odd), i.e. its output needs a DC blocker.
 template <typename Fn>
 constexpr bool shaperIsAsymmetric() noexcept {
@@ -256,15 +278,21 @@ public:
         return y;
     }
 
-    /// In-place block processing with pre-gain (drive) and post-gain.
+    /// In-place block processing with pre-gain (drive) and post-gain. `drive` is the NOMINAL drive:
+    /// folding shapers (Fn::kBoundedDrive) map it through boundedFoldDrive here (D-019), so every
+    /// path that processes blocks (Adaa1, Adaa2, processNaiveWith and ShaperStage, which forwards
+    /// the nominal drive) applies the same effective drive. tick() takes the already-driven input
+    /// and maps nothing.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
+        const float g = drive_(drive);
         for (std::size_t i = 0; i < n; ++i) {
-            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
+            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * g) * outGain);
         }
     }
 
 private:
     Fn fn_{};
+    EffectiveDrive<Fn> drive_;
     double x1_ = 0.0;
     double F1_ = 0.0;
 };
@@ -312,15 +340,21 @@ public:
         return y;
     }
 
-    /// In-place block processing with pre-gain (drive) and post-gain.
+    /// In-place block processing with pre-gain (drive) and post-gain. `drive` is the NOMINAL drive:
+    /// folding shapers (Fn::kBoundedDrive) map it through boundedFoldDrive here (D-019), so every
+    /// path that processes blocks (Adaa1, Adaa2, processNaiveWith and ShaperStage, which forwards
+    /// the nominal drive) applies the same effective drive. tick() takes the already-driven input
+    /// and maps nothing.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
+        const float g = drive_(drive);
         for (std::size_t i = 0; i < n; ++i) {
-            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
+            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * g) * outGain);
         }
     }
 
 private:
     Fn fn_{};
+    EffectiveDrive<Fn> drive_;
     double x1_ = 0.0;
     double x2_ = 0.0;
     double F2x1_ = 0.0;
@@ -328,10 +362,13 @@ private:
 };
 
 /// Naive (non anti-aliased) shaper, used as a reference in tests and inside oversampled feedback paths.
+/// `drive` is the nominal drive, mapped like Adaa1::process (D-019; stateless, so a folding shaper
+/// above +12 dB pays the mapping once per call).
 template <typename Fn>
 inline void processNaiveWith(const Fn& fn, float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
+    const auto g = static_cast<float>(effectiveDrive<Fn>(drive));
     for (std::size_t i = 0; i < n; ++i) {
-        data[i] = static_cast<float>(fn.f(static_cast<double>(data[i]) * drive) * outGain);
+        data[i] = static_cast<float>(fn.f(static_cast<double>(data[i]) * g) * outGain);
     }
 }
 

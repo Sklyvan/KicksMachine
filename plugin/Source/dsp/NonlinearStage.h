@@ -136,9 +136,11 @@ public:
     void setOrder(AdaaOrder order) noexcept { order_ = order; }
     AdaaOrder order() const noexcept { return order_; }
     /// Nominal drive (linear pre-gain). Folding shapers map it to a bounded effective drive
-    /// (effectiveDrive<Fn>, D-019); every other shaper uses it as is.
-    void setDrive(float drive) noexcept { drive_ = static_cast<float>(effectiveDrive<Fn>(drive)); }
-    float drive() const noexcept { return drive_; } ///< effective drive
+    /// (effectiveDrive<Fn>, D-019); every other shaper uses it as is. The mapping happens in the
+    /// processing functions (Adaa1/Adaa2::process, processNaiveWith), so a shaper driven directly
+    /// gets the same effective drive as one inside a stage; this stage forwards the nominal value.
+    void setDrive(float drive) noexcept { drive_ = drive; }
+    float drive() const noexcept { return static_cast<float>(effectiveDrive<Fn>(drive_)); } ///< effective drive
     void setOutputGain(float gain) noexcept { gain_ = gain; }
 
     void reset() noexcept {
@@ -171,7 +173,7 @@ private:
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
     AdaaOrder order_ = AdaaOrder::First;
-    float drive_ = 1.0f;
+    float drive_ = 1.0f; ///< nominal
     float gain_ = 1.0f;
 };
 

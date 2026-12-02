@@ -350,6 +350,56 @@ TEST_CASE("tanh antiderivatives on 0.125 <= |x| < 4 are accurate to a few ulp an
     }
 }
 
+namespace {
+
+/// Every processing path given the same nominal drive must apply the same effective drive.
+template <typename Fn>
+void checkDriveMappingIsPathIndependent(const char* name) {
+    INFO(name);
+    std::vector<float> in(512);
+    for (std::size_t i = 0; i < in.size(); ++i) in[i] = 0.9f * static_cast<float>(std::sin(0.037 * static_cast<double>(i)));
+    for (float d : {0.5f, 2.0f, 3.98f, 8.0f, 63.1f, 251.2f}) {
+        INFO("drive " << d);
+        for (AdaaOrder order : {AdaaOrder::None, AdaaOrder::First, AdaaOrder::Second}) {
+            ShaperStage<Fn> st;
+            st.setOrder(order);
+            st.setDrive(d);
+            st.reset();
+            std::vector<float> viaStage = in, direct = in;
+            st.process(viaStage.data(), viaStage.size());
+            Adaa1<Fn> a1;
+            Adaa2<Fn> a2;
+            switch (order) {
+            case AdaaOrder::None: processNaiveWith(Fn{}, direct.data(), direct.size(), d); break;
+            case AdaaOrder::First: a1.process(direct.data(), direct.size(), d); break;
+            case AdaaOrder::Second: a2.process(direct.data(), direct.size(), d); break;
+            }
+            CHECK(viaStage == direct);
+        }
+        // process() applies effectiveDrive<Fn> (boundedFoldDrive for the folders, identity for the
+        // rest); tick() takes the already-driven input. Bitwise against an explicit tick loop.
+        std::vector<float> mapped = in, expected(in.size());
+        Adaa1<Fn> a, ref;
+        a.process(mapped.data(), mapped.size(), d);
+        const auto eff = static_cast<float>(effectiveDrive<Fn>(d));
+        for (std::size_t i = 0; i < in.size(); ++i) expected[i] = static_cast<float>(ref.tick(static_cast<double>(in[i]) * eff));
+        CHECK(mapped == expected);
+        if (shaperHasBoundedDrive<Fn>()) CHECK((d > 4.0f) == (eff != d));
+    }
+}
+
+} // namespace
+
+TEST_CASE("fold drive mapping is the same on every processing path", "[shapers][p3]") {
+    // PR #7 review round 2: boundedFoldDrive used to apply only through ShaperStage::setDrive, so
+    // Adaa1/Adaa2::process(data, n, drive) and processNaiveWith gave folders the raw drive. The
+    // mapping now lives in those processing functions, which every path goes through (D-019).
+    checkDriveMappingIsPathIndependent<shape::SineFold>("SineFold");
+    checkDriveMappingIsPathIndependent<shape::Wavefolder>("Wavefolder");
+    checkDriveMappingIsPathIndependent<shape::Tanh>("Tanh");
+    checkDriveMappingIsPathIndependent<shape::HardClip>("HardClip");
+}
+
 TEST_CASE("P3 shaper symmetry flags", "[shapers][p3]") {
     for (const auto& c : allCases()) {
         INFO(c.name);
