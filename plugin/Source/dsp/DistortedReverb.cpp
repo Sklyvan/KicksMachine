@@ -1,0 +1,62 @@
+// DistortedReverb (feature P3-DSP-015). DECISIONS D-075 and D-076.
+#include "dsp/DistortedReverb.h"
+
+#include "dsp/Simd.h"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace km::dsp {
+
+void DistortedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+    maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
+    wet_.assign(maxBlock_, 0.0f);
+    pre_.prepare(sampleRate, kMaxPreDelayMs);
+    const QualitySettings q = qualitySettings(quality);
+    os_.prepare(sampleRate, static_cast<int>(maxBlock_), q.factor, q.filter);
+    core_.prepare(sampleRate * os_.factor());
+    core_.setLoopShape(shape_, drive_);
+    dc_.prepare(sampleRate, maxBlock);
+    reset();
+}
+
+void DistortedReverb::reset() noexcept {
+    pre_.reset();
+    os_.reset();
+    core_.reset();
+    dc_.reset();
+    mix_.snap(mix_.target());
+}
+
+void DistortedReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
+
+void DistortedReverb::setDrive(float drive) noexcept {
+    drive_ = std::clamp(drive, 1.0f, kMaxDrive);
+    core_.setLoopShape(shape_, drive_);
+}
+
+void DistortedReverb::setShape(LoopShape s) noexcept {
+    shape_ = s;
+    core_.setLoopShape(shape_, drive_);
+}
+
+void DistortedReverb::process(float* data, std::size_t n) noexcept {
+    while (n > 0) {
+        const std::size_t m = std::min(n, maxBlock_);
+        float* wet = wet_.data();
+        pre_.process(data, wet, m);
+        auto hi = os_.upsample(wet, m);
+        core_.process(hi.data(), hi.data(), hi.size());
+        os_.downsample(wet, m);
+        dc_.processFlushed(wet, m);
+        for (std::size_t i = 0; i < m; ++i) {
+            const float k = mix_.next();
+            // Dead zone (D-078): the decaying oversampler tail ends in exact zeros, never subnormals.
+            data[i] = (1.0f - k) * data[i] + k * flushTiny(wet[i]);
+        }
+        data += m;
+        n -= m;
+    }
+}
+
+} // namespace km::dsp
