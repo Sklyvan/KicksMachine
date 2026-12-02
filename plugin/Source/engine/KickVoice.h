@@ -21,6 +21,7 @@
 #include "dsp/Oscillator.h"
 #include "dsp/Shapers.h"
 #include "engine/ParamValues.h"
+#include "engine/TempoTime.h"
 
 #include <array>
 #include <cstddef>
@@ -38,7 +39,8 @@ public:
     /// Parameter snapshot (effective values, after macros) for the next note-on. Values are
     /// quantised to their display resolution, matching the render cache key.
     void setParams(const ParamValues& values) noexcept;
-    void setTempo(double bpm) noexcept { bpm_ = bpm; }
+    /// Host tempo, quantised exactly like the render cache key (quantiseBpm).
+    void setTempo(double bpm) noexcept { bpm_ = quantiseBpm(bpm); }
 
     void noteOn(int midiNote, int velocity) noexcept;
 

@@ -6,6 +6,8 @@
 #include "engine/ParamValues.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 namespace km::engine {
 
@@ -13,6 +15,18 @@ inline constexpr double kMinBpm = 20.0;
 inline constexpr double kMaxBpm = 999.0;
 
 inline double clampBpm(double bpm) noexcept { return std::clamp(bpm == bpm ? bpm : 120.0, kMinBpm, kMaxBpm); }
+
+/// Tempo resolution of the render cache key: 1/1000 BPM. The voice renders with exactly this value
+/// (KickVoice::setTempo) and the key hashes exactly this value (makeRenderKey), so two tempi that
+/// share a key always render bit-identically (review finding 1, D-066 update).
+inline constexpr double kBpmResolution = 1000.0;
+
+inline double quantiseBpm(double bpm) noexcept {
+    return static_cast<double>(std::llround(clampBpm(bpm) * kBpmResolution)) / kBpmResolution;
+}
+
+/// Integer key word for a tempo (mBPM).
+inline std::int64_t bpmKeyWord(double bpm) noexcept { return std::llround(clampBpm(bpm) * kBpmResolution); }
 
 inline double beatsToSeconds(double beats, double bpm) noexcept { return beats * 60.0 / clampBpm(bpm); }
 

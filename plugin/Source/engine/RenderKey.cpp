@@ -19,7 +19,7 @@ void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, Rende
     put(std::llround(ctx.sampleRate * 1000.0));
     put(ctx.quality);
     put(velocityAffectsTimbre(effective) ? velocityBucket(ctx.velocity, effective.getInt(pid::kVelBuckets)) : -1);
-    put(usesTempo(effective) ? std::llround(clampBpm(ctx.bpm) * 1000.0) : -1);
+    put(usesTempo(effective) ? bpmKeyWord(ctx.bpm) : -1); // the voice renders quantiseBpm(bpm)
     put(static_cast<std::int64_t>(reg.size()));
     for (std::size_t i = 0; i < reg.size(); ++i) {
         const auto& spec = reg[i];

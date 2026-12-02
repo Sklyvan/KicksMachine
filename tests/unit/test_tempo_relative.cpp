@@ -101,6 +101,33 @@ TEST_CASE("lane length in beats converts at 100 and 260 BPM", "[tempo]") {
     CHECK_THAT(laneLengthSeconds(v, 0, 100.0), WithinAbs(0.75, 1e-6));
 }
 
+TEST_CASE("tempi inside one key step give equal keys and bit-identical renders", "[tempo][cachekey]") {
+    // Review finding 1: the key quantised the tempo while the voice used the raw value.
+    ParamValues v = holdPatch(true, 1.0f, 0.0f);
+    v.set(pid::kVoiceLengthSec, 8.0f);
+    auto keyAt = [&](double bpm) {
+        auto k = std::make_unique<RenderKey>();
+        RenderContext ctx;
+        ctx.bpm = bpm;
+        makeRenderKey(v, ctx, *k);
+        return k;
+    };
+    const std::pair<double, double> pairs[] = {{20.0, 20.0004}, {150.0, 150.0003}, {174.0001, 174.0004}};
+    for (const auto& [a, b] : pairs) {
+        INFO(a << " vs " << b);
+        CHECK(*keyAt(a) == *keyAt(b));
+        const auto n = static_cast<std::size_t>(kSr * (60.0 / a + 0.05));
+        CHECK(render(v, a, 60, n) == render(v, b, 60, n));
+    }
+    // Property: whenever two tempi share a key, their renders are bit-identical.
+    for (double base : {99.9995, 128.0, 140.00049}) {
+        const double other = base + 0.0007;
+        const auto n = static_cast<std::size_t>(kSr * (60.0 / base + 0.05));
+        if (*keyAt(base) == *keyAt(other)) CHECK(render(v, base, 60, n) == render(v, other, 60, n));
+        else CHECK(quantiseBpm(base) != quantiseBpm(other));
+    }
+}
+
 TEST_CASE("cache key includes tempo only when a lane or length is tempo-synced", "[tempo][cachekey]") {
     auto keyAt = [](const ParamValues& v, double bpm) {
         auto k = std::make_unique<RenderKey>();
