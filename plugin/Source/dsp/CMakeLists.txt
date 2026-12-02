@@ -10,6 +10,10 @@ add_library(km_dsp STATIC
     Phaser.cpp
     ResonatorBank.cpp
     RingModulator.cpp
+    # P3 reverbs (DECISIONS D-070 to D-077): FDN core and kernels, plate, type switch,
+    # in-loop distortion, gated reverb.
+    FdnSimd.cpp
+    FdnReverb.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -29,11 +33,11 @@ if(NOT CMAKE_OSX_ARCHITECTURES)
     endif()
 endif()
 if(KM_SIMD_AVX2_DISPATCH)
-    target_sources(km_dsp PRIVATE SimdAvx2.cpp)
+    target_sources(km_dsp PRIVATE SimdAvx2.cpp FdnAvx2.cpp)
     if(MSVC)
-        set_source_files_properties(SimdAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+        set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     else()
-        set_source_files_properties(SimdAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+        set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
     endif()
     target_compile_definitions(km_dsp PRIVATE KM_SIMD_AVX2_DISPATCH=1)
 endif()

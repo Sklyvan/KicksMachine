@@ -1,0 +1,67 @@
+#pragma once
+// FDN kernel: the 8 delay lines of FdnCore processed as one logical 8-wide vector, on the scalar,
+// baseline (SSE2 / NEON, 2 x 4 lanes) or AVX2 (1 x 8 lanes) path. BRIEF 6.3, DECISIONS D-050,
+// D-070. Used by: FdnCore (FdnReverb, DistortedReverb).
+//
+// Per sample, for lines i = 0..7 (every step is an 8-wide vector operation except the gather):
+//   d_i   = delay_i + depth_i * lfoSin_i                (quadrature LFO, rotated every sample)
+//   r_i   = first-order Thiran allpass read of line i at d_i (fraction in [0.5, 1.5): unity
+//           magnitude, so the modulation adds no loss and the RT60 stays exact, D-070)
+//   y     = sum_i outGain_i r_i                         (fixed reduction order)
+//   u_i   = b0_i r_i + z_i;  z_i = flush(b1_i r_i + a1_i u_i)
+//                                                       (per-line decay gain and damping shelf)
+//   s_i   = FeedbackShaper<shape>(u_i, drive)           (Linear unless DistortedReverb)
+//   w     = flush(M s + inGain x)                       (M: Hadamard / sqrt 8 or Householder)
+// The delay memory is interleaved (frame t holds the 8 lines' samples for time t), so the write is
+// one aligned 8-float store. Every path runs the same float operations in the same order, so the
+// paths agree bit for bit.
+
+#include "dsp/FeedbackShaper.h"
+#include "dsp/Simd.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace km::dsp::simd {
+
+enum class FdnMatrix : std::uint8_t { Hadamard = 0, Householder = 1 };
+
+struct alignas(32) FdnFrame {
+    float v[8];
+};
+
+struct alignas(32) FdnState {
+    static constexpr std::size_t kLines = 8;
+    alignas(32) float delay[kLines]{};   // mean read delay in samples (>= 3 + depth)
+    alignas(32) float depth[kLines]{};   // modulation depth in samples
+    alignas(32) float lfoCos[kLines]{};  // LFO phasor
+    alignas(32) float lfoSin[kLines]{};
+    alignas(32) float rotCos[kLines]{};  // per-sample rotation
+    alignas(32) float rotSin[kLines]{};
+    alignas(32) float b0[kLines]{};      // damping shelf (ReverbDamping.h), decay gain included
+    alignas(32) float b1[kLines]{};
+    alignas(32) float a1[kLines]{};
+    alignas(32) float z[kLines]{};       // damping state (transposed direct form II)
+    alignas(32) float ap[kLines]{};      // Thiran interpolator state (previous read)
+    alignas(32) float inGain[kLines]{};
+    alignas(32) float outGain[kLines]{};
+    FdnFrame* ring = nullptr; // mask + 1 frames, allocated by the owner in prepare()
+    std::size_t mask = 0;
+    std::size_t pos = 0;      // next frame to write
+    std::uint32_t tick = 0;   // sample counter: LFO renormalisation on a fixed grid
+    FdnMatrix matrix = FdnMatrix::Hadamard;
+    LoopShape shape = LoopShape::Linear;
+    float drive = 1.0f;
+    float invDrive = 1.0f;
+};
+
+/// out[i] = FDN output for in[i]; out may alias in. Any n.
+void processFdn(Path path, FdnState& s, const float* in, float* out, std::size_t n) noexcept;
+
+namespace detail {
+void fdnScalar(FdnState& s, const float* in, float* out, std::size_t n) noexcept;
+void fdnBaseline(FdnState& s, const float* in, float* out, std::size_t n) noexcept;
+void fdnAvx2(FdnState& s, const float* in, float* out, std::size_t n) noexcept;
+} // namespace detail
+
+} // namespace km::dsp::simd
