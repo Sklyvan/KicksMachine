@@ -335,6 +335,86 @@ def drop_sentence(doc: dict[str, Any]) -> list[str]:
     ]
 
 
+def mix_table(targets: dict[str, dict[str, Any]], order: list[str]) -> list[str]:
+    """Styles measured from kicks extracted from private song drops (synchronous averages)."""
+    head = [
+        "style",
+        "tracks",
+        "drops",
+        "estimates",
+        "hits averaged",
+        "average residual dB",
+        "BPM",
+        "tail note",
+        "first frame above tail st",
+        "drop tracked",
+        "pitch drop st (tracked)",
+        "tau ms (tracked)",
+        "settle ms (tracked)",
+        "hold ms",
+        "tail centroid Hz",
+    ]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for name in order:
+        doc = targets[name]
+        mix = doc.get("mix")
+        if not mix or doc.get("data_from"):
+            continue
+        drops = doc.get("pitch_drop_when_tracked") or {}
+
+        def d(feature: str, spec: str, drops: dict[str, Any] = drops) -> str:
+            return fmt((drops.get(feature) or {}).get("median"), spec)
+
+        row = [
+            name,
+            str(mix["tracks"]),
+            str(mix["drops"]),
+            str(mix["estimates"]),
+            str(mix["hits_averaged"]),
+            fmt((mix.get("average_residual_db") or {}).get("median"), "{:.1f}"),
+            fmt((mix.get("bpm") or {}).get("median"), "{:.0f}"),
+            fmt(_stat(doc, "pitch_tail_midi"), "note"),
+            fmt(_stat(doc, "pitch_first_above_tail_st"), "{:.1f}"),
+            fmt(doc.get("pitch_drop_tracked_share"), "{:.0%}"),
+            d("pitch_drop_st", "{:.1f}"),
+            d("pitch_tau_ms", "{:.0f}"),
+            d("pitch_settle_ms", "{:.0f}"),
+            fmt(_stat(doc, "seg_hold_ms"), "{:.0f}"),
+            fmt(_stat(doc, "spec_centroid_tail_hz"), "{:.0f}"),
+        ]
+        lines.append("| " + " | ".join(row) + " |")
+    if len(lines) == 2:
+        return []
+    return [
+        "### Mix-extracted styles",
+        "",
+        "Kick estimates from the drops of private song sources: beat-aligned synchronous averages (one per "
+        "drop and tail note), accepted when the expected residual of the average is -12 dB or lower and at "
+        "least 12 hits were averaged. They count at half weight; level, stereo, transient, beat-bounded "
+        "length, gate and retrigger features are excluded and high-frequency features are down-weighted. "
+        "Tracked-drop columns need at least 3 estimates with a tracked drop.",
+        "",
+        *lines,
+        "",
+    ]
+
+
+def derived_table(targets: dict[str, dict[str, Any]], order: list[str]) -> list[str]:
+    """Styles whose targets are derived from measured ones."""
+    lines = ["| style | derived from | BPM range | tempo scale |", "|---|---|---|---|"]
+    for name in order:
+        doc = targets[name]
+        if doc.get("source") != "derived":
+            continue
+        base = doc["derived_from"]
+        base = " + ".join(base) if isinstance(base, list) else base
+        bpm = " to ".join(f"{b:.0f}" for b in doc.get("bpm_range", []))
+        lines.append(f"| {name} | {base} | {bpm} | {fmt(doc.get('tempo_scale'), '{:.3f}')} |")
+    if len(lines) == 2:
+        return []
+    return ["### Derived styles", "", *lines, ""]
+
+
 def tracker_summary(frame: pd.DataFrame) -> list[str]:
     """Pitch tracker agreement over all analysed one-shots (weighted means and medians)."""
     shots = frame[~frame["category"].isin(LOOP_CATEGORIES)]
@@ -410,26 +490,51 @@ def build_auto_section(
     """Markdown of the generated part of the report."""
     out = [BEGIN, "", "## Generated tables and plots", ""]
     out += ["### Pitch tracker agreement", ""]
-    out += tracker_summary(frame)
+    out += tracker_summary(frame[~frame["source"].eq("mix")] if "source" in frame else frame)
+    library = [
+        s for s in order if targets[s].get("source", "library") in ("library", "library+mix_extracted")
+    ]
     out += ["### Style overview (medians of full kicks)", ""]
-    out += overview_table(targets, order)
+    out += overview_table(targets, library)
+    lib_full = frame[frame["category"].eq("full_kick")]
+    if "source" in lib_full:
+        lib_full = lib_full[~lib_full["source"].eq("mix")]
     with_plots = [s for s in order if targets[s].get("files", 0) >= MIN_PLOT_FILES]
     if plots:
         IMG_DIR.mkdir(parents=True, exist_ok=True)
-        overview_figure(frame[frame["category"].eq("full_kick")], with_plots, IMG_DIR / "overview.png")
+        overview_figure(lib_full, [s for s in with_plots if s in library], IMG_DIR / "overview.png")
     out += ["![Tail note, useful length and tail centroid per style](img/analysis/overview.png)", ""]
+    out += mix_table(targets, order)
+    out += derived_table(targets, order)
     out += extra
     out += ["### Per style", ""]
     for name in order:
         doc = targets[name]
         out += [f"#### {name}", ""]
-        if not doc.get("files"):
-            out += [f"No samples. Hypothesis kept from BRIEF 4: {doc['hypothesis']}", ""]
+        if doc.get("source") == "derived":
+            out += [f"{doc['notes']} Hypothesis: {doc['hypothesis']}", ""]
+            out += detail_table(doc)
             continue
-        out += [
-            f"{doc['files']} full kicks ({doc['samples']:.0f} weighted). Hypothesis: {doc['hypothesis']}",
-            "",
-        ]
+        if not doc.get("files"):
+            note = f" {doc['notes']}" if doc.get("notes") else ""
+            out += [f"No samples.{note} Hypothesis kept from BRIEF 4: {doc['hypothesis']}", ""]
+            continue
+        if doc.get("data_from"):
+            out += [f"Uses the {doc['data_from']} data (see there). Hypothesis: {doc['hypothesis']}", ""]
+            continue
+        if doc.get("mix") and doc.get("source") == "mix_extracted":
+            mix = doc["mix"]
+            out += [
+                f"{doc['files']} kick estimates from {mix['drops']} drops of {mix['tracks']} private tracks "
+                f"({mix['hits_averaged']} hits averaged; mix-extracted, half weight). Hypothesis: "
+                f"{doc['hypothesis']}",
+                "",
+            ]
+        else:
+            out += [
+                f"{doc['files']} full kicks ({doc['samples']:.0f} weighted). Hypothesis: {doc['hypothesis']}",
+                "",
+            ]
         if name in with_plots:
             if plots:
                 style_figure(
@@ -478,7 +583,8 @@ def run_report(plots: bool = True) -> int:
     )
     if plots:
         IMG_DIR.mkdir(parents=True, exist_ok=True)
-    extra = cluster_section(frame, plots)
+    library = frame[~frame["source"].eq("mix")] if "source" in frame else frame
+    extra = cluster_section(library, plots)
     write_report(build_auto_section(targets, frame, order, plots, extra))
     LOG.info("report written")
     return 0

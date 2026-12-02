@@ -67,3 +67,33 @@ def test_measured_curves_and_first_frame_above_tail() -> None:
     assert curves.shape == (1, 10) and curves[0, 2] == pytest.approx(9.0) and np.isnan(curves[0, 0])
     above = first_above_tail(frame)
     assert above[0] == pytest.approx(9.0) and np.isnan(above[1])
+
+
+def test_mix_and_derived_tables() -> None:
+    stat = {"median": 30.0, "iqr": [29.0, 31.0], "p05_p95": [28.0, 32.0], "n": 3, "weighted_n": 1.5}
+    mix = {
+        "tracks": 2,
+        "drops": 3,
+        "estimates": 3,
+        "hits_averaged": 60,
+        "average_residual_db": stat,
+        "bpm": stat,
+    }
+    targets = {
+        "alpha": {"source": "mix_extracted", "mix": mix, "features": {"pitch_tail_midi": stat}},
+        "beta": {"source": "mix_extracted", "mix": mix, "data_from": "alpha"},
+        "gamma": {
+            "source": "derived",
+            "derived_from": "delta",
+            "bpm_range": [280.0, 320.0],
+            "tempo_scale": 0.5,
+        },
+        "delta": {"source": "library"},
+    }
+    order = list(targets)
+    lines = rep.mix_table(targets, order)
+    rows = [line for line in lines if line.startswith("| alpha") or line.startswith("| beta")]
+    assert len(rows) == 1 and "| 60 |" in rows[0] and "F#1" in rows[0]  # aliases are not repeated
+    derived = rep.derived_table(targets, order)
+    assert "| gamma | delta | 280 to 320 | 0.500 |" in derived
+    assert rep.mix_table({"delta": targets["delta"]}, ["delta"]) == []
