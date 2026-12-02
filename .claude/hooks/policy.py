@@ -61,6 +61,14 @@ def library_root() -> str | None:
     return None
 
 
+def inside_library(path_str: str, root: str) -> bool:
+    """True when path_str is inside the library root. Checks the path as written and as
+    resolved: on POSIX a Windows drive path does not resolve to itself (it becomes relative)."""
+    prefix = norm(root).rstrip("/") + "/"
+    candidates = (norm(path_str), norm(str(Path(path_str).resolve())))
+    return any(c.startswith(prefix) for c in candidates)
+
+
 def rel_path(path_str: str) -> str | None:
     """Repo-relative POSIX path, or None when outside the repo."""
     try:
@@ -154,9 +162,7 @@ def pre_edit(payload: dict) -> None:
         return
     agent = agent_of(payload)
     root = library_root()
-    if root and norm(str(Path(path_str).resolve())).startswith(
-        norm(root).rstrip("/") + "/"
-    ):
+    if root and inside_library(path_str, root):
         block("the reference library is read-only (BRIEF 0.2).")
     rel = rel_path(path_str)
     if rel is None:
