@@ -5,12 +5,12 @@ Phase 2 analysis of the private reference library (MILESTONE 2). Everything belo
 ## Summary
 
 - 21692 unique kick contents analysed (7543 full kicks, 11641 kick parts, 1199 kick FX, 1309 loops and rolls), 4 failures (silent files). Wall time 30 minutes at 11.95 files per second with 11 worker processes on the reference machine (i5-12400F). Pitched copies count once, with the weight of their group.
-- 27 of 39 styles have library samples, 26 with at least 20 full kicks. Helicopter has one full kick, microwave 30.
-- Five styles without library kicks are measured from kicks extracted from the drops of private song sources (D-037): barrel, klaplong, krach, downtempo and hardtek (hardtekk reads the hardtek data). 23 accepted estimates from 13 of 15 tracks average 657 kick hits. They are flagged `"source": "mix_extracted"`, `"verified_by_data": "partial"` and count at half weight. Speedcore and terrorcore are derived from hardcore by tempo rescaling, industrial hardcore from hardcore plus industrial textures (D-039). Mainstream, crossbreed and screech stay brief-only (screech by request; mainstream see D-038).
+- 28 of 39 styles have library samples, 27 with at least 20 full kicks. Helicopter has one full kick, microwave 30.
+- Five styles without library kicks are measured from kicks extracted from the drops of private song sources (D-037): barrel, klaplong, krach, downtempo and hardtek (hardtekk reads the hardtek data). 23 accepted estimates from 13 of 15 tracks average 657 kick hits. They are flagged `"source": "mix_extracted"`, `"verified_by_data": "partial"` and count at half weight. Speedcore and terrorcore are derived from hardcore by tempo rescaling, industrial hardcore from hardcore plus industrial textures (D-039). Mainstream has 210 library kicks from a private folder override (D-038, D-039 update). Crossbreed and screech stay brief-only (screech by request).
 - **Tail pitch is the most reliable measurement.** 79 percent of full kicks have a confident tail pitch; 71 percent of those sit between F1 and C2 (median G1, about 49 Hz), and 84 percent of the 1194 files with a key token have their tail on the root or the fifth of that key (median deviation 11 cents).
 - **The tail usually does not sweep.** In layered hardstyle and rawstyle kicks the tail is already within 1 semitone of its note at the first trackable frame (median 110 ms after the onset): a pitch drop is tracked in only 8 percent of euphoric and 17 percent of raw kicks. The high content of the first 100 ms is a separate punch layer (noise-like, or a steady tone between 300 and 700 Hz), not a continuous sweep of the tail oscillator. Single-oscillator styles do sweep: laser (drop tracked in 71 percent, about 31 semitones), gabber (64), hard techno (55), hardcore and gated (53).
 - **Where a drop is tracked it settles in 130 to 170 ms** in 16 of the 23 styles with fits (tonal 176 ms; laser 421 ms; gated, uptempo zaag and piep about 256 ms). This confirms the BRIEF "100 to 200 ms" rule for the punch sweep. The shape is steeper than exponential (median curvature 1.3 to 3), with median time constants of 50 to 140 ms.
-- Labels separate weakly: leave-one-out nearest-centroid accuracy is 32 percent over 26 styles (chance 17) and 49 percent over 5 families (chance 34). Styles overlap heavily inside a family, so presets are fitted to medoids and ranges, not to one style mean.
+- Labels separate weakly: leave-one-out nearest-centroid accuracy is 33 percent over 27 styles (chance 17) and 49 percent over 5 families (chance 34). Styles overlap heavily inside a family, so presets are fitted to medoids and ranges, not to one style mean.
 
 ## Method
 
@@ -83,15 +83,15 @@ Numbers are weighted medians of full kicks unless stated. "Drop" = share of kick
 | Hardcore (unspecified) | 203 | Confirmed | Drop 53 percent, settle 136 ms, mono (-35 dB), BPM 155 (80 tokens) |
 | Millennium | 56 | Refined | The most mono style (side/mid -71 dB, 61 percent fully mono) with a short 365 ms tail; "heavy reverb" is not visible as length or width |
 | Frenchcore | 250 | Confirmed | BPM 200 (225 tokens), steady monotone tail (FM 25 cents, AM 1.0 dB), rich harmonics (43 within 30 dB) and the strongest harmonic comb (13.9), 82 percent hard cut |
-| Uptempo (general) | 801 | Confirmed, refuted on the notes | Long 900 ms tails, hard clipped (crest 3.8 dB), bright tails (centroid 460 Hz). The tail notes are refuted: median G1, 71 percent between F1 and C2 and only about 3 percent between D2 and A#2 |
+| Uptempo (general) | 591 | Confirmed, refuted on the notes | Long 600 ms tails (412 ms hold), hard clipped (crest 5.8 dB), bright tails (centroid 451 Hz), the most tail modulation of the big styles (AM 3.4 dB, FM 99 cents). The tail notes are refuted: median G1, 65 percent between F1 and C2 and only about 4 percent between D2 and A#2. Before the mainstream folder left it (801 kicks) the medians were 900 ms, crest 3.8 dB, AM 2.5 dB and FM 56 cents: that folder held the long, hard-clipped, steady one-shots |
 | Uptempo bounce | 71 | Confirmed | Tail AM 5.2 dB at 6.8 Hz, which is a 1/8-note LFO at about 205 BPM; the hardest clipping in the library (crest 0.7 dB); wide even in the bass (side/mid -5 dB at 60 to 120 Hz), so the "mono sub" step is not universal |
 | Uptempo zaag | 87 | Confirmed | Little sweep (drop 20 percent), bright tail (432 Hz), hard clipped (crest 2.6 dB), 4 residual resonance peaks |
 | Piep | 75 | Confirmed | Resonant punch around 1 kHz (strongest bell 1044 Hz, residual resonance 1.1 kHz, centroid 682 Hz at 100 ms), BPM 210, crest 1.4 dB |
 | Microwave | 30 | Partly confirmed, refuted on the bell | Very hard clipping (crest 1.2 dB), buzzy bright tail (centroid 946 Hz, harmonic comb 12.2), slow pulsating modulation (AM 4.8 Hz, the slowest of all styles; FM 75 cents at 8.5 Hz), long 1.15 s tails, wide (side/mid -3 dB at 60 to 120 Hz). No 2 to 3 kHz presence bell: the residual spectrum dips 2.3 dB there against its neighbours |
 | Helicopter | 1 | Not enough data | One full kick; hypothesis kept |
 | Krach | 4 mix estimates (3 tracks, 79 hits) | Partly confirmed (mix, lowest quality) | BPM 150 to 169 (median 160). Tail A1 (F#1 to D2), holding the whole beat. In 3 of 4 estimates the tail pitch becomes trackable only 125 to 245 ms after the onset, consistent with a short knock before the bass rolls in (the sub-knock lane), not proof of it. Pitch fits disagree (drop tracked in 2 of 4), so the punch sweep is not taken from these. Tail AM 2 to 8 dB at 13 to 22 Hz |
-| Downtempo / slowtempo | 2 mix estimates (2 tracks, 99 hits) | Confirmed on tail length, refined on tempo | The two tracks run at 100 and 80 BPM, below the brief's 100 to 140. The tail holds 506 and 596 ms, 0.84 and 0.79 beats: the tail fills a fixed share of the beat, which supports tail length in beats. Tails E1 and G#1; one sweeps 22 semitones (settle 113 ms), the other is flat. The library supports the same rule (useful length 1.1 beats at 150 to 165 BPM, 1.3 beats at 185 to 215 BPM, 1.1 beats above 215 BPM) |
-| Mainstream | 0 | Brief-only | A private folder override (D-038) relabels kicks without uptempo markers; all 210 kicks in the folder carry BPM tokens of 190 to 240, so they stay uptempo. Hypothesis kept |
+| Downtempo / slowtempo | 2 mix estimates (2 tracks, 99 hits) | Confirmed on tail length, refined on tempo | The two tracks run at 100 and 80 BPM, below the brief's 100 to 140. The tail holds 506 and 596 ms, 0.84 and 0.79 beats: the tail fills a fixed share of the beat, which supports tail length in beats. Tails E1 and G#1; one sweeps 22 semitones (settle 113 ms), the other is flat. The library supports the same rule (useful length 1.0 beats at 150 to 165 BPM, 1.3 beats at 185 to 215 BPM, 1.1 beats above 215 BPM, without the 210 mainstream one-shots, which run about 1.4 s whatever their BPM token) |
+| Mainstream | 210 | Partly confirmed, refuted on tempo | One library folder (private override, D-039 update). Intense and buzzy: momentary maximum -0.9 LUFS, crest 2.5 dB (hard clipped), 45 harmonics within 30 dB (uptempo 19), the strongest harmonic comb of the family (16.0), flat harmonic profile (2nd to 16th harmonic 13 to 22 dB below the fundamental; uptempo 15 to 28). Steady: AM 1.0 dB, FM 19 cents, the tail on its note from the first tracked frame (drop in 11 percent; where tracked: 32 semitones, tau 90 ms, settle 139 ms). Tail F#1, 83 percent between F1 and C2. Long one-shots (1.4 s useful, 1.27 s hold, 68 percent hard cut). Not very wide: side/mid -28 dB at 60 to 120 Hz, -15 dB at 1 to 2 kHz. BPM tokens 190 to 240 (median 200), above the brief's 165 to 180: the measured range is kept and flagged, the brief is unchanged |
 | Speedcore, terrorcore | 0 | Derived (D-039) | Hardcore targets rescaled from 155 BPM to 300 (x0.52) and 245 BPM (x0.63): time constant 33 and 40 ms, settle 66 and 81 ms, hold capped at one beat (200 and 245 ms). Not measured |
 | Industrial hardcore | 0 | Derived (D-039) | Hardcore body, pitch and envelope with the industrial noise and modulation features (harmonic-to-inharmonic 9.8 dB, FM 131 cents), 150 to 200 BPM. Not measured |
 | Crossbreed | 0 | No samples | Hypothesis kept |
@@ -129,7 +129,8 @@ Chosen from the measurements above and logged as D-035. Common to all styles: a 
 | Gabber, hardcore | 909-style sine with a fast sweep (start about F#3, tau about 60 ms) | square-ish overdrive, single layer, mono | odd harmonics +6.5 dB, drop 53 to 64 percent |
 | Millennium | as gabber | reverb before distortion, fully mono | side/mid -71 dB |
 | Frenchcore | punch from the same oscillator | EQ mids, distortion, resonant sub, 300 Hz cut, soft clips, monotone tail | FM 25 cents, harmonics 43 |
-| Uptempo | sine sub plus osc lanes | EQ boost at the note, distortion, soft clip last, 3 to 4 reprocess passes, long tail in beats | crest 3.8 dB, 900 ms |
+| Uptempo | sine sub plus osc lanes | EQ boost at the note, distortion, soft clip last, 3 to 4 reprocess passes, long tail in beats, tail AM and FM movement | crest 5.8 dB, 600 ms, FM 99 cents |
+| Mainstream | sine punch on the note (little sweep) | rich, hard-clipped steady tail, harmonic comb or resonator for the buzz, mono low end, long hold | crest 2.5 dB, 45 harmonics, comb 16.0 |
 | Uptempo bounce | as uptempo | 1/8 level LFO (about 5 dB), 2x square distortion, 2x soft clip, wide low end allowed | AM 5.2 dB at 6.8 Hz, crest 0.7 dB |
 | Uptempo zaag, piep | as uptempo; piep adds a 1 kHz resonant layer (static phaser, octave osc) | hard distortion, peak hunting | piep bell 1 kHz, crest 1.4 dB |
 | Microwave | as uptempo | slow (about 5 Hz) AM and FM movement on the tail, very hard clipping, wide, no 2 to 3 kHz bell | AM 4.8 Hz, FM 75 cents, crest 1.2 dB |
@@ -178,10 +179,11 @@ Chosen from the measurements above and logged as D-035. Common to all styles: a 
 | kloenk_pvc | 120 | 120 | 144 | 0 | 4% | F#4 | 130 | -23.0 | 11% | 66 | 1545 | 23 | 1417 | -1.2 | 15 | 3.8 | 69 | -27 | 2 |
 | color | 66 | 66 | 172 | 0 | 3% | G5 | 95 | -40.3 | 21% | n/a | 145 | 30 | 2741 | -5.1 | 13 | 2.5 | 72 | -31 | -2 |
 | frenchcore | 250 | 250 | 11 | 1 | 82% | G1 | 120 | 0.1 | 17% | 133 | 385 | 19 | 358 | +0.6 | 16 | 1.0 | 25 | -39 | -14 |
+| mainstream | 210 | 210 | 0 | 0 | 68% | F#1 | 102 | 0.4 | 11% | 139 | 1408 | 30 | 503 | +0.9 | 13 | 1.0 | 19 | -28 | -15 |
 | hardcore | 203 | 203 | 699 | 100 | 62% | G1 | 80 | 3.8 | 53% | 136 | 390 | 17 | 114 | +4.1 | 14 | 2.0 | 138 | -47 | -16 |
 | gabber | 124 | 124 | 79 | 13 | 55% | G#1 | 65 | 5.1 | 64% | 135 | 427 | 15 | 88 | +6.5 | 18 | 1.9 | 41 | -44 | -24 |
 | millennium | 56 | 56 | 30 | 0 | 71% | G#1 | 100 | 1.3 | 20% | 130 | 365 | 29 | 162 | +2.1 | 17 | 2.3 | 50 | -69 | -65 |
-| uptempo | 801 | 801 | 524 | 100 | 47% | G1 | 75 | 0.4 | 26% | 135 | 900 | 22 | 460 | +0.8 | 13 | 2.5 | 56 | -25 | -12 |
+| uptempo | 591 | 591 | 524 | 100 | 39% | G1 | 60 | 0.4 | 32% | 135 | 600 | 17 | 451 | +0.8 | 13 | 3.4 | 99 | -22 | -9 |
 | uptempo_zaag | 87 | 87 | 20 | 0 | 49% | F#1 | 60 | -0.0 | 20% | 259 | 734 | 19 | 432 | +3.0 | 12 | 3.6 | 86 | -26 | -13 |
 | piep | 75 | 75 | 92 | 0 | 67% | G1 | 110 | 0.3 | 6% | 258 | 1125 | 30 | 835 | +2.5 | 14 | 1.5 | 35 | -22 | -13 |
 | uptempo_bounce | 71 | 71 | 42 | 0 | 56% | A1 | 85 | -0.2 | 9% | 114 | 905 | 30 | 856 | +0.4 | 16 | 5.2 | 96 | -5 | -1 |
@@ -215,48 +217,48 @@ Kick estimates from the drops of private song sources: beat-aligned synchronous 
 
 ### Clustering and separability
 
-Full kicks of the 26 styles with at least 20 files (7426 files). Leave-one-out nearest-centroid accuracy of the label from each feature space (chance is the weighted share of the largest class).
+Full kicks of the 27 styles with at least 20 files (7426 files). Leave-one-out nearest-centroid accuracy of the label from each feature space (chance is the weighted share of the largest class).
 
 | space | style accuracy | family accuracy |
 |---|---|---|
-| handcrafted | 27% | 47% |
-| embedding | 22% | 44% |
-| combined | 32% | 49% |
+| handcrafted | 29% | 45% |
+| embedding | 23% | 48% |
+| combined | 33% | 49% |
 | chance | 17% | 34% |
 
 K-means (10 clusters, combined space): family share per cluster, two largest styles.
 
 | cluster | weighted files | adjacent | hardcore | hardstyle | rawstyle | uptempo | largest styles |
 |---|---|---|---|---|---|---|---|
-| 0 | 155 | 1% | 21% | 14% | 39% | 26% | industrial 32%, uptempo 25% |
-| 1 | 738 | 10% | 5% | 52% | 23% | 10% | reverse_bass 15%, euphoric 15% |
-| 2 | 631 | 52% | 8% | 22% | 9% | 9% | hard_techno 52%, hardstyle 17% |
-| 3 | 1390 | 3% | 5% | 38% | 50% | 4% | euphoric 32%, raw 24% |
-| 4 | 565 | 0% | 3% | 7% | 33% | 57% | uptempo 33%, industrial 14% |
-| 5 | 481 | 16% | 27% | 27% | 9% | 20% | uptempo 18%, hardcore 11% |
-| 6 | 2346 | 9% | 11% | 36% | 42% | 3% | euphoric 28%, raw 24% |
-| 7 | 196 | 0% | 2% | 16% | 54% | 29% | kloenk_pvc 22%, raw 17% |
-| 8 | 400 | 2% | 6% | 18% | 24% | 51% | uptempo 41%, raw 14% |
-| 9 | 524 | 3% | 0% | 50% | 29% | 18% | hardstyle 46%, uptempo 18% |
+| 0 | 475 | 16% | 29% | 27% | 9% | 19% | uptempo 17%, hardcore 12% |
+| 1 | 629 | 52% | 8% | 22% | 9% | 9% | hard_techno 52%, hardstyle 17% |
+| 2 | 2252 | 9% | 12% | 35% | 42% | 3% | euphoric 28%, raw 23% |
+| 3 | 717 | 10% | 5% | 53% | 22% | 10% | reverse_bass 15%, euphoric 15% |
+| 4 | 452 | 2% | 42% | 17% | 25% | 15% | mainstream 37%, raw 13% |
+| 5 | 605 | 0% | 6% | 10% | 38% | 46% | uptempo 25%, industrial 14% |
+| 6 | 277 | 1% | 7% | 39% | 37% | 16% | euphoric 35%, kloenk_pvc 13% |
+| 7 | 173 | 1% | 18% | 14% | 38% | 29% | industrial 29%, uptempo 28% |
+| 8 | 524 | 3% | 0% | 50% | 29% | 18% | hardstyle 46%, uptempo 18% |
+| 9 | 1322 | 3% | 7% | 36% | 51% | 3% | euphoric 30%, raw 26% |
 
-Likely mislabelled files (combined space: much closer to another style's centroid than to their own, margin above 1.0): 1695 of 7426. Share per style:
+Likely mislabelled files (combined space: much closer to another style's centroid than to their own, margin above 1.0): 1684 of 7426. Share per style:
 
 | style | share flagged |
 |---|---|
 | hardstyle | 65% |
-| uptempo | 53% |
+| uptempo | 64% |
 | hardcore | 51% |
 | kloenk_pvc | 46% |
 | hard_techno | 33% |
 | laser | 30% |
 | color | 24% |
-| industrial | 20% |
+| industrial | 21% |
 | uptempo_zaag | 20% |
 | mid_intro | 19% |
 | millennium | 18% |
 | schranz | 17% |
 
-Strongest candidates (anonymised): ref_7628ba8521, ref_c2cd72a9ce, ref_b13118bacc, ref_6c17321a3f, ref_52f790e149, ref_4c2aa050c2, ref_e2fcbd37a2, ref_8f068c85bb, ref_d06bda2aa3, ref_11e33c0c42, ref_7c0f562efc, ref_8e330190bd, ref_cbb9037005, ref_949a4e221a, ref_355f3d2b6c, ref_ad5e759c8b, ref_ce384735e4, ref_f684af8300, ref_70a4b60831, ref_1c43388cee.
+Strongest candidates (anonymised): ref_7628ba8521, ref_c2cd72a9ce, ref_050bb00e3d, ref_4f07e66097, ref_7848341fdc, ref_8c6cea5ac5, ref_cce52b6308, ref_b13118bacc, ref_6c17321a3f, ref_70f658993a, ref_78d60381fb, ref_52f790e149, ref_4c2aa050c2, ref_11e33c0c42, ref_f100a5a391, ref_25afb58d6b, ref_7abda77f8f, ref_9842fcbe34, ref_c60f8a5b25, ref_8f068c85bb.
 
 ![PCA of full kicks coloured by family](img/analysis/clusters.png)
 
@@ -763,7 +765,7 @@ Medoids: ref_4244fa9011, ref_d720d7286b, ref_57668a1fe7, ref_4fbd93a5f2, ref_26c
 
 Pitch drop tracked in 53% of the full kicks (71 with a valid fit). Medians of those: tracked from 110 ms at 9.9 st above the tail, fitted start E3, time constant 130 ms, curvature 2.33, within 1 st of the tail after 256 ms.
 
-Medoids: ref_77f0ca5b8c, ref_07ce5e28a1, ref_f1bb2e6450, ref_b89f6c83b3, ref_364aff6c3c. Outliers: 0.
+Medoids: ref_77f0ca5b8c, ref_f1bb2e6450, ref_07ce5e28a1, ref_b89f6c83b3, ref_e6b81ca5dd. Outliers: 0.
 
 #### tonal
 
@@ -1088,6 +1090,58 @@ Pitch drop tracked in 17% of the full kicks (42 with a valid fit). Medians of th
 
 Medoids: ref_ca7fbb48d6, ref_fab80b2e55, ref_77b2f9112b, ref_c3cf791628, ref_5c72d2ebab. Outliers: 0.
 
+#### mainstream
+
+210 full kicks (210 weighted). Hypothesis: Very wide, intense, buzzy; separated from uptempo and frenchcore mostly by BPM.
+
+![mainstream: tracked pitch curves and average spectrogram](img/analysis/mainstream.png)
+
+| feature | median | IQR | 5 to 95 % | n |
+|---|---|---|---|---|
+| momentary LUFS max | -0.9 | -2.1 to 0.4 | -3.4 to 2.2 | 210 |
+| true peak dBTP | 1.6 | 1.0 to 2.2 | 0.5 to 3.0 | 210 |
+| true peak minus momentary dB | 2.5 | 1.7 to 3.5 | -0.2 to 4.3 | 210 |
+| tok length ms | 30.0 | 21.0 to 30.0 | 11.0 to 30.0 | 210 |
+| tok contrast dB | 5.9 | 3.4 to 8.7 | 0.2 to 22.3 | 210 |
+| punch/tail boundary ms | 170 | 106 to 290 | 14 to 470 | 210 |
+| useful length ms | 1408 | 1140 to 1700 | 735 to 2525 | 210 |
+| gate hold ms | 1270 | 1005 to 1640 | 655 to 2470 | 210 |
+| gate release ms | 35 | 10 to 60 | 5 to 290 | 210 |
+| pitch tracked from ms | 102 | 70 to 130 | 30 to 175 | 210 |
+| first tracked frame above tail st | 0.4 | 0.0 to 0.9 | -0.4 to 23.3 | 208 |
+| fitted start Hz (extrapolated to onset) | 53 | 47 to 72 | 40 to 2953 | 202 |
+| pitch end Hz | 46.2 | 43.2 to 49.0 | 41.0 to 57.7 | 202 |
+| pitch time constant ms | 105 | 72 to 159 | 11 to 727 | 202 |
+| pitch curvature | 3.00 | 3.00 to 3.00 | 0.69 to 3.00 | 202 |
+| pitch settle ms (within 1 st) | 64 | 0 to 118 | 0 to 190 | 202 |
+| pitch fit error cents | 7 | 5 to 12 | 3 to 599 | 202 |
+| punch centroid Hz | 558 | 386 to 743 | 192 to 1220 | 210 |
+| tail centroid Hz | 503 | 197 to 843 | 82 to 1265 | 210 |
+| tail rolloff 85 % Hz | 737 | 258 to 1222 | 80 to 1888 | 210 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.003 | 210 |
+| harmonic to inharmonic dB | 13.3 | 8.5 to 18.4 | 5.2 to 25.8 | 208 |
+| odd/even harmonics dB | +0.9 | -0.6 to +4.0 | -3.2 to +13.8 | 208 |
+| harmonics within 30 dB | 45 | 19 to 70 | 7 to 110 | 208 |
+| strongest bell Hz | 371 | 258 to 621 | 188 to 1450 | 210 |
+| strongest residual resonance Hz | 615 | 362 to 880 | 205 to 1290 | 209 |
+| comb cepstral strength | 16.0 | 8.6 to 25.4 | 4.0 to 50.6 | 210 |
+| comb delay ms | 20.67 | 16.27 to 22.90 | 1.00 to 24.38 | 210 |
+| secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 8.0 | 210 |
+| tail AM rate Hz | 4.5 | 4.0 to 7.8 | 4.0 to 14.9 | 208 |
+| tail AM depth dB | 1.0 | 0.4 to 2.2 | 0.1 to 5.0 | 208 |
+| tail FM rate Hz | 11.0 | 5.6 to 15.9 | 4.0 to 19.3 | 206 |
+| tail FM depth cents | 19 | 7 to 48 | 2 to 131 | 206 |
+| side/mid dB | -20.6 | -29.2 to -14.7 | -87.7 to -10.4 | 210 |
+| side/mid 60 to 120 Hz dB | -27.7 | -39.2 to -20.1 | -118.6 to -12.7 | 210 |
+| mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 252 | 25 to 2016 | 181 |
+| tail vs key token cents | -4 | -20 to -2 | -26 to +4 | 79 |
+
+Pitch drop tracked in 11% of the full kicks (22 with a valid fit). Medians of those: tracked from 30 ms at 16.7 st above the tail, fitted start C#4, time constant 90 ms, curvature 3.00, within 1 st of the tail after 139 ms.
+
+Measured BPM (190 to 240, median 200, 210 kicks with a BPM) lies outside the BRIEF 4 range of 165 to 180. The measured range is kept; the brief is unchanged.
+
+Medoids: ref_ce34d8b4ca, ref_849800682c, ref_58900819d0, ref_bba0a12627, ref_0f68a30f36. Outliers: 0.
+
 #### hardcore
 
 203 full kicks (203 weighted). Hypothesis: 150 to 200 BPM family: overdriven 909-style kicks, distortion chains.
@@ -1286,10 +1340,6 @@ Derived: body, pitch and envelope from hardcore (203 library kicks); harmonic, n
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 504 | 25 to 1468 | 118 |
 | tail vs key token cents | -23 | -63 to -1 | -198 to +44 | 43 |
 
-#### mainstream
-
-No samples. Brief-only: the private folder override found no kicks without uptempo markers (BPM of 180 or more, or an uptempo keyword), so none were relabelled. Hypothesis kept from BRIEF 4: Very wide, intense, buzzy; separated from uptempo and frenchcore mostly by BPM.
-
 #### speedcore
 
 Derived from hardcore (203 library kicks) by tempo rescaling: time features and curve time axes x0.517, lengths clamped to one beat (200 ms). Not measured. Hypothesis: About 300 BPM: near-square overdrive, rolls become buzz.
@@ -1380,53 +1430,53 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 
 #### uptempo
 
-801 full kicks (801 weighted). Hypothesis: 190 to 260 BPM, minimal and rough; notes D2 to A#2, sine sub, osc levels as punch and tail lanes, max bass EQ boost then distortion, soft clip last.
+591 full kicks (591 weighted). Hypothesis: 190 to 260 BPM, minimal and rough; notes D2 to A#2, sine sub, osc levels as punch and tail lanes, max bass EQ boost then distortion, soft clip last.
 
 ![uptempo: tracked pitch curves and average spectrogram](img/analysis/uptempo.png)
 
 | feature | median | IQR | 5 to 95 % | n |
 |---|---|---|---|---|
-| momentary LUFS max | -2.7 | -7.7 to 0.2 | -15.8 to 2.5 | 801 |
-| true peak dBTP | 1.4 | 0.5 to 2.5 | -0.1 to 3.4 | 801 |
-| true peak minus momentary dB | 3.8 | 2.0 to 8.0 | -0.1 to 16.9 | 801 |
-| tok length ms | 22.0 | 10.0 to 30.0 | 3.0 to 30.0 | 801 |
-| tok contrast dB | 9.0 | 4.2 to 22.2 | -0.6 to 49.7 | 801 |
-| punch/tail boundary ms | 150 | 45 to 319 | 14 to 475 | 801 |
-| useful length ms | 900 | 430 to 1311 | 118 to 2801 | 801 |
-| gate hold ms | 600 | 335 to 1200 | 50 to 2596 | 801 |
-| gate release ms | 50 | 10 to 116 | 5 to 544 | 801 |
-| pitch tracked from ms | 75 | 35 to 115 | 20 to 174 | 696 |
-| first tracked frame above tail st | 0.4 | -0.1 to 3.2 | -10.9 to 37.2 | 665 |
-| fitted start Hz (extrapolated to onset) | 58 | 48 to 261 | 39 to 2942 | 558 |
-| pitch end Hz | 46.7 | 43.5 to 52.5 | 40.4 to 522.5 | 558 |
-| pitch time constant ms | 96 | 56 to 148 | 6 to 624 | 558 |
-| pitch curvature | 3.00 | 2.53 to 3.00 | 0.72 to 3.00 | 558 |
-| pitch settle ms (within 1 st) | 70 | 0 to 126 | 0 to 346 | 558 |
-| pitch fit error cents | 12 | 6 to 30 | 3 to 1017 | 558 |
-| punch centroid Hz | 494 | 230 to 934 | 117 to 1822 | 801 |
-| tail centroid Hz | 460 | 158 to 970 | 55 to 1701 | 799 |
-| tail rolloff 85 % Hz | 547 | 149 to 1273 | 67 to 2725 | 799 |
-| tail flatness | 0.001 | 0.000 to 0.002 | 0.000 to 0.007 | 799 |
-| harmonic to inharmonic dB | 13.2 | 9.4 to 17.3 | 5.0 to 25.2 | 600 |
-| odd/even harmonics dB | +0.8 | -1.5 to +4.0 | -5.4 to +12.2 | 600 |
-| harmonics within 30 dB | 25 | 11 to 50 | 4 to 102 | 600 |
-| strongest bell Hz | 502 | 327 to 784 | 206 to 2299 | 797 |
-| strongest residual resonance Hz | 639 | 434 to 984 | 223 to 3991 | 789 |
-| comb cepstral strength | 8.6 | 4.8 to 15.7 | 3.1 to 37.8 | 801 |
-| comb delay ms | 11.19 | 2.06 to 20.69 | 1.00 to 23.26 | 801 |
-| secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 5.5 | 801 |
-| tail AM rate Hz | 6.8 | 4.4 to 12.7 | 4.0 to 42.8 | 660 |
-| tail AM depth dB | 2.5 | 0.8 to 5.0 | 0.3 to 13.5 | 660 |
-| tail FM rate Hz | 11.2 | 6.7 to 16.6 | 4.0 to 85.3 | 559 |
-| tail FM depth cents | 56 | 19 to 165 | 4 to 505 | 559 |
-| side/mid dB | -18.6 | -34.8 to -8.3 | -85.4 to -0.8 | 766 |
-| side/mid 60 to 120 Hz dB | -25.1 | -41.6 to -11.8 | -120.9 to -3.0 | 766 |
-| mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 100 | 25 to 1621 | 589 |
-| tail vs key token cents | -0 | -17 to +8 | -245 to +289 | 181 |
+| momentary LUFS max | -4.2 | -9.6 to -0.3 | -16.2 to 2.6 | 591 |
+| true peak dBTP | 1.3 | 0.2 to 2.6 | -0.2 to 3.5 | 591 |
+| true peak minus momentary dB | 5.8 | 2.2 to 9.9 | 0.0 to 17.6 | 591 |
+| tok length ms | 17.0 | 8.0 to 30.0 | 3.0 to 30.0 | 591 |
+| tok contrast dB | 11.6 | 4.8 to 28.3 | -3.1 to 53.9 | 591 |
+| punch/tail boundary ms | 132 | 30 to 319 | 14 to 479 | 591 |
+| useful length ms | 600 | 335 to 1200 | 110 to 2979 | 591 |
+| gate hold ms | 413 | 256 to 725 | 40 to 2784 | 591 |
+| gate release ms | 65 | 5 to 135 | 5 to 575 | 591 |
+| pitch tracked from ms | 60 | 30 to 105 | 15 to 157 | 486 |
+| first tracked frame above tail st | 0.4 | -0.1 to 8.8 | -26.6 to 37.7 | 457 |
+| fitted start Hz (extrapolated to onset) | 70 | 48 to 478 | 38 to 2924 | 356 |
+| pitch end Hz | 48.9 | 43.6 to 55.2 | 39.1 to 631.2 | 356 |
+| pitch time constant ms | 87 | 53 to 137 | 5 to 588 | 356 |
+| pitch curvature | 3.00 | 2.45 to 3.00 | 0.77 to 3.00 | 356 |
+| pitch settle ms (within 1 st) | 74 | 0 to 132 | 0 to 438 | 356 |
+| pitch fit error cents | 17 | 9 to 41 | 4 to 1281 | 356 |
+| punch centroid Hz | 460 | 188 to 1092 | 112 to 2025 | 591 |
+| tail centroid Hz | 451 | 143 to 1029 | 48 to 1898 | 589 |
+| tail rolloff 85 % Hz | 482 | 131 to 1344 | 62 to 3199 | 589 |
+| tail flatness | 0.001 | 0.000 to 0.003 | 0.000 to 0.008 | 589 |
+| harmonic to inharmonic dB | 13.2 | 9.7 to 16.7 | 5.0 to 24.4 | 396 |
+| odd/even harmonics dB | +0.8 | -1.9 to +3.9 | -6.1 to +10.9 | 396 |
+| harmonics within 30 dB | 19 | 10 to 37 | 3 to 88 | 396 |
+| strongest bell Hz | 548 | 377 to 801 | 231 to 3075 | 587 |
+| strongest residual resonance Hz | 650 | 451 to 1084 | 237 to 5432 | 580 |
+| comb cepstral strength | 7.1 | 4.5 to 12.4 | 3.1 to 24.7 | 591 |
+| comb delay ms | 7.42 | 1.83 to 19.27 | 1.00 to 22.92 | 591 |
+| secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 4.0 | 591 |
+| tail AM rate Hz | 8.8 | 5.9 to 14.2 | 4.0 to 58.4 | 456 |
+| tail AM depth dB | 3.4 | 1.2 to 6.5 | 0.4 to 15.8 | 456 |
+| tail FM rate Hz | 11.2 | 6.7 to 17.7 | 4.0 to 91.4 | 357 |
+| tail FM depth cents | 99 | 41 to 235 | 12 to 557 | 357 |
+| side/mid dB | -17.9 | -40.8 to -5.6 | -83.2 to 0.6 | 556 |
+| side/mid 60 to 120 Hz dB | -22.4 | -42.2 to -8.6 | -121.0 to -2.3 | 556 |
+| mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 63 | 25 to 1008 | 408 |
+| tail vs key token cents | +4 | -1 to +19 | -491 to +379 | 102 |
 
-Pitch drop tracked in 26% of the full kicks (125 with a valid fit). Medians of those: tracked from 30 ms at 14.4 st above the tail, fitted start C4, time constant 69 ms, curvature 2.96, within 1 st of the tail after 135 ms.
+Pitch drop tracked in 32% of the full kicks (103 with a valid fit). Medians of those: tracked from 30 ms at 14.4 st above the tail, fitted start C4, time constant 67 ms, curvature 2.61, within 1 st of the tail after 135 ms.
 
-Medoids: ref_318b1f29f2, ref_d9415b2b28, ref_abbc38eb88, ref_4e14519416, ref_b52e137965. Outliers: 0.
+Medoids: ref_800b70733d, ref_abbc38eb88, ref_4e14519416, ref_82a43f9b83, ref_d9415b2b28. Outliers: 0.
 
 #### uptempo_zaag
 
