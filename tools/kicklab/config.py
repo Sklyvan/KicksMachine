@@ -10,9 +10,23 @@ import os
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PRIVATE_DIR = REPO_ROOT / "data" / "private"
-PRIVATE_DOCS_DIR = REPO_ROOT / "docs" / "private"
 TARGETS_DIR = REPO_ROOT / "data" / "targets"
+CONFIG_DIR = REPO_ROOT / "tools" / "config"
+
+
+def private_dir() -> Path:
+    """Return the git-ignored private data directory (``KICKLAB_PRIVATE_DIR`` overrides it)."""
+    env = os.environ.get("KICKLAB_PRIVATE_DIR", "").strip()
+    return Path(env) if env else REPO_ROOT / "data" / "private"
+
+
+def private_docs_dir() -> Path:
+    """Return the git-ignored private docs directory.
+
+    With ``KICKLAB_PRIVATE_DIR`` set to ``<checkout>/data/private`` this is ``<checkout>/docs/private``.
+    """
+    env = os.environ.get("KICKLAB_PRIVATE_DIR", "").strip()
+    return Path(env).parent.parent / "docs" / "private" if env else REPO_ROOT / "docs" / "private"
 
 
 def library_root() -> Path | None:
@@ -26,7 +40,7 @@ def library_root() -> Path | None:
     env = os.environ.get("KICKLAB_LIBRARY_ROOT", "").strip()
     if env:
         return Path(env)
-    cfg = PRIVATE_DIR / "library_root.txt"
+    cfg = private_dir() / "library_root.txt"
     if cfg.is_file():
         value = cfg.read_text(encoding="utf-8").strip()
         return Path(value) if value else None
