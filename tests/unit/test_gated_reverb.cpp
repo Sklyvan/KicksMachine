@@ -181,3 +181,14 @@ TEST_CASE("GatedReverb: block-size independent", "[gated][invariance]") {
         }
     }
 }
+
+TEST_CASE("GatedReverb: a copy is an independent gated reverb", "[gated][copy]") {
+    for (ReverbType type : {ReverbType::Fdn, ReverbType::Plate}) {
+        INFO("type " << static_cast<int>(type));
+        const auto proc = [](GatedReverb& g, std::vector<float>& x) {
+            const std::vector<float> gain(x.size(), 0.7f);
+            g.process(x.data(), gain.data(), x.size());
+        };
+        CHECK(copyIsIndependent([&] { return make(type); }, proc, 4800, 9600));
+    }
+}

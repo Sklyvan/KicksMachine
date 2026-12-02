@@ -10,8 +10,8 @@
 
 namespace km::dsp::simd::detail {
 
-void fdnAvx2(FdnState& s, const float* in, float* out, std::size_t n) noexcept {
-    fdnimpl::run<fdnimpl::BatchOps<xsimd::avx2>>(s, in, out, n);
+void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
+    fdnimpl::run<fdnimpl::BatchOps<xsimd::avx2>>(s, ring, in, out, n);
 }
 
 } // namespace km::dsp::simd::detail

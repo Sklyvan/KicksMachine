@@ -34,34 +34,34 @@ struct ScalarOps {
 
 namespace detail {
 
-void fdnScalar(FdnState& s, const float* in, float* out, std::size_t n) noexcept { fdnimpl::run<ScalarOps>(s, in, out, n); }
+void fdnScalar(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept { fdnimpl::run<ScalarOps>(s, ring, in, out, n); }
 
 #if XSIMD_WITH_NEON64
-void fdnBaseline(FdnState& s, const float* in, float* out, std::size_t n) noexcept {
-    fdnimpl::run<fdnimpl::BatchOps<xsimd::neon64>>(s, in, out, n);
+void fdnBaseline(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
+    fdnimpl::run<fdnimpl::BatchOps<xsimd::neon64>>(s, ring, in, out, n);
 }
 #elif XSIMD_WITH_SSE2
-void fdnBaseline(FdnState& s, const float* in, float* out, std::size_t n) noexcept {
-    fdnimpl::run<fdnimpl::BatchOps<xsimd::sse2>>(s, in, out, n);
+void fdnBaseline(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
+    fdnimpl::run<fdnimpl::BatchOps<xsimd::sse2>>(s, ring, in, out, n);
 }
 #else
-void fdnBaseline(FdnState& s, const float* in, float* out, std::size_t n) noexcept { fdnScalar(s, in, out, n); }
+void fdnBaseline(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept { fdnScalar(s, ring, in, out, n); }
 #endif
 
 #if !KM_SIMD_AVX2_DISPATCH
 // Never selected (isAvailable(Avx2) is false); defined so the dispatch links.
-void fdnAvx2(FdnState& s, const float* in, float* out, std::size_t n) noexcept { fdnScalar(s, in, out, n); }
+void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept { fdnScalar(s, ring, in, out, n); }
 #endif
 
 } // namespace detail
 
-void processFdn(Path path, FdnState& s, const float* in, float* out, std::size_t n) noexcept {
+void processFdn(Path path, FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
     switch (path) {
     case Path::Avx2:
-        if (isAvailable(Path::Avx2)) return detail::fdnAvx2(s, in, out, n);
+        if (isAvailable(Path::Avx2)) return detail::fdnAvx2(s, ring, in, out, n);
         [[fallthrough]];
-    case Path::Baseline: return detail::fdnBaseline(s, in, out, n);
-    case Path::Scalar: return detail::fdnScalar(s, in, out, n);
+    case Path::Baseline: return detail::fdnBaseline(s, ring, in, out, n);
+    case Path::Scalar: return detail::fdnScalar(s, ring, in, out, n);
     }
 }
 

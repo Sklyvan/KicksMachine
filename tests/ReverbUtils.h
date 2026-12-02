@@ -9,7 +9,9 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <memory>
 #include <numbers>
+#include <type_traits>
 #include <vector>
 
 namespace km::test {
@@ -152,6 +154,34 @@ inline double highBandEnergyDb(const std::vector<float>& x, std::size_t from, st
         if (static_cast<double>(k) * sr / static_cast<double>(len) >= fLo) hi += p;
     }
     return 10.0 * std::log10(std::max(hi, 1e-300) / std::max(all, 1e-300));
+}
+
+/// A copy of a running block is an independent block. `make()` returns a prepared block (any
+/// smart pointer), `proc(block, data)` processes a vector in place. Three blocks warm up on the
+/// same noise; a copy of the first then processes one signal and the original another (in that
+/// order, so a copy that still wrote into the original's memory would corrupt it), and each must
+/// match an untouched block fed the same signal, bit for bit.
+template <class Make, class Proc>
+bool copyIsIndependent(Make make, Proc proc, std::size_t warm, std::size_t n) {
+    auto a = make();
+    auto refA = make();
+    auto refB = make();
+    for (auto* blk : {a.get(), refA.get(), refB.get()}) {
+        auto w = noise(warm, 0.5f, 101u);
+        proc(*blk, w);
+    }
+    auto b = std::make_unique<std::remove_reference_t<decltype(*a)>>(*a);
+    const auto xa = noise(n, 0.5f, 102u);
+    const auto xb = noise(n, 0.5f, 103u);
+    auto yb = xb;
+    proc(*b, yb);
+    auto ya = xa;
+    proc(*a, ya);
+    auto ra = xa;
+    proc(*refA, ra);
+    auto rb = xb;
+    proc(*refB, rb);
+    return ya == ra && yb == rb;
 }
 
 } // namespace km::test

@@ -57,7 +57,7 @@ public:
     void setSimdPath(simd::Path p) noexcept { path_ = simd::resolve(p); }
 
     /// out may alias in. Any n.
-    void process(const float* in, float* out, std::size_t n) noexcept { simd::processFdn(path_, st_, in, out, n); }
+    void process(const float* in, float* out, std::size_t n) noexcept { simd::processFdn(path_, st_, ring_.data(), in, out, n); }
 
     int lineLength(int i) const noexcept { return len_[static_cast<std::size_t>(i)]; }
     double rate() const noexcept { return rate_; }

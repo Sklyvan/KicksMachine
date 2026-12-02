@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -202,4 +203,30 @@ TEST_CASE("FdnReverb: deterministic after reset", "[fdn]") {
     r->reset();
     const auto b = processChunked(*r, x, 64);
     CHECK(maxAbsDiff(a, b) == 0.0f);
+}
+
+TEST_CASE("FdnReverb: a copy is an independent reverb (no shared delay memory)", "[fdn][copy]") {
+    const FdnSettings s{48000.0, 1.0f, 0.5f, 0.3f, 0.7f, 4.0f, FdnMatrix::Hadamard};
+    const auto proc = [](auto& r, std::vector<float>& x) { r.process(x.data(), x.size()); };
+    CHECK(copyIsIndependent([&] { return make(s); }, proc, 4800, 9600));
+    // The core alone, as DistortedReverb holds it.
+    const auto makeCore = [] {
+        auto c = std::make_unique<FdnCore>();
+        c->prepare(48000.0);
+        c->setDecay(1.0f);
+        c->reset();
+        return c;
+    };
+    const auto procCore = [](FdnCore& c, std::vector<float>& x) { c.process(x.data(), x.data(), x.size()); };
+    CHECK(copyIsIndependent(makeCore, procCore, 4800, 9600));
+    // Copy assignment over a block prepared at another rate.
+    auto src = makeCore();
+    auto dst = std::make_unique<FdnCore>();
+    dst->prepare(96000.0);
+    *dst = *src;
+    auto x1 = noise(4800, 0.5f, 7u);
+    auto x2 = x1;
+    procCore(*src, x1);
+    procCore(*dst, x2);
+    CHECK(x1 == x2);
 }

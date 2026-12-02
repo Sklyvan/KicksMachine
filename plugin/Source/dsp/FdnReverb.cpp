@@ -51,7 +51,6 @@ void FdnCore::prepare(double rate) {
     std::size_t size = 1;
     while (size < static_cast<std::size_t>(maxLen) + maxDepth + 4) size <<= 1;
     ring_.assign(size, simd::FdnFrame{});
-    st_.ring = ring_.data();
     st_.mask = size - 1;
     for (std::size_t i = 0; i < kLines; ++i) {
         st_.delay[i] = static_cast<float>(len_[i]);

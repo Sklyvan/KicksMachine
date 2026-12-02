@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <memory>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 using namespace km::dsp;
@@ -159,4 +160,27 @@ TEST_CASE("Reverb: setters reach both engines and the inactive engine costs noth
     const auto fit = fitDecay(h, 48000.0);
     INFO("plate through Reverb: " << fit.t60 << " s");
     CHECK(std::abs(fit.t60 / 2.0 - 1.0) < 0.10);
+}
+
+TEST_CASE("PlateReverb and Reverb: a copy is an independent reverb", "[plate][reverb][copy]") {
+    const auto proc = [](auto& r, std::vector<float>& x) { r.process(x.data(), x.size()); };
+    CHECK(copyIsIndependent([] { return makePlate(48000.0, 1.5f); }, proc, 4800, 9600));
+    // Copied in the middle of a crossfade, with a switch still waiting.
+    const auto makeReverb = [] {
+        auto r = std::make_unique<Reverb>();
+        r->prepare(48000.0, 64);
+        r->setDecay(1.0f);
+        r->setMix(1.0f);
+        r->reset();
+        return r;
+    };
+    const auto procSwitching = [](Reverb& r, std::vector<float>& x) {
+        if (r.type() == ReverbType::Fdn && !r.crossfading()) {
+            r.setType(ReverbType::Plate);
+            r.setType(ReverbType::Fdn); // waits for the first fade
+        }
+        r.process(x.data(), x.size());
+    };
+    // 500 warm-up samples end inside the first 960-sample fade.
+    CHECK(copyIsIndependent(makeReverb, procSwitching, 500, 9600));
 }

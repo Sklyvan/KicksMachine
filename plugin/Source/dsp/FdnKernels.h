@@ -45,8 +45,9 @@ struct alignas(32) FdnState {
     alignas(32) float ap[kLines]{};      // Thiran interpolator state (previous read)
     alignas(32) float inGain[kLines]{};
     alignas(32) float outGain[kLines]{};
-    FdnFrame* ring = nullptr; // mask + 1 frames, allocated by the owner in prepare()
-    std::size_t mask = 0;
+    // No pointer to the delay memory: the owner passes it on every call, so copying the owner
+    // (state and memory together) gives an independent network.
+    std::size_t mask = 0;     // ring frames - 1 (a power of two minus one)
     std::size_t pos = 0;      // next frame to write
     std::uint32_t tick = 0;   // sample counter: LFO renormalisation on a fixed grid
     FdnMatrix matrix = FdnMatrix::Hadamard;
@@ -55,13 +56,13 @@ struct alignas(32) FdnState {
     float invDrive = 1.0f;
 };
 
-/// out[i] = FDN output for in[i]; out may alias in. Any n.
-void processFdn(Path path, FdnState& s, const float* in, float* out, std::size_t n) noexcept;
+/// out[i] = FDN output for in[i]; out may alias in. `ring` holds s.mask + 1 frames. Any n.
+void processFdn(Path path, FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
 
 namespace detail {
-void fdnScalar(FdnState& s, const float* in, float* out, std::size_t n) noexcept;
-void fdnBaseline(FdnState& s, const float* in, float* out, std::size_t n) noexcept;
-void fdnAvx2(FdnState& s, const float* in, float* out, std::size_t n) noexcept;
+void fdnScalar(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
+void fdnBaseline(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
+void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
 } // namespace detail
 
 } // namespace km::dsp::simd

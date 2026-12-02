@@ -60,7 +60,7 @@ inline void butterfly(B (&x)[NV], const B (&sgn)[NV]) noexcept {
 }
 
 template <class Ops, FdnMatrix M, class Shape>
-inline void kernel(FdnState& s, const float* in, float* out, std::size_t n) noexcept {
+inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* out, std::size_t n) noexcept {
     using B = typename Ops::B;
     constexpr std::size_t L = Ops::kLanes;
     constexpr std::size_t NV = FdnState::kLines / L;
@@ -97,7 +97,6 @@ inline void kernel(FdnState& s, const float* in, float* out, std::size_t n) noex
 
     alignas(32) float t0[8], t1[8], tmp[8];
     alignas(32) std::int32_t idx[8];
-    FdnFrame* const ring = s.ring;
     const std::size_t mask = s.mask;
     std::size_t pos = s.pos;
     std::uint32_t tick = s.tick;
@@ -185,18 +184,18 @@ inline void kernel(FdnState& s, const float* in, float* out, std::size_t n) noex
 
 /// Picks the matrix and loop-shape instantiation once per call.
 template <class Ops>
-inline void run(FdnState& s, const float* in, float* out, std::size_t n) noexcept {
+inline void run(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
     const bool had = s.matrix == FdnMatrix::Hadamard;
     switch (s.shape) {
     case LoopShape::Linear:
-        return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::Linear>(s, in, out, n)
-                   : kernel<Ops, FdnMatrix::Householder, loopshape::Linear>(s, in, out, n);
+        return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::Linear>(s, ring, in, out, n)
+                   : kernel<Ops, FdnMatrix::Householder, loopshape::Linear>(s, ring, in, out, n);
     case LoopShape::Tanh:
-        return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::Tanh>(s, in, out, n)
-                   : kernel<Ops, FdnMatrix::Householder, loopshape::Tanh>(s, in, out, n);
+        return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::Tanh>(s, ring, in, out, n)
+                   : kernel<Ops, FdnMatrix::Householder, loopshape::Tanh>(s, ring, in, out, n);
     case LoopShape::HardClip:
-        return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::HardClip>(s, in, out, n)
-                   : kernel<Ops, FdnMatrix::Householder, loopshape::HardClip>(s, in, out, n);
+        return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::HardClip>(s, ring, in, out, n)
+                   : kernel<Ops, FdnMatrix::Householder, loopshape::HardClip>(s, ring, in, out, n);
     }
 }
 
