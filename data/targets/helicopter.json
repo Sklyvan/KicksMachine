@@ -7,6 +7,19 @@
  "files": 1,
  "verified_by_data": false,
  "source": "library",
+ "bpm": {
+  "median": 210.0,
+  "iqr": [
+   210.0,
+   210.0
+  ],
+  "p05_p95": [
+   210.0,
+   210.0
+  ],
+  "n": 1,
+  "weighted_n": 1.0
+ },
  "notes": "Pitch fit statistics cover the tracked frames only (from pitch_first_ms). Layered kicks often hold the tail note from the first trackable frame; pitch_drop_when_tracked summarises the kicks whose first tracked frame is at least 3 semitones above the tail.",
  "features": {
   "am_depth_db": {

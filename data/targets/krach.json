@@ -119,6 +119,19 @@
   ],
   "notes": "Synchronous averages of beat-aligned kicks from song drops. Absolute level, stereo, transient, beat-bounded length and gate, and retriggers are excluded; high-frequency and noise features count at 0.5 of the mix weight; the RMS envelope ends at the next beat."
  },
+ "bpm": {
+  "median": 160.1,
+  "iqr": [
+   154.9,
+   164.6
+  ],
+  "p05_p95": [
+   149.7,
+   169.1
+  ],
+  "n": 4,
+  "weighted_n": 2.0
+ },
  "notes": "Pitch fit statistics cover the tracked frames only (from pitch_first_ms). Layered kicks often hold the tail note from the first trackable frame; pitch_drop_when_tracked summarises the kicks whose first tracked frame is at least 3 semitones above the tail.",
  "features": {
   "am_depth_db": {
