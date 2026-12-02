@@ -4,7 +4,7 @@
 //   reference (FIR 8x + ADAA2): below -80 dBFS at drive 1 and drive 4
 //   live (IIR 4x + ADAA1):      below -60 dBFS at drive 1
 //   live HQ (IIR 8x + ADAA1):   below -60 dBFS at drive 4 (D-018: hard-driven groups run at 8x)
-// Asymmetric shapers run with their DC blocker (added automatically by NonlinearStage).
+// Asymmetric shapers run with their DC blocker (each asymmetric ShaperStage runs its own).
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"

@@ -16,6 +16,10 @@
 // blockers are feedback paths with decaying tails.
 //
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
+// Drive-aware policy (DECISIONS D-018, D-019): qualitySettings(quality, maxDrive) raises the factor
+// with the group's largest drive: live 4x up to +3 dB, 8x up to drive 16 (+24.1 dB), 16x above;
+// reference FIR 8x up to drive 16, FIR 16x above. prepare(sampleRate, maxBlock, quality, maxDrive)
+// applies it.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): use AdaaOrder::None.
 
 #include "dsp/Denormals.h"
@@ -51,6 +55,27 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
     case RenderQuality::Reference: return {8, OversamplingFilter::ReferenceFir, AdaaOrder::Second};
     }
     return {4, OversamplingFilter::LiveIir, AdaaOrder::First};
+}
+
+/// Drive thresholds of the drive-aware policy, as linear drive (the value given to setDrive()).
+/// Above +3 dB the live renderer leaves 4x (D-018). Above drive 16 (+24.1 dB) every renderer runs
+/// 16x (D-019): the kick-band gate needs it for live, and it buys the reference renderer about
+/// 20 dB of margin in the 20 kHz band at extreme drive while the worst four-group chain stays
+/// inside the 150 ms per-kick budget (16x from +12 dB would not: 158 ms for four diode groups).
+inline constexpr double kLiveHqAboveDrive = 1.4125375446227544; // 10^(3/20)
+inline constexpr double kSixteenXAboveDrive = 16.0;             // +24.08 dB
+
+/// Drive-aware settings (DECISIONS D-019). `maxDrive` is the largest linear drive any shaper of the
+/// group can get during the render (for an automated drive, the top of its range). Eco keeps 2x.
+/// Live and LiveHq: 4x up to +3 dB (Live only), 8x up to drive 16, 16x above (cache-miss renders
+/// only, BRIEF 9b). Reference: FIR 8x up to drive 16, FIR 16x above. ADAA order is unchanged.
+constexpr QualitySettings qualitySettings(RenderQuality q, double maxDrive) noexcept {
+    QualitySettings s = qualitySettings(q);
+    if (q == RenderQuality::Eco) return s;
+    const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
+    if (d > kSixteenXAboveDrive) s.factor = 16;
+    else if (q == RenderQuality::Live && d > kLiveHqAboveDrive) s.factor = 8;
+    return s;
 }
 
 /// One-pole DC blocker (7 Hz) for the oversampled rate. Double state: at 8x to 16x the pole sits
@@ -110,7 +135,10 @@ public:
 
     void setOrder(AdaaOrder order) noexcept { order_ = order; }
     AdaaOrder order() const noexcept { return order_; }
-    void setDrive(float drive) noexcept { drive_ = drive; }
+    /// Nominal drive (linear pre-gain). Folding shapers map it to a bounded effective drive
+    /// (effectiveDrive<Fn>, D-019); every other shaper uses it as is.
+    void setDrive(float drive) noexcept { drive_ = static_cast<float>(effectiveDrive<Fn>(drive)); }
+    float drive() const noexcept { return drive_; } ///< effective drive
     void setOutputGain(float gain) noexcept { gain_ = gain; }
 
     void reset() noexcept {
@@ -187,9 +215,13 @@ public:
 
     /// Applies a renderer quality: ADAA order on every shaper, then factor and filter family.
     void prepare(double sampleRate, int maxBlock, RenderQuality quality) {
-        const QualitySettings q = qualitySettings(quality);
-        setAdaaOrder(q.order);
-        prepare(sampleRate, maxBlock, q.factor, q.filter);
+        apply(sampleRate, maxBlock, qualitySettings(quality));
+    }
+
+    /// Applies a renderer quality with the drive-aware factor (D-019); `maxDrive` is the largest
+    /// linear drive any stage of the group gets during the render.
+    void prepare(double sampleRate, int maxBlock, RenderQuality quality, double maxDrive) {
+        apply(sampleRate, maxBlock, qualitySettings(quality, maxDrive));
     }
 
     void reset() noexcept {
@@ -225,6 +257,11 @@ public:
     const Oversampler& oversampler() const noexcept { return os_; }
 
 private:
+    void apply(double sampleRate, int maxBlock, const QualitySettings& q) {
+        setAdaaOrder(q.order);
+        prepare(sampleRate, maxBlock, q.factor, q.filter);
+    }
+
     template <typename F>
     void forEach(F&& f) {
         std::apply([&f](auto&... s) { (f(s), ...); }, stages_);

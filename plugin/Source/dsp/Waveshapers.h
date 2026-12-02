@@ -205,6 +205,8 @@ private:
 /// are their exact integrals: F(x) = Phi1(p) (f has zero mean), F2(x) = n Gp + Phi2(p) with Gp the
 /// integral of Phi1 over one period.
 struct Wavefolder {
+    static constexpr bool kBoundedDrive = true; // drive maps to a bounded fold count (D-019)
+
     Wavefolder() noexcept { setSoftness(0.5); }
 
     static constexpr double kMinSoftness = 0.25;

@@ -12,6 +12,7 @@ add_executable(km_tests
     unit/test_aliasing.cpp
     unit/test_waveshapers.cpp
     unit/test_aliasing_p3.cpp
+    unit/test_aliasing_kick_band.cpp
     unit/test_drawn_curve.cpp
     unit/alloc_counter.cpp
     unit/test_automation_lane.cpp

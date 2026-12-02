@@ -11,7 +11,10 @@
 
 #include <benchmark/benchmark.h>
 
+#include <array>
+#include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <vector>
 
 static void BM_OscillatorSaw(benchmark::State& state) {
@@ -123,6 +126,77 @@ BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Inflator)->Arg(0)->Arg(1);
 BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Wavefolder)->Arg(0)->Arg(1);
 BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Bitcrusher)->Arg(0)->Arg(1);
 BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Waveshaper)->Arg(0)->Arg(1);
+
+// ---- Worst realistic shaper chain per 2 s kick (D-019): four shaper groups, each in its own
+// oversampling pair with the drive-aware policy, on a full-scale kick-like sweep (400 Hz to 50 Hz).
+// Group 1 tanh, group 2 diode, group 3 wavefolder, group 4 inflator into the final hard clip.
+// Arg 0: drive in dB of every group; Arg 1: 1 reference, 0 live. Budget (reference): 150 ms per kick.
+static void BM_ShaperChainKick2s(benchmark::State& state) {
+    using namespace km::dsp;
+    const double drive = std::pow(10.0, static_cast<double>(state.range(0)) / 20.0);
+    const RenderQuality q = state.range(1) == 1 ? RenderQuality::Reference : RenderQuality::Live;
+    NonlinearStage<ShaperStage<shape::Tanh>> g1;
+    NonlinearStage<ShaperStage<shape::Diode>> g2;
+    NonlinearStage<ShaperStage<shape::Wavefolder>> g3;
+    NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> g4;
+    g1.stage<0>().setDrive(static_cast<float>(drive));
+    g2.stage<0>().setDrive(static_cast<float>(drive));
+    g3.stage<0>().setDrive(static_cast<float>(drive));
+    g4.stage<0>().setDrive(static_cast<float>(drive));
+    g1.prepare(48000.0, 128, q, drive);
+    g2.prepare(48000.0, 128, q, drive);
+    g3.prepare(48000.0, 128, q, drive);
+    g4.prepare(48000.0, 128, q, drive);
+    std::vector<float> kick(96000), buf(96000);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < kick.size(); ++i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        phase += 2.0 * std::numbers::pi * (50.0 + 350.0 * std::exp(-t / 0.04)) / 48000.0;
+        kick[i] = static_cast<float>(std::sin(phase));
+    }
+    for (auto _ : state) {
+        buf = kick;
+        for (std::size_t i = 0; i < buf.size(); i += 128) {
+            g1.process(buf.data() + i, 128);
+            g2.process(buf.data() + i, 128);
+            g3.process(buf.data() + i, 128);
+            g4.process(buf.data() + i, 128);
+        }
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.counters["factor"] = g1.oversampler().factor();
+}
+BENCHMARK(BM_ShaperChainKick2s)
+    ->Args({12, 1})->Args({18, 1})->Args({24, 1})->Args({25, 1})->Args({30, 1})->Args({36, 1})->Args({48, 1})
+    ->Args({0, 0})->Args({12, 0})->Args({24, 0})->Args({25, 0})->Args({36, 0})->Args({48, 0})
+    ->Unit(benchmark::kMillisecond);
+
+// Upper bound: four groups of the most expensive shaper under ADAA2 (diode: tanh antiderivatives
+// on both halves), same input and policy. Arg 0: drive in dB. Reference only.
+static void BM_DiodeChainKick2s(benchmark::State& state) {
+    using namespace km::dsp;
+    const double drive = std::pow(10.0, static_cast<double>(state.range(0)) / 20.0);
+    std::array<NonlinearStage<ShaperStage<shape::Diode>>, 4> g;
+    for (auto& s : g) {
+        s.stage<0>().setDrive(static_cast<float>(drive));
+        s.prepare(48000.0, 128, RenderQuality::Reference, drive);
+    }
+    std::vector<float> kick(96000), buf(96000);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < kick.size(); ++i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        phase += 2.0 * std::numbers::pi * (50.0 + 350.0 * std::exp(-t / 0.04)) / 48000.0;
+        kick[i] = static_cast<float>(std::sin(phase));
+    }
+    for (auto _ : state) {
+        buf = kick;
+        for (std::size_t i = 0; i < buf.size(); i += 128)
+            for (auto& s : g) s.process(buf.data() + i, 128);
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.counters["factor"] = g[0].oversampler().factor();
+}
+BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg(36)->Arg(48)->Unit(benchmark::kMillisecond);
 
 // ---- Drawn curve (P3-DSP-005): LUT-integrated ADAA in a NonlinearStage, 128 base-rate samples.
 // Arg 0: live IIR 4x + ADAA1; 1: live HQ IIR 8x + ADAA1 (D-044); 2: reference FIR 8x + ADAA2.

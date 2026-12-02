@@ -47,9 +47,31 @@ struct HardClip {
 
 struct Tanh {
     static double f(double x) noexcept { return std::tanh(x); }
+    /// Fast paths for heavy drive (D-019: drives up to +48 dB keep most samples here).
+    /// |x| > 20: log1p(exp(-2|x|)) < 4.3e-18 is below half an ulp of the other terms of F and F2,
+    ///   so they skip exp and log1p entirely.
+    /// |x| >= 2: u = exp(-2|x|) <= 0.0184, and log1p(u) and Li2(-u) are summed as their power
+    ///   series in u to u^10 (truncation below 1e-19 absolute), which replaces log1p and the
+    ///   Bernoulli series. Results agree with the closed form to a few ulp (tested).
+    static constexpr double kSaturatedAbs = 20.0;
+    static constexpr double kPowerSeriesAbs = 2.0;
+
+    /// log1p(u) for 0 <= u <= 0.0184, to u^10.
+    static double log1pSmall(double u) noexcept {
+        return u * (1.0 - u * (1.0 / 2.0 - u * (1.0 / 3.0 - u * (1.0 / 4.0 - u * (1.0 / 5.0 - u * (1.0 / 6.0 -
+                   u * (1.0 / 7.0 - u * (1.0 / 8.0 - u * (1.0 / 9.0 - u * (1.0 / 10.0))))))))));
+    }
+    /// Li2(-u) = sum (-u)^k / k^2 for 0 <= u <= 0.0184, to u^10.
+    static double li2NegSmall(double u) noexcept {
+        return -u * (1.0 - u * (1.0 / 4.0 - u * (1.0 / 9.0 - u * (1.0 / 16.0 - u * (1.0 / 25.0 - u * (1.0 / 36.0 -
+                    u * (1.0 / 49.0 - u * (1.0 / 64.0 - u * (1.0 / 81.0 - u * (1.0 / 100.0))))))))));
+    }
+
     /// log(cosh(x)), stable for large |x|.
     static double F(double x) noexcept {
         const double a = std::abs(x);
+        if (a > kSaturatedAbs) return a - std::numbers::ln2;
+        if (a >= kPowerSeriesAbs) return a + log1pSmall(std::exp(-2.0 * a)) - std::numbers::ln2;
         return a + std::log1p(std::exp(-2.0 * a)) - std::numbers::ln2;
     }
 
@@ -68,7 +90,12 @@ struct Tanh {
     static double F2(double x) noexcept {
         const double a = std::abs(x);
         double g;
-        if (a < kF2SeriesLimit) {
+        if (a > kSaturatedAbs) {
+            g = (std::numbers::pi * std::numbers::pi / 24.0 - a * std::numbers::ln2) + 0.5 * a * a; // Li2 term < 2.2e-18
+        } else if (a >= kPowerSeriesAbs) {
+            const double li2 = li2NegSmall(std::exp(-2.0 * a));
+            g = (std::numbers::pi * std::numbers::pi / 24.0 - a * std::numbers::ln2) + 0.5 * a * a + 0.5 * li2;
+        } else if (a < kF2SeriesLimit) {
             const double a2 = a * a;
             g = a * a2 *
                 (1.0 / 6.0 +
@@ -123,12 +150,44 @@ struct Cubic {
 
 /// Sine fold: sin(x). Antiderivatives -cos(x) and -sin(x).
 struct SineFold {
+    static constexpr bool kBoundedDrive = true; // folds grow without bound with drive (D-019)
     static double f(double x) noexcept { return std::sin(x); }
     static double F(double x) noexcept { return -std::cos(x); }
     static double F2(double x) noexcept { return -std::sin(x); }
 };
 
 } // namespace shape
+
+/// Drive mapping for folding shapers (DECISIONS D-019). A folder's bandwidth grows without bound
+/// with drive (every extra unit of drive adds folds), so no oversampling factor keeps it alias-free
+/// up to +48 dB. Shapers that declare `static constexpr bool kBoundedDrive = true` get their drive
+/// mapped in dB: identity up to +12 dB (the literal aliasing gate is unchanged), then compressed
+/// smoothly (C1 at +12 dB) towards +24 dB: dB_eff = 12 + 12 tanh((dB - 12) / 12). +24 dB in gives
+/// +21.1 dB, +48 dB gives +23.9 dB, so the fold count stays bounded (under 8 folds per half cycle
+/// of a full-scale input).
+inline constexpr double kFoldDriveKneeDb = 12.0;
+inline constexpr double kFoldDriveSpanDb = 12.0;
+
+inline double boundedFoldDrive(double drive) noexcept {
+    constexpr double knee = 3.9810717055349722; // 10^(12/20)
+    if (!(drive > knee)) return drive;           // identity up to +12 dB (and for NaN)
+    const double db = 20.0 * std::log10(drive);
+    const double eff = kFoldDriveKneeDb + kFoldDriveSpanDb * std::tanh((db - kFoldDriveKneeDb) / kFoldDriveSpanDb);
+    return std::pow(10.0, eff / 20.0);
+}
+
+template <typename Fn>
+constexpr bool shaperHasBoundedDrive() noexcept {
+    if constexpr (requires { Fn::kBoundedDrive; }) return Fn::kBoundedDrive;
+    else return false;
+}
+
+/// The drive a shaper actually sees for a nominal drive (identity except for folding shapers).
+template <typename Fn>
+double effectiveDrive(double drive) noexcept {
+    if constexpr (shaperHasBoundedDrive<Fn>()) return boundedFoldDrive(drive);
+    else return drive;
+}
 
 /// True when Fn declares itself asymmetric (not odd), i.e. its output needs a DC blocker.
 template <typename Fn>

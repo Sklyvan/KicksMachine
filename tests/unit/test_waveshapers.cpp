@@ -223,6 +223,42 @@ TEST_CASE("P3 shaper antiderivatives are continuous at their breakpoints", "[sha
     }
 }
 
+TEST_CASE("tanh antiderivative fast paths for heavy drive match an extended-precision reference", "[shapers][p3][adaa]") {
+    // D-019: above |x| = 2 F and F2 use power series in u = exp(-2|x|), above 20 they drop the
+    // u terms. Reference in long double: F = a + log1p(u) - ln 2, F2 = pi^2/24 - a ln 2 + a^2/2 +
+    // Li2(-u)/2 with Li2(-u) = sum (-u)^k / k^2 summed to convergence.
+    const auto refF = [](long double a) { return a + std::log1p(std::exp(-2.0L * a)) - std::numbers::ln2_v<long double>; };
+    const auto refF2 = [](long double a) {
+        const long double u = std::exp(-2.0L * a);
+        long double li2 = 0.0L, p = 1.0L;
+        for (int k = 1; k < 400; ++k) {
+            p *= -u;
+            li2 += p / (static_cast<long double>(k) * k);
+        }
+        const long double pi = std::numbers::pi_v<long double>;
+        return pi * pi / 24.0L - a * std::numbers::ln2_v<long double> + 0.5L * a * a + 0.5L * li2;
+    };
+    double worstF = 0.0, worstF2 = 0.0;
+    // The fast paths only (|x| >= 2); below, the D-016 closed form is checked in test_adaa2.
+    for (double a = shape::Tanh::kPowerSeriesAbs; a <= 40.0; a += 0.00731) {
+        for (double x : {a, -a}) {
+            const auto rF = static_cast<double>(refF(static_cast<long double>(a)));
+            const auto rF2 = static_cast<double>(refF2(static_cast<long double>(a))) * (x < 0.0 ? -1.0 : 1.0);
+            worstF = std::max(worstF, std::abs(shape::Tanh::F(x) - rF) / std::abs(rF));
+            worstF2 = std::max(worstF2, std::abs(shape::Tanh::F2(x) - rF2) / std::abs(rF2));
+        }
+    }
+    INFO("worst relative error: F " << worstF << ", F2 " << worstF2);
+    CHECK(worstF < 4.0 * std::numeric_limits<double>::epsilon());
+    CHECK(worstF2 < 4.0 * std::numeric_limits<double>::epsilon());
+    // Continuous across the switch points (no step an ADAA divided difference could amplify).
+    for (double s : {shape::Tanh::kPowerSeriesAbs, shape::Tanh::kSaturatedAbs}) {
+        const double lo = std::nextafter(s, 0.0), hi = std::nextafter(s, 100.0);
+        CHECK(std::abs(shape::Tanh::F(hi) - shape::Tanh::F(lo)) < 8.0 * std::numeric_limits<double>::epsilon() * s);
+        CHECK(std::abs(shape::Tanh::F2(hi) - shape::Tanh::F2(lo)) < 8.0 * std::numeric_limits<double>::epsilon() * s * s);
+    }
+}
+
 TEST_CASE("P3 shaper symmetry flags", "[shapers][p3]") {
     for (const auto& c : allCases()) {
         INFO(c.name);
