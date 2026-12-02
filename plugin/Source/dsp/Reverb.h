@@ -5,7 +5,8 @@
 // Only the active engine runs. A type change crossfades over kDefaultCrossfadeMs: the new engine
 // starts from a clean state with its input faded in, the old engine keeps its input and its
 // output fades out (raised-cosine curves), then it is reset and stops. No step or kink reaches
-// the output, so the switch never clicks. Common setters reach both engines.
+// the output, so the switch never clicks. A switch requested during a fade starts when that fade
+// ends. Common setters reach both engines.
 
 #include "dsp/FdnReverb.h"
 #include "dsp/ParamRamp.h"
@@ -27,8 +28,13 @@ public:
     void prepare(double sampleRate, int maxBlock);
     void reset() noexcept;
 
+    /// Starts a crossfade to t. During a running crossfade the request waits until that fade
+    /// ends (only the latest request is kept), so no engine is ever cut off mid-fade.
     void setType(ReverbType t) noexcept;
+    /// The engine running or being faded in.
     ReverbType type() const noexcept { return type_; }
+    /// The latest setType() value (differs from type() while a switch waits).
+    ReverbType requestedType() const noexcept { return requested_; }
     bool crossfading() const noexcept { return fadeLeft_ > 0; }
     void setCrossfadeMs(float ms) noexcept; // 0 switches at once (tests); default 20 ms
 
@@ -48,10 +54,12 @@ public:
 private:
     void runEngine(ReverbType t, float* data, std::size_t n) noexcept;
     void resetEngine(ReverbType t) noexcept;
+    void startSwitch() noexcept; // begins the fade from type_ to requested_ (no fade running)
 
     FdnReverb fdn_;
     PlateReverb plate_;
     ReverbType type_ = ReverbType::Fdn;
+    ReverbType requested_ = ReverbType::Fdn;
     ReverbType old_ = ReverbType::Fdn;
     double sr_ = 48000.0;
     float crossfadeMs_ = kDefaultCrossfadeMs;

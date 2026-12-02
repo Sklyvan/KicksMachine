@@ -184,3 +184,81 @@ TEST_CASE("PlateReverb and Reverb: a copy is an independent reverb", "[plate][re
     // 500 warm-up samples end inside the first 960-sample fade.
     CHECK(copyIsIndependent(makeReverb, procSwitching, 500, 9600));
 }
+
+TEST_CASE("Reverb: a type switch during a running crossfade waits for it and never clicks", "[reverb][plate]") {
+    const double sr = 48000.0;
+    const auto x = sine(sr, 100.0, 3.0, 0.5f);
+    const auto at = static_cast<std::size_t>(2.0 * sr);
+    const auto fade = static_cast<std::size_t>(Reverb::kDefaultCrossfadeMs * 1e-3 * sr);
+    // Requests at `at`, then a third and two thirds into the running fade, one sample before it
+    // ends, or during the deferred second fade. The block size varies so the requests land at
+    // different points inside a block.
+    struct Case {
+        std::vector<std::pair<std::size_t, ReverbType>> requests;
+        ReverbType final;
+    };
+    const std::vector<Case> cases = {
+        {{{at, ReverbType::Plate}, {at + fade / 3, ReverbType::Fdn}}, ReverbType::Fdn},
+        {{{at, ReverbType::Plate}, {at + fade - 1, ReverbType::Fdn}}, ReverbType::Fdn},
+        {{{at, ReverbType::Plate}, {at + fade / 3, ReverbType::Fdn}, {at + 2 * fade / 3, ReverbType::Plate}}, ReverbType::Plate},
+        {{{at, ReverbType::Plate}, {at + fade / 3, ReverbType::Fdn}, {at + fade + fade / 2, ReverbType::Plate}}, ReverbType::Plate},
+    };
+    const auto win = static_cast<std::size_t>(0.1 * sr);
+    for (std::size_t block : {std::size_t{1}, std::size_t{37}, std::size_t{64}}) {
+        for (std::size_t c = 0; c < cases.size(); ++c) {
+            Reverb r;
+            r.prepare(sr, 64);
+            r.setDecay(1.0f);
+            r.setHfDamping(0.5f);
+            r.setMix(1.0f);
+            r.reset();
+            std::vector<float> y = x;
+            std::size_t next = 0;
+            const auto& reqs = cases[c].requests;
+            for (std::size_t i = 0; i < y.size();) {
+                // Blocks split at the request points so each request lands on its exact sample.
+                std::size_t m = std::min(block, y.size() - i);
+                if (next < reqs.size() && reqs[next].first == i) r.setType(reqs[next++].second);
+                if (next < reqs.size()) m = std::min(m, reqs[next].first - i);
+                r.process(y.data() + i, m);
+                i += m;
+            }
+            const double steady = std::max(maxSecondDiff(y, at - 3 * win, at - win), maxSecondDiff(y, y.size() - 2 * win, y.size()));
+            const double sw = maxSecondDiff(y, at - win / 10, at + 3 * win);
+            INFO("case " << c << ", block " << block << ": steady " << steady << ", switch " << sw);
+            CHECK(allFinite(y));
+            CHECK(sw < 2.0 * steady);
+            CHECK(r.type() == cases[c].final);
+            CHECK_FALSE(r.crossfading());
+        }
+    }
+}
+
+TEST_CASE("Reverb: repeated type switches do not depend on the block size", "[reverb][invariance]") {
+    const double sr = 48000.0;
+    const auto x = noise(static_cast<std::size_t>(0.5 * sr), 0.5f, 21u);
+    // Requests at 4800 (first fade to 5760), 5000 (deferred to 5760) and 6000 (during the second
+    // fade, deferred to 6720): multiples of every block size used, so they land on the same sample.
+    const std::size_t req[3] = {4800, 5000, 6000};
+    const ReverbType to[3] = {ReverbType::Plate, ReverbType::Fdn, ReverbType::Plate};
+    const auto run = [&](std::size_t block) {
+        Reverb r;
+        r.prepare(sr, 128);
+        r.setDecay(0.8f);
+        r.setMix(1.0f);
+        r.reset();
+        std::vector<float> y = x;
+        std::size_t next = 0;
+        for (std::size_t i = 0; i < y.size(); i += block) {
+            while (next < 3 && req[next] <= i) r.setType(to[next++]);
+            r.process(y.data() + i, std::min(block, y.size() - i));
+        }
+        CHECK(r.type() == ReverbType::Plate);
+        return y;
+    };
+    const auto ref = run(200);
+    for (std::size_t b : {std::size_t{1}, std::size_t{8}, std::size_t{40}, std::size_t{100}}) {
+        INFO("block " << b);
+        CHECK(maxAbsDiff(run(b), ref) == 0.0f);
+    }
+}

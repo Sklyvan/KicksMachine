@@ -25,6 +25,7 @@ void Reverb::reset() noexcept {
     fdn_.reset();
     plate_.reset();
     fadeLeft_ = 0;
+    type_ = requested_; // both engines are clean: a pending switch needs no fade
     old_ = type_;
     mix_.snap(mix_.target());
 }
@@ -43,11 +44,16 @@ void Reverb::resetEngine(ReverbType t) noexcept {
 }
 
 void Reverb::setType(ReverbType t) noexcept {
-    if (t == type_) return;
-    // A switch during a crossfade completes the running one first (the faded engine stops).
-    if (fadeLeft_ > 0) resetEngine(old_);
+    requested_ = t;
+    // During a crossfade the request waits: process() starts it on the sample where the running
+    // fade ends, so the fading engine is never cut off (D-074). Only the latest request counts.
+    if (fadeLeft_ == 0) startSwitch();
+}
+
+void Reverb::startSwitch() noexcept {
+    if (requested_ == type_) return;
     old_ = type_;
-    type_ = t;
+    type_ = requested_;
     resetEngine(type_);
     if (fadeLen_ == 0) {
         resetEngine(old_);
@@ -94,7 +100,10 @@ void Reverb::runEngine(ReverbType t, float* data, std::size_t n) noexcept {
 
 void Reverb::process(float* data, std::size_t n) noexcept {
     while (n > 0) {
-        const std::size_t m = std::min(n, maxBlock_);
+        // A sub-block never runs past the end of a fade, so a waiting switch starts on that exact
+        // sample whatever the block size.
+        if (fadeLeft_ == 0 && requested_ != type_) startSwitch();
+        const std::size_t m = fadeLeft_ > 0 ? std::min({n, maxBlock_, fadeLeft_}) : std::min(n, maxBlock_);
         float* dry = dry_.data();
         std::copy(data, data + m, dry);
         if (fadeLeft_ == 0) {
