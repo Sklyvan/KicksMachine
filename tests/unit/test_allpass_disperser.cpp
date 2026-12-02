@@ -24,6 +24,7 @@ std::unique_ptr<AllpassDisperser> make(double sr, int stages, float hz, float pi
     d->setFrequency(hz);
     d->setPinch(pinch);
     d->setSimdPath(p);
+    d->reset(); // settings apply at note-on (D-058)
     return d;
 }
 
@@ -138,4 +139,53 @@ TEST_CASE("Disperser: bounded with no DC drift over 10 s, bypass at 0 stages", "
     auto d = make(48000.0, 0, 400.0f, 4.0f);
     const auto in = noise(1000, 1.0f, 2u);
     CHECK(maxAbsDiff(in, processChunked(*d, in, 100)) == 0.0f);
+}
+
+TEST_CASE("Disperser: settings are note-on only, applied at reset() and never mid-note", "[disperser][robust]") {
+    // The pole solve makes a per-sample ramp costly, so a change mid-note would step the
+    // coefficients; the API holds it pending until the next reset() (note-on) instead (D-058).
+    const auto in = noise(8192, 0.5f, 17u);
+    auto ref = make(48000.0, 32, 500.0f, 2.0f);
+    const auto yr = processChunked(*ref, in, 64);
+    auto d = make(48000.0, 32, 500.0f, 2.0f);
+    const double r0 = d->poleRadius(), th0 = d->poleAngle();
+    auto y = in;
+    d->process(y.data(), 3000);
+    d->setFrequency(2000.0f);
+    d->setPinch(8.0f);
+    d->setStages(64);
+    CHECK(d->stages() == 32);
+    CHECK(d->poleRadius() == r0);
+    CHECK(d->poleAngle() == th0);
+    for (std::size_t i = 3000; i < y.size(); i += 64) d->process(y.data() + i, std::min<std::size_t>(64, y.size() - i));
+    CHECK(maxAbsDiff(yr, y) == 0.0f); // the rest of the note is untouched
+
+    d->reset(); // note-on: the pending settings apply now
+    auto fresh = make(48000.0, 64, 2000.0f, 8.0f);
+    CHECK(d->stages() == 64);
+    CHECK(d->poleRadius() == fresh->poleRadius());
+    CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*d, in, 64)) == 0.0f);
+}
+
+TEST_CASE("Disperser: non-finite parameters are ignored, NaN input does not latch", "[disperser][robust]") {
+    const auto in = noise(8192, 0.5f, 18u);
+    auto ref = make(48000.0, 32, 500.0f, 2.0f);
+    const auto yr = processChunked(*ref, in, 64);
+    auto bad = make(48000.0, 32, 500.0f, 2.0f);
+    for (float v : {kNaN, kInf, -kInf}) {
+        bad->setFrequency(v);
+        bad->setPinch(v);
+    }
+    bad->reset();
+    CHECK(bad->poleRadius() == ref->poleRadius());
+    CHECK(bad->poleAngle() == ref->poleAngle());
+    const auto yb = processChunked(*bad, in, 64);
+    CHECK(allFinite(yb));
+    CHECK(maxAbsDiff(yr, yb) == 0.0f);
+
+    auto d = make(48000.0, 32, 500.0f, 2.0f);
+    (void)processChunked(*d, poisonedNoise(2048), 64);
+    d->reset();
+    auto fresh = make(48000.0, 32, 500.0f, 2.0f);
+    CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*d, in, 64)) == 0.0f);
 }
