@@ -95,6 +95,13 @@ def build_denylist(relpaths: Iterable[str], extra_generic: Iterable[str] = ()) -
 
 
 def write_denylist(names: list[str], path: Path) -> None:
-    """Write the denylist consumed by ``scripts/privacy_scan.py``."""
+    """Write the denylist consumed by ``scripts/privacy_scan.py``.
+
+    Entries of ``privacy_denylist_extra.txt`` next to it (names from other private sources) are kept.
+    """
+    extra = path.with_name("privacy_denylist_extra.txt")
+    if extra.is_file():
+        kept = {n.strip() for n in extra.read_text(encoding="utf-8").splitlines() if n.strip()}
+        names = sorted(set(names) | kept, key=str.lower)
     header = "# private, git-ignored; names made only of generic words are excluded\n"
     path.write_text(header + "\n".join(names) + "\n", encoding="utf-8")
