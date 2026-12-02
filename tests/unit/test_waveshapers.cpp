@@ -1,0 +1,397 @@
+// P3-DSP-004: remaining memoryless shapers (diode, selectable waveshaper curves, inflator, half-sine,
+// wavefolder, bitcrusher). Every shaper provides f, F and F2 so it runs under Adaa1, Adaa2 and
+// NonlinearStage. Transfer curves are checked against independent analytic references within 1e-4,
+// antiderivatives against numerical integration, and the ADAA paths against exact interval means.
+#include "dsp/NonlinearStage.h"
+#include "dsp/Waveshapers.h"
+#include "TestUtils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <numbers>
+#include <string>
+#include <vector>
+
+using namespace km::dsp;
+using Catch::Approx;
+
+namespace {
+
+constexpr double kPi = std::numbers::pi;
+
+double sgn(double x) { return x < 0.0 ? -1.0 : 1.0; }
+
+// Independent analytic references (not sharing code with the implementation).
+double refDiode(double x, double asym) {
+    const double a = 1.0 - 0.8 * asym;
+    return x >= 0.0 ? std::tanh(x) : std::tanh(a * x) / a;
+}
+double refHalfSine(double x) { return std::abs(x) <= 1.0 ? std::sin(0.5 * kPi * x) : sgn(x); }
+double refInflator(double x, double curve, double effect) {
+    const double xc = std::clamp(x, -1.0, 1.0);
+    const double s = std::abs(xc);
+    const double A = 1.5 + curve, B = -2.0 * curve, C = curve - 0.5;
+    const double D = 0.0625 - 0.25 * curve + 0.25 * curve * curve;
+    const double wet = s < 1.0 ? A * s + B * s * s + C * s * s * s - D * (s * s - 2.0 * s * s * s + s * s * s * s) : 1.0;
+    return (1.0 - effect) * xc + effect * sgn(xc) * wet;
+}
+double refFold(double x) {
+    // Reflect at +-1 until inside (triangle wavefolder).
+    double y = x;
+    for (int i = 0; i < 1000 && std::abs(y) > 1.0; ++i) y = sgn(y) * 2.0 - y;
+    return y;
+}
+double refFoldSoft(double x, double h) {
+    // Rounded folder = the triangle averaged over [x - h, x + h] (box convolution), by quadrature.
+    if (h == 0.0) return refFold(x);
+    const int n = 2000;
+    double s = 0.0;
+    for (int i = 0; i < n; ++i) s += refFold(x - h + (i + 0.5) * (2.0 * h / n));
+    return s / n;
+}
+double refCrush(double x, double bits) {
+    const double levels = std::exp2(bits - 1.0);
+    return std::round(std::clamp(x, -1.0, 1.0) * levels) / levels;
+}
+double refAtan(double x) { return 2.0 / kPi * std::atan(0.5 * kPi * x); }
+double refAlgebraic(double x) { return x / std::sqrt(1.0 + x * x); }
+double refCubic(double x) { return std::abs(x) >= 1.0 ? sgn(x) : 1.5 * x - 0.5 * x * x * x; }
+
+struct Case {
+    std::string name;
+    std::function<double(double)> f, F, F2, ref;
+    bool smooth;     // f continuous (central-difference check on F applies everywhere)
+    bool asymmetric; // expected kAsymmetric
+};
+
+template <typename Fn>
+Case makeCase(const std::string& name, Fn fn, std::function<double(double)> ref, bool smooth) {
+    return {name,
+            [fn](double x) { return fn.f(x); },
+            [fn](double x) { return fn.F(x); },
+            [fn](double x) { return fn.F2(x); },
+            std::move(ref),
+            smooth,
+            shaperIsAsymmetric<Fn>()};
+}
+
+std::vector<Case> allCases() {
+    std::vector<Case> c;
+    for (double asym : {0.0, 0.5, 1.0}) {
+        shape::Diode d;
+        d.setAsymmetry(asym);
+        c.push_back(makeCase("Diode asym " + std::to_string(asym), d, [asym](double x) { return refDiode(x, asym); }, true));
+    }
+    c.push_back(makeCase("HalfSine", shape::HalfSine{}, refHalfSine, true));
+    for (double curve : {-0.5, 0.0, 0.3, 0.5}) {
+        for (double effect : {0.0, 0.5, 1.0}) {
+            shape::Inflator inf;
+            inf.setCurve(curve);
+            inf.setEffect(effect);
+            c.push_back(makeCase("Inflator c " + std::to_string(curve) + " e " + std::to_string(effect), inf,
+                                 [curve, effect](double x) { return refInflator(x, curve, effect); }, true));
+        }
+    }
+    c.push_back(makeCase("Wavefolder default", shape::Wavefolder{}, [](double x) { return refFoldSoft(x, 0.5); }, true));
+    for (double h : {0.25, 0.75, 1.0}) {
+        shape::Wavefolder wf;
+        wf.setSoftness(h);
+        c.push_back(makeCase("Wavefolder softness " + std::to_string(h), wf, [h](double x) { return refFoldSoft(x, h); }, true));
+    }
+    for (double bits : {1.0, 2.0, 3.0, 4.5, 8.0, 12.0}) {
+        shape::Bitcrusher b;
+        b.setBits(bits);
+        c.push_back(makeCase("Bitcrusher " + std::to_string(bits), b, [bits](double x) { return refCrush(x, bits); }, false));
+    }
+    using C = shape::Waveshaper::Curve;
+    const std::pair<C, std::function<double(double)>> curves[] = {
+        {C::Tanh, [](double x) { return std::tanh(x); }},
+        {C::Atan, refAtan},
+        {C::Algebraic, refAlgebraic},
+        {C::Cubic, refCubic},
+        {C::HardClip, [](double x) { return std::clamp(x, -1.0, 1.0); }},
+    };
+    for (const auto& [curve, ref] : curves) {
+        shape::Waveshaper w;
+        w.setCurve(curve);
+        c.push_back(makeCase("Waveshaper " + std::to_string(static_cast<int>(curve)), w, ref, true));
+    }
+    return c;
+}
+
+/// Midpoint-rule integral of g over [a, b].
+double integrate(const std::function<double(double)>& g, double a, double b, int n = 4000) {
+    const double h = (b - a) / n;
+    double s = 0.0;
+    for (int i = 0; i < n; ++i) s += g(a + (i + 0.5) * h);
+    return s * h;
+}
+
+} // namespace
+
+TEST_CASE("P3 shaper transfer curves match analytic references within 1e-4", "[shapers][p3]") {
+    for (const auto& c : allCases()) {
+        INFO(c.name);
+        double worst = 0.0;
+        for (double x = -6.0; x <= 6.0; x += 0.0037) worst = std::max(worst, std::abs(c.f(x) - c.ref(x)));
+        INFO("max |f - ref| = " << worst);
+        CHECK(worst < 1e-4);
+    }
+}
+
+TEST_CASE("P3 shaper known values", "[shapers][p3]") {
+    shape::Inflator inf; // curve 0, effect 1: 1.5 s - 0.5 s^3 - 0.0625 (s^2 - 2 s^3 + s^4)
+    CHECK(inf.f(0.5) == Approx(0.68359375).margin(1e-12));
+    CHECK(inf.f(1.0) == Approx(1.0).margin(1e-12));
+    CHECK(inf.f(-1.0) == Approx(-1.0).margin(1e-12));
+    CHECK(inf.f(3.0) == Approx(1.0).margin(1e-12));
+    shape::HalfSine hs;
+    CHECK(hs.f(0.5) == Approx(std::sqrt(0.5)).margin(1e-12));
+    CHECK(hs.f(2.0) == Approx(1.0).margin(1e-12));
+    shape::Wavefolder wf;
+    CHECK(wf.f(1.0) == Approx(0.75).margin(1e-12)); // default softness 0.5: peaks at 1 - h/2
+    wf.setSoftness(0.0);                            // clamped to the floor 0.25
+    CHECK(wf.f(0.5) == Approx(0.5).margin(1e-12));  // linear between the rounded corners
+    CHECK(wf.f(1.5) == Approx(0.5).margin(1e-12));
+    CHECK(wf.f(3.0) == Approx(-0.875).margin(1e-12));
+    CHECK(wf.f(-2.5) == Approx(0.5).margin(1e-12));
+    CHECK(wf.f(1.0) == Approx(0.875).margin(1e-12));
+    shape::Bitcrusher bc;
+    bc.setBits(2.0); // levels at multiples of 0.5
+    CHECK(bc.f(0.2) == Approx(0.0).margin(1e-12));
+    CHECK(bc.f(0.3) == Approx(0.5).margin(1e-12));
+    CHECK(bc.f(-0.8) == Approx(-1.0).margin(1e-12));
+    CHECK(bc.f(5.0) == Approx(1.0).margin(1e-12));
+    shape::Diode d;
+    d.setAsymmetry(1.0); // negative half saturates at -1 / 0.2 = -5
+    CHECK(d.f(100.0) == Approx(1.0).margin(1e-12));
+    CHECK(d.f(-100.0) == Approx(-5.0).margin(1e-9));
+}
+
+TEST_CASE("P3 shaper antiderivatives match numerical integration", "[shapers][p3][adaa]") {
+    for (const auto& c : allCases()) {
+        INFO(c.name);
+        double worstF = 0.0, worstF2 = 0.0;
+        for (double a = -5.0; a < 5.0; a += 0.05) {
+            const double b = a + 0.05;
+            worstF = std::max(worstF, std::abs((c.F(b) - c.F(a)) - integrate(c.f, a, b)));
+            worstF2 = std::max(worstF2, std::abs((c.F2(b) - c.F2(a)) - integrate(c.F, a, b)));
+        }
+        INFO("F error " << worstF << ", F2 error " << worstF2);
+        CHECK(worstF < 1e-5);
+        CHECK(worstF2 < 1e-5);
+        if (c.smooth) {
+            for (double x = -4.0; x <= 4.0; x += 0.37) {
+                const double h = 1e-5;
+                CHECK((c.F(x + h) - c.F(x - h)) / (2 * h) == Approx(c.f(x)).margin(1e-6));
+                CHECK((c.F2(x + h) - c.F2(x - h)) / (2 * h) == Approx(c.F(x)).margin(1e-6));
+            }
+        }
+    }
+}
+
+TEST_CASE("P3 shaper antiderivatives are continuous at their breakpoints", "[shapers][p3][adaa]") {
+    for (const auto& c : allCases()) {
+        INFO(c.name);
+        for (double x0 : {-4.0, -3.0, -2.0, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 2.0, 3.0, 4.0}) {
+            const double e = 1e-10;
+            CHECK(std::abs(c.F(x0 + e) - c.F(x0 - e)) < 1e-8);
+            CHECK(std::abs(c.F2(x0 + e) - c.F2(x0 - e)) < 1e-8);
+        }
+    }
+}
+
+TEST_CASE("P3 shaper symmetry flags", "[shapers][p3]") {
+    for (const auto& c : allCases()) {
+        INFO(c.name);
+        double oddErr = 0.0;
+        for (double x = 0.013; x < 5.0; x += 0.051) oddErr = std::max(oddErr, std::abs(c.f(x) + c.f(-x)));
+        const bool odd = oddErr < 1e-12;
+        // Shapers flagged symmetric must be odd; asymmetric ones get a DC blocker in NonlinearStage.
+        if (!c.asymmetric) CHECK(odd);
+    }
+    shape::Diode d;
+    d.setAsymmetry(0.5);
+    CHECK(std::abs(d.f(2.0) + d.f(-2.0)) > 0.1);
+    CHECK(shaperIsAsymmetric<shape::Diode>());
+    CHECK_FALSE(shaperIsAsymmetric<shape::Tanh>());
+    CHECK_FALSE(shaperIsAsymmetric<shape::Inflator>());
+}
+
+TEST_CASE("P3 shapers under ADAA1 output the exact interval mean of f", "[shapers][p3][adaa]") {
+    // ADAA1 y[n] = (F(x[n]) - F(x[n-1])) / (x[n] - x[n-1]) is the mean of f over [x[n-1], x[n]].
+    auto check = [](auto fn, const std::string& name) {
+        INFO(name);
+        Adaa1<decltype(fn)> a;
+        a.setShaper(fn);
+        a.reset();
+        double prev = 0.0, worst = 0.0;
+        const std::function<double(double)> f = [fn](double x) { return fn.f(x); };
+        for (int i = 0; i < 400; ++i) {
+            const double x = 3.0 * std::sin(0.031 * i) + 0.2 * std::sin(0.71 * i);
+            const double y = a.tick(x);
+            const double exact = std::abs(x - prev) > 1e-6 ? integrate(f, prev, x, 20000) / (x - prev) : fn.f(0.5 * (x + prev));
+            worst = std::max(worst, std::abs(y - exact));
+            prev = x;
+        }
+        INFO("worst " << worst);
+        CHECK(worst < 1e-4);
+    };
+    shape::Diode d;
+    d.setAsymmetry(0.7);
+    check(d, "Diode");
+    check(shape::HalfSine{}, "HalfSine");
+    shape::Inflator inf;
+    inf.setCurve(0.2);
+    inf.setEffect(0.8);
+    check(inf, "Inflator");
+    check(shape::Wavefolder{}, "Wavefolder");
+    shape::Bitcrusher bc;
+    bc.setBits(4.0);
+    check(bc, "Bitcrusher");
+    shape::Waveshaper w;
+    w.setCurve(shape::Waveshaper::Curve::Atan);
+    check(w, "Waveshaper Atan");
+    w.setCurve(shape::Waveshaper::Curve::Algebraic);
+    check(w, "Waveshaper Algebraic");
+}
+
+TEST_CASE("P3 shapers under ADAA2 track the transfer curve on slow input", "[shapers][p3][adaa2]") {
+    // A slow ramp (step 1e-4) through ADAA2 returns f at the delayed input within 1e-4 for the
+    // continuous shapers (ADAA2 has one sample of delay).
+    auto check = [](auto fn, const std::string& name) {
+        INFO(name);
+        Adaa2<decltype(fn)> a;
+        a.setShaper(fn);
+        a.reset();
+        double worst = 0.0;
+        double xm1 = 0.0;
+        for (int i = 0; i < 60000; ++i) {
+            const double x = -3.0 + 1e-4 * i;
+            const double y = a.tick(x);
+            if (i >= 2) worst = std::max(worst, std::abs(y - fn.f(xm1)));
+            xm1 = x;
+        }
+        INFO("worst " << worst);
+        CHECK(worst < 1e-4);
+    };
+    shape::Diode d;
+    d.setAsymmetry(0.5);
+    check(d, "Diode");
+    check(shape::HalfSine{}, "HalfSine");
+    check(shape::Inflator{}, "Inflator");
+    check(shape::Wavefolder{}, "Wavefolder");
+    shape::Waveshaper w;
+    w.setCurve(shape::Waveshaper::Curve::Atan);
+    check(w, "Waveshaper Atan");
+    w.setCurve(shape::Waveshaper::Curve::Algebraic);
+    check(w, "Waveshaper Algebraic");
+}
+
+TEST_CASE("P3 shapers handle ill-conditioned and extreme input", "[shapers][p3][adaa]") {
+    auto check = [](auto fn, const std::string& name, double bound) {
+        INFO(name);
+        Adaa1<decltype(fn)> a1;
+        Adaa2<decltype(fn)> a2;
+        a1.setShaper(fn);
+        a2.setShaper(fn);
+        a1.reset();
+        a2.reset();
+        // Identical consecutive inputs: the midpoint fallback must return f(x).
+        for (int i = 0; i < 4; ++i) {
+            const double y1 = a1.tick(0.6);
+            const double y2 = a2.tick(0.6);
+            if (i >= 2) {
+                CHECK(y1 == Approx(fn.f(0.6)).margin(1e-9));
+                CHECK(y2 == Approx(fn.f(0.6)).margin(1e-6));
+            }
+        }
+        const double extremes[] = {1e6, -1e6, 0.0, 1e-30, -1e-30, std::numeric_limits<double>::denorm_min(), 3.0, -3.0,
+                                   1e6, 1e6 + 1e-3, -7.5, -7.5};
+        for (double x : extremes) {
+            const double y1 = a1.tick(x);
+            const double y2 = a2.tick(x);
+            CHECK(std::isfinite(y1));
+            CHECK(std::isfinite(y2));
+            CHECK(std::abs(y1) <= bound + 1e-9);
+            CHECK(std::abs(y2) <= bound * 3.0 + 1e-6); // ADAA2 may overshoot on a full-scale jump, but stays bounded
+        }
+    };
+    shape::Diode d;
+    d.setAsymmetry(1.0);
+    check(d, "Diode", 5.0);
+    check(shape::HalfSine{}, "HalfSine", 1.0);
+    check(shape::Inflator{}, "Inflator", 1.0);
+    check(shape::Wavefolder{}, "Wavefolder", 1.0);
+    shape::Bitcrusher bc;
+    bc.setBits(3.0);
+    check(bc, "Bitcrusher", 1.0);
+    shape::Waveshaper w;
+    for (auto curve : {shape::Waveshaper::Curve::Tanh, shape::Waveshaper::Curve::Atan, shape::Waveshaper::Curve::Algebraic,
+                       shape::Waveshaper::Curve::Cubic, shape::Waveshaper::Curve::HardClip}) {
+        w.setCurve(curve);
+        check(w, "Waveshaper", 1.0);
+    }
+}
+
+TEST_CASE("changing shaper parameters keeps the ADAA state consistent", "[shapers][p3][adaa]") {
+    // After setShaper() the next ADAA1 output is the mean of the NEW curve over the last interval.
+    shape::Inflator a, b;
+    a.setCurve(-0.5);
+    b.setCurve(0.5);
+    Adaa1<shape::Inflator> s;
+    s.setShaper(a);
+    s.reset();
+    (void)s.tick(0.2);
+    (void)s.tick(0.4);
+    s.setShaper(b);
+    const double y = s.tick(0.7);
+    const std::function<double(double)> fb = [b](double x) { return b.f(x); };
+    CHECK(y == Approx(integrate(fb, 0.4, 0.7) / 0.3).margin(1e-9));
+
+    // ADAA1 and ADAA2: after the switch the output equals a stage that always ran the new curve
+    // on the same input history (no state left over from the old curve).
+    Adaa1<shape::Inflator> s1, r1;
+    Adaa2<shape::Inflator> s2, r2;
+    s1.setShaper(a);
+    s2.setShaper(a);
+    r1.setShaper(b);
+    r2.setShaper(b);
+    s1.reset();
+    s2.reset();
+    r1.reset();
+    r2.reset();
+    for (double x : {0.1, 0.2, 0.3, 0.3}) {
+        (void)s1.tick(x);
+        (void)s2.tick(x);
+        (void)r1.tick(x);
+        (void)r2.tick(x);
+    }
+    s1.setShaper(b);
+    s2.setShaper(b);
+    for (double x : {0.301, 0.9, -0.4, -0.4, 0.2}) {
+        CHECK(s1.tick(x) == Approx(r1.tick(x)).margin(1e-12));
+        CHECK(s2.tick(x) == Approx(r2.tick(x)).margin(1e-9));
+    }
+}
+
+TEST_CASE("P3 shapers run inside a NonlinearStage in every quality", "[shapers][p3][nonlinear-stage]") {
+    for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+        NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::Wavefolder>, ShaperStage<shape::Bitcrusher>> chain;
+        shape::Bitcrusher bc;
+        bc.setBits(6.0);
+        chain.stage<2>().setShaper(bc);
+        chain.stage<1>().setDrive(2.0f);
+        chain.prepare(48000.0, 64, q);
+        std::vector<float> x(4800);
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(1.5 * std::sin(2.0 * kPi * 55.0 * static_cast<double>(i) / 48000.0));
+        chain.process(x.data(), x.size());
+        CHECK(km::test::allFinite(x));
+        CHECK(km::test::peakAbs(x) <= 1.25f); // shapers bound to 1; margin for half-band overshoot
+    }
+}

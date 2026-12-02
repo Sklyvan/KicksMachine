@@ -1,0 +1,129 @@
+// Aliasing gate for the P3 shapers (P3-DSP-004), same method and thresholds as
+// test_aliasing.cpp (DECISIONS D-017): stepped 1 to 20 kHz sweep at 0 dBFS and 48 kHz, coherent
+// sampling, aliased energy of every non-harmonic bin up to 20 kHz.
+//   reference (FIR 8x + ADAA2): below -80 dBFS at drive 1 and drive 4
+//   live (IIR 4x + ADAA1):      below -60 dBFS at drive 1
+//   live HQ (IIR 8x + ADAA1):   below -60 dBFS at drive 4 (D-018: hard-driven groups run at 8x)
+// Asymmetric shapers run with their DC blocker (added automatically by NonlinearStage).
+#include "dsp/NonlinearStage.h"
+#include "dsp/Waveshapers.h"
+#include "TestUtils.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <numbers>
+#include <vector>
+
+using namespace km::dsp;
+
+namespace {
+
+constexpr double kSr = 48000.0;
+constexpr std::size_t kFrame = 16384;
+constexpr std::size_t kSettle = 8192;
+constexpr std::size_t kBlock = 4096;
+
+struct Settings {
+    const char* name;
+    int factor;
+    OversamplingFilter filter;
+    AdaaOrder order;
+};
+constexpr Settings kReference{"reference FIR 8x + ADAA2", 8, OversamplingFilter::ReferenceFir, AdaaOrder::Second};
+constexpr Settings kLive{"live IIR 4x + ADAA1", 4, OversamplingFilter::LiveIir, AdaaOrder::First};
+constexpr Settings kLiveHq{"live HQ IIR 8x + ADAA1", 8, OversamplingFilter::LiveIir, AdaaOrder::First};
+
+/// Sweeps a single-stage chain whose stage<0> was configured by `setup`; returns the worst dBFS.
+template <typename Stage, typename Setup>
+double sweep(const char* name, const Settings& s, float drive, double limitDbfs, Setup&& setup) {
+    NonlinearStage<Stage> chain;
+    setup(chain.template stage<0>());
+    chain.template stage<0>().setDrive(drive);
+    chain.setAdaaOrder(s.order);
+    chain.prepare(kSr, static_cast<int>(kBlock), s.factor, s.filter);
+
+    double worst = -400.0;
+    std::vector<float> x(kSettle + kFrame);
+    for (std::size_t bin : km::test::sweepBins(kSr, kFrame)) {
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
+                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
+        chain.reset();
+        for (std::size_t i = 0; i < x.size(); i += kBlock) chain.process(x.data() + i, std::min(kBlock, x.size() - i));
+        const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+        const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
+        INFO(name << ", " << s.name << ", drive " << drive << ", tone " << hz << " Hz: " << a << " dBFS aliased");
+        CHECK(a < limitDbfs);
+        worst = std::max(worst, a);
+    }
+    return worst;
+}
+
+template <typename Stage, typename Setup>
+void gate(const char* name, Setup&& setup) {
+    const double refUnity = sweep<Stage>(name, kReference, 1.0f, -80.0, setup);
+    const double refDriven = sweep<Stage>(name, kReference, 4.0f, -80.0, setup);
+    const double liveUnity = sweep<Stage>(name, kLive, 1.0f, -60.0, setup);
+    const double liveHqDriven = sweep<Stage>(name, kLiveHq, 4.0f, -60.0, setup);
+    // Worst cases, visible with `km_tests "[sweep]" -s`.
+    INFO(name << " worst dBFS: reference drive 1 " << refUnity << ", reference drive 4 " << refDriven
+              << ", live drive 1 " << liveUnity << ", live HQ drive 4 " << liveHqDriven);
+    CHECK(refUnity < -80.0);
+    CHECK(refDriven < -80.0);
+    CHECK(liveUnity < -60.0);
+    CHECK(liveHqDriven < -60.0);
+    WARN(name << " worst dBFS: reference drive 1 " << refUnity << ", reference drive 4 " << refDriven
+              << ", live drive 1 " << liveUnity << ", live HQ drive 4 " << liveHqDriven);
+}
+
+template <typename Fn>
+auto with(Fn fn) {
+    return [fn](ShaperStage<Fn>& st) { st.setShaper(fn); };
+}
+
+} // namespace
+
+TEST_CASE("aliasing sweep: diode", "[aliasing][sweep][p3]") {
+    shape::Diode d;
+    d.setAsymmetry(0.5f);
+    gate<ShaperStage<shape::Diode>>("Diode", with(d));
+}
+
+TEST_CASE("aliasing sweep: half-sine", "[aliasing][sweep][p3]") {
+    gate<ShaperStage<shape::HalfSine>>("HalfSine", with(shape::HalfSine{}));
+}
+
+TEST_CASE("aliasing sweep: inflator", "[aliasing][sweep][p3]") {
+    shape::Inflator inf; // curve 0, effect 100%
+    gate<ShaperStage<shape::Inflator>>("Inflator", with(inf));
+    inf.setCurve(0.5f);
+    gate<ShaperStage<shape::Inflator>>("Inflator curve +50", with(inf));
+}
+
+TEST_CASE("aliasing sweep: wavefolder", "[aliasing][sweep][p3]") {
+    // Default softness 0.5, and the sharpest allowed corner (softness 0.25, D-042).
+    gate<ShaperStage<shape::Wavefolder>>("Wavefolder", with(shape::Wavefolder{}));
+    shape::Wavefolder sharp;
+    sharp.setSoftness(0.0); // clamped to kMinSoftness
+    gate<ShaperStage<shape::Wavefolder>>("Wavefolder sharpest", with(sharp));
+}
+
+TEST_CASE("aliasing sweep: bitcrusher", "[aliasing][sweep][p3]") {
+    // Gate holds from 8 bits up; below that the quantiser itself is too dense (BLOCKERS P3-DSP-004).
+    shape::Bitcrusher b;
+    b.setBits(8.0f);
+    gate<ShaperStage<shape::Bitcrusher>>("Bitcrusher 8 bit", with(b));
+    b.setBits(12.0f);
+    gate<ShaperStage<shape::Bitcrusher>>("Bitcrusher 12 bit", with(b));
+}
+
+TEST_CASE("aliasing sweep: waveshaper curves", "[aliasing][sweep][p3]") {
+    shape::Waveshaper w;
+    w.setCurve(shape::Waveshaper::Curve::Atan);
+    gate<ShaperStage<shape::Waveshaper>>("Waveshaper Atan", with(w));
+    w.setCurve(shape::Waveshaper::Curve::Algebraic);
+    gate<ShaperStage<shape::Waveshaper>>("Waveshaper Algebraic", with(w));
+}
