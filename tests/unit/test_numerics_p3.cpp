@@ -2,8 +2,8 @@
 // parametric EQ, automation lanes):
 //  - a decaying 10 s tail costs at most 1.5x the CPU of the same tail with denormals impossible
 //    (every block with feedback state sets FTZ/DAZ itself; the baseline forces it from outside);
-//  - DC after each asymmetric shaper, measured at the group output, is below 1e-3 (NonlinearStage
-//    adds a DC blocker after asymmetric stages);
+//  - DC after each asymmetric shaper, measured at the group output, is below 1e-3 (each asymmetric
+//    stage runs its own DC blocker at the high rate, before any later clipper of the group);
 //  - no virtual dispatch: blocks are not polymorphic, and each has prepare / reset / process.
 #include "dsp/AutomationLane.h"
 #include "dsp/Denormals.h"
@@ -186,6 +186,37 @@ TEST_CASE("automation lane tail has no denormal cost", "[numerics][p3][denormal]
     }
     INFO("lane: " << own * 1e3 << " ms vs " << flushed * 1e3 << " ms");
     CHECK(own / flushed < 1.5);
+}
+
+TEST_CASE("the DC blocker runs before a following clipper: the clip ceiling holds", "[numerics][p3][dc]") {
+    // BRIEF 6.3: DC blocker after the asymmetric stage and BEFORE the final clipper. A diode at
+    // +12 dB followed by a hard clip in the same group must never exceed the clip ceiling, from the
+    // first sample on (the review measured 1.157, and 1.29 in the first 100 ms, with the blocker at
+    // the group output).
+    // The ceiling is 1 at the high rate, where the clipper runs. Band-limiting that clipped signal
+    // back to the base rate overshoots slightly with ANY clipper in a group: HardClip alone on a
+    // DC-free sine measures 1.0013 (live), 1.0023 (live HQ), 1.0005 (reference) at drive 4 and up to
+    // 1.0086 at drive 16. The bound below is that down-sampler overshoot, not DC (D-047 correction).
+    constexpr float kDownsamplerOvershoot = 0.005f;
+    for (auto q : {RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+        for (double asym : {0.5, 1.0}) {
+            NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::HardClip>> chain;
+            shape::Diode d;
+            d.setAsymmetry(asym);
+            chain.stage<0>().setShaper(d);
+            chain.stage<0>().setDrive(4.0f);
+            chain.prepare(48000.0, 128, q);
+            std::vector<float> x(96000);
+            for (std::size_t i = 0; i < x.size(); ++i)
+                x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * 50.0 * static_cast<double>(i) / 48000.0));
+            for (std::size_t i = 0; i < x.size(); i += 128) chain.process(x.data() + i, 128);
+            const float firstPeak = km::test::peakAbs(std::vector<float>(x.begin(), x.begin() + 4800));
+            INFO("quality " << static_cast<int>(q) << ", asymmetry " << asym << ": peak " << km::test::peakAbs(x)
+                            << ", first 100 ms peak " << firstPeak);
+            CHECK(km::test::peakAbs(x) <= 1.0f + kDownsamplerOvershoot);
+            CHECK(firstPeak <= 1.0f + kDownsamplerOvershoot);
+        }
+    }
 }
 
 TEST_CASE("DC after each asymmetric shaper is below 1e-3 at the group output", "[numerics][p3][dc]") {

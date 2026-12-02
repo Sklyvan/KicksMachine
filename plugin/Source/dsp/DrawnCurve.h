@@ -173,6 +173,8 @@ public:
     void setDrive(float drive) noexcept { stage_.setDrive(drive); }
     void setOutputGain(float gain) noexcept { stage_.setOutputGain(gain); }
     int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
+    /// Rate the stage runs at: prepares the DC blocker that follows the (asymmetric) curve.
+    void prepare(double rate, int maxBlock) noexcept { stage_.prepare(rate, maxBlock); }
 
     void reset() noexcept {
         refresh();

@@ -10,14 +10,14 @@
 // Configure the ADAA order before prepare(): it sets the declared inner delay.
 //
 // A stage may declare `static constexpr bool kAsymmetric = true` (ShaperStage does for asymmetric
-// shapers): the group then runs a DC blocker at the base rate after the down-sampler (BRIEF 6.3).
+// shapers): that stage runs its own DC blocker at the high rate directly after the shaper, so DC
+// is gone before any later stage of the group, e.g. a final clipper (BRIEF 6.1 and 6.3; D-047).
 // process() sets FTZ/DAZ for its duration (ScopedNoDenormals): the half-band IIRs and the DC
-// blocker are feedback paths with decaying tails.
+// blockers are feedback paths with decaying tails.
 //
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): use AdaaOrder::None.
 
-#include "dsp/DcBlocker.h"
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
 #include "dsp/Shapers.h"
@@ -25,7 +25,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <tuple>
+#include <type_traits>
 
 namespace km::dsp {
 
@@ -50,11 +52,48 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
     return {4, OversamplingFilter::LiveIir, AdaaOrder::First};
 }
 
+/// One-pole DC blocker (7 Hz) for the oversampled rate. Double state: at 8x to 16x the pole sits
+/// within 1e-4 of 1, where float rounding noise would be amplified up to about -100 dBFS.
+class HighRateDcBlocker {
+public:
+    void prepare(double sampleRate, double cutoffHz = 7.0) noexcept {
+        r_ = std::exp(-2.0 * std::numbers::pi * cutoffHz / sampleRate);
+        reset();
+    }
+    void reset() noexcept { x1_ = 0.0; y1_ = 0.0; }
+    void process(float* data, std::size_t n) noexcept {
+        double x1 = x1_, y1 = y1_;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double x = data[i];
+            const double y = x - x1 + r_ * y1;
+            x1 = x;
+            y1 = y;
+            data[i] = static_cast<float>(y);
+        }
+        x1_ = x1;
+        y1_ = y1;
+    }
+
+private:
+    double r_ = 1.0;
+    double x1_ = 0.0, y1_ = 0.0;
+};
+
 /// One memoryless shaper with drive (pre-gain), output gain and a selectable ADAA order.
+/// An asymmetric shaper (Fn::kAsymmetric) is followed by a DC blocker at the stage's own rate,
+/// active once prepare() has given it that rate (NonlinearStage does).
 template <typename Fn>
 class ShaperStage {
 public:
     static constexpr bool kAsymmetric = shaperIsAsymmetric<Fn>();
+
+    /// Rate the stage runs at (the oversampled rate inside NonlinearStage). Real-time safe.
+    void prepare(double rate, int /*maxBlock*/) noexcept {
+        if constexpr (kAsymmetric) {
+            dc_.prepare(rate);
+            dcActive_ = true;
+        }
+    }
 
     /// Sets the shaper parameters (parameterised shapers). Block rate; keeps the ADAA state consistent.
     void setShaper(const Fn& fn) noexcept {
@@ -72,6 +111,7 @@ public:
     void reset() noexcept {
         adaa1_.reset();
         adaa2_.reset();
+        if constexpr (kAsymmetric) dc_.reset();
     }
 
     /// Delay in half samples at the rate the stage runs at: ADAA1 adds 1/2, ADAA2 adds 1.
@@ -83,10 +123,18 @@ public:
         case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_); break;
         case AdaaOrder::Second: adaa2_.process(data, n, drive_, gain_); break;
         }
+        if constexpr (kAsymmetric) {
+            if (dcActive_) dc_.process(data, n);
+        }
     }
 
 private:
+    struct NoDcBlocker {};
+    using DcType = std::conditional_t<kAsymmetric, HighRateDcBlocker, NoDcBlocker>;
+
     Fn fn_{};
+    [[no_unique_address]] DcType dc_{};
+    bool dcActive_ = false;
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
     AdaaOrder order_ = AdaaOrder::First;
@@ -105,7 +153,7 @@ class NonlinearStage {
     static_assert(sizeof...(Stages) > 0, "NonlinearStage needs at least one stage");
 
 public:
-    /// True when any stage is asymmetric: a DC blocker runs after the group (base rate).
+    /// True when any stage is asymmetric (each such stage blocks its own DC at the high rate).
     static constexpr bool kHasDcBlocker = (stageIsAsymmetric<Stages>() || ...);
 
     /// Sets the ADAA order of every stage that has one (call before prepare()).
@@ -129,7 +177,6 @@ public:
         forEach([highRate, highBlock](auto& s) {
             if constexpr (requires { s.prepare(highRate, highBlock); }) s.prepare(highRate, highBlock);
         });
-        if constexpr (kHasDcBlocker) dc_.prepare(sampleRate, static_cast<int>(maxBlock_));
         reset();
     }
 
@@ -143,7 +190,6 @@ public:
     void reset() noexcept {
         os_.reset();
         forEach([](auto& s) { s.reset(); });
-        dc_.reset();
     }
 
     /// In place, any n (chunked internally by maxBlock).
@@ -154,7 +200,6 @@ public:
             auto hi = os_.upsample(data, m);
             forEach([hi](auto& s) { s.process(hi.data(), hi.size()); });
             os_.downsample(data, m);
-            if constexpr (kHasDcBlocker) dc_.process(data, m);
             data += m;
             n -= m;
         }
@@ -182,7 +227,6 @@ private:
 
     std::tuple<Stages...> stages_{};
     Oversampler os_;
-    DcBlocker dc_;
     std::size_t maxBlock_ = 1;
     int oddHalf_ = 0;
 };
