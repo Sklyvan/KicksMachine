@@ -26,6 +26,11 @@
 // same points; a rebuild is about 65 us). DrawnShaperStage passes itself as the consumer: the first
 // consumer binds, a second one is counted in consumerConflicts() and asserts in debug builds.
 // Calls without a consumer (tests, offline tools on one thread) are not checked.
+//
+// Lifetime: either side may die first. DrawnShaperStage::setSource attaches the stage to the curve
+// (an intrusive list, no allocation); the stage's destructor and setSource detach it, and the
+// curve's destructor detaches every stage still attached, which then runs the identity curve. Both
+// happen on the control side while audio is stopped, like setSource itself.
 
 #include "dsp/NonlinearStage.h"
 
@@ -38,6 +43,8 @@
 #include <span>
 
 namespace km::dsp {
+
+class DrawnShaperStage;
 
 struct CurvePoint {
     float x = 0.0f;       ///< input in [-1, 1]
@@ -118,6 +125,8 @@ public:
     static constexpr std::size_t kMaxPoints = 64;
 
     DrawnCurve(); ///< allocates the three tables; starts with the identity curve
+    /// Detaches every DrawnShaperStage still attached (control side, audio stopped).
+    ~DrawnCurve();
     DrawnCurve(const DrawnCurve&) = delete;
     DrawnCurve& operator=(const DrawnCurve&) = delete;
 
@@ -148,6 +157,10 @@ public:
     std::uint64_t rebuildCount() const noexcept { return rebuilds_.load(std::memory_order_relaxed); }
 
 private:
+    friend class DrawnShaperStage;
+    void attach(DrawnShaperStage* stage) noexcept;
+    void detach(DrawnShaperStage* stage) noexcept;
+
     void bindConsumer(const void* consumer) noexcept KM_REALTIME {
         const void* expected = nullptr;
         if (consumer_.compare_exchange_strong(expected, consumer, std::memory_order_relaxed) || expected == consumer)
@@ -167,6 +180,7 @@ private:
     std::atomic<std::uint64_t> rebuilds_{0};
     std::atomic<const void*> consumer_{nullptr};
     std::atomic<std::uint64_t> conflicts_{0};
+    DrawnShaperStage* stages_ = nullptr; ///< attached stages (control side only), intrusive list
 };
 
 namespace shape {
@@ -192,20 +206,27 @@ public:
     static constexpr bool kAsymmetric = true;
 
     DrawnShaperStage() = default;
-    ~DrawnShaperStage() {
-        if (source_) source_->releaseConsumer(this);
-    }
+    /// Detaches from its curve, if that curve is still alive (a curve that died first has already
+    /// detached this stage, so nothing dangles; see the header comment).
+    ~DrawnShaperStage() { setSource(nullptr); }
     DrawnShaperStage(const DrawnShaperStage&) = delete; // a copy would be a second consumer
     DrawnShaperStage& operator=(const DrawnShaperStage&) = delete;
 
     /// Control side, while audio is stopped (before prepare or between renders). The stage becomes
-    /// the single consumer of `source` (and releases its previous source).
+    /// the single consumer of `source` (and detaches from its previous source). nullptr detaches:
+    /// the stage then runs the identity curve.
     void setSource(DrawnCurve* source) noexcept {
-        if (source_ && source_ != source) source_->releaseConsumer(this);
-        source_ = source;
+        if (source_ != source) {
+            if (source_) source_->detach(this);
+            if (source) source->attach(this);
+            source_ = source;
+        }
         current_ = nullptr;
+        stage_.setShaper(shape::LutCurve{});
         refresh();
     }
+    /// True while attached to a live curve.
+    bool hasSource() const noexcept { return source_ != nullptr; }
     void setOrder(AdaaOrder order) noexcept { stage_.setOrder(order); }
     AdaaOrder order() const noexcept { return stage_.order(); }
     void setDrive(float drive) noexcept { stage_.setDrive(drive); }
@@ -234,9 +255,43 @@ private:
         }
     }
 
+    friend class DrawnCurve;
+    /// Called by ~DrawnCurve: forget the dying curve and its tables.
+    void sourceDestroyed() noexcept {
+        source_ = nullptr;
+        current_ = nullptr;
+        nextAttached_ = nullptr;
+        stage_.setShaper(shape::LutCurve{});
+    }
+
     ShaperStage<shape::LutCurve> stage_;
     DrawnCurve* source_ = nullptr;
     const CurveTable* current_ = nullptr;
+    DrawnShaperStage* nextAttached_ = nullptr; ///< DrawnCurve's intrusive list of attached stages
 };
+
+inline void DrawnCurve::attach(DrawnShaperStage* stage) noexcept {
+    stage->nextAttached_ = stages_;
+    stages_ = stage;
+}
+
+inline void DrawnCurve::detach(DrawnShaperStage* stage) noexcept {
+    for (DrawnShaperStage** p = &stages_; *p; p = &(*p)->nextAttached_) {
+        if (*p == stage) {
+            *p = stage->nextAttached_;
+            stage->nextAttached_ = nullptr;
+            break;
+        }
+    }
+    releaseConsumer(stage);
+}
+
+inline DrawnCurve::~DrawnCurve() {
+    while (stages_) {
+        DrawnShaperStage* s = stages_;
+        stages_ = s->nextAttached_;
+        s->sourceDestroyed();
+    }
+}
 
 } // namespace km::dsp

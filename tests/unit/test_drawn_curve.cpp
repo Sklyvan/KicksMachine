@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <thread>
 #include <vector>
@@ -262,6 +263,61 @@ TEST_CASE("drawn curve has a single consumer: a second stage on the same curve i
     }
     CHECK(seq.consumerConflicts() == 0);
 #endif
+}
+
+TEST_CASE("a drawn curve destroyed before its stage detaches the stage (no dangling source)", "[drawn-curve][p3][rt]") {
+    // PR #7 review round 2: ~DrawnShaperStage used to call source_->releaseConsumer(this) on a curve
+    // that might already be gone. The curve now tracks the stages attached to it and detaches them
+    // when it dies; the stage falls back to the identity curve. ASan and UBSan jobs run this test.
+    std::vector<float> buf(64);
+    const auto fill = [&] {
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.5f * static_cast<float>(std::sin(0.1 * static_cast<double>(i)));
+    };
+    const std::array<CurvePoint, 2> half{{{-1.0f, -0.5f, 0.0f}, {1.0f, 0.5f, 0.0f}}};
+    {
+        auto stage = std::make_unique<NonlinearStage<DrawnShaperStage>>();
+        {
+            DrawnCurve curve;
+            REQUIRE(curve.setPoints(half));
+            stage->stage<0>().setSource(&curve);
+            CHECK(stage->stage<0>().hasSource());
+            stage->prepare(48000.0, 64, RenderQuality::Live);
+            fill();
+            stage->process(buf.data(), buf.size());
+        } // the curve dies first
+        CHECK_FALSE(stage->stage<0>().hasSource());
+        fill();
+        stage->process(buf.data(), buf.size()); // no access to the dead curve
+        CHECK(km::test::allFinite(buf));
+        stage->reset();
+        stage.reset(); // ~DrawnShaperStage must not touch the dead curve either
+    }
+    {
+        // Moving a stage to another curve detaches it from the first: destroying the first curve
+        // later leaves the stage on the second one.
+        DrawnCurve keep;
+        NonlinearStage<DrawnShaperStage> stage;
+        {
+            DrawnCurve gone;
+            stage.stage<0>().setSource(&gone);
+            stage.stage<0>().setSource(&keep);
+        }
+        CHECK(stage.stage<0>().hasSource());
+        stage.prepare(48000.0, 64, RenderQuality::Live);
+        fill();
+        stage.process(buf.data(), buf.size());
+        CHECK(km::test::allFinite(buf));
+        CHECK(keep.consumerConflicts() == 0);
+    }
+    {
+        // setSource(nullptr) detaches too; the curve can then die without touching the stage.
+        NonlinearStage<DrawnShaperStage> stage;
+        auto curve = std::make_unique<DrawnCurve>();
+        stage.stage<0>().setSource(curve.get());
+        stage.stage<0>().setSource(nullptr);
+        curve.reset();
+        CHECK_FALSE(stage.stage<0>().hasSource());
+    }
 }
 
 TEST_CASE("drawn curve source swap keeps ADAA consistent and output finite", "[drawn-curve][p3][adaa]") {
