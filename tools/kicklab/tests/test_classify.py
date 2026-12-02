@@ -5,7 +5,14 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from kicklab.classify import assign_duplicates, assign_groups, classify_library, classify_name, load_rules
+from kicklab.classify import (
+    apply_style_overrides,
+    assign_duplicates,
+    assign_groups,
+    classify_library,
+    classify_name,
+    load_rules,
+)
 from kicklab.names import normalise, parse_bpm, parse_key, strip_key_and_bpm
 
 
@@ -164,3 +171,28 @@ def test_duplicates_get_zero_weight(rules) -> None:
     assert frame["dup_of"].ne("").sum() == 1
     assert frame["weight"].sum() == pytest.approx(2.0)
     assert assign_duplicates(assign_groups(frame))["weight"].sum() == pytest.approx(2.0)
+
+
+def test_style_override_keeps_uptempo_markers(rules) -> None:
+    paths = [
+        "Pack/Odd Folder/Kick_01_F_165_1.wav",  # BPM below the threshold: mapped to the override style
+        "Pack/Odd Folder/Kick_02_F_200_1.wav",  # BPM 200: stays uptempo
+        "Pack/Odd Folder/Uptempo Kick 03.wav",  # uptempo keyword: keeps its style
+        "Pack/Odd Folder/Kick 04.wav",  # no marker: mapped
+        "Pack/Other/Kick_05_F_165_1.wav",  # outside the folder: untouched
+    ]
+    frame = classify_library(_scan_frame(paths), rules, "salt")
+    frame["primary_style"] = "uptempo"
+    override = {
+        "folder": "pack/odd folder",
+        "style": "mainstream",
+        "unless_family": "uptempo",
+        "unless_bpm_at_least": 180,
+        "keep_style": "uptempo",
+        "bpm_regex": r"_(\d{2,3})_\d+$",
+    }
+    out = apply_style_overrides(frame, rules, [override])
+    assert out["primary_style"].tolist() == ["mainstream", "uptempo", "uptempo", "mainstream", "uptempo"]
+    assert out["bpm"].iloc[0] == 165 and out["bpm"].iloc[1] == 200
+    assert out["flags"].str.contains("style_override").tolist() == [True, True, True, True, False]
+    assert apply_style_overrides(frame, rules, []) is frame
