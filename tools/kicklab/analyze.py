@@ -1,0 +1,295 @@
+"""``kicklab analyze``: per-file features for every unique kick (BRIEF 5).
+
+Only unique contents are analysed: duplicates (weight 0) are skipped and every pitched-copy group
+is represented by one file that carries the weight of the whole group. Loops and rolls get time
+structure features only. Work runs in a process pool, results are cached in parquet shards in the
+private directory (resumable), and failures are recorded, never fatal. The library is opened
+read-only and audio never leaves memory.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+import traceback
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+LOG = logging.getLogger("kicklab.analyze")
+
+FEATURE_VERSION = 3
+KICK_MAX_S = 3.0
+LOOP_MAX_S = 16.0
+PITCH_MAX_MS = 1500.0
+SHARD_ROWS = 250
+LOOP_CATEGORIES = frozenset({"kick_loop", "kick_roll"})
+ENV_GRID_MS = np.concatenate([np.arange(0.0, 50.0, 1.0), np.arange(50.0, 2000.0, 5.0)])
+LTAS_GRID_HZ = 30.0 * 2 ** (np.arange(0, int(12 * np.log2(16000 / 30)) + 1) / 12)
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS")
+
+
+@dataclass(frozen=True)
+class Job:
+    """One file to analyse (all fields picklable)."""
+
+    id: str
+    relpath: str
+    hash: str
+    category: str
+    bpm: float | None
+    key: str | None
+
+
+def features_dir(private: Path) -> Path:
+    """Directory holding the parquet shards of the feature cache."""
+    return private / "features"
+
+
+def select_jobs(classified: pd.DataFrame) -> pd.DataFrame:
+    """Unique kick contents to analyse, with the analysis weight of each.
+
+    Duplicates (weight 0) are dropped. For a pitched-copy group the representative is the
+    classifier's representative if it is unique, else the first unique member; its weight is
+    the summed weight of the group (1.0).
+    """
+    kicks = classified[classified["is_kick"] & classified["error"].eq("") & (classified["weight"] > 0)].copy()
+    grouped = kicks["group_id"].ne("")
+    singles = kicks[~grouped]
+    rows = [singles]
+    groups = kicks[grouped]
+    if len(groups):
+        order = groups.sort_values(["group_id", "is_group_rep", "relpath"], ascending=[True, False, True])
+        reps = order.groupby("group_id", sort=False).head(1).copy()
+        reps["weight"] = reps["group_id"].map(groups.groupby("group_id")["weight"].sum())
+        rows.append(reps)
+    out = pd.concat(rows, ignore_index=True)
+    out["analysis_weight"] = out["weight"].astype(float)
+    return out.sort_values("id", ignore_index=True)
+
+
+def to_jobs(frame: pd.DataFrame) -> list[Job]:
+    """Turn selected rows into jobs."""
+    return [
+        Job(
+            id=r.id,
+            relpath=r.relpath,
+            hash=r.hash,
+            category=r.category,
+            bpm=float(r.bpm) if pd.notna(r.bpm) else None,
+            key=r.key if isinstance(r.key, str) and r.key else None,
+        )
+        for r in frame.itertuples(index=False)
+    ]
+
+
+# --------------------------------------------------------------------------- per-signal analysis
+
+
+def analyze_signal(
+    data: np.ndarray, sr: int, category: str, bpm: float | None, key: str | None, use_pesto: bool = True
+) -> dict[str, Any]:
+    """Compute every feature of one decoded signal (48 kHz, ``(frames, channels)``).
+
+    Returns a flat dict: scalar features plus array features (``*_arr``) and the mel image.
+    """
+    from kicklab.audio import to_mono
+    from kicklab.features import keycheck, loudness, modulation, segment, spectral, stereo, timing
+    from kicklab.features.pitch import track_pitch
+
+    mono = to_mono(data)
+    out: dict[str, Any] = {"duration_s": len(mono) / sr, "channels": int(data.shape[1])}
+    out |= loudness.loudness_features(data, sr)
+    if category in LOOP_CATEGORIES:
+        out |= timing.loop_features(mono, sr, bpm)
+        return out
+    seg = segment.segment(mono, sr)
+    out |= seg.as_features()
+    onset = seg.onset
+    env_t, env_db = loudness.rms_envelope(mono, sr, onset)
+    out["env_db_arr"] = (
+        np.interp(ENV_GRID_MS, env_t, env_db, right=np.nan).astype(np.float32) if len(env_t) else None
+    )
+    end_ms = min(seg.useful_ms, PITCH_MAX_MS)
+    pitch = track_pitch(
+        mono, sr, onset, onset + int(end_ms * sr / 1000), seg.tok_ms, seg.boundary_ms, use_pesto=use_pesto
+    )
+    out |= pitch.features
+    out["pitch_midi_arr"] = pitch.midi.astype(np.float32)
+    out["pitch_conf_arr"] = pitch.confidence.astype(np.float32)
+    settle = pitch.features.get("pitch_settle_ms", np.nan)
+    if np.isfinite(settle):
+        # final punch/tail boundary: median of flux, envelope knee and pitch settle times
+        seg.boundary_ms = float(
+            np.clip(
+                np.median([seg.boundary_flux_ms, seg.boundary_knee_ms, settle]), seg.tok_ms, seg.useful_ms
+            )
+        )
+        out["seg_boundary_ms"] = seg.boundary_ms
+    tail_start = max(seg.boundary_ms, settle if np.isfinite(settle) else 0.0)
+    tail_start = min(tail_start, max(seg.useful_ms - 50.0, seg.boundary_ms))
+    tail_f0 = pitch.features["pitch_tail_hz"]
+    out |= spectral.spectrum_over_time(mono, sr, onset, seg.tok_ms, seg.boundary_ms, seg.useful_ms)
+    harm, profile = spectral.harmonic_features(mono, sr, onset, pitch.midi, tail_start, seg.useful_ms)
+    out |= harm
+    out["harm_profile_arr"] = profile.astype(np.float32)
+    bells, table = spectral.resonant_peaks_over_time(mono, sr, onset, seg.useful_ms)
+    out |= bells
+    out["bell_hz_arr"] = table[..., 1].ravel().astype(np.float32)
+    out["bell_prom_arr"] = table[..., 2].ravel().astype(np.float32)
+    freqs, ltas, removed = spectral.residual_ltas(mono, sr, onset, pitch.midi, tail_start, seg.useful_ms)
+    out |= spectral.resonance_features(freqs, ltas, removed)
+    out |= spectral.comb_features(freqs, ltas, tail_f0)
+    out["ltas_resid_arr"] = np.interp(LTAS_GRID_HZ, freqs, ltas).astype(np.float32)
+    out["mel_img"] = spectral.mel_image(mono, sr, onset).tobytes()
+    out |= timing.secondary_onset_features(mono, sr, onset, seg.useful_ms, bpm)
+    mod_end = seg.useful_ms - 10.0
+    if seg.hold_ms - tail_start >= modulation.MIN_TAIL_MS:
+        mod_end = min(mod_end, seg.hold_ms)  # gated tail: skip the release fade
+    out |= modulation.am_features(mono, sr, onset, tail_start, mod_end, tail_f0)
+    out |= modulation.fm_features(mono, sr, onset, tail_start, mod_end, tail_f0)
+    out |= modulation.rebound_features(env_t, env_db, max(seg.boundary_ms, 20.0), bpm)
+    out |= stereo.stereo_features(data, sr, onset, onset + int(seg.useful_ms * sr / 1000))
+    out |= keycheck.key_features(pitch.features["pitch_tail_midi"], key)
+    return out
+
+
+# --------------------------------------------------------------------------- workers
+
+
+_STATE: dict[str, Any] = {}
+
+
+def _init_worker(root: str, use_pesto: bool) -> None:
+    """Process-pool initialiser: one thread per process, load PESTO once."""
+    for var in THREAD_VARS:
+        os.environ[var] = "1"
+    _STATE["root"] = Path(root)
+    _STATE["use_pesto"] = use_pesto
+    if use_pesto:
+        from kicklab.features.pitch import pesto_available
+
+        _STATE["use_pesto"] = pesto_available()
+    logging.getLogger("numba").setLevel(logging.WARNING)
+
+
+def analyze_job(job: Job) -> dict[str, Any]:
+    """Load (read-only) and analyse one file; never raises (errors go into the row)."""
+    import warnings
+
+    from kicklab.audio import SR, load_audio
+
+    start = time.perf_counter()
+    row: dict[str, Any] = {"id": job.id, "hash": job.hash, "category": job.category, "error": ""}
+    try:
+        max_s = LOOP_MAX_S if job.category in LOOP_CATEGORIES else KICK_MAX_S
+        data = load_audio(_STATE["root"] / job.relpath, max_seconds=max_s)
+        if len(data) < SR // 100 or not np.isfinite(data).all() or np.abs(data).max() == 0:
+            raise ValueError("empty, silent or non-finite audio")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            row |= analyze_signal(data, SR, job.category, job.bpm, job.key, _STATE["use_pesto"])
+        row["pitch_trackers_used"] = 3 if _STATE["use_pesto"] else 2
+    except Exception as exc:
+        row["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+        LOG.debug("analysis failed: %s", traceback.format_exc())
+    row["seconds"] = time.perf_counter() - start
+    row["feature_version"] = FEATURE_VERSION
+    return row
+
+
+# --------------------------------------------------------------------------- cache
+
+
+def load_cache(private: Path, columns: list[str] | None = None) -> pd.DataFrame:
+    """Concatenate every shard (later shards win for the same id)."""
+    shards = sorted(features_dir(private).glob("shard_*.parquet"))
+    if not shards:
+        return pd.DataFrame(columns=["id", "hash", "error"])
+    frames = [pd.read_parquet(p, columns=columns) for p in shards]
+    frame = pd.concat(frames, ignore_index=True)
+    return frame.drop_duplicates("id", keep="last").reset_index(drop=True)
+
+
+def _write_shard(rows: list[dict[str, Any]], private: Path) -> Path:
+    folder = features_dir(private)
+    folder.mkdir(parents=True, exist_ok=True)
+    frame = pd.DataFrame(rows)
+    for col in frame.columns:
+        if col.endswith("_arr"):
+            frame[col] = frame[col].map(
+                lambda a: None if a is None else np.asarray(a, dtype=np.float32).tolist()
+            )
+    count = len(list(folder.glob("*.parquet")))
+    path = folder / f"shard_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}_{count:05d}.parquet"
+    tmp = path.with_suffix(".tmp")
+    frame.to_parquet(tmp, index=False)
+    os.replace(tmp, path)
+    return path
+
+
+def pending_jobs(jobs: list[Job], private: Path, retry_failed: bool) -> list[Job]:
+    """Jobs whose id and content hash are not in the cache yet (or failed, with ``retry_failed``)."""
+    cache = load_cache(private, columns=["id", "hash", "error", "feature_version"])
+    if cache.empty:
+        return jobs
+    ok = cache[cache["feature_version"].eq(FEATURE_VERSION)] if "feature_version" in cache else cache
+    if retry_failed:
+        ok = ok[ok["error"].eq("")]
+    done = set(zip(ok["id"], ok["hash"], strict=True))
+    return [j for j in jobs if (j.id, j.hash) not in done]
+
+
+def run_pool(
+    jobs: Iterable[Job],
+    root: Path,
+    private: Path,
+    workers: int,
+    use_pesto: bool = True,
+    on_progress: Callable[[int, int, float], None] | None = None,
+) -> dict[str, float]:
+    """Analyse ``jobs`` in a process pool, writing a shard every ``SHARD_ROWS`` results.
+
+    Returns run statistics (files, failures, wall seconds, files per second).
+    """
+    jobs = list(jobs)
+    for var in THREAD_VARS:
+        os.environ[var] = "1"
+    start = time.perf_counter()
+    buffer: list[dict[str, Any]] = []
+    done = failed = 0
+    with ProcessPoolExecutor(
+        max_workers=workers, initializer=_init_worker, initargs=(str(root), use_pesto)
+    ) as pool:
+        queue = iter(jobs)
+        running: set[Future[dict[str, Any]]] = set()
+        for job in queue:
+            running.add(pool.submit(analyze_job, job))
+            if len(running) >= workers * 4:
+                break
+        while running:
+            finished, running = wait(running, return_when=FIRST_COMPLETED)
+            for fut in finished:
+                row = fut.result()
+                buffer.append(row)
+                done += 1
+                failed += bool(row["error"])
+                nxt = next(queue, None)
+                if nxt is not None:
+                    running.add(pool.submit(analyze_job, nxt))
+            if len(buffer) >= SHARD_ROWS:
+                _write_shard(buffer, private)
+                buffer = []
+                elapsed = time.perf_counter() - start
+                if on_progress:
+                    on_progress(done, len(jobs), elapsed)
+    if buffer:
+        _write_shard(buffer, private)
+    wall = time.perf_counter() - start
+    return {"files": done, "failed": failed, "wall_s": wall, "files_per_s": done / wall if wall else 0.0}

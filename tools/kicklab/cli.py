@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import time
 
 import pandas as pd
@@ -29,7 +30,63 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("scan", help="scan the library (read-only), cache to data/private/scan.parquet")
     scan.add_argument("--workers", type=int, default=16, help="I/O threads")
     sub.add_parser("classify", help="classify scanned files by name and write the private report")
+    ana = sub.add_parser("analyze", help="per-file features of unique kicks (resumable, cached privately)")
+    ana.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="processes")
+    ana.add_argument("--limit", type=int, default=0, help="analyse at most N pending files (0 = all)")
+    ana.add_argument(
+        "--seed", type=int, default=0, help="shuffle pending files with this seed (0 = id order)"
+    )
+    ana.add_argument("--no-pesto", action="store_true", help="two classical pitch trackers only")
+    ana.add_argument("--retry-failed", action="store_true", help="re-run files whose analysis failed")
+    sub.add_parser("embed", help="PANN embeddings of analysed kicks for clustering (private cache)")
+    sub.add_parser("targets", help="write data/targets/<style>.json from the feature cache")
+    rep = sub.add_parser("report", help="write docs/02_analysis_report.md tables and plots")
+    rep.add_argument("--no-plots", action="store_true", help="tables only")
     return parser
+
+
+def run_analyze(args: argparse.Namespace) -> int:
+    """Analyse pending unique kicks in a process pool and log throughput."""
+    import random
+
+    from kicklab.analyze import pending_jobs, run_pool, select_jobs, to_jobs
+
+    root = library_root()
+    private = private_dir()
+    classified_path = private / "classified.parquet"
+    if root is None or not root.is_dir() or not classified_path.is_file():
+        LOG.error("library root or classified.parquet missing: run scan and classify first")
+        return 2
+    selected = select_jobs(pd.read_parquet(classified_path))
+    jobs = pending_jobs(to_jobs(selected), private, args.retry_failed)
+    LOG.info("%d unique kick contents selected, %d pending", len(selected), len(jobs))
+    if args.seed:
+        random.Random(args.seed).shuffle(jobs)
+    if args.limit:
+        jobs = jobs[: args.limit]
+    if not jobs:
+        return 0
+
+    def progress(done: int, total: int, elapsed: float) -> None:
+        rate = done / elapsed if elapsed else 0.0
+        LOG.info(
+            "analysed %d / %d (%.2f files/s, eta %.0f min)",
+            done,
+            total,
+            rate,
+            (total - done) / max(rate, 1e-9) / 60,
+        )
+
+    stats = run_pool(jobs, root, private, args.workers, use_pesto=not args.no_pesto, on_progress=progress)
+    LOG.info(
+        "analyze done: %d files, %d failed, %.0f s wall, %.2f files/s with %d workers",
+        stats["files"],
+        stats["failed"],
+        stats["wall_s"],
+        stats["files_per_s"],
+        args.workers,
+    )
+    return 0
 
 
 def run_scan(workers: int) -> int:
@@ -117,5 +174,19 @@ def main(argv: list[str] | None = None) -> int:
         return run_scan(args.workers)
     if args.command == "classify":
         return run_classify()
+    if args.command == "analyze":
+        return run_analyze(args)
+    if args.command == "embed":
+        from kicklab.embed import run_embed
+
+        return run_embed()
+    if args.command == "targets":
+        from kicklab.targets import run_targets
+
+        return run_targets()
+    if args.command == "report":
+        from kicklab.analysis_report import run_report
+
+        return run_report(plots=not args.no_plots)
     parser.print_help()
     return 0

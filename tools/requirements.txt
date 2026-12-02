@@ -11,3 +11,12 @@ pyloudnorm==0.2.0
 cma==4.6.0
 pytest==9.2.0
 ruff==0.17.6
+soxr==1.2.0
+scikit-learn==1.9.1
+# Neural pitch tracker (PESTO) and clustering embeddings (PANN Cnn14), CPU only. On Windows install
+# torch from the CPU index: pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+torch==2.15.0
+torchaudio==2.11.1
+pesto-pitch==2.0.1
+panns-inference==0.1.1
+torchlibrosa==0.1.0
