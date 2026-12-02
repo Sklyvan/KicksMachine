@@ -1,0 +1,76 @@
+// GatedReverb (feature P3-DSP-016). DECISIONS D-077.
+#include "dsp/GatedReverb.h"
+
+#include "dsp/Simd.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace km::dsp {
+
+void GatedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+    sr_ = sampleRate;
+    maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
+    reverb_.prepare(sampleRate, maxBlock);
+    reverb_.setMix(1.0f);
+    dist_.prepare(sampleRate, maxBlock, quality);
+    dc_.prepare(sampleRate, maxBlock);
+    setGateSmoothingMs(smoothingMs_);
+    reset();
+}
+
+void GatedReverb::reset() noexcept {
+    reverb_.reset();
+    dist_.reset();
+    dc_.reset();
+    gate_.snap(gate_.target());
+    out_.snap(out_.target());
+    s1_ = s2_ = gate_.target();
+    primed_ = false;
+}
+
+void GatedReverb::setGateGain(float gain) noexcept {
+    if (primed_) gate_.setTarget(std::max(gain, 0.0f));
+    else gate_.snap(std::max(gain, 0.0f)); // first value after reset: no ramp from a stale one
+}
+
+void GatedReverb::setGateSmoothingMs(float ms) noexcept {
+    smoothingMs_ = std::max(ms, 0.0f);
+    k_ = smoothingMs_ > 0.0f ? static_cast<float>(1.0 - std::exp(-1.0 / (smoothingMs_ * 1e-3 * sr_))) : 1.0f;
+}
+
+void GatedReverb::setDrive(float drive) noexcept { dist_.stage<0>().setDrive(std::max(drive, 1e-3f)); }
+
+void GatedReverb::setOutputGain(float gain) noexcept { out_.setTarget(std::max(gain, 0.0f)); }
+
+void GatedReverb::finish(float* data, std::size_t m) noexcept {
+    dist_.process(data, m);
+    dc_.processFlushed(data, m);
+    for (std::size_t i = 0; i < m; ++i) data[i] = flushTiny(data[i] * out_.next()); // D-078
+}
+
+void GatedReverb::process(float* data, std::size_t n) noexcept {
+    while (n > 0) {
+        const std::size_t m = std::min(n, maxBlock_);
+        reverb_.process(data, m);
+        for (std::size_t i = 0; i < m; ++i) data[i] *= smooth(gate_.next());
+        finish(data, m);
+        data += m;
+        n -= m;
+    }
+}
+
+void GatedReverb::process(float* data, const float* gateGain, std::size_t n) noexcept {
+    while (n > 0) {
+        const std::size_t m = std::min(n, maxBlock_);
+        reverb_.process(data, m);
+        for (std::size_t i = 0; i < m; ++i) data[i] *= smooth(std::max(gateGain[i], 0.0f));
+        finish(data, m);
+        data += m;
+        gateGain += m;
+        n -= m;
+    }
+}
+
+} // namespace km::dsp
