@@ -5,5 +5,7 @@
  "hypothesis": "Very wide, intense, buzzy; separated from uptempo and frenchcore mostly by BPM.",
  "samples": 0.0,
  "files": 0,
- "verified_by_data": false
+ "verified_by_data": false,
+ "source": "brief",
+ "notes": "Brief-only: the private folder override found no kicks without uptempo markers (BPM of 180 or more, or an uptempo keyword), so none were relabelled."
 }
