@@ -148,6 +148,9 @@ class Adaa1 {
 public:
     /// Sets the shaper parameters. Keeps the ADAA state consistent (F of the last input is
     /// recomputed with the new curve), so a parameter change never produces a spike. Cheap, no allocation.
+    /// Threading: audio thread only, between process() calls (not concurrent with process()). The
+    /// new curve applies as a step at the block boundary: the engine must smooth parameter changes
+    /// (per-block steps small enough not to click) before calling it.
     void setShaper(const Fn& fn) noexcept {
         fn_ = fn;
         F1_ = fn_.F(x1_);
@@ -195,6 +198,7 @@ class Adaa2 {
 public:
     /// Sets the shaper parameters and recomputes the cached F2(x[n-1]) and D(x[n-1], x[n-2]) with
     /// the new curve, so a parameter change never produces a spike. Cheap, no allocation.
+    /// Threading: audio thread only, between process() calls; the engine smooths parameter steps.
     void setShaper(const Fn& fn) noexcept {
         fn_ = fn;
         F2x1_ = fn_.F2(x1_);

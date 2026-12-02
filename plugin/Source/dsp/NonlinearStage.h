@@ -95,7 +95,11 @@ public:
         }
     }
 
-    /// Sets the shaper parameters (parameterised shapers). Block rate; keeps the ADAA state consistent.
+    /// Sets the shaper parameters (parameterised shapers); keeps the ADAA state consistent.
+    /// Threading: audio thread, between process() calls (block rate, never concurrent with
+    /// process()). The change is a step at the block boundary, so the engine must smooth parameter
+    /// steps (e.g. a smoothed value applied per sub-block) before calling it. Drive and output gain
+    /// follow the same rule.
     void setShaper(const Fn& fn) noexcept {
         fn_ = fn;
         adaa1_.setShaper(fn);

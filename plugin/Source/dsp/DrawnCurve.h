@@ -18,11 +18,20 @@
 // (single consumer): if a newer table was published it swaps indices with one atomic exchange,
 // otherwise it only loads. Wait-free, no allocation, no lock; a table is never written while the
 // audio thread can read it (classic triple buffer).
+//
+// Exactly ONE consumer per DrawnCurve: the triple buffer has one front slot, so two stages (or the
+// live and the reference renderer) acquiring the same curve would swap each other's front table
+// back to the producer while it is still being read. Each renderer therefore owns its own
+// DrawnCurve for a given curve parameter (the reference renderer builds its own table from the
+// same points; a rebuild is about 65 us). DrawnShaperStage passes itself as the consumer: the first
+// consumer binds, a second one is counted in consumerConflicts() and asserts in debug builds.
+// Calls without a consumer (tests, offline tools on one thread) are not checked.
 
 #include "dsp/NonlinearStage.h"
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -119,16 +128,34 @@ public:
     bool setPoints(std::span<const CurvePoint> pts) noexcept;
 
     /// Audio thread only (single consumer). Returns the newest published table; wait-free.
-    const CurveTable& acquire() noexcept {
+    /// `consumer` identifies the caller (DrawnShaperStage passes `this`); see the header comment.
+    const CurveTable& acquire(const void* consumer = nullptr) noexcept {
+        if (consumer && consumer_.load(std::memory_order_relaxed) != consumer) bindConsumer(consumer);
         if (shared_.load(std::memory_order_acquire) & kFresh)
             front_ = shared_.exchange(front_, std::memory_order_acq_rel) & kIndexMask;
         return tables_[front_];
     }
 
+    /// Control side: forget `consumer` so another one may bind (DrawnShaperStage::setSource).
+    void releaseConsumer(const void* consumer) noexcept {
+        const void* expected = consumer;
+        consumer_.compare_exchange_strong(expected, nullptr, std::memory_order_relaxed);
+    }
+    /// Number of acquire() calls from a second consumer (always 0 in a correct engine).
+    std::uint64_t consumerConflicts() const noexcept { return conflicts_.load(std::memory_order_relaxed); }
+
     /// Number of tables built by setPoints() (diagnostics and tests).
     std::uint64_t rebuildCount() const noexcept { return rebuilds_.load(std::memory_order_relaxed); }
 
 private:
+    void bindConsumer(const void* consumer) noexcept {
+        const void* expected = nullptr;
+        if (consumer_.compare_exchange_strong(expected, consumer, std::memory_order_relaxed) || expected == consumer)
+            return;
+        conflicts_.fetch_add(1, std::memory_order_relaxed);
+        assert(false && "DrawnCurve has a single consumer: give each renderer its own DrawnCurve");
+    }
+
     static constexpr std::uint32_t kFresh = 4u;
     static constexpr std::uint32_t kIndexMask = 3u;
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
@@ -138,6 +165,8 @@ private:
     std::uint32_t back_ = 1u;               ///< producer-owned
     std::uint32_t front_ = 0u;              ///< consumer-owned
     std::atomic<std::uint64_t> rebuilds_{0};
+    std::atomic<const void*> consumer_{nullptr};
+    std::atomic<std::uint64_t> conflicts_{0};
 };
 
 namespace shape {
@@ -162,8 +191,17 @@ class DrawnShaperStage {
 public:
     static constexpr bool kAsymmetric = true;
 
-    /// Control side, while audio is stopped (before prepare or between renders).
+    DrawnShaperStage() = default;
+    ~DrawnShaperStage() {
+        if (source_) source_->releaseConsumer(this);
+    }
+    DrawnShaperStage(const DrawnShaperStage&) = delete; // a copy would be a second consumer
+    DrawnShaperStage& operator=(const DrawnShaperStage&) = delete;
+
+    /// Control side, while audio is stopped (before prepare or between renders). The stage becomes
+    /// the single consumer of `source` (and releases its previous source).
     void setSource(DrawnCurve* source) noexcept {
+        if (source_ && source_ != source) source_->releaseConsumer(this);
         source_ = source;
         current_ = nullptr;
         refresh();
@@ -189,7 +227,7 @@ public:
 private:
     void refresh() noexcept {
         if (!source_) return;
-        const CurveTable* t = &source_->acquire();
+        const CurveTable* t = &source_->acquire(this);
         if (t != current_) {
             current_ = t;
             stage_.setShaper(shape::LutCurve{t});

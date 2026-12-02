@@ -217,6 +217,46 @@ TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only 
     CHECK(audioAllocs == 0);
 }
 
+TEST_CASE("drawn curve has a single consumer: a second stage on the same curve is detected", "[drawn-curve][p3][rt]") {
+#if !defined(NDEBUG)
+    SKIP("a second consumer asserts in debug builds; this test checks the release-build counter");
+#else
+    DrawnCurve curve, other;
+    std::vector<float> buf(64, 0.25f);
+    NonlinearStage<DrawnShaperStage> a, b;
+    a.stage<0>().setSource(&curve);
+    a.prepare(48000.0, 64, RenderQuality::Live);
+    a.process(buf.data(), buf.size());
+    a.process(buf.data(), buf.size());
+    (void)curve.acquire(); // unchecked call (no consumer): tests and single-threaded tools
+    CHECK(curve.consumerConflicts() == 0);
+
+    b.stage<0>().setSource(&curve); // a second consumer of the same curve
+    b.prepare(48000.0, 64, RenderQuality::Live);
+    b.process(buf.data(), buf.size());
+    CHECK(curve.consumerConflicts() >= 1);
+
+    // Handing the curve over: the first stage moves to another source and releases this one.
+    const auto conflicts = curve.consumerConflicts();
+    a.stage<0>().setSource(&other);
+    b.stage<0>().setSource(&curve);
+    b.process(buf.data(), buf.size());
+    a.process(buf.data(), buf.size());
+    CHECK(curve.consumerConflicts() == conflicts);
+    CHECK(other.consumerConflicts() == 0);
+
+    // A destroyed stage releases its curve: sequential stages on one curve are fine.
+    DrawnCurve seq;
+    for (int i = 0; i < 3; ++i) {
+        NonlinearStage<DrawnShaperStage> s;
+        s.stage<0>().setSource(&seq);
+        s.prepare(48000.0, 64, RenderQuality::Live);
+        s.process(buf.data(), buf.size());
+    }
+    CHECK(seq.consumerConflicts() == 0);
+#endif
+}
+
 TEST_CASE("drawn curve source swap keeps ADAA consistent and output finite", "[drawn-curve][p3][adaa]") {
     DrawnCurve a, b;
     const std::array<CurvePoint, 3> soft{{{-1.0f, -0.8f, 0.4f}, {0.0f, 0.0f, -0.4f}, {1.0f, 0.8f, 0.0f}}};
