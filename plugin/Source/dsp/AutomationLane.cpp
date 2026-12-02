@@ -64,13 +64,12 @@ void AutomationLane::rebuild() noexcept {
     for (std::size_t k = 0; k < count_; ++k)
         pos_[k] = static_cast<std::size_t>(std::llround(static_cast<double>(bps_[k].time) * len));
 
-    std::array<EnvSegment, kMaxBreakpoints> segs{};
+    // Only the configured copy changes here; env_ keeps the running note until the next noteOn().
     std::size_t m = 0;
-    if (pos_[0] > 0) segs[m++] = {static_cast<double>(pos_[0]) / sampleRate_, bps_[0].value, 0.0f}; // hold
+    if (pos_[0] > 0) segs_[m++] = {static_cast<double>(pos_[0]) / sampleRate_, bps_[0].value, 0.0f}; // hold
     for (std::size_t k = 1; k < count_; ++k)
-        segs[m++] = {static_cast<double>(pos_[k] - pos_[k - 1]) / sampleRate_, bps_[k].value, bps_[k - 1].tension};
-    env_.setStart(bps_[0].value);
-    env_.setSegments(segs.data(), m);
+        segs_[m++] = {static_cast<double>(pos_[k] - pos_[k - 1]) / sampleRate_, bps_[k].value, bps_[k - 1].tension};
+    segCount_ = m;
 }
 
 void AutomationLane::noteOn() noexcept {
@@ -78,6 +77,8 @@ void AutomationLane::noteOn() noexcept {
         running_ = false;
         return;
     }
+    env_.setStart(bps_[0].value); // latch the configured shape for this note
+    env_.setSegments(segs_.data(), segCount_);
     env_.noteOn();
     running_ = !env_.finished();
     value_ = env_.value();

@@ -113,6 +113,56 @@ TEST_CASE("lane length in beats converts at 100 and 260 BPM", "[lane][p3][tempo]
     CHECK(lane.breakpointSample(4) == 38400);
 }
 
+TEST_CASE("lane settings are latched at note-on: mid-note setters leave the running note bit-identical", "[lane][p3][latch]") {
+    const std::array<LaneBreakpoint, 3> other{{{0.2f, 0.9f, -0.7f}, {0.5f, -0.4f, 0.3f}, {0.8f, 0.1f, 0.0f}}};
+    enum class Change { Breakpoints, Seconds, Beats, Tempo, All };
+    for (Change change : {Change::Breakpoints, Change::Seconds, Change::Beats, Change::Tempo, Change::All}) {
+        for (bool beatsBase : {false, true}) {
+            AutomationLane a, b;
+            for (AutomationLane* l : {&a, &b}) {
+                l->prepare(48000.0, 128);
+                REQUIRE(l->setBreakpoints(kFive));
+                if (beatsBase) l->setLengthBeats(1.0, 120.0); // 0.5 s
+                else l->setLengthSeconds(0.5);
+                l->noteOn();
+            }
+            const std::size_t total = 40000;
+            std::vector<float> ya(total), yb(total);
+            bool changed = false;
+            for (std::size_t i = 0; i < total; i += 128) {
+                if (!changed && i >= 6016) { // mid-note, between breakpoints 1 and 2
+                    changed = true;
+                    if (change == Change::Breakpoints || change == Change::All) REQUIRE(b.setBreakpoints(other));
+                    if (change == Change::Seconds || change == Change::All) b.setLengthSeconds(0.1);
+                    if (change == Change::Beats) b.setLengthBeats(4.0, 120.0);
+                    if (change == Change::Tempo || change == Change::All) b.setLengthBeats(1.0, 240.0);
+                }
+                const std::size_t n = std::min<std::size_t>(128, total - i);
+                if (!a.process(ya.data() + i, n)) std::fill_n(ya.data() + i, n, a.value());
+                if (!b.process(yb.data() + i, n)) std::fill_n(yb.data() + i, n, b.value());
+            }
+            INFO("change " << static_cast<int>(change) << ", beats base " << beatsBase);
+            CHECK(std::equal(ya.begin(), ya.end(), yb.begin())); // bit-identical, including the held end value
+            CHECK(a.value() == b.value());
+
+            // The next note uses the new settings: same output as a lane configured that way from the start.
+            AutomationLane c;
+            c.prepare(48000.0, 128);
+            REQUIRE(c.setBreakpoints(change == Change::Breakpoints || change == Change::All ? std::span<const LaneBreakpoint>(other)
+                                                                                           : std::span<const LaneBreakpoint>(kFive)));
+            if (change == Change::Seconds) c.setLengthSeconds(0.1);
+            else if (change == Change::Beats) c.setLengthBeats(4.0, 120.0);
+            else if (change == Change::Tempo || change == Change::All) c.setLengthBeats(1.0, 240.0);
+            else if (beatsBase) c.setLengthBeats(1.0, 120.0);
+            else c.setLengthSeconds(0.5);
+            const auto yb2 = render(b, total, 128);
+            const auto yc = render(c, total, 128);
+            CHECK(std::equal(yb2.begin(), yb2.end(), yc.begin()));
+            CHECK(b.lengthSamples() == c.lengthSamples());
+        }
+    }
+}
+
 TEST_CASE("lane rejects invalid breakpoint sets", "[lane][p3]") {
     AutomationLane lane;
     lane.prepare(48000.0, 64);
