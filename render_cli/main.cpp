@@ -3,7 +3,8 @@
 //   render_cli --preset presets/zaag_01.json --note F#1 --bpm 160 --quality reference --out renders/x.wav
 // With --preset (or --voice) it renders the registry-driven KickVoice (macros applied, tempo and
 // velocity honoured); without, the P0 skeleton kick. --param-schema writes the parameter schema JSON
-// (IDs, keys, ranges, flags) for the preset fitter and the frozen snapshot.
+// (IDs, keys, ranges, flags) for the preset fitter and the frozen snapshot; --param-attrs writes the
+// attribute pin (scale, since, step) of the parameters up to --attrs-since (default: current schema).
 
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
@@ -11,6 +12,7 @@
 #include "engine/WavWriter.h"
 
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -41,14 +43,24 @@ std::optional<int> parseNote(std::string_view s) {
 void usage() {
     std::fprintf(stderr,
                  "usage: render_cli [--preset file.json | --voice] --note F#1 [--bpm 150] [--velocity 127]\n"
-                 "                  [--seconds 2] [--sr 48000] [--quality reference|live] --out file.wav\n"
-                 "       render_cli --param-schema schema.json\n");
+                 "                  [--seconds 2] [--sr 48000] [--quality reference|live|livehq|eco] --out file.wav\n"
+                 "       render_cli --param-schema schema.json\n"
+                 "       render_cli --param-attrs attrs.json [--attrs-since 1]\n");
+}
+
+bool writeText(const std::string& path, const std::string& text) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (f && f.write(text.data(), static_cast<std::streamsize>(text.size()))) return true;
+    std::fprintf(stderr, "render_cli: cannot write %s\n", path.c_str());
+    return false;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string out, presetPath, schemaPath;
+    std::string out, presetPath, schemaPath, attrsPath;
+    int attrsSince = km::engine::kParamSchemaVersion;
+    auto quality = km::dsp::RenderQuality::Reference;
     int note = 30; // F#1
     int velocity = 127;
     double seconds = 2.0;
@@ -70,19 +82,25 @@ int main(int argc, char** argv) {
         else if (a == "--preset") { presetPath = std::string(next()); voiceMode = true; }
         else if (a == "--voice") voiceMode = true;
         else if (a == "--param-schema") schemaPath = std::string(next());
-        else if (a == "--quality") (void)next(); // wired with the live/reference renderers (P4)
+        else if (a == "--param-attrs") attrsPath = std::string(next());
+        else if (a == "--attrs-since") attrsSince = std::atoi(std::string(next()).c_str());
+        else if (a == "--quality") {
+            const auto q = next();
+            if (q == "reference") quality = km::dsp::RenderQuality::Reference;
+            else if (q == "live") quality = km::dsp::RenderQuality::Live;
+            else if (q == "livehq") quality = km::dsp::RenderQuality::LiveHq;
+            else if (q == "eco") quality = km::dsp::RenderQuality::Eco;
+            else { usage(); return 2; }
+        }
         else { usage(); return 2; }
     }
 
-    if (!schemaPath.empty()) {
-        std::ofstream f(schemaPath, std::ios::binary | std::ios::trunc);
-        const auto text = km::engine::schemaSnapshotJson(km::engine::ParamRegistry::instance());
-        if (!f || !f.write(text.data(), static_cast<std::streamsize>(text.size()))) {
-            std::fprintf(stderr, "render_cli: cannot write %s\n", schemaPath.c_str());
-            return 1;
-        }
-        if (out.empty()) return 0;
-    }
+    const auto& registry = km::engine::ParamRegistry::instance();
+    if (!schemaPath.empty() && !writeText(schemaPath, km::engine::schemaSnapshotJson(registry))) return 1;
+    if (!attrsPath.empty() &&
+        !writeText(attrsPath, km::engine::schemaAttributesJson(registry, static_cast<std::uint16_t>(attrsSince))))
+        return 1;
+    if ((!schemaPath.empty() || !attrsPath.empty()) && out.empty()) return 0;
     if (out.empty() || sr < 8000 || seconds <= 0.0) { usage(); return 2; }
 
     std::vector<float> buf(static_cast<std::size_t>(seconds * sr));
@@ -99,7 +117,7 @@ int main(int argc, char** argv) {
         km::engine::ParamValues effective;
         km::engine::applyMacros(preset.macros, preset.values, effective);
         auto voice = std::make_unique<km::engine::KickVoice>();
-        voice->prepare(sr, 512);
+        voice->prepare(sr, 512, quality);
         voice->setParams(effective);
         voice->setTempo(bpm);
         voice->noteOn(note, velocity);
