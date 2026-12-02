@@ -56,7 +56,7 @@ void checkTail(const char* label, Make make) {
 
     auto timeIt = [&](const std::vector<float>& in, std::vector<float>* out) {
         double best = 1e30;
-        for (int rep = 0; rep < 3; ++rep) {
+        for (int rep = 0; rep < 5; ++rep) {
             auto b = make();
             auto x = in;
             const auto t0 = std::chrono::steady_clock::now();
