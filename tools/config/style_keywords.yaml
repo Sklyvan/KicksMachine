@@ -1,0 +1,84 @@
+# Keyword mapping for `kicklab classify` (BRIEF 3 and 4). Matching runs on normalised names
+# (lower case, accents stripped, CamelCase split, punctuation to spaces). A space inside a phrase
+# matches zero or one separator, so "up tempo" also matches "uptempo" and "up-tempo".
+# Matches are letter-bounded; a trailing "s", "kick", "kicks" or "kik" is tolerated on style words.
+
+kick:
+  # Strong kick words (a prefix of letters is tolerated: "zaagkick", "rawkick").
+  strong: [kick, kicks, kik, kix, kck, bd, bassdrum, bass drum, kickdrum]
+  # Category words. Parts only count with kick context (kick word in the name or a parent folder).
+  parts:
+    tick: [tick, ticks, click, clicks]
+    tok: [tok, toks, tock, knock]
+    punch: [punch, punches]
+    tail: [tail, tails]
+    crunch: [crunch, crunches]
+    rumble: [rumble, rumbles]
+  loop: [loop, loops, pattern, patterns, groove]
+  roll: [roll, rolls, rolling]
+  # Allowed on kicks: they make the file a kick_fx.
+  fx: [fx, screech, screeches, scream, effect, effects]
+  # Non-kick words. They exclude a file unless a kick word is in the same file name.
+  exclude: [snare, snares, clap, claps, hat, hats, hihat, hihats, cymbal, cymbals, crash, ride, lead, leads,
+            vocal, vocals, vox, shout, shouts, riser, risers, sweep, sweeps, uplifter, downlifter, perc,
+            percussion, tom, toms, synth, synths, pad, pads, pluck, plucks, chord, chords, arp, arps,
+            melody, melodies, guitar, piano, preset, presets, midi, noise, texture, textures, atmos,
+            ambience, ambient, bass, bassline, basslines, stab, stabs, one shot fx, foley, sfx,
+            choir, strings, brass, orchestra, drone, drones, dialogue, speech, voice, voices,
+            reese, riff, riffs, top loop, top loops, tops, hardware, cowbell, shaker, conga, bongo,
+            rim, rimshot, timpani, drum fill, fills, fill, hi hat, open hat, closed hat]
+  # Exclusion words that do not exclude when the name also says kick (kick fx rules instead).
+  fx_exclude: [fx, screech, screeches, effect, effects, scream]
+
+# specificity: higher wins the primary label. family is informational.
+styles:
+  # Hardstyle family
+  hardstyle: {family: hardstyle, specificity: 1, keywords: [hardstyle, hard style, harder style, harder styles, xtreme hardstyle, oldschool style, old school style]}
+  euphoric: {family: hardstyle, specificity: 3, keywords: [euphoric, euphoria, climax]}
+  reverse_bass: {family: hardstyle, specificity: 3, keywords: [reverse bass, reversebass, rev bass, offbeat bass]}
+  mid_intro: {family: hardstyle, specificity: 3, keywords: [mid intro, midintro, intro kick, intro kicks]}
+  laser: {family: hardstyle, specificity: 3, keywords: [laser, pew]}
+  hardpsy: {family: hardstyle, specificity: 3, keywords: [hardpsy, hard psy, psy kick, psytrance]}
+  screech: {family: hardstyle, specificity: 3, keywords: [screech, screeches, screech kick]}
+  early_hardstyle: {family: hardstyle, specificity: 3, keywords: [early hardstyle, early style, old school kick]}
+  # Rawstyle family
+  raw: {family: rawstyle, specificity: 2, keywords: [raw, rawstyle, raw style, raw hardstyle, rawphoric, rawcore]}
+  gated: {family: rawstyle, specificity: 3, keywords: [gated, gate, gate kick, gatedrumble]}
+  industrial: {family: rawstyle, specificity: 3, keywords: [industrial, hollow]}
+  kloenk_pvc: {family: rawstyle, specificity: 4, keywords: [kloenk, kloonk, klonk, kloenks, pvc]}
+  zaag: {family: rawstyle, specificity: 4, keywords: [zaag, zaagkick, saw kick, sawkick, zaagtand, sawtooth]}
+  color: {family: rawstyle, specificity: 4, keywords: [color, colour, colors, colours, rainbow, colorful, colourful, chord kick, chordkick]}
+  tonal: {family: rawstyle, specificity: 3, keywords: [tonal, tonality]}
+  klaplong: {family: rawstyle, specificity: 4, keywords: [klaplong, klap long, pingpong, ping pong]}
+  barrel: {family: rawstyle, specificity: 4, keywords: [barrel, barrels, tube kick]}
+  # Hardcore / uptempo family
+  hardcore: {family: hardcore, specificity: 2, keywords: [hardcore, hard core, hc, hardcore kick]}
+  gabber: {family: hardcore, specificity: 3, keywords: [gabber, gabba, gabbah, 909 gabber, rotterdam, rotterdamse, early rotterdam]}
+  millennium: {family: hardcore, specificity: 4, keywords: [millennium, millenium, millennial, millenia]}
+  mainstream: {family: hardcore, specificity: 3, keywords: [mainstream, main stream]}
+  frenchcore: {family: hardcore, specificity: 4, keywords: [frenchcore, french core]}
+  uptempo: {family: uptempo, specificity: 3, keywords: [uptempo, up tempo, up-tempo, uptempo hardcore, uptempo kick]}
+  uptempo_bounce: {family: uptempo, specificity: 4, keywords: [bounce, bouncy, bouncing]}
+  uptempo_zaag: {family: uptempo, specificity: 5, keywords: []}
+  piep: {family: uptempo, specificity: 4, keywords: [piep, peep, pieper]}
+  helicopter: {family: uptempo, specificity: 4, keywords: [helicopter, heli, chopper]}
+  krach: {family: uptempo, specificity: 4, keywords: [krach, deutscher krach, deutsche krach, german krach, deutscher, krachkick]}
+  microwave: {family: uptempo, specificity: 4, keywords: [microwave, micro wave, deutsche, deutsch]}
+  downtempo: {family: uptempo, specificity: 4, keywords: [downtempo, down tempo, slowtempo, slow tempo, traagkore, traag, slowcore]}
+  terrorcore: {family: hardcore, specificity: 3, keywords: [terrorcore, terror kick]}
+  speedcore: {family: hardcore, specificity: 3, keywords: [speedcore, speed core, extratone, splittercore]}
+  crossbreed: {family: hardcore, specificity: 4, keywords: [crossbreed, cross breed, dnb hardcore]}
+  industrial_hardcore: {family: hardcore, specificity: 5, keywords: []}
+  # Adjacent
+  hard_techno: {family: adjacent, specificity: 2, keywords: [hard techno, hardtechno, techno, hypertechno, hyper techno, neorave, neo rave]}
+  schranz: {family: adjacent, specificity: 3, keywords: [schranz, hard groove, hardgroove]}
+  hardtek: {family: adjacent, specificity: 3, keywords: [hardtek, tekno, acidcore]}
+  hardtekk: {family: adjacent, specificity: 3, keywords: [hardtekk, tribecore]}
+  jumpstyle: {family: adjacent, specificity: 3, keywords: [jumpstyle, jump style, jumper]}
+
+# Extra labels added when every listed style matched (the combination is more specific).
+combos:
+  - {all: [zaag, uptempo], add: uptempo_zaag}
+  - {all: [zaag, hardcore], add: uptempo_zaag}
+  - {all: [industrial, hardcore], add: industrial_hardcore}
+  - {all: [industrial, gabber], add: industrial_hardcore}

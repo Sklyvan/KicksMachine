@@ -1,0 +1,244 @@
+"""Name-based kick detection, categories, styles, key/BPM and pitched-copy grouping (BRIEF 3.2 to 3.4)."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yaml
+
+from kicklab.anon import assign_ids
+from kicklab.config import CONFIG_DIR
+from kicklab.names import keyword_regex, normalise, parse_bpm, parse_key, strip_key_and_bpm
+
+LOG = logging.getLogger("kicklab.classify")
+
+STYLE_FILE = CONFIG_DIR / "style_keywords.yaml"
+STYLE_SUFFIXES = "s|kicks?|kik|kix"
+LONG_FULL_KICK_S = 4.0
+
+
+@dataclass
+class Hits:
+    """Keyword hits found in one piece of text."""
+
+    kick: bool = False
+    parts: list[str] = field(default_factory=list)
+    loop: bool = False
+    roll: bool = False
+    fx: bool = False
+    excl: list[str] = field(default_factory=list)
+    fx_excl: bool = False
+    styles: set[str] = field(default_factory=set)
+
+
+class Rules:
+    """Compiled keyword rules loaded from ``style_keywords.yaml``."""
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        kick = config["kick"]
+        compound = [w for w in kick["strong"] if w.startswith("kick")]
+        plain = [w for w in kick["strong"] if not w.startswith("kick")]
+        self.kick_rx = (keyword_regex(compound, prefix_letters=True), keyword_regex(plain))
+        self.parts = {name: keyword_regex(words) for name, words in kick["parts"].items()}
+        self.loop = keyword_regex(kick["loop"])
+        self.roll = keyword_regex(kick["roll"])
+        self.fx = keyword_regex(kick["fx"])
+        self.excl = keyword_regex(kick["exclude"])
+        self.fx_excl = keyword_regex(kick["fx_exclude"])
+        self.styles = {
+            name: keyword_regex(spec["keywords"], STYLE_SUFFIXES) for name, spec in config["styles"].items()
+        }
+        self.specificity = {name: int(spec["specificity"]) for name, spec in config["styles"].items()}
+        self.family = {name: spec["family"] for name, spec in config["styles"].items()}
+        self.combos = config.get("combos", [])
+
+    def hits(self, text: str) -> Hits:
+        """Return all keyword hits in raw ``text``."""
+        norm = normalise(text)
+        out = Hits(kick=any(rx.search(norm) for rx in self.kick_rx))
+        out.parts = [name for name, rx in self.parts.items() if rx.search(norm)]
+        out.loop, out.roll = bool(self.loop.search(norm)), bool(self.roll.search(norm))
+        out.fx = bool(self.fx.search(norm))
+        out.excl = sorted({m.group(0) for m in self.excl.finditer(norm)})
+        out.fx_excl = bool(self.fx_excl.search(norm))
+        out.styles = {name for name, rx in self.styles.items() if rx.search(norm)}
+        return out
+
+    def hits_text(self, text: str) -> Hits:
+        """Hits where ``fx`` words are not counted as exclusions (they make a kick a kick_fx)."""
+        hit = self.hits(text)
+        fx_words = {m.group(0) for m in self.fx_excl.finditer(normalise(text))}
+        hit.excl = [w for w in hit.excl if w not in fx_words]
+        return hit
+
+
+def load_rules(path: Path = STYLE_FILE) -> Rules:
+    """Load and compile the keyword YAML."""
+    with open(path, encoding="utf-8") as fh:
+        return Rules(yaml.safe_load(fh))
+
+
+def _folder_context(folder_hits: list[Hits]) -> tuple[str, int]:
+    """Return ``("kick"|"excl"|"none", index)`` of the deepest folder that decides the context."""
+    for i in range(len(folder_hits) - 1, -1, -1):
+        if folder_hits[i].kick:
+            return "kick", i
+        if folder_hits[i].excl:
+            return "excl", i
+    return "none", -1
+
+
+def _category(stem: Hits, ctx_hits: list[Hits]) -> tuple[str, list[str]]:
+    """Return ``(category, flags)`` for a file already known to be a kick."""
+    flags: list[str] = []
+    everything = [stem, *ctx_hits]
+    parts: list[str] = []
+    for h in everything:
+        parts.extend(p for p in h.parts if p not in parts)
+    if any(h.roll for h in everything):
+        return "kick_roll", flags
+    if any(h.loop for h in everything):
+        return "kick_loop", flags
+    if parts:
+        if len(parts) > 1:
+            flags.append("multi_part")
+        return f"kick_part:{parts[0]}", flags
+    if any(h.fx for h in everything):
+        return "kick_fx", flags
+    return "full_kick", flags
+
+
+def classify_name(rules: Rules, relpath: str) -> dict[str, Any]:
+    """Classify one file by its relative path.
+
+    Returns a dict with ``state`` (``kick``, ``excluded``, ``ambiguous``, ``weak`` or ``other``),
+    ``category``, ``styles``, ``primary_style``, ``key``, ``bpm`` and ``flags``.
+    """
+    parts = relpath.split("/")
+    stem = parts[-1].rsplit(".", 1)[0]
+    folders = parts[:-1]
+    s = rules.hits_text(stem)
+    fh = [rules.hits_text(f) for f in folders]
+    ctx, idx = _folder_context(fh)
+    flags: list[str] = []
+    state, category = "other", ""
+    if s.kick and s.excl:
+        state, flags = "ambiguous", ["kick_and_excluded_word"]
+    elif s.kick:
+        state = "kick"
+    elif s.excl:
+        state = "excluded"
+    elif ctx == "kick":
+        state = "kick"
+    elif ctx == "excl":
+        state = "excluded"
+    elif s.parts or s.styles or s.loop or s.roll:
+        state = "weak"
+    if state == "kick":
+        deeper = fh[max(idx, 0) :] if ctx == "kick" else []
+        category, more = _category(s, deeper)
+        flags += more
+    style_hits: set[str] = set(s.styles).union(*(h.styles for h in fh))
+    styles = _resolve_styles(rules, style_hits) if state == "kick" else []
+    primary = _primary_style(rules, styles, s.styles, fh)
+    return {
+        "state": state,
+        "category": category,
+        "styles": "|".join(styles),
+        "primary_style": primary,
+        "key": parse_key(stem) or next((k for k in (parse_key(f) for f in reversed(folders)) if k), None),
+        "bpm": parse_bpm(stem) or next((b for b in (parse_bpm(f) for f in reversed(folders)) if b), None),
+        "flags": "|".join(flags),
+    }
+
+
+def _resolve_styles(rules: Rules, found: set[str]) -> list[str]:
+    result = set(found)
+    for combo in rules.combos:
+        if set(combo["all"]) <= found:
+            result.add(combo["add"])
+    return sorted(result, key=lambda n: (-rules.specificity[n], n))
+
+
+def _primary_style(rules: Rules, styles: list[str], stem_styles: set[str], folder_hits: list[Hits]) -> str:
+    """Most specific style; ties go to the deepest location (file name, then deepest folder)."""
+    if not styles:
+        return ""
+
+    def depth(name: str) -> int:
+        if name in stem_styles:
+            return len(folder_hits) + 1
+        return max((i + 1 for i, h in enumerate(folder_hits) if name in h.styles), default=0)
+
+    return max(styles, key=lambda n: (rules.specificity[n], depth(n)))
+
+
+_SIGNATURE_JUNK = re.compile(r"\s+")
+
+
+def group_signature(relpath: str) -> str:
+    """Signature of a path with key and BPM tokens removed (equal for pitched copies)."""
+    return "/".join(
+        _SIGNATURE_JUNK.sub(" ", strip_key_and_bpm(p.rsplit(".", 1)[0])) for p in relpath.split("/")
+    )
+
+
+def assign_groups(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add ``group_id``, ``group_size`` and ``is_group_rep`` for kicks sharing a signature in many keys."""
+    frame = frame.copy()
+    frame["group_id"] = ""
+    frame["group_size"] = 1
+    frame["is_group_rep"] = True
+    mask = frame["state"].eq("kick") & frame["key"].notna()
+    sig = frame.loc[mask, "relpath"].map(group_signature)
+    for _, idx in sig.groupby(sig).groups.items():
+        members = frame.loc[idx]
+        if members["key"].nunique() < 2:
+            continue
+        rep = members["relpath"].idxmin()
+        frame.loc[idx, "group_id"] = "grp_" + frame.loc[rep, "id"][4:]
+        frame.loc[idx, "group_size"] = len(idx)
+        frame.loc[idx, "is_group_rep"] = False
+        frame.loc[rep, "is_group_rep"] = True
+    return frame
+
+
+def assign_duplicates(frame: pd.DataFrame) -> pd.DataFrame:
+    """Add ``dup_of`` (id of the canonical copy for identical content) and a sample ``weight``."""
+    frame = frame.copy()
+    frame["dup_of"] = ""
+    has_hash = frame["hash"].astype(bool) & frame["error"].eq("")
+    ordered = frame[has_hash].sort_values("relpath")
+    canonical = ordered.groupby("hash")["id"].transform("first")
+    frame.loc[ordered.index, "dup_of"] = canonical.where(canonical != ordered["id"], "")
+    unique = frame["dup_of"].eq("")
+    sizes = frame.loc[unique].groupby(
+        frame.loc[unique, "group_id"].where(frame["group_id"] != "", frame["id"])
+    )
+    group_n = sizes["id"].transform("count")
+    frame["weight"] = 0.0
+    frame.loc[unique, "weight"] = 1.0 / group_n
+    return frame
+
+
+def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFrame:
+    """Classify every scanned file and attach ids, pitched-copy groups, duplicates and weights."""
+    rows = [classify_name(rules, rel) for rel in scan["relpath"]]
+    frame = pd.concat([scan.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
+    frame["id"] = assign_ids(frame["relpath"], salt)
+    frame["pack"] = frame["relpath"].str.split("/").str[0]
+    frame.loc[~frame["relpath"].str.contains("/"), "pack"] = ""
+    long_full = frame["category"].eq("full_kick") & (frame["duration"] > LONG_FULL_KICK_S)
+    frame.loc[long_full, "flags"] = frame.loc[long_full, "flags"].map(
+        lambda f: f + ("|" if f else "") + "long_full_kick"
+    )
+    frame = assign_groups(frame)
+    frame = assign_duplicates(frame)
+    frame["is_kick"] = frame["state"].eq("kick")
+    LOG.info("classified %d files, %d kicks", len(frame), int(frame["is_kick"].sum()))
+    return frame
