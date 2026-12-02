@@ -201,6 +201,7 @@ def analyze_job(job: Job) -> dict[str, Any]:
         LOG.debug("analysis failed: %s", traceback.format_exc())
     row["seconds"] = time.perf_counter() - start
     row["feature_version"] = FEATURE_VERSION
+    row["bpm_used"] = job.bpm if job.bpm is not None else np.nan
     return row
 
 
@@ -212,8 +213,18 @@ def load_cache(private: Path, columns: list[str] | None = None) -> pd.DataFrame:
     shards = sorted(features_dir(private).glob("shard_*.parquet"))
     if not shards:
         return pd.DataFrame(columns=["id", "hash", "error"])
-    frames = [pd.read_parquet(p, columns=columns) for p in shards]
+    if columns is None:
+        frames = [pd.read_parquet(p) for p in shards]
+    else:  # older shards may lack a requested column: it comes back as missing values
+        import pyarrow.parquet as pq
+
+        frames = [
+            pd.read_parquet(p, columns=[c for c in columns if c in pq.read_schema(p).names]) for p in shards
+        ]
     frame = pd.concat(frames, ignore_index=True)
+    for col in columns or []:
+        if col not in frame:
+            frame[col] = np.nan
     return frame.drop_duplicates("id", keep="last").reset_index(drop=True)
 
 
@@ -235,15 +246,23 @@ def _write_shard(rows: list[dict[str, Any]], private: Path) -> Path:
 
 
 def pending_jobs(jobs: list[Job], private: Path, retry_failed: bool) -> list[Job]:
-    """Jobs whose id and content hash are not in the cache yet (or failed, with ``retry_failed``)."""
-    cache = load_cache(private, columns=["id", "hash", "error", "feature_version"])
+    """Jobs not in the cache yet (or failed, with ``retry_failed``).
+
+    A cached row is reused when its id, content hash and feature version match and it was analysed
+    with the job's BPM (BPM-dependent features change when a later classification finds a BPM).
+    Rows from before the BPM was recorded count as analysed without a BPM.
+    """
+    cache = load_cache(private, columns=["id", "hash", "error", "feature_version", "bpm_used"])
     if cache.empty:
         return jobs
     ok = cache[cache["feature_version"].eq(FEATURE_VERSION)] if "feature_version" in cache else cache
     if retry_failed:
         ok = ok[ok["error"].eq("")]
-    done = set(zip(ok["id"], ok["hash"], strict=True))
-    return [j for j in jobs if (j.id, j.hash) not in done]
+    done = {
+        (i, h): (None if pd.isna(b) else float(b))
+        for i, h, b in zip(ok["id"], ok["hash"], ok["bpm_used"], strict=True)
+    }
+    return [j for j in jobs if (j.id, j.hash) not in done or done[(j.id, j.hash)] != j.bpm]
 
 
 def run_pool(
