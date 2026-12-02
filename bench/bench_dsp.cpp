@@ -1,4 +1,5 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+#include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
@@ -120,3 +121,35 @@ BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Inflator)->Arg(0)->Arg(1);
 BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Wavefolder)->Arg(0)->Arg(1);
 BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Bitcrusher)->Arg(0)->Arg(1);
 BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Waveshaper)->Arg(0)->Arg(1);
+
+// ---- Drawn curve (P3-DSP-005): LUT-integrated ADAA in a NonlinearStage, 128 base-rate samples.
+// Arg 0: live IIR 4x + ADAA1; 1: live HQ IIR 8x + ADAA1 (D-044); 2: reference FIR 8x + ADAA2.
+static void BM_DrawnCurveStage(benchmark::State& state) {
+    static km::dsp::DrawnCurve curve;
+    const km::dsp::CurvePoint pts[] = {{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}};
+    curve.setPoints(pts);
+    const auto q = state.range(0) == 0   ? km::dsp::RenderQuality::Live
+                   : state.range(0) == 1 ? km::dsp::RenderQuality::LiveHq
+                                         : km::dsp::RenderQuality::Reference;
+    km::dsp::NonlinearStage<km::dsp::DrawnShaperStage> st;
+    st.stage<0>().setSource(&curve);
+    st.stage<0>().setDrive(4.0f);
+    st.prepare(48000.0, 128, q);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.8f * static_cast<float>(i % 64) / 64.0f - 0.4f;
+        st.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_DrawnCurveStage)->Arg(0)->Arg(1)->Arg(2);
+
+// Rebuilding the tables from points (worker thread cost of one curve edit).
+static void BM_DrawnCurveRebuild(benchmark::State& state) {
+    km::dsp::DrawnCurve curve;
+    const km::dsp::CurvePoint pts[] = {{-1.0f, -1.0f, 0.2f}, {-0.4f, -0.45f, 0.0f}, {0.0f, 0.0f, -0.3f},
+                                       {0.3f, 0.5f, 0.0f}, {1.0f, 0.8f, 0.6f}};
+    for (auto _ : state) benchmark::DoNotOptimize(curve.setPoints(pts));
+}
+BENCHMARK(BM_DrawnCurveRebuild)->Unit(benchmark::kMicrosecond);

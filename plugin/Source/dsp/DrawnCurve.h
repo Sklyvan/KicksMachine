@@ -1,0 +1,202 @@
+#pragma once
+// Drawn waveshaper curve (BRIEF 6.1 "waveshaper (selectable and drawn curves)", 6.2 "LUT-integrated
+// ADAA"; feature P3-DSP-005). Used by: any layer's clip/drive chain with a user-drawn curve.
+//
+// Model: 2 to 64 points (x in [-1, 1], non-decreasing; y finite, |y| <= 4), each with the tension of
+// the segment to the next point (Envelope::shape, the same curve family as envelopes and lanes).
+// Outside the drawn range the end values hold flat.
+//
+// CurveTable: the curve sampled at 4097 nodes on [-1, 1] (breakpoints snapped to the node grid,
+// 2/4096, so slope breaks are nodes) and treated as piecewise linear, plus the
+// exact first and second antiderivatives of that piecewise-linear function at every node, so
+// f, F and F2 are evaluated in closed form per interval (ADAA1 and ADAA2 consistent to rounding).
+// Beyond +-1 the function is the constant end value and F, F2 continue as its exact integrals.
+//
+// Handoff (DECISIONS D-043): DrawnCurve owns three tables (allocated in its constructor, never on
+// the audio thread). setPoints() runs on a worker or message thread (single producer): it builds
+// the back table and publishes it with one atomic exchange. acquire() runs on the audio thread
+// (single consumer): if a newer table was published it swaps indices with one atomic exchange,
+// otherwise it only loads. Wait-free, no allocation, no lock; a table is never written while the
+// audio thread can read it (classic triple buffer).
+
+#include "dsp/NonlinearStage.h"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+
+namespace km::dsp {
+
+struct CurvePoint {
+    float x = 0.0f;       ///< input in [-1, 1]
+    float y = 0.0f;       ///< output
+    float tension = 0.0f; ///< shape of the segment from this point to the next (-1..1, 0 linear)
+};
+
+class CurveTable {
+public:
+    static constexpr std::size_t kIntervals = 4096;
+    static constexpr double kStep = 2.0 / static_cast<double>(kIntervals); // exact power of two
+
+    CurveTable() noexcept { buildIdentity(); }
+
+    /// Builds from validated points (see DrawnCurve::valid). Not real-time: writes about 128 KB.
+    /// Point x positions snap to the node grid (snapX) so slope breaks land on nodes.
+    void build(std::span<const CurvePoint> pts) noexcept;
+    void buildIdentity() noexcept;
+    /// Nearest node position (multiple of kStep from -1).
+    static double snapX(float x) noexcept;
+
+    /// Largest slope change between neighbouring table intervals inside [-1, 1] (a kink measure; the
+    /// knee into the flat extension beyond +-1 is not counted). Smooth curves
+    /// stay near f'' * kStep; sharp corners read like their slope jump. Lets the live renderer
+    /// policy pick the oversampling factor for a drawn curve (DECISIONS D-044).
+    double maxSlopeBreak() const noexcept { return maxBreak_; }
+
+    double f(double x) const noexcept {
+        if (x > -1.0 && x < 1.0) {
+            const Node& n = node(x);
+            const double t = x - nodeX(&n);
+            return n.f + n.m * t;
+        }
+        return x <= -1.0 ? n_.front().f : n_.back().f;
+    }
+    double F(double x) const noexcept {
+        if (x > -1.0 && x < 1.0) {
+            const Node& n = node(x);
+            const double t = x - nodeX(&n);
+            return n.F + t * (n.f + 0.5 * n.m * t);
+        }
+        const Node& e = x <= -1.0 ? n_.front() : n_.back();
+        const double t = x <= -1.0 ? x + 1.0 : x - 1.0;
+        return e.F + e.f * t;
+    }
+    double F2(double x) const noexcept {
+        if (x > -1.0 && x < 1.0) {
+            const Node& n = node(x);
+            const double t = x - nodeX(&n);
+            return n.F2 + t * (n.F + t * (0.5 * n.f + n.m * t / 6.0));
+        }
+        const Node& e = x <= -1.0 ? n_.front() : n_.back();
+        const double t = x <= -1.0 ? x + 1.0 : x - 1.0;
+        return e.F2 + t * (e.F + 0.5 * e.f * t);
+    }
+
+private:
+    struct Node {
+        double f, F, F2, m; ///< value, antiderivatives at the node, slope to the next node
+    };
+
+    const Node& node(double x) const noexcept {
+        auto i = static_cast<std::size_t>((x + 1.0) * (0.5 * static_cast<double>(kIntervals)));
+        if (i >= kIntervals) i = kIntervals - 1;
+        return n_[i];
+    }
+    double nodeX(const Node* n) const noexcept { return -1.0 + static_cast<double>(n - n_.data()) * kStep; }
+    void integrate() noexcept;
+
+    std::array<Node, kIntervals + 1> n_{};
+    double maxBreak_ = 0.0;
+};
+
+/// Owner of the drawn curve and its lock-free handoff to the audio thread.
+class DrawnCurve {
+public:
+    static constexpr std::size_t kMinPoints = 2;
+    static constexpr std::size_t kMaxPoints = 64;
+
+    DrawnCurve(); ///< allocates the three tables; starts with the identity curve
+    DrawnCurve(const DrawnCurve&) = delete;
+    DrawnCurve& operator=(const DrawnCurve&) = delete;
+
+    static bool valid(std::span<const CurvePoint> pts) noexcept;
+
+    /// Worker or message thread only (single producer). Validates, rebuilds the back table and
+    /// publishes it. Returns false and keeps the current curve when the points are invalid.
+    bool setPoints(std::span<const CurvePoint> pts) noexcept;
+
+    /// Audio thread only (single consumer). Returns the newest published table; wait-free.
+    const CurveTable& acquire() noexcept {
+        if (shared_.load(std::memory_order_acquire) & kFresh)
+            front_ = shared_.exchange(front_, std::memory_order_acq_rel) & kIndexMask;
+        return tables_[front_];
+    }
+
+    /// Number of tables built by setPoints() (diagnostics and tests).
+    std::uint64_t rebuildCount() const noexcept { return rebuilds_.load(std::memory_order_relaxed); }
+
+private:
+    static constexpr std::uint32_t kFresh = 4u;
+    static constexpr std::uint32_t kIndexMask = 3u;
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+
+    std::unique_ptr<CurveTable[]> tables_;
+    std::atomic<std::uint32_t> shared_{2u}; ///< index of the middle table, plus kFresh when unread
+    std::uint32_t back_ = 1u;               ///< producer-owned
+    std::uint32_t front_ = 0u;              ///< consumer-owned
+    std::atomic<std::uint64_t> rebuilds_{0};
+};
+
+namespace shape {
+
+/// Piecewise-linear LUT shaper over a CurveTable (identity when no table is set).
+/// Drawn curves may be asymmetric, so the group always gets a DC blocker.
+struct LutCurve {
+    static constexpr bool kAsymmetric = true;
+    const CurveTable* table = nullptr;
+
+    double f(double x) const noexcept { return table ? table->f(x) : x; }
+    double F(double x) const noexcept { return table ? table->F(x) : 0.5 * x * x; }
+    double F2(double x) const noexcept { return table ? table->F2(x) : x * x * x / 6.0; }
+};
+
+} // namespace shape
+
+/// NonlinearStage stage running a drawn curve with LUT-integrated ADAA. At the start of every
+/// process() call it acquires the newest table from its DrawnCurve and, when it changed, swaps it
+/// into the ADAA state (ShaperStage::setShaper keeps the state consistent).
+class DrawnShaperStage {
+public:
+    static constexpr bool kAsymmetric = true;
+
+    /// Control side, while audio is stopped (before prepare or between renders).
+    void setSource(DrawnCurve* source) noexcept {
+        source_ = source;
+        current_ = nullptr;
+        refresh();
+    }
+    void setOrder(AdaaOrder order) noexcept { stage_.setOrder(order); }
+    AdaaOrder order() const noexcept { return stage_.order(); }
+    void setDrive(float drive) noexcept { stage_.setDrive(drive); }
+    void setOutputGain(float gain) noexcept { stage_.setOutputGain(gain); }
+    int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
+
+    void reset() noexcept {
+        refresh();
+        stage_.reset();
+    }
+
+    void process(float* data, std::size_t n) noexcept {
+        refresh();
+        stage_.process(data, n);
+    }
+
+private:
+    void refresh() noexcept {
+        if (!source_) return;
+        const CurveTable* t = &source_->acquire();
+        if (t != current_) {
+            current_ = t;
+            stage_.setShaper(shape::LutCurve{t});
+        }
+    }
+
+    ShaperStage<shape::LutCurve> stage_;
+    DrawnCurve* source_ = nullptr;
+    const CurveTable* current_ = nullptr;
+};
+
+} // namespace km::dsp
