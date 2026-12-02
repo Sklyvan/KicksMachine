@@ -23,6 +23,7 @@ add_executable(km_tests
     # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
     unit/test_repitch.cpp
     unit/test_reprocess.cpp
+    unit/test_voice_repitch_retrigger.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # Protected golden files (tests/golden/, D-009): read-only inputs of the snapshot tests.

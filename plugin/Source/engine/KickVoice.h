@@ -28,8 +28,17 @@
 // legal range (the true-peak output clipper, BRIEF 6.1, will own the legal ceiling).
 // processTimbre() is the unclamped cacheable render of the current core.
 //
-// Scope: shaper groups, EQ bells, lanes, effects, retrigger and render-and-repitch are defined in the
-// registry and rendered by their DSP blocks as they land (P3 parallel work); not processed here yet.
+// Render and repitch (P3-DSP-021, D-080): a layer with `repitch` on is synthesised at its base note
+// (its fixed note, where key tracking is neutral) and read back varispeed by dsp::Repitcher at
+// 2^(keyTrack * (note - fixedNote) / 12), streamed sub-block by sub-block (no up-front render).
+// Envelope times are stretched by the ratio in the base render, so timing is note-independent.
+// The live kernel serves Eco, Live and LiveHq, the reference kernel serves Reference.
+//
+// Punch retrigger (P3-DSP-022, D-081): up to 8 extra punch hits at k * retrig.offsetBeats with
+// retrig.level and retrig.pitch, each an independent punch instance (repitched like the punch).
+//
+// Scope: shaper groups, EQ bells, lanes and effects are defined in the registry and rendered by
+// their DSP blocks as they land (PR #7, PR #8); not processed here yet.
 //
 // Real-time: prepare() allocates and touches the registry (call it off the audio thread); afterwards
 // setParams, setTempo, noteOn, processTimbre and process are allocation- and lock-free. setParams
@@ -40,6 +49,7 @@
 #include "dsp/Envelope.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
+#include "dsp/Repitch.h"
 #include "dsp/Shapers.h"
 #include "engine/ParamValues.h"
 
@@ -91,17 +101,30 @@ public:
     [[nodiscard]] int clipOversampling() const noexcept;
     /// Diagnostics: 32-sample sub-blocks rendered so far, all cores (tests the no-spike note-on).
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return subBlocks_; }
+    /// Diagnostics: base-note samples the current note's repitch streams have rendered so far.
+    [[nodiscard]] std::int64_t repitchBaseSamplesRendered() const noexcept;
+
+    static constexpr int kMaxRetriggers = 8;           ///< retrig.count upper bound
+    static constexpr double kMaxRepitchSemitones = 24; ///< varispeed range; the rest moves the base note
 
 private:
     using ClipChain = dsp::NonlinearStage<dsp::ShaperStage<dsp::shape::Tanh>>;
 
-    struct OscLayer {
+    /// One sounding instance of an oscillator layer: the layer itself or a punch retrigger hit.
+    /// Direct: synthesised at the played pitch. Repitch: synthesised at the base note into the
+    /// Repitcher's ring and read back varispeed.
+    struct LayerInst {
         bool on = false;
+        bool repitch = false;
         float gain = 0.0f;
-        double baseHz = 50.0;
+        double synthHz = 50.0;       ///< oscillator pitch before the pitch envelope
+        std::int64_t startAt = 0;    ///< layer-time sample where the instance begins
+        std::int64_t baseRendered = 0;
+        std::int64_t baseEnd = -1;   ///< base samples rendered when the amp envelope finished
         dsp::Oscillator osc;
         dsp::Envelope pitch;
         dsp::Envelope amp;
+        dsp::Repitcher rp;
     };
     struct NoiseLayer {
         bool on = false;
@@ -112,7 +135,8 @@ private:
     };
     /// Everything one sounding kick needs. Two of them make the retrigger crossfade.
     struct Core {
-        std::array<OscLayer, pid::kNumOscLayers> layers{};
+        std::array<LayerInst, pid::kNumOscLayers> layers{};
+        std::array<LayerInst, kMaxRetriggers> hits{}; ///< punch retrigger hits
         NoiseLayer noise{};
         ClipChain clipMain; ///< at the voice quality
         ClipChain clipHq;   ///< LiveHq, used by Eco and Live above +3 dB drive
@@ -123,6 +147,7 @@ private:
         bool fracOn = false;
         float fracA = 0.0f, fracX1 = 0.0f, fracY1 = 0.0f;
         bool active = false;
+        std::int64_t layerPos = 0;  ///< layer-time index of the next sub-block (0 at note-on)
         std::int64_t renderPos = 0; ///< output-time index of the next rendered sample (negative while priming)
         std::int64_t lengthSamples = 0;
         std::array<float, kSubBlock> pending{};
@@ -132,9 +157,15 @@ private:
         const ClipChain& clip() const noexcept { return hq ? clipHq : clipMain; }
     };
 
-    void configureAmp(dsp::Envelope& env, pid::Layer l) const noexcept;
+    void configureAmp(dsp::Envelope& env, pid::Layer l, double timeScale) const noexcept;
+    /// Sets up one oscillator instance; returns its end in output seconds after its start.
+    double startInstance(LayerInst& L, pid::Layer l, int midiNote, double extraSemis, float gainMul,
+                         std::int64_t startAt) noexcept;
     void startCore(Core& c, int midiNote, int velocity) noexcept;
     void resetCore(Core& c) noexcept;
+    void renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept;
+    /// Adds the instance's next sub-block into out; returns false once it has finished for good.
+    bool renderInstance(LayerInst& L, std::int64_t layerPos, float* out) noexcept;
     void renderSubBlock(Core& c, float* out) noexcept;
     void renderCore(Core& c, float* out, std::size_t n) noexcept;
 
@@ -142,6 +173,7 @@ private:
     double sampleRate_ = 48000.0;
     double bpm_ = 150.0;
     dsp::RenderQuality quality_ = dsp::RenderQuality::Live;
+    const dsp::SincKernel* kernel_ = nullptr;
     std::array<Core, 2> cores_{};
     std::size_t cur_ = 0;
     float playbackGain_ = 1.0f;
@@ -158,6 +190,7 @@ private:
     std::array<float, kSubBlock> ampBuf_{};
     std::array<float, kSubBlock> freqBuf_{};
     std::array<float, kSubBlock> oscBuf_{};
+    std::array<float, kSubBlock> instBuf_{};
 };
 
 } // namespace km::engine

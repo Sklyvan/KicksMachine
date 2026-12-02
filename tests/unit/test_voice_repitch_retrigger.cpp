@@ -1,0 +1,356 @@
+// P3-DSP-021 (render and repitch inside the voice) and P3-DSP-022 (punch retrigger).
+// Retrigger acceptance: the second hit appears at the programmed offset within 1 sample at 160 BPM;
+// level and pitch offsets verified by spectral analysis within 0.5 dB and 5 cents.
+// Also: block-size independence, bit-exact render-key semantics and bounded note-on cost.
+#include "engine/KeyTracking.h"
+#include "engine/KickVoice.h"
+#include "engine/RenderKey.h"
+#include "engine/TempoTime.h"
+#include "TestUtils.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <random>
+#include <vector>
+
+using namespace km::engine;
+using pid::Layer;
+using pid::LayerSlot;
+using pid::RetrigSlot;
+
+namespace {
+constexpr double kSr = 48000.0;
+
+std::vector<float> render(const ParamValues& v, int note, double bpm, std::size_t n, int chunkSeed = 0,
+                          km::dsp::RenderQuality q = km::dsp::RenderQuality::Live) {
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kSr, 512, q);
+    voice->setParams(v);
+    voice->setTempo(bpm);
+    voice->noteOn(note, 127);
+    std::vector<float> x(n);
+    if (chunkSeed == 0) {
+        voice->processTimbre(x.data(), n);
+    } else {
+        std::mt19937 rng(static_cast<unsigned>(chunkSeed));
+        for (std::size_t p = 0; p < n;) {
+            const std::size_t c = std::min<std::size_t>(n - p, 1 + rng() % 257);
+            voice->processTimbre(x.data() + p, c);
+            p += c;
+        }
+    }
+    return x;
+}
+
+/// Only one layer, a steady sine (no pitch drop), long hold, no bus clip and no level change.
+ParamValues singleLayer(Layer layer, int fixedNote, float keyTrack, bool repitch) {
+    ParamValues v;
+    for (auto l : {Layer::Tok, Layer::Tick, Layer::Punch, Layer::Tail, Layer::Rumble, Layer::Noise})
+        v.set(pid::layer(l, LayerSlot::Enabled), l == layer ? 1.0f : 0.0f);
+    v.set(pid::layer(layer, LayerSlot::Waveform), 0.0f);
+    v.set(pid::layer(layer, LayerSlot::Level), 0.0f);
+    v.set(pid::layer(layer, LayerSlot::PitchStart), 0.0f);
+    v.set(pid::layer(layer, LayerSlot::StartPhase), 0.0f);
+    v.set(pid::layer(layer, LayerSlot::FixedNote), static_cast<float>(fixedNote));
+    v.set(pid::layer(layer, LayerSlot::KeyTrack), keyTrack);
+    v.set(pid::layer(layer, LayerSlot::AmpAttack), 0.0f);
+    v.set(pid::layer(layer, LayerSlot::AmpHold), 1000.0f);
+    v.set(pid::layer(layer, LayerSlot::AmpDecay), 400.0f);
+    v.set(pid::layer(layer, LayerSlot::LengthMode), 0.0f);
+    v.set(pid::layer(layer, LayerSlot::Repitch), repitch ? 1.0f : 0.0f);
+    v.set(pid::fx(pid::Fx::BusClip, pid::kFxEnabled), 0.0f);
+    v.set(pid::kVoiceLengthSec, 4.0f);
+    return v;
+}
+
+/// Hann-windowed single-bin DFT magnitude (sine-referenced, linear) at `hz`.
+double toneAmp(const std::vector<float>& x, std::size_t off, std::size_t n, double hz) {
+    double re = 0.0, im = 0.0, ws = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n));
+        const double ph = 2.0 * std::numbers::pi * hz * static_cast<double>(i) / kSr;
+        re += w * x[off + i] * std::cos(ph);
+        im += w * x[off + i] * std::sin(ph);
+        ws += w;
+    }
+    return 2.0 * std::sqrt(re * re + im * im) / ws;
+}
+
+/// Spectral peak frequency near `guess`: maximum of the windowed DFT on a 0.05-cent grid.
+double peakHz(const std::vector<float>& x, std::size_t off, std::size_t n, double guess) {
+    double best = guess, bestA = -1.0;
+    for (double c = -60.0; c <= 60.0; c += 0.05) {
+        const double hz = guess * std::exp2(c / 1200.0);
+        const double a = toneAmp(x, off, n, hz);
+        if (a > bestA) {
+            bestA = a;
+            best = hz;
+        }
+    }
+    return best;
+}
+
+double cents(double a, double b) { return 1200.0 * std::log2(a / b); }
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Render and repitch in the voice
+
+TEST_CASE("a repitched layer is its base-note render read at the note's speed", "[voice][repitch]") {
+    // Tail on F1 (fixed note 41), fully key-tracked. Played an octave up with repitch, it is the
+    // note-41 render read twice as fast, with the envelope times of the base render stretched by the
+    // ratio (D-080): the pitch doubles, the envelope (hold, decay, kick length) does not change.
+    // (Compared through short-time RMS envelopes: the bus DC blocker shifts 87 Hz and 175 Hz by
+    // different phases, so a sample-by-sample comparison would measure the DC blocker.)
+    const auto v = singleLayer(Layer::Tail, 41, 1.0f, true);
+    const auto base = render(v, 41, 150.0, 96000);
+    const auto up = render(v, 53, 150.0, 96000);
+    const auto direct = render(singleLayer(Layer::Tail, 41, 1.0f, false), 53, 150.0, 96000);
+    auto rms = [](const std::vector<float>& x, std::size_t from, std::size_t n) {
+        double s = 0.0;
+        for (std::size_t i = from; i < from + n; ++i) s += static_cast<double>(x[i]) * x[i];
+        return std::sqrt(s / static_cast<double>(n));
+    };
+    // Windows of exactly 10 periods of the base note (20 of the octave up) so the RMS has no bias.
+    const auto w = static_cast<std::size_t>(std::lround(10.0 * kSr / midiNoteHz(41)));
+    double worstBase = 0.0, worstDirect = 0.0;
+    for (std::size_t k = 1; (k + 1) * w <= base.size(); ++k) {
+        const double a = rms(up, k * w, w);
+        const double b = rms(base, k * w, w);
+        const double d = rms(direct, k * w, w);
+        if (b < 0.01) continue;
+        worstBase = std::max(worstBase, std::abs(20.0 * std::log10(a / b)));
+        worstDirect = std::max(worstDirect, std::abs(20.0 * std::log10(a / d)));
+    }
+    INFO("worst envelope deviation " << worstBase << " dB from the base note, " << worstDirect
+                                     << " dB from the direct render");
+    CHECK(worstBase < 0.2);
+    CHECK(worstDirect < 0.2);
+    CHECK(std::abs(cents(peakHz(up, 2000, 16000, midiNoteHz(53)), 2.0 * peakHz(base, 2000, 16000, midiNoteHz(41)))) < 1.0);
+    CHECK(up != direct); // the repitch path really ran
+    // Both end with the base render: silent after hold plus decay (1.4 s) and the DC blocker tail.
+    CHECK(km::test::peakAbs(std::vector<float>(up.begin() + 80000, up.end())) < 1e-3f);
+}
+TEST_CASE("repitched layers keep the key-tracked pitch within 1 cent", "[voice][repitch]") {
+    const auto v = singleLayer(Layer::Tail, 41, 1.0f, true);
+    for (int note : {29, 35, 41, 46, 53}) {
+        const auto x = render(v, note, 150.0, 24000);
+        const double expected = midiNoteHz(note);
+        const double hz = peakHz(x, 2000, 16000, expected);
+        INFO("note " << note << ": " << hz << " Hz, expected " << expected);
+        CHECK(std::abs(cents(hz, expected)) < 1.0);
+    }
+}
+
+TEST_CASE("a beat-held repitched layer stays locked to the tempo", "[voice][repitch][tempo]") {
+    // One beat is 0.5 s at 120 BPM and 0.4 s at 150 BPM whatever the note (square tail, 1 ms decay,
+    // measured like the tempo tests: the last sample above half the held level).
+    auto v = singleLayer(Layer::Tail, 41, 1.0f, true);
+    v.set(pid::layer(Layer::Tail, LayerSlot::Waveform), 3.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::LengthMode), 1.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpHoldBeats), 1.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpDecay), 1.0f);
+    for (double bpm : {120.0, 150.0}) {
+        for (int note : {41, 53, 29}) {
+            const auto x = render(v, note, bpm, 36000);
+            float level = 0.0f;
+            for (std::size_t i = 480; i < 4800; ++i) level = std::max(level, std::abs(x[i]));
+            std::size_t last = 0;
+            for (std::size_t i = 0; i < x.size(); ++i)
+                if (std::abs(x[i]) > 0.5f * level) last = i;
+            const double ms = 1000.0 * static_cast<double>(last) / kSr;
+            INFO("note " << note << " at " << bpm << " BPM: held " << ms << " ms");
+            CHECK(std::abs(ms - 60000.0 / bpm) < 1.0);
+        }
+    }
+}
+TEST_CASE("the default kick at its base note is unchanged by repitch", "[voice][repitch]") {
+    ParamValues on;
+    ParamValues off;
+    off.set(pid::layer(Layer::Tail, LayerSlot::Repitch), 0.0f);
+    REQUIRE(on.getBool(pid::layer(Layer::Tail, LayerSlot::Repitch))); // tail repitch is the default
+    CHECK(render(on, 41, 150.0, 48000) == render(off, 41, 150.0, 48000));
+    CHECK(render(on, 46, 150.0, 48000) != render(off, 46, 150.0, 48000));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Punch retrigger
+
+namespace {
+ParamValues retriggerPatch(bool on, int count, float offsetBeats, float levelDb, float pitchSemis) {
+    auto v = singleLayer(Layer::Punch, 69, 0.0f, false); // 440 Hz steady sine
+    v.set(pid::layer(Layer::Punch, LayerSlot::AmpHold), 300.0f);
+    v.set(pid::layer(Layer::Punch, LayerSlot::AmpDecay), 200.0f);
+    v.set(pid::retrig(RetrigSlot::Enabled), on ? 1.0f : 0.0f);
+    v.set(pid::retrig(RetrigSlot::Count), static_cast<float>(count));
+    v.set(pid::retrig(RetrigSlot::OffsetBeats), offsetBeats);
+    v.set(pid::retrig(RetrigSlot::Level), levelDb);
+    v.set(pid::retrig(RetrigSlot::Pitch), pitchSemis);
+    return v;
+}
+
+std::size_t firstDifference(const std::vector<float>& a, const std::vector<float>& b) {
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i] != b[i]) return i;
+    return a.size();
+}
+} // namespace
+
+TEST_CASE("the second hit lands on the programmed offset within 1 sample at 160 BPM", "[voice][retrigger]") {
+    for (float offset : {0.25f, 0.5f, 0.49f, 0.125f}) { // 1/16, 1/8 and the klaplong 0.49 to 0.51 beat
+        INFO("offset " << offset << " beat");
+        const auto with = render(retriggerPatch(true, 1, offset, -6.0f, 0.0f), 69, 160.0, 48000);
+        const auto without = render(retriggerPatch(false, 1, offset, -6.0f, 0.0f), 69, 160.0, 48000);
+        const double expected = static_cast<double>(offset) * 60.0 / 160.0 * kSr;
+        const auto at = static_cast<double>(firstDifference(with, without));
+        INFO("second hit at sample " << at << ", expected " << expected);
+        CHECK(std::abs(at - expected) <= 1.0);
+    }
+}
+
+TEST_CASE("Nth hits repeat at multiples of the offset", "[voice][retrigger]") {
+    const float offset = 0.125f;
+    const auto step = static_cast<std::size_t>(std::lround(offset * 60.0 / 160.0 * kSr));
+    for (int count = 2; count <= 4; ++count) {
+        const auto a = render(retriggerPatch(true, count, offset, -6.0f, 0.0f), 69, 160.0, 48000);
+        const auto b = render(retriggerPatch(true, count - 1, offset, -6.0f, 0.0f), 69, 160.0, 48000);
+        INFO("count " << count);
+        const auto at = static_cast<double>(firstDifference(a, b));
+        CHECK(std::abs(at - static_cast<double>(static_cast<std::size_t>(count) * step)) <= 1.0);
+    }
+}
+
+TEST_CASE("retrigger level and pitch offsets match within 0.5 dB and 5 cents", "[voice][retrigger]") {
+    struct Case {
+        float level, pitch;
+    };
+    for (const Case c : {Case{-6.0f, 0.0f}, Case{-12.0f, 7.0f}, Case{0.0f, -5.0f}, Case{3.0f, 12.0f}}) {
+        INFO("level " << c.level << " dB, pitch " << c.pitch << " st");
+        const float offset = 0.5f; // 9000 samples at 160 BPM
+        const auto with = render(retriggerPatch(true, 1, offset, c.level, c.pitch), 69, 160.0, 24000);
+        const auto first = render(retriggerPatch(false, 1, offset, c.level, c.pitch), 69, 160.0, 24000);
+        // The bus clip is off, so the second hit alone is the difference of the two renders.
+        std::vector<float> second(with.size());
+        for (std::size_t i = 0; i < with.size(); ++i) second[i] = with[i] - first[i];
+        const std::size_t at = 9000, n = 8192;
+        const double f1 = peakHz(first, 1000, n, 440.0);
+        const double f2 = peakHz(second, at + 1000, n, 440.0 * std::exp2(c.pitch / 12.0));
+        const double a1 = toneAmp(first, 1000, n, f1);
+        const double a2 = toneAmp(second, at + 1000, n, f2);
+        INFO("first " << f1 << " Hz, second " << f2 << " Hz; level " << 20.0 * std::log10(a2 / a1) << " dB");
+        CHECK(std::abs(cents(f2, f1) - 100.0 * c.pitch) < 5.0);
+        CHECK(std::abs(20.0 * std::log10(a2 / a1) - c.level) < 0.5);
+    }
+}
+
+TEST_CASE("retriggered hits of a repitched punch stay on the tempo grid", "[voice][retrigger][repitch]") {
+    auto on = retriggerPatch(true, 2, 0.25f, -6.0f, 0.0f);
+    auto off = retriggerPatch(false, 2, 0.25f, -6.0f, 0.0f);
+    for (auto* v : {&on, &off}) {
+        v->set(pid::layer(Layer::Punch, LayerSlot::Repitch), 1.0f);
+        v->set(pid::layer(Layer::Punch, LayerSlot::KeyTrack), 1.0f);
+    }
+    const auto step = 0.25 * 60.0 / 160.0 * kSr; // 4500 samples
+    for (int note : {69, 81, 57}) {
+        INFO("note " << note);
+        const auto a = render(on, note, 160.0, 24000);
+        const auto b = render(off, note, 160.0, 24000);
+        // The repitch kernel reads ahead of the hit, so allow its half width (16 taps times the ratio)
+        // early; at the base note the hit is direct and its sine starts at 0, so it shows 1 sample late.
+        const auto at = static_cast<double>(firstDifference(a, b));
+        CHECK(at <= step + 1.0);
+        CHECK(at >= step - 70.0);
+        // Pitch of the second hit follows the note.
+        std::vector<float> second(a.size());
+        for (std::size_t i = 0; i < a.size(); ++i) second[i] = a[i] - b[i];
+        const double hz = peakHz(second, 4500 + 600, 4096, midiNoteHz(note));
+        CHECK(std::abs(cents(hz, midiNoteHz(note))) < 5.0);
+    }
+}
+
+TEST_CASE("retrigger hits past voice.length are not cut", "[voice][retrigger]") {
+    auto v = retriggerPatch(true, 3, 1.0f, -6.0f, 0.0f); // hits at 1, 2 and 3 beats: 3 s at 60 BPM
+    v.set(pid::kVoiceLengthSec, 0.5f);
+    const auto x = render(v, 69, 60.0, static_cast<std::size_t>(4.0 * kSr));
+    CHECK(km::test::peakAbs(std::vector<float>(x.begin() + static_cast<std::ptrdiff_t>(3.05 * kSr),
+                                               x.begin() + static_cast<std::ptrdiff_t>(3.2 * kSr))) > 0.1f);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cache key, block size and cost
+
+namespace {
+ParamValues busyPatch() {
+    ParamValues v; // default kick: punch and tail, tail repitched
+    v.set(pid::layer(Layer::Punch, LayerSlot::Repitch), 1.0f);
+    v.set(pid::retrig(RetrigSlot::Enabled), 1.0f);
+    v.set(pid::retrig(RetrigSlot::Count), 3.0f);
+    v.set(pid::retrig(RetrigSlot::OffsetBeats), 0.125f);
+    v.set(pid::retrig(RetrigSlot::Pitch), 5.0f);
+    return v;
+}
+} // namespace
+
+TEST_CASE("repitch and retrigger renders do not depend on the block size", "[voice][repitch][retrigger]") {
+    const auto v = busyPatch();
+    for (int note : {41, 48, 33}) {
+        for (auto q : {km::dsp::RenderQuality::Live, km::dsp::RenderQuality::Reference}) {
+            const auto whole = render(v, note, 160.0, 30000, 0, q);
+            CHECK(render(v, note, 160.0, 30000, 5, q) == whole);
+            CHECK(render(v, note, 160.0, 30000, 9, q) == whole);
+        }
+    }
+}
+
+TEST_CASE("equal render keys mean bit-identical repitch and retrigger renders", "[voice][key]") {
+    const auto v = busyPatch();
+    REQUIRE(usesTempo(v));
+    for (double bpm : {90.0, 160.0003, 174.0001}) {
+        const double other = bpm + 0.0003;
+        RenderKey k1, k2;
+        RenderContext c;
+        c.note = 48;
+        c.bpm = bpm;
+        makeRenderKey(v, c, k1);
+        c.bpm = other;
+        makeRenderKey(v, c, k2);
+        if (!(k1 == k2)) continue; // straddles a key step
+        CHECK(render(v, 48, bpm, 30000) == render(v, 48, other, 30000));
+    }
+    // Every retrigger and repitch parameter is part of the key.
+    RenderKey base, changed;
+    RenderContext c;
+    c.bpm = 160.0;
+    makeRenderKey(v, c, base);
+    for (ParamId id : {pid::retrig(RetrigSlot::Count), pid::retrig(RetrigSlot::OffsetBeats),
+                       pid::retrig(RetrigSlot::Level), pid::retrig(RetrigSlot::Pitch),
+                       pid::layer(Layer::Punch, LayerSlot::Repitch), pid::layer(Layer::Tail, LayerSlot::Repitch)}) {
+        auto w = v;
+        const auto* spec = ParamRegistry::instance().find(id);
+        REQUIRE(spec != nullptr);
+        w.set(id, w.get(id) == spec->max ? spec->min : spec->max);
+        makeRenderKey(w, c, changed);
+        INFO(spec->key);
+        CHECK_FALSE(changed == base);
+    }
+}
+
+TEST_CASE("note-on cost stays bounded with repitch and retrigger", "[voice][repitch][retrigger]") {
+    // A note-on renders only the clipper latency priming; repitch and retrigger add no up-front work.
+    for (auto q : {km::dsp::RenderQuality::Live, km::dsp::RenderQuality::Reference}) {
+        auto plain = std::make_unique<KickVoice>();
+        auto busy = std::make_unique<KickVoice>();
+        for (auto* voice : {plain.get(), busy.get()}) voice->prepare(kSr, 512, q);
+        ParamValues p;
+        p.set(pid::layer(Layer::Tail, LayerSlot::Repitch), 0.0f);
+        plain->setParams(p);
+        busy->setParams(busyPatch());
+        plain->noteOn(41, 127);
+        busy->noteOn(53, 127);
+        CHECK(busy->subBlocksRendered() == plain->subBlocksRendered());
+        CHECK(busy->repitchBaseSamplesRendered() <= 2048); // ring lookahead only, not the whole layer
+    }
+}
