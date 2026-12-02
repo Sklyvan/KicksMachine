@@ -20,6 +20,7 @@
 // ShaperStage runs a DC blocker right after them (BRIEF 6.3).
 
 #include "dsp/Realtime.h"
+#include "dsp/TanhTables.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,24 +48,52 @@ struct HardClip {
 
 struct Tanh {
     static double f(double x) noexcept { return std::tanh(x); }
-    /// Fast paths for heavy drive (D-019: drives up to +48 dB keep most samples here).
+    /// Evaluation paths by |x| (D-019; the reference renderer calls F2 once per oversampled sample,
+    /// so this is the hot loop of a 16x ADAA2 render):
     /// |x| > 20: log1p(exp(-2|x|)) < 4.3e-18 is below half an ulp of the other terms of F and F2,
     ///   so they skip exp and log1p entirely.
-    /// |x| >= 2: u = exp(-2|x|) <= 0.0184, and log1p(u) and Li2(-u) are summed as their power
-    ///   series in u to u^10 (truncation below 1e-19 absolute), which replaces log1p and the
-    ///   Bernoulli series. Results agree with the closed form to a few ulp (tested).
+    /// 4 <= |x| <= 20: u = exp(-2|x|) <= 3.4e-4, and log1p(u) and Li2(-u) are summed as their power
+    ///   series in u to u^5 (truncation below 1e-21 absolute against values above 3).
+    /// 0.125 <= |x| < 4: Taylor tables of F2 on 62 intervals of width 1/16, degree 12, generated with
+    ///   mpmath (tools/dsp_design/design_tanh_tables.py, TanhTables.h); F is the derivative of the
+    ///   same polynomial. Truncation is below 2^-58 relative; measured error is near 1 ulp against
+    ///   long-double quadrature. No exp, no log1p: 4 to 5 times cheaper than the closed form below 2
+    ///   (exp + log1p + a Bernoulli series, which also cancelled to about 1300 ulp of F2 there) and
+    ///   about 2 times cheaper than exp + two 10-term series from 2 to 4.
+    /// |x| < 0.125: Taylor series of F and F2 around 0.
+    /// All results agree with extended-precision references to a few ulp (tested), and every join
+    /// is continuous to a few ulp.
     static constexpr double kSaturatedAbs = 20.0;
-    static constexpr double kPowerSeriesAbs = 2.0;
+    static constexpr double kPowerSeriesAbs = tanh_tables::kHi;
 
-    /// log1p(u) for 0 <= u <= 0.0184, to u^10.
+    /// log1p(u) for 0 <= u <= 3.4e-4, to u^5.
     static double log1pSmall(double u) noexcept {
-        return u * (1.0 - u * (1.0 / 2.0 - u * (1.0 / 3.0 - u * (1.0 / 4.0 - u * (1.0 / 5.0 - u * (1.0 / 6.0 -
-                   u * (1.0 / 7.0 - u * (1.0 / 8.0 - u * (1.0 / 9.0 - u * (1.0 / 10.0))))))))));
+        return u * (1.0 - u * (1.0 / 2.0 - u * (1.0 / 3.0 - u * (1.0 / 4.0 - u * (1.0 / 5.0)))));
     }
-    /// Li2(-u) = sum (-u)^k / k^2 for 0 <= u <= 0.0184, to u^10.
+    /// Li2(-u) = sum (-u)^k / k^2 for 0 <= u <= 3.4e-4, to u^5.
     static double li2NegSmall(double u) noexcept {
-        return -u * (1.0 - u * (1.0 / 4.0 - u * (1.0 / 9.0 - u * (1.0 / 16.0 - u * (1.0 / 25.0 - u * (1.0 / 36.0 -
-                    u * (1.0 / 49.0 - u * (1.0 / 64.0 - u * (1.0 / 81.0 - u * (1.0 / 100.0))))))))));
+        return -u * (1.0 - u * (1.0 / 4.0 - u * (1.0 / 9.0 - u * (1.0 / 16.0 - u * (1.0 / 25.0)))));
+    }
+
+    static int tableIndex(double a) noexcept {
+        const int k = static_cast<int>((a - tanh_tables::kLo) * tanh_tables::kInvWidth);
+        return k < 0 ? 0 : (k >= tanh_tables::kIntervals ? tanh_tables::kIntervals - 1 : k);
+    }
+    static double tableF2(double a) noexcept {
+        const int k = tableIndex(a);
+        const double t = a - tanh_tables::kCentre[static_cast<std::size_t>(k)];
+        const auto& b = tanh_tables::kF2[static_cast<std::size_t>(k)];
+        double p = b[tanh_tables::kDegree];
+        for (int j = tanh_tables::kDegree - 1; j >= 0; --j) p = p * t + b[static_cast<std::size_t>(j)];
+        return p;
+    }
+    static double tableF(double a) noexcept {
+        const int k = tableIndex(a);
+        const double t = a - tanh_tables::kCentre[static_cast<std::size_t>(k)];
+        const auto& b = tanh_tables::kF[static_cast<std::size_t>(k)];
+        double p = b[tanh_tables::kDegree - 1];
+        for (int j = tanh_tables::kDegree - 2; j >= 0; --j) p = p * t + b[static_cast<std::size_t>(j)];
+        return p;
     }
 
     /// log(cosh(x)), stable for large |x|.
@@ -72,21 +101,24 @@ struct Tanh {
         const double a = std::abs(x);
         if (a > kSaturatedAbs) return a - std::numbers::ln2;
         if (a >= kPowerSeriesAbs) return a + log1pSmall(std::exp(-2.0 * a)) - std::numbers::ln2;
-        return a + std::log1p(std::exp(-2.0 * a)) - std::numbers::ln2;
+        if (a >= tanh_tables::kLo) return tableF(a); // kHi == kPowerSeriesAbs
+        // |x| < 0.125: Taylor series of log cosh to x^16 (next term below 0.2 ulp relative). The
+        // closed form a + log1p(exp(-2a)) - ln 2 cancels to about 70 ulp here.
+        const double a2 = a * a;
+        return a2 * (0.5 + a2 * (-1.0 / 12.0 + a2 * (1.0 / 45.0 + a2 * (-17.0 / 2520.0 + a2 * (31.0 / 14175.0 +
+               a2 * (-691.0 / 935550.0 + a2 * (21844.0 / 85135050.0 + a2 * (-9.098964919070739e-05))))))));
     }
 
     /// Below this |x| F2 uses its Taylor series; the closed form cancels catastrophically near 0.
     static constexpr double kF2SeriesLimit = 0.125;
 
     /// Second antiderivative: the integral of log(cosh(t)) from 0 to x (odd). DECISIONS D-016.
-    /// |x| >= 0.125: closed form x^2/2 - |x| ln 2 + Li2(-exp(-2|x|))/2 + pi^2/24 (from
+    /// |x| >= 4: closed form x^2/2 - |x| ln 2 + Li2(-exp(-2|x|))/2 + pi^2/24 (from
     ///   log cosh t = t - ln 2 + log1p(exp(-2t)) and d/dt Li2(-exp(-2t)) = 2 log1p(exp(-2t))).
-    ///   Li2(-u) is summed with its Bernoulli series in z = -log1p(u), Li2 = sum B_k z^(k+1)/(k+1)!,
-    ///   which converges like (z / 2 pi)^2 per term; |z| <= ln 2, so the 8 terms kept truncate
-    ///   below 1e-18. Large |x| needs no special case: exp underflows to 0 and z = 0.
+    /// 0.125 <= |x| < 4: the Taylor tables (their b_0 is this closed form at 60 digits).
     /// |x| < 0.125: Taylor series x^3/6 - x^5/60 + ... to x^15 (truncation below 1e-17 relative).
-    /// Error: a few ulp of the cancelling terms (about 0.41) below |x| = 1, i.e. under 3e-16
-    /// absolute, and near-ulp relative above; checked against quadrature in test_adaa2.
+    /// Error: near 1 ulp relative everywhere; checked against quadrature in test_adaa2 and
+    ///   test_waveshapers.
     static double F2(double x) noexcept {
         const double a = std::abs(x);
         double g;
@@ -95,7 +127,9 @@ struct Tanh {
         } else if (a >= kPowerSeriesAbs) {
             const double li2 = li2NegSmall(std::exp(-2.0 * a));
             g = (std::numbers::pi * std::numbers::pi / 24.0 - a * std::numbers::ln2) + 0.5 * a * a + 0.5 * li2;
-        } else if (a < kF2SeriesLimit) {
+        } else if (a >= kF2SeriesLimit) {
+            g = tableF2(a);
+        } else {
             const double a2 = a * a;
             g = a * a2 *
                 (1.0 / 6.0 +
@@ -103,21 +137,6 @@ struct Tanh {
                        a2 * (1.0 / 315.0 +
                              a2 * (-17.0 / 22680.0 +
                                    a2 * (31.0 / 155925.0 + a2 * (-691.0 / 12162150.0 + a2 * (21844.0 / 1277025750.0)))))));
-        } else {
-            // B_2k / (2k + 1)! for k = 1..8.
-            constexpr double c1 = (1.0 / 6.0) / 6.0;
-            constexpr double c2 = (-1.0 / 30.0) / 120.0;
-            constexpr double c3 = (1.0 / 42.0) / 5040.0;
-            constexpr double c4 = (-1.0 / 30.0) / 362880.0;
-            constexpr double c5 = (5.0 / 66.0) / 39916800.0;
-            constexpr double c6 = (-691.0 / 2730.0) / 6227020800.0;
-            constexpr double c7 = (7.0 / 6.0) / 1307674368000.0;
-            constexpr double c8 = (-3617.0 / 510.0) / 355687428096000.0;
-            const double z = -std::log1p(std::exp(-2.0 * a));
-            const double z2 = z * z;
-            const double li2 =
-                z - 0.25 * z2 + z * z2 * (c1 + z2 * (c2 + z2 * (c3 + z2 * (c4 + z2 * (c5 + z2 * (c6 + z2 * (c7 + z2 * c8)))))));
-            g = (std::numbers::pi * std::numbers::pi / 24.0 - a * std::numbers::ln2) + 0.5 * a * a + 0.5 * li2;
         }
         return x < 0.0 ? -g : g;
     }

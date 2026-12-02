@@ -10,8 +10,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
+#include <utility>
 #include <limits>
 #include <numbers>
 #include <string>
@@ -224,8 +226,8 @@ TEST_CASE("P3 shaper antiderivatives are continuous at their breakpoints", "[sha
 }
 
 TEST_CASE("tanh antiderivative fast paths for heavy drive match an extended-precision reference", "[shapers][p3][adaa]") {
-    // D-019: above |x| = 2 F and F2 use power series in u = exp(-2|x|), above 20 they drop the
-    // u terms. Reference in long double: F = a + log1p(u) - ln 2, F2 = pi^2/24 - a ln 2 + a^2/2 +
+    // D-019: from |x| = 2 to 4 F and F2 come from the Taylor tables, from 4 to 20 they use power
+    // series in u = exp(-2|x|), above 20 they drop the u terms. Reference in long double: F = a + log1p(u) - ln 2, F2 = pi^2/24 - a ln 2 + a^2/2 +
     // Li2(-u)/2 with Li2(-u) = sum (-u)^k / k^2 summed to convergence.
     const auto refF = [](long double a) { return a + std::log1p(std::exp(-2.0L * a)) - std::numbers::ln2_v<long double>; };
     const auto refF2 = [](long double a) {
@@ -239,8 +241,8 @@ TEST_CASE("tanh antiderivative fast paths for heavy drive match an extended-prec
         return pi * pi / 24.0L - a * std::numbers::ln2_v<long double> + 0.5L * a * a + 0.5L * li2;
     };
     double worstF = 0.0, worstF2 = 0.0;
-    // The fast paths only (|x| >= 2); below, the D-016 closed form is checked in test_adaa2.
-    for (double a = shape::Tanh::kPowerSeriesAbs; a <= 40.0; a += 0.00731) {
+    // Heavy drive only (|x| >= 2); below, see the table test below and test_adaa2.
+    for (double a = 2.0; a <= 40.0; a += 0.00731) {
         for (double x : {a, -a}) {
             const auto rF = static_cast<double>(refF(static_cast<long double>(a)));
             const auto rF2 = static_cast<double>(refF2(static_cast<long double>(a))) * (x < 0.0 ? -1.0 : 1.0);
@@ -256,6 +258,95 @@ TEST_CASE("tanh antiderivative fast paths for heavy drive match an extended-prec
         const double lo = std::nextafter(s, 0.0), hi = std::nextafter(s, 100.0);
         CHECK(std::abs(shape::Tanh::F(hi) - shape::Tanh::F(lo)) < 8.0 * std::numeric_limits<double>::epsilon() * s);
         CHECK(std::abs(shape::Tanh::F2(hi) - shape::Tanh::F2(lo)) < 8.0 * std::numeric_limits<double>::epsilon() * s * s);
+    }
+}
+
+namespace {
+
+/// log cosh t without cancellation for small t: log1p(2 sinh^2(t / 2)).
+long double logCoshL(long double t) {
+    const long double s = std::sinh(0.5L * t);
+    return std::log1p(2.0L * s * s);
+}
+
+/// Integral of log cosh from 0 to a (a >= 0) by composite 12-point Gauss-Legendre in long double,
+/// panels of width at most 1/16. The integrand is analytic within pi/2 of the real axis, so the
+/// quadrature error is far below one double ulp; nodes come from Newton on P12.
+long double logCoshIntegralL(long double a) {
+    constexpr int n = 12;
+    static const auto gauss = [] {
+        std::array<std::pair<long double, long double>, n> nw{};
+        for (int i = 0; i < n; ++i) {
+            long double x = std::cos(std::numbers::pi_v<long double> * (i + 0.75L) / (n + 0.5L));
+            long double dp = 0.0L;
+            for (int it = 0; it < 100; ++it) {
+                long double p0 = 1.0L, p1 = x;
+                for (int k = 2; k <= n; ++k) {
+                    const long double p2 = ((2.0L * k - 1.0L) * x * p1 - (k - 1.0L) * p0) / k;
+                    p0 = p1;
+                    p1 = p2;
+                }
+                dp = n * (x * p1 - p0) / (x * x - 1.0L);
+                const long double dx = p1 / dp;
+                x -= dx;
+                if (std::abs(dx) < 1e-21L) break;
+            }
+            nw[static_cast<std::size_t>(i)] = {x, 2.0L / ((1.0L - x * x) * dp * dp)};
+        }
+        return nw;
+    }();
+    const int panels = std::max(1, static_cast<int>(std::ceil(a * 16.0L)));
+    const long double h = a / panels;
+    long double sum = 0.0L;
+    for (int p = 0; p < panels; ++p) {
+        const long double mid = (p + 0.5L) * h;
+        for (const auto& [x, w] : gauss) sum += w * logCoshL(mid + 0.5L * h * x);
+    }
+    return 0.5L * h * sum;
+}
+
+} // namespace
+
+TEST_CASE("tanh antiderivatives on 0.125 <= |x| < 4 are accurate to a few ulp and continuous", "[shapers][p3][adaa]") {
+    // D-019: the mid range uses Taylor tables (tools/dsp_design/design_tanh_tables.py), the range
+    // a sub-full-scale input spends most of its time in. ADAA2 amplifies F2 rounding by about
+    // 4 / (dx01 dx02), so F2 must stay near-ulp. Reference: long-double Gauss-Legendre quadrature of
+    // log cosh (F2) and log1p(2 sinh^2(x/2)) (F).
+    double worstF = 0.0, worstF2 = 0.0, atF = 0.0, atF2 = 0.0;
+    for (double a = 0.125; a < 4.0; a += 0.000731) {
+        const auto rF = static_cast<double>(logCoshL(a));
+        const auto rF2 = static_cast<double>(logCoshIntegralL(a));
+        const double eF = std::abs(shape::Tanh::F(a) - rF) / rF;
+        const double eF2 = std::abs(shape::Tanh::F2(a) - rF2) / rF2;
+        if (eF > worstF) worstF = eF, atF = a;
+        if (eF2 > worstF2) worstF2 = eF2, atF2 = a;
+        CHECK(shape::Tanh::F(-a) == shape::Tanh::F(a));   // even
+        CHECK(shape::Tanh::F2(-a) == -shape::Tanh::F2(a)); // odd
+    }
+    INFO("worst relative error: F " << worstF / std::numeric_limits<double>::epsilon() << " eps at " << atF << ", F2 "
+                                    << worstF2 / std::numeric_limits<double>::epsilon() << " eps at " << atF2);
+    CHECK(worstF < 4.0 * std::numeric_limits<double>::epsilon());
+    CHECK(worstF2 < 4.0 * std::numeric_limits<double>::epsilon());
+    // Below 0.125 F is its Taylor series (it meets the table at 0.125), also near-ulp.
+    double worstSmallF = 0.0, worstSmallF2 = 0.0;
+    for (double a = 1e-3; a < 0.125; a += 0.0001237) {
+        worstSmallF = std::max(worstSmallF, std::abs(shape::Tanh::F(a) - static_cast<double>(logCoshL(a))) / static_cast<double>(logCoshL(a)));
+        const auto rF2 = static_cast<double>(logCoshIntegralL(a));
+        worstSmallF2 = std::max(worstSmallF2, std::abs(shape::Tanh::F2(a) - rF2) / rF2);
+    }
+    INFO("below 0.125: F " << worstSmallF / std::numeric_limits<double>::epsilon() << " eps, F2 "
+                           << worstSmallF2 / std::numeric_limits<double>::epsilon() << " eps");
+    CHECK(worstSmallF < 4.0 * std::numeric_limits<double>::epsilon());
+    CHECK(worstSmallF2 < 4.0 * std::numeric_limits<double>::epsilon());
+    // Every join (0.125, the table interval edges, 4): the values on both sides differ by a few ulp.
+    static_assert(km::dsp::tanh_tables::kHi == 4.0 && shape::Tanh::kPowerSeriesAbs == 4.0);
+    for (double j = 0.125; j <= 4.0; j += 1.0 / 16.0) {
+        const double lo = std::nextafter(j, 0.0), hi = j;
+        INFO("join " << j);
+        CHECK(std::abs(shape::Tanh::F2(hi) - shape::Tanh::F2(lo)) <= 4.0 * std::numeric_limits<double>::epsilon() * shape::Tanh::F2(hi));
+        CHECK(std::abs(shape::Tanh::F(hi) - shape::Tanh::F(lo)) <= 4.0 * std::numeric_limits<double>::epsilon() * shape::Tanh::F(hi));
+        CHECK(shape::Tanh::F2(hi) >= shape::Tanh::F2(lo)); // monotone across the join
+        CHECK(shape::Tanh::F(hi) >= shape::Tanh::F(lo));
     }
 }
 
