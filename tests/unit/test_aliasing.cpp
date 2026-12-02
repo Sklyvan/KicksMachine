@@ -38,13 +38,13 @@ constexpr Settings kReference{"reference FIR 8x + ADAA2", 8, OversamplingFilter:
 constexpr Settings kLive{"live IIR 4x + ADAA1", 4, OversamplingFilter::LiveIir, AdaaOrder::First};
 constexpr Settings kLiveHq{"live HQ IIR 8x + ADAA1", 8, OversamplingFilter::LiveIir, AdaaOrder::First};
 
-/// Runs the sweep and checks every tone; returns the worst aliased energy in dBFS.
+/// Runs the sweep and, if limitDbfs is finite, checks every tone; returns the worst aliased energy in dBFS.
 template <typename Fn>
-double sweep(const char* shaperName, const Settings& s, float drive, double limitDbfs) {
-    NonlinearStage<ShaperStage<Fn>> stage;
-    stage.stage<0>().setDrive(drive);
-    stage.setAdaaOrder(s.order);
-    stage.prepare(kSr, static_cast<int>(kBlock), s.factor, s.filter);
+double sweep(const char* shaperName, const Settings& s, float drive, double limitDbfs = HUGE_VAL) {
+    NonlinearStage<ShaperStage<Fn>> chain;
+    chain.template stage<0>().setDrive(drive);
+    chain.setAdaaOrder(s.order);
+    chain.prepare(kSr, static_cast<int>(kBlock), s.factor, s.filter);
 
     double worst = -400.0;
     std::vector<float> x(kSettle + kFrame);
@@ -52,12 +52,13 @@ double sweep(const char* shaperName, const Settings& s, float drive, double limi
         for (std::size_t i = 0; i < x.size(); ++i)
             x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
                                                static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-        stage.reset();
-        for (std::size_t i = 0; i < x.size(); i += kBlock) stage.process(x.data() + i, std::min(kBlock, x.size() - i));
+        chain.reset();
+        for (std::size_t i = 0; i < x.size(); i += kBlock) chain.process(x.data() + i, std::min(kBlock, x.size() - i));
         const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
-        INFO(shaperName << ", " << s.name << ", drive " << drive << ", tone " << bin * kSr / kFrame << " Hz: "
+        const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
+        INFO(shaperName << ", " << s.name << ", drive " << drive << ", tone " << hz << " Hz: "
                         << a << " dBFS aliased");
-        CHECK(a < limitDbfs);
+        if (std::isfinite(limitDbfs)) CHECK(a < limitDbfs);
         worst = std::max(worst, a);
     }
     return worst;
@@ -82,3 +83,38 @@ TEST_CASE("aliasing sweep: hard clip", "[aliasing][sweep]") { gate<shape::HardCl
 TEST_CASE("aliasing sweep: tanh", "[aliasing][sweep]") { gate<shape::Tanh>("Tanh"); }
 TEST_CASE("aliasing sweep: cubic", "[aliasing][sweep]") { gate<shape::Cubic>("Cubic"); }
 TEST_CASE("aliasing sweep: sine fold", "[aliasing][sweep]") { gate<shape::SineFold>("SineFold"); }
+
+TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x clipper", "[aliasing][sweep]") {
+    // Harness sanity: a hard clipper at +12 dB drive with neither oversampling nor ADAA aliases badly.
+    const Settings naive{"naive 1x", 1, OversamplingFilter::ReferenceFir, AdaaOrder::None};
+    const double naiveWorst = sweep<shape::HardClip>("HardClip", naive, 4.0f);
+    CHECK(naiveWorst > -40.0);
+    // ADAA2 + FIR 4x soft clipper at 0 dBFS (reference mode). At +12 dB drive 4x reaches only
+    // -66 dBFS on the hard clipper, which is why the reference renderer runs at 8x (D-012).
+    const Settings ref4x{"reference FIR 4x + ADAA2", 4, OversamplingFilter::ReferenceFir, AdaaOrder::Second};
+    const double adaaWorst = sweep<shape::Tanh>("Tanh", ref4x, 1.0f, -80.0);
+    CHECK(adaaWorst < -80.0);
+}
+
+TEST_CASE("ADAA2 improves the reference sweep over ADAA1", "[aliasing][sweep][adaa2]") {
+    // Feature P1-DSP-013: at least 6 dB better for the clipping shapers, measured at +12 dB drive
+    // with the reference oversampler (at unity drive both are near the numerical floor).
+    const Settings refAdaa1{"reference FIR 8x + ADAA1", 8, OversamplingFilter::ReferenceFir, AdaaOrder::First};
+    auto improvement = [&](auto shaper, const char* name) {
+        using Fn = decltype(shaper);
+        const double a1 = sweep<Fn>(name, refAdaa1, 4.0f);
+        const double a2 = sweep<Fn>(name, kReference, 4.0f);
+        INFO(name << ": ADAA1 " << a1 << " dBFS, ADAA2 " << a2 << " dBFS");
+        return a1 - a2;
+    };
+    CHECK(improvement(shape::HardClip{}, "HardClip") >= 6.0);
+    CHECK(improvement(shape::Tanh{}, "Tanh") >= 6.0);
+    CHECK(improvement(shape::Cubic{}, "Cubic") >= 6.0);
+    // The sine fold is band-limited enough that both orders sit at the filter floor (about
+    // -109 dBFS): ADAA2 must not be worse and both must stay far below the gate.
+    const double f1 = sweep<shape::SineFold>("SineFold", refAdaa1, 4.0f);
+    const double f2 = sweep<shape::SineFold>("SineFold", kReference, 4.0f);
+    INFO("SineFold: ADAA1 " << f1 << " dBFS, ADAA2 " << f2 << " dBFS");
+    CHECK(f2 <= f1 + 1.0);
+    CHECK(f2 < -100.0);
+}

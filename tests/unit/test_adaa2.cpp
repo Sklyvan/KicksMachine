@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <random>
 #include <vector>
 
 using namespace km::dsp;
@@ -72,7 +73,8 @@ TEST_CASE("tanh second antiderivative is accurate near zero and continuous at th
         CHECK(shape::Tanh::F2(x) == Approx(ref).epsilon(1e-13));
     }
     const double s = shape::Tanh::kF2SeriesLimit;
-    CHECK(std::abs(shape::Tanh::F2(std::nextafter(s, 0.0)) - shape::Tanh::F2(s)) < 1e-16);
+    // Both branches are accurate to a few ulp of 0.41 (the closed form's cancelling terms).
+    CHECK(std::abs(shape::Tanh::F2(std::nextafter(s, 0.0)) - shape::Tanh::F2(s)) < 1e-15);
     // Large |x|: F2 = x^2/2 - |x| ln 2 + pi^2/24 once exp(-2|x|) underflows.
     const double big = 400.0;
     CHECK(shape::Tanh::F2(big) ==
@@ -125,6 +127,50 @@ TEST_CASE("ADAA2 falls back safely on ill-conditioned input", "[shapers][adaa2]"
         const auto y = run(s, {0.0, 1.2, 1.2 + 1e-8, 1.2 - 1e-8, 1.2});
         CHECK(y[4] == Approx(std::sin(1.2)).margin(1e-6));
     }
+}
+
+TEST_CASE("ADAA2 on a 1e-9-step ramp equals f at the centre sample", "[shapers][adaa2]") {
+    Adaa2<shape::Tanh> s;
+    s.reset();
+    double x = 0.4;
+    (void)s.tick(x);
+    (void)s.tick(x + 1e-9);
+    for (int i = 2; i < 1000; ++i) {
+        const double y = s.tick(x + i * 1e-9);
+        CHECK(std::isfinite(y));
+        CHECK(y == Approx(std::tanh(x + (i - 1) * 1e-9)).margin(1e-6)); // centre of the 3-sample window
+    }
+}
+
+TEST_CASE("ADAA1 and ADAA2 stay finite across 1e6 random near-equal inputs", "[shapers][adaa2]") {
+    auto check = [](auto shaper) {
+        using Fn = decltype(shaper);
+        Adaa1<Fn> a1;
+        Adaa2<Fn> a2;
+        a1.reset();
+        a2.reset();
+        std::mt19937 rng(1234);
+        std::uniform_real_distribution<double> base(-50.0, 50.0), rel(-1e-5, 1e-5);
+        std::uniform_int_distribution<int> pick(0, 3);
+        bool finite = true;
+        double x = 0.0;
+        for (int i = 0; i < 1000000; ++i) {
+            // Mostly near-equal steps (around the relative epsilon), sometimes a jump, sometimes a repeat.
+            const int p = pick(rng);
+            if (p == 0) x = base(rng);
+            else if (p == 1) x = x * (1.0 + rel(rng)) + rel(rng);
+            else if (p == 2) x = x + rel(rng) * 1e-6;
+            const double y1 = a1.tick(x), y2 = a2.tick(x);
+            // Every shaper here is bounded by 1; ADAA output is an average of f, so it must be too
+            // (the margin covers rounding amplified near the epsilon threshold).
+            finite = finite && std::isfinite(y1) && std::isfinite(y2) && std::abs(y1) <= 1.001 && std::abs(y2) <= 1.001;
+        }
+        CHECK(finite);
+    };
+    check(shape::HardClip{});
+    check(shape::Tanh{});
+    check(shape::Cubic{});
+    check(shape::SineFold{});
 }
 
 TEST_CASE("ADAA2 tracks f with one sample of delay on slowly varying input", "[shapers][adaa2]") {

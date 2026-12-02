@@ -87,6 +87,76 @@ TEST_CASE("NonlinearStage runs the whole chain inside one up/down pair", "[nonli
     }
 }
 
+TEST_CASE("a three-stage chain uses exactly one up/down pair per block", "[nonlinear-stage]") {
+    NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain, ShaperStage<shape::Cubic>> chain;
+    chain.prepare(kSr, 128, RenderQuality::Live);
+    auto x = testSignal(1280);
+    chain.process(x.data(), x.size()); // 10 blocks of maxBlock
+    CHECK(chain.oversampler().upsampleCalls() == 10);
+    CHECK(chain.oversampler().downsampleCalls() == 10);
+}
+
+TEST_CASE("grouped chain matches a per-stage oversampled chain within -80 dB RMS", "[nonlinear-stage]") {
+    // Kick-like low-frequency content through smooth shapers: grouping must not change the sound,
+    // only save conversions. Each chain's integer latency is trimmed before comparing.
+    const std::size_t len = 16384;
+    std::vector<float> x(len);
+    for (std::size_t i = 0; i < len; ++i)
+        x[i] = static_cast<float>(0.7 * std::sin(2.0 * 3.141592653589793 * 55.0 * double(i) / kSr) +
+                                  0.25 * std::sin(2.0 * 3.141592653589793 * 170.0 * double(i) / kSr));
+    const auto q = RenderQuality::Reference;
+
+    NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain, ShaperStage<shape::SineFold>> grouped;
+    grouped.stage<0>().setDrive(2.0f);
+    grouped.stage<2>().setDrive(1.5f);
+    grouped.prepare(kSr, 512, q);
+    const auto yg = runBlocks(grouped, x, 512);
+
+    NonlinearStage<ShaperStage<shape::Tanh>> s1;
+    NonlinearStage<RecordingGain> s2;
+    NonlinearStage<ShaperStage<shape::SineFold>> s3;
+    s1.stage<0>().setDrive(2.0f);
+    s3.stage<0>().setDrive(1.5f);
+    s1.prepare(kSr, 512, q);
+    s2.prepare(kSr, 512, q);
+    s3.prepare(kSr, 512, q);
+    const auto yp = runBlocks(s3, runBlocks(s2, runBlocks(s1, x, 512), 512), 512);
+
+    const auto lg = static_cast<std::size_t>(grouped.latencySamples());
+    const auto lp = static_cast<std::size_t>(s1.latencySamples() + s2.latencySamples() + s3.latencySamples());
+    double diff = 0.0, ref = 0.0;
+    for (std::size_t n = 2048; n + std::max(lg, lp) < len; ++n) {
+        const double a = yg[n + lg], b = yp[n + lp];
+        diff += (a - b) * (a - b);
+        ref += b * b;
+    }
+    const double db = 10.0 * std::log10(diff / ref);
+    INFO("grouped vs per-stage RMS difference " << db << " dB");
+    CHECK(db < -80.0);
+}
+
+TEST_CASE("render quality maps to the BRIEF settings and live never uses ADAA2", "[nonlinear-stage]") {
+    for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq}) {
+        const auto s = qualitySettings(q);
+        CHECK(s.order == AdaaOrder::First);
+        CHECK(s.filter == OversamplingFilter::LiveIir);
+    }
+    CHECK(qualitySettings(RenderQuality::Eco).factor == 2);
+    CHECK(qualitySettings(RenderQuality::Live).factor == 4);
+    CHECK(qualitySettings(RenderQuality::LiveHq).factor == 8);
+    const auto r = qualitySettings(RenderQuality::Reference);
+    CHECK(r.factor == 8);
+    CHECK(r.filter == OversamplingFilter::ReferenceFir);
+    CHECK(r.order == AdaaOrder::Second);
+
+    NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> live;
+    live.prepare(kSr, 64, RenderQuality::Live);
+    CHECK(live.stage<0>().order() == AdaaOrder::First);
+    CHECK(live.stage<1>().order() == AdaaOrder::First);
+    CHECK(live.oversampler().factor() == 4);
+    CHECK(live.oversampler().filter() == OversamplingFilter::LiveIir);
+}
+
 TEST_CASE("NonlinearStage latency includes the ADAA delay and stays exact for the reference", "[nonlinear-stage]") {
     // Reference: FIR 8x and two ADAA2 shapers (one top-rate sample each): still a whole number.
     NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Cubic>> ref;
@@ -150,5 +220,24 @@ TEST_CASE("NonlinearStage accepts blocks larger than maxBlock and extreme input"
     x[3] = -1e-38f;
     st.process(x.data(), x.size()); // 1000 > maxBlock 32: processed in chunks
     CHECK(km::test::allFinite(x));
-    CHECK(km::test::peakAbs(x) < 1.5f); // clipper output plus FIR overshoot
+
+    // The clipper output is within [-1, 1], so the result is bounded by the L1 norm of the
+    // decimation path's top-rate impulse response: one output sample sums over every top-rate
+    // input position, i.e. over all 8 phases.
+    double l1 = 0.0;
+    for (std::size_t phase = 0; phase < 8; ++phase) {
+        Oversampler os;
+        os.prepare(kSr, 32, 8, OversamplingFilter::ReferenceFir, 1);
+        std::vector<float> zeros(32, 0.0f), y(32);
+        double sum = 0.0;
+        for (int block = 0; block < 4; ++block) {
+            auto hi = os.upsample(zeros.data(), 32);
+            if (block == 0) hi[phase] = 1.0f;
+            os.downsample(y.data(), 32);
+            for (float v : y) sum += std::abs(v);
+        }
+        l1 += sum;
+    }
+    INFO("peak " << km::test::peakAbs(x) << ", L1 bound " << l1);
+    CHECK(km::test::peakAbs(x) <= l1 + 1e-4);
 }

@@ -37,7 +37,10 @@ double fir_amplitude(std::span<const float> side, double w) {
 
 std::complex<double> allpassPath(std::span<const float> coefs, std::size_t first, std::complex<double> zInv2) {
     std::complex<double> h(1.0, 0.0);
-    for (std::size_t i = first; i < coefs.size(); i += 2) h *= (coefs[i] + zInv2) / (1.0 + coefs[i] * zInv2);
+    for (std::size_t i = first; i < coefs.size(); i += 2) {
+        const double a = coefs[i];
+        h *= (a + zInv2) / (1.0 + a * zInv2);
+    }
     return h;
 }
 
@@ -206,6 +209,32 @@ TEST_CASE("FIR round trip delay is an exact integer and the impulse lands on it"
                 CHECK(y[at + L] > 0.8f); // band-limited impulse (flat to 20 kHz)
             }
         }
+    }
+}
+
+TEST_CASE("trimmed FIR round trip of a 1 kHz sine has its cross-correlation peak at lag 0", "[oversampler][fir]") {
+    const std::size_t len = 4800;
+    std::vector<float> x(len);
+    for (std::size_t i = 0; i < len; ++i) x[i] = static_cast<float>(std::sin(2.0 * kPi * 1000.0 * double(i) / kSr));
+    for (int factor : kFactors) {
+        Oversampler os;
+        os.prepare(kSr, 480, factor, OversamplingFilter::ReferenceFir);
+        const auto y = roundTrip(os, x, 480);
+        const auto L = static_cast<std::size_t>(os.latencySamples());
+        // Cross-correlate the trimmed output y[n + L] with x[n] over lags -20..20 (one period is 48).
+        int best = 99;
+        double bestC = -1e300;
+        for (int lag = -20; lag <= 20; ++lag) {
+            double c = 0.0;
+            for (std::size_t n = 200; n + 200 < len - L; ++n)
+                c += double(x[n]) * double(y[static_cast<std::size_t>(static_cast<long long>(n + L) + lag)]);
+            if (c > bestC) {
+                bestC = c;
+                best = lag;
+            }
+        }
+        INFO("FIR " << factor << "x");
+        CHECK(best == 0);
     }
 }
 
