@@ -24,7 +24,14 @@ tools\.venv\Scripts\python.exe -m kicklab --help
 tools\.venv\Scripts\python.exe scripts\privacy_scan.py --all
 build\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav
 ```
-No local MSVC yet: C++ is verified in CI (`ci.yml`, `linux-quality.yml`). Push a branch, open a PR, watch with `gh pr checks --watch`.
+No local MSVC yet: the plugin builds only in CI. DSP core, engine, tests and benchmarks build locally with the portable clang in `.toolchains/` (skill `juce-cmake-build`):
+```powershell
+$tc = (Get-ChildItem .toolchains -Directory | Select-Object -First 1).FullName
+$env:Path = "$tc\bin;" + (Resolve-Path tools/.venv/Scripts).Path + ";" + $env:Path
+cmake -S . -B build-clang -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DKM_BUILD_PLUGIN=OFF -DKM_BUILD_BENCH=ON
+cmake --build build-clang --parallel; ctest --test-dir build-clang -L fast --output-on-failure
+```
+Push a branch, open a PR, watch with `gh pr checks --watch`. The repo uses SHA-256 objects (D-008).
 
 ## Map
 - `plugin/Source/dsp/` pure C++20 DSP, no JUCE. Each block: `prepare(sr, maxBlock)`, `reset()`, `process()`.

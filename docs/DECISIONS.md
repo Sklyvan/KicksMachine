@@ -13,6 +13,18 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** portable LLVM-MinGW toolchain for DSP-only local builds; waiting for Joan.
 - **Why:** CI uses the real target compilers, so results are authoritative; nothing else is blocked.
 - **Revert:** once MSVC exists, `scripts/init.ps1` detects it and builds locally automatically.
+- **Update (same day):** Joan approved the portable LLVM-MinGW clang 23 toolchain. It lives in the git-ignored `.toolchains/` and builds the DSP core, engine, tests, render_cli and benchmarks locally (`build-clang/`). The plugin still builds only with MSVC (CI) until Build Tools are installed.
+
+## D-008 Repository object format is SHA-256
+- **Decision:** the GitHub repository was created with the SHA-256 object format, so the local repository was re-initialised with `--object-format=sha256` (Joan chose this over recreating the remote as SHA-1).
+- **Alternatives:** recreate the remote as SHA-1.
+- **Why:** Joan's choice. Actions checkout works (verified on the first runs); Dependabot and CodeQL are monitored for SHA-256 support.
+- **Revert:** recreate the remote as SHA-1 and push a SHA-1 conversion (history rewrite).
+
+## D-009 Golden files: creation allowed, modification evaluator-only
+- **Decision:** the pre-edit hook lets any agent create new files in `tests/golden/` but only the evaluator may modify existing ones.
+- **Why:** golden fixtures must be creatable by the test-engineer (BRIEF 13.3) while staying protected (BRIEF 0.8).
+- **Revert:** tighten `pre_edit` in `.claude/hooks/policy.py`.
 
 ## D-003 CMake and Ninja from pip inside the venv
 - **Decision:** `cmake` and `ninja` are installed into `tools/.venv` via pip (user-level, no admin), pinned in `tools/requirements-build.txt`.

@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Claude Code policy hooks for KicksMachine (BRIEF 13.5).
+
+Modes (first argument), hook JSON on stdin:
+  pre-edit   PreToolUse for Edit|Write|MultiEdit|NotebookEdit
+  pre-bash   PreToolUse for Bash|PowerShell
+  post-edit  PostToolUse for Edit|Write|MultiEdit (formatting, never blocks)
+  stop       Stop / SubagentStop (fast test suite, capped consecutive blocks)
+
+Exit code 2 blocks the action and feeds stderr back to the agent. Exit 0 allows.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path(__file__).resolve().parents[2])
+PRIVATE = REPO / "data" / "private"
+EM_DASH = "—"
+RULE_FILES = {
+    "docs/BRIEF.md",
+    "scripts/privacy_scan.py",
+    "tests/scripts/test_privacy_scan.py",
+    "tests/scripts/test_policy_hook.py",
+    ".claude/hooks/policy.py",
+    ".claude/agents/privacy-auditor.md",
+}
+ATTRIBUTION_RES = (
+    re.compile(
+        r"co-authored-by:.*(claude|anthropic|openai|copilot|gpt)", re.IGNORECASE
+    ),
+    re.compile(
+        r"generated (with|by) \[?(claude|chatgpt|copilot|an? ai)", re.IGNORECASE
+    ),
+)
+MAX_STOP_BLOCKS = 3
+
+
+def block(reason: str) -> None:
+    sys.stderr.write(f"POLICY BLOCK: {reason}\n")
+    sys.exit(2)
+
+
+def norm(text: str) -> str:
+    return text.replace("\\", "/").lower()
+
+
+def library_root() -> str | None:
+    env = os.environ.get("KICKLAB_LIBRARY_ROOT", "").strip()
+    if env:
+        return env
+    cfg = PRIVATE / "library_root.txt"
+    if cfg.is_file():
+        return cfg.read_text(encoding="utf-8").strip() or None
+    return None
+
+
+def rel_path(path_str: str) -> str | None:
+    """Repo-relative POSIX path, or None when outside the repo."""
+    try:
+        return Path(path_str).resolve().relative_to(REPO.resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def agent_of(payload: dict) -> str:
+    return str(payload.get("agent_type") or "orchestrator")
+
+
+def check_content(text: str, rel: str | None) -> None:
+    if rel in RULE_FILES:
+        return
+    if EM_DASH in text:
+        block(
+            "content contains the em dash character (U+2014). Use commas, colons or 'to'."
+        )
+    for regex in ATTRIBUTION_RES:
+        if regex.search(text):
+            block(
+                "content contains an AI attribution line. Attribution is forbidden (BRIEF 0.7)."
+            )
+    root = library_root()
+    if (
+        root
+        and norm(root) in norm(text)
+        and rel is not None
+        and not rel.startswith(("data/private/", "docs/private/"))
+    ):
+        block("content contains the private library root; it must never be committed.")
+
+
+def new_content_for(tool: str, ti: dict, path: Path) -> str | None:
+    """Best-effort reconstruction of the file content after the edit."""
+    if tool == "Write":
+        return ti.get("content", "")
+    try:
+        current = path.read_text(encoding="utf-8")
+    except OSError:
+        current = ""
+    edits = ti.get("edits") if tool == "MultiEdit" else [ti]
+    for e in edits or []:
+        old, new = e.get("old_string", ""), e.get("new_string", "")
+        if e.get("replace_all"):
+            current = current.replace(old, new)
+        else:
+            current = current.replace(old, new, 1)
+    return current
+
+
+def check_feature_list(before_text: str, after_text: str, agent: str) -> None:
+    try:
+        before = (
+            {f["id"]: f for f in json.loads(before_text)["features"]}
+            if before_text
+            else {}
+        )
+        after = {f["id"]: f for f in json.loads(after_text)["features"]}
+    except (ValueError, KeyError, TypeError):
+        block("feature_list.json must stay valid JSON with a 'features' list.")
+        return
+    missing = set(before) - set(after)
+    if missing:
+        block(f"features may never be deleted: {sorted(missing)[:5]}")
+    for fid, old in before.items():
+        new = after[fid]
+        if old.get("passes") != new.get("passes") and agent != "evaluator":
+            block(
+                f"only the evaluator agent may change 'passes' ({fid}); current agent: {agent}"
+            )
+        old_tests = old.get("acceptance_tests", [])
+        new_tests = new.get("acceptance_tests", [])
+        if new_tests[: len(old_tests)] != old_tests or old.get(
+            "description"
+        ) != new.get("description"):
+            block(
+                f"acceptance text of {fid} may not be weakened or rewritten; add a new feature instead"
+            )
+    for fid, new in after.items():
+        if fid not in before and new.get("passes") and agent != "evaluator":
+            block(f"new feature {fid} must start with passes: false")
+
+
+def pre_edit(payload: dict) -> None:
+    tool = payload.get("tool_name", "")
+    ti = payload.get("tool_input", {}) or {}
+    path_str = ti.get("file_path") or ti.get("notebook_path") or ""
+    if not path_str:
+        return
+    agent = agent_of(payload)
+    root = library_root()
+    if root and norm(str(Path(path_str).resolve())).startswith(
+        norm(root).rstrip("/") + "/"
+    ):
+        block("the reference library is read-only (BRIEF 0.2).")
+    rel = rel_path(path_str)
+    if rel is None:
+        # Writes outside the repo: allow only Claude Code's own scratch/memory areas.
+        allowed = ("/.claude/", "/appdata/local/temp/")
+        if not any(a in norm(path_str) for a in allowed):
+            block("writes outside the repository are not allowed.")
+        return
+    path = REPO / rel
+    if rel.startswith("tests/golden/") and path.exists() and agent != "evaluator":
+        block(
+            "existing golden files and tolerances are protected; only the evaluator may change them."
+        )
+    if rel.startswith(".github/workflows/") and agent not in {
+        "ci-release-engineer",
+        "orchestrator-bootstrap",
+    }:
+        block("workflow edits are reserved for the ci-release-engineer agent.")
+    after = new_content_for(tool, ti, path)
+    if after is None:
+        return
+    check_content(after if tool == "Write" else "\n".join(_inserted(ti, tool)), rel)
+    if rel == "feature_list.json":
+        before = path.read_text(encoding="utf-8") if path.exists() else ""
+        check_feature_list(before, after, agent)
+
+
+def _inserted(ti: dict, tool: str) -> list[str]:
+    if tool == "MultiEdit":
+        return [e.get("new_string", "") for e in ti.get("edits", [])]
+    return [ti.get("new_string", "") or ti.get("content", "")]
+
+
+WRITE_VERBS = re.compile(
+    r"\b(rm|del|erase|rmdir|mv|move|ren|rename|cp|copy|xcopy|robocopy|tee|touch|truncate|sed\s+-i|"
+    r"remove-item|move-item|rename-item|copy-item|set-content|add-content|out-file|new-item|clear-content|"
+    r"ffmpeg|sox)\b|>",
+    re.IGNORECASE,
+)
+SKIP_FLAGS = re.compile(
+    r"(ctest\b[^\n]*(\s-E\s|--exclude-regex)|pytest\b[^\n]*(\s-k\s+[\"']?not\b|--deselect|-p\s+no:)|"
+    r"--gtest_filter=-|\[!mayfail\]|\[\.\]|KM_SKIP_TESTS)",
+    re.IGNORECASE,
+)
+
+
+def run_privacy(*args: str, stdin: str | None = None) -> None:
+    script = REPO / "scripts" / "privacy_scan.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), *args],
+        cwd=REPO,
+        input=stdin,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        block("privacy scan failed:\n" + (proc.stdout + proc.stderr)[-2000:])
+
+
+def pre_bash(payload: dict) -> None:
+    cmd = (payload.get("tool_input", {}) or {}).get("command", "")
+    low = cmd.lower()
+    if re.search(
+        r"git\s+push\b[^\n]*(--force\b|--force-with-lease|\s-f\b|\s\+\S)", low
+    ):
+        block("force pushes are forbidden.")
+    if re.search(r"git\s+commit\b[^\n]*(--no-verify|\s-n\b)", low):
+        block("git commit --no-verify is forbidden.")
+    if re.search(r"git\s+push\b[^\n]*(\s|:)main(\s|$)", low):
+        block(
+            "direct pushes to main are forbidden; push a branch and open a pull request."
+        )
+    if SKIP_FLAGS.search(cmd):
+        block("test-skip flags are forbidden (BRIEF 0.8).")
+    root = library_root()
+    if root and norm(root) in norm(cmd) and WRITE_VERBS.search(cmd):
+        block("command with write semantics touches the read-only library.")
+    if EM_DASH in cmd:
+        block("command contains the em dash character (U+2014).")
+    if re.search(r"\bgit\s+commit\b", low):
+        for regex in ATTRIBUTION_RES:
+            if regex.search(cmd):
+                block("commit message contains AI attribution.")
+        run_privacy("--staged")
+    if re.search(r"\bgit\s+push\b", low) or re.search(r"\bgh\s+pr\s+create\b", low):
+        run_privacy("--all")
+        run_privacy("--stdin", stdin=cmd)
+
+
+def post_edit(payload: dict) -> None:
+    ti = payload.get("tool_input", {}) or {}
+    rel = rel_path(ti.get("file_path", "") or "")
+    if not rel:
+        return
+    path = REPO / rel
+    if path.suffix in {".cpp", ".h", ".hpp", ".cc"} and shutil.which("clang-format"):
+        subprocess.run(
+            ["clang-format", "-i", "--style=file", str(path)], cwd=REPO, check=False
+        )
+    elif path.suffix == ".py":
+        ruff = (
+            REPO
+            / "tools"
+            / ".venv"
+            / ("Scripts/ruff.exe" if os.name == "nt" else "bin/ruff")
+        )
+        if ruff.exists():
+            subprocess.run(
+                [str(ruff), "format", "--quiet", str(path)], cwd=REPO, check=False
+            )
+
+
+def stop(payload: dict) -> None:
+    counter = PRIVATE / ".stop_hook_blocks"
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    blocks = int(counter.read_text() or 0) if counter.exists() else 0
+    py = (
+        REPO
+        / "tools"
+        / ".venv"
+        / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    )
+    py_exe = str(py) if py.exists() else sys.executable
+    checks = [
+        [py_exe, str(REPO / "scripts" / "privacy_scan.py"), "--all"],
+        [py_exe, "-m", "pytest", "-q", "-x", "tools/kicklab/tests", "tests/scripts"],
+    ]
+    venv_ctest = (
+        REPO
+        / "tools"
+        / ".venv"
+        / ("Scripts/ctest.exe" if os.name == "nt" else "bin/ctest")
+    )
+    ctest = str(venv_ctest) if venv_ctest.exists() else shutil.which("ctest")
+    for build in ("build", "build-clang"):
+        if ctest and (REPO / build / "CTestTestfile.cmake").exists():
+            checks.append(
+                [ctest, "--test-dir", build, "-L", "fast", "--timeout", "120"]
+            )
+            break
+    failures = []
+    for check in checks:
+        proc = subprocess.run(check, cwd=REPO, capture_output=True, text=True)
+        if proc.returncode != 0:
+            failures.append(
+                " ".join(check[-3:]) + ":\n" + (proc.stdout + proc.stderr)[-1500:]
+            )
+    if not failures:
+        counter.write_text("0")
+        return
+    if blocks >= MAX_STOP_BLOCKS:
+        counter.write_text("0")
+        sys.stderr.write(
+            "fast suite still failing after repeated attempts; allowing stop. Record a BLOCKER.\n"
+        )
+        return
+    counter.write_text(str(blocks + 1))
+    block("fast test suite failing; fix before stopping:\n" + "\n".join(failures))
+
+
+def main() -> None:
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
+    except ValueError:
+        payload = {}
+    handlers = {
+        "pre-edit": pre_edit,
+        "pre-bash": pre_bash,
+        "post-edit": post_edit,
+        "stop": stop,
+    }
+    handler = handlers.get(mode)
+    if handler:
+        handler(payload)
+
+
+if __name__ == "__main__":
+    main()

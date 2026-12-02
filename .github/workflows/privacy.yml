@@ -1,6 +1,7 @@
 name: privacy
 
 on:
+  workflow_dispatch:
   push:
   pull_request:
     types: [opened, edited, synchronize, reopened]
