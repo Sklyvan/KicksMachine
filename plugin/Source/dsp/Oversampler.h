@@ -1,6 +1,6 @@
 #pragma once
 // Oversampler: cascaded 2x half-band up/down sampling for factors 1, 2, 4, 8 and 16. BRIEF 6.2,
-// DECISIONS D-010. Used by NonlinearStage (all nonlinear layers, both renderers).
+// DECISIONS D-015. Used by NonlinearStage (all nonlinear layers, both renderers).
 //
 // Two filter families behind one interface:
 //  - LiveIir: polyphase allpass IIR half-bands (elliptic, all zeros on the unit circle, poles

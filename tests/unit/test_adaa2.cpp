@@ -1,5 +1,5 @@
 // Second-order ADAA (reference renderer only): second antiderivatives, ill-conditioning fallbacks,
-// tracking, boundedness. BRIEF 6.2, DECISIONS D-011.
+// tracking, boundedness. BRIEF 6.2, DECISIONS D-016.
 #include "dsp/Shapers.h"
 #include "TestUtils.h"
 

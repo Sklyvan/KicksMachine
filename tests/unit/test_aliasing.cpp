@@ -3,7 +3,7 @@
 // (non-harmonic) energy in the audio band must stay below -80 dBFS with the reference settings
 // (FIR 8x + ADAA2) and below -60 dBFS with the live settings (IIR 4x + ADAA1).
 //
-// Method (DECISIONS D-012): stepped sweep, 27 sixth-octave tones, each on an odd bin of a
+// Method (DECISIONS D-017): stepped sweep, 27 sixth-octave tones, each on an odd bin of a
 // 16384-point frame (coherent sampling, rectangular window, no leakage), analysed after 8192
 // samples of settling. Every bin up to 20 kHz that is not a harmonic bin counts as aliasing.
 // "drive" is the shaper pre-gain: 1 is the literal 0 dBFS case, 4 (+12 dB) drives every shaper
@@ -90,7 +90,7 @@ TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x cli
     const double naiveWorst = sweep<shape::HardClip>("HardClip", naive, 4.0f);
     CHECK(naiveWorst > -40.0);
     // ADAA2 + FIR 4x soft clipper at 0 dBFS (reference mode). At +12 dB drive 4x reaches only
-    // -66 dBFS on the hard clipper, which is why the reference renderer runs at 8x (D-012).
+    // -66 dBFS on the hard clipper, which is why the reference renderer runs at 8x (D-017).
     const Settings ref4x{"reference FIR 4x + ADAA2", 4, OversamplingFilter::ReferenceFir, AdaaOrder::Second};
     const double adaaWorst = sweep<shape::Tanh>("Tanh", ref4x, 1.0f, -80.0);
     CHECK(adaaWorst < -80.0);

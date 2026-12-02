@@ -50,7 +50,7 @@ struct Tanh {
     /// Below this |x| F2 uses its Taylor series; the closed form cancels catastrophically near 0.
     static constexpr double kF2SeriesLimit = 0.125;
 
-    /// Second antiderivative: the integral of log(cosh(t)) from 0 to x (odd). DECISIONS D-011.
+    /// Second antiderivative: the integral of log(cosh(t)) from 0 to x (odd). DECISIONS D-016.
     /// |x| >= 0.125: closed form x^2/2 - |x| ln 2 + Li2(-exp(-2|x|))/2 + pi^2/24 (from
     ///   log cosh t = t - ln 2 + log1p(exp(-2t)) and d/dt Li2(-exp(-2t)) = 2 log1p(exp(-2t))).
     ///   Li2(-u) is summed with its Bernoulli series in z = -log1p(u), Li2 = sum B_k z^(k+1)/(k+1)!,

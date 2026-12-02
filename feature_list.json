@@ -4310,6 +4310,37 @@
         "pluginval strictness 10 passed in the release workflow run"
       ],
       "passes": false
+    },
+    {
+      "id": "P1-DSP-016B",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-016"
+      ],
+      "description": "Clarifies P1-DSP-016 for minimum-phase filters: no pre-ringing means a causal response that rises monotonically to its peak; the original wording stays and is judged by the evaluator.",
+      "acceptance_tests": [
+        "Impulse through the live IIR up/down pair at 2x, 4x and 8x: zero output before the input impulse, non-negative and monotonically rising samples before the peak, peak within 6 base-rate samples",
+        "No oscillation (sign change) before the main peak"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-ENG-AA01",
+      "phase": "P3",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-019"
+      ],
+      "description": "Live renderer drive-aware oversampling: shaper groups driven above +3 dB run in LiveHq (IIR 8x + ADAA1); reported latency is constant at the largest live latency, rounded up to whole samples.",
+      "acceptance_tests": [
+        "Sweep 1 kHz to 20 kHz at 0 dBFS with +12 dB drive through every live shaper group: aliased energy below -60 dBFS",
+        "Reported plugin latency is identical for eco, default and HQ modes and for any drive setting",
+        "Benchmark: live renderer with three driven shaper groups stays under 5 percent of one core at 48 kHz / 128"
+      ],
+      "passes": false
     }
   ]
 }

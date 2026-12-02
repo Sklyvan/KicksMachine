@@ -1,5 +1,5 @@
 // Oversampler: half-band designs, image and alias rejection, latency, delay trimming,
-// reconstruction, block-size independence. BRIEF 6.2, DECISIONS D-010.
+// reconstruction, block-size independence. BRIEF 6.2, DECISIONS D-015.
 #include "dsp/Oversampler.h"
 #include "TestUtils.h"
 
@@ -22,7 +22,7 @@ namespace {
 constexpr double kSr = 48000.0;
 constexpr double kPi = std::numbers::pi;
 constexpr int kFactors[] = {2, 4, 8, 16};
-// Live IIR stopband design targets per factor (D-010): 2x 80 dB, 4x 64 dB (latency capped at
+// Live IIR stopband design targets per factor (D-015): 2x 80 dB, 4x 64 dB (latency capped at
 // 3 samples), 8x 80 dB, 16x 96 dB. The reference FIR must reach 100 dB everywhere.
 constexpr double kIirMinStopDb[] = {80.0, 64.0, 80.0, 96.0};
 constexpr double kFirMinStopDb = 100.0;
