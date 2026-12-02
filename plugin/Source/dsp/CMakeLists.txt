@@ -7,6 +7,7 @@ add_library(km_dsp STATIC
     Simd.cpp
     AllpassDisperser.cpp
     CombFilter.cpp
+    Phaser.cpp
     ResonatorBank.cpp
     RingModulator.cpp
 )
