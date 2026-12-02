@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -157,4 +158,65 @@ TEST_CASE("Ring mod: ramped mix, block-size independence, extreme inputs", "[rin
         for (std::size_t i = 0; i < x.size(); i += 256) r.process(x.data() + i, std::min<std::size_t>(256, x.size() - i));
         CHECK(allFinite(x));
     }
+}
+
+TEST_CASE("Ring mod: bypass decided per sample, raw bytes equal across block sizes", "[ringmod][robust]") {
+    // Signed zeros between normal samples; the mix ramps from 0.8 to 0 from sample 0. A per-call
+    // bypass decision would turn some -0.0f into +0.0f in one block size and not in another.
+    auto in = noise(4096, 0.5f, 9u);
+    for (std::size_t i = 0; i < in.size(); i += 3) in[i] = -0.0f;
+    auto run = [&](std::size_t block) {
+        RingModulator r;
+        r.prepare(kSr, 256);
+        r.setNoteHz(55.0f);
+        r.setRatio(1.5f);
+        r.setMix(0.8f);
+        r.reset();
+        r.setMix(0.0f); // the ramp to dry starts at sample 0
+        return processChunked(r, in, block);
+    };
+    const auto ref = run(1);
+    for (std::size_t block : {2u, 3u, 7u, 31u, 32u, 33u, 64u, 1000u, 4096u}) {
+        const auto y = run(block);
+        INFO("block " << block);
+        CHECK(std::memcmp(ref.data(), y.data(), ref.size() * sizeof(float)) == 0);
+    }
+    // After the 32-sample ramp the output is the input, bit for bit (signed zeros included).
+    CHECK(std::memcmp(ref.data() + 32, in.data() + 32, (in.size() - 32) * sizeof(float)) == 0);
+}
+
+TEST_CASE("Ring mod: non-finite parameters are ignored, NaN input does not latch", "[ringmod][robust]") {
+    const auto in = noise(8192, 0.5f, 10u);
+    auto make = [] {
+        auto r = std::make_unique<RingModulator>();
+        r->prepare(kSr, 256);
+        r->setNoteHz(55.0f);
+        r->setRatio(2.0f);
+        r->setStartPhase(0.3);
+        r->setMix(0.7f);
+        r->reset();
+        return r;
+    };
+    auto ref = make();
+    const auto yr = processChunked(*ref, in, 64);
+    auto bad = make();
+    for (float v : {kNaN, kInf, -kInf}) {
+        bad->setNoteHz(v);
+        bad->setRatio(v);
+        bad->setMix(v);
+        bad->setStartPhase(static_cast<double>(v));
+    }
+    bad->reset();
+    CHECK(bad->carrierHz() == 110.0f);
+    const auto yb = processChunked(*bad, in, 64);
+    CHECK(allFinite(yb));
+    CHECK(maxAbsDiff(yr, yb) == 0.0f);
+
+    // A NaN or infinite input sample has no state to poison: the next samples are clean.
+    auto r = make();
+    const auto yp = processChunked(*r, poisonedNoise(1024), 64);
+    CHECK(allFinite(std::vector<float>(yp.begin() + 301, yp.end())));
+    r->reset();
+    auto fresh = make();
+    CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*r, in, 64)) == 0.0f);
 }

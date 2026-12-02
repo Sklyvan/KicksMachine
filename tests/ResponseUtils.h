@@ -8,6 +8,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -121,6 +122,19 @@ inline bool anySubnormal(const std::vector<float>& x) {
 template <class Block>
 std::vector<float> processChunked(Block& b, std::vector<float> x, std::size_t block) {
     for (std::size_t i = 0; i < x.size(); i += block) b.process(x.data() + i, std::min(block, x.size() - i));
+    return x;
+}
+
+/// Non-finite values for the robustness tests (D-058).
+inline constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+inline constexpr float kInf = std::numeric_limits<float>::infinity();
+
+/// Noise with a NaN, a +Inf and a -Inf sample in it (at 100, 200 and 300).
+inline std::vector<float> poisonedNoise(std::size_t n, unsigned seed = 77u) {
+    auto x = noise(n, 0.5f, seed);
+    x[100] = kNaN;
+    x[200] = kInf;
+    x[300] = -kInf;
     return x;
 }
 
