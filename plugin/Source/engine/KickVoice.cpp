@@ -46,34 +46,42 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
     quality_ = quality;
     constexpr int sub = static_cast<int>(kSubBlock);
-    for (auto& l : layers_) {
-        l.osc.prepare(sampleRate_, sub);
-        l.pitch.prepare(sampleRate_, sub);
-        l.amp.prepare(sampleRate_, sub);
+    for (auto& c : cores_) {
+        for (auto& l : c.layers) {
+            l.osc.prepare(sampleRate_, sub);
+            l.pitch.prepare(sampleRate_, sub);
+            l.amp.prepare(sampleRate_, sub);
+        }
+        c.noise.amp.prepare(sampleRate_, sub);
+        c.clipMain.prepare(sampleRate_, sub, quality_);
+        if (usesHqSwitch(quality_)) c.clipHq.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
+        c.hq = false;
+        c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, 3)));
     }
-    noise_.amp.prepare(sampleRate_, sub);
-    clipMain_.prepare(sampleRate_, sub, quality_);
-    if (usesHqSwitch(quality_)) clipHq_.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
-    clip_ = &clipMain_;
-    dc_.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, 3)));
     endFadeSamples_ = std::max(1.0, kEndFadeSeconds * sampleRate_);
     fadeBuf_.assign(static_cast<std::size_t>(std::ceil(kMaxDeclickSeconds * sampleRate_)) + 1, 0.0f);
     reset();
 }
 
-void KickVoice::reset() noexcept {
-    for (auto& l : layers_) {
+void KickVoice::resetCore(Core& c) noexcept {
+    for (auto& l : c.layers) {
         l.osc.reset();
         l.pitch.reset();
         l.amp.reset();
     }
-    noise_.amp.reset();
-    noise_.hpS = noise_.lpS = 0.0f;
-    clipMain_.reset();
-    clipHq_.reset();
-    dc_.reset();
-    active_ = false;
-    pendingPos_ = kSubBlock;
+    c.noise.amp.reset();
+    c.noise.hpS = c.noise.lpS = 0.0f;
+    c.clipMain.reset();
+    c.clipHq.reset();
+    c.dc.reset();
+    c.fracX1 = c.fracY1 = 0.0f;
+    c.active = false;
+    c.pendingPos = kSubBlock;
+}
+
+void KickVoice::reset() noexcept {
+    for (auto& c : cores_) resetCore(c);
+    cur_ = 0;
     fadeLen_ = fadePos_ = 0;
 }
 
@@ -82,14 +90,15 @@ void KickVoice::setParams(const ParamValues& values) noexcept { params_.assignQu
 void KickVoice::setTempo(double bpm) noexcept { bpm_ = quantiseBpm(bpm); }
 
 int KickVoice::activeLayerCount() const noexcept {
-    if (!active_) return 0;
+    const Core& c = cores_[cur_];
+    if (!c.active) return 0;
     int n = 0;
-    for (const auto& L : layers_) n += (L.on && !L.amp.finished()) ? 1 : 0;
-    n += (noise_.on && !noise_.amp.finished()) ? 1 : 0;
+    for (const auto& L : c.layers) n += (L.on && !L.amp.finished()) ? 1 : 0;
+    n += (c.noise.on && !c.noise.amp.finished()) ? 1 : 0;
     return n;
 }
 
-int KickVoice::clipOversampling() const noexcept { return clip_->oversampler().factor(); }
+int KickVoice::clipOversampling() const noexcept { return cores_[cur_].clip().oversampler().factor(); }
 
 void KickVoice::configureAmp(dsp::Envelope& env, Layer l) const noexcept {
     const double attack = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpAttack));
@@ -103,22 +112,29 @@ void KickVoice::configureAmp(dsp::Envelope& env, Layer l) const noexcept {
 }
 
 void KickVoice::noteOn(int midiNote, int velocity) noexcept {
-    const auto& p = params_;
-
-    // Overlapping note: keep the old kick's next declick milliseconds (at its own playback gain) for
-    // the crossfade in process(), then restart every stage from a clean state.
+    // Overlapping note: the sounding core keeps going inside process() for the declick time while
+    // the new kick starts on the other core. Nothing is rendered here beyond latency priming.
     fadeLen_ = fadePos_ = 0;
-    if (active_ && !fadeBuf_.empty()) {
-        const double declick = 0.001 * std::clamp(static_cast<double>(p.get(pid::kDeclickMs)), 2.0, 5.0);
+    if (cores_[cur_].active && !fadeBuf_.empty()) {
+        const double declick = 0.001 * std::clamp(static_cast<double>(params_.get(pid::kDeclickMs)), 2.0, 5.0);
         fadeLen_ = std::min(fadeBuf_.size(), static_cast<std::size_t>(std::lround(declick * sampleRate_)));
-        processTimbre(fadeBuf_.data(), fadeLen_);
-        const float g = playbackGain_;
-        for (std::size_t i = 0; i < fadeLen_; ++i) fadeBuf_[i] *= g;
+        oldGain_ = playbackGain_;
+        cur_ ^= 1u;
     }
+    startCore(cores_[cur_], midiNote, velocity);
+}
+
+void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
+    const auto& p = params_;
+    double lengthSec = p.get(pid::kVoiceLengthSec);
+    auto envelopeEnd = [&](Layer l) {
+        return 0.001 * p.get(pid::layer(l, LayerSlot::AmpAttack)) + layerHoldSeconds(p, l, bpm_) +
+               0.001 * p.get(pid::layer(l, LayerSlot::AmpDecay));
+    };
 
     for (std::uint32_t i = 0; i < pid::kNumOscLayers; ++i) {
         const auto l = static_cast<Layer>(i);
-        auto& L = layers_[i];
+        auto& L = c.layers[i];
         L.on = p.getBool(pid::layer(l, LayerSlot::Enabled));
         L.gain = dbToGain(p.get(pid::layer(l, LayerSlot::Level)));
         L.baseHz = std::clamp(layerHz(p, l, midiNote), 1.0, 0.45 * sampleRate_);
@@ -134,57 +150,77 @@ void KickVoice::noteOn(int midiNote, int velocity) noexcept {
         L.pitch.noteOn();
         L.amp.reset();
         configureAmp(L.amp, l);
+        if (L.on && layerInBeats(p, l)) lengthSec = std::max(lengthSec, envelopeEnd(l));
     }
 
-    noise_.on = p.getBool(pid::layer(Layer::Noise, LayerSlot::Enabled));
-    noise_.gain = dbToGain(p.get(pid::layer(Layer::Noise, LayerSlot::Level)));
-    noise_.seed = static_cast<std::uint32_t>(p.getInt(pid::layer(Layer::Noise, LayerSlot::NoiseSeed))) + 1u;
-    noise_.state = noise_.seed * 2654435761u + 1u;
-    if (noise_.state == 0) noise_.state = 1;
-    noise_.hpG = onePoleCoeff(p.get(pid::layer(Layer::Noise, LayerSlot::NoiseLowCut)), sampleRate_);
-    noise_.lpG = onePoleCoeff(p.get(pid::layer(Layer::Noise, LayerSlot::NoiseHighCut)), sampleRate_);
-    noise_.hpS = noise_.lpS = 0.0f;
-    noise_.amp.reset();
-    configureAmp(noise_.amp, Layer::Noise);
+    auto& N = c.noise;
+    N.on = p.getBool(pid::layer(Layer::Noise, LayerSlot::Enabled));
+    N.gain = dbToGain(p.get(pid::layer(Layer::Noise, LayerSlot::Level)));
+    N.seed = static_cast<std::uint32_t>(p.getInt(pid::layer(Layer::Noise, LayerSlot::NoiseSeed))) + 1u;
+    N.state = N.seed * 2654435761u + 1u;
+    if (N.state == 0) N.state = 1;
+    N.hpG = onePoleCoeff(p.get(pid::layer(Layer::Noise, LayerSlot::NoiseLowCut)), sampleRate_);
+    N.lpG = onePoleCoeff(p.get(pid::layer(Layer::Noise, LayerSlot::NoiseHighCut)), sampleRate_);
+    N.hpS = N.lpS = 0.0f;
+    N.amp.reset();
+    configureAmp(N.amp, Layer::Noise);
+    if (N.on && layerInBeats(p, Layer::Noise)) lengthSec = std::max(lengthSec, envelopeEnd(Layer::Noise));
 
     const int buckets = p.getInt(pid::kVelBuckets);
     bucket_ = velocityBucket(velocity, buckets);
     const float driveDb = p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive)) +
                           timbreDriveOffsetDb(bucket_, buckets, p.get(pid::kVelTimbreDepth));
-    clipOn_ = p.getBool(pid::fx(pid::Fx::BusClip, pid::kFxEnabled));
-    clip_ = (usesHqSwitch(quality_) && driveDb > kHqDriveThresholdDb) ? &clipHq_ : &clipMain_;
-    auto& shaper = clip_->stage<0>();
+    c.clipOn = p.getBool(pid::fx(pid::Fx::BusClip, pid::kFxEnabled));
+    c.hq = usesHqSwitch(quality_) && driveDb > kHqDriveThresholdDb;
+    auto& clip = c.clip();
+    auto& shaper = clip.stage<0>();
     shaper.setDrive(dbToGain(driveDb));
     shaper.setOutputGain(dbToGain(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling))));
-    clip_->reset();
+    clip.reset();
     playbackGain_ = velocityGain(velocity, p.get(pid::kVelGainDepth)) * dbToGain(p.get(pid::kMasterGain));
 
-    dc_.prepare(sampleRate_, 0, p.get(pid::fx(pid::Fx::Output, 3))); // sets the cutoff and resets
-    lengthSamples_ = std::llround(static_cast<double>(p.get(pid::kVoiceLengthSec)) * sampleRate_);
-    active_ = true;
+    c.dc.prepare(sampleRate_, 0, p.get(pid::fx(pid::Fx::Output, 3))); // sets the cutoff and resets
+    c.lengthSamples = std::llround(lengthSec * sampleRate_);
+    c.active = true;
 
-    // Prime the clipper's whole-sample latency so the onset lands on output sample 0.
-    const auto latency = clipOn_ ? static_cast<std::size_t>(std::max(0, clip_->latencySamples())) : 0;
-    renderPos_ = -static_cast<std::int64_t>(latency);
-    pendingPos_ = kSubBlock;
-    for (std::size_t drop = latency; drop > 0;) {
-        renderSubBlock(pending_.data());
+    // Latency compensation: drop whole samples and top a fractional IIR latency up to the next
+    // whole sample with a Thiran allpass (delay d in [0.5, 1.5), its best-conditioned range).
+    std::size_t drop = 0;
+    c.fracOn = false;
+    c.fracX1 = c.fracY1 = 0.0f;
+    if (c.clipOn) {
+        const double latency = clip.latencyExact();
+        const double whole = std::round(latency);
+        if (std::abs(latency - whole) < 1e-6) {
+            drop = static_cast<std::size_t>(whole);
+        } else {
+            drop = static_cast<std::size_t>(std::floor(latency + 1.5));
+            const double d = static_cast<double>(drop) - latency;
+            c.fracA = static_cast<float>((1.0 - d) / (1.0 + d));
+            c.fracOn = true;
+        }
+    }
+    c.renderPos = -static_cast<std::int64_t>(drop);
+    c.pendingPos = kSubBlock;
+    while (drop > 0) {
+        renderSubBlock(c, c.pending.data());
         const std::size_t take = std::min(drop, kSubBlock);
-        pendingPos_ = take;
+        c.pendingPos = take;
         drop -= take;
     }
 }
 
-void KickVoice::renderSubBlock(float* out) noexcept {
+void KickVoice::renderSubBlock(Core& c, float* out) noexcept {
     constexpr std::size_t n = kSubBlock;
     std::fill_n(out, n, 0.0f);
-    if (!active_) return;
-    if (renderPos_ >= lengthSamples_) {
-        active_ = false;
+    if (!c.active) return;
+    if (c.renderPos >= c.lengthSamples) {
+        c.active = false;
         return;
     }
+    ++subBlocks_;
     bool sounding = false;
-    for (auto& L : layers_) {
+    for (auto& L : c.layers) {
         if (!L.on || L.amp.finished()) continue; // finished layers cost nothing
         sounding = true;
         L.pitch.process(pitchBuf_.data(), n);
@@ -194,78 +230,102 @@ void KickVoice::renderSubBlock(float* out) noexcept {
         L.amp.process(ampBuf_.data(), n);
         for (std::size_t i = 0; i < n; ++i) out[i] += oscBuf_[i] * ampBuf_[i] * L.gain;
     }
-    if (noise_.on && !noise_.amp.finished()) {
+    auto& N = c.noise;
+    if (N.on && !N.amp.finished()) {
         sounding = true;
-        noise_.amp.process(ampBuf_.data(), n);
+        N.amp.process(ampBuf_.data(), n);
         for (std::size_t i = 0; i < n; ++i) {
-            noise_.state ^= noise_.state << 13; // xorshift32: seeded, deterministic
-            noise_.state ^= noise_.state >> 17;
-            noise_.state ^= noise_.state << 5;
-            const float white = static_cast<float>(noise_.state) * (2.0f / 4294967296.0f) - 1.0f;
+            N.state ^= N.state << 13; // xorshift32: seeded, deterministic
+            N.state ^= N.state >> 17;
+            N.state ^= N.state << 5;
+            const float white = static_cast<float>(N.state) * (2.0f / 4294967296.0f) - 1.0f;
             // TPT one-poles: low-pass state for the high-pass (x - lp) and a second low-pass.
-            const float v1 = (white - noise_.hpS) * noise_.hpG;
-            const float lpOfX = v1 + noise_.hpS;
-            noise_.hpS = lpOfX + v1;
+            const float v1 = (white - N.hpS) * N.hpG;
+            const float lpOfX = v1 + N.hpS;
+            N.hpS = lpOfX + v1;
             const float hp = white - lpOfX;
-            const float v2 = (hp - noise_.lpS) * noise_.lpG;
-            const float lp = v2 + noise_.lpS;
-            noise_.lpS = lp + v2;
-            out[i] += lp * ampBuf_[i] * noise_.gain;
+            const float v2 = (hp - N.lpS) * N.lpG;
+            const float lp = v2 + N.lpS;
+            N.lpS = lp + v2;
+            out[i] += lp * ampBuf_[i] * N.gain;
         }
     }
     // DC blocker before the final clipper (BRIEF 6.3): the clipper then bounds the output to the ceiling.
-    dc_.process(out, n);
-    if (clipOn_) clip_->process(out, n);
+    c.dc.process(out, n);
+    if (c.clipOn) {
+        c.clip().process(out, n);
+        if (c.fracOn) {
+            const float a = c.fracA;
+            float x1 = c.fracX1, y1 = c.fracY1;
+            for (std::size_t i = 0; i < n; ++i) {
+                const float x = out[i];
+                const float y = a * x + x1 - a * y1;
+                x1 = x;
+                y1 = y;
+                out[i] = y;
+            }
+            c.fracX1 = x1;
+            c.fracY1 = y1;
+        }
+    }
 
     // voice.length: linear fade over the last kEndFadeSeconds, exactly zero from the length on.
-    const auto fadeStart = static_cast<double>(lengthSamples_) - endFadeSamples_;
-    if (static_cast<double>(renderPos_ + static_cast<std::int64_t>(n)) > fadeStart) {
+    const auto fadeStart = static_cast<double>(c.lengthSamples) - endFadeSamples_;
+    if (static_cast<double>(c.renderPos + static_cast<std::int64_t>(n)) > fadeStart) {
         for (std::size_t i = 0; i < n; ++i) {
-            const double remaining = static_cast<double>(lengthSamples_ - (renderPos_ + static_cast<std::int64_t>(i)));
+            const double remaining =
+                static_cast<double>(c.lengthSamples - (c.renderPos + static_cast<std::int64_t>(i)));
             const double g = std::clamp(remaining / endFadeSamples_, 0.0, 1.0);
             out[i] = static_cast<float>(static_cast<double>(out[i]) * g);
         }
     }
-    renderPos_ += static_cast<std::int64_t>(n);
+    c.renderPos += static_cast<std::int64_t>(n);
 
     if (!sounding) {
-        // Every envelope has finished: once the DC blocker and the clipper's filters have settled,
-        // the voice is idle.
+        // Every envelope has finished: once the DC blocker, the clipper's filters and the allpass
+        // have settled, the core is idle.
         float peak = 0.0f;
         for (std::size_t i = 0; i < n; ++i) peak = std::max(peak, std::abs(out[i]));
         if (peak < kIdleLevel) {
             std::fill_n(out, n, 0.0f);
-            active_ = false;
+            c.active = false;
         }
     }
 }
 
-void KickVoice::processTimbre(float* out, std::size_t n) noexcept {
+void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept {
     dsp::ScopedNoDenormals noDenormals;
     std::size_t written = 0;
     while (written < n) {
-        if (pendingPos_ >= kSubBlock) {
-            renderSubBlock(pending_.data());
-            pendingPos_ = 0;
+        if (c.pendingPos >= kSubBlock) {
+            renderSubBlock(c, c.pending.data());
+            c.pendingPos = 0;
         }
-        const std::size_t take = std::min(n - written, kSubBlock - pendingPos_);
-        std::copy_n(pending_.data() + pendingPos_, take, out + written);
-        pendingPos_ += take;
+        const std::size_t take = std::min(n - written, kSubBlock - c.pendingPos);
+        std::copy_n(c.pending.data() + c.pendingPos, take, out + written);
+        c.pendingPos += take;
         written += take;
     }
 }
 
+void KickVoice::processTimbre(float* out, std::size_t n) noexcept { renderCore(cores_[cur_], out, n); }
+
 void KickVoice::process(float* out, std::size_t n) noexcept {
-    processTimbre(out, n);
+    renderCore(cores_[cur_], out, n);
     const float g = playbackGain_;
     std::size_t i = 0;
     if (fadePos_ < fadeLen_) {
-        // Linear crossfade from the old kick's continuation to the new kick.
+        // Linear crossfade: the old core keeps rendering here, one fade-length at most in total.
+        Core& old = cores_[cur_ ^ 1u];
+        const std::size_t m = std::min(n, fadeLen_ - fadePos_);
+        renderCore(old, fadeBuf_.data(), m);
         const float inv = 1.0f / static_cast<float>(fadeLen_ + 1);
-        for (; i < n && fadePos_ < fadeLen_; ++i, ++fadePos_) {
+        for (; i < m; ++i, ++fadePos_) {
             const float r = static_cast<float>(fadePos_ + 1) * inv;
-            out[i] = out[i] * g * r + fadeBuf_[fadePos_] * (1.0f - r);
+            const float o = fadeBuf_[i] * oldGain_;
+            out[i] = out[i] * g * r + o * (1.0f - r);
         }
+        if (fadePos_ >= fadeLen_) old.active = false;
     }
     for (; i < n; ++i) out[i] = out[i] * g;
     for (std::size_t k = 0; k < n; ++k) out[k] = std::clamp(out[k], -kSafetyCeiling, kSafetyCeiling);
