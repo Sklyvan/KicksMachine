@@ -17,6 +17,7 @@
 // opaque parameter id for the engine's routing.
 
 #include "dsp/Envelope.h"
+#include "dsp/Realtime.h"
 
 #include <array>
 #include <cstddef>
@@ -64,7 +65,7 @@ public:
 
     /// Active: writes n per-sample values and returns true. Inactive: returns false and leaves out
     /// untouched (read value() once per block). Real-time safe.
-    bool process(float* out, std::size_t n) noexcept {
+    bool process(float* out, std::size_t n) noexcept KM_REALTIME {
         if (!running_) return false;
         return processActive(out, n);
     }
@@ -77,7 +78,7 @@ public:
     double valueAt(double seconds) const noexcept;
 
 private:
-    bool processActive(float* out, std::size_t n) noexcept;
+    bool processActive(float* out, std::size_t n) noexcept KM_REALTIME;
     void rebuild() noexcept;
 
     std::array<LaneBreakpoint, kMaxBreakpoints> bps_{{{0.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}}};

@@ -129,7 +129,7 @@ public:
 
     /// Audio thread only (single consumer). Returns the newest published table; wait-free.
     /// `consumer` identifies the caller (DrawnShaperStage passes `this`); see the header comment.
-    const CurveTable& acquire(const void* consumer = nullptr) noexcept {
+    const CurveTable& acquire(const void* consumer = nullptr) noexcept KM_REALTIME {
         if (consumer && consumer_.load(std::memory_order_relaxed) != consumer) bindConsumer(consumer);
         if (shared_.load(std::memory_order_acquire) & kFresh)
             front_ = shared_.exchange(front_, std::memory_order_acq_rel) & kIndexMask;
@@ -148,7 +148,7 @@ public:
     std::uint64_t rebuildCount() const noexcept { return rebuilds_.load(std::memory_order_relaxed); }
 
 private:
-    void bindConsumer(const void* consumer) noexcept {
+    void bindConsumer(const void* consumer) noexcept KM_REALTIME {
         const void* expected = nullptr;
         if (consumer_.compare_exchange_strong(expected, consumer, std::memory_order_relaxed) || expected == consumer)
             return;
@@ -219,13 +219,13 @@ public:
         stage_.reset();
     }
 
-    void process(float* data, std::size_t n) noexcept {
+    void process(float* data, std::size_t n) noexcept KM_REALTIME {
         refresh();
         stage_.process(data, n);
     }
 
 private:
-    void refresh() noexcept {
+    void refresh() noexcept KM_REALTIME {
         if (!source_) return;
         const CurveTable* t = &source_->acquire(this);
         if (t != current_) {

@@ -185,7 +185,7 @@ TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only 
     const long allocsBefore = km::test::audioThreadAllocations();
     {
         km::test::AudioThreadScope audio;
-        auto inspect = [&] {
+        auto inspect = [&]() noexcept KM_REALTIME {
             const CurveTable& t = curve.acquire();
             const double c = t.f(1.0);
             if (std::abs(t.f(0.5) - 0.5 * c) > 1e-9 || std::abs(t.f(-0.25) + 0.25 * c) > 1e-9 ||
@@ -194,14 +194,21 @@ TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only 
             if (c < lastScale - 1e-12) ++backwards;
             lastScale = c;
         };
-        while (!done.load()) {
-            for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.5f * std::sin(0.05f * static_cast<float>(blocks * 64 + i));
+        // The audio side is a real-time function: in the RTSan build (KM_REALTIME is
+        // [[clang::nonblocking]]) any allocation, lock or blocking call on this path aborts the test,
+        // while the worker rebuilds tables concurrently.
+        auto audioLoop = [&]() noexcept KM_REALTIME {
+            while (!done.load()) {
+                for (std::size_t i = 0; i < buf.size(); ++i)
+                    buf[i] = 0.5f * std::sin(0.05f * static_cast<float>(blocks * 64 + static_cast<long>(i)));
+                chain.process(buf.data(), buf.size());
+                inspect();
+                ++blocks;
+            }
             chain.process(buf.data(), buf.size());
             inspect();
-            ++blocks;
-        }
-        chain.process(buf.data(), buf.size());
-        inspect();
+        };
+        audioLoop();
     }
     const long audioAllocs = km::test::audioThreadAllocations() - allocsBefore;
     worker.join();

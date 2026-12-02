@@ -20,6 +20,7 @@
 
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
+#include "dsp/Realtime.h"
 #include "dsp/Shapers.h"
 
 #include <algorithm>
@@ -61,7 +62,7 @@ public:
         reset();
     }
     void reset() noexcept { x1_ = 0.0; y1_ = 0.0; }
-    void process(float* data, std::size_t n) noexcept {
+    void process(float* data, std::size_t n) noexcept KM_REALTIME {
         double x1 = x1_, y1 = y1_;
         for (std::size_t i = 0; i < n; ++i) {
             const double x = data[i];
@@ -121,7 +122,7 @@ public:
     /// Delay in half samples at the rate the stage runs at: ADAA1 adds 1/2, ADAA2 adds 1.
     int delayHalfSamples() const noexcept { return static_cast<int>(order_); }
 
-    void process(float* data, std::size_t n) noexcept {
+    void process(float* data, std::size_t n) noexcept KM_REALTIME {
         switch (order_) {
         case AdaaOrder::None: processNaiveWith(fn_, data, n, drive_, gain_); break;
         case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_); break;
@@ -197,7 +198,7 @@ public:
     }
 
     /// In place, any n (chunked internally by maxBlock).
-    void process(float* data, std::size_t n) noexcept {
+    void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals;
         while (n > 0) {
             const std::size_t m = std::min(n, maxBlock_);

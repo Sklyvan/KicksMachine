@@ -84,7 +84,7 @@ void AutomationLane::noteOn() noexcept {
     value_ = env_.value();
 }
 
-bool AutomationLane::processActive(float* out, std::size_t n) noexcept {
+bool AutomationLane::processActive(float* out, std::size_t n) noexcept KM_REALTIME {
     if (n == 0) return true;
     env_.process(out, n);
     value_ = out[n - 1];

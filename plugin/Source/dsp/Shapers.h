@@ -17,7 +17,9 @@
 // Shapers are small value types: parameterless ones use static members, parameterised ones
 // (Waveshapers.h, DrawnCurve.h) const members; Adaa1/Adaa2 hold an instance and call through it.
 // Optional `static constexpr bool kAsymmetric = true` marks shapers that are not odd, so
-// NonlinearStage adds a DC blocker after them (BRIEF 6.3).
+// ShaperStage runs a DC blocker right after them (BRIEF 6.3).
+
+#include "dsp/Realtime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -177,7 +179,7 @@ public:
     }
 
     /// In-place block processing with pre-gain (drive) and post-gain.
-    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
         for (std::size_t i = 0; i < n; ++i) {
             data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
         }
@@ -233,7 +235,7 @@ public:
     }
 
     /// In-place block processing with pre-gain (drive) and post-gain.
-    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
         for (std::size_t i = 0; i < n; ++i) {
             data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
         }
@@ -249,7 +251,7 @@ private:
 
 /// Naive (non anti-aliased) shaper, used as a reference in tests and inside oversampled feedback paths.
 template <typename Fn>
-inline void processNaiveWith(const Fn& fn, float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+inline void processNaiveWith(const Fn& fn, float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
     for (std::size_t i = 0; i < n; ++i) {
         data[i] = static_cast<float>(fn.f(static_cast<double>(data[i]) * drive) * outGain);
     }

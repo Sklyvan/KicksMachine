@@ -97,7 +97,7 @@ void ParametricEq::setModulation(std::size_t index, const float* freqHz, const f
     b.modQ = q;
 }
 
-void ParametricEq::process(float* data, std::size_t n) noexcept {
+void ParametricEq::process(float* data, std::size_t n) noexcept KM_REALTIME {
     const ScopedNoDenormals noDenormals;
     for (Bell& b : bells_) {
         if (b.settings.enabled) {
@@ -109,7 +109,7 @@ void ParametricEq::process(float* data, std::size_t n) noexcept {
     }
 }
 
-void ParametricEq::processStatic(Bell& b, float* data, std::size_t n) noexcept {
+void ParametricEq::processStatic(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME {
     const Biquad c = b.bq;
     double s1 = b.s1, s2 = b.s2;
     for (std::size_t i = 0; i < n; ++i) {
@@ -123,7 +123,7 @@ void ParametricEq::processStatic(Bell& b, float* data, std::size_t n) noexcept {
     b.s2 = s2;
 }
 
-void ParametricEq::processSvf(Bell& b, const Svf& c, float* data, std::size_t n) noexcept {
+void ParametricEq::processSvf(Bell& b, const Svf& c, float* data, std::size_t n) noexcept KM_REALTIME {
     double ic1 = b.s1, ic2 = b.s2;
     for (std::size_t i = 0; i < n; ++i) {
         const double v0 = data[i];
@@ -138,7 +138,7 @@ void ParametricEq::processSvf(Bell& b, const Svf& c, float* data, std::size_t n)
     b.s2 = ic2;
 }
 
-void ParametricEq::processSvfModulated(Bell& b, float* data, std::size_t n) noexcept {
+void ParametricEq::processSvfModulated(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME {
     const BellSettings& s = b.settings;
     double ic1 = b.s1, ic2 = b.s2;
     for (std::size_t i = 0; i < n; ++i) {

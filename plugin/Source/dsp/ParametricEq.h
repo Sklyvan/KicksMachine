@@ -14,6 +14,8 @@
 // mid-kick. process() sets FTZ/DAZ (ScopedNoDenormals): every bell is a feedback path.
 // Parameter ranges: 10 Hz to 0.49 fs, Q 0.1 to 40, gain -36 to +36 dB (clamped).
 
+#include "dsp/Realtime.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -45,7 +47,7 @@ public:
     void setModulation(std::size_t index, const float* freqHz, const float* gainDb, const float* q) noexcept;
 
     /// In place, any n. Real-time safe.
-    void process(float* data, std::size_t n) noexcept;
+    void process(float* data, std::size_t n) noexcept KM_REALTIME;
 
     /// Number of coefficient computations so far (per-block updates count 1, modulated blocks n).
     std::uint64_t coefficientUpdates() const noexcept { return updates_; }
@@ -71,9 +73,9 @@ private:
     double clampFreq(double hz) const noexcept;
     Svf svfCoefs(double hz, double gainDb, double q) const noexcept;
     Biquad rbjCoefs(double hz, double gainDb, double q) const noexcept;
-    void processStatic(Bell& b, float* data, std::size_t n) noexcept;
-    void processSvf(Bell& b, const Svf& c, float* data, std::size_t n) noexcept;
-    void processSvfModulated(Bell& b, float* data, std::size_t n) noexcept;
+    void processStatic(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME;
+    void processSvf(Bell& b, const Svf& c, float* data, std::size_t n) noexcept KM_REALTIME;
+    void processSvfModulated(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME;
 
     std::array<Bell, kMaxBells> bells_{};
     double sampleRate_ = 48000.0;
