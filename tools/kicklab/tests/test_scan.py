@@ -92,6 +92,8 @@ def test_denylist_skips_generic_names() -> None:
     assert not is_distinctive("Hardstyle Kicks", generic)
     assert not is_distinctive("Vol 1", generic)
     assert not is_distinctive("Atmospheres", generic)
+    assert not is_distinctive("Stage 1", generic, min_len=4)
+    assert is_distinctive("Zorbo Stage 2", generic, min_len=4)
     assert is_distinctive("DarkWolfBeats", generic)
     assert is_distinctive("Zorbo Beats Kicks", generic)
     names = build_denylist(

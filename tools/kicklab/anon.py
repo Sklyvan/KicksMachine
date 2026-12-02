@@ -73,6 +73,9 @@ def is_distinctive(name: str, generic: frozenset[str], min_len: int = MIN_ENTRY_
         return False
     if len(words) == 1 and name.strip().isalpha() and (name.islower() or name.isupper() or name.istitle()):
         return False  # a single plain word is too likely to be ordinary English
+    alpha = [w for w in words if w.isalpha()]
+    if len(alpha) <= 1 and all(w.isalpha() or w.isdigit() for w in words):
+        return False  # one plain word plus numbers ("Stage 1", "Vol 2") collides with ordinary text
     return any(len(w) >= 4 and w.isalpha() and w not in generic for w in words)
 
 
