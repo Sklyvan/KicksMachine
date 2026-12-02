@@ -227,3 +227,124 @@ static void BM_ResonatorBank(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_ResonatorBank)->ArgsProduct({{16, 32}, {0, 1, 2}});
+
+// ---------------------------------------------------------------------------------------------
+// P3 reverbs (features P3-DSP-014 to 017). 128 samples per iteration at 48 kHz: percent of one
+// core = time / 2.667 ms. Self-contained section (own includes and helpers) for simple merges.
+#include "dsp/DistortedReverb.h"
+#include "dsp/FdnReverb.h"
+#include "dsp/GatedReverb.h"
+#include "dsp/PlateReverb.h"
+#include "dsp/Reverb.h"
+
+namespace {
+std::vector<float> reverbBenchInput(std::size_t n) {
+    std::vector<float> x(n);
+    unsigned s = 7u;
+    for (auto& v : x) {
+        s = s * 1664525u + 1013904223u;
+        v = 0.5f * (static_cast<float>(s >> 8) / 8388608.0f - 1.0f);
+    }
+    return x;
+}
+} // namespace
+
+// Arg: path (0 scalar, 1 baseline, 2 AVX2).
+static void BM_FdnReverb(benchmark::State& state) {
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(0));
+    if (!km::dsp::simd::isAvailable(path)) {
+        state.SkipWithError("SIMD path not available on this CPU or build");
+        return;
+    }
+    km::dsp::FdnReverb r;
+    r.prepare(48000.0, 128);
+    r.setDecay(1.5f);
+    r.setHfDamping(0.5f);
+    r.setModulation(0.3f, 0.7f);
+    r.setMix(1.0f);
+    r.setSimdPath(path);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_FdnReverb)->Arg(0)->Arg(1)->Arg(2);
+
+static void BM_PlateReverb(benchmark::State& state) {
+    km::dsp::PlateReverb r;
+    r.prepare(48000.0, 128);
+    r.setDecay(1.5f);
+    r.setHfDamping(0.5f);
+    r.setMix(1.0f);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_PlateReverb);
+
+// Arg: 0 steady FDN, 1 during an FDN to plate crossfade (both engines run).
+static void BM_ReverbTypeSwitch(benchmark::State& state) {
+    km::dsp::Reverb r;
+    r.prepare(48000.0, 128);
+    r.setDecay(1.5f);
+    r.setCrossfadeMs(1e6f); // keep crossfading for the whole run
+    r.reset();
+    if (state.range(0) == 1) r.setType(km::dsp::ReverbType::Plate);
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_ReverbTypeSwitch)->Arg(0)->Arg(1);
+
+// Arg: render quality (1 Live 4x IIR, 2 LiveHq 8x IIR, 3 Reference 8x FIR).
+static void BM_DistortedReverb(benchmark::State& state) {
+    km::dsp::DistortedReverb r;
+    r.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
+    r.setDecay(1.5f);
+    r.setDrive(8.0f);
+    r.setMix(1.0f);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_DistortedReverb)->Arg(1)->Arg(2)->Arg(3);
+
+// Arg: render quality (1 Live, 2 LiveHq, 3 Reference). Gate driven per sample, as a lane would.
+static void BM_GatedReverb(benchmark::State& state) {
+    km::dsp::GatedReverb g;
+    g.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
+    g.reverb().setDecay(1.0f);
+    g.setDrive(4.0f);
+    g.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128), gain(128, 0.7f);
+    for (auto _ : state) {
+        buf = in;
+        g.process(buf.data(), gain.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_GatedReverb)->Arg(1)->Arg(2)->Arg(3);
