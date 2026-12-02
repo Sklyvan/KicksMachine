@@ -1,18 +1,23 @@
 // Replaces the global operator new/delete of the test binary to count allocations made on threads
 // marked as audio threads (tests/AllocCounter.h). Behaviour is otherwise plain malloc/free, and
 // _aligned_malloc / aligned_alloc for the std::align_val_t overloads.
-// Compiled out under AddressSanitizer, which replaces operator new/delete itself.
+// Compiled out under every sanitizer that intercepts allocation itself: AddressSanitizer and
+// ThreadSanitizer define operator new/delete in their runtimes (duplicate symbols at link time),
+// and RealtimeSanitizer (KM_RTSAN, cmake/CompilerOptions.cmake) intercepts new/malloc so the
+// replacement never sees a call (it counted 0 in CI). Memory and hardware ASan likewise.
 #include "AllocCounter.h"
 
-#if defined(__SANITIZE_ADDRESS__)
-#define KM_TEST_ASAN 1
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || defined(__SANITIZE_HWADDRESS__) || \
+    defined(KM_RTSAN)
+#define KM_TEST_NO_ALLOC_COUNTER 1
 #elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define KM_TEST_ASAN 1
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer) || \
+    __has_feature(hwaddress_sanitizer) || __has_feature(realtime_sanitizer)
+#define KM_TEST_NO_ALLOC_COUNTER 1
 #endif
 #endif
 
-#if defined(KM_TEST_ASAN)
+#if defined(KM_TEST_NO_ALLOC_COUNTER)
 
 namespace km::test {
 bool allocCounterActive() noexcept { return false; }

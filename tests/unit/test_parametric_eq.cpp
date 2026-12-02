@@ -304,6 +304,6 @@ TEST_CASE("EQ is stable, finite and allocation-free for extreme input and settin
     for (std::size_t i = out.size() - 96000; i < out.size(); ++i) tail = std::max(tail, std::abs(out[i]));
     CHECK(tail < 1.0e6f * 1.0e-6f);
     if (!km::test::allocCounterActive())
-        SKIP("allocation counter compiled out (ASan build); RTSan and ASan cover this path");
+        SKIP("allocation counter compiled out (sanitizer build: ASan, TSan or RTSan intercept allocation); RTSan covers this path");
     CHECK(km::test::audioThreadAllocations() - before == 0);
 }

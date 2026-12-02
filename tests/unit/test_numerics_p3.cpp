@@ -169,7 +169,7 @@ TEST_CASE("decaying 10 s tails cost at most 1.5x the denormal-free baseline", "[
 
 TEST_CASE("the allocation counter sees plain and over-aligned allocations", "[numerics][p3][rt]") {
     if (!km::test::allocCounterActive())
-        SKIP("allocation counter compiled out (ASan build)");
+        SKIP("allocation counter compiled out (sanitizer build: ASan, TSan or RTSan intercept allocation)");
     struct alignas(64) Wide {
         float v[16];
     };

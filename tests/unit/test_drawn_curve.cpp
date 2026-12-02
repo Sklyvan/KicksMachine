@@ -220,7 +220,7 @@ TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only 
     CHECK(lastScale == Approx(1.0).margin(1e-6));       // the audio thread ends on the newest curve
     CHECK(km::test::allFinite(buf));
     if (!km::test::allocCounterActive())
-        SKIP("allocation counter compiled out (ASan build); RTSan and ASan cover this path");
+        SKIP("allocation counter compiled out (sanitizer build: ASan, TSan or RTSan intercept allocation); RTSan covers this path");
     CHECK(audioAllocs == 0);
 }
 
