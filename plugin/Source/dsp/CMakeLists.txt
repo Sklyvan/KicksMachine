@@ -6,6 +6,7 @@ add_library(km_dsp STATIC
     # P3 SIMD layer and linear colour blocks (DECISIONS D-050 to D-056).
     Simd.cpp
     AllpassDisperser.cpp
+    CombFilter.cpp
     ResonatorBank.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
