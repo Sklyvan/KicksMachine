@@ -92,3 +92,99 @@ def test_every_yaml_style_has_a_hypothesis() -> None:
     styles = yaml.safe_load(STYLE_FILE.read_text(encoding="utf-8"))["styles"]
     assert set(styles) <= set(targets.HYPOTHESES)
     assert all("\u2014" not in h for h in targets.HYPOTHESES.values())
+
+
+def _mix_rows(n: int, rng: np.random.Generator, style: str) -> pd.DataFrame:
+    """Synthetic mix estimates: plausible tail and pitch, junk level and stereo values."""
+    return pd.DataFrame(
+        {
+            "id": [f"mix_{style}_1_d{i}_g1" for i in range(n)],
+            "track": [f"ext_{style}_{1 + i % 2}" for i in range(n)],
+            "drop": [i // 2 for i in range(n)],
+            "n_hits": [20] * n,
+            "average_residual_db": rng.uniform(-25, -13, n),
+            "accepted": [True] * n,
+            "bpm": [160.0] * n,
+            "category": "full_kick",
+            "primary_style": style,
+            "source": "mix",
+            "analysis_weight": 0.5,
+            "pitch_end_midi": 30 + rng.normal(0, 0.2, n),
+            "pitch_tail_midi": 30 + rng.normal(0, 0.2, n),
+            "lufs_integrated": rng.normal(-3, 1, n),
+            "stereo_sm_db": rng.normal(-5, 1, n),
+            "seg_useful_ms": 375.0,
+            "spec_centroid_tail_hz": rng.uniform(800, 1200, n),
+            "seg_gate_type": "hard_cut",
+        }
+    )
+
+
+def test_mix_rows_are_flagged_and_unreliable_features_excluded(tmp_path: Path) -> None:
+    rng = np.random.default_rng(1)
+    frame = pd.concat([_frame(30, rng), _mix_rows(6, rng, "hardtek")], ignore_index=True)
+    targets.write_targets(frame, tmp_path)
+    doc = json.loads((tmp_path / "hardtek.json").read_text(encoding="utf-8"))
+    assert doc["source"] == "mix_extracted" and doc["verified_by_data"] == "partial"
+    assert doc["features"]["pitch_end_midi"]["median"] == pytest.approx(30, abs=0.3)
+    for col in ("lufs_integrated", "stereo_sm_db", "seg_useful_ms"):
+        assert col not in doc["features"] and col in doc["mix"]["excluded_features"]
+    assert "spec_centroid_tail_hz" in doc["features"]
+    assert "spec_centroid_tail_hz" in doc["mix"]["down_weighted_features"]
+    assert doc["gate_type_share"] == {}
+    mix = doc["mix"]
+    assert mix["tracks"] == 2 and mix["estimates"] == 6 and mix["hits_averaged"] == 120
+    assert mix["bpm"]["median"] == pytest.approx(160)
+    # hardtekk reads the hardtek data
+    alias = json.loads((tmp_path / "hardtekk.json").read_text(encoding="utf-8"))
+    assert alias["data_from"] == "hardtek" and alias["files"] == 6
+
+
+def test_mix_rows_count_less_than_library_rows() -> None:
+    rng = np.random.default_rng(2)
+    lib = _frame(30, rng).assign(source="library")
+    lib = lib[lib["category"].eq("full_kick")]
+    mix = _mix_rows(len(lib), rng, "zaag")
+    frame = pd.concat([lib, mix], ignore_index=True)
+    w = frame["analysis_weight"].to_numpy(dtype=float)
+    cw = targets.column_weights(frame, w, "spec_centroid_tail_hz")
+    assert cw[targets.is_mix(frame)].max() == pytest.approx(0.25)
+    assert targets.column_weights(frame, w, "stereo_sm_db")[targets.is_mix(frame)].max() == 0.0
+    doc = targets.style_target("zaag", "rawstyle", frame, targets.scalar_columns(frame))
+    assert doc["source"] == "library+mix_extracted" and doc["verified_by_data"] is True
+    assert doc["features"]["seg_useful_ms"]["median"] == pytest.approx(400, abs=20)  # library only
+
+
+def test_tempo_derived_style_scales_time_features(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+    frame = _frame(40, rng, style="hardcore").assign(bpm=150.0)
+    targets.write_targets(frame, tmp_path)
+    base = json.loads((tmp_path / "hardcore.json").read_text(encoding="utf-8"))
+    speed = json.loads((tmp_path / "speedcore.json").read_text(encoding="utf-8"))
+    assert (
+        speed["derived_from"] == "hardcore" and speed["samples"] == 0 and speed["verified_by_data"] is False
+    )
+    assert speed["tempo_scale"] == pytest.approx(0.5)  # 150 BPM base, 300 BPM centre
+    tau, base_tau = speed["features"]["pitch_tau_ms"]["median"], base["features"]["pitch_tau_ms"]["median"]
+    assert tau == pytest.approx(0.5 * base_tau, rel=1e-3)
+    assert speed["features"]["seg_useful_ms"]["p05_p95"][1] <= 200.0  # one beat at 300 BPM
+    assert speed["features"]["pitch_end_midi"] == base["features"]["pitch_end_midi"]
+    assert speed["pitch_curve_semitones_above_end"]["t_ms"][2] == pytest.approx(5.0)
+    assert "medoids" not in speed and "layers" not in speed
+    terror = json.loads((tmp_path / "terrorcore.json").read_text(encoding="utf-8"))
+    assert terror["bpm_range"][0] >= 230 and terror["tempo_scale"] == pytest.approx(150 / 245, rel=1e-3)
+
+
+def test_blend_derived_and_brief_only_styles(tmp_path: Path) -> None:
+    rng = np.random.default_rng(4)
+    frame = pd.concat(
+        [_frame(30, rng, style="hardcore"), _frame(30, rng, style="industrial")], ignore_index=True
+    )
+    frame.loc[frame["primary_style"].eq("industrial"), "harm_odd_even_db"] += 10
+    targets.write_targets(frame, tmp_path)
+    blend = json.loads((tmp_path / "industrial_hardcore.json").read_text(encoding="utf-8"))
+    assert blend["derived_from"] == ["hardcore", "industrial"] and blend["source"] == "derived"
+    assert blend["features"]["harm_odd_even_db"]["median"] == pytest.approx(8, abs=1)  # from industrial
+    assert blend["features"]["pitch_end_midi"]["median"] == pytest.approx(31, abs=0.3)
+    screech = json.loads((tmp_path / "screech.json").read_text(encoding="utf-8"))
+    assert screech["source"] == "brief" and "by request" in screech["notes"]

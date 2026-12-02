@@ -4,6 +4,12 @@ Statistics are weighted (a pitched-copy group counts as one sample). Full kicks 
 targets; kick parts give per-layer targets; loops and rolls give time structure only. Every style of
 the keyword YAML gets a file, with ``"samples": 0`` and its BRIEF 4 hypothesis when nothing matched.
 Only anonymised ids and statistics are written.
+
+Styles without library kicks can take kick estimates extracted from private song sources
+(``kicklab extract-mix``, ``source = "mix"``): they carry half weight, and the features a mix cannot
+measure (absolute level, stereo, transient, beat-bounded length, retriggers) are left out. Styles
+far from any data are derived from a measured neighbour (tempo rescaling or a texture blend) and
+flagged with ``derived_from``.
 """
 
 from __future__ import annotations
@@ -60,6 +66,14 @@ META_COLUMNS = frozenset(
         "channels",
         "pitch_trackers",
         "pitch_trackers_used",
+        # mix estimate bookkeeping
+        "drop",
+        "group",
+        "note_midi",
+        "n_hits",
+        "residual_db",
+        "average_residual_db",
+        "accepted",
     }
 )
 LOOP_FEATURES = ("loop_hits", "loop_ioi_ms", "loop_ioi_beats", "loop_gate_ratio", "duration_s")
@@ -98,6 +112,95 @@ LAYER_FEATURES = (
     "true_peak_dbtp",
     "duration_s",
 )
+
+# Mix-extracted estimates: features a synchronous average of kicks inside a mix cannot measure.
+# Absolute level (the mix master), stereo (the rest of the mix), the transient (alignment jitter
+# smears it, hats sit on it), beat-bounded length and gate (the window ends at the next kick) and
+# retriggers or rebounds (beat-locked offbeat percussion survives the average).
+MIX_UNRELIABLE_PREFIXES = ("lufs_", "stereo_", "seg_tok_", "seg_release_", "retrig_", "env_rebound_", "key_")
+MIX_UNRELIABLE = frozenset(
+    {
+        "true_peak_dbtp",
+        "sample_peak_dbfs",
+        "crest_db",
+        "seg_peak_db",
+        "seg_attack_ms",
+        "seg_gate_type",
+        "spec_centroid_tok_hz",
+        "spec_rolloff_tok_hz",
+        "spec_flatness_tok",
+        "seg_useful_ms",
+        "seg_tail_decay_r2",
+        "seg_truncated",
+        "duration_s",
+        "tail_beats",
+        "offbeat_bounce_db",
+    }
+)
+# High-frequency and noise features: hats and leads leak into them, so mix rows count at a lower weight.
+MIX_CAUTION_PREFIXES = ("spec_", "bell_", "res_", "comb_")
+MIX_CAUTION = frozenset({"harm_hnr_db", "harm_count_minus30db"})
+MIX_CAUTION_FACTOR = 0.5
+
+# hardtekk has no data of its own: it reads the hardtek rows.
+DATA_ALIASES = {"hardtekk": "hardtek"}
+# Faster styles derived from a measured one by tempo rescaling: (base style, BPM range).
+TEMPO_DERIVED = {"terrorcore": ("hardcore", (230.0, 260.0)), "speedcore": ("hardcore", (280.0, 320.0))}
+# Styles derived as a blend: (body style, texture style, BPM range).
+BLEND_DERIVED = {"industrial_hardcore": ("hardcore", "industrial", (150.0, 200.0))}
+TEXTURE_PREFIXES = ("harm_", "spec_flatness_", "fm_", "am_", "res_", "bell_", "comb_")
+TEXTURE_FEATURES = frozenset({"spec_centroid_tail_hz", "spec_rolloff_tail_hz"})
+# Time features stretched by the tempo ratio (beats and rates stay as they are).
+TEMPO_SCALED = frozenset(
+    {
+        "seg_useful_ms",
+        "seg_hold_ms",
+        "seg_release_ms",
+        "seg_boundary_ms",
+        "seg_boundary_flux_ms",
+        "seg_boundary_knee_ms",
+        "pitch_tau_ms",
+        "pitch_settle_ms",
+        "retrig_first_ms",
+        "env_rebound_ms",
+        "loop_ioi_ms",
+    }
+)
+TEMPO_INVERSE = frozenset({"seg_release_slope_db_ms"})
+BEAT_CLAMPED = frozenset({"seg_useful_ms", "seg_hold_ms"})
+DEFAULT_BASE_BPM = 160.0
+BRIEF_ONLY_NOTES = {
+    "screech": "Brief-only by request: screech kicks are not measured.",
+    "mainstream": (
+        "Brief-only: the private folder override found no kicks without uptempo markers "
+        "(BPM of 180 or more, or an uptempo keyword), so none were relabelled."
+    ),
+}
+
+
+def mix_factor(column: str) -> float:
+    """Weight factor of a mix-extracted row for ``column`` (0 excludes it)."""
+    if column in MIX_UNRELIABLE or column.startswith(MIX_UNRELIABLE_PREFIXES):
+        return 0.0
+    if column in MIX_CAUTION or column.startswith(MIX_CAUTION_PREFIXES):
+        return MIX_CAUTION_FACTOR
+    return 1.0
+
+
+def is_mix(frame: pd.DataFrame) -> np.ndarray:
+    """Mask of mix-extracted rows."""
+    if "source" not in frame:
+        return np.zeros(len(frame), dtype=bool)
+    return frame["source"].eq("mix").to_numpy()
+
+
+def column_weights(frame: pd.DataFrame, weights: np.ndarray, column: str) -> np.ndarray:
+    """Per-row weights for one feature: mix rows scaled by :func:`mix_factor`."""
+    mix = is_mix(frame)
+    if not mix.any():
+        return weights
+    return np.where(mix, weights * mix_factor(column), weights)
+
 
 HYPOTHESES: dict[str, str] = yaml.safe_load(
     (CONFIG_DIR / "style_hypotheses.yaml").read_text(encoding="utf-8")
@@ -198,7 +301,7 @@ def median_curve(
     """
     rows, ws = [], []
     for arr, w in zip(arrays if arrays is not None else [None] * len(weights), weights, strict=True):
-        if arr is None:
+        if np.ndim(arr) == 0:  # None or NaN (rows without the array)
             continue
         a = np.asarray(arr, dtype=float)
         if rel == "end":
@@ -234,14 +337,15 @@ def median_curve(
 
 
 def feature_block(frame: pd.DataFrame, weights: np.ndarray, columns: list[str]) -> dict[str, Any]:
-    """Robust stats for every column with at least one finite value."""
+    """Robust stats for every column with a finite, weighted value (mix rows per :func:`mix_factor`)."""
     out = {}
     for col in columns:
         if col not in frame:
             continue
         vals = pd.to_numeric(frame[col], errors="coerce").to_numpy(dtype=float)
-        if np.isfinite(vals).any():
-            out[col] = robust_stats(vals, weights)
+        cw = column_weights(frame, weights, col)
+        if (np.isfinite(vals) & (cw > 0)).any():
+            out[col] = robust_stats(vals, cw)
     return out
 
 
@@ -249,8 +353,11 @@ def categorical_block(frame: pd.DataFrame, weights: np.ndarray, column: str) -> 
     """Weighted share of each value of a categorical feature."""
     if column not in frame or not len(frame):
         return {}
+    weights = column_weights(frame, weights, column)
+    if weights.sum() <= 0:
+        return {}
     shares = pd.Series(weights, index=frame.index).groupby(frame[column]).sum()
-    return {str(k): round(float(v / shares.sum()), 3) for k, v in shares.items()}
+    return {str(k): round(float(v / shares.sum()), 3) for k, v in shares.items() if v > 0}
 
 
 def pitch_curve_arrays(frame: pd.DataFrame) -> pd.Series:
@@ -259,7 +366,7 @@ def pitch_curve_arrays(frame: pd.DataFrame) -> pd.Series:
         return pd.Series([None] * len(frame), index=frame.index)
     return pd.Series(
         [
-            None if a is None else np.append(np.asarray(a, dtype=float), e)
+            None if np.ndim(a) == 0 else np.append(np.asarray(a, dtype=float), e)
             for a, e in zip(frame["pitch_midi_arr"], frame["pitch_end_midi"], strict=True)
         ],
         index=frame.index,
@@ -311,13 +418,24 @@ def refit_pitch(feats: pd.DataFrame, private: Path) -> pd.DataFrame:
 
 
 def build_frame(private: Path) -> pd.DataFrame:
-    """Join the feature cache with the classification (style, weights) on anonymised ids."""
+    """Join the feature cache with the classification (style, weights) on anonymised ids.
+
+    Accepted mix estimates (``kicklab extract-mix``) are appended with ``source = "mix"``.
+    """
+    from kicklab.mixextract import load_mix_features
+
     classified = pd.read_parquet(private / "classified.parquet")
     selected = select_jobs(classified)[["id", "primary_style", "styles", "analysis_weight", "bpm", "key"]]
     feats = load_cache(private)
     feats = refit_pitch(feats[feats["error"].eq("")], private)
-    feats["pitch_first_above_tail_st"] = first_above_tail(feats)
-    return feats.merge(selected, on="id", how="inner")
+    frame = feats.merge(selected, on="id", how="inner").assign(source="library")
+    mix = load_mix_features(private)
+    if len(mix):
+        mix = mix[mix["accepted"].astype(bool) & mix["error"].fillna("").eq("")]
+        LOG.info("%d accepted mix estimates", len(mix))
+        frame = pd.concat([frame, mix.assign(styles=mix["primary_style"])], ignore_index=True)
+    frame["pitch_first_above_tail_st"] = first_above_tail(frame)
+    return frame
 
 
 def first_above_tail(frame: pd.DataFrame) -> np.ndarray:
@@ -326,7 +444,7 @@ def first_above_tail(frame: pd.DataFrame) -> np.ndarray:
     if "pitch_midi_arr" not in frame or "pitch_tail_midi" not in frame:
         return out
     for i, (arr, tail) in enumerate(zip(frame["pitch_midi_arr"], frame["pitch_tail_midi"], strict=True)):
-        if arr is None or not np.isfinite(tail):
+        if np.ndim(arr) == 0 or not np.isfinite(tail):
             continue
         a = np.asarray(arr, dtype=float)
         ok = np.flatnonzero(np.isfinite(a))
@@ -339,6 +457,8 @@ def style_target(name: str, family: str, frame: pd.DataFrame, columns: list[str]
     """Target document of one style (all categories of that primary style)."""
     full = frame[frame["category"].isin(FULL_CATEGORIES)]
     w = full["analysis_weight"].to_numpy(dtype=float)
+    mix = is_mix(full)
+    n_lib = int((~mix).sum())
     doc: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "style": name,
@@ -346,8 +466,14 @@ def style_target(name: str, family: str, frame: pd.DataFrame, columns: list[str]
         "hypothesis": HYPOTHESES.get(name, ""),
         "samples": round(float(w.sum()), 2),
         "files": len(full),
-        "verified_by_data": bool(len(full) >= 10),
+        "verified_by_data": bool(n_lib >= 10),
+        "source": "library" if len(full) else "brief",
     }
+    if mix.any():
+        doc["source"] = "mix_extracted" if not n_lib else "library+mix_extracted"
+        if n_lib < 10:
+            doc["verified_by_data"] = "partial"
+        doc["mix"] = mix_summary(full[mix], columns)
     if len(full):
         doc["notes"] = (
             "Pitch fit statistics cover the tracked frames only (from pitch_first_ms). Layered kicks often "
@@ -399,10 +525,147 @@ def style_target(name: str, family: str, frame: pd.DataFrame, columns: list[str]
     return doc
 
 
+def mix_summary(mix: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
+    """Counts and quality of the mix estimates of one style, and the features they do not inform."""
+    ones = np.ones(len(mix))
+
+    def stats(col: str) -> dict[str, Any] | None:
+        if col not in mix:
+            return None
+        return robust_stats(pd.to_numeric(mix[col], errors="coerce").to_numpy(dtype=float), ones)
+
+    return {
+        "tracks": int(mix["track"].nunique()) if "track" in mix else None,
+        "drops": int(mix[["track", "drop"]].drop_duplicates().shape[0]) if "drop" in mix else None,
+        "estimates": len(mix),
+        "hits_averaged": int(mix["n_hits"].sum()) if "n_hits" in mix else None,
+        "average_residual_db": stats("average_residual_db"),
+        "bpm": stats("bpm"),
+        "weight_per_estimate": _r(float(mix["analysis_weight"].median())),
+        "excluded_features": sorted(c for c in columns if mix_factor(c) == 0.0),
+        "down_weighted_features": sorted(c for c in columns if 0.0 < mix_factor(c) < 1.0),
+        "notes": (
+            "Synchronous averages of beat-aligned kicks from song drops. Absolute level, stereo, transient, "
+            "beat-bounded length and gate, and retriggers are excluded; high-frequency and noise features "
+            f"count at {MIX_CAUTION_FACTOR:g} of the mix weight; the RMS envelope ends at the next beat."
+        ),
+    }
+
+
+def base_bpm(frame: pd.DataFrame, style: str) -> float:
+    """Weighted median BPM (from file names) of a style's library full kicks."""
+    rows = frame[frame["primary_style"].eq(style) & frame["category"].isin(FULL_CATEGORIES) & ~is_mix(frame)]
+    if "bpm" not in rows or not len(rows):
+        return DEFAULT_BASE_BPM
+    bpm = pd.to_numeric(rows["bpm"], errors="coerce").to_numpy(dtype=float)
+    med = weighted_quantiles(bpm, rows["analysis_weight"].to_numpy(dtype=float), [0.5])[0]
+    return med if np.isfinite(med) else DEFAULT_BASE_BPM
+
+
+def _scale_stats(st: dict[str, Any], k: float, cap: float | None = None) -> dict[str, Any]:
+    def f(v: float | None) -> float | None:
+        if v is None:
+            return None
+        out = v * k
+        return _r(min(out, cap) if cap is not None else out)
+
+    return st | {
+        "median": f(st["median"]),
+        "iqr": [f(v) for v in st["iqr"]],
+        "p05_p95": [f(v) for v in st["p05_p95"]],
+    }
+
+
+def scale_features(features: dict[str, Any], scale: float, beat_ms: float) -> dict[str, Any]:
+    """Stretch the time features by ``scale`` (slopes by its inverse); clamp lengths to one beat."""
+    out = {}
+    for col, st in features.items():
+        if col in TEMPO_SCALED:
+            out[col] = _scale_stats(st, scale, beat_ms if col in BEAT_CLAMPED else None)
+        elif col in TEMPO_INVERSE:
+            out[col] = _scale_stats(st, 1.0 / scale)
+        else:
+            out[col] = st
+    return out
+
+
+def _derived_shell(name: str, family: str, base: dict[str, Any]) -> dict[str, Any]:
+    keep = ("features", "gate_type_share", "pitch_drop_tracked_share", "pitch_drop_when_tracked")
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "style": name,
+        "family": family,
+        "hypothesis": HYPOTHESES.get(name, ""),
+        "samples": 0,
+        "files": 0,
+        "verified_by_data": False,
+        "source": "derived",
+    }
+    return doc | {k: base[k] for k in keep if k in base}
+
+
+def derive_tempo(
+    name: str, family: str, base: dict[str, Any], base_bpm_value: float, bpm_range: tuple[float, float]
+) -> dict[str, Any]:
+    """Target of a faster style from a measured one: time features and curves scaled by the tempo ratio."""
+    centre = 0.5 * (bpm_range[0] + bpm_range[1])
+    scale = base_bpm_value / centre
+    beat_ms = 60000.0 / centre
+    doc = _derived_shell(name, family, base)
+    doc |= {
+        "derived_from": base["style"],
+        "tempo_scale": _r(scale),
+        "base_bpm": _r(base_bpm_value),
+        "bpm_range": list(bpm_range),
+        "notes": (
+            f"Derived from {base['style']} ({base['files']} library kicks) by tempo rescaling: time features "
+            f"and curve time axes x{scale:.3f}, lengths clamped to one beat ({beat_ms:.0f} ms). Not measured."
+        ),
+    }
+    if "features" in doc:
+        doc["features"] = scale_features(doc["features"], scale, beat_ms)
+    if "pitch_drop_when_tracked" in doc:
+        doc["pitch_drop_when_tracked"] = scale_features(doc["pitch_drop_when_tracked"], scale, beat_ms)
+    for key in ("pitch_curve_semitones_above_end", "rms_envelope_db_below_peak"):
+        curve = base.get(key)
+        if curve:
+            doc[key] = curve | {"t_ms": [_r(t * scale) for t in curve["t_ms"]]}
+    if "harmonic_profile_db" in base:
+        doc["harmonic_profile_db"] = base["harmonic_profile_db"]
+    return doc
+
+
+def derive_blend(
+    name: str, family: str, body: dict[str, Any], texture: dict[str, Any], bpm_range: tuple[float, float]
+) -> dict[str, Any]:
+    """Target from a body style with the noise and texture features of another style."""
+    doc = _derived_shell(name, family, body)
+    feats = dict(doc.get("features", {}))
+    for col, st in texture.get("features", {}).items():
+        if col in TEXTURE_FEATURES or col.startswith(TEXTURE_PREFIXES):
+            feats[col] = st
+    doc |= {
+        "features": feats,
+        "derived_from": [body["style"], texture["style"]],
+        "bpm_range": list(bpm_range),
+        "notes": (
+            f"Derived: body, pitch and envelope from {body['style']} ({body['files']} library kicks); "
+            "harmonic, noise, modulation and resonance features from "
+            f"{texture['style']} ({texture['files']}). Not measured."
+        ),
+    }
+    for key in ("pitch_curve_semitones_above_end", "rms_envelope_db_below_peak"):
+        if key in body:
+            doc[key] = body[key]
+    if "harmonic_profile_db" in texture:
+        doc["harmonic_profile_db"] = texture["harmonic_profile_db"]
+    return doc
+
+
 def _median_array(arrays: pd.Series | None, weights: np.ndarray) -> list[float | None]:
     if arrays is None:
         return []
-    rows = [(np.asarray(a, dtype=float), w) for a, w in zip(arrays, weights, strict=True) if a is not None]
+    rows = [(np.asarray(a, dtype=float), w) for a, w in zip(arrays, weights, strict=True) if np.ndim(a) > 0]
     if not rows:
         return []
     mat = np.vstack([r for r, _ in rows])
@@ -415,9 +678,30 @@ def write_targets(frame: pd.DataFrame, out_dir: Path = TARGETS_DIR) -> dict[str,
     styles = yaml.safe_load(STYLE_FILE.read_text(encoding="utf-8"))["styles"]
     out_dir.mkdir(parents=True, exist_ok=True)
     columns = [c for c in scalar_columns(frame) if c not in {"analysis_weight", "bpm"}]
-    counts = {}
+    has_full = frame["category"].isin(FULL_CATEGORIES)
+    docs: dict[str, dict[str, Any]] = {}
     for name, spec in styles.items():
-        doc = style_target(name, spec["family"], frame[frame["primary_style"].eq(name)], columns)
+        rows = frame[frame["primary_style"].eq(name)]
+        alias = DATA_ALIASES.get(name)
+        if alias and not (has_full & frame["primary_style"].eq(name)).any():
+            if (has_full & frame["primary_style"].eq(alias)).any():
+                rows = frame[frame["primary_style"].eq(alias)]
+                docs[name] = style_target(name, spec["family"], rows, columns) | {"data_from": alias}
+                continue
+        docs[name] = style_target(name, spec["family"], rows, columns)
+    for name, (base, bpm_range) in TEMPO_DERIVED.items():
+        if name in docs and docs[name]["files"] == 0 and docs.get(base, {}).get("files"):
+            bpm = base_bpm(frame, base)
+            docs[name] = derive_tempo(name, styles[name]["family"], docs[base], bpm, bpm_range)
+    for name, (body, texture, bpm_range) in BLEND_DERIVED.items():
+        measured = docs.get(body, {}).get("files") and docs.get(texture, {}).get("files")
+        if name in docs and docs[name]["files"] == 0 and measured:
+            docs[name] = derive_blend(name, styles[name]["family"], docs[body], docs[texture], bpm_range)
+    for name, note in BRIEF_ONLY_NOTES.items():
+        if name in docs and docs[name]["source"] == "brief":
+            docs[name]["notes"] = note
+    counts = {}
+    for name, doc in docs.items():
         (out_dir / f"{name}.json").write_text(
             json.dumps(doc, indent=1, allow_nan=False) + "\n", encoding="utf-8"
         )
