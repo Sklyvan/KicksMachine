@@ -174,6 +174,7 @@ static void BM_AllpassDisperser(benchmark::State& state) {
     d.setFrequency(300.0f);
     d.setPinch(4.0f);
     d.setSimdPath(path);
+    d.reset(); // settings apply at note-on (D-058)
     const auto in = benchNoise(128);
     std::vector<float> buf(128);
     for (auto _ : state) {
@@ -227,3 +228,26 @@ static void BM_ResonatorBank(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_ResonatorBank)->ArgsProduct({{16, 32}, {0, 1, 2}});
+
+// Whole-bank tuning solve on a settings change (D-059), 32 resonators at 48 kHz. Arg: 0 harmonics
+// of F1 at T60 1 s, 1 chromatic from F1 at T60 1 s (dense), 2 chromatic from F1 at T60 0.25 s
+// (merged peaks: the solve gives up early), 3 chromatic from C3 at T60 0.212 s (just below the
+// boundary: every round runs, the worst case).
+static void BM_ResonatorBankRetune(benchmark::State& state) {
+    km::dsp::ResonatorBank b;
+    b.prepare(48000.0, 128);
+    b.setCount(32);
+    b.setTuning(state.range(0) == 0 ? km::dsp::ResonatorTuning::Harmonic : km::dsp::ResonatorTuning::Scale);
+    b.setScale(km::dsp::ResonatorScale::Chromatic);
+    const float decays[] = {1.0f, 1.0f, 0.25f, 0.212f};
+    b.setDecay(decays[state.range(0)]);
+    const float base = state.range(0) == 3 ? 130.81f : 43.65f;
+    float note = base;
+    for (auto _ : state) {
+        note = note == base ? base + 0.01f : base; // a real change every time
+        b.setNoteHz(note);
+        b.updateCoefficients();
+        benchmark::DoNotOptimize(b.peaksResolved());
+    }
+}
+BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 3)->Unit(benchmark::kMicrosecond);
