@@ -45,7 +45,8 @@ OVERVIEW = [
     ("harm_hnr_db", "HNR dB", "{:.0f}", None),
     ("am_depth_db", "AM dB", "{:.1f}", None),
     ("fm_depth_cents", "FM c", "{:.0f}", None),
-    ("stereo_crossover_hz", "mono below Hz", "{:.0f}", None),
+    ("stereo_sm_60_120_db", "side/mid 60-120 Hz dB", "{:.0f}", None),
+    ("stereo_sm_1000_2000_db", "side/mid 1-2 kHz dB", "{:.0f}", None),
 ]
 DETAIL = [
     ("lufs_momentary_max", "momentary LUFS max", "{:.1f}"),
@@ -82,7 +83,8 @@ DETAIL = [
     ("fm_rate_hz", "tail FM rate Hz", "{:.1f}"),
     ("fm_depth_cents", "tail FM depth cents", "{:.0f}"),
     ("stereo_sm_db", "side/mid dB", "{:.1f}"),
-    ("stereo_crossover_hz", "mono crossover Hz", "{:.0f}"),
+    ("stereo_sm_60_120_db", "side/mid 60 to 120 Hz dB", "{:.1f}"),
+    ("stereo_crossover_hz", "mono crossover Hz (lowest band with side/mid above -20 dB)", "{:.0f}"),
     ("key_dev_cents", "tail vs key token cents", "{:+.0f}"),
 ]
 
