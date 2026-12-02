@@ -42,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("targets", help="write data/targets/<style>.json from the feature cache")
     rep = sub.add_parser("report", help="write docs/02_analysis_report.md tables and plots")
     rep.add_argument("--no-plots", action="store_true", help="tables only")
+    sub.add_parser("fetch-external", help="download the private song sources (git-ignored)")
+    sub.add_parser("extract-mix", help="estimate kicks from drops of private song sources and analyse them")
     return parser
 
 
@@ -188,5 +190,13 @@ def main(argv: list[str] | None = None) -> int:
         from kicklab.analysis_report import run_report
 
         return run_report(plots=not args.no_plots)
+    if args.command == "fetch-external":
+        from kicklab.external import run_fetch
+
+        return run_fetch()
+    if args.command == "extract-mix":
+        from kicklab.mixextract import run_extract
+
+        return run_extract()
     parser.print_help()
     return 0
