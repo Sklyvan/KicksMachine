@@ -264,6 +264,95 @@ TEST_CASE("triple buffer hands complete snapshots to the reader without locks", 
     CHECK(last == kWrites);
 }
 
+TEST_CASE("preset handoff stays consistent with several publishing threads", "[presets][handoff]") {
+    // Review finding 9: setStateInformation and the preset browser can publish from different
+    // threads; the producer side must be serialised.
+    PresetHandoff handoff;
+    constexpr int kPerThread = 3000;
+    std::atomic<int> running{3};
+    auto producer = [&](float base) {
+        EngineSnapshot s;
+        for (int g = 0; g < kPerThread; ++g) {
+            const float value = base + static_cast<float>(g % 100) * 0.001f;
+            for (std::size_t i = 0; i < ParamRegistry::instance().size(); ++i) s.values.setAt(i, 0.0f);
+            s.values.set(pid::macro(0), value);
+            s.values.set(pid::macro(1), value);
+            s.values.set(pid::macro(7), value);
+            handoff.publish(s);
+        }
+        --running;
+    };
+    std::thread a(producer, 0.1f), b(producer, 0.5f), c(producer, 0.8f);
+    bool torn = false;
+    int seen = 0;
+    while (running.load() > 0 || handoff.hasNew()) {
+        if (handoff.acquire()) {
+            const auto& v = handoff.current().values;
+            const float m0 = v.get(pid::macro(0));
+            torn = torn || m0 != v.get(pid::macro(1)) || m0 != v.get(pid::macro(7));
+            ++seen;
+        }
+    }
+    a.join();
+    b.join();
+    c.join();
+    CHECK_FALSE(torn);
+    CHECK(seen > 0);
+}
+
+TEST_CASE("drawn shaper curves round-trip as point arrays", "[presets][curves]") {
+    // Reviewer gap: drawn waveshaper curves need non-scalar preset storage (internal, not automatable).
+    Preset p;
+    const CurvePoint soft[] = {{-1.0f, -0.8f, 0.0f}, {-0.25f, -0.3f, 0.4f}, {0.0f, 0.0f, -0.2f}, {0.6f, 0.75f, 0.1f},
+                               {1.0f, 0.9f, 0.0f}};
+    REQUIRE(p.curves.set(0, soft));
+    const CurvePoint step[] = {{-1.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+    REQUIRE(p.curves.set(3, step));
+    const auto text = savePreset(p);
+    Preset loaded;
+    const auto r = loadPreset(text, loaded);
+    REQUIRE(r.ok);
+    CHECK(r.warnings.empty());
+    CHECK(savePreset(loaded) == text);
+    REQUIRE(loaded.curves.count[0] == 5);
+    CHECK(loaded.curves.count[1] == 0);
+    REQUIRE(loaded.curves.count[3] == 2);
+    for (std::size_t i = 0; i < 5; ++i) {
+        CHECK(loaded.curves.points[0][i].x == soft[i].x);
+        CHECK(loaded.curves.points[0][i].y == soft[i].y);
+        CHECK(loaded.curves.points[0][i].tension == soft[i].tension);
+    }
+    json::Value root;
+    REQUIRE(json::parse(text, root).ok);
+    REQUIRE(root.get("curves") != nullptr);
+    CHECK(root.get("curves")->get("shpA")->size() == 5);
+    CHECK(root.get("curves")->get("shpB") == nullptr); // empty curves are omitted
+
+    SECTION("invalid curves are dropped with a warning") {
+        auto bad = text;
+        const auto pos = bad.find("[-0.25, -0.3, 0.4]");
+        REQUIRE(pos != std::string::npos);
+        bad.replace(pos, 18, "[-0.25, -0.3, 0.4], [-0.9, 0, 0]"); // x decreasing
+        Preset q;
+        const auto rq = loadPreset(bad, q);
+        REQUIRE(rq.ok);
+        CHECK(q.curves.count[0] == 0);
+        CHECK_FALSE(rq.warnings.empty());
+    }
+    SECTION("curves are validated on set") {
+        CurveSet cs;
+        const CurvePoint one[] = {{0.0f, 0.0f, 0.0f}};
+        CHECK_FALSE(cs.set(0, one));
+        const CurvePoint loud[] = {{-1.0f, -5.0f, 0.0f}, {1.0f, 5.0f, 0.0f}};
+        CHECK_FALSE(cs.set(1, loud));
+        CHECK_FALSE(cs.set(4, step)); // only four shaper groups
+    }
+    SECTION("the curves enter the render key") {
+        CHECK(hashCurves(p.curves) != hashCurves(CurveSet{}));
+        CHECK(hashCurves(p.curves) == hashCurves(loaded.curves));
+    }
+}
+
 TEST_CASE("preset handoff publishes a loaded preset to the engine snapshot", "[presets][handoff]") {
     PresetHandoff handoff;
     Preset p = randomPreset(9);

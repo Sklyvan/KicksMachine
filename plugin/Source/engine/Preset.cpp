@@ -3,7 +3,9 @@
 #include "engine/Json.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <span>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -56,7 +58,8 @@ std::string pathLikeReason(std::string_view s) {
     return {};
 }
 
-const char* kTopLevel[] = {"format", "schema_version", "metadata", "macros", "params"};
+const char* kTopLevel[] = {"format", "schema_version", "metadata", "macros", "params", "curves"};
+const char* kCurveGroups[] = {"shpA", "shpB", "shpC", "shpD"};
 const char* kMetaFields[] = {"name", "style", "family", "verified", "author", "description", "tags"};
 
 template <std::size_t N>
@@ -174,6 +177,33 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
     }
 }
 
+void readCurves(const Value& curves, CurveSet& out, std::vector<std::string>& warnings) {
+    for (std::size_t i = 0; i < curves.size(); ++i) {
+        const auto& key = curves.keyAt(i);
+        std::size_t group = pid::kNumShaperGroups;
+        for (std::size_t g = 0; g < pid::kNumShaperGroups; ++g)
+            if (key == kCurveGroups[g]) group = g;
+        if (group == pid::kNumShaperGroups) {
+            warnings.push_back("unknown curve group '" + key + "' ignored");
+            continue;
+        }
+        const auto& arr = curves.valueAt(i);
+        std::array<CurvePoint, kMaxCurvePoints> pts{};
+        bool ok = arr.isArray() && arr.size() >= kMinCurvePoints && arr.size() <= kMaxCurvePoints;
+        for (std::size_t p = 0; ok && p < arr.size(); ++p) {
+            const auto& e = arr.at(p);
+            ok = e.isArray() && e.size() == 3 && e.at(0).isNumber() && e.at(1).isNumber() && e.at(2).isNumber();
+            if (ok)
+                pts[p] = {static_cast<float>(e.at(0).asNumber()), static_cast<float>(e.at(1).asNumber()),
+                          static_cast<float>(e.at(2).asNumber())};
+        }
+        if (!ok || !out.set(group, std::span<const CurvePoint>(pts.data(), arr.size())))
+            warnings.push_back("curve '" + key +
+                               "' is invalid (2 to 64 [x, y, tension] points, x in [-1, 1] non-decreasing, "
+                               "|y| <= 4, tension in [-1, 1]); dropped");
+    }
+}
+
 Value writeParamValue(const ParamSpec& spec, float v) {
     switch (spec.type) {
     case ParamType::Bool: return Value(v >= 0.5f);
@@ -280,6 +310,11 @@ PresetResult loadPreset(std::string_view jsonText, Preset& out) {
         tmp.macros = styleMacros(tmp.meta.style);
     }
 
+    if (const auto* curves = root.get("curves")) {
+        if (curves->isObject()) readCurves(*curves, tmp.curves, w);
+        else w.push_back("\"curves\" is not an object; ignored");
+    }
+
     std::string privacy;
     if (!validatePresetText(tmp, privacy)) {
         r.error = privacy;
@@ -334,6 +369,23 @@ std::string savePreset(const Preset& preset) {
     Value params = Value::object();
     for (std::size_t i = 0; i < reg.size(); ++i) params.set(reg[i].key, writeParamValue(reg[i], preset.values.at(i)));
     root.set("params", std::move(params));
+
+    if (!preset.curves.empty()) {
+        Value curves = Value::object();
+        for (std::size_t g = 0; g < pid::kNumShaperGroups; ++g) {
+            if (preset.curves.count[g] == 0) continue;
+            Value pts = Value::array();
+            for (const auto& p : preset.curves.curve(g)) {
+                Value e = Value::array();
+                e.push(Value::fromFloat(p.x));
+                e.push(Value::fromFloat(p.y));
+                e.push(Value::fromFloat(p.tension));
+                pts.push(std::move(e));
+            }
+            curves.set(kCurveGroups[g], std::move(pts));
+        }
+        root.set("curves", std::move(curves));
+    }
     return json::write(root);
 }
 
