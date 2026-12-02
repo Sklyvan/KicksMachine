@@ -411,6 +411,34 @@ void addEffects(Builder& b) {
     b.real(fx(Fx::Output, 3), "out.dcHz", "DC Blocker", "fx.out", U::Hertz, 5.0f, 10.0f, 7.0f, 0.01f, false);
 }
 
+// Schema v2 (D-061 update): position of every routable effect inside its route's chain, slot 20 of
+// the effect's section. Blocks of one route run in ascending position; equal positions run in
+// ascending stable ID (shaper groups, then EQ bells, then effects). Defaults put reverb A before
+// the distortion (BRIEF 4: reverb often before distortion) and the dynamics after it.
+void addEffectPositionsV2(Builder& b) {
+    using pid::Fx;
+    struct Pos {
+        Fx fx;
+        const char* key;
+        const char* label;
+        int def;
+    };
+    constexpr Pos kPositions[] = {
+        {Fx::Flanger, "flanger", "Flanger", 4},   {Fx::RingMod, "ring", "Ring Mod", 4},
+        {Fx::Disperser, "disperser", "Disperser", 4}, {Fx::Phaser, "phaser", "Phaser", 4},
+        {Fx::Resonator, "resonator", "Resonator", 4}, {Fx::Vocoder, "vocoder", "Vocoder", 4},
+        {Fx::Formant, "formant", "Formant", 4},   {Fx::ReverbA, "revA", "Reverb A", 0},
+        {Fx::ReverbB, "revB", "Reverb B", 7},     {Fx::Multiband, "mb", "Multiband", 6},
+        {Fx::Transient, "transient", "Transient", 6},
+    };
+    for (const auto& p : kPositions) {
+        const std::string k = p.key;
+        b.integer(pid::fx(p.fx, pid::kFxPosition), k + ".position", std::string(p.label) + " Position", "fx." + k,
+                  ParamUnit::None, 0, 7, p.def)
+            .since = 2;
+    }
+}
+
 void addRetrigger(Builder& b) {
     using U = ParamUnit;
     using S = pid::RetrigSlot;
@@ -443,6 +471,7 @@ std::vector<ParamSpec> buildSpecs() {
     addEffects(b);
     addRetrigger(b);
     addMacros(b);
+    addEffectPositionsV2(b); // appended in schema v2; IDs sort into their sections
     return std::move(b.specs);
 }
 
@@ -456,11 +485,19 @@ const char* typeName(ParamType t) {
     return "float";
 }
 
-double stepScale(float step) {
+double computeInvStep(float step) {
     // Display steps are powers of ten below 1: work with the integer reciprocal so quantised values
     // are the nearest floats to short decimals (0.25, not 0.25000001).
     return step < 1.0f ? std::round(1.0 / static_cast<double>(step)) : 0.0;
 }
+
+/// Cached reciprocal (set in finalise); specs built by hand fall back to computing it.
+inline double stepScale(const ParamSpec& spec) noexcept {
+    if (spec.invStep > 0.0 || spec.step >= 1.0f) return spec.invStep;
+    return computeInvStep(spec.step);
+}
+
+const char* scaleName(ParamScale s) { return s == ParamScale::Log ? "log" : "linear"; }
 
 } // namespace
 
@@ -488,7 +525,8 @@ void ParamRegistry::finalise() {
     internal_.clear();
     byKey_.clear();
     for (std::size_t i = 0; i < specs_.size(); ++i) {
-        const auto& p = specs_[i];
+        auto& p = specs_[i];
+        p.invStep = computeInvStep(p.step);
         if (p.id < kMaxParamId && byId_[p.id] == 0xFFFF) byId_[p.id] = static_cast<std::uint16_t>(i);
         (p.automatable ? automatable_ : internal_).push_back(i);
         byKey_.emplace_back(p.key, i);
@@ -527,13 +565,13 @@ float sanitise(const ParamSpec& spec, float value) noexcept {
 
 std::int64_t quantisedSteps(const ParamSpec& spec, float value) noexcept {
     const double v = static_cast<double>(sanitise(spec, value));
-    const double inv = stepScale(spec.step);
+    const double inv = stepScale(spec);
     return inv > 0.0 ? std::llround(v * inv) : std::llround(v / static_cast<double>(spec.step));
 }
 
 float quantise(const ParamSpec& spec, float value) noexcept {
     const auto n = static_cast<double>(quantisedSteps(spec, value));
-    const double inv = stepScale(spec.step);
+    const double inv = stepScale(spec);
     const double q = inv > 0.0 ? n / inv : n * static_cast<double>(spec.step);
     const float f = std::clamp(static_cast<float>(q), spec.min, spec.max);
     return f == 0.0f ? 0.0f : f;
@@ -566,6 +604,7 @@ std::string schemaSnapshotJson(const ParamRegistry& registry) {
         e.set("id", static_cast<int>(p.id));
         e.set("key", p.key);
         e.set("type", typeName(p.type));
+        e.set("scale", scaleName(p.scale));
         e.set("automatable", p.automatable);
         e.set("min", Value::fromFloat(p.min));
         e.set("max", Value::fromFloat(p.max));
@@ -601,6 +640,16 @@ std::vector<std::string> checkSchemaCompatible(std::string_view frozenSnapshotJs
     if (kParamSchemaVersion < frozenVersion)
         errors.push_back("kParamSchemaVersion is below the frozen schema version");
 
+    // Duplicates in the current list: lookups would silently resolve to only one of them.
+    {
+        std::set<ParamId> seenIds;
+        std::set<std::string> seenKeys;
+        for (const auto& p : current.all()) {
+            if (!seenIds.insert(p.id).second) errors.push_back("duplicate param ID " + std::to_string(p.id));
+            if (!seenKeys.insert(p.key).second) errors.push_back("duplicate param key '" + p.key + "'");
+        }
+    }
+
     std::set<ParamId> frozenIds;
     for (std::size_t i = 0; i < params->size(); ++i) {
         const auto& e = params->at(i);
@@ -623,11 +672,17 @@ std::vector<std::string> checkSchemaCompatible(std::string_view frozenSnapshotJs
         if (p->key != key->asString()) errors.push_back(where + " changed its key to '" + p->key + "'");
         if (typeName(p->type) != type->asString()) errors.push_back(where + " changed its type");
         if (p->automatable != automatable->asBool()) errors.push_back(where + " changed its automatable flag");
+        if (const auto* since = e.get("since"); since && static_cast<int>(since->asNumber()) != p->since)
+            errors.push_back(where + " changed its since version");
+        if (const auto* scale = e.get("scale"); scale && scale->asString() != scaleName(p->scale))
+            errors.push_back(where + " changed its scale");
         const auto* mn = e.get("min");
         const auto* mx = e.get("max");
         if (p->automatable && p->type != ParamType::Choice && mn && mx &&
             (p->min != static_cast<float>(mn->asNumber()) || p->max != static_cast<float>(mx->asNumber())))
             errors.push_back(where + " changed the range of an automatable parameter");
+        if (const auto* step = e.get("step"); p->automatable && step && p->step != static_cast<float>(step->asNumber()))
+            errors.push_back(where + " changed the step of an automatable parameter");
         if (const auto* ch = e.get("choices")) {
             if (p->choices.size() < ch->size()) {
                 errors.push_back(where + " lost choices");
@@ -652,6 +707,66 @@ std::vector<std::string> checkSchemaCompatible(std::string_view frozenSnapshotJs
     for (const auto& p : current.all())
         if (!frozenIds.count(p.id) && frozenKeys.count(p.key))
             errors.push_back("new param " + std::to_string(p.id) + " reuses the frozen key '" + p.key + "'");
+    return errors;
+}
+
+std::string schemaAttributesJson(const ParamRegistry& registry, std::uint16_t maxSince) {
+    using json::Value;
+    Value root = Value::object();
+    root.set("format", "kicksmachine.param-attributes");
+    root.set("schema_version", static_cast<int>(maxSince));
+    Value params = Value::array();
+    for (const auto& p : registry.all()) {
+        if (p.since > maxSince) continue;
+        Value e = Value::object();
+        e.set("id", static_cast<int>(p.id));
+        e.set("key", p.key);
+        e.set("scale", scaleName(p.scale));
+        e.set("since", static_cast<int>(p.since));
+        e.set("step", Value::fromFloat(p.step));
+        e.set("automatable", p.automatable);
+        params.push(std::move(e));
+    }
+    root.set("params", std::move(params));
+    return json::write(root);
+}
+
+std::vector<std::string> checkFrozenAttributes(std::string_view attributesJson, const ParamRegistry& current) {
+    std::vector<std::string> errors;
+    json::Value root;
+    const auto r = json::parse(attributesJson, root);
+    if (!r.ok) {
+        errors.push_back("attribute pin is not valid JSON: " + r.error);
+        return errors;
+    }
+    const auto* params = root.get("params");
+    if (!params || !params->isArray()) {
+        errors.push_back("attribute pin lacks params");
+        return errors;
+    }
+    for (std::size_t i = 0; i < params->size(); ++i) {
+        const auto& e = params->at(i);
+        const auto* id = e.get("id");
+        const auto* scale = e.get("scale");
+        const auto* since = e.get("since");
+        const auto* step = e.get("step");
+        if (!id || !scale || !since || !step) {
+            errors.push_back("attribute entry " + std::to_string(i) + " is incomplete");
+            continue;
+        }
+        const auto pidValue = static_cast<ParamId>(id->asNumber());
+        const auto* p = current.find(pidValue);
+        const std::string where = "pinned param " + std::to_string(pidValue);
+        if (!p) {
+            errors.push_back(where + " was removed or renumbered");
+            continue;
+        }
+        if (scale->asString() != scaleName(p->scale)) errors.push_back(where + " '" + p->key + "' changed its scale");
+        if (static_cast<int>(since->asNumber()) != p->since)
+            errors.push_back(where + " '" + p->key + "' changed its since version");
+        if (p->automatable && p->step != static_cast<float>(step->asNumber()))
+            errors.push_back(where + " '" + p->key + "' changed the step of an automatable parameter");
+    }
     return errors;
 }
 

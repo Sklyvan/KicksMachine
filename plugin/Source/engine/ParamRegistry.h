@@ -25,7 +25,8 @@ namespace km::engine {
 
 /// Parameter schema version. Bump when parameters are appended; never when reordering (which is
 /// forbidden). Recorded in presets and in the frozen snapshot (P3-PAR-002).
-inline constexpr std::uint16_t kParamSchemaVersion = 1;
+/// v1: initial freeze (D-063). v2: chain position for every routable effect (D-061 update).
+inline constexpr std::uint16_t kParamSchemaVersion = 2;
 inline constexpr std::size_t kMaxParams = 1024;
 inline constexpr std::size_t kMaxAutomatable = 256;
 
@@ -61,6 +62,7 @@ struct ParamSpec {
     bool keyed = true;           ///< part of the render cache key (false: playback-only or macro)
     std::uint16_t since = 1;     ///< schema version that added it
     std::vector<std::string> choices; ///< Choice only: index = value
+    double invStep = 0.0; ///< round(1 / step) for steps below 1, else 0; set by the registry (finalise)
 };
 
 class ParamRegistry {
@@ -108,15 +110,26 @@ std::int64_t quantisedSteps(const ParamSpec& spec, float value) noexcept;
 float toNormalised(const ParamSpec& spec, float value) noexcept;
 float fromNormalised(const ParamSpec& spec, float normalised) noexcept;
 
-/// Machine-readable schema (id, key, type, range, flags, since) as canonical JSON. Used for the
-/// frozen snapshot (tests/golden/param_schema_v1.json) and by the preset fitter.
+/// Machine-readable schema (id, key, type, scale, range, flags, since) as canonical JSON. Used for
+/// the frozen snapshots (tests/golden/param_schema_v<N>.json) and by the preset fitter.
 std::string schemaSnapshotJson(const ParamRegistry& registry);
 
+/// Attribute pin (id, key, scale, since, step) of every parameter with since <= maxSince. Written
+/// once per frozen version as tests/golden/param_schema_v<N>_attrs.json (D-063 update).
+std::string schemaAttributesJson(const ParamRegistry& registry, std::uint16_t maxSince);
+
 /// Compatibility of `current` against a frozen snapshot (as produced by schemaSnapshotJson):
-/// every frozen parameter must still exist with the same ID, key, type and automatable flag, an
-/// automatable parameter keeps its exact range, a Choice keeps its choices as a prefix, and every
-/// parameter not in the snapshot must have `since` above the snapshot's schema version and an ID
-/// the snapshot never used. Returns the list of violations (empty when compatible).
+/// - `current` has no duplicate ID or key;
+/// - every frozen parameter still exists with the same ID, key, type, automatable flag and since,
+///   the same scale (when the snapshot records it), and, when automatable, the exact range and step;
+/// - a Choice keeps its choices as a prefix;
+/// - every parameter not in the snapshot has `since` above the snapshot's schema version (and not
+///   above kParamSchemaVersion) and does not reuse a frozen key.
+/// Returns the list of violations (empty when compatible).
 std::vector<std::string> checkSchemaCompatible(std::string_view frozenSnapshotJson, const ParamRegistry& current);
+
+/// Checks an attribute pin (schemaAttributesJson): scale and since of every pinned parameter, and
+/// the step of the automatable ones. Returns the violations.
+std::vector<std::string> checkFrozenAttributes(std::string_view attributesJson, const ParamRegistry& current);
 
 } // namespace km::engine

@@ -157,6 +157,20 @@ TEST_CASE("quantise, sanitise and host normalisation", "[params]") {
     CHECK(quantisedSteps(gain, 3.14159f) != quantisedSteps(gain, 3.16f));
 }
 
+TEST_CASE("the inverse display step is computed once when the registry is built", "[params]") {
+    // Review finding 8: quantise() recomputed round(1 / step) for every parameter on every call.
+    for (const auto& p : ParamRegistry::instance().all()) {
+        INFO(p.key);
+        if (p.step < 1.0f) CHECK(p.invStep == std::round(1.0 / static_cast<double>(p.step)));
+        else CHECK(p.invStep == 0.0);
+    }
+    ParamSpec manual; // never finalised: quantise still works from the step
+    manual.min = 0.0f;
+    manual.max = 10.0f;
+    manual.step = 0.01f;
+    CHECK(quantise(manual, 1.23456f) == 1.23f);
+}
+
 TEST_CASE("parameter values default, clamp and copy without allocation", "[params]") {
     ParamValues v;
     const auto& reg = ParamRegistry::instance();

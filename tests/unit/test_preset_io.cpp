@@ -129,7 +129,8 @@ TEST_CASE("unknown fields, newer schema versions and out-of-range values are tol
         CHECK(savePreset(p) == canonical);
     }
     SECTION("newer schema version loads with a warning") {
-        auto text = replaceOnce(canonical, "\"schema_version\": 1", "\"schema_version\": 7");
+        auto text = replaceOnce(canonical, "\"schema_version\": " + std::to_string(kParamSchemaVersion),
+                                "\"schema_version\": " + std::to_string(kParamSchemaVersion + 5));
         Preset p;
         const auto r = loadPreset(text, p);
         REQUIRE(r.ok);

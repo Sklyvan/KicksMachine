@@ -143,6 +143,7 @@ constexpr ParamId macro(std::uint32_t index) noexcept { return 7000u + index; }
 // Effect slots used by engine code (the remaining ones are listed in ParamRegistry.cpp).
 inline constexpr std::uint32_t kFxEnabled = 0;
 inline constexpr std::uint32_t kFxRoute = 1;
+inline constexpr std::uint32_t kFxPosition = 20; ///< schema v2: order inside the route's chain
 inline constexpr std::uint32_t kBusClipDrive = 2;
 inline constexpr std::uint32_t kBusClipCeiling = 3;
 

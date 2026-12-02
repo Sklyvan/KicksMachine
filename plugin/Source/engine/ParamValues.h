@@ -45,9 +45,14 @@ public:
     /// key built from the same snapshot is exact).
     [[nodiscard]] ParamValues quantised() const noexcept {
         ParamValues q = *this;
-        const auto& reg = ParamRegistry::instance();
-        for (std::size_t i = 0; i < reg.size(); ++i) q.values_[i] = quantise(reg[i], values_[i]);
+        q.assignQuantised(*this);
         return q;
+    }
+    /// In place: this = src.quantised(), without the intermediate copy (KickVoice::setParams).
+    void assignQuantised(const ParamValues& src) noexcept {
+        const auto& reg = ParamRegistry::instance();
+        const std::size_t n = reg.size();
+        for (std::size_t i = 0; i < n; ++i) values_[i] = quantise(reg[i], src.values_[i]);
     }
 
     friend bool operator==(const ParamValues& a, const ParamValues& b) noexcept { return a.values_ == b.values_; }

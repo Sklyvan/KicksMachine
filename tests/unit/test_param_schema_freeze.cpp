@@ -95,9 +95,104 @@ TEST_CASE("re-keying or retyping a parameter fails the freeze check", "[params][
     }
 }
 
+namespace {
+std::string goldenFile(const char* name) { return readFile(std::string(KM_GOLDEN_DIR) + "/" + name); }
+
+/// Every frozen snapshot this build must stay compatible with.
+std::vector<std::string> frozenSnapshots() {
+    return {goldenFile("param_schema_v1.json"), goldenFile("param_schema_v2.json")};
+}
+
+std::vector<std::string> allViolations(const ParamRegistry& reg) {
+    std::vector<std::string> errors;
+    for (const auto& snap : frozenSnapshots()) {
+        auto e = checkSchemaCompatible(snap, reg);
+        errors.insert(errors.end(), e.begin(), e.end());
+    }
+    auto e = checkFrozenAttributes(goldenFile("param_schema_v1_attrs.json"), reg);
+    errors.insert(errors.end(), e.begin(), e.end());
+    return errors;
+}
+
+template <typename F>
+std::vector<std::string> violationsAfter(F&& mutate) {
+    auto specs = currentSpecs();
+    mutate(specs);
+    return allViolations(ParamRegistry::fromSpecs(std::move(specs)));
+}
+} // namespace
+
+TEST_CASE("current registry passes every frozen snapshot and the v1 attribute pin", "[params][schema]") {
+    for (const auto& snap : frozenSnapshots()) REQUIRE_FALSE(snap.empty());
+    REQUIRE_FALSE(goldenFile("param_schema_v1_attrs.json").empty());
+    const auto errors = allViolations(ParamRegistry::instance());
+    INFO(joined(errors));
+    CHECK(errors.empty());
+    json::Value v2;
+    REQUIRE(json::parse(goldenFile("param_schema_v2.json"), v2).ok);
+    CHECK(static_cast<int>(v2.get("schema_version")->asNumber()) == 2);
+    CHECK(kParamSchemaVersion == 2);
+}
+
+TEST_CASE("the freeze pins scale, since and the step of automatable parameters", "[params][schema]") {
+    // Review finding 4: these changes used to pass the freeze check.
+    CHECK_FALSE(violationsAfter([](auto& s) {
+                    for (auto& p : s)
+                        if (p.key == "eq07.freq") p.scale = ParamScale::Linear;
+                }).empty());
+    CHECK_FALSE(violationsAfter([](auto& s) {
+                    for (auto& p : s)
+                        if (p.key == "tail.level") p.step = 1.0f;
+                }).empty());
+    CHECK_FALSE(violationsAfter([](auto& s) {
+                    for (auto& p : s)
+                        if (p.key == "tail.level") p.since = 2;
+                }).empty());
+    CHECK_FALSE(violationsAfter([](auto& s) {
+                    for (auto& p : s)
+                        if (p.key == "flanger.position") p.since = 3;
+                }).empty());
+    // The step of an internal parameter may change (display resolution only).
+    CHECK(violationsAfter([](auto& s) {
+              for (auto& p : s)
+                  if (p.key == "lane1.p1.time") p.step = 0.01f;
+          }).empty());
+}
+
+TEST_CASE("a duplicate ID is rejected", "[params][schema]") {
+    CHECK_FALSE(violationsAfter([](auto& s) {
+                    ParamSpec extra = s[10];
+                    extra.key = "dup.key";
+                    extra.since = kParamSchemaVersion;
+                    s.push_back(extra);
+                }).empty());
+}
+
+TEST_CASE("schema v2 appends a chain position for every routable effect", "[params][schema]") {
+    // Review finding 5: effects had a route but no order inside the chain.
+    const auto& reg = ParamRegistry::instance();
+    for (const char* fx : {"flanger", "ring", "disperser", "phaser", "resonator", "vocoder", "formant", "revA", "revB",
+                           "mb", "transient"}) {
+        INFO(fx);
+        const auto* route = reg.find(std::string(fx) + ".route");
+        const auto* pos = reg.find(std::string(fx) + ".position");
+        REQUIRE(route != nullptr);
+        REQUIRE(pos != nullptr);
+        CHECK(pos->since == 2);
+        CHECK_FALSE(pos->automatable);
+        CHECK(pos->type == ParamType::Int);
+        CHECK(pos->min == 0.0f);
+        CHECK(pos->max == 7.0f);
+        CHECK(pos->id == route->id + 19); // slot 20 of the effect's section
+    }
+    // Shaper groups and EQ bells already had positions in v1.
+    CHECK(reg.find("shpA.position")->since == 1);
+    CHECK(reg.find("eq01.position")->since == 1);
+}
+
 TEST_CASE("adding a parameter appends a new ID only", "[params][schema]") {
     ParamSpec added;
-    added.id = pid::fx(pid::Fx::Flanger, 20); // a free slot in the flanger section
+    added.id = pid::fx(pid::Fx::Flanger, 30); // a free slot in the flanger section (20 is flanger.position)
     added.key = "flanger.spread";
     added.name = "Flanger Spread";
     added.group = "fx.flanger";
@@ -111,7 +206,7 @@ TEST_CASE("adding a parameter appends a new ID only", "[params][schema]") {
         auto specs = currentSpecs();
         added.since = 2;
         specs.push_back(added);
-        // kParamSchemaVersion is still 1 in this build, so only the 'since above current' rule fires.
+        // Against v1 the only rule that may fire is 'since above kParamSchemaVersion'.
         const auto errors = checkSchemaCompatible(frozenSnapshot(), ParamRegistry::fromSpecs(std::move(specs)));
         for (const auto& e : errors) CHECK(e.find("above kParamSchemaVersion") != std::string::npos);
     }
