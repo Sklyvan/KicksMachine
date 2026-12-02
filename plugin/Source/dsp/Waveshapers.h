@@ -1,0 +1,323 @@
+#pragma once
+// Remaining memoryless shapers (BRIEF 6.1 "clippers and shapers", feature P3-DSP-004): diode,
+// waveshaper with selectable curves, inflator curve, half-sine, wavefolder and bitcrusher.
+// Used by: every layer's clip/drive chain (all styles).
+//
+// Each shaper is a small value type with f (transfer curve), F (first antiderivative) and F2
+// (second antiderivative), so it runs under Adaa1 (live), Adaa2 (reference) and inside a
+// NonlinearStage (BRIEF 6.2; skill adaa-and-oversampling-rules). Antiderivatives are closed form,
+// exact up to double rounding; derivations are next to each function and checked against
+// numerical integration in tests/unit/test_waveshapers.cpp. Parameters are set from the control
+// side (per block) through ShaperStage::setShaper(), which keeps the ADAA state consistent.
+// Only `Diode` is asymmetric (kAsymmetric): NonlinearStage adds a DC blocker after it.
+// DECISIONS D-040 (curve definitions) and D-041 (bitcrusher scope).
+
+#include "dsp/Shapers.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace km::dsp::shape {
+
+namespace detail {
+inline double sgn(double x) noexcept { return x < 0.0 ? -1.0 : 1.0; }
+} // namespace detail
+
+/// Arctangent soft clip scaled to unit slope at 0 and +-1 asymptotes: f = atan(c x) / c, c = pi/2.
+struct Atan {
+    static constexpr double c = 0.5 * std::numbers::pi;
+    /// Unscaled antiderivatives of atan(u): A = u atan u - ln(1 + u^2) / 2,
+    /// A2 = (u^2 - 1)/2 atan u + u/2 - u/2 ln(1 + u^2) (A2' = A).
+    static double A(double u) noexcept { return u * std::atan(u) - 0.5 * std::log1p(u * u); }
+    static double A2(double u) noexcept {
+        return 0.5 * (u * u - 1.0) * std::atan(u) + 0.5 * u - 0.5 * u * std::log1p(u * u);
+    }
+    static double f(double x) noexcept { return std::atan(c * x) / c; }
+    static double F(double x) noexcept { return A(c * x) / (c * c); }
+    static double F2(double x) noexcept { return A2(c * x) / (c * c * c); }
+};
+
+/// Algebraic soft clip x / sqrt(1 + x^2).
+struct Algebraic {
+    static double f(double x) noexcept { return x / std::sqrt(1.0 + x * x); }
+    /// sqrt(1 + x^2) - 1, written without cancellation near 0.
+    static double F(double x) noexcept {
+        const double r = std::sqrt(1.0 + x * x);
+        return x * x / (r + 1.0);
+    }
+    /// (x sqrt(1 + x^2) + asinh x) / 2 - x.
+    static double F2(double x) noexcept { return 0.5 * (x * std::sqrt(1.0 + x * x) + std::asinh(x)) - x; }
+};
+
+/// Waveshaper with a selectable analytic curve (all odd). Per-sample switch, no virtual dispatch.
+struct Waveshaper {
+    enum class Curve { Tanh, Atan, Algebraic, Cubic, HardClip };
+
+    void setCurve(Curve c) noexcept { curve = c; }
+
+    double f(double x) const noexcept {
+        switch (curve) {
+        case Curve::Tanh: return Tanh::f(x);
+        case Curve::Atan: return Atan::f(x);
+        case Curve::Algebraic: return Algebraic::f(x);
+        case Curve::Cubic: return Cubic::f(x);
+        case Curve::HardClip: return HardClip::f(x);
+        }
+        return x;
+    }
+    double F(double x) const noexcept {
+        switch (curve) {
+        case Curve::Tanh: return Tanh::F(x);
+        case Curve::Atan: return Atan::F(x);
+        case Curve::Algebraic: return Algebraic::F(x);
+        case Curve::Cubic: return Cubic::F(x);
+        case Curve::HardClip: return HardClip::F(x);
+        }
+        return 0.5 * x * x;
+    }
+    double F2(double x) const noexcept {
+        switch (curve) {
+        case Curve::Tanh: return Tanh::F2(x);
+        case Curve::Atan: return Atan::F2(x);
+        case Curve::Algebraic: return Algebraic::F2(x);
+        case Curve::Cubic: return Cubic::F2(x);
+        case Curve::HardClip: return HardClip::F2(x);
+        }
+        return x * x * x / 6.0;
+    }
+
+    Curve curve = Curve::Tanh;
+};
+
+/// Diode-style asymmetric soft clip: the forward (positive) half saturates at +1 like tanh, the
+/// reverse half is softer and saturates at -1/a: f = tanh(x) for x >= 0, tanh(a x)/a for x < 0,
+/// a = 1 - 0.8 asymmetry. Slope 1 and curvature 0 on both sides of 0 (C2). Generates even
+/// harmonics and DC, hence kAsymmetric.
+struct Diode {
+    static constexpr bool kAsymmetric = true;
+
+    /// asymmetry in [0, 1]: 0 is a symmetric tanh, 1 lets the negative half reach -5.
+    void setAsymmetry(double asymmetry) noexcept { a = 1.0 - 0.8 * std::clamp(asymmetry, 0.0, 1.0); }
+
+    double f(double x) const noexcept { return x >= 0.0 ? std::tanh(x) : std::tanh(a * x) / a; }
+    double F(double x) const noexcept { return x >= 0.0 ? Tanh::F(x) : Tanh::F(a * x) / (a * a); }
+    double F2(double x) const noexcept { return x >= 0.0 ? Tanh::F2(x) : Tanh::F2(a * x) / (a * a * a); }
+
+    double a = 0.6;
+};
+
+/// Half-sine shaper: half a period of a sine as the transfer curve, f = sin(pi x / 2) on [-1, 1],
+/// +-1 beyond. Unity-gain-ish soft clip whose slope reaches 0 exactly at the knee (C1), so it is
+/// smoother than the hard clip and, unlike the sine fold, never folds back.
+struct HalfSine {
+    static constexpr double c = 0.5 * std::numbers::pi;
+
+    static double f(double x) noexcept { return std::abs(x) <= 1.0 ? std::sin(c * x) : detail::sgn(x); }
+    /// (1 - cos(c s)) / c = 2 sin^2(c s / 2) / c for s = |x| <= 1; 1/c + (s - 1) beyond (even).
+    static double F(double x) noexcept {
+        const double s = std::abs(x);
+        if (s <= 1.0) {
+            const double h = std::sin(0.5 * c * s);
+            return 2.0 * h * h / c;
+        }
+        return 1.0 / c + (s - 1.0);
+    }
+    /// (s - sin(c s)/c) / c inside; G2(1) + (s - 1)/c + (s - 1)^2/2 beyond, G2(1) = 1/c - 1/c^2 (odd).
+    static double F2(double x) noexcept {
+        const double s = std::abs(x);
+        double g;
+        if (s <= 1.0) {
+            g = (s - std::sin(c * s) / c) / c;
+        } else {
+            const double t = s - 1.0;
+            g = (1.0 / c - 1.0 / (c * c)) + t / c + 0.5 * t * t;
+        }
+        return x < 0.0 ? -g : g;
+    }
+};
+
+/// Inflator curve (the widely used open reverse-engineering of the Oxford Inflator transfer curve):
+/// on s = |x| < 1, g(s) = A s + B s^2 + C s^3 - D (s^2 - 2 s^3 + s^4) with
+/// A = 1.5 + curve, B = -2 curve, C = curve - 0.5, D = 1/16 - curve/4 + curve^2/4; g(1) = 1, g'(1) = 0.
+/// f = (1 - effect) clamp(x) + effect sign(x) g(|clamp(x)|): input clipped at 0 dBFS (the
+/// original's clip switch, always on so the output is bounded), odd, C1 at the knee.
+struct Inflator {
+    Inflator() noexcept { update(); }
+
+    /// curve in [-0.5, 0.5] (the original's -50..+50 %), effect in [0, 1] (dry/wet of the curve).
+    void setCurve(double curve) noexcept {
+        curve_ = std::clamp(curve, -0.5, 0.5);
+        update();
+    }
+    void setEffect(double effect) noexcept { e_ = std::clamp(effect, 0.0, 1.0); }
+
+    double f(double x) const noexcept {
+        const double s = std::abs(x);
+        const double wet = s < 1.0 ? s * (k1_ + s * (k2_ + s * (k3_ + s * k4_))) : 1.0;
+        return (1.0 - e_) * HardClip::f(x) + e_ * detail::sgn(x) * wet;
+    }
+    double F(double x) const noexcept { return (1.0 - e_) * HardClip::F(x) + e_ * G(std::abs(x)); }
+    double F2(double x) const noexcept {
+        const double g = G2(std::abs(x));
+        return (1.0 - e_) * HardClip::F2(x) + e_ * (x < 0.0 ? -g : g);
+    }
+
+private:
+    void update() noexcept {
+        const double c = curve_;
+        const double A = 1.5 + c, B = -2.0 * c, C = c - 0.5, D = 0.0625 - 0.25 * c + 0.25 * c * c;
+        // g(s) = k1 s + k2 s^2 + k3 s^3 + k4 s^4
+        k1_ = A;
+        k2_ = B - D;
+        k3_ = C + 2.0 * D;
+        k4_ = -D;
+        G1_ = Gin(1.0);
+        G21_ = G2in(1.0);
+    }
+    /// Antiderivatives of the wet half-curve g on [0, 1).
+    double Gin(double s) const noexcept {
+        return s * s * (k1_ / 2.0 + s * (k2_ / 3.0 + s * (k3_ / 4.0 + s * k4_ / 5.0)));
+    }
+    double G2in(double s) const noexcept {
+        return s * s * s * (k1_ / 6.0 + s * (k2_ / 12.0 + s * (k3_ / 20.0 + s * k4_ / 30.0)));
+    }
+    /// Even antiderivative of the wet curve (g = 1 beyond the knee).
+    double G(double s) const noexcept { return s < 1.0 ? Gin(s) : G1_ + (s - 1.0); }
+    /// Second antiderivative for s >= 0 (made odd by the caller).
+    double G2(double s) const noexcept {
+        if (s < 1.0) return G2in(s);
+        const double t = s - 1.0;
+        return G21_ + G1_ * t + 0.5 * t * t;
+    }
+
+    double curve_ = 0.0, e_ = 1.0;
+    double k1_ = 0.0, k2_ = 0.0, k3_ = 0.0, k4_ = 0.0, G1_ = 0.0, G21_ = 0.0;
+};
+
+/// Triangle wavefolder with rounded corners: reflects the signal at +-1 (period 4, odd).
+/// softness h in [0.25, 1] rounds every fold corner with a parabola over |d| < h around it (the
+/// triangle convolved with a box of width 2h, so the curve is C1 and its harmonics fall like 1/k^3
+/// instead of 1/k^2). h = 1 is all parabolas, close to a sine fold. Peaks reach 1 - h/2. The
+/// floor 0.25 keeps the aliasing gate at +12 dB drive (the sharp triangle, h = 0, reaches only
+/// -77 dBFS reference / -58 dBFS live HQ at 16 to 20 kHz). DECISIONS D-042.
+/// With u = x + 1 = 4 n + p (p in [0, 4)), one period is five polynomial segments in p; F and F2
+/// are their exact integrals: F(x) = Phi1(p) (f has zero mean), F2(x) = n Gp + Phi2(p) with Gp the
+/// integral of Phi1 over one period.
+struct Wavefolder {
+    Wavefolder() noexcept { setSoftness(0.5); }
+
+    static constexpr double kMinSoftness = 0.25;
+
+    void setSoftness(double softness) noexcept {
+        const double h = std::clamp(softness, kMinSoftness, 1.0);
+        // f on each segment as a0 + a1 t + a2 t^2, t = p - start.
+        const double c = h > 0.0 ? 0.5 / h : 0.0;
+        const double starts[kSegs] = {0.0, h, 2.0 - h, 2.0 + h, 4.0 - h};
+        const double a[kSegs][3] = {{-1.0 + 0.5 * h, 0.0, c},  // valley at p = 0 (right half)
+                                    {-1.0 + h, 1.0, 0.0},      // rising edge
+                                    {1.0 - h, 1.0, -c},        // peak at p = 2
+                                    {1.0 - h, -1.0, 0.0},      // falling edge
+                                    {-1.0 + h, -1.0, c}};      // valley at p = 4 (left half)
+        double F = 0.0, G = 0.0;
+        for (int k = 0; k < kSegs; ++k) {
+            Seg& s = seg_[k];
+            s.start = starts[k];
+            s.a0 = a[k][0];
+            s.a1 = a[k][1];
+            s.a2 = a[k][2];
+            s.F0 = F;
+            s.G0 = G;
+            const double w = (k + 1 < kSegs ? starts[k + 1] : 4.0) - starts[k];
+            G = s.Phi2(w);
+            F = s.Phi1(w);
+        }
+        Gp_ = G; // integral of F over one period: F2 drifts by Gp per period
+    }
+
+    double f(double x) const noexcept {
+        double n, p;
+        const Seg& s = locate(x, n, p);
+        const double t = p - s.start;
+        return s.a0 + t * (s.a1 + t * s.a2);
+    }
+    double F(double x) const noexcept {
+        double n, p;
+        const Seg& s = locate(x, n, p);
+        return s.Phi1(p - s.start);
+    }
+    double F2(double x) const noexcept {
+        double n, p;
+        const Seg& s = locate(x, n, p);
+        return n * Gp_ + s.Phi2(p - s.start);
+    }
+
+private:
+    static constexpr int kSegs = 5;
+    struct Seg {
+        double start = 0.0, a0 = 0.0, a1 = 0.0, a2 = 0.0, F0 = 0.0, G0 = 0.0;
+        double Phi1(double t) const noexcept { return F0 + t * (a0 + t * (a1 / 2.0 + t * a2 / 3.0)); }
+        double Phi2(double t) const noexcept { return G0 + t * (F0 + t * (a0 / 2.0 + t * (a1 / 6.0 + t * a2 / 12.0))); }
+    };
+
+    const Seg& locate(double x, double& n, double& p) const noexcept {
+        const double u = x + 1.0;
+        n = std::floor(u * 0.25);
+        p = std::clamp(u - 4.0 * n, 0.0, 4.0); // clamp: rounding guard
+        int k = kSegs - 1;
+        while (k > 0 && p < seg_[k].start) --k;
+        return seg_[k];
+    }
+
+    Seg seg_[kSegs]{};
+    double Gp_ = 0.0;
+};
+
+/// Bitcrusher pre-quantiser: f = Q(clamp(x, -1, 1)), Q(v) = round(v L) / L, L = 2^(bits - 1)
+/// (round half away from zero, so Q is odd). Bit-depth reduction only: sample-rate reduction has
+/// memory and is not a memoryless shaper (D-041).
+/// With u = v - Q(v) (|u| <= q/2, q = 1/L), for |x| <= 1:
+///   F = x^2/2 - u^2/2                  (the error t - Q(t) integrates to u^2/2 over whole steps)
+///   F2 = x^3/6 - Q(x) q^2/24 - u^3/6   (u^2/2 integrates to q^3/24 per step)
+/// and beyond the clip point both continue with the constant level Q1 = Q(1).
+struct Bitcrusher {
+    Bitcrusher() noexcept { setBits(8.0); }
+
+    /// bits in [1, 24]; fractional values give intermediate level counts.
+    void setBits(double bits) noexcept {
+        L_ = std::exp2(std::clamp(bits, 1.0, 24.0) - 1.0);
+        q_ = 1.0 / L_;
+        Q1_ = quant(1.0);
+        const double u1 = 1.0 - Q1_;
+        F1_ = 0.5 - 0.5 * u1 * u1;
+        F21_ = 1.0 / 6.0 - (Q1_ * q_ * q_ / 24.0 + u1 * u1 * u1 / 6.0);
+    }
+
+    double f(double x) const noexcept { return quant(std::clamp(x, -1.0, 1.0)); }
+    double F(double x) const noexcept {
+        const double s = std::abs(x);
+        if (s <= 1.0) {
+            const double u = x - quant(x);
+            return 0.5 * (x * x - u * u);
+        }
+        return F1_ + Q1_ * (s - 1.0);
+    }
+    double F2(double x) const noexcept {
+        const double s = std::abs(x);
+        if (s <= 1.0) {
+            const double Q = quant(x);
+            const double u = x - Q;
+            return x * x * x / 6.0 - Q * q_ * q_ / 24.0 - u * u * u / 6.0;
+        }
+        const double t = s - 1.0;
+        const double g = F21_ + F1_ * t + 0.5 * Q1_ * t * t;
+        return x < 0.0 ? -g : g;
+    }
+
+private:
+    double quant(double v) const noexcept { return std::round(v * L_) * q_; }
+
+    double L_ = 128.0, q_ = 1.0 / 128.0, Q1_ = 1.0, F1_ = 0.5, F21_ = 1.0 / 6.0;
+};
+
+} // namespace km::dsp::shape

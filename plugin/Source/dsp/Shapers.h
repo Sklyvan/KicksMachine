@@ -14,6 +14,10 @@
 //   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
 // and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
 // Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F).
+// Shapers are small value types: parameterless ones use static members, parameterised ones
+// (Waveshapers.h, DrawnCurve.h) const members; Adaa1/Adaa2 hold an instance and call through it.
+// Optional `static constexpr bool kAsymmetric = true` marks shapers that are not odd, so
+// NonlinearStage adds a DC blocker after them (BRIEF 6.3).
 
 #include <algorithm>
 #include <cmath>
@@ -124,6 +128,13 @@ struct SineFold {
 
 } // namespace shape
 
+/// True when Fn declares itself asymmetric (not odd), i.e. its output needs a DC blocker.
+template <typename Fn>
+constexpr bool shaperIsAsymmetric() noexcept {
+    if constexpr (requires { Fn::kAsymmetric; }) return Fn::kAsymmetric;
+    else return false;
+}
+
 /// Relative epsilon for the ADAA ill-conditioning fallback.
 inline constexpr double kAdaaRelEps = 1.0e-5;
 
@@ -135,19 +146,27 @@ inline bool adaaIllConditioned(double a, double b) noexcept {
 template <typename Fn>
 class Adaa1 {
 public:
+    /// Sets the shaper parameters. Keeps the ADAA state consistent (F of the last input is
+    /// recomputed with the new curve), so a parameter change never produces a spike. Cheap, no allocation.
+    void setShaper(const Fn& fn) noexcept {
+        fn_ = fn;
+        F1_ = fn_.F(x1_);
+    }
+    const Fn& shaper() const noexcept { return fn_; }
+
     void reset() noexcept {
         x1_ = 0.0;
-        F1_ = Fn::F(0.0);
+        F1_ = fn_.F(0.0);
     }
 
     double tick(double x) noexcept {
         const double dx = x - x1_;
-        const double F0 = Fn::F(x);
+        const double F0 = fn_.F(x);
         double y;
         if (std::abs(dx) > kAdaaRelEps * std::max(1.0, std::max(std::abs(x), std::abs(x1_)))) {
             y = (F0 - F1_) / dx;
         } else {
-            y = Fn::f(0.5 * (x + x1_));
+            y = fn_.f(0.5 * (x + x1_));
         }
         x1_ = x;
         F1_ = F0;
@@ -162,6 +181,7 @@ public:
     }
 
 private:
+    Fn fn_{};
     double x1_ = 0.0;
     double F1_ = 0.0;
 };
@@ -173,24 +193,33 @@ private:
 template <typename Fn>
 class Adaa2 {
 public:
+    /// Sets the shaper parameters and recomputes the cached F2(x[n-1]) and D(x[n-1], x[n-2]) with
+    /// the new curve, so a parameter change never produces a spike. Cheap, no allocation.
+    void setShaper(const Fn& fn) noexcept {
+        fn_ = fn;
+        F2x1_ = fn_.F2(x1_);
+        d12_ = adaaIllConditioned(x1_, x2_) ? fn_.F(0.5 * (x1_ + x2_)) : (F2x1_ - fn_.F2(x2_)) / (x1_ - x2_);
+    }
+    const Fn& shaper() const noexcept { return fn_; }
+
     void reset() noexcept {
         x1_ = 0.0;
         x2_ = 0.0;
-        F2x1_ = Fn::F2(0.0);
-        d12_ = Fn::F(0.0); // D(0, 0)
+        F2x1_ = fn_.F2(0.0);
+        d12_ = fn_.F(0.0); // D(0, 0)
     }
 
     double tick(double x) noexcept {
-        const double F2x = Fn::F2(x);
-        const double d01 = adaaIllConditioned(x, x1_) ? Fn::F(0.5 * (x + x1_)) : (F2x - F2x1_) / (x - x1_);
+        const double F2x = fn_.F2(x);
+        const double d01 = adaaIllConditioned(x, x1_) ? fn_.F(0.5 * (x + x1_)) : (F2x - F2x1_) / (x - x1_);
         double y;
         if (!adaaIllConditioned(x, x2_)) {
             y = 2.0 * (d01 - d12_) / (x - x2_);
         } else {
             const double xb = 0.5 * (x + x2_);
             const double d = xb - x1_;
-            y = adaaIllConditioned(xb, x1_) ? Fn::f(0.5 * (xb + x1_))
-                                            : 2.0 / d * (Fn::F(xb) + (F2x1_ - Fn::F2(xb)) / d);
+            y = adaaIllConditioned(xb, x1_) ? fn_.f(0.5 * (xb + x1_))
+                                            : 2.0 / d * (fn_.F(xb) + (F2x1_ - fn_.F2(xb)) / d);
         }
         x2_ = x1_;
         x1_ = x;
@@ -207,6 +236,7 @@ public:
     }
 
 private:
+    Fn fn_{};
     double x1_ = 0.0;
     double x2_ = 0.0;
     double F2x1_ = 0.0;
@@ -215,10 +245,16 @@ private:
 
 /// Naive (non anti-aliased) shaper, used as a reference in tests and inside oversampled feedback paths.
 template <typename Fn>
-inline void processNaive(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+inline void processNaiveWith(const Fn& fn, float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
     for (std::size_t i = 0; i < n; ++i) {
-        data[i] = static_cast<float>(Fn::f(static_cast<double>(data[i]) * drive) * outGain);
+        data[i] = static_cast<float>(fn.f(static_cast<double>(data[i]) * drive) * outGain);
     }
+}
+
+/// Naive shaper for parameterless shapers (default-constructed Fn).
+template <typename Fn>
+inline void processNaive(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+    processNaiveWith(Fn{}, data, n, drive, outGain);
 }
 
 } // namespace km::dsp

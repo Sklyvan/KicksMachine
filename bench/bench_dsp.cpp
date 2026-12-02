@@ -3,6 +3,7 @@
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
 #include "dsp/Shapers.h"
+#include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
 
 #include <benchmark/benchmark.h>
@@ -96,3 +97,26 @@ static void BM_RenderKick2s(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_RenderKick2s)->Unit(benchmark::kMillisecond);
+
+// ---- P3 shapers (P3-DSP-004): one shaper in a NonlinearStage, 128 base-rate samples per iteration.
+// Arg 0: live IIR 4x + ADAA1; 1: reference FIR 8x + ADAA2. Drive 4 (+12 dB).
+template <typename Fn>
+static void BM_P3Shaper(benchmark::State& state) {
+    const bool ref = state.range(0) == 1;
+    km::dsp::NonlinearStage<km::dsp::ShaperStage<Fn>> st;
+    st.template stage<0>().setDrive(4.0f);
+    st.prepare(48000.0, 128, ref ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.8f * static_cast<float>(i % 64) / 64.0f - 0.4f;
+        st.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Diode)->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::HalfSine)->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Inflator)->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Wavefolder)->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Bitcrusher)->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(BM_P3Shaper, km::dsp::shape::Waveshaper)->Arg(0)->Arg(1);

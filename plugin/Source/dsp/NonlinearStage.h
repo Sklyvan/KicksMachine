@@ -9,9 +9,16 @@
 // half samples at the high rate, so the reference FIR round trip stays a whole number of samples).
 // Configure the ADAA order before prepare(): it sets the declared inner delay.
 //
+// A stage may declare `static constexpr bool kAsymmetric = true` (ShaperStage does for asymmetric
+// shapers): the group then runs a DC blocker at the base rate after the down-sampler (BRIEF 6.3).
+// process() sets FTZ/DAZ for its duration (ScopedNoDenormals): the half-band IIRs and the DC
+// blocker are feedback paths with decaying tails.
+//
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): use AdaaOrder::None.
 
+#include "dsp/DcBlocker.h"
+#include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
 #include "dsp/Shapers.h"
 
@@ -47,6 +54,16 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 template <typename Fn>
 class ShaperStage {
 public:
+    static constexpr bool kAsymmetric = shaperIsAsymmetric<Fn>();
+
+    /// Sets the shaper parameters (parameterised shapers). Block rate; keeps the ADAA state consistent.
+    void setShaper(const Fn& fn) noexcept {
+        fn_ = fn;
+        adaa1_.setShaper(fn);
+        adaa2_.setShaper(fn);
+    }
+    const Fn& shaper() const noexcept { return fn_; }
+
     void setOrder(AdaaOrder order) noexcept { order_ = order; }
     AdaaOrder order() const noexcept { return order_; }
     void setDrive(float drive) noexcept { drive_ = drive; }
@@ -62,13 +79,14 @@ public:
 
     void process(float* data, std::size_t n) noexcept {
         switch (order_) {
-        case AdaaOrder::None: processNaive<Fn>(data, n, drive_, gain_); break;
+        case AdaaOrder::None: processNaiveWith(fn_, data, n, drive_, gain_); break;
         case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_); break;
         case AdaaOrder::Second: adaa2_.process(data, n, drive_, gain_); break;
         }
     }
 
 private:
+    Fn fn_{};
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
     AdaaOrder order_ = AdaaOrder::First;
@@ -76,11 +94,20 @@ private:
     float gain_ = 1.0f;
 };
 
+template <typename S>
+constexpr bool stageIsAsymmetric() noexcept {
+    if constexpr (requires { S::kAsymmetric; }) return S::kAsymmetric;
+    else return false;
+}
+
 template <typename... Stages>
 class NonlinearStage {
     static_assert(sizeof...(Stages) > 0, "NonlinearStage needs at least one stage");
 
 public:
+    /// True when any stage is asymmetric: a DC blocker runs after the group (base rate).
+    static constexpr bool kHasDcBlocker = (stageIsAsymmetric<Stages>() || ...);
+
     /// Sets the ADAA order of every stage that has one (call before prepare()).
     void setAdaaOrder(AdaaOrder order) noexcept {
         forEach([order](auto& s) {
@@ -102,6 +129,7 @@ public:
         forEach([highRate, highBlock](auto& s) {
             if constexpr (requires { s.prepare(highRate, highBlock); }) s.prepare(highRate, highBlock);
         });
+        if constexpr (kHasDcBlocker) dc_.prepare(sampleRate, static_cast<int>(maxBlock_));
         reset();
     }
 
@@ -115,15 +143,18 @@ public:
     void reset() noexcept {
         os_.reset();
         forEach([](auto& s) { s.reset(); });
+        dc_.reset();
     }
 
     /// In place, any n (chunked internally by maxBlock).
     void process(float* data, std::size_t n) noexcept {
+        const ScopedNoDenormals noDenormals;
         while (n > 0) {
             const std::size_t m = std::min(n, maxBlock_);
             auto hi = os_.upsample(data, m);
             forEach([hi](auto& s) { s.process(hi.data(), hi.size()); });
             os_.downsample(data, m);
+            if constexpr (kHasDcBlocker) dc_.process(data, m);
             data += m;
             n -= m;
         }
@@ -151,6 +182,7 @@ private:
 
     std::tuple<Stages...> stages_{};
     Oversampler os_;
+    DcBlocker dc_;
     std::size_t maxBlock_ = 1;
     int oddHalf_ = 0;
 };
