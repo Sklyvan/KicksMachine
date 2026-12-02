@@ -182,7 +182,7 @@ TEST_CASE("malformed presets are rejected and leave the target untouched", "[pre
 
 TEST_CASE("presets never carry paths, file names or audio", "[presets][privacy]") {
     const auto canonical = savePreset(Preset{});
-    const char* leaks[] = {"C:\\\\Samples\\\\kick.wav", "/home/user/kicks", "my_kick.wav", "loop.FLAC"};
+    const char* leaks[] = {"C:\\\\Samples\\\\kick.wav", "/srv/kicks/punch", "my_kick.wav", "loop.FLAC"};
     for (const char* leak : leaks) {
         INFO(leak);
         auto text = replaceOnce(canonical, "\"name\": \"Init\"", std::string("\"name\": \"") + leak + "\"");
