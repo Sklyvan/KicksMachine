@@ -78,3 +78,62 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** accept aliasing above -60 dBFS for fundamentals of 10 kHz and up at high drive.
 - **Why:** hard-dance kicks are driven far above +12 dB, the live renderer only runs on a cache miss, and 8x costs about 1.9x of one 4x stage (BLOCKERS P1-DSP-019).
 - **Revert:** change the drive threshold in the live renderer policy (feature P3-ENG-AA01).
+## D-060 Parameter registry: ID scheme, keys and the automatable budget
+- **Decision:** every parameter has a permanent numeric ID and a permanent string key (`plugin/Source/engine/ParamIds.h`, `ParamRegistry.cpp`). IDs are laid out by section, one per thousand: 1..999 global and voice; `1000 + 100*layer + slot` for Tok, Tick, Punch, Tail, Rumble and Noise; `2000 + 50*group + slot` for shaper groups A to D; `3000 + 10*bell + slot` for EQ bells 1 to 20; `4000 + 50*lane + slot` for lanes 1 to 8 (5 breakpoints each); `5000 + 50*effect + slot` for flanger, ring mod, disperser, phaser, resonator bank, vocoder, formant, reverbs A and B, multiband, transient, widener, mono-below, bus clip and output; `6000` punch retrigger; `7000 + m` macros 1 to 8. Keys are dotted (`tail.ampHoldBeats`, `eq07.freq`, `shpA.drive`, `macro3`) and become the JUCE `ParameterID` (version hint = `since`). Schema v1 holds 569 parameters, 208 automatable (cap 256, about 48 free for later appends); the other 361 are internal (chain topology, waveforms, seeds, counts, lane breakpoints, key-track and octave settings) and are saved in presets and state but never exposed to host automation. Dense indices sort by ID and are never persisted. Ranges come from BRIEF 4 and 6.1, not from the DSP code being written in parallel; the DSP blocks read these IDs.
+- **Alternatives:** JUCE-hashed string IDs only; one flat counter; exposing every parameter (over 256).
+- **Why:** BRIEF 8 asks for stable versioned IDs and at most 128 to 256 automatable parameters; sections leave room to append inside a group without touching other IDs; the numeric ID gives a canonical order for presets and the cache key.
+- **Revert:** none for frozen IDs (see D-063). Ranges of internal parameters and display names may change.
+
+## D-061 Chain topology is expressed as internal parameters
+- **Decision:** where a shaper group, EQ bell or effect sits is an internal parameter (`route`: tok, tick, punch, tail, rumble, noise, bus; `position` 0..7), plus `enabled` and `passes` (reprocess passes 1 to 5, BRIEF 6.1). Lane targets are an internal integer holding a parameter ID. Waveforms `wavetable` and `slice` are reserved choices (they render as sine until their DSP lands).
+- **Alternatives:** a separate "chains" section in the preset JSON (P1-ENG-003 builds layers from a JSON description).
+- **Why:** presets stay pure parameter sets, the render cache key covers topology automatically, and the fitter can vary topology like any other parameter. P1-ENG-003 can map its JSON chain description onto these parameters.
+- **Revert:** add a chains section in a later schema version and keep these parameters as its storage.
+
+## D-062 In-house JSON parser and writer instead of a third-party library
+- **Decision:** `plugin/Source/engine/Json.h/.cpp` (about 450 lines): strict RFC 8259 parser (UTF-8, BOM, surrogate pairs, depth limit 64, no exceptions) and a deterministic writer (insertion order, two-space indent, shortest round-trip numbers). Numbers are parsed and printed through `std::locale::classic()` streams, not `strtod` or `to_chars`. No dependency added, so `docs/LICENSES.md` is unchanged.
+- **Alternatives:** nlohmann/json (MIT, header-only, large; sorts keys alphabetically, throws by default, would still need custom float formatting), picojson (locale-dependent `%.17g` output), sheredom/json.h (C API).
+- **Why:** canonical presets need stable-ID ordering and the shortest float text that reloads bit-exactly, which no small library gives directly; `std::from_chars` for floating point is missing from the libc++ of current Apple toolchains (macOS CI); a host can change the C locale, which breaks `strtod`. Truncation and corruption are covered by a fuzz-style test.
+- **Revert:** swap `Json.cpp` for a library behind the same `json::Value` API.
+
+## D-063 Parameter schema freeze v1 (P3-PAR-002)
+- **Decision:** the parameter schema is frozen at version 1 before UI work. `tests/golden/param_schema_v1.json` (protected, D-009) lists every parameter's ID, key, type, automatable flag, range, default, step and `since`; `render_cli --param-schema <file>` writes it. `checkSchemaCompatible` (run by `tests/unit/test_param_schema_freeze.cpp`) fails when a frozen parameter is removed, renumbered, re-keyed, retyped or changes its automatable flag, when an automatable parameter changes its range, when a choice list is reordered or shortened, when a new parameter does not carry `since` above the frozen version, or when a new ID reuses a frozen key. Adding a parameter = new ID in a free slot of its section, `since = kParamSchemaVersion + 1`, bump `kParamSchemaVersion`, write `param_schema_v2.json` and add it to the test; the v1 file stays.
+- **Alternatives:** freeze only IDs (would let host automation ranges drift); freeze defaults too (blocks harmless default tuning in Phase 6).
+- **Why:** BRIEF 13.2 (UI only after the schema is frozen) and BRIEF 8 (old sessions keep loading).
+- **Revert:** never for v1; later versions only append.
+
+## D-064 Preset format and tolerance rules (P3-PRE-001)
+- **Decision:** canonical preset JSON = `format` ("kicksmachine.preset"), `schema_version`, `metadata` (name, style, family, verified, author, description, tags), `macros`, `params` (every parameter in stable-ID order, floats in shortest round-trip form, Int as integers, Bool as true/false, Choice by name; the loader also accepts a choice index). Load is tolerant: unknown fields and parameter keys are ignored with a warning, missing parameters take defaults, out-of-range values are clamped with a warning, a newer schema version loads with a warning, a missing `macros` array takes the style's starter mapping. Malformed JSON, a foreign `format` or text that looks like a path, drive letter, folder separator, URL, audio file name or long opaque blob fails the load and leaves the target untouched (BRIEF 0.1, 0.3). Values are stored unquantised; the voice quantises them (D-069). File save writes a temporary file and renames it. All of this runs off the audio thread; `PresetHandoff` (lock-free triple buffer of `ParamValues` + `MacroSet`, both trivially copyable) hands the result to the audio thread without allocation, locks or deferred frees.
+- **Alternatives:** sparse presets (only non-default values): smaller but a later default change would silently alter old presets.
+- **Why:** byte-identical load/save/load, forward and backward compatibility, and the public-repo privacy rules.
+- **Revert:** `Preset.cpp`.
+
+## D-065 Velocity: playback gain plus bucketed timbre (P3-ENG-001)
+- **Decision:** playback gain `(vel/127)^(2*vel.gainDepth)` times `master.gain`, applied after the render. Timbre: `vel.buckets` (2..4, default 3) buckets, bucket `((vel-1)*B)/127`; each bucket offsets the bus clip drive by `18 dB * vel.timbreDepth * ((b+1)/B - 1)` (0 at the top bucket). `KickVoice::processTimbre` is the cacheable render, `process` multiplies it by the playback gain. The render key holds the bucket only when `vel.timbreDepth > 0`; `master.gain`, `vel.gainDepth`, `voice.declickMs` and the macro knobs are not part of the key (`keyed = false`).
+- **Alternatives:** continuous velocity timbre (one cache entry per velocity); timbre on punch pitch.
+- **Why:** BRIEF 8 and 9b: a few timbre variants keep the cache small and velocity changes inside a bucket never trigger a render. Drive is the most audible timbre control that every style chain has; the target can widen to shaper groups when they land.
+- **Revert:** `Velocity.h` constants.
+
+## D-066 Tempo-relative lengths (P3-DSP-024)
+- **Decision:** every layer has `lengthMode` (ms or beats) choosing between `ampHold` (ms) and `ampHoldBeats` (0 to 4 beats); lanes have `syncMode` (seconds or beats) with `lengthMs` (0 to 2000) and `lengthBeats` (0 to 4); the retrigger offset is always in beats. Beats resolve at note-on as `beats * 60 / bpm` (tempo clamped to 20..999). `usesTempo()` is true when an enabled lane is synced, an enabled layer holds in beats, or the retrigger is on; only then does the render key hold the tempo (milli-BPM).
+- **Alternatives:** tempo always in the key (a tempo change would invalidate every cached kick); beats only for the tail.
+- **Why:** BRIEF 4 (downtempo tails fill the beat) and 9b (tempo in the key only if a lane is tempo-synced; a beat-length hold or retrigger is the same dependency).
+- **Revert:** `TempoTime.h`.
+
+## D-067 Key tracking and the octave-down tail (P3-DSP-025)
+- **Decision:** each oscillator layer resolves `fixedNote + keyTrack * (note - fixedNote) + 12*octave + coarse + (fine + tune.cents)/100`. Defaults follow the Phase 2 analysis (D-035): the tail tracks fully and starts on its note (`tail.pitchStart = 0`); the punch tracks and carries the high start (36 semitones over 150 ms); tok (B2) and tick (C6) are fixed. Uptempo is played on D2..A#2 while its tail sounds on D1..A#1, so uptempo presets set `tail.octave = -1` (range -3..3); the brief's D2..A#2 tail figure is refuted by the data.
+- **Alternatives:** a per-style transpose applied to the MIDI note (would also move the punch and tok).
+- **Why:** per-layer pitch behaviour is what the feature asks for, and the octave setting keeps MIDI clips in the track key.
+- **Revert:** `KeyTracking.h` and the layer defaults in `ParamRegistry.cpp`.
+
+## D-068 Macro mechanism and starter mappings (P3-PAR-003, partial)
+- **Decision:** knob values are the automatable parameters `macro1..macro8`; the mapping is preset data: up to 8 macros, each with a name and up to 8 targets `{param, from, to, curve}`. A target maps knob m to `from + (to-from)*shape(m, curve)` (the envelope tension curve, monotonic). The first mapping of a parameter sets it, later mappings of the same parameter add their offset, results clamp to the range. Targets must be automatable, non-macro parameters. `styleMacros(style)` gives a hand-written starter set of 4 to 8 macros for each of the 37 styles (BRIEF 4 constructions and D-035 block choices, e.g. raw: Punch, Tail, Drive, Boost, Growl = eq02.freq 300 to 900 Hz, Flange, Width). Left for Phase 6: mappings derived from the fitted parameter sensitivities, and the preset files that declare them.
+- **Alternatives:** macros as hard-wired engine code; relative (offset-only) macros.
+- **Why:** BRIEF 8 and 12 (4 to 8 macros per style, labels per style); absolute mappings give predictable knobs and a clean data format for the fitter.
+- **Revert:** `Macros.cpp` tables.
+
+## D-069 Render key exactness, voice skeleton and bus order
+- **Decision:** (1) `KickVoice::setParams` quantises every value to its display resolution, the same quantisation `makeRenderKey` hashes (`quantisedSteps`), so a cache hit is always the exact render (BRIEF 9b "never play a stale render"). Display steps are powers of ten, evaluated through their integer reciprocal so quantised values are the floats nearest to short decimals. (2) `KickVoice` is the registry-driven voice skeleton: oscillator and noise layers, key tracking, beat-length holds, velocity buckets, bus clip; shaper groups, EQ, lanes, effects, retrigger and repitch are registry-only until their DSP lands. `KickRenderer` (P0) stays for the plugin and the existing tests. (3) The DC blocker runs before the bus clipper (BRIEF 6.3), so the output never exceeds the clip ceiling.
+- **Alternatives:** hash unquantised floats (sub-resolution automation would miss the cache constantly).
+- **Why:** cache correctness and determinism.
+- **Revert:** drop the quantisation in `setParams` and hash raw float bits.
