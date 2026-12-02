@@ -1,10 +1,19 @@
 #pragma once
-// Memoryless shapers with first-order antiderivative anti-aliasing (ADAA1), BRIEF 6.2.
+// Memoryless shapers with antiderivative anti-aliasing (ADAA), BRIEF 6.2.
 // Only for stages OUTSIDE feedback loops. Shapers inside feedback get oversampling only.
 //
 // ADAA1: y[n] = (F(x[n]) - F(x[n-1])) / (x[n] - x[n-1]); when |dx| is below a relative epsilon
 // the function is evaluated at the midpoint instead (ill-conditioning rule). The antiderivative
 // difference is computed in double to avoid cancellation. ADAA1 adds a half-sample delay.
+//
+// ADAA2 (reference renderer only): second-order form of Bilbao, Esqueda, Parker and Valimaki,
+// "Antiderivative antialiasing for memoryless nonlinearities", IEEE SPL 24(7), 2017:
+//   y[n] = 2 / (x[n] - x[n-2]) * (D(x[n], x[n-1]) - D(x[n-1], x[n-2])),
+//   D(a, b) = (F2(a) - F2(b)) / (a - b), or F(midpoint) when a and b are ill-conditioned.
+// When x[n] and x[n-2] are ill-conditioned the limit form is used:
+//   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
+// and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
+// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F).
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +30,13 @@ struct HardClip {
         const double a = std::abs(x);
         return a <= 1.0 ? 0.5 * x * x : a - 0.5;
     }
+    /// x^3/6 inside, sign(x) (x^2/2 - |x|/2 + 1/6) outside (C2 continuous at |x| = 1).
+    static double F2(double x) noexcept {
+        const double a = std::abs(x);
+        if (a <= 1.0) return x * x * x / 6.0;
+        const double g = 0.5 * a * a - 0.5 * a + 1.0 / 6.0;
+        return x < 0.0 ? -g : g;
+    }
 };
 
 struct Tanh {
@@ -29,6 +45,48 @@ struct Tanh {
     static double F(double x) noexcept {
         const double a = std::abs(x);
         return a + std::log1p(std::exp(-2.0 * a)) - std::numbers::ln2;
+    }
+
+    /// Below this |x| F2 uses its Taylor series; the closed form cancels catastrophically near 0.
+    static constexpr double kF2SeriesLimit = 0.125;
+
+    /// Second antiderivative: the integral of log(cosh(t)) from 0 to x (odd). DECISIONS D-011.
+    /// |x| >= 0.125: closed form x^2/2 - |x| ln 2 + Li2(-exp(-2|x|))/2 + pi^2/24 (from
+    ///   log cosh t = t - ln 2 + log1p(exp(-2t)) and d/dt Li2(-exp(-2t)) = 2 log1p(exp(-2t))).
+    ///   Li2(-u) is summed with its Bernoulli series in z = -log1p(u), Li2 = sum B_k z^(k+1)/(k+1)!,
+    ///   which converges like (z / 2 pi)^2 per term; |z| <= ln 2, so the 8 terms kept truncate
+    ///   below 1e-18. Large |x| needs no special case: exp underflows to 0 and z = 0.
+    /// |x| < 0.125: Taylor series x^3/6 - x^5/60 + ... to x^15 (truncation below 1e-17 relative).
+    /// Error: a few ulp of the cancelling terms (about 0.41) below |x| = 1, i.e. under 3e-16
+    /// absolute, and near-ulp relative above; checked against quadrature in test_adaa2.
+    static double F2(double x) noexcept {
+        const double a = std::abs(x);
+        double g;
+        if (a < kF2SeriesLimit) {
+            const double a2 = a * a;
+            g = a * a2 *
+                (1.0 / 6.0 +
+                 a2 * (-1.0 / 60.0 +
+                       a2 * (1.0 / 315.0 +
+                             a2 * (-17.0 / 22680.0 +
+                                   a2 * (31.0 / 155925.0 + a2 * (-691.0 / 12162150.0 + a2 * (21844.0 / 1277025750.0)))))));
+        } else {
+            // B_2k / (2k + 1)! for k = 1..8.
+            constexpr double c1 = (1.0 / 6.0) / 6.0;
+            constexpr double c2 = (-1.0 / 30.0) / 120.0;
+            constexpr double c3 = (1.0 / 42.0) / 5040.0;
+            constexpr double c4 = (-1.0 / 30.0) / 362880.0;
+            constexpr double c5 = (5.0 / 66.0) / 39916800.0;
+            constexpr double c6 = (-691.0 / 2730.0) / 6227020800.0;
+            constexpr double c7 = (7.0 / 6.0) / 1307674368000.0;
+            constexpr double c8 = (-3617.0 / 510.0) / 355687428096000.0;
+            const double z = -std::log1p(std::exp(-2.0 * a));
+            const double z2 = z * z;
+            const double li2 =
+                z - 0.25 * z2 + z * z2 * (c1 + z2 * (c2 + z2 * (c3 + z2 * (c4 + z2 * (c5 + z2 * (c6 + z2 * (c7 + z2 * c8)))))));
+            g = (std::numbers::pi * std::numbers::pi / 24.0 - a * std::numbers::ln2) + 0.5 * a * a + 0.5 * li2;
+        }
+        return x < 0.0 ? -g : g;
     }
 };
 
@@ -45,18 +103,34 @@ struct Cubic {
         const double x2 = x * x;
         return 0.75 * x2 - 0.125 * x2 * x2;
     }
+    /// x^3/4 - x^5/40 inside (0.225 at 1), sign(x) (x^2/2 - 0.375 |x| + 0.1) outside.
+    static double F2(double x) noexcept {
+        const double a = std::abs(x);
+        if (a < 1.0) {
+            const double x2 = x * x;
+            return x * x2 * (0.25 - 0.025 * x2);
+        }
+        const double g = 0.5 * a * a - 0.375 * a + 0.1;
+        return x < 0.0 ? -g : g;
+    }
 };
 
-/// Sine fold: sin(x). Antiderivative -cos(x).
+/// Sine fold: sin(x). Antiderivatives -cos(x) and -sin(x).
 struct SineFold {
     static double f(double x) noexcept { return std::sin(x); }
     static double F(double x) noexcept { return -std::cos(x); }
+    static double F2(double x) noexcept { return -std::sin(x); }
 };
 
 } // namespace shape
 
 /// Relative epsilon for the ADAA ill-conditioning fallback.
 inline constexpr double kAdaaRelEps = 1.0e-5;
+
+/// True when a and b are too close for a divided difference (relative epsilon rule).
+inline bool adaaIllConditioned(double a, double b) noexcept {
+    return !(std::abs(a - b) > kAdaaRelEps * std::max(1.0, std::max(std::abs(a), std::abs(b))));
+}
 
 template <typename Fn>
 class Adaa1 {
@@ -90,6 +164,53 @@ public:
 private:
     double x1_ = 0.0;
     double F1_ = 0.0;
+};
+
+/// Second-order ADAA (reference renderer only, BRIEF 6.2). One sample of delay. Precision: the
+/// second divided difference of F2 amplifies its rounding error by about 4 / (dx01 * dx02), so at
+/// the ill-conditioning threshold (dx ~ 1e-5) the output error is about 1e-6 (-120 dB); for
+/// oversampled audio the steps are far larger and the error is negligible.
+template <typename Fn>
+class Adaa2 {
+public:
+    void reset() noexcept {
+        x1_ = 0.0;
+        x2_ = 0.0;
+        F2x1_ = Fn::F2(0.0);
+        d12_ = Fn::F(0.0); // D(0, 0)
+    }
+
+    double tick(double x) noexcept {
+        const double F2x = Fn::F2(x);
+        const double d01 = adaaIllConditioned(x, x1_) ? Fn::F(0.5 * (x + x1_)) : (F2x - F2x1_) / (x - x1_);
+        double y;
+        if (!adaaIllConditioned(x, x2_)) {
+            y = 2.0 * (d01 - d12_) / (x - x2_);
+        } else {
+            const double xb = 0.5 * (x + x2_);
+            const double d = xb - x1_;
+            y = adaaIllConditioned(xb, x1_) ? Fn::f(0.5 * (xb + x1_))
+                                            : 2.0 / d * (Fn::F(xb) + (F2x1_ - Fn::F2(xb)) / d);
+        }
+        x2_ = x1_;
+        x1_ = x;
+        F2x1_ = F2x;
+        d12_ = d01;
+        return y;
+    }
+
+    /// In-place block processing with pre-gain (drive) and post-gain.
+    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+        for (std::size_t i = 0; i < n; ++i) {
+            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
+        }
+    }
+
+private:
+    double x1_ = 0.0;
+    double x2_ = 0.0;
+    double F2x1_ = 0.0;
+    double d12_ = 0.0;
 };
 
 /// Naive (non anti-aliased) shaper, used as a reference in tests and inside oversampled feedback paths.
