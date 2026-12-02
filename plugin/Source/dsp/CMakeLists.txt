@@ -5,6 +5,7 @@ add_library(km_dsp STATIC
     Oversampler.cpp
     # P3 SIMD layer and linear colour blocks (DECISIONS D-050 to D-056).
     Simd.cpp
+    AllpassDisperser.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
