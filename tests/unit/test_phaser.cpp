@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -110,4 +111,81 @@ TEST_CASE("Phaser: block-size independence, extreme inputs, no DC drift, mix 0",
     auto dry = make(48000.0, 6, 700.0f, 0.9f, 0.0f);
     const auto in = noise(4096, 1.0f, 3u);
     CHECK(maxAbsDiff(in, processChunked(*dry, in, 64)) == 0.0f);
+}
+
+namespace {
+
+/// Largest sample-to-sample step of y in [from, to).
+float maxStep(const std::vector<float>& y, std::size_t from, std::size_t to) {
+    float m = 0.0f;
+    for (std::size_t i = std::max<std::size_t>(from, 1); i < to; ++i) m = std::max(m, std::abs(y[i] - y[i - 1]));
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("Phaser: frequency and resonance changes mid-note are ramped, no zipper step", "[phaser][robust]") {
+    // A 50 Hz sine at mix 1; the setting changes at a call boundary. A step change jumped the
+    // output by 3.7x (frequency) or 80x (resonance) the steady sample-to-sample step; the
+    // 32-sample ramp keeps it within 2x.
+    const double sr = 48000.0;
+    std::vector<float> x(6000);
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * 50.0 * static_cast<double>(i) / sr));
+    constexpr std::size_t kAt = 3000;
+    auto check = [&](const char* what, float hz, float res, auto change) {
+        auto p = make(sr, 6, hz, res, 1.0f);
+        auto y = x;
+        p->process(y.data(), kAt);
+        change(*p);
+        p->process(y.data() + kAt, y.size() - kAt);
+        const float steady = std::max(maxStep(y, 1000, kAt), maxStep(y, kAt + 2000, y.size()));
+        const float atChange = maxStep(y, kAt, kAt + 64);
+        INFO(what << ": step at the change " << atChange << ", steady " << steady);
+        REQUIRE(allFinite(y));
+        CHECK(atChange <= 2.0f * steady);
+    };
+    check("frequency 400 to 800 Hz", 400.0f, 0.5f, [](Phaser& p) { p.setFrequency(800.0f); });
+    check("resonance 0 to 0.95", 600.0f, 0.0f, [](Phaser& p) { p.setResonance(0.95f); });
+}
+
+TEST_CASE("Phaser: DC step settles near unity with resonance at the maximum", "[phaser][robust]") {
+    // Positive feedback through an allpass chain peaks at DC: 1 / (1 - r), +34 dB at r = 0.98.
+    // The high-pass in the feedback path removes that peak, so DC (a shaper offset) comes out at
+    // unity gain instead of 50. The loop still needs its own decay time (chain delay / (1 - r),
+    // up to about 0.6 s for 12 stages at 300 Hz) to settle, so the level is read from the last
+    // second of a 3 s step; the onset transient stays below half the unfiltered DC gain.
+    for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (int stages : {1, 6, Phaser::kMaxStages}) {
+            for (float hz : {300.0f, 2000.0f}) {
+                auto p = make(sr, stages, hz, Phaser::kMaxResonance, 1.0f);
+                const auto sec = static_cast<std::size_t>(sr);
+                const auto y = processChunked(*p, std::vector<float>(3 * sec, 1.0f), 256);
+                const double settled = mean(std::vector<float>(y.end() - static_cast<std::ptrdiff_t>(sec), y.end()));
+                INFO("sr " << sr << " stages " << stages << " hz " << hz << " settled " << settled << " peak " << peakAbs(y));
+                REQUIRE(allFinite(y));
+                CHECK(std::abs(settled - 1.0) < 0.01);
+                CHECK(peakAbs(y) < 0.5f / (1.0f - Phaser::kMaxResonance));
+            }
+        }
+    }
+}
+
+TEST_CASE("Phaser: non-finite parameters are ignored, NaN input does not latch", "[phaser][robust]") {
+    const auto in = noise(20000, 0.5f, 16u);
+    auto ref = make(48000.0, 6, 700.0f, 0.8f);
+    const auto yr = processChunked(*ref, in, 64);
+    auto bad = make(48000.0, 6, 700.0f, 0.8f);
+    for (float v : {kNaN, kInf, -kInf}) {
+        bad->setFrequency(v);
+        bad->setResonance(v);
+        bad->setMix(v);
+    }
+    CHECK(bad->notchHz(0) == ref->notchHz(0));
+    CHECK(maxAbsDiff(yr, processChunked(*bad, in, 64)) == 0.0f);
+
+    auto p = make(48000.0, 6, 700.0f, 0.8f);
+    (void)processChunked(*p, poisonedNoise(2048), 64);
+    p->reset();
+    auto fresh = make(48000.0, 6, 700.0f, 0.8f);
+    CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*p, in, 64)) == 0.0f);
 }
