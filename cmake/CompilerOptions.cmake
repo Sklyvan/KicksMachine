@@ -15,7 +15,9 @@ if(MSVC)
 else()
     target_compile_options(km_options INTERFACE
         -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion
-        -fno-fast-math)
+        # No fused multiply-add contraction: identical float results across targets and
+        # between scalar and SIMD paths (DECISIONS D-057). MSVC does not contract under /fp:precise.
+        -fno-fast-math -ffp-contract=off)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_OSX_ARCHITECTURES)
         # SSE2 baseline only; AVX2 strictly behind runtime dispatch (BRIEF 6.3).
         target_compile_options(km_options INTERFACE -msse2)
