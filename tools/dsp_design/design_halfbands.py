@@ -218,7 +218,7 @@ def main() -> None:
     for factor, plan in IIR_PLAN.items():
         latency = 0.0
         for s, n in enumerate(plan, start=1):
-            fs, fp, fst = stage_edges(s)
+            fs, _fp, fst = stage_edges(s)
             c, stop_db, ripple_db, gd = iir_stage(s, n)
             latency += gd / 2 ** (s - 1)
             report.append(
@@ -226,8 +226,8 @@ def main() -> None:
                 f"ripple {ripple_db:.1e} dB, DC group delay {gd:.3f} samples at {fs / 1000:.0f} kHz"
             )
             lines += [
-                f"// IIR {factor}x stage {s}: {n} allpass coefs (order {2 * n + 1}) at {fs / 1000:.0f} kHz, stop from "
-                f"{fst / 1000:.0f} kHz; measured stopband {stop_db:.1f} dB, DC group delay {gd:.3f} samples.",
+                f"// IIR {factor}x stage {s}: {n} allpass coefs (order {2 * n + 1}) "
+                f"at {fs / 1000:.0f} kHz, stop from {fst / 1000:.0f} kHz; measured stopband {stop_db:.1f} dB, DC group delay {gd:.3f} samples.",
                 f"inline constexpr std::array<float, {n}> kIir{factor}xStage{s} = {{",
                 f"    {fmt(c)}}};",
                 "",
