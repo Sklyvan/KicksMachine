@@ -1,0 +1,65 @@
+#pragma once
+// Reverb: the reverb module with a type switch, FDN (default) or Dattorro plate (feature
+// P3-DSP-017). BRIEF 6.1, DECISIONS D-074. Used by: GatedReverb and the layer graph.
+//
+// Only the active engine runs. A type change crossfades over kDefaultCrossfadeMs: the new engine
+// starts from a clean state with its input faded in, the old engine keeps its input and its
+// output fades out (raised-cosine curves), then it is reset and stops. No step or kink reaches
+// the output, so the switch never clicks. Common setters reach both engines.
+
+#include "dsp/FdnReverb.h"
+#include "dsp/ParamRamp.h"
+#include "dsp/PlateReverb.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace km::dsp {
+
+enum class ReverbType : std::uint8_t { Fdn = 0, Plate = 1 };
+
+class Reverb {
+public:
+    static constexpr float kDefaultCrossfadeMs = 20.0f;
+
+    /// Allocates both engines; call off the audio thread.
+    void prepare(double sampleRate, int maxBlock);
+    void reset() noexcept;
+
+    void setType(ReverbType t) noexcept;
+    ReverbType type() const noexcept { return type_; }
+    bool crossfading() const noexcept { return fadeLeft_ > 0; }
+    void setCrossfadeMs(float ms) noexcept; // 0 switches at once (tests); default 20 ms
+
+    void setDecay(float t60Seconds) noexcept;
+    void setHfDamping(float ratio) noexcept;
+    void setDampingFrequency(float hz) noexcept;
+    void setModulation(float depthMs, float rateHz) noexcept;
+    void setPreDelayMs(float ms) noexcept;
+    void setMix(float wet) noexcept;
+
+    FdnReverb& fdn() noexcept { return fdn_; }
+    PlateReverb& plate() noexcept { return plate_; }
+
+    /// In place, mono, any n.
+    void process(float* data, std::size_t n) noexcept;
+
+private:
+    void runEngine(ReverbType t, float* data, std::size_t n) noexcept;
+    void resetEngine(ReverbType t) noexcept;
+
+    FdnReverb fdn_;
+    PlateReverb plate_;
+    ReverbType type_ = ReverbType::Fdn;
+    ReverbType old_ = ReverbType::Fdn;
+    double sr_ = 48000.0;
+    float crossfadeMs_ = kDefaultCrossfadeMs;
+    std::size_t maxBlock_ = 1;
+    std::size_t fadeLen_ = 0, fadeLeft_ = 0;
+    double fadeC_ = 1.0, fadeS_ = 0.0, fadeRotC_ = 1.0, fadeRotS_ = 0.0; // cos of the fade phase
+    ParamRamp mix_{1.0f};
+    std::vector<float> dry_, oldWet_;
+};
+
+} // namespace km::dsp
