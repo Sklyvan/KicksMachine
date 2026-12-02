@@ -200,7 +200,7 @@ def main() -> None:
     report = []
     fir_m = []
     for s in range(1, N_STAGES + 1):
-        fs, fp, fst = stage_edges(s)
+        fs, _fp, fst = stage_edges(s)
         h, stop_db, ripple_db = best_fir(s)
         m = (len(h) + 1) // 4
         fir_m.append(m)
@@ -227,7 +227,8 @@ def main() -> None:
             )
             lines += [
                 f"// IIR {factor}x stage {s}: {n} allpass coefs (order {2 * n + 1}) "
-                f"at {fs / 1000:.0f} kHz, stop from {fst / 1000:.0f} kHz; measured stopband {stop_db:.1f} dB, DC group delay {gd:.3f} samples.",
+                f"at {fs / 1000:.0f} kHz, stop from {fst / 1000:.0f} kHz; "
+                f"measured stopband {stop_db:.1f} dB, DC group delay {gd:.3f} samples.",
                 f"inline constexpr std::array<float, {n}> kIir{factor}xStage{s} = {{",
                 f"    {fmt(c)}}};",
                 "",
