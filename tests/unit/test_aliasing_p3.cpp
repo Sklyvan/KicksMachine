@@ -1,10 +1,11 @@
-// Aliasing gate for the P3 shapers (P3-DSP-004), same method and thresholds as
+// Aliasing gate for the P3 shapers (P3-DSP-004, P3-DSP-005), same method and thresholds as
 // test_aliasing.cpp (DECISIONS D-017): stepped 1 to 20 kHz sweep at 0 dBFS and 48 kHz, coherent
 // sampling, aliased energy of every non-harmonic bin up to 20 kHz.
 //   reference (FIR 8x + ADAA2): below -80 dBFS at drive 1 and drive 4
 //   live (IIR 4x + ADAA1):      below -60 dBFS at drive 1
 //   live HQ (IIR 8x + ADAA1):   below -60 dBFS at drive 4 (D-018: hard-driven groups run at 8x)
 // Asymmetric shapers run with their DC blocker (added automatically by NonlinearStage).
+#include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
 #include "TestUtils.h"
@@ -12,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -126,4 +128,35 @@ TEST_CASE("aliasing sweep: waveshaper curves", "[aliasing][sweep][p3]") {
     gate<ShaperStage<shape::Waveshaper>>("Waveshaper Atan", with(w));
     w.setCurve(shape::Waveshaper::Curve::Algebraic);
     gate<ShaperStage<shape::Waveshaper>>("Waveshaper Algebraic", with(w));
+}
+
+TEST_CASE("aliasing sweep: drawn curve (LUT-integrated ADAA)", "[aliasing][sweep][p3]") {
+    // A smooth (C1 at 0: both segments leave 0 with slope 2.08) asymmetric drawn soft clip: the
+    // full gate, including live 4x.
+    static DrawnCurve smooth;
+    const std::array<CurvePoint, 3> smoothPts{{{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}}};
+    REQUIRE(smooth.setPoints(smoothPts));
+    gate<DrawnShaperStage>("Drawn curve smooth", [](DrawnShaperStage& st) { st.setSource(&smooth); });
+
+    // A drawn curve with sharp slope breaks (about 2.6) mid-range behaves like a hard clip crossed
+    // at full speed: live groups with drawn curves run in LiveHq (IIR 8x + ADAA1, DECISIONS D-044),
+    // so the live gate for it is LiveHq at drive 1 and drive 4. The 4x number is reported only.
+    static DrawnCurve kinked;
+    const std::array<CurvePoint, 5> pts{{{-1.0f, -1.0f, 0.0f},
+                                         {-0.4f, -0.45f, 0.0f},
+                                         {0.0f, 0.0f, -0.3f},
+                                         {0.3f, 0.5f, 0.0f},
+                                         {1.0f, 0.8f, 0.6f}}};
+    REQUIRE(kinked.setPoints(pts));
+    auto setup = [](DrawnShaperStage& st) { st.setSource(&kinked); };
+    const double refUnity = sweep<DrawnShaperStage>("Drawn curve kinked", kReference, 1.0f, -80.0, setup);
+    const double refDriven = sweep<DrawnShaperStage>("Drawn curve kinked", kReference, 4.0f, -80.0, setup);
+    const double hqUnity = sweep<DrawnShaperStage>("Drawn curve kinked", kLiveHq, 1.0f, -60.0, setup);
+    const double hqDriven = sweep<DrawnShaperStage>("Drawn curve kinked", kLiveHq, 4.0f, -60.0, setup);
+    const double live4x = sweep<DrawnShaperStage>("Drawn curve kinked", kLive, 1.0f, 0.0, setup);
+    WARN("Drawn curve kinked worst dBFS: reference drive 1 " << refUnity << ", reference drive 4 " << refDriven
+                                                            << ", live HQ drive 1 " << hqUnity << ", live HQ drive 4 "
+                                                            << hqDriven << " (live 4x drive 1, not gated: " << live4x << ")");
+    CHECK(kinked.acquire().maxSlopeBreak() > 1.0);  // the policy can tell this curve is kinked
+    CHECK(smooth.acquire().maxSlopeBreak() < 0.05); // and this one is smooth
 }

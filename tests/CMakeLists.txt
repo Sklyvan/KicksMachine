@@ -12,6 +12,8 @@ add_executable(km_tests
     unit/test_aliasing.cpp
     unit/test_waveshapers.cpp
     unit/test_aliasing_p3.cpp
+    unit/test_drawn_curve.cpp
+    unit/alloc_counter.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
