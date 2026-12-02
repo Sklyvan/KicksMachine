@@ -66,6 +66,7 @@ META_COLUMNS = frozenset(
         "channels",
         "pitch_trackers",
         "pitch_trackers_used",
+        "bpm_used",
         # mix estimate bookkeeping
         "drop",
         "group",
@@ -169,13 +170,9 @@ TEMPO_SCALED = frozenset(
 TEMPO_INVERSE = frozenset({"seg_release_slope_db_ms"})
 BEAT_CLAMPED = frozenset({"seg_useful_ms", "seg_hold_ms"})
 DEFAULT_BASE_BPM = 160.0
-BRIEF_ONLY_NOTES = {
-    "screech": "Brief-only by request: screech kicks are not measured.",
-    "mainstream": (
-        "Brief-only: the private folder override found no kicks without uptempo markers "
-        "(BPM of 180 or more, or an uptempo keyword), so none were relabelled."
-    ),
-}
+BRIEF_ONLY_NOTES = {"screech": "Brief-only by request: screech kicks are not measured."}
+# BRIEF 4 tempo ranges checked against the measured BPM (file-name tokens; tempo of mix estimates).
+BRIEF_BPM = {"mainstream": (165.0, 180.0)}
 
 
 def mix_factor(column: str) -> float:
@@ -388,29 +385,44 @@ FIT_COLUMNS = (
 )
 
 
-def refit_pitch(feats: pd.DataFrame, private: Path) -> pd.DataFrame:
-    """Recompute the pitch envelope fit from the cached per-frame curves (cached by id and version).
+def curve_fingerprint(m: np.ndarray) -> str:
+    """Short fingerprint of a pitch curve (length, voiced frames, sum)."""
+    ok = np.isfinite(m)
+    return f"{len(m)}:{int(ok.sum())}:{float(m[ok].sum()):.3f}"
 
-    Lets the fit rules evolve without decoding the library again.
+
+def refit_pitch(feats: pd.DataFrame, private: Path) -> pd.DataFrame:
+    """Recompute the pitch envelope fit from the cached per-frame curves.
+
+    Cached by id, version and a fingerprint of the curve (a re-analysed file gets a new fit). Lets
+    the fit rules evolve without decoding the library again.
     """
     from kicklab.features.pitch import HOP_MS, fit_envelope
 
     path = private / "pitch_refit.parquet"
-    cache = pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["id", "refit_version"])
+    cache = (
+        pd.read_parquet(path) if path.is_file() else pd.DataFrame(columns=["id", "refit_version", "curve_fp"])
+    )
+    if "curve_fp" not in cache:
+        cache["curve_fp"] = None
     cache = cache[cache["refit_version"].eq(REFIT_VERSION)] if len(cache) else cache
-    todo = feats.loc[
-        ~feats["id"].isin(set(cache["id"])) & feats["pitch_midi_arr"].notna(), ["id", "pitch_midi_arr"]
-    ]
+    have = dict(zip(cache["id"], cache["curve_fp"], strict=True))
+    curves = feats.loc[feats["pitch_midi_arr"].map(np.ndim) > 0, ["id", "pitch_midi_arr"]]
     rows = []
-    for ident, arr in zip(todo["id"], todo["pitch_midi_arr"], strict=True):
+    for ident, arr in zip(curves["id"], curves["pitch_midi_arr"], strict=True):
         m = np.asarray(arr, dtype=float)
+        fp = curve_fingerprint(m)
+        if have.get(ident) == fp:
+            continue
         fit = fit_envelope(np.arange(len(m)) * HOP_MS, m)
-        rows.append({"id": ident, "refit_version": REFIT_VERSION} | {c: fit[c] for c in FIT_COLUMNS})
+        rows.append(
+            {"id": ident, "refit_version": REFIT_VERSION, "curve_fp": fp} | {c: fit[c] for c in FIT_COLUMNS}
+        )
     if rows:
-        cache = pd.concat([cache, pd.DataFrame(rows)], ignore_index=True)
+        cache = pd.concat([cache, pd.DataFrame(rows)], ignore_index=True).drop_duplicates("id", keep="last")
         cache.to_parquet(path, index=False)
         LOG.info("re-fitted %d pitch envelopes", len(rows))
-    fits = cache.drop(columns="refit_version").set_index("id")
+    fits = cache.drop(columns=["refit_version", "curve_fp"]).set_index("id")
     out = feats.drop(columns=[c for c in FIT_COLUMNS if c in feats]).merge(
         fits, left_on="id", right_index=True, how="left"
     )
@@ -474,6 +486,9 @@ def style_target(name: str, family: str, frame: pd.DataFrame, columns: list[str]
         if n_lib < 10:
             doc["verified_by_data"] = "partial"
         doc["mix"] = mix_summary(full[mix], columns)
+    bpm_doc = bpm_block(name, full, w)
+    if bpm_doc:
+        doc |= bpm_doc
     if len(full):
         doc["notes"] = (
             "Pitch fit statistics cover the tracked frames only (from pitch_first_ms). Layered kicks often "
@@ -523,6 +538,26 @@ def style_target(name: str, family: str, frame: pd.DataFrame, columns: list[str]
             "features": feature_block(loops, lw, list(LOOP_FEATURES)),
         }
     return doc
+
+
+def bpm_block(name: str, full: pd.DataFrame, weights: np.ndarray) -> dict[str, Any]:
+    """Measured BPM statistics and, where it disagrees with BRIEF 4, a note (the brief is kept)."""
+    if "bpm" not in full or not len(full):
+        return {}
+    bpm = pd.to_numeric(full["bpm"], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(bpm).any():
+        return {}
+    st = robust_stats(bpm, weights)
+    out: dict[str, Any] = {"bpm": st}
+    brief = BRIEF_BPM.get(name)
+    if brief and not brief[0] <= st["median"] <= brief[1]:
+        ok = np.isfinite(bpm)
+        out["bpm_note"] = (
+            f"Measured BPM ({bpm[ok].min():.0f} to {bpm[ok].max():.0f}, median {st['median']:.0f}, "
+            f"{st['n']} kicks with a BPM) lies outside the BRIEF 4 range of {brief[0]:.0f} to "
+            f"{brief[1]:.0f}. The measured range is kept; the brief is unchanged."
+        )
+    return out
 
 
 def mix_summary(mix: pd.DataFrame, columns: list[str]) -> dict[str, Any]:

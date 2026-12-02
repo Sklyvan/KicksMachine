@@ -188,3 +188,40 @@ def test_blend_derived_and_brief_only_styles(tmp_path: Path) -> None:
     assert blend["features"]["pitch_end_midi"]["median"] == pytest.approx(31, abs=0.3)
     screech = json.loads((tmp_path / "screech.json").read_text(encoding="utf-8"))
     assert screech["source"] == "brief" and "by request" in screech["notes"]
+
+
+def test_measured_bpm_kept_with_a_note_when_outside_the_brief(tmp_path: Path) -> None:
+    rng = np.random.default_rng(5)
+    frame = pd.concat(
+        [
+            _frame(20, rng, style="mainstream").assign(bpm=rng.choice([190.0, 200.0, 240.0], 21)),
+            _frame(20, rng, style="gabber").assign(bpm=np.nan),
+        ],
+        ignore_index=True,
+    )
+    targets.write_targets(frame, tmp_path)
+    doc = json.loads((tmp_path / "mainstream.json").read_text(encoding="utf-8"))
+    assert 190 <= doc["bpm"]["median"] <= 240 and doc["bpm"]["n"] == doc["files"]
+    assert "outside the BRIEF 4 range of 165 to 180" in doc["bpm_note"]
+    gabber = json.loads((tmp_path / "gabber.json").read_text(encoding="utf-8"))
+    assert "bpm" not in gabber and "bpm_note" not in gabber
+    inside = targets.bpm_block("mainstream", pd.DataFrame({"bpm": [170.0, 175.0]}), np.ones(2))
+    assert inside["bpm"]["median"] == pytest.approx(172.5) and "bpm_note" not in inside
+
+
+def test_pitch_refit_follows_a_changed_curve(tmp_path: Path) -> None:
+    t = np.arange(100) * 5.0
+
+    def feats(drop: float) -> pd.DataFrame:
+        curve = list(31 + drop * np.exp(-t / 40.0))
+        return pd.DataFrame({"id": ["ref_a", "ref_b"], "pitch_midi_arr": [curve, None]})
+
+    first = targets.refit_pitch(feats(24.0), tmp_path)
+    assert first["pitch_drop_st"].iloc[0] == pytest.approx(24, abs=1) and np.isnan(
+        first["pitch_drop_st"].iloc[1]
+    )
+    again = targets.refit_pitch(feats(24.0), tmp_path)  # cached
+    assert again["pitch_drop_st"].iloc[0] == first["pitch_drop_st"].iloc[0]
+    changed = targets.refit_pitch(feats(12.0), tmp_path)  # re-analysed file: new curve, new fit
+    assert changed["pitch_drop_st"].iloc[0] == pytest.approx(12, abs=1)
+    assert len(pd.read_parquet(tmp_path / "pitch_refit.parquet")) == 1

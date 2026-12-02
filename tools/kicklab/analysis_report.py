@@ -548,6 +548,8 @@ def build_auto_section(
             ]
         out += detail_table(doc)
         out += drop_sentence(doc)
+        if doc.get("bpm_note"):
+            out += [doc["bpm_note"], ""]
         if doc.get("medoids"):
             out += [f"Medoids: {', '.join(doc['medoids'])}. Outliers: {len(doc.get('outliers', []))}.", ""]
     out += [END, ""]
