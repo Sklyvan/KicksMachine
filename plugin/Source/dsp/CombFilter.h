@@ -11,6 +11,10 @@
 // process() uses a 1st-order Thiran allpass for the fractional part (static delay: exact DC
 // group delay, unity magnitude, so the loop gain is g). processModulated() reads the delay per
 // sample with 3rd-order Lagrange interpolation (|H| <= 1 for the centred interval, so also stable).
+// Feedback and mix are ramped per sample over 32 samples, so changes mid-note do not zipper; a
+// static delay change (note, ratio) applies at once and is meant for note-on. Non-finite
+// parameter values are ignored, and a non-finite per-sample delay falls back to the static delay
+// (D-058).
 
 #include "dsp/ParamRamp.h"
 
@@ -31,7 +35,7 @@ public:
     void setNoteHz(float f0) noexcept;           // key tracking
     void setDelayRatio(float k) noexcept;        // delay = k / f0 seconds
     void setDelaySamples(double d) noexcept;     // direct, overrides k / f0 until the next note or ratio change
-    void setFeedback(float g) noexcept;          // 0 to kMaxFeedback
+    void setFeedback(float g) noexcept;          // 0 to kMaxFeedback, ramped over 32 samples
     void setNegativePolarity(bool negative) noexcept;
     void setMix(float wet) noexcept;             // 0 to 1, ramped over 32 samples
 
@@ -39,7 +43,8 @@ public:
     double delaySamples() const noexcept { return delay_; }
 
     void process(float* data, std::size_t n) noexcept; // static delay, Thiran
-    /// Modulated delay: delaySamples[i] is the delay for sample i (clamped like delaySamples()).
+    /// Modulated delay: delaySamples[i] is the delay for sample i (clamped like delaySamples();
+    /// a NaN or infinite entry uses delaySamples()).
     void processModulated(float* data, const float* delaySamples, std::size_t n) noexcept;
 
 private:
@@ -48,13 +53,14 @@ private:
     double sr_ = 48000.0;
     std::vector<float> buf_;
     std::size_t mask_ = 0, pos_ = 0;
-    float f0_ = 55.0f, ratio_ = 1.0f, g_ = 0.0f, sign_ = 1.0f;
+    float f0_ = 55.0f, ratio_ = 1.0f, sign_ = 1.0f;
     double delay_ = 2.0, maxDelay_ = 2.0;
     std::size_t intDelay_ = 1;
     float thiranA_ = 0.0f, thiranU1_ = 0.0f, thiranY1_ = 0.0f;
     bool direct_ = false;
     double directDelay_ = 2.0;
     ParamRamp mix_{1.0f};
+    ParamRamp feedback_{0.0f};
 };
 
 } // namespace km::dsp

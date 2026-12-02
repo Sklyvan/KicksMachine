@@ -27,31 +27,40 @@ void CombFilter::reset() noexcept {
     pos_ = 0;
     thiranU1_ = thiranY1_ = 0.0f;
     mix_.snap(mix_.target());
+    feedback_.snap(feedback_.target());
 }
 
+// Non-finite parameter values are ignored (D-058).
 void CombFilter::setNoteHz(float f0) noexcept {
+    if (!std::isfinite(f0)) return;
     f0_ = std::max(f0, 1.0f);
     direct_ = false;
     updateDelay();
 }
 
 void CombFilter::setDelayRatio(float k) noexcept {
+    if (!std::isfinite(k)) return;
     ratio_ = std::max(k, 0.0f);
     direct_ = false;
     updateDelay();
 }
 
 void CombFilter::setDelaySamples(double d) noexcept {
+    if (!std::isfinite(d)) return;
     directDelay_ = d;
     direct_ = true;
     updateDelay();
 }
 
-void CombFilter::setFeedback(float g) noexcept { g_ = std::clamp(g, 0.0f, kMaxFeedback); }
+void CombFilter::setFeedback(float g) noexcept {
+    if (std::isfinite(g)) feedback_.setTarget(std::clamp(g, 0.0f, kMaxFeedback));
+}
 
 void CombFilter::setNegativePolarity(bool negative) noexcept { sign_ = negative ? -1.0f : 1.0f; }
 
-void CombFilter::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
+void CombFilter::setMix(float wet) noexcept {
+    if (std::isfinite(wet)) mix_.setTarget(std::clamp(wet, 0.0f, 1.0f));
+}
 
 void CombFilter::updateDelay() noexcept {
     const double d = direct_ ? directDelay_ : static_cast<double>(ratio_) * sr_ / static_cast<double>(f0_);
@@ -66,7 +75,7 @@ void CombFilter::updateDelay() noexcept {
 
 void CombFilter::process(float* data, std::size_t n) noexcept {
     if (buf_.empty()) return;
-    const float a = thiranA_, fb = sign_ * g_, s = sign_;
+    const float a = thiranA_, s = sign_;
     float u1 = thiranU1_, y1 = thiranY1_;
     const std::size_t mask = mask_, nd = intDelay_;
     std::size_t pos = pos_;
@@ -77,7 +86,7 @@ void CombFilter::process(float* data, std::size_t n) noexcept {
         const float d = a * u + u1 - a * y1;      // Thiran: (a + z^-1) / (1 + a z^-1)
         u1 = u;
         y1 = flushDenormal(d);
-        const float w = flushDenormal(x + fb * d);
+        const float w = flushDenormal(x + s * feedback_.next() * d);
         buf[pos] = w;
         pos = (pos + 1) & mask;
         const float m = mix_.next();
@@ -90,7 +99,8 @@ void CombFilter::process(float* data, std::size_t n) noexcept {
 
 void CombFilter::processModulated(float* data, const float* delaySamples, std::size_t n) noexcept {
     if (buf_.empty()) return;
-    const float fb = sign_ * g_, s = sign_;
+    const float s = sign_;
+    const auto staticDelay = static_cast<float>(delay_);
     const auto lo = static_cast<float>(kMinDelaySamples), hi = static_cast<float>(maxDelay_);
     const std::size_t mask = mask_;
     std::size_t pos = pos_;
@@ -98,7 +108,9 @@ void CombFilter::processModulated(float* data, const float* delaySamples, std::s
     float d = 0.0f;
     for (std::size_t i = 0; i < n; ++i) {
         const float x = data[i];
-        const float dl = std::clamp(delaySamples[i], lo, hi);
+        const float req = delaySamples[i];
+        // A NaN or infinite delay would make the index cast below undefined: use the static one.
+        const float dl = std::clamp(std::isfinite(req) ? req : staticDelay, lo, hi);
         const auto m0 = static_cast<std::size_t>(dl);
         const float f = dl - static_cast<float>(m0);
         // 3rd-order Lagrange through w[n - M + 1], w[n - M], w[n - M - 1], w[n - M - 2], at M + f.
@@ -112,7 +124,7 @@ void CombFilter::processModulated(float* data, const float* delaySamples, std::s
         const float c1 = -fp1 * f * fm2 * 0.5f;
         const float c2 = fp1 * f * fm1 * (1.0f / 6.0f);
         d = cm1 * xm1 + c0 * x0 + c1 * x1 + c2 * x2;
-        const float w = flushDenormal(x + fb * d);
+        const float w = flushDenormal(x + s * feedback_.next() * d);
         buf[pos] = w;
         pos = (pos + 1) & mask;
         const float m = mix_.next();
