@@ -20,6 +20,7 @@ LOG = logging.getLogger("kicklab.classify")
 STYLE_FILE = CONFIG_DIR / "style_keywords.yaml"
 STYLE_SUFFIXES = "s|kicks?|kik|kix"
 LONG_FULL_KICK_S = 4.0
+WEAK_STYLE_MAX_S = 2.5
 
 
 @dataclass
@@ -33,6 +34,8 @@ class Hits:
     fx: bool = False
     excl: list[str] = field(default_factory=list)
     fx_excl: bool = False
+    voice: bool = False
+    soft: list[str] = field(default_factory=list)
     styles: set[str] = field(default_factory=set)
 
 
@@ -50,6 +53,8 @@ class Rules:
         self.fx = keyword_regex(kick["fx"])
         self.excl = keyword_regex(kick["exclude"])
         self.fx_excl = keyword_regex(kick["fx_exclude"])
+        self.soft = keyword_regex(kick["exclude_soft"])
+        self.voice = keyword_regex(kick["exclude_folder"])
         self.styles = {
             name: keyword_regex(spec["keywords"], STYLE_SUFFIXES) for name, spec in config["styles"].items()
         }
@@ -66,6 +71,8 @@ class Rules:
         out.fx = bool(self.fx.search(norm))
         out.excl = sorted({m.group(0) for m in self.excl.finditer(norm)})
         out.fx_excl = bool(self.fx_excl.search(norm))
+        out.voice = bool(self.voice.search(norm))
+        out.soft = sorted({m.group(0) for m in self.soft.finditer(norm)})
         out.styles = {name for name, rx in self.styles.items() if rx.search(norm)}
         return out
 
@@ -113,10 +120,31 @@ def _category(stem: Hits, ctx_hits: list[Hits]) -> tuple[str, list[str]]:
     return "full_kick", flags
 
 
-def classify_name(rules: Rules, relpath: str) -> dict[str, Any]:
-    """Classify one file by its relative path.
+def _state(s: Hits, fh: list[Hits], ctx: str, idx: int, duration: float | None) -> tuple[str, list[str]]:
+    """Decide ``kick``, ``mixed``, ``excluded``, ``weak`` or ``other`` from name hits."""
+    if s.kick:
+        hard = [w for w in s.excl if w not in s.soft]
+        if hard:
+            return "mixed", ["kick_and_excluded_word"]
+        if ctx == "excl" and fh[idx].voice:
+            return "mixed", ["kick_in_vocal_folder"]
+        return "kick", []
+    if s.excl:
+        return "excluded", []
+    if ctx in {"kick", "excl"}:
+        return ("kick" if ctx == "kick" else "excluded"), []
+    short = duration is None or duration <= WEAK_STYLE_MAX_S
+    if s.loop or s.roll or s.fx:
+        return "other", []
+    if s.parts or (s.styles and short):
+        return "weak", []
+    return "other", []
 
-    Returns a dict with ``state`` (``kick``, ``excluded``, ``ambiguous``, ``weak`` or ``other``),
+
+def classify_name(rules: Rules, relpath: str, duration: float | None = None) -> dict[str, Any]:
+    """Classify one file by its relative path (and duration, used for weak style-only names).
+
+    Returns a dict with ``state`` (``kick``, ``mixed``, ``excluded``, ``weak`` or ``other``),
     ``category``, ``styles``, ``primary_style``, ``key``, ``bpm`` and ``flags``.
     """
     parts = relpath.split("/")
@@ -125,20 +153,8 @@ def classify_name(rules: Rules, relpath: str) -> dict[str, Any]:
     s = rules.hits_text(stem)
     fh = [rules.hits_text(f) for f in folders]
     ctx, idx = _folder_context(fh)
-    flags: list[str] = []
-    state, category = "other", ""
-    if s.kick and s.excl:
-        state, flags = "ambiguous", ["kick_and_excluded_word"]
-    elif s.kick:
-        state = "kick"
-    elif s.excl:
-        state = "excluded"
-    elif ctx == "kick":
-        state = "kick"
-    elif ctx == "excl":
-        state = "excluded"
-    elif s.parts or s.styles or s.loop or s.roll:
-        state = "weak"
+    state, flags = _state(s, fh, ctx, idx, duration)
+    category = ""
     if state == "kick":
         deeper = fh[max(idx, 0) :] if ctx == "kick" else []
         category, more = _category(s, deeper)
@@ -228,7 +244,9 @@ def assign_duplicates(frame: pd.DataFrame) -> pd.DataFrame:
 
 def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFrame:
     """Classify every scanned file and attach ids, pitched-copy groups, duplicates and weights."""
-    rows = [classify_name(rules, rel) for rel in scan["relpath"]]
+    rows = [
+        classify_name(rules, rel, dur) for rel, dur in zip(scan["relpath"], scan["duration"], strict=True)
+    ]
     frame = pd.concat([scan.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
     frame["id"] = assign_ids(frame["relpath"], salt)
     frame["pack"] = frame["relpath"].str.split("/").str[0]

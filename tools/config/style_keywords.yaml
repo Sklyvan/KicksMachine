@@ -8,27 +8,31 @@ kick:
   strong: [kick, kicks, kik, kix, kck, bd, bassdrum, bass drum, kickdrum]
   # Category words. Parts only count with kick context (kick word in the name or a parent folder).
   parts:
-    tick: [tick, ticks, click, clicks]
+    tick: [tick, ticks, click, clicks, top, tops]
     tok: [tok, toks, tock, knock]
     punch: [punch, punches]
     tail: [tail, tails]
     crunch: [crunch, crunches]
     rumble: [rumble, rumbles]
-  loop: [loop, loops, pattern, patterns, groove]
-  roll: [roll, rolls, rolling]
+  loop: [loop, loops, kickloop, kickloops, pattern, patterns, groove]
+  roll: [roll, rolls, rolling, kickroll, kickrolls, fill, fills]
   # Allowed on kicks: they make the file a kick_fx.
-  fx: [fx, screech, screeches, scream, effect, effects]
+  fx: [fx, screech, screeches, scream, effect, effects, noise, noises, enhancer, enhancers, perc, percussion]
   # Non-kick words. They exclude a file unless a kick word is in the same file name.
   exclude: [snare, snares, clap, claps, hat, hats, hihat, hihats, cymbal, cymbals, crash, ride, lead, leads,
-            vocal, vocals, vox, shout, shouts, riser, risers, sweep, sweeps, uplifter, downlifter, perc,
-            percussion, tom, toms, synth, synths, pad, pads, pluck, plucks, chord, chords, arp, arps,
-            melody, melodies, guitar, piano, preset, presets, midi, noise, texture, textures, atmos,
-            ambience, ambient, bass, bassline, basslines, stab, stabs, one shot fx, foley, sfx,
+            vocal, vocals, vox, shout, shouts, riser, risers, sweep, sweeps, uplifter, downlifter, bass, sub, midi,
+            tom, toms, synth, synths, pad, pads, pluck, plucks, chord, chords, arp, arps,
+            melody, melodies, guitar, piano, preset, presets, texture, textures, atmos,
+            ambience, ambient, bassline, basslines, stab, stabs, one shot fx, foley, sfx,
             choir, strings, brass, orchestra, drone, drones, dialogue, speech, voice, voices,
-            reese, riff, riffs, top loop, top loops, tops, hardware, cowbell, shaker, conga, bongo,
-            rim, rimshot, timpani, drum fill, fills, fill, hi hat, open hat, closed hat]
+            reese, riff, riffs, buildup, buildups, build up, template, templates, hardware, cowbell, shaker, conga, bongo,
+            rim, rimshot, timpani, drum fill, hi hat, open hat, closed hat]
+  # Words that exclude a file only when the name has no kick word (ignored next to a kick word).
+  exclude_soft: [bass, sub, midi]
+  # Folder names that make a kick-named file a vocal or melodic phrase, not a kick.
+  exclude_folder: [vocal, vocals, vox, shout, shouts, dialogue, speech, voice, voices, choir]
   # Exclusion words that do not exclude when the name also says kick (kick fx rules instead).
-  fx_exclude: [fx, screech, screeches, effect, effects, scream]
+  fx_exclude: [fx, screech, screeches, effect, effects, scream, noise, noises, enhancer, enhancers, perc, percussion]
 
 # specificity: higher wins the primary label. family is informational.
 styles:

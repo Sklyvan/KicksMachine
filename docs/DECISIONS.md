@@ -49,3 +49,33 @@ Format: decision, alternatives, why, how to revert. Newest last.
 
 ## D-007 Attribution policy wins over tool defaults
 - **Decision:** no co-author trailers or "generated with" lines anywhere, as BRIEF rule 0.7 requires, even where the coding tool's defaults would add them. Enforced by `.claude/settings.json`, the commit hooks and `privacy_scan.py --stdin`.
+
+## D-010 Library scan: hashing, ids and cache
+- **Decision:** `kicklab scan` caches rows in `data/private/scan.parquet` keyed by (relative path, size, mtime) and re-reads only changed files. Content hash is blake2b: a cheap head+tail hash for every file, upgraded to a full-file hash for files whose size collides with another file, so identical copies across packs are detected without hashing every byte of unique files. Long paths use the extended-length prefix and files are opened as file objects, so unicode, brackets and 260+ character paths work. Anonymised ids are `ref_` plus 10 hex characters of a salted blake2b of the relative path; the salt lives in `data/private/id_salt.txt`.
+- **Alternatives:** xxhash (extra dependency, no gain here); sequential ids (unstable across rescans).
+- **Why:** BRIEF 3.1 and 2b.
+- **Revert:** n/a.
+
+## D-011 Name rules for kick detection
+- **Decision:** a file is a kick if its name has a strong kick word (kick, kik, bd, bass drum and compounds), or its deepest decisive parent folder has one. A deeper folder with an excluded word (snare, hat, lead, vocal, synth, riser and similar) wins over a shallower kick folder; a kick word in the file name wins over an excluded folder, except vocal-like folders. A kick word next to another instrument word in the same name (kick plus snare, clap, crash, bassline) is "mixed", not a kick. The words bass, sub and midi next to a kick word are ignored (reverse bass kicks, kick roll MIDI renders). FX words (fx, screech, noise, enhancer, resonator-style layers, percussion layers) next to kick context make a `kick_fx`, never an exclusion.
+- **Alternatives:** audio-based detection (out of scope for P2 names pass).
+- **Why:** BRIEF 3.2 and 3.3.
+- **Revert:** edit `tools/config/style_keywords.yaml`.
+
+## D-012 Category rules
+- **Decision:** roll or fill words give `kick_roll`; loop words give `kick_loop`; part words (tick, click, top; tok; punch; tail; crunch; rumble) give `kick_part:<x>` and only count with kick context, so "reverb tail" is not a kick. Folders named after a part inherit it for generic file names. Everything else is `full_kick`. Full kicks longer than 4 s are flagged `long_full_kick` for review. A style word in a short file name without kick context (and no FX or loop word) is a "weak" candidate, the only bucket counted as unclassified.
+- **Alternatives:** treat every style word as a kick signal (floods the candidates with leads and loops).
+- **Why:** keeps unclassified candidates measurable (MILESTONE 1: below 5 percent or clearly not kicks).
+- **Revert:** edit the YAML or `classify.py`.
+
+## D-013 Style mapping
+- **Decision:** styles come from `tools/config/style_keywords.yaml`, seeded with BRIEF section 4 and the BRIEF 3.4 spellings. Names and every parent folder contribute; all matches are kept; the primary style is the most specific (explicit specificity number), ties go to the deepest location. Combinations add a more specific label (zaag plus uptempo or hardcore gives uptempo zaag; industrial plus hardcore gives industrial hardcore). Generic or ambiguous words (classic, retro, saw, tube, french, jump, tribe) were left out of the keywords because they matched non-style names. Pitched copies (same signature after removing key and BPM tokens from every path component, at least two distinct keys) form one group with one representative; every member gets weight 1/N, duplicates by content get weight 0.
+- **Alternatives:** single-label styles (loses "color zaag" style overlaps).
+- **Why:** BRIEF 3.4.
+- **Revert:** edit the YAML.
+
+## D-014 Denylist generation
+- **Decision:** `kicklab scan` rewrites `data/private/privacy_denylist.txt` with pack and folder names and distinctive file stems (at least 16 characters for stems). Names made only of generic words (including every keyword of the style YAML) are excluded so common terms never block commits.
+- **Alternatives:** all names (false positives on ordinary words).
+- **Why:** `scripts/privacy_scan.py` matches entries as substrings of committed text.
+- **Revert:** n/a.

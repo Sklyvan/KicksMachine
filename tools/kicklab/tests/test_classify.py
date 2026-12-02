@@ -58,8 +58,10 @@ def test_exclusions_are_not_kicks(rules, name: str) -> None:
     assert classify_name(rules, name)["state"] != "kick"
 
 
-def test_kick_with_excluded_word_is_ambiguous(rules) -> None:
-    assert classify_name(rules, "Pack/Kick Snare Layer.wav")["state"] == "ambiguous"
+def test_kick_with_other_instrument_is_mixed(rules) -> None:
+    assert classify_name(rules, "Pack/Kick Snare Layer.wav")["state"] == "mixed"
+    assert classify_name(rules, "Pack/Vocals/Kick To The Bass.wav")["state"] == "mixed"
+    assert classify_name(rules, "Pack/Reverse Bass Kick 1.wav")["state"] == "kick"
 
 
 def test_style_alone_is_weak_candidate(rules) -> None:

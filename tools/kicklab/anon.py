@@ -24,7 +24,8 @@ GENERIC_WORDS = frozenset(
     design presets preset midi vital serum wav audio drum drums bass bassline top tops fx new best mega
     original mix version v1 v2 v3 final master mastered dry wet processed raw pitched hits hit
     full complete deluxe vault arsenal series set stuff misc other folder files bonus extra extras
-    demo""".split()
+    demo parts project projects file library character imported stem stems render renders instrument
+    instruments recorded saturated""".split()
 )
 
 
@@ -70,6 +71,8 @@ def is_distinctive(name: str, generic: frozenset[str], min_len: int = MIN_ENTRY_
     words = normalise(name).split()
     if len(name.strip()) < min_len:
         return False
+    if len(words) == 1 and name.strip().isalpha() and (name.islower() or name.isupper() or name.istitle()):
+        return False  # a single plain word is too likely to be ordinary English
     return any(len(w) >= 4 and w.isalpha() and w not in generic for w in words)
 
 

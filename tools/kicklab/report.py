@@ -22,10 +22,10 @@ def _table(series: pd.Series, header: str) -> list[str]:
 def unclassified_rate(frame: pd.DataFrame) -> tuple[int, int]:
     """Return ``(unclassified candidates, all kick candidates)``.
 
-    A candidate is a file with any kick signal: classified kicks, weak signals and ambiguous names.
+    A candidate is a classified kick or a weak signal (part word or style word without kick context).
     """
     kicks = int(frame["state"].eq("kick").sum())
-    open_ = int(frame["state"].isin(["weak", "ambiguous"]).sum())
+    open_ = int(frame["state"].eq("weak").sum())
     return open_, kicks + open_
 
 
@@ -93,9 +93,9 @@ def build_report(frame: pd.DataFrame, other_files: dict[str, int], style_names: 
         "",
     ]
     out += _samples(weak)
-    amb = frame[frame["state"].eq("ambiguous")]
+    amb = frame[frame["state"].eq("mixed")]
     out += [
-        "## Ambiguous matches (kick word plus an excluded word)",
+        "## Mixed or ambiguous (kick word plus another instrument or vocal folder, not counted as kicks)",
         "",
         f"- {len(amb)} files",
         "",

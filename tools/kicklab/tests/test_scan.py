@@ -91,6 +91,8 @@ def test_denylist_skips_generic_names() -> None:
     generic = frozenset({"kick", "kicks", "hardstyle"})
     assert not is_distinctive("Hardstyle Kicks", generic)
     assert not is_distinctive("Vol 1", generic)
+    assert not is_distinctive("Atmospheres", generic)
+    assert is_distinctive("DarkWolfBeats", generic)
     assert is_distinctive("Zorbo Beats Kicks", generic)
     names = build_denylist(
         ["Zorbo Beats Kicks/Kick 01.wav", "Hardstyle Kicks/Kick 02.wav"], ["kick", "kicks", "hardstyle"]

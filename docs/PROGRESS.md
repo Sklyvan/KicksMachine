@@ -4,6 +4,7 @@
 - **Phase:** P0 wrapping up (harness PR #1), then P1 reference renderer core in parallel with P2 analysis toolchain.
 
 ## Done
+- P2 Milestone 1: `kicklab scan` and `kicklab classify` built and run on the real library: 60232 audio files (89.6 GB, scan 17 min cold, 3 s warm), 25162 kicks by name (8837 full, 7 kick-part and loop/roll/fx categories), 0.1 percent unclassified kick candidates, 3496 duplicate files, 170 pitched-copy groups, 337 unreadable (resource-fork stubs and truncated files). 13 of 41 styles have under 10 samples (listed in the private report). Next: P2 analysis (BRIEF 5).
 - Library path confirmed (read-only). Brief in `docs/BRIEF.md`, AGPLv3 licence, README and repo hygiene.
 - Privacy guard: `scripts/privacy_scan.py` (tracked, staged, stdin modes), private library root and denylist in git-ignored `data/private/`.
 - DSP seed: band-limited oscillator (PolyBLEP/BLAMP, phase reset), multi-stage envelope with tension, DC blocker, ADAA1 shapers (hard, tanh, cubic, sine fold), fast tanh/exp2/log2 with tested error bounds, deterministic block-size independent kick renderer, render_cli, JUCE placeholder plugin.
