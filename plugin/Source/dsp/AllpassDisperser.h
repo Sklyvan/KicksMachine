@@ -3,6 +3,10 @@
 // frequency (the "laser" / dispersion colour). BRIEF 6.1, DECISIONS D-052. Used by: color base, laser.
 // Up to 32 stages in the live renderer and 128 in the reference render (renderer policy).
 // SIMD over the sections (4 lanes baseline, 8 with AVX2), bit-exact against the scalar path on x64.
+// Settings are note-on only (D-058): the setters store pending values and reset() (note-on) or
+// prepare() applies them; process() never changes the coefficients, so a mid-note change cannot
+// step them (a per-sample ramp through the pole solve would be costly). Non-finite values are
+// ignored.
 
 #include "dsp/SimdKernels.h"
 
@@ -20,26 +24,29 @@ public:
     void prepare(double sampleRate, int maxBlock) noexcept;
     void reset() noexcept;
 
+    // Pending until the next reset() or prepare().
     void setStages(int stages) noexcept;      // 0 (bypass) to kMaxStages
     void setFrequency(float hz) noexcept;     // group-delay peak, clamped to [10 Hz, 0.45 fs]
     void setPinch(float q) noexcept;          // Q of each section, kMinPinch to kMaxPinch
     void setSimdPath(simd::Path p) noexcept;  // default simd::best(); unavailable paths resolve
     simd::Path simdPath() const noexcept { return path_; }
 
+    /// Applied settings (the ones process() runs with).
     int stages() const noexcept { return stages_; }
-    /// Digital pole pair r e^(+-j theta) of every section (after the next process or update call).
+    /// Digital pole pair r e^(+-j theta) of every section, for the applied settings.
     double poleRadius() const noexcept { return radius_; }
     double poleAngle() const noexcept { return theta_; }
-    void updateCoefficients() noexcept; // applies pending setter changes now (process does it too)
 
     void process(float* data, std::size_t n) noexcept; // in place, any n
 
 private:
+    void applySettings() noexcept;
+
     double sr_ = 48000.0;
-    int stages_ = 8;
-    float freq_ = 1000.0f, pinch_ = 2.0f;
+    int stages_ = 8;                                  // applied
+    int pendingStages_ = 8;                           // set, applied at the next reset()
+    float pendingFreq_ = 1000.0f, pendingPinch_ = 2.0f;
     double radius_ = 0.0, theta_ = 0.0;
-    bool dirty_ = true;
     bool pathSet_ = false;
     simd::Path path_ = simd::Path::Scalar;
     simd::AllpassCascade c_{};

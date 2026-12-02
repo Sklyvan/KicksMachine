@@ -1,9 +1,11 @@
 #pragma once
 // RingModulator: multiplies the input by a sine carrier at ratio x note frequency, with dry/wet.
 // BRIEF 6.1, DECISIONS D-056. Used by: kloenk.
-// The carrier is a quadrature rotation in double (renormalised per block), so it is exact in
+// The carrier is a quadrature rotation in double (renormalised every 32 samples), so it is exact in
 // frequency, deterministic and cheap. reset() returns the carrier to the stored start phase
-// (call it on note-on). At wet 0 (ramp finished) the input is returned untouched, bit for bit.
+// (call it on note-on). Every sample at mix exactly 0 is returned untouched, bit for bit, decided
+// per sample so the result never depends on the block size. Non-finite parameter values are
+// ignored (D-058).
 
 #include "dsp/ParamRamp.h"
 

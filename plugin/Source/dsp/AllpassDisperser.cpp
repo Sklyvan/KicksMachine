@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 
 namespace km::dsp {
@@ -37,37 +38,24 @@ double solvePoleAngle(double w0, double r) noexcept {
 void AllpassDisperser::prepare(double sampleRate, int /*maxBlock*/) noexcept {
     sr_ = sampleRate;
     if (!pathSet_) path_ = simd::best();
-    dirty_ = true;
-    updateCoefficients();
     reset();
 }
 
 void AllpassDisperser::reset() noexcept {
-    c_.ic1.fill(0.0f);
-    c_.ic2.fill(0.0f);
+    applySettings();
+    std::fill(std::begin(c_.ic1), std::end(c_.ic1), 0.0f);
+    std::fill(std::begin(c_.ic2), std::end(c_.ic2), 0.0f);
 }
 
-void AllpassDisperser::setStages(int stages) noexcept {
-    stages = std::clamp(stages, 0, kMaxStages);
-    if (stages != stages_) {
-        stages_ = stages;
-        dirty_ = true;
-    }
-}
+void AllpassDisperser::setStages(int stages) noexcept { pendingStages_ = std::clamp(stages, 0, kMaxStages); }
 
+// Non-finite values are ignored (D-058).
 void AllpassDisperser::setFrequency(float hz) noexcept {
-    if (hz != freq_) {
-        freq_ = hz;
-        dirty_ = true;
-    }
+    if (std::isfinite(hz)) pendingFreq_ = hz;
 }
 
 void AllpassDisperser::setPinch(float q) noexcept {
-    q = std::clamp(q, kMinPinch, kMaxPinch);
-    if (q != pinch_) {
-        pinch_ = q;
-        dirty_ = true;
-    }
+    if (std::isfinite(q)) pendingPinch_ = std::clamp(q, kMinPinch, kMaxPinch);
 }
 
 void AllpassDisperser::setSimdPath(simd::Path p) noexcept {
@@ -75,12 +63,11 @@ void AllpassDisperser::setSimdPath(simd::Path p) noexcept {
     pathSet_ = true;
 }
 
-void AllpassDisperser::updateCoefficients() noexcept {
-    if (!dirty_) return;
-    dirty_ = false;
-    const double f = std::clamp(static_cast<double>(freq_), 10.0, 0.45 * sr_);
+void AllpassDisperser::applySettings() noexcept {
+    stages_ = pendingStages_;
+    const double f = std::clamp(static_cast<double>(pendingFreq_), 10.0, 0.45 * sr_);
     const double w0 = 2.0 * std::numbers::pi * f / sr_;
-    const double alpha = std::sin(w0) / (2.0 * static_cast<double>(pinch_));
+    const double alpha = std::sin(w0) / (2.0 * static_cast<double>(pendingPinch_));
     radius_ = std::sqrt((1.0 - alpha) / (1.0 + alpha));
     theta_ = solvePoleAngle(w0, radius_);
 
@@ -112,7 +99,6 @@ void AllpassDisperser::updateCoefficients() noexcept {
 }
 
 void AllpassDisperser::process(float* data, std::size_t n) noexcept {
-    updateCoefficients();
     if (stages_ == 0) return;
     simd::processCascade(path_, c_, data, n);
 }

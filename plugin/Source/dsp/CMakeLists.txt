@@ -41,16 +41,33 @@ if(KM_SIMD_AVX2_DISPATCH)
     if(MSVC)
         set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     else()
-        set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+        # -fno-exceptions: the kernels never throw, and without it clang emits a COMDAT
+        # __clang_call_terminate built with AVX2 flags, shared with every other object (D-058).
+        set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-fno-exceptions")
     endif()
     target_compile_definitions(km_dsp PRIVATE KM_SIMD_AVX2_DISPATCH=1)
 endif()
+set(KM_SIMD_AVX2_DISPATCH ${KM_SIMD_AVX2_DISPATCH} PARENT_SCOPE)
 
-# Guard (feature P3-DSP-023): AVX2 or a native-CPU target must never reach the baseline flags.
-string(TOUPPER "${CMAKE_BUILD_TYPE}" _km_bt)
+# Guard (feature P3-DSP-023): AVX, AVX2, AVX-512, FMA or a native-CPU target must never reach the
+# baseline flags. Checks the global flags, every configuration's flags (single- and multi-config
+# generators) and km_options. -march values that imply AVX: x86-64-v3/v4 and Intel/AMD cores
+# from Sandy Bridge and Bulldozer on (D-050, D-058).
+set(_km_avx_regex "(-mavx|/arch:AVX|-march=native|-mcpu=native|-mfma|-march=x86-64-v[34]|-march=(sandybridge|ivybridge|haswell|broadwell|skylake|skylake-avx512|cascadelake|cooperlake|cannonlake|icelake|icelake-client|icelake-server|tigerlake|rocketlake|alderlake|raptorlake|meteorlake|arrowlake|lunarlake|sapphirerapids|emeraldrapids|graniterapids|sierraforest|grandridge|clearwaterforest|gracemont|knl|knm|bdver[1-4]|znver[0-9]+|btver2))")
+set(_km_configs ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE})
+list(REMOVE_DUPLICATES _km_configs)
+set(_km_flag_sets "${CMAKE_CXX_FLAGS}")
+foreach(_km_cfg IN LISTS _km_configs)
+    string(TOUPPER "${_km_cfg}" _km_bt)
+    list(APPEND _km_flag_sets "${CMAKE_CXX_FLAGS_${_km_bt}}")
+endforeach()
 get_target_property(_km_opts km_options INTERFACE_COMPILE_OPTIONS)
-foreach(_km_flags IN ITEMS "${CMAKE_CXX_FLAGS}" "${CMAKE_CXX_FLAGS_${_km_bt}}" "${_km_opts}")
-    if(_km_flags MATCHES "(-mavx2|/arch:AVX2|-march=native|/arch:AVX512|-mavx512)")
-        message(FATAL_ERROR "Baseline compile flags enable AVX2 or wider (${_km_flags}); AVX2 is runtime-dispatch only (BRIEF 6.3)")
+if(_km_opts)
+    list(JOIN _km_opts " " _km_opts)
+    list(APPEND _km_flag_sets "${_km_opts}")
+endif()
+foreach(_km_flags IN LISTS _km_flag_sets)
+    if(_km_flags MATCHES "${_km_avx_regex}")
+        message(FATAL_ERROR "Baseline compile flags enable AVX or wider (${_km_flags}); AVX2 is runtime-dispatch only (BRIEF 6.3)")
     endif()
 endforeach()

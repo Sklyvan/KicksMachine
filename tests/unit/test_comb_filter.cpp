@@ -206,3 +206,83 @@ TEST_CASE("Comb: block-size independence, sample rates, extreme inputs, no DC dr
     CHECK(peakAbs(y) < 20.0f);
     CHECK(std::abs(mean(y)) < 1e-2);
 }
+
+TEST_CASE("Comb: a feedback change mid-note is ramped over 32 samples", "[comb][robust]") {
+    // Mix 1, positive polarity: y = (w + d) / 2 with w = x + g d. Against a run with g = 0, the
+    // difference is g d / 2 for as long as d still comes from before the change (D = 873 samples),
+    // so the effective gain per sample is 2 (yB - yA) / d with d = 2 yA - x.
+    const auto in = noise(4096, 0.5f, 14u);
+    constexpr std::size_t kAt = 2000;
+    auto run = [&](float gAfter) {
+        auto c = make(48000.0, 55.0, 1.0f, 0.0f, 1.0f);
+        auto y = in;
+        c->process(y.data(), kAt);
+        c->setFeedback(gAfter);
+        c->process(y.data() + kAt, y.size() - kAt);
+        return y;
+    };
+    const auto ya = run(0.0f), yb = run(0.9f);
+    auto gainAt = [&](std::size_t i) {
+        const double d = 2.0 * ya[i] - in[i];
+        return 2.0 * (static_cast<double>(yb[i]) - ya[i]) / d;
+    };
+    for (std::size_t i = 0; i < 32; ++i) {
+        const double d = 2.0 * ya[kAt + i] - in[kAt + i];
+        if (std::abs(d) < 0.05) continue; // too small to read the gain from
+        INFO("sample " << i << " gain " << gainAt(kAt + i));
+        CHECK(std::abs(gainAt(kAt + i) - 0.9 * static_cast<double>(i + 1) / 32.0) < 1e-3);
+    }
+    for (std::size_t i = kAt + 32; i < kAt + 800; ++i) {
+        const double d = 2.0 * ya[i] - in[i];
+        if (std::abs(d) < 0.05) continue;
+        CHECK(std::abs(gainAt(i) - 0.9) < 1e-3);
+    }
+}
+
+TEST_CASE("Comb: non-finite parameters and delays are ignored, NaN input does not latch", "[comb][robust]") {
+    const auto in = noise(20000, 0.5f, 15u);
+    auto ref = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    const auto yr = processChunked(*ref, in, 64);
+    auto bad = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    for (float v : {kNaN, kInf, -kInf}) {
+        bad->setNoteHz(v);
+        bad->setDelayRatio(v);
+        bad->setFeedback(v);
+        bad->setMix(v);
+    }
+    CHECK(bad->delaySamples() == ref->delaySamples());
+    CHECK(maxAbsDiff(yr, processChunked(*bad, in, 64)) == 0.0f);
+
+    // setDelaySamples with a non-finite value is ignored too (and casting NaN to an index is UB).
+    auto direct = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    direct->setDelaySamples(500.25);
+    for (double v : {std::nan(""), HUGE_VAL, -HUGE_VAL}) direct->setDelaySamples(v);
+    CHECK(direct->delaySamples() == 500.25);
+
+    // Modulated delay: a non-finite per-sample delay falls back to the static delay.
+    auto m1 = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    auto m2 = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    std::vector<float> dl(in.size()), dlClean(in.size());
+    for (std::size_t i = 0; i < dl.size(); ++i) {
+        dl[i] = dlClean[i] = static_cast<float>(300.0 + 100.0 * std::sin(1e-3 * static_cast<double>(i)));
+        if (i % 97 == 5) dl[i] = kNaN;
+        if (i % 97 == 50) dl[i] = kInf;
+        if (i % 97 == 70) dl[i] = -kInf;
+        if (!std::isfinite(dl[i])) dlClean[i] = static_cast<float>(m1->delaySamples());
+    }
+    auto y1 = in, y2 = in;
+    for (std::size_t i = 0; i < in.size(); i += 64) {
+        const std::size_t n = std::min<std::size_t>(64, in.size() - i);
+        m1->processModulated(y1.data() + i, dl.data() + i, n);
+        m2->processModulated(y2.data() + i, dlClean.data() + i, n);
+    }
+    CHECK(allFinite(y1));
+    CHECK(maxAbsDiff(y1, y2) == 0.0f);
+
+    // NaN and infinite input samples: reset() (note-on) brings the comb back.
+    auto c = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    (void)processChunked(*c, poisonedNoise(2048), 64);
+    c->reset();
+    auto fresh = make(48000.0, 61.7, 1.0f, 0.8f, 0.6f);
+    CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*c, in, 64)) == 0.0f);
+}

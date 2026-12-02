@@ -1,12 +1,14 @@
 // Numerics rules (feature P3-DSP-027) for the P3 feedback blocks: comb, phaser, disperser and
-// resonator bank. A decaying 10 s tail with FTZ/DAZ switched OFF must cost no more than 1.5x the
-// same processing of steady noise, and must never contain a subnormal. BRIEF 6.3, DECISIONS D-051.
+// resonator bank. A decaying 10 s tail with FTZ/DAZ switched OFF must never contain a subnormal
+// and must cost no more than 1.5x the same processing of steady noise (wall clock: tag [perf],
+// ctest label "perf"). BRIEF 6.3, DECISIONS D-051, D-058.
 #include "dsp/AllpassDisperser.h"
 #include "dsp/CombFilter.h"
 #include "dsp/Denormals.h"
 #include "dsp/Phaser.h"
 #include "dsp/ResonatorBank.h"
 #include "dsp/RingModulator.h"
+#include "dsp/Silence.h"
 #include "ResponseUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -47,16 +50,43 @@ constexpr double kSr = 48000.0;
 constexpr std::size_t kTail = 10 * 48000;
 constexpr std::size_t kBlock = 32;
 
+/// Input for the tail runs: a short burst, then 10 s of silence while the feedback decays.
+std::vector<float> tailInput() {
+    auto x = noise(kTail, 1.0f, 5u);
+    std::fill(x.begin() + 4800, x.end(), 0.0f);
+    return x;
+}
+
 template <class Make>
-void checkTail(const char* label, Make make) {
+std::vector<float> runTail(Make make) {
+    auto b = make();
+    auto x = tailInput();
+    for (std::size_t i = 0; i < x.size(); i += kBlock) b->process(x.data() + i, kBlock);
+    return x;
+}
+
+/// Numerics part (fast): the decayed tail holds no subnormal and stays finite, with FTZ/DAZ off.
+template <class Make>
+void checkTailNumerics(const char* label, Make make) {
     ScopedDenormalsOn denormalsOn;
-    // Tail: a short burst, then 10 s of silence while the feedback decays.
-    auto tailIn = noise(kTail, 1.0f, 5u);
-    std::fill(tailIn.begin() + 4800, tailIn.end(), 0.0f);
+    const auto tailOut = runTail(make);
+    INFO(label);
+    CHECK_FALSE(anySubnormal(tailOut));
+    CHECK(allFinite(tailOut));
+    // D-051 (correction): the tail settles on a tiny limit cycle, not on exact zero, and the
+    // silence helper calls it silent.
+    CHECK(isSilent(tailOut.data() + tailOut.size() - 4800, 4800));
+}
+
+/// Wall-clock part ([perf]): a decaying tail costs no more than 1.5x steady noise.
+template <class Make>
+void checkTailTiming(const char* label, Make make) {
+    ScopedDenormalsOn denormalsOn;
+    const auto tailIn = tailInput();
     // Baseline: the same amount of processing on steady noise (never near the denormal range).
     const auto noiseIn = noise(kTail, 0.5f, 6u);
 
-    auto timeIt = [&](const std::vector<float>& in, std::vector<float>* out) {
+    auto timeIt = [&](const std::vector<float>& in) {
         double best = 1e30;
         for (int rep = 0; rep < 5; ++rep) {
             auto b = make();
@@ -65,65 +95,98 @@ void checkTail(const char* label, Make make) {
             for (std::size_t i = 0; i < x.size(); i += kBlock) b->process(x.data() + i, kBlock);
             const auto t1 = std::chrono::steady_clock::now();
             best = std::min(best, std::chrono::duration<double>(t1 - t0).count());
-            if (out != nullptr) *out = x;
         }
         return best;
     };
-    std::vector<float> tailOut;
-    const double tTail = timeIt(tailIn, &tailOut);
-    const double tNoise = timeIt(noiseIn, nullptr);
+    const double tTail = timeIt(tailIn);
+    const double tNoise = timeIt(noiseIn);
     INFO(label << ": tail " << tTail * 1e3 << " ms, noise " << tNoise * 1e3 << " ms, ratio " << tTail / tNoise);
     CHECK(tTail <= 1.5 * tNoise);
-    CHECK_FALSE(anySubnormal(tailOut));
-    CHECK(allFinite(tailOut));
+}
+
+auto makeComb() {
+    auto c = std::make_unique<CombFilter>();
+    c->prepare(kSr, kBlock);
+    c->setNoteHz(55.0f);
+    c->setFeedback(CombFilter::kMaxFeedback);
+    c->setMix(0.5f);
+    c->reset();
+    return c;
+}
+
+auto makePhaser() {
+    auto p = std::make_unique<Phaser>();
+    p->prepare(kSr, kBlock);
+    p->setStages(12);
+    p->setFrequency(300.0f);
+    p->setResonance(Phaser::kMaxResonance);
+    p->setMix(0.5f);
+    p->reset();
+    return p;
+}
+
+auto makeDisperser() {
+    auto d = std::make_unique<AllpassDisperser>();
+    d->prepare(kSr, kBlock);
+    d->setStages(32);
+    d->setFrequency(300.0f);
+    d->setPinch(4.0f);
+    d->reset(); // settings apply at note-on (D-058)
+    return d;
+}
+
+auto makeBank() {
+    auto b = std::make_unique<ResonatorBank>();
+    b->prepare(kSr, kBlock);
+    b->setNoteHz(55.0f);
+    b->setCount(32);
+    b->setDecay(1.0f);
+    b->setMix(1.0f);
+    b->reset();
+    return b;
+}
+
+auto makeRing() {
+    auto r = std::make_unique<RingModulator>();
+    r->prepare(kSr, kBlock);
+    r->setNoteHz(55.0f);
+    r->setMix(0.5f);
+    r->reset();
+    return r;
 }
 
 } // namespace
 
-TEST_CASE("Feedback tails: no denormal slowdown with FTZ/DAZ off", "[numerics][tails]") {
-    checkTail("comb", [] {
-        auto c = std::make_unique<CombFilter>();
-        c->prepare(kSr, kBlock);
-        c->setNoteHz(55.0f);
-        c->setFeedback(CombFilter::kMaxFeedback);
-        c->setMix(0.5f);
-        c->reset();
-        return c;
-    });
-    checkTail("phaser", [] {
-        auto p = std::make_unique<Phaser>();
-        p->prepare(kSr, kBlock);
-        p->setStages(12);
-        p->setFrequency(300.0f);
-        p->setResonance(Phaser::kMaxResonance);
-        p->setMix(0.5f);
-        p->reset();
-        return p;
-    });
-    checkTail("disperser", [] {
-        auto d = std::make_unique<AllpassDisperser>();
-        d->prepare(kSr, kBlock);
-        d->setStages(32);
-        d->setFrequency(300.0f);
-        d->setPinch(4.0f);
-        return d;
-    });
-    checkTail("resonator bank", [] {
-        auto b = std::make_unique<ResonatorBank>();
-        b->prepare(kSr, kBlock);
-        b->setNoteHz(55.0f);
-        b->setCount(32);
-        b->setDecay(1.0f);
-        b->setMix(1.0f);
-        b->reset();
-        return b;
-    });
-    checkTail("ring modulator", [] {
-        auto r = std::make_unique<RingModulator>();
-        r->prepare(kSr, kBlock);
-        r->setNoteHz(55.0f);
-        r->setMix(0.5f);
-        r->reset();
-        return r;
-    });
+TEST_CASE("Feedback tails: no subnormals with FTZ/DAZ off, silent by the threshold", "[numerics][tails]") {
+    checkTailNumerics("comb", makeComb);
+    checkTailNumerics("phaser", makePhaser);
+    checkTailNumerics("disperser", makeDisperser);
+    checkTailNumerics("resonator bank", makeBank);
+    checkTailNumerics("ring modulator", makeRing);
+}
+
+// Wall clock: own tag and ctest label "perf" (run serially, not in "fast"), same 1.5x bound.
+TEST_CASE("Feedback tails: no denormal slowdown with FTZ/DAZ off", "[numerics][tails][perf]") {
+    checkTailTiming("comb", makeComb);
+    checkTailTiming("phaser", makePhaser);
+    checkTailTiming("disperser", makeDisperser);
+    checkTailTiming("resonator bank", makeBank);
+    checkTailTiming("ring modulator", makeRing);
+}
+
+TEST_CASE("Silence helper: threshold test, never exact zero (D-051 correction)", "[numerics][silence]") {
+    CHECK(kSilenceThreshold == 1.0e-8f); // -160 dBFS
+    std::vector<float> x(64, 0.0f);
+    CHECK(isSilent(x.data(), x.size()));
+    CHECK(isSilent(x.data(), 0));
+    x[10] = 3.0e-26f; // the denormal-flush limit cycle level counts as silence
+    x[11] = -5.0e-27f;
+    CHECK(isSilent(x.data(), x.size()));
+    x[20] = -2.0e-8f;
+    CHECK_FALSE(isSilent(x.data(), x.size()));
+    CHECK(isSilent(x.data(), x.size(), 1.0e-7f));
+    x[20] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(isSilent(x.data(), x.size(), 1.0f));
+    x[20] = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(isSilent(x.data(), x.size(), 1.0f));
 }

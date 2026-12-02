@@ -5,9 +5,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <numbers>
 #include <vector>
 
 using namespace km::dsp;
@@ -80,9 +82,8 @@ TEST_CASE("Resonator bank: a single resonator peaks at its tuned frequency withi
 }
 
 TEST_CASE("Resonator bank: impulse response peaks at the tuned frequencies within 1 cent", "[resonator]") {
-    // Whole bank at once. Neighbouring skirts pull composite peaks (D-055): with the ring time
-    // as the damping control the harmonic bank stays within 1 cent for T60 of 1 s and more at A2
-    // and 2 s and more at F1.
+    // Whole bank at once. Neighbouring skirts pull composite peaks (D-055); the centres are
+    // pre-compensated for that (D-059). The hard settings are in the whole-bank test below.
     SECTION("32 harmonics of A2, T60 1 s, 48 kHz") {
         auto b = make(48000.0, 110.0, 32, 1.0f);
         CHECK(worstPeakCents(*b, 48000.0, 2 * 48000) <= 1.0);
@@ -156,6 +157,110 @@ TEST_CASE("Resonator bank: extreme inputs, muted top resonators, no DC drift", "
     CHECK(allFinite(y));
     CHECK(peakAbs(y) < 50.0f);
     CHECK(std::abs(mean(y)) < 1e-3);
+}
+
+namespace {
+
+/// Smallest spacing (Hz) between neighbouring audible resonators over their bandwidth in Hz,
+/// ln(1000) / (pi T60), which is the same for every resonator (D-055, D-059).
+double spacingOverBandwidth(const ResonatorBank& b, double sr, double t60) {
+    double smin = 1e300;
+    for (int i = 1; i < b.count(); ++i) {
+        if (b.resonatorHz(i) >= 0.45 * sr) break;
+        smin = std::min(smin, b.resonatorHz(i) - b.resonatorHz(i - 1));
+    }
+    return smin / (std::log(1000.0) / (std::numbers::pi * t60));
+}
+
+std::unique_ptr<ResonatorBank> makeTuned(double sr, double f0, ResonatorTuning tuning, ResonatorScale scale, float t60) {
+    auto b = make(sr, f0, 32, t60);
+    b->setTuning(tuning);
+    b->setScale(scale);
+    b->reset();
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("Resonator bank: whole-bank peaks within 1 cent at the hard settings (compensated)", "[resonator][tuning]") {
+    // Neighbouring skirts pull the composite peaks off the resonator centres (1.6 cents for 32
+    // harmonics of F1 at T60 1 s before D-059). The bank pre-compensates its centres so the peaks
+    // of the whole impulse response land on the tuned frequencies.
+    struct Case { const char* name; double sr, f0; ResonatorTuning tuning; ResonatorScale scale; float t60; };
+    const auto H = ResonatorTuning::Harmonic, S = ResonatorTuning::Scale;
+    for (const auto c : {Case{"32 harmonics of F1, T60 1 s", 48000.0, midiHz(29), H, ResonatorScale::Chromatic, 1.0f},
+                         Case{"32 harmonics of F1, T60 0.1 s", 48000.0, midiHz(29), H, ResonatorScale::Chromatic, 0.1f},
+                         Case{"chromatic from F1, T60 1 s", 48000.0, midiHz(29), S, ResonatorScale::Chromatic, 1.0f},
+                         Case{"natural minor from A1, T60 0.5 s", 48000.0, midiHz(33), S, ResonatorScale::NaturalMinor, 0.5f},
+                         Case{"whole tone from F1, T60 0.5 s", 48000.0, midiHz(29), S, ResonatorScale::WholeTone, 0.5f},
+                         Case{"minor pentatonic from A2, T60 0.25 s", 48000.0, midiHz(45), S, ResonatorScale::MinorPentatonic, 0.25f},
+                         Case{"chromatic from C3, T60 0.3 s, 96 kHz", 96000.0, midiHz(48), S, ResonatorScale::Chromatic, 0.3f}}) {
+        auto b = makeTuned(c.sr, c.f0, c.tuning, c.scale, c.t60);
+        INFO(c.name << ": spacing / bandwidth " << spacingOverBandwidth(*b, c.sr, c.t60));
+        REQUIRE(spacingOverBandwidth(*b, c.sr, c.t60) >= 0.75);
+        CHECK(b->peaksResolved());
+        const auto len = static_cast<std::size_t>(std::max(2.5 * c.t60, 0.3) * c.sr);
+        CHECK(worstPeakCents(*b, c.sr, len) <= 1.0);
+    }
+}
+
+TEST_CASE("Resonator bank: resolvable boundary, spacing at least 0.75 bandwidths", "[resonator][tuning]") {
+    // Every tuning, F1 to C3, T60 0.1 to 1 s: when neighbours are at least 0.75 bandwidths
+    // apart the compensation resolves every peak (D-059, BLOCKERS NOTE P3-DSP-010).
+    const ResonatorScale scales[] = {ResonatorScale::Chromatic, ResonatorScale::Major, ResonatorScale::NaturalMinor,
+                                     ResonatorScale::HarmonicMinor, ResonatorScale::Phrygian, ResonatorScale::MinorPentatonic,
+                                     ResonatorScale::MajorPentatonic, ResonatorScale::WholeTone};
+    int checked = 0;
+    for (int note : {29, 35, 40, 45, 48}) {
+        for (float t60 : {0.1f, 0.2f, 0.3f, 0.5f, 0.75f, 1.0f}) {
+            auto check = [&](ResonatorTuning tuning, ResonatorScale scale) {
+                auto b = makeTuned(48000.0, midiHz(note), tuning, scale, t60);
+                const double ratio = spacingOverBandwidth(*b, 48000.0, t60);
+                if (ratio < 0.75) return;
+                ++checked;
+                INFO("note " << note << " T60 " << t60 << " scale " << static_cast<int>(scale) << " ratio " << ratio);
+                CHECK(b->peaksResolved());
+            };
+            check(ResonatorTuning::Harmonic, ResonatorScale::Chromatic);
+            for (auto s : scales) check(ResonatorTuning::Scale, s);
+        }
+    }
+    CHECK(checked > 100);
+    // Below the boundary neighbouring peaks merge into one: no compensation can separate them,
+    // and the bank says so (and keeps the plain tuning).
+    auto merged = makeTuned(48000.0, midiHz(29), ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.25f);
+    CHECK(spacingOverBandwidth(*merged, 48000.0, 0.25) < 0.4);
+    CHECK_FALSE(merged->peaksResolved());
+    CHECK(allFinite(processChunked(*merged, noise(48000, 0.5f, 3u), 128)));
+}
+
+TEST_CASE("Resonator bank: non-finite parameters are ignored, NaN input does not latch", "[resonator][robust]") {
+    const auto in = noise(8192, 0.5f, 19u);
+    auto ref = make(48000.0, 55.0, 32, 0.5f);
+    const auto yr = processChunked(*ref, in, 64);
+    auto bad = make(48000.0, 55.0, 32, 0.5f);
+    for (float v : {kNaN, kInf, -kInf}) {
+        bad->setNoteHz(v);
+        bad->setDecay(v);
+        bad->setTilt(v);
+        bad->setMix(v);
+    }
+    bad->reset();
+    CHECK(bad->resonatorHz(0) == ref->resonatorHz(0));
+    const auto yb = processChunked(*bad, in, 64);
+    CHECK(allFinite(yb));
+    CHECK(maxAbsDiff(yr, yb) == 0.0f);
+
+    // Extreme finite tilt is limited, so no resonator gain overflows.
+    auto steep = make(48000.0, 55.0, 32, 0.5f);
+    steep->setTilt(1.0e30f);
+    CHECK(allFinite(processChunked(*steep, in, 64)));
+
+    auto b = make(48000.0, 55.0, 32, 0.5f);
+    (void)processChunked(*b, poisonedNoise(2048), 64);
+    b->reset();
+    auto fresh = make(48000.0, 55.0, 32, 0.5f);
+    CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*b, in, 64)) == 0.0f);
 }
 
 TEST_CASE("Resonator bank: mix 0 passes the input", "[resonator]") {
