@@ -210,6 +210,49 @@ TEST_CASE("EQ passes the signal unchanged without enabled bells or at 0 dB", "[e
     CHECK(worst < 1e-6);
 }
 
+TEST_CASE("re-enabling a bell starts from a clean state", "[eq][p3]") {
+    // A bell disabled mid-signal keeps its last state while bypassed; on enable it must start from
+    // zero, exactly like a fresh EQ, not ring out the stale state.
+    for (bool automated : {false, true}) {
+        for (bool sameSettings : {true, false}) {
+            BellSettings on;
+            on.enabled = true;
+            on.automated = automated;
+            on.freqHz = 80.0f;
+            on.gainDb = 18.0f;
+            on.q = 12.0f;
+            ParametricEq eq;
+            eq.prepare(48000.0, 128);
+            eq.setBell(0, on);
+            std::vector<float> loud(4800);
+            for (std::size_t i = 0; i < loud.size(); ++i)
+                loud[i] = static_cast<float>(0.9 * std::sin(2.0 * kPi * 80.0 * static_cast<double>(i) / 48000.0));
+            eq.process(loud.data(), loud.size()); // rings hard, state far from zero
+
+            BellSettings off = on;
+            off.enabled = false;
+            eq.setBell(0, off);
+            std::vector<float> gap(1000, 0.0f);
+            eq.process(gap.data(), gap.size());
+            CHECK(km::test::peakAbs(gap) == 0.0f); // bypassed
+
+            BellSettings again = on;
+            if (!sameSettings) again.freqHz = 120.0f;
+            eq.setBell(0, again);
+            ParametricEq fresh;
+            fresh.prepare(48000.0, 128);
+            fresh.setBell(0, again);
+            std::vector<float> x(2000, 0.0f), y(2000, 0.0f);
+            x[500] = y[500] = 0.5f;
+            eq.process(x.data(), x.size());
+            fresh.process(y.data(), y.size());
+            INFO("automated " << automated << ", same settings " << sameSettings << ": first 500 samples peak "
+                              << km::test::peakAbs(std::vector<float>(x.begin(), x.begin() + 500)));
+            CHECK(std::equal(x.begin(), x.end(), y.begin()));
+        }
+    }
+}
+
 TEST_CASE("EQ output is block-size independent", "[eq][p3]") {
     const std::array<LaneBreakpoint, 3> sweep{{{0.0f, 200.0f, 0.3f}, {0.6f, 900.0f, -0.2f}, {1.0f, 400.0f, 0.0f}}};
     std::vector<float> in(9000);

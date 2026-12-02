@@ -75,8 +75,10 @@ void ParametricEq::setBell(std::size_t index, const BellSettings& s) noexcept {
     if (index >= kMaxBells) return;
     Bell& b = bells_[index];
     if (b.valid && sameSettings(b.settings, s)) return;
-    if (b.settings.automated != s.automated) {
-        b.s1 = 0.0; // the two forms keep different states
+    // The two forms keep different states, and a bypassed bell's state is stale: start clean.
+    const bool enabling = s.enabled && !(b.valid && b.settings.enabled);
+    if (b.settings.automated != s.automated || enabling) {
+        b.s1 = 0.0;
         b.s2 = 0.0;
     }
     b.settings = s;
