@@ -61,6 +61,9 @@ PESTO_MAX_HZ = 450.0
 PESTO_CONF = 0.5
 PESTO_MIN_SAMPLES = 4200  # the model reflect-pads 2048 samples on each side
 FIT_MIN_FRAMES = 6
+FIT_MAX_TAU_MS = 1000.0
+FIT_SETTLE_SLACK_MS = 50.0
+FIT_END_TOL_ST = 1.0
 ZC_LOWPASS_HZ = 1200.0
 ZC_HYSTERESIS = 0.1
 SWEEP_MAX_STEP_ST = 2.5
@@ -408,7 +411,10 @@ def fit_envelope(t: np.ndarray, m: np.ndarray) -> dict[str, float]:
     """Fit the stretched exponential on accepted frames and extrapolate to the onset.
 
     Returns start/end (Hz and MIDI), drop (semitones), time constant (ms), curvature, the time
-    to settle within one semitone of the end, and the RMS fit error in cents.
+    to settle within one semitone of the end, and the RMS fit error in cents. A fit is only
+    kept (``pitch_fit_ok``) when the end note is identified by the data: the envelope settles
+    before the last accepted frame (plus ``FIT_SETTLE_SLACK_MS``) and the end lies within
+    ``FIT_END_TOL_ST`` of the median of the last third of the frames.
     """
     sel = np.isfinite(m)
     t, m = t[sel], m[sel]
@@ -438,7 +444,10 @@ def fit_envelope(t: np.ndarray, m: np.ndarray) -> dict[str, float]:
             res = least_squares(
                 lambda p: envelope_model(t, *p) - m,
                 x0=[end0, drop0, tau0, 1.0],
-                bounds=([0.0, -12.0, 1.0, 0.3], [127.0, 72.0, 2000.0, 3.0]),
+                bounds=(
+                    [max(0.0, float(m.min()) - 2.0), -12.0, 1.0, 0.3],
+                    [min(127.0, float(m.max()) + 0.5), 72.0, FIT_MAX_TAU_MS, 3.0],
+                ),
                 loss="soft_l1",
                 f_scale=0.3,
             )
@@ -452,6 +461,8 @@ def fit_envelope(t: np.ndarray, m: np.ndarray) -> dict[str, float]:
     resid = envelope_model(t, end, drop, tau, curv) - m
     start = end + drop
     settle = tau * np.log(abs(drop)) ** (1.0 / curv) if abs(drop) > 1.0 else 0.0
+    if settle > t[-1] + FIT_SETTLE_SLACK_MS or abs(end - end0) > FIT_END_TOL_ST:
+        return out
     out.update(
         pitch_fit_ok=1.0,
         pitch_start_midi=start,
