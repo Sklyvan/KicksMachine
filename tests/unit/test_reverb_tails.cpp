@@ -54,22 +54,24 @@ void checkTail(const char* label, Make make) {
     std::fill(tailIn.begin() + 4800, tailIn.end(), 0.0f);
     const auto noiseIn = noise(kTail, 0.5f, 6u);
 
-    auto timeIt = [&](const std::vector<float>& in, std::vector<float>* out) {
-        double best = 1e30;
-        for (int rep = 0; rep < 5; ++rep) {
-            auto b = make();
-            auto x = in;
-            const auto t0 = std::chrono::steady_clock::now();
-            for (std::size_t i = 0; i < x.size(); i += kBlock) b->process(x.data() + i, kBlock);
-            const auto t1 = std::chrono::steady_clock::now();
-            best = std::min(best, std::chrono::duration<double>(t1 - t0).count());
-            if (out != nullptr) *out = x;
-        }
-        return best;
+    auto timeOnce = [&](const std::vector<float>& in, std::vector<float>* out) {
+        auto b = make();
+        auto x = in;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < x.size(); i += kBlock) b->process(x.data() + i, kBlock);
+        const auto t1 = std::chrono::steady_clock::now();
+        if (out != nullptr) *out = x;
+        return std::chrono::duration<double>(t1 - t0).count();
     };
+    // Tail and noise runs alternate so both see the same machine load (ctest -j runs builds in
+    // parallel); the best of 5 of each is compared.
     std::vector<float> tailOut;
-    const double tTail = timeIt(tailIn, &tailOut);
-    const double tNoise = timeIt(noiseIn, nullptr);
+    double tTail = 1e30;
+    double tNoise = 1e30;
+    for (int rep = 0; rep < 5; ++rep) {
+        tTail = std::min(tTail, timeOnce(tailIn, &tailOut));
+        tNoise = std::min(tNoise, timeOnce(noiseIn, nullptr));
+    }
     INFO(label << ": tail " << tTail * 1e3 << " ms, noise " << tNoise * 1e3 << " ms, ratio " << tTail / tNoise);
     CHECK(tTail <= 1.5 * tNoise);
     CHECK_FALSE(anySubnormal(tailOut));
