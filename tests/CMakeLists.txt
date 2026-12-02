@@ -18,6 +18,8 @@ add_executable(km_tests
     unit/test_velocity.cpp
     unit/test_tempo_relative.cpp
     unit/test_key_tracking.cpp
+    unit/test_voice_lifecycle.cpp
+    unit/test_voice_aliasing.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # Protected golden files (tests/golden/, D-009): read-only inputs of the snapshot tests.
