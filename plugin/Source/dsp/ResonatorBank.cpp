@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 #include <span>
 
@@ -48,8 +49,8 @@ void ResonatorBank::prepare(double sampleRate, int maxBlock) noexcept {
 }
 
 void ResonatorBank::reset() noexcept {
-    bank_.ic1.fill(0.0f);
-    bank_.ic2.fill(0.0f);
+    std::fill(std::begin(bank_.ic1), std::end(bank_.ic1), 0.0f);
+    std::fill(std::begin(bank_.ic2), std::end(bank_.ic2), 0.0f);
     mix_.snap(mix_.target());
 }
 

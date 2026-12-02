@@ -6,7 +6,6 @@
 
 #include "dsp/Simd.h"
 
-#include <array>
 #include <cstddef>
 
 namespace km::dsp::simd {
@@ -23,9 +22,12 @@ inline constexpr std::size_t padToGroup(std::size_t n) noexcept { return (n + kG
 ///   ic1 = 2 v1 - ic1;  ic2 = 2 v2 - ic2   (both flushed, D-051);  y = x - k2 v1
 /// with a1 = 1 / (1 + g (g + k)), a2 = g a1, a3 = g a2, k2 = 2 k. Sections from `active` up to
 /// `padded` must be identity: all coefficients 0.
+/// Plain C arrays (not std::array) so the AVX2 translation unit instantiates no std:: inline
+/// (an AVX2-compiled COMDAT copy could be picked for baseline callers, D-050, D-058).
 struct alignas(32) AllpassCascade {
     static constexpr std::size_t kMaxSections = 128;
-    std::array<float, kMaxSections> a1{}, a2{}, a3{}, k2{}, ic1{}, ic2{};
+    float a1[kMaxSections]{}, a2[kMaxSections]{}, a3[kMaxSections]{}, k2[kMaxSections]{};
+    float ic1[kMaxSections]{}, ic2[kMaxSections]{};
     std::size_t active = 0; // sections that do something
     std::size_t padded = 0; // padToGroup(active)
 };
@@ -40,7 +42,7 @@ void processCascade(Path path, AllpassCascade& c, float* x, std::size_t n) noexc
 /// Unused resonators up to `padded` must have gain 0 and finite coefficients.
 struct alignas(32) SvfBank {
     static constexpr std::size_t kMax = 32;
-    std::array<float, kMax> a1{}, a2{}, a3{}, gain{}, ic1{}, ic2{};
+    float a1[kMax]{}, a2[kMax]{}, a3[kMax]{}, gain[kMax]{}, ic1[kMax]{}, ic2[kMax]{};
     std::size_t padded = 0; // multiple of kGroup
 };
 

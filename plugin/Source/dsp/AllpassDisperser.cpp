@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 
 namespace km::dsp {
@@ -43,8 +44,8 @@ void AllpassDisperser::prepare(double sampleRate, int /*maxBlock*/) noexcept {
 }
 
 void AllpassDisperser::reset() noexcept {
-    c_.ic1.fill(0.0f);
-    c_.ic2.fill(0.0f);
+    std::fill(std::begin(c_.ic1), std::end(c_.ic1), 0.0f);
+    std::fill(std::begin(c_.ic2), std::end(c_.ic2), 0.0f);
 }
 
 void AllpassDisperser::setStages(int stages) noexcept {

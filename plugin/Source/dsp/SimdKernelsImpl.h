@@ -33,12 +33,12 @@ inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
     const std::size_t steps = n + L - 1;
 
     for (std::size_t g = 0; g < c.padded; g += L) {
-        const B a1 = B::load_aligned(&c.a1[g]);
-        const B a2 = B::load_aligned(&c.a2[g]);
-        const B a3 = B::load_aligned(&c.a3[g]);
-        const B k2 = B::load_aligned(&c.k2[g]);
-        B ic1 = B::load_aligned(&c.ic1[g]);
-        B ic2 = B::load_aligned(&c.ic2[g]);
+        const B a1 = B::load_aligned(c.a1 + g);
+        const B a2 = B::load_aligned(c.a2 + g);
+        const B a3 = B::load_aligned(c.a3 + g);
+        const B k2 = B::load_aligned(c.k2 + g);
+        B ic1 = B::load_aligned(c.ic1 + g);
+        B ic2 = B::load_aligned(c.ic2 + g);
         B prev(0.0f);
         for (std::size_t t = 0; t < steps; ++t) {
             // Lanes move up by one: lane k takes lane k - 1's previous output.
@@ -63,8 +63,8 @@ inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
             prev = y;
             if (t + 1 >= L) x[t + 1 - L] = y.get(L - 1);
         }
-        ic1.store_aligned(&c.ic1[g]);
-        ic2.store_aligned(&c.ic2[g]);
+        ic1.store_aligned(c.ic1 + g);
+        ic2.store_aligned(c.ic2 + g);
     }
 }
 
@@ -78,12 +78,12 @@ inline void svfBank(SvfBank& b, const float* x, std::size_t n, float* acc) noexc
     const B two(2.0f);
 
     for (std::size_t r = 0; r < b.padded; r += L) {
-        const B a1 = B::load_aligned(&b.a1[r]);
-        const B a2 = B::load_aligned(&b.a2[r]);
-        const B a3 = B::load_aligned(&b.a3[r]);
-        const B gain = B::load_aligned(&b.gain[r]);
-        B ic1 = B::load_aligned(&b.ic1[r]);
-        B ic2 = B::load_aligned(&b.ic2[r]);
+        const B a1 = B::load_aligned(b.a1 + r);
+        const B a2 = B::load_aligned(b.a2 + r);
+        const B a3 = B::load_aligned(b.a3 + r);
+        const B gain = B::load_aligned(b.gain + r);
+        B ic1 = B::load_aligned(b.ic1 + r);
+        B ic2 = B::load_aligned(b.ic2 + r);
         float* dst = acc + r % kGroup;
         const bool first = r < kGroup;
         for (std::size_t i = 0; i < n; ++i, dst += kGroup) {
@@ -96,8 +96,8 @@ inline void svfBank(SvfBank& b, const float* x, std::size_t n, float* acc) noexc
             if (first) o.store_unaligned(dst);
             else (B::load_unaligned(dst) + o).store_unaligned(dst);
         }
-        ic1.store_aligned(&b.ic1[r]);
-        ic2.store_aligned(&b.ic2[r]);
+        ic1.store_aligned(b.ic1 + r);
+        ic2.store_aligned(b.ic2 + r);
     }
 }
 
