@@ -1,0 +1,51 @@
+#pragma once
+// Render cache key (BRIEF 9b): 64-bit xxHash3 of a canonical snapshot plus the full key stored next
+// to the entry so a hash collision can never play a stale render.
+//
+// Canonical words, in order: DSP version, parameter schema version, note, sample rate (mHz),
+// quality, velocity bucket (only when velocity affects timbre, else -1), tempo (mBPM, only when
+// something is tempo-synced, else -1), parameter count, then every `keyed` parameter as an integer
+// count of display steps, sorted by stable ID. Playback-only parameters (master gain, velocity gain
+// depth, declick) and the macro knobs (their mapped parameters are already in the snapshot) are left
+// out. Pass the effective values (after macros). makeRenderKey is real-time safe: no allocation.
+
+#include "engine/ParamValues.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#ifndef KM_DSP_VERSION
+#define KM_DSP_VERSION 1
+#endif
+
+namespace km::engine {
+
+inline constexpr std::int64_t kDspVersion = KM_DSP_VERSION;
+
+struct RenderContext {
+    int note = 41;
+    int velocity = 127;
+    double sampleRate = 48000.0;
+    int quality = 0; ///< renderer quality mode (dsp::RenderQuality as int)
+    double bpm = 150.0;
+};
+
+struct RenderKey {
+    static constexpr std::size_t kHeaderWords = 8;
+
+    std::uint64_t hash = 0;
+    std::uint32_t words = 0;
+    std::array<std::int64_t, kMaxParams + kHeaderWords> data{};
+
+    friend bool operator==(const RenderKey& a, const RenderKey& b) noexcept {
+        if (a.hash != b.hash || a.words != b.words) return false;
+        for (std::uint32_t i = 0; i < a.words; ++i)
+            if (a.data[i] != b.data[i]) return false;
+        return true;
+    }
+};
+
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept;
+
+} // namespace km::engine
