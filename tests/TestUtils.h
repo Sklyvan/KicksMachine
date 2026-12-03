@@ -97,7 +97,7 @@ inline std::vector<double> coherentPowerDbfsLinear(const float* x, std::size_t n
 /// bin `fundamentalBin` of an n-point analysis frame (coherent sampling). Sums the power of every
 /// bin from 1 up to maxHz that is not a multiple of the fundamental bin. With an odd fundamental
 /// bin and a power-of-two frame, aliases of the harmonics never land on harmonic bins, so the
-/// sum is exactly the aliased energy plus numerical noise (DECISIONS D-012).
+/// sum is exactly the aliased energy plus numerical noise (DECISIONS D-017).
 inline double aliasedEnergyDbfs(const float* x, std::size_t n, std::size_t fundamentalBin, double sr,
                                 double maxHz = 20000.0) {
     const auto p = coherentPowerDbfsLinear(x, n);

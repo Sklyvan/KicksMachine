@@ -2211,6 +2211,20 @@
       "passes": false
     },
     {
+      "id": "P3-DSP-026B",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-026"
+      ],
+      "description": "Aliasing gate for chained nonlinear stages: a multi-stage group and two groups in series, so content in the unprotected 20 to 24 kHz band (folded down by one group's decimator, imaged up by the next group's interpolator) cannot reach the audio band through a later nonlinearity.",
+      "acceptance_tests": [
+        "ctest -L aliasing sweeps 1 kHz to 20 kHz at 0 dBFS through a two-shaper group and through two groups in series (hard clip at +12 dB, then hard clip at +6 dB) in every render quality: aliased energy up to 20 kHz below -80 dBFS reference and below -60 dBFS live"
+      ],
+      "passes": false
+    },
+    {
       "id": "P3-DSP-027",
       "phase": "P3",
       "area": "dsp",
