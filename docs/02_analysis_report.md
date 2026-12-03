@@ -10,7 +10,7 @@ Phase 2 analysis of the private reference library (MILESTONE 2). Everything belo
 - **Tail pitch is the most reliable measurement.** 79 percent of full kicks have a confident tail pitch; 71 percent of those sit between F1 and C2 (median G1, about 49 Hz), and 84 percent of the 1194 files with a key token have their tail on the root or the fifth of that key (median deviation 11 cents).
 - **The tail usually does not sweep.** In layered hardstyle and rawstyle kicks the tail is already within 1 semitone of its note at the first trackable frame (median 110 ms after the onset): a pitch drop is tracked in only 8 percent of euphoric and 17 percent of raw kicks. The high content of the first 100 ms is a separate punch layer (noise-like, or a steady tone between 300 and 700 Hz), not a continuous sweep of the tail oscillator. Single-oscillator styles do sweep: laser (drop tracked in 71 percent, about 31 semitones), gabber (64), hard techno (55), hardcore and gated (53).
 - **Where a drop is tracked it settles in 130 to 170 ms** in 16 of the 23 styles with fits (tonal 176 ms; laser 421 ms; gated, uptempo zaag and piep about 256 ms). This confirms the BRIEF "100 to 200 ms" rule for the punch sweep. The shape is steeper than exponential (median curvature 1.3 to 3), with median time constants of 50 to 140 ms.
-- Labels separate weakly: leave-one-out nearest-centroid accuracy is 33 percent over 27 styles (chance 17) and 49 percent over 5 families (chance 34). Styles overlap heavily inside a family, so presets are fitted to medoids and ranges, not to one style mean.
+- Labels separate weakly: leave-one-out nearest-centroid accuracy is 34 percent over 27 styles (chance 17) and 49 percent over 5 families (chance 34). Styles overlap heavily inside a family, so presets are fitted to medoids and ranges, not to one style mean.
 
 ## Method
 
@@ -52,26 +52,26 @@ Numbers are weighted medians of full kicks unless stated. "Drop" = share of kick
 
 | Style | Files | Verdict | Evidence |
 |---|---|---|---|
-| Euphoric | 1274 | Confirmed, refined | Cleanest of the big styles (harmonic-to-inharmonic 17 dB versus 15 for raw), short tok (17 ms versus 28), punch centroid 327 Hz. The tail holds its note (drop in 8 percent): "pitch the tail only" matches a separate punch plus a flat repitched tail. Tail A1, 400 ms, 71 percent hard cut |
-| Reverse bass | 184 | Confirmed | Darkest tail (85 percent roll-off 90 Hz, centroid 122 Hz) as with a 250 to 400 Hz low-pass; secondary onsets in 67 percent of one-shots (kick plus offbeat bass hit), mono below 120 Hz (-37 dB) |
-| Mid-intro | 32 | Confirmed | Clean (harmonic-to-inharmonic 18.8 dB), drop in 38 percent, settle 169 ms; few files |
+| Euphoric | 1274 | Confirmed, refined | Cleanest of the big styles (harmonic-to-inharmonic 17.8 dB versus 14.8 for raw), short tok (17 ms versus 28), punch centroid 364 Hz. The tail holds its note (drop in 8 percent): "pitch the tail only" matches a separate punch plus a flat repitched tail. Tail A1, 400 ms, 71 percent hard cut |
+| Reverse bass | 184 | Confirmed | Darkest tail (85 percent roll-off 90 Hz, centroid 117 Hz) as with a 250 to 400 Hz low-pass; secondary onsets in 67 percent of one-shots (kick plus offbeat bass hit), mono below 120 Hz (-37 dB) |
+| Mid-intro | 32 | Confirmed | Clean (harmonic-to-inharmonic 17.5 dB), drop in 38 percent, settle 169 ms; few files |
 | Laser | 92 | Confirmed, refined | Strongest sweep in the library: drop in 71 percent, 31 semitones above the tail at 40 ms, fitted start F5, time constant 139 ms, curvature 1.0 (plain exponential), settle 421 ms. Hypothesis "more linear" refined to "plain exponential with a long time constant" |
 | Hardpsy | 132 | Confirmed | Secondary onsets in 83 percent (notes in a pattern), short 390 ms notes, strongest AM in the family (5.6 dB) |
 | Screech | 0 full | Not measured (by request) | Brief-only; hypothesis kept |
-| Early hardstyle | 92 | Confirmed | Least distorted: harmonic-to-inharmonic 21.5 dB, AM 0.4 dB, FM 11 cents, mono, long 827 ms tails, tail centroid 72 Hz |
+| Early hardstyle | 92 | Confirmed | Least distorted: harmonic-to-inharmonic 22.3 dB, AM 0.4 dB, FM 11 cents, mono, long 827 ms tails, tail centroid 72 Hz |
 | Hardstyle (unspecified) | 640 | n/a | Mixed bag (65 percent flagged as closer to another style); used only as a family reference |
 
 ### Rawstyle family
 
 | Style | Files | Verdict | Evidence |
 |---|---|---|---|
-| Raw | 1161 | Confirmed, refined | Long 455 ms tails, BPM 160 (191 files with a token), tail G1, odd harmonics dominate (+4.0 dB), tok 28 ms, punch peaks ("bells") around 370 Hz and residual resonance around 650 Hz, inside the predicted 300 to 900 Hz growl band. The tail rarely sweeps (drop 17 percent): the punch is a separate layer, as the construction describes |
+| Raw | 1161 | Confirmed, refined | Long 455 ms tails, BPM 160 (191 files with a token), tail G1, odd harmonics dominate (+4.4 dB), tok 28 ms, punch peaks ("bells") around 370 Hz and residual resonance around 650 Hz, inside the predicted 300 to 900 Hz growl band. The tail rarely sweeps (drop 17 percent): the punch is a separate layer, as the construction describes |
 | Gated | 304 | Confirmed | Atonal, wide punch: side/mid -2 dB above 500 Hz and only 71 percent with a confident tail pitch; drop tracked in 53 percent with a slow settle (256 ms). The "abrupt cut" is refined: 44 percent hard cut, 40 percent gated fade |
 | Industrial | 540 | Confirmed | Noisiest raw style (harmonic-to-inharmonic 9.8 dB), long tok (30 ms cap), strongest tail FM in the family (131 cents), wide (side/mid -12 dB overall), 525 ms |
-| Kloenk / PVC | 120 | Confirmed, refined | Monotone (drop 11 percent), long 1.5 s natural or faded tails (natural 40 percent, gated fade 56 percent), very wide (side about equal to mid above 250 Hz), fast tail modulation (FM 38 Hz), the reverb, flanger and ring-mod construction. The dominant measured pitch is a resonance around F#4 (370 Hz), not the bass note |
-| Zaag | 123 | Confirmed | No transient sweep (drop 2 percent, tracked from 45 ms), rich harmonics (20 within 30 dB versus 11 for raw), most residual resonance peaks (5) as from bell hunting, brightness rises from 253 Hz at 100 ms to 662 Hz at 400 ms, 85 percent hard cut |
-| Color | 66 | Confirmed | Gated: 145 ms long, almost never a hard cut (3 percent), no single pitch (21 percent with a tail pitch), high resonance around 1.4 kHz, wide (side/mid -3.6 dB), even harmonics dominate (-5.1 dB) |
-| Tonal | 224 | Confirmed, refined | Steadiest tail of all styles: AM 0.5 dB, FM 13 cents; harmonic-to-inharmonic 15.9 dB (raw 14.8); 640 ms tails; less clipped (crest 8.9 dB). "Rumblier bass" is not visible in the spectrum: the tail centroid is higher than raw (192 versus 146 Hz) because harmonics sustain |
+| Kloenk / PVC | 120 | Confirmed, refined | Monotone (drop 10 percent), long 1.5 s natural or faded tails (natural 40 percent, gated fade 56 percent), very wide (side about equal to mid above 250 Hz), fast tail modulation (FM 38 Hz), the reverb, flanger and ring-mod construction. The dominant measured pitch is a resonance around F#4 (370 Hz), not the bass note |
+| Zaag | 123 | Confirmed | No transient sweep (drop 2 percent, tracked from 45 ms), rich harmonics (20 within 30 dB versus 10 for raw), most residual resonance peaks (5, tied with uptempo zaag) as from bell hunting, brightness rises from 253 Hz at 100 ms to 662 Hz at 400 ms, 85 percent hard cut |
+| Color | 66 | Confirmed | Gated: 145 ms long, almost never a hard cut (3 percent), no single pitch (21 percent with a tail pitch), high resonance around 1.5 kHz, wide (side/mid -3.6 dB), even harmonics dominate (-4.3 dB) |
+| Tonal | 224 | Confirmed, refined | One of the two steadiest tails (with early hardstyle): AM 0.5 dB, FM 15 cents; harmonic-to-inharmonic 15.9 dB (raw 14.8); 640 ms tails; less clipped (crest 8.9 dB). "Rumblier bass" is not visible in the spectrum: the tail centroid is higher than raw (192 versus 141 Hz) because harmonics sustain |
 | Klaplong / pingpong | 7 mix estimates (4 tracks, 151 hits) | Partly confirmed (mix) | At 160 BPM, 4 of 7 estimates show a secondary onset at 0.49 to 0.51 beat (185 to 191 ms), the 1/8 offset; the library supports it too (of 131 secondary onsets with a BPM token, 61 fall between 0.35 and 0.65 beats). Unlike raw (drop 17 percent), all 5 estimates with a tail pitch show a tracked drop: 14 semitones, time constant 56 ms, settle 81 ms. Tail F1 (E1 to A#1 across tracks), hold through the beat. Caution: offbeat percussion locked to the beat also survives the average, so the retrigger level and pitch offset are not taken from mixes |
 | Barrel | 3 mix estimates (1 track, 202 hits) | Refined, weak (one track) | Cleanest extraction (average residual -28 dB). The tail sits on F#1 from the first tracked frame (no sweep), holds the whole beat, and is rough: harmonic-to-inharmonic 5.5 dB (raw 14.8), 46 harmonics within 30 dB, fast FM (13 to 15 Hz, 205 to 694 cents). The tail centroid falls from 330 Hz at 50 ms to 76 Hz at 200 ms, so a "bright tail end" is not seen in this track (the window ends at 375 ms). No comb independent of the harmonic series. Comb or tube resonator stays a hypothesis |
 
@@ -83,11 +83,11 @@ Numbers are weighted medians of full kicks unless stated. "Drop" = share of kick
 | Hardcore (unspecified) | 203 | Confirmed | Drop 53 percent, settle 136 ms, mono (-35 dB), BPM 155 (80 tokens) |
 | Millennium | 56 | Refined | The most mono style (side/mid -71 dB, 61 percent fully mono) with a short 365 ms tail; "heavy reverb" is not visible as length or width |
 | Frenchcore | 250 | Confirmed | BPM 200 (225 tokens), steady monotone tail (FM 25 cents, AM 1.0 dB), rich harmonics (43 within 30 dB) and the strongest harmonic comb (13.9), 82 percent hard cut |
-| Uptempo (general) | 591 | Confirmed, refuted on the notes | Long 600 ms tails (412 ms hold), hard clipped (crest 5.8 dB), bright tails (centroid 451 Hz), the most tail modulation of the big styles (AM 3.4 dB, FM 99 cents). The tail notes are refuted: median G1, 65 percent between F1 and C2 and only about 4 percent between D2 and A#2. Before the mainstream folder left it (801 kicks) the medians were 900 ms, crest 3.8 dB, AM 2.5 dB and FM 56 cents: that folder held the long, hard-clipped, steady one-shots |
+| Uptempo (general) | 591 | Confirmed, refuted on the notes | Long 600 ms tails (412 ms hold), hard clipped (crest 5.8 dB), bright tails (centroid 451 Hz), the most tail modulation of the big styles (AM 3.6 dB, FM 104 cents). The tail notes are refuted: median G1, 65 percent between F1 and C2 and only about 4 percent between D2 and A#2. Before the mainstream folder left it (801 kicks, earlier analysis rules) the medians were 900 ms, crest 3.8 dB, AM 2.5 dB and FM 56 cents: that folder held the long, hard-clipped, steady one-shots |
 | Uptempo bounce | 71 | Confirmed | Tail AM 5.2 dB at 6.8 Hz, which is a 1/8-note LFO at about 205 BPM; the hardest clipping in the library (crest 0.7 dB); wide even in the bass (side/mid -5 dB at 60 to 120 Hz), so the "mono sub" step is not universal |
-| Uptempo zaag | 87 | Confirmed | Little sweep (drop 20 percent), bright tail (432 Hz), hard clipped (crest 2.6 dB), 4 residual resonance peaks |
+| Uptempo zaag | 87 | Confirmed | Little sweep (drop 19 percent), bright tail (556 Hz), hard clipped (crest 2.6 dB), 4 residual resonance peaks |
 | Piep | 75 | Confirmed | Resonant punch around 1 kHz (strongest bell 1044 Hz, residual resonance 1.1 kHz, centroid 682 Hz at 100 ms), BPM 210, crest 1.4 dB |
-| Microwave | 30 | Partly confirmed, refuted on the bell | Very hard clipping (crest 1.2 dB), buzzy bright tail (centroid 946 Hz, harmonic comb 12.2), slow pulsating modulation (AM 4.8 Hz, the slowest of all styles; FM 75 cents at 8.5 Hz), long 1.15 s tails, wide (side/mid -3 dB at 60 to 120 Hz). No 2 to 3 kHz presence bell: the residual spectrum dips 2.3 dB there against its neighbours |
+| Microwave | 30 | Partly confirmed, refuted on the bell | Very hard clipping (crest 1.2 dB), buzzy bright tail (centroid 946 Hz, harmonic comb 12.7), slow pulsating modulation (AM 4.8 Hz, the slowest of all styles; FM 75 cents at 9.3 Hz), long 1.15 s tails, wide (side/mid -3 dB at 60 to 120 Hz). No 2 to 3 kHz presence bell: the residual spectrum dips 2.3 dB there against its neighbours |
 | Helicopter | 1 | Not enough data | One full kick; hypothesis kept |
 | Krach | 4 mix estimates (3 tracks, 79 hits) | Partly confirmed (mix, lowest quality) | BPM 150 to 169 (median 160). Tail A1 (F#1 to D2), holding the whole beat. In 3 of 4 estimates the tail pitch becomes trackable only 125 to 245 ms after the onset, consistent with a short knock before the bass rolls in (the sub-knock lane), not proof of it. Pitch fits disagree (drop tracked in 2 of 4), so the punch sweep is not taken from these. Tail AM 2 to 8 dB at 13 to 22 Hz |
 | Downtempo / slowtempo | 2 mix estimates (2 tracks, 99 hits) | Confirmed on tail length, refined on tempo | The two tracks run at 100 and 80 BPM, below the brief's 100 to 140. The tail holds 506 and 596 ms, 0.84 and 0.79 beats: the tail fills a fixed share of the beat, which supports tail length in beats. Tails E1 and G#1; one sweeps 22 semitones (settle 113 ms), the other is flat. The library supports the same rule (useful length 1.0 beats at 150 to 165 BPM, 1.3 beats at 185 to 215 BPM, 1.1 beats above 215 BPM, without the 210 mainstream one-shots, which run about 1.4 s whatever their BPM token) |
@@ -100,9 +100,9 @@ Numbers are weighted medians of full kicks unless stated. "Drop" = share of kick
 
 | Style | Files | Verdict | Evidence |
 |---|---|---|---|
-| Hard techno | 609 | Confirmed | Mono low end (side/mid -52 dB at 60 to 120 Hz), dark tail (centroid 75 Hz), drop 55 percent (start F#3, settle 140 ms), 588 loops |
-| Schranz | 115 | Confirmed | Drop 41 percent, 180 loops, odd harmonics +4.7 dB |
-| Jumpstyle | 21 | Confirmed | Clean 909 (harmonic-to-inharmonic 20.6 dB), secondary onsets in 67 percent (kick plus clap or bounce), 800 ms |
+| Hard techno | 609 | Confirmed | Mono low end (side/mid -52 dB at 60 to 120 Hz), dark tail (centroid 79 Hz), drop 55 percent (start F#3, settle 140 ms), 588 loops |
+| Schranz | 115 | Confirmed | Drop 41 percent, 180 loops, odd harmonics +4.4 dB |
+| Jumpstyle | 21 | Confirmed | Clean 909 (harmonic-to-inharmonic 19.8 dB), secondary onsets in 67 percent (kick plus clap or bounce), 800 ms |
 | Hardtek | 7 mix estimates (3 tracks, 126 hits) | Measured (mix), adjacent | BPM 180 to 200 (median 190). Flat tail on F#1 (drop tracked in 1 of 5 with a tail pitch), holding almost the whole beat (306 ms of 316). Bright (tail centroid about 1.2 kHz, partly hats: down-weighted) |
 | Hardtekk | 0 | Uses the hardtek data | No separate source; flagged `"data_from": "hardtek"` |
 
@@ -112,24 +112,24 @@ Chosen from the measurements above and logged as D-035. Common to all styles: a 
 
 | Style | Punch | Tail and processing | Measured anchor |
 |---|---|---|---|
-| Euphoric | sine punch with a fast pitch envelope (start about A4, settle about 130 ms), clean | flat repitched tail, EQ, 2 to 3 reprocess passes with soft distortion | drop 8 percent, harmonic-to-inharmonic 17 dB |
+| Euphoric | sine punch with a fast pitch envelope (start about A4, settle about 130 ms), clean | flat repitched tail, EQ, 2 to 3 reprocess passes with soft distortion | drop 8 percent, harmonic-to-inharmonic 17.8 dB |
 | Reverse bass | plain kick punch | saw or square bass, distortion then 250 to 400 Hz low-pass, retrigger on the offbeat | roll-off 90 Hz, secondary onsets 67 percent |
 | Mid-intro, laser | sine with a long exponential pitch envelope (laser: tau about 140 ms, curvature 1, start about F5) | allpass disperser for laser bounce | laser drop 71 percent, settle 421 ms |
 | Hardpsy | as euphoric | gated short notes from a pattern (retrigger) | secondary onsets 83 percent |
-| Early hardstyle | sine punch | long clean tail, light saturation | harmonic-to-inharmonic 21.5 dB |
-| Raw | sine punch with diode distortion and static flanger | triangle or sine tail, 400 to 500 Hz boost before distortion, growl band-pass lane 300 to 900 Hz, upward multiband, 3 to 5 reprocess passes | bells about 370 Hz, residual resonance about 650 Hz, odd harmonics +4 dB |
+| Early hardstyle | sine punch | long clean tail, light saturation | harmonic-to-inharmonic 22.3 dB |
+| Raw | sine punch with diode distortion and static flanger | triangle or sine tail, 400 to 500 Hz boost before distortion, growl band-pass lane 300 to 900 Hz, upward multiband, 3 to 5 reprocess passes | bells about 370 Hz, residual resonance about 650 Hz, odd harmonics +4.4 dB |
 | Gated | distorted wide punch | 100 percent wet reverb with gain lane, formant-lowered second reverb, hard clip, stereo widener above 250 Hz | side/mid -2 dB above 500 Hz, slow settle 256 ms |
 | Industrial | sine click plus club-kick rumble, wavefolder | static phaser hollowing, 300 Hz cut, two distortions, late rumble, noise-friendly chain | harmonic-to-inharmonic 9.8 dB, FM 131 cents |
 | Kloenk | static saw punch, diode, bass flanger, ring mod | reverb tail of about 1.5 s with high cut, inflator, soft clip, wide stereo | 1.5 s natural or faded tails, side about equal to mid |
 | Zaag | no transient, saw or looped own render | hard distortion, 15 to 20 bells (bell lane for the punch), brightness rising over the tail | harmonics 20, residual peaks 5, centroid 253 to 662 Hz |
-| Color | formant-shifted punch | allpass hollowing, resonator bank in a scale, gated short body (about 150 ms), no hard cut | resonance 1.4 kHz, 145 ms |
-| Tonal | sine punch | static phaser, half-sine shaper, resonator bank on the note, no modulation, soft clip only | AM 0.5 dB, FM 13 cents, crest 8.9 dB |
+| Color | formant-shifted punch | allpass hollowing, resonator bank in a scale, gated short body (about 150 ms), no hard cut | resonance 1.5 kHz, 145 ms |
+| Tonal | sine punch | static phaser, half-sine shaper, resonator bank on the note, no modulation, soft clip only | AM 0.5 dB, FM 15 cents, crest 8.9 dB |
 | Klaplong | punch retrigger at 1/8 (then 1/16) with level and pitch offset; swept punch (about 14 st, tau about 56 ms) | raw tail holding the beat | secondary onsets at 0.5 beat in library and mixes |
 | Barrel | hypothesis: comb or tube resonator plus bright tail end | flat tail on the note, rough (fast 13 to 15 Hz FM, low harmonic-to-inharmonic) | one mix track |
 | Gabber, hardcore | 909-style sine with a fast sweep (start about F#3, tau about 60 ms) | square-ish overdrive, single layer, mono | odd harmonics +6.5 dB, drop 53 to 64 percent |
 | Millennium | as gabber | reverb before distortion, fully mono | side/mid -71 dB |
 | Frenchcore | punch from the same oscillator | EQ mids, distortion, resonant sub, 300 Hz cut, soft clips, monotone tail | FM 25 cents, harmonics 43 |
-| Uptempo | sine sub plus osc lanes | EQ boost at the note, distortion, soft clip last, 3 to 4 reprocess passes, long tail in beats, tail AM and FM movement | crest 5.8 dB, 600 ms, FM 99 cents |
+| Uptempo | sine sub plus osc lanes | EQ boost at the note, distortion, soft clip last, 3 to 4 reprocess passes, long tail in beats, tail AM and FM movement | crest 5.8 dB, 600 ms, FM 104 cents |
 | Mainstream | sine punch on the note (little sweep) | rich, hard-clipped steady tail, harmonic comb or resonator for the buzz, mono low end, long hold | crest 2.5 dB, 45 harmonics, comb 16.0 |
 | Uptempo bounce | as uptempo | 1/8 level LFO (about 5 dB), 2x square distortion, 2x soft clip, wide low end allowed | AM 5.2 dB at 6.8 Hz, crest 0.7 dB |
 | Uptempo zaag, piep | as uptempo; piep adds a 1 kHz resonant layer (static phaser, octave osc) | hard distortion, peak hunting | piep bell 1 kHz, crest 1.4 dB |
@@ -164,34 +164,34 @@ Chosen from the measurements above and logged as D-035. Common to all styles: a 
 
 | style | full kicks | weighted | parts | loops | hard cut | tail note | tracked from ms | first frame above tail st | drop tracked | drop settle ms | length ms | tok ms | tail centroid Hz | odd/even dB | HNR dB | AM dB | FM c | side/mid 60-120 Hz dB | side/mid 1-2 kHz dB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| euphoric | 1274 | 1274 | 438 | 1 | 71% | A1 | 115 | 0.1 | 8% | 132 | 400 | 17 | 153 | +2.9 | 17 | 1.9 | 32 | -30 | -4 |
-| hardstyle | 640 | 640 | 1720 | 57 | 40% | G1 | 80 | 1.2 | 36% | 143 | 400 | 13 | 200 | +1.2 | 14 | 2.1 | 75 | -33 | -12 |
-| reverse_bass | 184 | 184 | 255 | 0 | 75% | F#1 | 70 | 0.1 | 34% | 144 | 390 | 9 | 122 | +0.8 | 15 | 2.5 | 46 | -37 | -8 |
-| hardpsy | 132 | 132 | 130 | 21 | 76% | G1 | 125 | 0.5 | 28% | 150 | 390 | 11 | 128 | -1.4 | 11 | 5.6 | 112 | -39 | -4 |
-| early_hardstyle | 92 | 92 | 286 | 0 | 29% | G1 | 92 | 1.3 | 34% | 141 | 827 | 22 | 72 | +3.5 | 21 | 0.4 | 11 | -30 | -19 |
-| laser | 92 | 92 | 97 | 0 | 27% | F1 | 50 | 26.8 | 71% | 421 | 550 | 28 | 272 | -0.3 | 9 | 1.7 | 236 | -39 | -43 |
-| mid_intro | 32 | 32 | 107 | 3 | 84% | G#1 | 95 | 1.2 | 38% | 169 | 390 | 10 | 199 | +1.6 | 19 | 2.4 | 50 | -35 | -6 |
-| raw | 1161 | 1161 | 1660 | 93 | 66% | G1 | 135 | 0.3 | 17% | 170 | 455 | 28 | 146 | +4.0 | 15 | 2.0 | 47 | -26 | -4 |
-| industrial | 540 | 540 | 2286 | 101 | 53% | F#1 | 150 | 0.9 | 35% | 167 | 525 | 30 | 207 | +1.6 | 10 | 2.0 | 131 | -23 | -4 |
-| gated | 304 | 304 | 586 | 10 | 44% | G1 | 140 | 3.4 | 53% | 256 | 520 | 21 | 183 | +0.3 | 13 | 2.9 | 116 | -32 | -1 |
-| tonal | 224 | 224 | 0 | 25 | 44% | F#1 | 155 | 0.1 | 16% | 176 | 640 | 14 | 192 | +2.6 | 16 | 0.5 | 13 | -35 | -7 |
-| zaag | 123 | 123 | 212 | 0 | 85% | G1 | 45 | -0.1 | 2% | n/a | 390 | 11 | 298 | +1.4 | 16 | 2.3 | 42 | -17 | -8 |
-| kloenk_pvc | 120 | 120 | 144 | 0 | 4% | F#4 | 130 | -23.0 | 11% | 66 | 1545 | 23 | 1417 | -1.2 | 15 | 3.8 | 69 | -27 | 2 |
-| color | 66 | 66 | 172 | 0 | 3% | G5 | 95 | -40.3 | 21% | n/a | 145 | 30 | 2741 | -5.1 | 13 | 2.5 | 72 | -31 | -2 |
-| frenchcore | 250 | 250 | 11 | 1 | 82% | G1 | 120 | 0.1 | 17% | 133 | 385 | 19 | 358 | +0.6 | 16 | 1.0 | 25 | -39 | -14 |
+| euphoric | 1274 | 1274 | 438 | 1 | 71% | A1 | 115 | 0.1 | 8% | 132 | 400 | 17 | 151 | +3.1 | 18 | 2.0 | 35 | -30 | -4 |
+| hardstyle | 640 | 640 | 1720 | 57 | 40% | G1 | 80 | 1.2 | 36% | 143 | 400 | 13 | 196 | +1.2 | 14 | 2.2 | 79 | -33 | -12 |
+| reverse_bass | 184 | 184 | 255 | 0 | 75% | F#1 | 70 | 0.1 | 34% | 144 | 390 | 9 | 117 | +0.7 | 15 | 2.5 | 45 | -37 | -8 |
+| hardpsy | 132 | 132 | 130 | 21 | 76% | G1 | 125 | 0.5 | 28% | 150 | 390 | 11 | 128 | -1.1 | 11 | 5.5 | 114 | -39 | -4 |
+| early_hardstyle | 92 | 92 | 286 | 0 | 29% | G1 | 92 | 1.3 | 34% | 141 | 827 | 22 | 73 | +3.7 | 22 | 0.4 | 11 | -30 | -19 |
+| laser | 92 | 92 | 97 | 0 | 27% | F1 | 50 | 26.8 | 71% | 421 | 550 | 28 | 272 | -1.3 | 9 | 1.9 | 308 | -39 | -43 |
+| mid_intro | 32 | 32 | 107 | 3 | 84% | G#1 | 95 | 1.2 | 38% | 169 | 390 | 10 | 208 | +2.4 | 17 | 2.4 | 37 | -35 | -6 |
+| raw | 1161 | 1161 | 1660 | 93 | 66% | G1 | 135 | 0.3 | 17% | 170 | 455 | 28 | 141 | +4.4 | 15 | 2.0 | 49 | -26 | -4 |
+| industrial | 540 | 540 | 2286 | 101 | 53% | F#1 | 150 | 0.9 | 35% | 167 | 525 | 30 | 204 | +1.6 | 10 | 2.2 | 130 | -23 | -4 |
+| gated | 304 | 304 | 586 | 10 | 44% | G1 | 140 | 3.4 | 53% | 256 | 520 | 21 | 180 | +0.6 | 13 | 2.8 | 105 | -32 | -1 |
+| tonal | 224 | 224 | 0 | 25 | 44% | F#1 | 155 | 0.1 | 16% | 176 | 640 | 14 | 195 | +2.8 | 16 | 0.6 | 14 | -35 | -7 |
+| zaag | 123 | 123 | 212 | 0 | 85% | G1 | 45 | -0.1 | 2% | n/a | 390 | 11 | 296 | +1.8 | 15 | 2.4 | 44 | -17 | -8 |
+| kloenk_pvc | 120 | 120 | 144 | 0 | 4% | F4 | 130 | -21.0 | 10% | 66 | 1545 | 23 | 1365 | -1.0 | 15 | 3.9 | 71 | -27 | 2 |
+| color | 66 | 66 | 172 | 0 | 3% | G5 | 95 | -40.3 | 21% | n/a | 145 | 30 | 2713 | -4.3 | 12 | 2.6 | 69 | -31 | -2 |
+| frenchcore | 250 | 250 | 11 | 1 | 82% | G1 | 120 | 0.1 | 17% | 133 | 385 | 19 | 353 | +0.6 | 16 | 1.0 | 26 | -39 | -14 |
 | mainstream | 210 | 210 | 0 | 0 | 68% | F#1 | 102 | 0.4 | 11% | 139 | 1408 | 30 | 503 | +0.9 | 13 | 1.0 | 19 | -28 | -15 |
-| hardcore | 203 | 203 | 699 | 100 | 62% | G1 | 80 | 3.8 | 53% | 136 | 390 | 17 | 114 | +4.1 | 14 | 2.0 | 138 | -47 | -16 |
-| gabber | 124 | 124 | 79 | 13 | 55% | G#1 | 65 | 5.1 | 64% | 135 | 427 | 15 | 88 | +6.5 | 18 | 1.9 | 41 | -44 | -24 |
+| hardcore | 203 | 203 | 699 | 100 | 62% | G1 | 80 | 3.8 | 52% | 136 | 390 | 17 | 115 | +4.4 | 14 | 2.1 | 141 | -47 | -16 |
+| gabber | 124 | 124 | 79 | 13 | 55% | G#1 | 65 | 5.1 | 64% | 135 | 427 | 15 | 89 | +6.5 | 17 | 1.9 | 44 | -44 | -24 |
 | millennium | 56 | 56 | 30 | 0 | 71% | G#1 | 100 | 1.3 | 20% | 130 | 365 | 29 | 162 | +2.1 | 17 | 2.3 | 50 | -69 | -65 |
-| uptempo | 591 | 591 | 524 | 100 | 39% | G1 | 60 | 0.4 | 32% | 135 | 600 | 17 | 451 | +0.8 | 13 | 3.4 | 99 | -22 | -9 |
-| uptempo_zaag | 87 | 87 | 20 | 0 | 49% | F#1 | 60 | -0.0 | 20% | 259 | 734 | 19 | 432 | +3.0 | 12 | 3.6 | 86 | -26 | -13 |
-| piep | 75 | 75 | 92 | 0 | 67% | G1 | 110 | 0.3 | 6% | 258 | 1125 | 30 | 835 | +2.5 | 14 | 1.5 | 35 | -22 | -13 |
-| uptempo_bounce | 71 | 71 | 42 | 0 | 56% | A1 | 85 | -0.2 | 9% | 114 | 905 | 30 | 856 | +0.4 | 16 | 5.2 | 96 | -5 | -1 |
-| microwave | 30 | 30 | 0 | 0 | 73% | F#1 | 40 | 0.2 | 7% | n/a | 1152 | 4 | 946 | +4.5 | 14 | 2.5 | 75 | -3 | -2 |
+| uptempo | 591 | 591 | 524 | 100 | 39% | G1 | 60 | 0.4 | 32% | 135 | 600 | 17 | 451 | +0.6 | 13 | 3.6 | 104 | -22 | -9 |
+| uptempo_zaag | 87 | 87 | 20 | 0 | 49% | F#1 | 60 | -0.0 | 19% | 259 | 734 | 19 | 556 | +2.9 | 13 | 3.8 | 119 | -26 | -13 |
+| piep | 75 | 75 | 92 | 0 | 67% | G1 | 110 | 0.3 | 6% | 258 | 1125 | 30 | 835 | +2.5 | 14 | 1.5 | 36 | -22 | -13 |
+| uptempo_bounce | 71 | 71 | 42 | 0 | 56% | A1 | 85 | -0.2 | 9% | 114 | 905 | 30 | 856 | +0.5 | 16 | 5.1 | 97 | -5 | -1 |
+| microwave | 30 | 30 | 0 | 0 | 73% | F#1 | 40 | 0.1 | 7% | n/a | 1152 | 4 | 946 | +3.0 | 13 | 2.7 | 76 | -3 | -2 |
 | helicopter | 1 | 1 | 1 | 2 | n/a | G1 | 135 | 0.6 | 0% | n/a | 710 | 30 | 558 | -0.0 | 14 | 0.1 | 5 | -34 | -21 |
-| hard_techno | 609 | 609 | 2721 | 588 | 42% | G1 | 90 | 5.4 | 55% | 140 | 375 | 10 | 75 | +0.6 | 14 | 1.9 | 70 | -52 | -14 |
-| schranz | 115 | 115 | 190 | 180 | 54% | G#1 | 100 | 1.2 | 41% | 134 | 400 | 14 | 145 | +4.7 | 12 | 1.4 | 67 | -32 | -4 |
-| jumpstyle | 21 | 21 | 39 | 0 | 76% | G#1 | 100 | 2.8 | 43% | 167 | 800 | 30 | 60 | +2.1 | 21 | 0.7 | 66 | -55 | -17 |
+| hard_techno | 609 | 609 | 2721 | 588 | 42% | G1 | 90 | 5.4 | 55% | 140 | 375 | 10 | 79 | +0.0 | 14 | 2.1 | 73 | -52 | -14 |
+| schranz | 115 | 115 | 190 | 180 | 54% | G#1 | 100 | 1.1 | 41% | 134 | 400 | 14 | 141 | +4.4 | 12 | 1.5 | 94 | -32 | -4 |
+| jumpstyle | 21 | 21 | 39 | 0 | 76% | G#1 | 100 | 2.8 | 43% | 167 | 800 | 30 | 60 | +1.7 | 20 | 1.1 | 69 | -55 | -17 |
 
 ![Tail note, useful length and tail centroid per style](img/analysis/overview.png)
 
@@ -221,44 +221,44 @@ Full kicks of the 27 styles with at least 20 files (7426 files). Leave-one-out n
 
 | space | style accuracy | family accuracy |
 |---|---|---|
-| handcrafted | 29% | 45% |
+| handcrafted | 30% | 46% |
 | embedding | 23% | 48% |
-| combined | 33% | 49% |
+| combined | 34% | 49% |
 | chance | 17% | 34% |
 
 K-means (10 clusters, combined space): family share per cluster, two largest styles.
 
 | cluster | weighted files | adjacent | hardcore | hardstyle | rawstyle | uptempo | largest styles |
 |---|---|---|---|---|---|---|---|
-| 0 | 475 | 16% | 29% | 27% | 9% | 19% | uptempo 17%, hardcore 12% |
-| 1 | 629 | 52% | 8% | 22% | 9% | 9% | hard_techno 52%, hardstyle 17% |
-| 2 | 2252 | 9% | 12% | 35% | 42% | 3% | euphoric 28%, raw 23% |
-| 3 | 717 | 10% | 5% | 53% | 22% | 10% | reverse_bass 15%, euphoric 15% |
-| 4 | 452 | 2% | 42% | 17% | 25% | 15% | mainstream 37%, raw 13% |
-| 5 | 605 | 0% | 6% | 10% | 38% | 46% | uptempo 25%, industrial 14% |
-| 6 | 277 | 1% | 7% | 39% | 37% | 16% | euphoric 35%, kloenk_pvc 13% |
-| 7 | 173 | 1% | 18% | 14% | 38% | 29% | industrial 29%, uptempo 28% |
-| 8 | 524 | 3% | 0% | 50% | 29% | 18% | hardstyle 46%, uptempo 18% |
-| 9 | 1322 | 3% | 7% | 36% | 51% | 3% | euphoric 30%, raw 26% |
+| 0 | 634 | 52% | 7% | 23% | 10% | 9% | hard_techno 51%, hardstyle 17% |
+| 1 | 2082 | 8% | 11% | 35% | 43% | 3% | euphoric 28%, raw 24% |
+| 2 | 696 | 10% | 5% | 51% | 24% | 10% | reverse_bass 15%, euphoric 14% |
+| 3 | 639 | 8% | 15% | 37% | 36% | 4% | euphoric 28%, raw 20% |
+| 4 | 185 | 0% | 4% | 14% | 55% | 28% | kloenk_pvc 23%, raw 17% |
+| 5 | 1192 | 2% | 5% | 39% | 49% | 5% | euphoric 32%, raw 22% |
+| 6 | 172 | 1% | 20% | 14% | 38% | 27% | industrial 30%, uptempo 25% |
+| 7 | 836 | 1% | 25% | 9% | 28% | 36% | mainstream 21%, uptempo 18% |
+| 8 | 522 | 3% | 0% | 50% | 29% | 18% | hardstyle 46%, uptempo 18% |
+| 9 | 468 | 16% | 28% | 28% | 9% | 20% | uptempo 17%, hard_techno 11% |
 
-Likely mislabelled files (combined space: much closer to another style's centroid than to their own, margin above 1.0): 1684 of 7426. Share per style:
+Likely mislabelled files (combined space: much closer to another style's centroid than to their own, margin above 1.0): 1676 of 7426. Share per style:
 
 | style | share flagged |
 |---|---|
 | hardstyle | 65% |
 | uptempo | 64% |
-| hardcore | 51% |
-| kloenk_pvc | 46% |
+| hardcore | 50% |
+| kloenk_pvc | 47% |
 | hard_techno | 33% |
 | laser | 30% |
 | color | 24% |
-| industrial | 21% |
-| uptempo_zaag | 20% |
+| uptempo_zaag | 22% |
+| industrial | 20% |
 | mid_intro | 19% |
 | millennium | 18% |
-| schranz | 17% |
+| reverse_bass | 17% |
 
-Strongest candidates (anonymised): ref_7628ba8521, ref_c2cd72a9ce, ref_050bb00e3d, ref_4f07e66097, ref_7848341fdc, ref_8c6cea5ac5, ref_cce52b6308, ref_b13118bacc, ref_6c17321a3f, ref_70f658993a, ref_78d60381fb, ref_52f790e149, ref_4c2aa050c2, ref_11e33c0c42, ref_f100a5a391, ref_25afb58d6b, ref_7abda77f8f, ref_9842fcbe34, ref_c60f8a5b25, ref_8f068c85bb.
+Strongest candidates (anonymised): ref_7628ba8521, ref_c2cd72a9ce, ref_4f07e66097, ref_7848341fdc, ref_cce52b6308, ref_8c6cea5ac5, ref_b13118bacc, ref_78d60381fb, ref_6c17321a3f, ref_4c2aa050c2, ref_52f790e149, ref_f100a5a391, ref_11e33c0c42, ref_c60f8a5b25, ref_8f068c85bb, ref_e2fcbd37a2, ref_25afb58d6b, ref_7abda77f8f, ref_9842fcbe34, ref_1bba255e0f.
 
 ![PCA of full kicks coloured by family](img/analysis/clusters.png)
 
@@ -277,7 +277,7 @@ Strongest candidates (anonymised): ref_7628ba8521, ref_c2cd72a9ce, ref_050bb00e3
 | true peak minus momentary dB | 5.9 | 4.9 to 6.9 | 3.3 to 8.4 | 1274 |
 | tok length ms | 17.0 | 12.0 to 30.0 | 8.0 to 30.0 | 1274 |
 | tok contrast dB | 11.5 | 8.6 to 14.5 | 3.7 to 19.7 | 1274 |
-| punch/tail boundary ms | 240 | 145 to 374 | 29 to 490 | 1274 |
+| punch/tail boundary ms | 200 | 133 to 350 | 20 to 444 | 1274 |
 | useful length ms | 400 | 390 to 640 | 390 to 805 | 1274 |
 | gate hold ms | 400 | 390 to 450 | 375 to 615 | 1274 |
 | gate release ms | 5 | 5 to 140 | 5 to 315 | 1274 |
@@ -289,30 +289,30 @@ Strongest candidates (anonymised): ref_7628ba8521, ref_c2cd72a9ce, ref_050bb00e3
 | pitch curvature | 3.00 | 2.75 to 3.00 | 0.55 to 3.00 | 1128 |
 | pitch settle ms (within 1 st) | 79 | 0 to 118 | 0 to 223 | 1128 |
 | pitch fit error cents | 6 | 4 to 10 | 2 to 62 | 1128 |
-| punch centroid Hz | 327 | 219 to 558 | 145 to 1463 | 1274 |
-| tail centroid Hz | 153 | 107 to 232 | 66 to 693 | 1273 |
-| tail rolloff 85 % Hz | 109 | 76 to 201 | 63 to 1134 | 1273 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.005 | 1273 |
-| harmonic to inharmonic dB | 17.1 | 12.6 to 21.5 | 5.6 to 27.3 | 1085 |
-| odd/even harmonics dB | +2.9 | +0.1 to +6.0 | -3.9 to +10.6 | 1085 |
-| harmonics within 30 dB | 12 | 8 to 19 | 4 to 34 | 1085 |
+| punch centroid Hz | 364 | 234 to 644 | 151 to 1574 | 1274 |
+| tail centroid Hz | 151 | 108 to 227 | 66 to 520 | 1274 |
+| tail rolloff 85 % Hz | 112 | 75 to 200 | 63 to 799 | 1274 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.005 | 1274 |
+| harmonic to inharmonic dB | 17.8 | 13.0 to 22.0 | 6.4 to 27.6 | 1233 |
+| odd/even harmonics dB | +3.1 | +0.1 to +6.1 | -3.8 to +10.7 | 1233 |
+| harmonics within 30 dB | 12 | 8 to 19 | 5 to 35 | 1233 |
 | strongest bell Hz | 278 | 223 to 342 | 186 to 563 | 1274 |
-| strongest residual resonance Hz | 615 | 404 to 943 | 217 to 2427 | 1267 |
-| comb cepstral strength | 5.2 | 3.9 to 8.9 | 3.0 to 19.9 | 1274 |
-| comb delay ms | 13.79 | 5.46 to 18.04 | 1.30 to 22.98 | 1274 |
+| strongest residual resonance Hz | 609 | 398 to 926 | 217 to 2074 | 1270 |
+| comb cepstral strength | 5.6 | 4.0 to 9.6 | 3.1 to 20.4 | 1274 |
+| comb delay ms | 14.39 | 6.42 to 18.15 | 1.34 to 23.04 | 1274 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 2.0 | 1274 |
-| tail AM rate Hz | 9.3 | 6.6 to 12.2 | 4.6 to 20.5 | 874 |
-| tail AM depth dB | 1.9 | 0.8 to 3.3 | 0.3 to 7.0 | 874 |
-| tail FM rate Hz | 10.7 | 7.1 to 17.6 | 4.8 to 26.9 | 866 |
-| tail FM depth cents | 32 | 18 to 80 | 5 to 560 | 866 |
+| tail AM rate Hz | 9.3 | 6.6 to 12.7 | 4.4 to 21.0 | 1091 |
+| tail AM depth dB | 2.0 | 0.8 to 3.5 | 0.3 to 7.2 | 1091 |
+| tail FM rate Hz | 10.7 | 7.1 to 17.6 | 4.6 to 26.9 | 1083 |
+| tail FM depth cents | 35 | 18 to 95 | 5 to 592 | 1083 |
 | side/mid dB | -18.2 | -22.2 to -15.6 | -26.6 to -10.9 | 1255 |
 | side/mid 60 to 120 Hz dB | -29.6 | -38.3 to -22.1 | -51.7 to -12.2 | 1255 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 79 | 25 to 159 | 25 to 504 | 1251 |
-| tail vs key token cents | +3 | -8 to +17 | -39 to +200 | 261 |
+| tail vs key token cents | +4 | -7 to +18 | -39 to +200 | 261 |
 
 Pitch drop tracked in 8% of the full kicks (96 with a valid fit). Medians of those: tracked from 45 ms at 18.5 st above the tail, fitted start A4, time constant 87 ms, curvature 3.00, within 1 st of the tail after 132 ms.
 
-Medoids: ref_64d69dbe71, ref_0c8fcab724, ref_346e780dfb, ref_5463ccb717, ref_55b7566bb0. Outliers: 0.
+Medoids: ref_346e780dfb, ref_0c8fcab724, ref_5463ccb717, ref_64d69dbe71, ref_d33f601fb0. Outliers: 0.
 
 #### hardstyle
 
@@ -327,7 +327,7 @@ Medoids: ref_64d69dbe71, ref_0c8fcab724, ref_346e780dfb, ref_5463ccb717, ref_55b
 | true peak minus momentary dB | 10.8 | 6.9 to 15.7 | 4.7 to 19.1 | 640 |
 | tok length ms | 13.0 | 8.0 to 23.0 | 4.0 to 30.0 | 640 |
 | tok contrast dB | 18.5 | 11.4 to 31.1 | 5.1 to 64.4 | 640 |
-| punch/tail boundary ms | 74 | 24 to 229 | 14 to 405 | 640 |
+| punch/tail boundary ms | 65 | 24 to 186 | 14 to 399 | 640 |
 | useful length ms | 400 | 155 to 742 | 75 to 2992 | 640 |
 | gate hold ms | 155 | 60 to 400 | 30 to 1260 | 640 |
 | gate release ms | 70 | 25 to 205 | 5 to 1052 | 640 |
@@ -339,30 +339,30 @@ Medoids: ref_64d69dbe71, ref_0c8fcab724, ref_346e780dfb, ref_5463ccb717, ref_55b
 | pitch curvature | 3.00 | 1.62 to 3.00 | 0.81 to 3.00 | 294 |
 | pitch settle ms (within 1 st) | 103 | 28 to 156 | 0 to 298 | 294 |
 | pitch fit error cents | 14 | 7 to 25 | 3 to 73 | 294 |
-| punch centroid Hz | 585 | 206 to 1340 | 93 to 2904 | 640 |
-| tail centroid Hz | 200 | 92 to 1001 | 38 to 2219 | 635 |
-| tail rolloff 85 % Hz | 224 | 88 to 1175 | 47 to 3912 | 635 |
-| tail flatness | 0.000 | 0.000 to 0.003 | 0.000 to 0.010 | 635 |
-| harmonic to inharmonic dB | 14.4 | 8.7 to 19.5 | 2.9 to 27.6 | 304 |
-| odd/even harmonics dB | +1.2 | -2.2 to +4.4 | -7.6 to +8.9 | 304 |
-| harmonics within 30 dB | 9 | 4 to 17 | 2 to 35 | 304 |
+| punch centroid Hz | 615 | 213 to 1386 | 94 to 2904 | 640 |
+| tail centroid Hz | 196 | 95 to 998 | 39 to 2218 | 640 |
+| tail rolloff 85 % Hz | 224 | 91 to 1137 | 49 to 3911 | 640 |
+| tail flatness | 0.000 | 0.000 to 0.003 | 0.000 to 0.010 | 640 |
+| harmonic to inharmonic dB | 13.8 | 8.6 to 19.0 | 2.9 to 27.1 | 349 |
+| odd/even harmonics dB | +1.2 | -2.2 to +4.5 | -7.2 to +8.2 | 349 |
+| harmonics within 30 dB | 9 | 4 to 17 | 2 to 33 | 349 |
 | strongest bell Hz | 512 | 305 to 905 | 202 to 3469 | 630 |
-| strongest residual resonance Hz | 782 | 469 to 1746 | 234 to 8955 | 622 |
-| comb cepstral strength | 4.9 | 3.6 to 8.3 | 2.8 to 29.1 | 640 |
-| comb delay ms | 2.85 | 1.48 to 9.72 | 0.94 to 21.57 | 640 |
+| strongest residual resonance Hz | 800 | 480 to 1854 | 238 to 9383 | 624 |
+| comb cepstral strength | 5.0 | 3.6 to 8.7 | 2.8 to 30.4 | 640 |
+| comb delay ms | 2.58 | 1.44 to 8.53 | 0.94 to 21.56 | 640 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 3.0 | 640 |
-| tail AM rate Hz | 9.0 | 5.4 to 17.5 | 4.0 to 67.7 | 419 |
-| tail AM depth dB | 2.1 | 0.8 to 5.6 | 0.2 to 12.1 | 419 |
-| tail FM rate Hz | 9.6 | 5.6 to 16.4 | 4.0 to 75.7 | 260 |
-| tail FM depth cents | 75 | 24 to 291 | 5 to 944 | 260 |
+| tail AM rate Hz | 9.3 | 5.4 to 17.0 | 4.0 to 63.8 | 467 |
+| tail AM depth dB | 2.2 | 0.8 to 5.5 | 0.2 to 11.9 | 467 |
+| tail FM rate Hz | 9.8 | 6.0 to 16.3 | 4.0 to 69.6 | 304 |
+| tail FM depth cents | 79 | 27 to 261 | 6 to 898 | 304 |
 | side/mid dB | -20.7 | -49.4 to -14.5 | -83.9 to -3.8 | 629 |
 | side/mid 60 to 120 Hz dB | -32.8 | -54.2 to -22.0 | -117.6 to -6.5 | 629 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 63 | 25 to 200 | 25 to 1008 | 459 |
-| tail vs key token cents | +3 | -5 to +8 | -30 to +39 | 57 |
+| tail vs key token cents | +4 | -5 to +8 | -21 to +61 | 57 |
 
 Pitch drop tracked in 36% of the full kicks (100 with a valid fit). Medians of those: tracked from 35 ms at 14.1 st above the tail, fitted start G#3, time constant 72 ms, curvature 1.62, within 1 st of the tail after 143 ms.
 
-Medoids: ref_a179358930, ref_32f0abc451, ref_1b74375be1, ref_f6759584c4, ref_81af9e4861. Outliers: 0.
+Medoids: ref_a179358930, ref_32f0abc451, ref_1b74375be1, ref_81af9e4861, ref_deed3689d2. Outliers: 0.
 
 #### reverse_bass
 
@@ -377,7 +377,7 @@ Medoids: ref_a179358930, ref_32f0abc451, ref_1b74375be1, ref_f6759584c4, ref_81a
 | true peak minus momentary dB | 6.1 | 4.5 to 7.5 | 2.9 to 9.4 | 184 |
 | tok length ms | 9.0 | 6.0 to 14.0 | 3.7 to 30.0 | 184 |
 | tok contrast dB | 26.1 | 10.8 to 41.5 | -13.0 to 68.5 | 184 |
-| punch/tail boundary ms | 214 | 174 to 263 | 94 to 456 | 184 |
+| punch/tail boundary ms | 206 | 154 to 230 | 76 to 330 | 184 |
 | useful length ms | 390 | 390 to 460 | 375 to 774 | 184 |
 | gate hold ms | 390 | 375 to 390 | 346 to 430 | 184 |
 | gate release ms | 12 | 5 to 40 | 5 to 220 | 184 |
@@ -389,30 +389,30 @@ Medoids: ref_a179358930, ref_32f0abc451, ref_1b74375be1, ref_f6759584c4, ref_81a
 | pitch curvature | 3.00 | 2.10 to 3.00 | 0.62 to 3.00 | 163 |
 | pitch settle ms (within 1 st) | 112 | 0 to 162 | 0 to 228 | 163 |
 | pitch fit error cents | 12 | 5 to 27 | 2 to 68 | 163 |
-| punch centroid Hz | 124 | 92 to 183 | 60 to 473 | 184 |
-| tail centroid Hz | 122 | 80 to 201 | 54 to 563 | 179 |
-| tail rolloff 85 % Hz | 90 | 70 to 166 | 54 to 748 | 179 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 179 |
-| harmonic to inharmonic dB | 15.4 | 12.4 to 18.1 | 6.9 to 23.0 | 155 |
-| odd/even harmonics dB | +0.8 | -1.9 to +4.4 | -6.1 to +7.7 | 155 |
-| harmonics within 30 dB | 13 | 8 to 21 | 4 to 32 | 155 |
+| punch centroid Hz | 125 | 92 to 181 | 59 to 499 | 184 |
+| tail centroid Hz | 117 | 80 to 187 | 57 to 422 | 184 |
+| tail rolloff 85 % Hz | 90 | 70 to 160 | 57 to 408 | 184 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 184 |
+| harmonic to inharmonic dB | 15.4 | 12.3 to 18.4 | 7.1 to 25.2 | 180 |
+| odd/even harmonics dB | +0.7 | -2.1 to +4.4 | -6.1 to +9.3 | 180 |
+| harmonics within 30 dB | 14 | 8 to 21 | 5 to 36 | 180 |
 | strongest bell Hz | 286 | 225 to 458 | 176 to 993 | 184 |
-| strongest residual resonance Hz | 615 | 387 to 964 | 258 to 5248 | 184 |
-| comb cepstral strength | 8.8 | 5.8 to 18.9 | 3.5 to 56.7 | 184 |
-| comb delay ms | 19.25 | 10.17 to 21.75 | 1.25 to 24.24 | 184 |
+| strongest residual resonance Hz | 615 | 387 to 894 | 246 to 5271 | 183 |
+| comb cepstral strength | 9.5 | 5.8 to 22.6 | 3.8 to 59.4 | 184 |
+| comb delay ms | 19.26 | 12.57 to 21.62 | 1.08 to 24.24 | 184 |
 | secondary onsets | 1.0 | 0.0 to 2.0 | 0.0 to 5.0 | 184 |
-| tail AM rate Hz | 11.2 | 9.8 to 12.7 | 6.8 to 18.6 | 127 |
-| tail AM depth dB | 2.5 | 0.9 to 3.6 | 0.3 to 5.3 | 127 |
-| tail FM rate Hz | 11.8 | 9.8 to 15.6 | 7.3 to 21.7 | 126 |
-| tail FM depth cents | 46 | 23 to 80 | 5 to 218 | 126 |
+| tail AM rate Hz | 11.2 | 9.3 to 12.7 | 6.7 to 18.1 | 160 |
+| tail AM depth dB | 2.5 | 0.8 to 3.5 | 0.3 to 5.5 | 160 |
+| tail FM rate Hz | 11.2 | 9.3 to 15.5 | 7.2 to 21.3 | 159 |
+| tail FM depth cents | 45 | 20 to 77 | 5 to 246 | 159 |
 | side/mid dB | -22.3 | -28.3 to -17.9 | -42.0 to -12.7 | 180 |
 | side/mid 60 to 120 Hz dB | -36.7 | -49.1 to -26.2 | -72.5 to -16.2 | 180 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 200 | 51 to 252 | 25 to 543 | 164 |
-| tail vs key token cents | +2 | -2 to +10 | -41 to +57 | 42 |
+| tail vs key token cents | +2 | -2 to +8 | -41 to +57 | 42 |
 
 Pitch drop tracked in 34% of the full kicks (57 with a valid fit). Medians of those: tracked from 45 ms at 14.3 st above the tail, fitted start D#3, time constant 85 ms, curvature 2.56, within 1 st of the tail after 144 ms.
 
-Medoids: ref_4b3fa9782a, ref_5cc3026643, ref_9f501dde69, ref_4ad97a380d, ref_450adeaf78. Outliers: 0.
+Medoids: ref_5cc3026643, ref_4b3fa9782a, ref_9f501dde69, ref_450adeaf78, ref_76ddbd7127. Outliers: 0.
 
 #### hardpsy
 
@@ -427,7 +427,7 @@ Medoids: ref_4b3fa9782a, ref_5cc3026643, ref_9f501dde69, ref_4ad97a380d, ref_450
 | true peak minus momentary dB | 7.9 | 6.8 to 9.2 | 3.4 to 11.0 | 132 |
 | tok length ms | 11.0 | 8.0 to 18.0 | 5.0 to 30.0 | 132 |
 | tok contrast dB | 24.2 | 17.5 to 45.2 | 9.2 to 63.1 | 132 |
-| punch/tail boundary ms | 264 | 185 to 302 | 101 to 368 | 132 |
+| punch/tail boundary ms | 222 | 185 to 299 | 100 to 344 | 132 |
 | useful length ms | 390 | 390 to 478 | 375 to 754 | 132 |
 | gate hold ms | 375 | 365 to 390 | 355 to 435 | 132 |
 | gate release ms | 20 | 5 to 52 | 5 to 265 | 132 |
@@ -439,22 +439,22 @@ Medoids: ref_4b3fa9782a, ref_5cc3026643, ref_9f501dde69, ref_4ad97a380d, ref_450
 | pitch curvature | 3.00 | 3.00 to 3.00 | 0.58 to 3.00 | 107 |
 | pitch settle ms (within 1 st) | 127 | 87 to 182 | 0 to 274 | 107 |
 | pitch fit error cents | 17 | 10 to 30 | 6 to 71 | 107 |
-| punch centroid Hz | 168 | 129 to 298 | 91 to 537 | 132 |
-| tail centroid Hz | 128 | 94 to 195 | 58 to 652 | 132 |
-| tail rolloff 85 % Hz | 100 | 73 to 162 | 62 to 1039 | 132 |
+| punch centroid Hz | 170 | 129 to 295 | 93 to 575 | 132 |
+| tail centroid Hz | 128 | 98 to 188 | 58 to 568 | 132 |
+| tail rolloff 85 % Hz | 101 | 75 to 162 | 64 to 551 | 132 |
 | tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 132 |
-| harmonic to inharmonic dB | 11.2 | 8.2 to 14.2 | 4.8 to 17.7 | 110 |
-| odd/even harmonics dB | -1.4 | -4.7 to +1.6 | -8.3 to +4.8 | 110 |
-| harmonics within 30 dB | 11 | 7 to 20 | 4 to 41 | 110 |
+| harmonic to inharmonic dB | 11.2 | 8.4 to 14.1 | 4.8 to 17.6 | 115 |
+| odd/even harmonics dB | -1.1 | -4.7 to +1.5 | -7.7 to +5.0 | 115 |
+| harmonics within 30 dB | 12 | 7 to 20 | 4 to 41 | 115 |
 | strongest bell Hz | 396 | 250 to 800 | 184 to 7829 | 132 |
-| strongest residual resonance Hz | 530 | 349 to 914 | 217 to 9186 | 132 |
-| comb cepstral strength | 6.7 | 4.2 to 11.5 | 3.1 to 21.7 | 132 |
-| comb delay ms | 8.81 | 1.92 to 17.31 | 0.96 to 22.77 | 132 |
+| strongest residual resonance Hz | 530 | 343 to 914 | 190 to 8947 | 132 |
+| comb cepstral strength | 7.0 | 4.1 to 12.3 | 3.2 to 21.7 | 132 |
+| comb delay ms | 8.12 | 1.82 to 17.15 | 0.96 to 21.95 | 132 |
 | secondary onsets | 2.0 | 1.0 to 3.0 | 0.0 to 4.0 | 132 |
-| tail AM rate Hz | 11.7 | 10.0 to 14.2 | 6.0 to 22.7 | 78 |
-| tail AM depth dB | 5.6 | 3.0 to 7.7 | 1.2 to 12.3 | 78 |
-| tail FM rate Hz | 16.1 | 10.7 to 20.3 | 5.9 to 24.2 | 72 |
-| tail FM depth cents | 112 | 67 to 265 | 31 to 566 | 72 |
+| tail AM rate Hz | 11.7 | 10.1 to 14.2 | 5.9 to 21.5 | 91 |
+| tail AM depth dB | 5.5 | 3.1 to 7.7 | 1.0 to 12.2 | 91 |
+| tail FM rate Hz | 15.6 | 10.7 to 19.6 | 5.8 to 22.9 | 85 |
+| tail FM depth cents | 114 | 67 to 282 | 31 to 575 | 85 |
 | side/mid dB | -19.4 | -27.0 to -15.0 | -45.2 to -9.9 | 132 |
 | side/mid 60 to 120 Hz dB | -38.6 | -48.5 to -30.4 | -74.2 to -21.8 | 132 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 200 | 126 to 318 | 25 to 800 | 123 |
@@ -462,7 +462,7 @@ Medoids: ref_4b3fa9782a, ref_5cc3026643, ref_9f501dde69, ref_4ad97a380d, ref_450
 
 Pitch drop tracked in 28% of the full kicks (33 with a valid fit). Medians of those: tracked from 60 ms at 9.9 st above the tail, fitted start G3, time constant 85 ms, curvature 3.00, within 1 st of the tail after 150 ms.
 
-Medoids: ref_909b955149, ref_78d30e6b0d, ref_9659ded54c, ref_8de16b5b7a, ref_994cd923ce. Outliers: 0.
+Medoids: ref_909b955149, ref_8de16b5b7a, ref_68f6bd4213, ref_9659ded54c, ref_994cd923ce. Outliers: 0.
 
 #### early_hardstyle
 
@@ -477,7 +477,7 @@ Medoids: ref_909b955149, ref_78d30e6b0d, ref_9659ded54c, ref_8de16b5b7a, ref_994
 | true peak minus momentary dB | 5.3 | 3.3 to 6.8 | 2.3 to 9.1 | 92 |
 | tok length ms | 22.0 | 11.0 to 30.0 | 7.0 to 30.0 | 92 |
 | tok contrast dB | 12.1 | 8.7 to 20.4 | 4.2 to 56.9 | 92 |
-| punch/tail boundary ms | 145 | 64 to 278 | 30 to 490 | 92 |
+| punch/tail boundary ms | 140 | 63 to 270 | 30 to 465 | 92 |
 | useful length ms | 827 | 800 to 1818 | 624 to 2431 | 92 |
 | gate hold ms | 650 | 495 to 890 | 333 to 1395 | 92 |
 | gate release ms | 288 | 132 to 578 | 65 to 1094 | 92 |
@@ -489,26 +489,26 @@ Medoids: ref_909b955149, ref_78d30e6b0d, ref_9659ded54c, ref_8de16b5b7a, ref_994
 | pitch curvature | 1.87 | 0.97 to 3.00 | 0.32 to 3.00 | 90 |
 | pitch settle ms (within 1 st) | 94 | 54 to 167 | 0 to 235 | 90 |
 | pitch fit error cents | 14 | 7 to 21 | 4 to 33 | 90 |
-| punch centroid Hz | 198 | 132 to 425 | 94 to 1110 | 92 |
-| tail centroid Hz | 72 | 56 to 97 | 45 to 134 | 92 |
-| tail rolloff 85 % Hz | 83 | 70 to 133 | 48 to 192 | 92 |
+| punch centroid Hz | 204 | 132 to 489 | 94 to 1141 | 92 |
+| tail centroid Hz | 73 | 56 to 98 | 45 to 134 | 92 |
+| tail rolloff 85 % Hz | 86 | 70 to 137 | 48 to 192 | 92 |
 | tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.000 | 92 |
-| harmonic to inharmonic dB | 21.5 | 16.8 to 27.2 | 9.1 to 32.5 | 92 |
-| odd/even harmonics dB | +3.5 | -1.9 to +9.0 | -9.7 to +15.6 | 92 |
+| harmonic to inharmonic dB | 22.3 | 16.8 to 27.4 | 9.1 to 32.5 | 92 |
+| odd/even harmonics dB | +3.7 | -1.8 to +9.0 | -9.7 to +15.6 | 92 |
 | harmonics within 30 dB | 6 | 4 to 8 | 2 to 20 | 92 |
 | strongest bell Hz | 258 | 225 to 319 | 186 to 509 | 92 |
-| strongest residual resonance Hz | 527 | 369 to 891 | 281 to 6791 | 90 |
-| comb cepstral strength | 5.5 | 3.7 to 10.2 | 2.9 to 29.6 | 92 |
-| comb delay ms | 9.73 | 2.28 to 18.59 | 1.07 to 21.73 | 92 |
+| strongest residual resonance Hz | 522 | 363 to 891 | 281 to 6791 | 90 |
+| comb cepstral strength | 5.5 | 3.6 to 10.7 | 2.9 to 30.2 | 92 |
+| comb delay ms | 9.55 | 2.28 to 18.59 | 1.07 to 21.82 | 92 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 3.9 | 92 |
-| tail AM rate Hz | 5.9 | 4.2 to 8.7 | 4.0 to 18.6 | 88 |
-| tail AM depth dB | 0.4 | 0.2 to 1.0 | 0.1 to 3.1 | 88 |
-| tail FM rate Hz | 8.1 | 5.5 to 14.7 | 4.0 to 20.5 | 88 |
-| tail FM depth cents | 11 | 6 to 23 | 3 to 91 | 88 |
+| tail AM rate Hz | 5.9 | 4.2 to 8.7 | 4.0 to 17.6 | 91 |
+| tail AM depth dB | 0.4 | 0.2 to 1.0 | 0.1 to 3.0 | 91 |
+| tail FM rate Hz | 8.1 | 5.4 to 14.7 | 4.0 to 20.5 | 91 |
+| tail FM depth cents | 11 | 6 to 26 | 3 to 81 | 91 |
 | side/mid dB | -41.1 | -55.9 to -24.8 | -90.1 to -15.0 | 90 |
 | side/mid 60 to 120 Hz dB | -30.1 | -48.8 to -23.3 | -94.4 to -14.1 | 90 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 63 | 25 to 1319 | 47 |
-| tail vs key token cents | -11 | -34 to -0 | -98 to +10 | 33 |
+| tail vs key token cents | -12 | -34 to -1 | -98 to +10 | 33 |
 
 Pitch drop tracked in 34% of the full kicks (31 with a valid fit). Medians of those: tracked from 35 ms at 10.9 st above the tail, fitted start D3, time constant 50 ms, curvature 1.45, within 1 st of the tail after 141 ms.
 
@@ -527,41 +527,41 @@ Medoids: ref_33abb631a8, ref_84fe706670, ref_e71b07d525, ref_897d1dd722, ref_6e9
 | true peak minus momentary dB | 9.3 | 5.8 to 12.1 | 3.4 to 15.8 | 92 |
 | tok length ms | 28.0 | 13.0 to 30.0 | 6.1 to 30.0 | 92 |
 | tok contrast dB | 17.8 | 4.5 to 41.8 | -0.5 to 59.8 | 92 |
-| punch/tail boundary ms | 101 | 38 to 291 | 25 to 479 | 92 |
+| punch/tail boundary ms | 76 | 37 to 255 | 24 to 450 | 92 |
 | useful length ms | 550 | 249 to 808 | 60 to 1525 | 92 |
 | gate hold ms | 260 | 108 to 390 | 35 to 584 | 92 |
 | gate release ms | 165 | 35 to 412 | 15 to 1000 | 92 |
 | pitch tracked from ms | 50 | 35 to 185 | 30 to 257 | 46 |
-| first tracked frame above tail st | 26.8 | 0.0 to 35.0 | -3.3 to 46.4 | 38 |
+| first tracked frame above tail st | 26.8 | 0.0 to 35.0 | -3.3 to 45.4 | 38 |
 | fitted start Hz (extrapolated to onset) | 360 | 52 to 1137 | 21 to 2979 | 25 |
 | pitch end Hz | 44.3 | 40.3 to 49.5 | 32.5 to 116.1 | 25 |
 | pitch time constant ms | 152 | 108 to 198 | 34 to 589 | 25 |
 | pitch curvature | 2.32 | 1.02 to 3.00 | 0.68 to 3.00 | 25 |
 | pitch settle ms (within 1 st) | 301 | 221 to 437 | 24 to 562 | 25 |
 | pitch fit error cents | 29 | 11 to 44 | 6 to 495 | 25 |
-| punch centroid Hz | 747 | 351 to 1767 | 98 to 4730 | 92 |
-| tail centroid Hz | 272 | 78 to 1361 | 36 to 3353 | 92 |
-| tail rolloff 85 % Hz | 301 | 93 to 1892 | 47 to 5759 | 92 |
+| punch centroid Hz | 786 | 426 to 1767 | 96 to 4730 | 92 |
+| tail centroid Hz | 272 | 100 to 1224 | 47 to 3353 | 92 |
+| tail rolloff 85 % Hz | 301 | 110 to 1813 | 50 to 5759 | 92 |
 | tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.010 | 92 |
-| harmonic to inharmonic dB | 9.2 | 5.8 to 18.4 | 4.2 to 26.7 | 28 |
-| odd/even harmonics dB | -0.3 | -6.3 to +3.6 | -15.0 to +10.5 | 28 |
-| harmonics within 30 dB | 2 | 1 to 4 | 1 to 56 | 28 |
+| harmonic to inharmonic dB | 9.1 | 6.8 to 16.9 | 3.7 to 25.5 | 37 |
+| odd/even harmonics dB | -1.3 | -11.0 to +3.6 | -16.6 to +9.7 | 37 |
+| harmonics within 30 dB | 2 | 1 to 4 | 1 to 57 | 37 |
 | strongest bell Hz | 527 | 400 to 1495 | 251 to 9049 | 89 |
-| strongest residual resonance Hz | 524 | 398 to 1312 | 217 to 8402 | 90 |
-| comb cepstral strength | 4.2 | 3.2 to 7.6 | 2.6 to 35.1 | 92 |
-| comb delay ms | 5.42 | 1.90 to 11.82 | 0.98 to 21.36 | 92 |
+| strongest residual resonance Hz | 961 | 457 to 2701 | 287 to 11051 | 90 |
+| comb cepstral strength | 5.4 | 3.5 to 9.1 | 2.9 to 44.1 | 92 |
+| comb delay ms | 3.32 | 1.49 to 10.14 | 0.83 to 21.03 | 92 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 1.0 | 92 |
-| tail AM rate Hz | 11.7 | 6.0 to 20.9 | 4.0 to 32.8 | 59 |
-| tail AM depth dB | 1.7 | 0.8 to 3.5 | 0.3 to 9.0 | 59 |
-| tail FM rate Hz | 7.8 | 5.6 to 12.3 | 4.3 to 16.9 | 24 |
-| tail FM depth cents | 236 | 67 to 399 | 32 to 814 | 24 |
+| tail AM rate Hz | 11.2 | 6.6 to 17.1 | 4.0 to 32.4 | 66 |
+| tail AM depth dB | 1.9 | 1.0 to 5.4 | 0.3 to 10.6 | 66 |
+| tail FM rate Hz | 9.3 | 6.0 to 11.6 | 4.9 to 17.6 | 31 |
+| tail FM depth cents | 308 | 76 to 398 | 39 to 538 | 31 |
 | side/mid dB | -51.6 | -69.5 to -30.7 | -77.3 to -6.4 | 91 |
 | side/mid 60 to 120 Hz dB | -39.1 | -75.4 to -32.0 | -116.4 to -19.5 | 91 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 159 | 75 to 268 | 25 to 803 | 41 |
 
 Pitch drop tracked in 71% of the full kicks (13 with a valid fit). Medians of those: tracked from 40 ms at 31.2 st above the tail, fitted start F5, time constant 139 ms, curvature 1.02, within 1 st of the tail after 421 ms.
 
-Medoids: ref_2f6b9e8467, ref_37d8d437f6, ref_0999370350, ref_b266be06f0, ref_616a169bc2. Outliers: 0.
+Medoids: ref_2f6b9e8467, ref_37d8d437f6, ref_0999370350, ref_616a169bc2, ref_e3da296bc1. Outliers: 0.
 
 #### mid_intro
 
@@ -576,7 +576,7 @@ Medoids: ref_2f6b9e8467, ref_37d8d437f6, ref_0999370350, ref_b266be06f0, ref_616
 | true peak minus momentary dB | 6.9 | 5.9 to 8.5 | 4.1 to 9.6 | 32 |
 | tok length ms | 10.5 | 7.0 to 14.0 | 4.1 to 21.9 | 32 |
 | tok contrast dB | 35.8 | 24.4 to 59.1 | 12.5 to 66.6 | 32 |
-| punch/tail boundary ms | 174 | 132 to 231 | 32 to 378 | 32 |
+| punch/tail boundary ms | 167 | 69 to 220 | 32 to 360 | 32 |
 | useful length ms | 390 | 390 to 390 | 390 to 1352 | 32 |
 | gate hold ms | 385 | 375 to 390 | 345 to 408 | 32 |
 | gate release ms | 5 | 5 to 15 | 5 to 667 | 32 |
@@ -588,22 +588,22 @@ Medoids: ref_2f6b9e8467, ref_37d8d437f6, ref_0999370350, ref_b266be06f0, ref_616
 | pitch curvature | 3.00 | 2.07 to 3.00 | 0.72 to 3.00 | 24 |
 | pitch settle ms (within 1 st) | 147 | 57 to 176 | 0 to 276 | 24 |
 | pitch fit error cents | 26 | 7 to 50 | 2 to 73 | 24 |
-| punch centroid Hz | 258 | 163 to 349 | 86 to 1034 | 32 |
-| tail centroid Hz | 199 | 119 to 435 | 51 to 824 | 32 |
-| tail rolloff 85 % Hz | 87 | 70 to 196 | 69 to 1295 | 32 |
+| punch centroid Hz | 258 | 174 to 349 | 86 to 1034 | 32 |
+| tail centroid Hz | 208 | 123 to 443 | 51 to 824 | 32 |
+| tail rolloff 85 % Hz | 91 | 71 to 243 | 69 to 1295 | 32 |
 | tail flatness | 0.001 | 0.000 to 0.002 | 0.000 to 0.005 | 32 |
-| harmonic to inharmonic dB | 18.8 | 13.4 to 22.6 | 7.4 to 26.8 | 25 |
-| odd/even harmonics dB | +1.6 | -1.1 to +3.5 | -4.4 to +10.4 | 25 |
-| harmonics within 30 dB | 20 | 8 to 32 | 2 to 62 | 25 |
+| harmonic to inharmonic dB | 17.5 | 14.2 to 21.6 | 8.0 to 26.4 | 29 |
+| odd/even harmonics dB | +2.4 | -0.9 to +4.0 | -3.2 to +10.2 | 29 |
+| harmonics within 30 dB | 19 | 9 to 33 | 2 to 60 | 29 |
 | strongest bell Hz | 310 | 256 to 505 | 191 to 1122 | 32 |
-| strongest residual resonance Hz | 826 | 504 to 1213 | 226 to 8136 | 32 |
-| comb cepstral strength | 8.5 | 4.3 to 19.6 | 2.9 to 50.4 | 32 |
-| comb delay ms | 16.67 | 2.99 to 18.19 | 0.75 to 22.47 | 32 |
+| strongest residual resonance Hz | 902 | 560 to 1307 | 260 to 8136 | 32 |
+| comb cepstral strength | 8.5 | 4.5 to 21.2 | 3.2 to 52.0 | 32 |
+| comb delay ms | 17.18 | 2.99 to 18.72 | 0.75 to 22.81 | 32 |
 | secondary onsets | 1.0 | 0.0 to 2.0 | 0.0 to 3.9 | 32 |
-| tail AM rate Hz | 10.2 | 6.6 to 15.1 | 5.8 to 21.3 | 21 |
-| tail AM depth dB | 2.4 | 1.2 to 3.0 | 0.4 to 5.5 | 21 |
-| tail FM rate Hz | 16.4 | 7.8 to 20.8 | 6.0 to 22.9 | 20 |
-| tail FM depth cents | 50 | 24 to 132 | 9 to 229 | 20 |
+| tail AM rate Hz | 10.2 | 6.6 to 15.6 | 5.8 to 23.5 | 28 |
+| tail AM depth dB | 2.4 | 1.2 to 2.9 | 0.2 to 4.7 | 28 |
+| tail FM rate Hz | 16.4 | 7.3 to 20.0 | 5.8 to 22.9 | 26 |
+| tail FM depth cents | 37 | 21 to 99 | 5 to 216 | 26 |
 | side/mid dB | -20.1 | -25.3 to -16.8 | -30.6 to -11.9 | 32 |
 | side/mid 60 to 120 Hz dB | -35.4 | -43.2 to -24.6 | -48.8 to -12.4 | 32 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 179 | 44 to 318 | 25 to 770 | 32 |
@@ -611,7 +611,7 @@ Medoids: ref_2f6b9e8467, ref_37d8d437f6, ref_0999370350, ref_b266be06f0, ref_616
 
 Pitch drop tracked in 38% of the full kicks (10 with a valid fit). Medians of those: tracked from 38 ms at 16.5 st above the tail, fitted start A3, time constant 84 ms, curvature 2.24, within 1 st of the tail after 169 ms.
 
-Medoids: ref_b2ec7973f7, ref_a763e48749, ref_353a28ddcb, ref_a189048eff, ref_48333897a6. Outliers: 0.
+Medoids: ref_b2ec7973f7, ref_353a28ddcb, ref_a763e48749, ref_bf02b4d3d3, ref_a189048eff. Outliers: 0.
 
 #### screech
 
@@ -630,7 +630,7 @@ No samples. Brief-only by request: screech kicks are not measured. Hypothesis ke
 | true peak minus momentary dB | 6.5 | 5.0 to 8.3 | 3.0 to 11.1 | 1161 |
 | tok length ms | 28.0 | 13.0 to 30.0 | 7.0 to 30.0 | 1161 |
 | tok contrast dB | 9.5 | 5.9 to 13.0 | 0.6 to 20.4 | 1160 |
-| punch/tail boundary ms | 300 | 186 to 374 | 30 to 490 | 1161 |
+| punch/tail boundary ms | 250 | 169 to 364 | 30 to 463 | 1161 |
 | useful length ms | 455 | 395 to 760 | 385 to 2050 | 1161 |
 | gate hold ms | 400 | 390 to 510 | 370 to 1142 | 1161 |
 | gate release ms | 35 | 5 to 130 | 5 to 672 | 1161 |
@@ -642,22 +642,22 @@ No samples. Brief-only by request: screech kicks are not measured. Hypothesis ke
 | pitch curvature | 3.00 | 2.95 to 3.00 | 0.74 to 3.00 | 755 |
 | pitch settle ms (within 1 st) | 125 | 0 to 167 | 0 to 283 | 755 |
 | pitch fit error cents | 12 | 7 to 21 | 4 to 115 | 755 |
-| punch centroid Hz | 394 | 232 to 665 | 137 to 1682 | 1160 |
-| tail centroid Hz | 146 | 84 to 312 | 42 to 1353 | 1156 |
-| tail rolloff 85 % Hz | 100 | 70 to 421 | 47 to 2190 | 1156 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.008 | 1156 |
-| harmonic to inharmonic dB | 14.8 | 11.0 to 18.7 | 6.4 to 24.3 | 739 |
-| odd/even harmonics dB | +4.0 | +0.3 to +7.1 | -5.6 to +12.0 | 739 |
-| harmonics within 30 dB | 11 | 6 to 17 | 3 to 50 | 739 |
+| punch centroid Hz | 428 | 253 to 743 | 138 to 1831 | 1160 |
+| tail centroid Hz | 141 | 85 to 292 | 48 to 1350 | 1161 |
+| tail rolloff 85 % Hz | 99 | 70 to 379 | 48 to 2197 | 1161 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.008 | 1161 |
+| harmonic to inharmonic dB | 15.1 | 11.5 to 19.0 | 6.4 to 24.1 | 828 |
+| odd/even harmonics dB | +4.4 | +0.6 to +7.4 | -5.1 to +12.2 | 828 |
+| harmonics within 30 dB | 10 | 6 to 17 | 3 to 47 | 828 |
 | strongest bell Hz | 366 | 256 to 672 | 199 to 1673 | 1161 |
-| strongest residual resonance Hz | 656 | 445 to 1043 | 228 to 4398 | 1143 |
-| comb cepstral strength | 4.5 | 3.5 to 7.2 | 2.8 to 16.5 | 1161 |
-| comb delay ms | 7.33 | 1.88 to 14.79 | 1.04 to 22.90 | 1161 |
+| strongest residual resonance Hz | 656 | 445 to 1031 | 234 to 3904 | 1148 |
+| comb cepstral strength | 4.5 | 3.5 to 7.2 | 2.8 to 17.6 | 1161 |
+| comb delay ms | 7.52 | 1.94 to 15.27 | 1.06 to 22.90 | 1161 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 3.0 | 1161 |
-| tail AM rate Hz | 10.7 | 7.3 to 17.6 | 4.0 to 31.9 | 757 |
-| tail AM depth dB | 2.0 | 0.8 to 3.5 | 0.3 to 7.8 | 757 |
-| tail FM rate Hz | 12.2 | 8.3 to 17.6 | 4.0 to 26.4 | 598 |
-| tail FM depth cents | 47 | 23 to 134 | 6 to 499 | 598 |
+| tail AM rate Hz | 10.7 | 7.3 to 16.6 | 4.0 to 31.7 | 915 |
+| tail AM depth dB | 2.0 | 0.8 to 3.6 | 0.4 to 7.8 | 915 |
+| tail FM rate Hz | 12.2 | 8.3 to 17.6 | 4.2 to 26.4 | 732 |
+| tail FM depth cents | 49 | 24 to 140 | 7 to 483 | 732 |
 | side/mid dB | -16.2 | -20.7 to -12.4 | -31.9 to -5.6 | 1148 |
 | side/mid 60 to 120 Hz dB | -25.5 | -35.2 to -17.2 | -48.6 to -5.0 | 1148 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 50 | 25 to 200 | 25 to 400 | 1105 |
@@ -665,7 +665,7 @@ No samples. Brief-only by request: screech kicks are not measured. Hypothesis ke
 
 Pitch drop tracked in 17% of the full kicks (125 with a valid fit). Medians of those: tracked from 85 ms at 7.9 st above the tail, fitted start A4, time constant 100 ms, curvature 3.00, within 1 st of the tail after 170 ms.
 
-Medoids: ref_d080323314, ref_1989bc7401, ref_65ef86c74f, ref_f316d5bc7e, ref_eac0943c4c. Outliers: 0.
+Medoids: ref_1989bc7401, ref_d080323314, ref_65ef86c74f, ref_1be461bbaf, ref_fec007c50b. Outliers: 0.
 
 #### industrial
 
@@ -680,42 +680,42 @@ Medoids: ref_d080323314, ref_1989bc7401, ref_65ef86c74f, ref_f316d5bc7e, ref_eac
 | true peak minus momentary dB | 5.7 | 4.0 to 7.2 | 2.3 to 14.1 | 540 |
 | tok length ms | 30.0 | 15.0 to 30.0 | 6.5 to 30.0 | 540 |
 | tok contrast dB | 8.3 | 5.0 to 14.1 | 1.5 to 48.5 | 540 |
-| punch/tail boundary ms | 310 | 190 to 384 | 14 to 485 | 540 |
+| punch/tail boundary ms | 276 | 165 to 370 | 14 to 454 | 540 |
 | useful length ms | 525 | 400 to 1495 | 85 to 3000 | 540 |
 | gate hold ms | 400 | 380 to 660 | 45 to 2938 | 540 |
 | gate release ms | 55 | 30 to 315 | 5 to 1270 | 540 |
 | pitch tracked from ms | 150 | 70 to 225 | 25 to 350 | 423 |
-| first tracked frame above tail st | 0.9 | -0.0 to 11.2 | -0.8 to 41.2 | 305 |
+| first tracked frame above tail st | 0.9 | -0.0 to 11.2 | -1.0 to 41.2 | 305 |
 | fitted start Hz (extrapolated to onset) | 86 | 46 to 539 | 26 to 3330 | 268 |
 | pitch end Hz | 48.1 | 43.2 to 52.4 | 39.4 to 63.1 | 268 |
 | pitch time constant ms | 136 | 84 to 237 | 32 to 553 | 268 |
 | pitch curvature | 3.00 | 2.13 to 3.00 | 1.12 to 3.00 | 268 |
 | pitch settle ms (within 1 st) | 169 | 81 to 242 | 0 to 428 | 268 |
 | pitch fit error cents | 24 | 12 to 45 | 4 to 264 | 268 |
-| punch centroid Hz | 388 | 241 to 632 | 92 to 1160 | 540 |
-| tail centroid Hz | 207 | 99 to 446 | 55 to 997 | 537 |
-| tail rolloff 85 % Hz | 259 | 101 to 661 | 60 to 1450 | 537 |
-| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.004 | 537 |
-| harmonic to inharmonic dB | 9.8 | 6.6 to 14.1 | 3.4 to 24.7 | 224 |
-| odd/even harmonics dB | +1.6 | -0.3 to +4.9 | -5.9 to +11.2 | 224 |
-| harmonics within 30 dB | 12 | 4 to 27 | 2 to 60 | 224 |
+| punch centroid Hz | 402 | 258 to 669 | 92 to 1228 | 540 |
+| tail centroid Hz | 204 | 100 to 424 | 58 to 970 | 540 |
+| tail rolloff 85 % Hz | 254 | 103 to 646 | 62 to 1414 | 540 |
+| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.003 | 540 |
+| harmonic to inharmonic dB | 9.7 | 6.6 to 13.7 | 3.7 to 22.5 | 272 |
+| odd/even harmonics dB | +1.6 | -0.5 to +4.9 | -6.1 to +10.6 | 272 |
+| harmonics within 30 dB | 14 | 4 to 26 | 2 to 62 | 272 |
 | strongest bell Hz | 556 | 396 to 909 | 246 to 4026 | 535 |
-| strongest residual resonance Hz | 668 | 431 to 1518 | 217 to 7512 | 536 |
-| comb cepstral strength | 3.8 | 3.2 to 6.0 | 2.7 to 15.9 | 540 |
-| comb delay ms | 4.30 | 1.79 to 10.97 | 1.03 to 20.44 | 540 |
+| strongest residual resonance Hz | 680 | 444 to 1573 | 217 to 7641 | 537 |
+| comb cepstral strength | 3.8 | 3.2 to 6.1 | 2.7 to 16.0 | 540 |
+| comb delay ms | 4.29 | 1.79 to 10.68 | 1.01 to 19.94 | 540 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 7.0 | 540 |
-| tail AM rate Hz | 11.2 | 6.1 to 18.3 | 4.0 to 29.3 | 356 |
-| tail AM depth dB | 2.0 | 1.1 to 4.9 | 0.5 to 14.5 | 356 |
-| tail FM rate Hz | 10.7 | 6.0 to 15.1 | 4.4 to 22.6 | 205 |
-| tail FM depth cents | 131 | 48 to 343 | 12 to 575 | 205 |
+| tail AM rate Hz | 11.2 | 6.8 to 18.1 | 4.1 to 32.1 | 411 |
+| tail AM depth dB | 2.2 | 1.1 to 5.1 | 0.5 to 13.9 | 411 |
+| tail FM rate Hz | 11.1 | 7.2 to 15.4 | 4.7 to 22.9 | 252 |
+| tail FM depth cents | 130 | 48 to 285 | 13 to 578 | 252 |
 | side/mid dB | -12.1 | -23.5 to -6.7 | -54.0 to -3.1 | 535 |
 | side/mid 60 to 120 Hz dB | -22.6 | -35.8 to -13.8 | -59.5 to -3.5 | 535 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 126 | 25 to 821 | 468 |
-| tail vs key token cents | +7 | -9 to +22 | -323 to +170 | 32 |
+| tail vs key token cents | +9 | -5 to +35 | -309 to +212 | 32 |
 
 Pitch drop tracked in 35% of the full kicks (89 with a valid fit). Medians of those: tracked from 35 ms at 21.4 st above the tail, fitted start F4, time constant 94 ms, curvature 3.00, within 1 st of the tail after 167 ms.
 
-Medoids: ref_4244fa9011, ref_d720d7286b, ref_57668a1fe7, ref_4fbd93a5f2, ref_26c15c5c82. Outliers: 0.
+Medoids: ref_d720d7286b, ref_57668a1fe7, ref_4fbd93a5f2, ref_5015758aa3, ref_26c15c5c82. Outliers: 0.
 
 #### gated
 
@@ -730,34 +730,34 @@ Medoids: ref_4244fa9011, ref_d720d7286b, ref_57668a1fe7, ref_4fbd93a5f2, ref_26c
 | true peak minus momentary dB | 6.8 | 5.3 to 8.1 | 4.0 to 10.0 | 304 |
 | tok length ms | 21.0 | 13.0 to 30.0 | 6.0 to 30.0 | 304 |
 | tok contrast dB | 11.2 | 8.3 to 14.9 | 3.8 to 31.8 | 304 |
-| punch/tail boundary ms | 348 | 222 to 394 | 85 to 480 | 304 |
+| punch/tail boundary ms | 265 | 179 to 379 | 30 to 450 | 304 |
 | useful length ms | 520 | 400 to 755 | 390 to 1550 | 304 |
 | gate hold ms | 400 | 390 to 510 | 354 to 1344 | 304 |
 | gate release ms | 60 | 10 to 182 | 5 to 1110 | 304 |
 | pitch tracked from ms | 140 | 89 to 175 | 29 to 285 | 285 |
-| first tracked frame above tail st | 3.4 | 0.1 to 9.4 | -47.9 to 32.4 | 215 |
+| first tracked frame above tail st | 3.4 | 0.0 to 9.4 | -47.9 to 32.4 | 215 |
 | fitted start Hz (extrapolated to onset) | 155 | 72 to 571 | 46 to 3108 | 152 |
 | pitch end Hz | 47.7 | 43.4 to 53.9 | 37.5 to 834.3 | 152 |
 | pitch time constant ms | 123 | 81 to 203 | 1 to 324 | 152 |
 | pitch curvature | 3.00 | 1.92 to 3.00 | 0.96 to 3.00 | 152 |
 | pitch settle ms (within 1 st) | 213 | 142 to 304 | 0 to 442 | 152 |
 | pitch fit error cents | 39 | 20 to 97 | 6 to 2175 | 152 |
-| punch centroid Hz | 230 | 151 to 353 | 99 to 938 | 304 |
-| tail centroid Hz | 183 | 88 to 565 | 56 to 1647 | 301 |
-| tail rolloff 85 % Hz | 134 | 72 to 847 | 54 to 2368 | 301 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.003 | 301 |
-| harmonic to inharmonic dB | 12.9 | 9.5 to 15.2 | 5.2 to 21.3 | 152 |
-| odd/even harmonics dB | +0.3 | -3.1 to +2.7 | -13.5 to +9.4 | 152 |
-| harmonics within 30 dB | 7 | 4 to 11 | 2 to 30 | 152 |
+| punch centroid Hz | 252 | 159 to 410 | 99 to 1684 | 304 |
+| tail centroid Hz | 180 | 89 to 431 | 59 to 1563 | 304 |
+| tail rolloff 85 % Hz | 137 | 74 to 600 | 60 to 2310 | 304 |
+| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.002 | 304 |
+| harmonic to inharmonic dB | 13.2 | 10.3 to 15.8 | 5.9 to 21.2 | 200 |
+| odd/even harmonics dB | +0.6 | -2.6 to +3.5 | -12.3 to +10.1 | 200 |
+| harmonics within 30 dB | 6 | 4 to 10 | 2 to 23 | 200 |
 | strongest bell Hz | 568 | 367 to 982 | 250 to 2760 | 304 |
-| strongest residual resonance Hz | 902 | 571 to 1409 | 296 to 6540 | 296 |
-| comb cepstral strength | 3.8 | 3.1 to 5.0 | 2.7 to 11.9 | 304 |
-| comb delay ms | 3.02 | 1.62 to 8.56 | 0.79 to 19.14 | 304 |
+| strongest residual resonance Hz | 873 | 539 to 1408 | 264 to 5297 | 297 |
+| comb cepstral strength | 3.8 | 3.1 to 4.9 | 2.7 to 10.3 | 304 |
+| comb delay ms | 3.18 | 1.56 to 8.84 | 0.79 to 20.42 | 304 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 1.0 | 304 |
-| tail AM rate Hz | 12.9 | 8.8 to 18.6 | 4.7 to 79.9 | 205 |
-| tail AM depth dB | 2.9 | 1.6 to 4.5 | 0.2 to 8.2 | 205 |
-| tail FM rate Hz | 14.0 | 10.2 to 18.6 | 5.5 to 91.4 | 147 |
-| tail FM depth cents | 116 | 48 to 287 | 16 to 685 | 147 |
+| tail AM rate Hz | 12.1 | 8.8 to 17.6 | 4.8 to 70.3 | 254 |
+| tail AM depth dB | 2.8 | 1.6 to 4.3 | 0.3 to 8.1 | 254 |
+| tail FM rate Hz | 12.7 | 9.3 to 18.1 | 5.6 to 81.5 | 188 |
+| tail FM depth cents | 105 | 47 to 223 | 16 to 612 | 188 |
 | side/mid dB | -16.2 | -20.9 to -10.0 | -30.8 to -3.8 | 288 |
 | side/mid 60 to 120 Hz dB | -32.0 | -40.9 to -22.7 | -54.3 to -9.4 | 288 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 252 | 25 to 447 | 281 |
@@ -765,7 +765,7 @@ Medoids: ref_4244fa9011, ref_d720d7286b, ref_57668a1fe7, ref_4fbd93a5f2, ref_26c
 
 Pitch drop tracked in 53% of the full kicks (71 with a valid fit). Medians of those: tracked from 110 ms at 9.9 st above the tail, fitted start E3, time constant 130 ms, curvature 2.33, within 1 st of the tail after 256 ms.
 
-Medoids: ref_77f0ca5b8c, ref_f1bb2e6450, ref_07ce5e28a1, ref_b89f6c83b3, ref_e6b81ca5dd. Outliers: 0.
+Medoids: ref_e6b81ca5dd, ref_364aff6c3c, ref_7fb9c2c5f9, ref_2d0982b148, ref_eaef6e0d8a. Outliers: 1.
 
 #### tonal
 
@@ -780,7 +780,7 @@ Medoids: ref_77f0ca5b8c, ref_f1bb2e6450, ref_07ce5e28a1, ref_b89f6c83b3, ref_e6b
 | true peak minus momentary dB | 8.9 | 7.9 to 9.6 | 6.1 to 11.1 | 224 |
 | tok length ms | 14.0 | 10.0 to 28.0 | 6.0 to 30.0 | 224 |
 | tok contrast dB | 12.9 | 10.4 to 15.3 | 7.2 to 21.6 | 224 |
-| punch/tail boundary ms | 222 | 170 to 349 | 30 to 495 | 224 |
+| punch/tail boundary ms | 196 | 160 to 245 | 23 to 396 | 224 |
 | useful length ms | 640 | 400 to 718 | 400 to 800 | 224 |
 | gate hold ms | 505 | 400 to 575 | 395 to 686 | 224 |
 | gate release ms | 60 | 5 to 102 | 5 to 150 | 224 |
@@ -792,30 +792,30 @@ Medoids: ref_77f0ca5b8c, ref_f1bb2e6450, ref_07ce5e28a1, ref_b89f6c83b3, ref_e6b
 | pitch curvature | 3.00 | 3.00 to 3.00 | 0.85 to 3.00 | 198 |
 | pitch settle ms (within 1 st) | 136 | 60 to 167 | 0 to 281 | 198 |
 | pitch fit error cents | 7 | 4 to 12 | 2 to 65 | 198 |
-| punch centroid Hz | 386 | 261 to 576 | 127 to 1313 | 224 |
-| tail centroid Hz | 192 | 129 to 276 | 60 to 459 | 224 |
-| tail rolloff 85 % Hz | 74 | 70 to 144 | 54 to 451 | 224 |
+| punch centroid Hz | 461 | 285 to 690 | 127 to 1440 | 224 |
+| tail centroid Hz | 195 | 132 to 279 | 60 to 471 | 224 |
+| tail rolloff 85 % Hz | 74 | 70 to 152 | 54 to 460 | 224 |
 | tail flatness | 0.001 | 0.000 to 0.001 | 0.000 to 0.002 | 224 |
-| harmonic to inharmonic dB | 15.9 | 12.6 to 19.9 | 8.3 to 30.0 | 188 |
-| odd/even harmonics dB | +2.6 | +0.3 to +5.2 | -3.8 to +8.9 | 188 |
-| harmonics within 30 dB | 8 | 4 to 18 | 3 to 33 | 188 |
+| harmonic to inharmonic dB | 16.0 | 13.1 to 20.0 | 10.0 to 29.6 | 220 |
+| odd/even harmonics dB | +2.8 | +0.6 to +5.2 | -2.6 to +8.8 | 220 |
+| harmonics within 30 dB | 8 | 4 to 17 | 3 to 32 | 220 |
 | strongest bell Hz | 246 | 211 to 368 | 176 to 790 | 224 |
-| strongest residual resonance Hz | 510 | 328 to 785 | 163 to 2874 | 219 |
-| comb cepstral strength | 4.3 | 3.4 to 5.8 | 2.8 to 16.7 | 224 |
-| comb delay ms | 11.14 | 2.67 to 20.45 | 1.23 to 23.61 | 224 |
+| strongest residual resonance Hz | 504 | 328 to 750 | 186 to 1696 | 219 |
+| comb cepstral strength | 4.6 | 3.6 to 6.2 | 2.8 to 15.9 | 224 |
+| comb delay ms | 11.93 | 3.30 to 21.21 | 1.23 to 24.15 | 224 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 2.0 | 224 |
-| tail AM rate Hz | 8.3 | 5.9 to 10.7 | 4.3 to 16.8 | 166 |
-| tail AM depth dB | 0.5 | 0.3 to 2.5 | 0.2 to 3.8 | 166 |
-| tail FM rate Hz | 10.0 | 6.7 to 17.1 | 4.6 to 20.1 | 164 |
-| tail FM depth cents | 13 | 7 to 36 | 4 to 116 | 164 |
+| tail AM rate Hz | 8.3 | 5.6 to 10.7 | 4.2 to 16.5 | 212 |
+| tail AM depth dB | 0.6 | 0.4 to 2.6 | 0.2 to 4.0 | 212 |
+| tail FM rate Hz | 9.8 | 6.3 to 16.6 | 4.3 to 20.5 | 210 |
+| tail FM depth cents | 14 | 7 to 39 | 3 to 174 | 210 |
 | side/mid dB | -19.6 | -24.5 to -17.4 | -36.6 to -13.0 | 222 |
 | side/mid 60 to 120 Hz dB | -35.2 | -44.9 to -26.8 | -63.4 to -18.0 | 222 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 200 | 100 to 318 | 25 to 504 | 213 |
-| tail vs key token cents | +1 | -0 to +3 | -4 to +9 | 77 |
+| tail vs key token cents | +2 | -0 to +5 | -4 to +11 | 77 |
 
 Pitch drop tracked in 16% of the full kicks (35 with a valid fit). Medians of those: tracked from 75 ms at 38.1 st above the tail, fitted start C#6, time constant 111 ms, curvature 3.00, within 1 st of the tail after 176 ms.
 
-Medoids: ref_848dcddde0, ref_61dd3c8abf, ref_4ae3639347, ref_9313719658, ref_3c899efcf5. Outliers: 7.
+Medoids: ref_9c1fd29ff7, ref_afdc64cc8e, ref_3c899efcf5, ref_848dcddde0, ref_c7742f5ac0. Outliers: 6.
 
 #### zaag
 
@@ -830,7 +830,7 @@ Medoids: ref_848dcddde0, ref_61dd3c8abf, ref_4ae3639347, ref_9313719658, ref_3c8
 | true peak minus momentary dB | 4.7 | 3.6 to 6.6 | 2.5 to 8.1 | 123 |
 | tok length ms | 11.0 | 6.0 to 21.0 | 4.7 to 30.0 | 123 |
 | tok contrast dB | 9.6 | 4.7 to 15.1 | 1.7 to 37.8 | 123 |
-| punch/tail boundary ms | 180 | 56 to 287 | 19 to 440 | 123 |
+| punch/tail boundary ms | 169 | 52 to 269 | 19 to 384 | 123 |
 | useful length ms | 390 | 390 to 400 | 390 to 750 | 123 |
 | gate hold ms | 390 | 390 to 400 | 380 to 649 | 123 |
 | gate release ms | 5 | 5 to 5 | 5 to 100 | 123 |
@@ -842,22 +842,22 @@ Medoids: ref_848dcddde0, ref_61dd3c8abf, ref_4ae3639347, ref_9313719658, ref_3c8
 | pitch curvature | 3.00 | 3.00 to 3.00 | 0.80 to 3.00 | 112 |
 | pitch settle ms (within 1 st) | 0 | 0 to 37 | 0 to 91 | 112 |
 | pitch fit error cents | 10 | 5 to 15 | 3 to 28 | 112 |
-| punch centroid Hz | 328 | 207 to 533 | 140 to 1842 | 123 |
-| tail centroid Hz | 298 | 190 to 504 | 138 to 1474 | 123 |
-| tail rolloff 85 % Hz | 246 | 89 to 609 | 60 to 2146 | 123 |
+| punch centroid Hz | 321 | 208 to 533 | 140 to 1842 | 123 |
+| tail centroid Hz | 296 | 186 to 493 | 136 to 1267 | 123 |
+| tail rolloff 85 % Hz | 246 | 86 to 594 | 64 to 1891 | 123 |
 | tail flatness | 0.004 | 0.002 to 0.008 | 0.001 to 0.021 | 123 |
-| harmonic to inharmonic dB | 15.5 | 11.7 to 18.9 | 6.6 to 24.8 | 111 |
-| odd/even harmonics dB | +1.4 | -1.1 to +4.0 | -4.5 to +9.6 | 111 |
-| harmonics within 30 dB | 20 | 14 to 32 | 6 to 59 | 111 |
+| harmonic to inharmonic dB | 15.3 | 11.9 to 18.8 | 6.6 to 24.6 | 113 |
+| odd/even harmonics dB | +1.8 | -1.1 to +4.2 | -4.5 to +10.1 | 113 |
+| harmonics within 30 dB | 20 | 13 to 32 | 5 to 59 | 113 |
 | strongest bell Hz | 410 | 276 to 558 | 211 to 1160 | 123 |
-| strongest residual resonance Hz | 697 | 522 to 1084 | 310 to 2695 | 122 |
-| comb cepstral strength | 15.8 | 10.3 to 22.8 | 5.3 to 33.1 | 123 |
+| strongest residual resonance Hz | 727 | 539 to 1096 | 310 to 3125 | 122 |
+| comb cepstral strength | 17.6 | 10.9 to 23.2 | 5.8 to 35.9 | 123 |
 | comb delay ms | 19.27 | 18.17 to 22.90 | 1.60 to 24.27 | 123 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 3.0 | 123 |
-| tail AM rate Hz | 8.0 | 5.9 to 11.7 | 5.4 to 17.6 | 92 |
-| tail AM depth dB | 2.3 | 1.7 to 3.3 | 0.3 to 5.0 | 92 |
-| tail FM rate Hz | 10.5 | 6.1 to 16.6 | 5.6 to 21.5 | 90 |
-| tail FM depth cents | 42 | 26 to 68 | 10 to 168 | 90 |
+| tail AM rate Hz | 8.1 | 5.9 to 12.2 | 5.4 to 19.0 | 101 |
+| tail AM depth dB | 2.4 | 1.6 to 3.4 | 0.3 to 5.8 | 101 |
+| tail FM rate Hz | 10.2 | 6.2 to 17.5 | 5.5 to 22.2 | 99 |
+| tail FM depth cents | 44 | 27 to 67 | 10 to 181 | 99 |
 | side/mid dB | -19.8 | -28.0 to -13.2 | -32.4 to -8.5 | 123 |
 | side/mid 60 to 120 Hz dB | -16.6 | -35.1 to -6.9 | -52.9 to -1.0 | 123 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 32 | 25 to 252 | 25 to 504 | 123 |
@@ -865,7 +865,7 @@ Medoids: ref_848dcddde0, ref_61dd3c8abf, ref_4ae3639347, ref_9313719658, ref_3c8
 
 Pitch drop tracked in 2% of the full kicks (too few for statistics).
 
-Medoids: ref_ae3a3726fa, ref_b57186612c, ref_16cbcf2b34, ref_4463f28207, ref_d70a185b93. Outliers: 0.
+Medoids: ref_b57186612c, ref_16cbcf2b34, ref_4463f28207, ref_d70a185b93, ref_c2faf0c0b4. Outliers: 0.
 
 #### kloenk_pvc
 
@@ -880,41 +880,41 @@ Medoids: ref_ae3a3726fa, ref_b57186612c, ref_16cbcf2b34, ref_4463f28207, ref_d70
 | true peak minus momentary dB | 7.4 | 6.1 to 12.7 | 4.9 to 14.2 | 120 |
 | tok length ms | 23.0 | 16.5 to 30.0 | 10.0 to 30.0 | 120 |
 | tok contrast dB | 13.9 | 12.0 to 17.2 | 9.4 to 40.2 | 120 |
-| punch/tail boundary ms | 265 | 39 to 412 | 21 to 472 | 120 |
+| punch/tail boundary ms | 260 | 39 to 394 | 21 to 462 | 120 |
 | useful length ms | 1545 | 130 to 1550 | 90 to 1550 | 120 |
 | gate hold ms | 410 | 50 to 1020 | 40 to 1310 | 120 |
 | gate release ms | 282 | 72 to 1062 | 45 to 1140 | 120 |
 | pitch tracked from ms | 130 | 61 to 164 | 16 to 324 | 75 |
-| first tracked frame above tail st | -23.0 | -33.9 to 0.0 | -45.4 to 6.3 | 70 |
+| first tracked frame above tail st | -21.0 | -33.8 to 0.0 | -45.4 to 6.3 | 70 |
 | fitted start Hz (extrapolated to onset) | 257 | 152 to 478 | 76 to 23630 | 51 |
 | pitch end Hz | 351.8 | 253.4 to 466.1 | 46.6 to 901.4 | 51 |
 | pitch time constant ms | 1 | 1 to 58 | 1 to 962 | 51 |
 | pitch curvature | 3.00 | 2.92 to 3.00 | 0.75 to 3.00 | 51 |
 | pitch settle ms (within 1 st) | 1 | 1 to 38 | 0 to 264 | 51 |
 | pitch fit error cents | 1028 | 736 to 1488 | 11 to 2299 | 51 |
-| punch centroid Hz | 446 | 268 to 2258 | 187 to 4171 | 120 |
-| tail centroid Hz | 1417 | 774 to 2044 | 423 to 3530 | 120 |
-| tail rolloff 85 % Hz | 2252 | 1024 to 3814 | 362 to 9942 | 120 |
+| punch centroid Hz | 471 | 273 to 2285 | 187 to 4171 | 120 |
+| tail centroid Hz | 1365 | 745 to 2031 | 360 to 3530 | 120 |
+| tail rolloff 85 % Hz | 2238 | 956 to 3814 | 362 to 9942 | 120 |
 | tail flatness | 0.001 | 0.000 to 0.005 | 0.000 to 0.015 | 120 |
-| harmonic to inharmonic dB | 15.2 | 11.4 to 18.4 | 10.1 to 28.3 | 62 |
-| odd/even harmonics dB | -1.2 | -4.1 to +2.0 | -6.8 to +7.1 | 62 |
-| harmonics within 30 dB | 15 | 8 to 22 | 5 to 34 | 62 |
+| harmonic to inharmonic dB | 14.7 | 11.4 to 18.0 | 9.6 to 28.2 | 65 |
+| odd/even harmonics dB | -1.0 | -3.6 to +2.3 | -6.8 to +7.0 | 65 |
+| harmonics within 30 dB | 15 | 9 to 22 | 5 to 34 | 65 |
 | strongest bell Hz | 688 | 463 to 961 | 343 to 1916 | 120 |
-| strongest residual resonance Hz | 744 | 500 to 1228 | 340 to 3067 | 119 |
-| comb cepstral strength | 5.0 | 3.6 to 8.2 | 2.9 to 22.8 | 120 |
-| comb delay ms | 3.32 | 2.02 to 5.83 | 1.22 to 12.51 | 120 |
+| strongest residual resonance Hz | 744 | 494 to 1228 | 340 to 3067 | 119 |
+| comb cepstral strength | 5.1 | 3.6 to 8.2 | 2.9 to 22.8 | 120 |
+| comb delay ms | 3.32 | 2.02 to 6.30 | 1.31 to 13.10 | 120 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 1.0 | 120 |
-| tail AM rate Hz | 14.7 | 7.3 to 45.5 | 4.4 to 110.8 | 89 |
-| tail AM depth dB | 3.8 | 1.6 to 5.2 | 0.5 to 8.2 | 89 |
-| tail FM rate Hz | 38.0 | 12.3 to 94.4 | 4.9 to 117.6 | 65 |
-| tail FM depth cents | 69 | 33 to 228 | 16 to 634 | 65 |
+| tail AM rate Hz | 14.7 | 7.4 to 43.1 | 4.4 to 110.4 | 90 |
+| tail AM depth dB | 3.9 | 1.5 to 5.4 | 0.5 to 8.5 | 90 |
+| tail FM rate Hz | 38.1 | 12.7 to 87.9 | 5.1 to 117.1 | 66 |
+| tail FM depth cents | 71 | 35 to 234 | 16 to 627 | 66 |
 | side/mid dB | -3.8 | -6.0 to -1.9 | -23.6 to 0.4 | 120 |
 | side/mid 60 to 120 Hz dB | -26.7 | -32.1 to -21.4 | -44.0 to -13.8 | 120 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 100 | 25 to 288 | 119 |
 
-Pitch drop tracked in 11% of the full kicks (5 with a valid fit). Medians of those: tracked from 30 ms at 6.1 st above the tail, fitted start F6, time constant 34 ms, curvature 1.69, within 1 st of the tail after 66 ms.
+Pitch drop tracked in 10% of the full kicks (5 with a valid fit). Medians of those: tracked from 30 ms at 6.1 st above the tail, fitted start F6, time constant 34 ms, curvature 1.69, within 1 st of the tail after 66 ms.
 
-Medoids: ref_c50638aaa3, ref_fee134d930, ref_dcfb47c9ae, ref_4ce700da01, ref_f1a24f52d8. Outliers: 0.
+Medoids: ref_dcfb47c9ae, ref_c50638aaa3, ref_4ce700da01, ref_a39dd1c05e, ref_bc89a0954c. Outliers: 0.
 
 #### color
 
@@ -929,7 +929,7 @@ Medoids: ref_c50638aaa3, ref_fee134d930, ref_dcfb47c9ae, ref_4ce700da01, ref_f1a
 | true peak minus momentary dB | 12.9 | 12.1 to 13.4 | 4.7 to 15.3 | 66 |
 | tok length ms | 29.5 | 23.0 to 30.0 | 8.0 to 30.0 | 66 |
 | tok contrast dB | 19.0 | 15.0 to 22.7 | 9.1 to 31.3 | 66 |
-| punch/tail boundary ms | 54 | 34 to 62 | 23 to 464 | 66 |
+| punch/tail boundary ms | 52 | 34 to 62 | 23 to 480 | 66 |
 | useful length ms | 145 | 120 to 200 | 88 to 1545 | 66 |
 | gate hold ms | 60 | 45 to 80 | 39 to 887 | 66 |
 | gate release ms | 75 | 60 to 105 | 40 to 682 | 66 |
@@ -941,22 +941,22 @@ Medoids: ref_c50638aaa3, ref_fee134d930, ref_dcfb47c9ae, ref_4ce700da01, ref_f1a
 | pitch curvature | 3.00 | 3.00 to 3.00 | 3.00 to 3.00 | 4 |
 | pitch settle ms (within 1 st) | 12 | 1 to 70 | 1 to 117 | 4 |
 | pitch fit error cents | 1202 | 5 to 2464 | 4 to 2530 | 4 |
-| punch centroid Hz | 3497 | 1743 to 4817 | 146 to 5944 | 66 |
-| tail centroid Hz | 2741 | 1895 to 3831 | 34 to 5337 | 66 |
-| tail rolloff 85 % Hz | 7393 | 2972 to 9684 | 48 to 12500 | 66 |
+| punch centroid Hz | 3497 | 1743 to 4817 | 335 to 5944 | 66 |
+| tail centroid Hz | 2713 | 1895 to 3831 | 50 to 5337 | 66 |
+| tail rolloff 85 % Hz | 7393 | 2972 to 9684 | 62 to 12500 | 66 |
 | tail flatness | 0.007 | 0.002 to 0.011 | 0.000 to 0.017 | 66 |
-| harmonic to inharmonic dB | 12.8 | 10.2 to 14.0 | 3.6 to 18.4 | 11 |
-| odd/even harmonics dB | -5.1 | -6.6 to -3.4 | -10.2 to -0.0 | 11 |
-| harmonics within 30 dB | 9 | 9 to 10 | 8 to 129 | 11 |
+| harmonic to inharmonic dB | 11.7 | 7.7 to 13.1 | 3.7 to 17.8 | 14 |
+| odd/even harmonics dB | -4.3 | -6.1 to +0.0 | -9.7 to +8.5 | 14 |
+| harmonics within 30 dB | 9 | 8 to 10 | 2 to 110 | 14 |
 | strongest bell Hz | 1334 | 861 to 1719 | 286 to 2592 | 66 |
-| strongest residual resonance Hz | 1418 | 867 to 1693 | 522 to 3325 | 63 |
-| comb cepstral strength | 3.8 | 3.4 to 4.3 | 2.8 to 7.4 | 66 |
-| comb delay ms | 3.92 | 2.21 to 5.90 | 1.18 to 12.98 | 66 |
+| strongest residual resonance Hz | 1506 | 873 to 1793 | 606 to 5798 | 64 |
+| comb cepstral strength | 3.8 | 3.4 to 4.3 | 2.8 to 5.4 | 66 |
+| comb delay ms | 3.92 | 2.21 to 5.65 | 1.18 to 12.98 | 66 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 1.0 | 66 |
-| tail AM rate Hz | 21.5 | 18.2 to 24.4 | 6.2 to 73.3 | 36 |
-| tail AM depth dB | 2.5 | 1.8 to 3.4 | 1.0 to 6.5 | 36 |
-| tail FM rate Hz | 24.9 | 15.1 to 69.1 | 4.4 to 112.5 | 10 |
-| tail FM depth cents | 72 | 46 to 87 | 44 to 2018 | 10 |
+| tail AM rate Hz | 21.5 | 16.9 to 24.4 | 4.1 to 65.8 | 39 |
+| tail AM depth dB | 2.6 | 1.9 to 3.5 | 1.0 to 12.4 | 39 |
+| tail FM rate Hz | 19.3 | 4.4 to 72.0 | 4.0 to 111.7 | 13 |
+| tail FM depth cents | 69 | 56 to 302 | 44 to 1826 | 13 |
 | side/mid dB | -3.6 | -5.9 to -1.1 | -13.6 to 0.8 | 63 |
 | side/mid 60 to 120 Hz dB | -31.5 | -36.2 to -26.6 | -47.2 to -11.7 | 63 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 25 | 25 to 63 | 63 |
@@ -1053,7 +1053,7 @@ Medoids: mix_barrel_1_d1_g1, mix_barrel_1_d2_g1, mix_barrel_1_d2_g2. Outliers: 0
 | true peak minus momentary dB | 4.6 | 4.0 to 6.5 | 3.3 to 10.6 | 250 |
 | tok length ms | 19.0 | 13.0 to 30.0 | 9.0 to 30.0 | 250 |
 | tok contrast dB | 10.7 | 8.7 to 14.9 | 6.6 to 29.6 | 250 |
-| punch/tail boundary ms | 155 | 125 to 170 | 55 to 260 | 250 |
+| punch/tail boundary ms | 155 | 125 to 169 | 37 to 255 | 250 |
 | useful length ms | 385 | 338 to 460 | 270 to 2999 | 250 |
 | gate hold ms | 375 | 320 to 450 | 250 to 865 | 250 |
 | gate release ms | 15 | 10 to 20 | 5 to 1545 | 250 |
@@ -1065,22 +1065,22 @@ Medoids: mix_barrel_1_d1_g1, mix_barrel_1_d2_g1, mix_barrel_1_d2_g2. Outliers: 0
 | pitch curvature | 3.00 | 2.73 to 3.00 | 1.06 to 3.00 | 237 |
 | pitch settle ms (within 1 st) | 125 | 80 to 141 | 0 to 169 | 237 |
 | pitch fit error cents | 4 | 2 to 12 | 0 to 91 | 237 |
-| punch centroid Hz | 266 | 204 to 341 | 163 to 727 | 250 |
-| tail centroid Hz | 358 | 251 to 466 | 144 to 743 | 250 |
-| tail rolloff 85 % Hz | 360 | 229 to 574 | 127 to 1137 | 250 |
-| tail flatness | 0.001 | 0.000 to 0.005 | 0.000 to 0.010 | 250 |
-| harmonic to inharmonic dB | 16.2 | 10.1 to 20.0 | 3.0 to 24.9 | 241 |
-| odd/even harmonics dB | +0.6 | -1.2 to +2.1 | -4.1 to +13.3 | 241 |
+| punch centroid Hz | 267 | 207 to 343 | 163 to 727 | 250 |
+| tail centroid Hz | 353 | 250 to 466 | 144 to 742 | 250 |
+| tail rolloff 85 % Hz | 359 | 220 to 572 | 127 to 1137 | 250 |
+| tail flatness | 0.001 | 0.000 to 0.005 | 0.000 to 0.009 | 250 |
+| harmonic to inharmonic dB | 16.4 | 11.4 to 20.4 | 3.0 to 24.9 | 241 |
+| odd/even harmonics dB | +0.6 | -1.1 to +2.1 | -4.1 to +13.3 | 241 |
 | harmonics within 30 dB | 43 | 31 to 57 | 19 to 96 | 241 |
 | strongest bell Hz | 328 | 258 to 481 | 188 to 830 | 249 |
-| strongest residual resonance Hz | 668 | 436 to 1085 | 269 to 2988 | 249 |
-| comb cepstral strength | 13.9 | 7.7 to 19.8 | 4.0 to 27.5 | 250 |
-| comb delay ms | 17.40 | 13.83 to 22.90 | 1.75 to 24.27 | 250 |
+| strongest residual resonance Hz | 668 | 440 to 1099 | 275 to 3117 | 249 |
+| comb cepstral strength | 14.2 | 7.7 to 19.8 | 4.0 to 27.5 | 250 |
+| comb delay ms | 17.40 | 14.98 to 22.90 | 1.75 to 24.27 | 250 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 2.0 | 250 |
-| tail AM rate Hz | 9.8 | 7.3 to 12.2 | 4.2 to 19.8 | 226 |
-| tail AM depth dB | 1.0 | 0.5 to 2.0 | 0.2 to 5.8 | 226 |
-| tail FM rate Hz | 13.2 | 7.6 to 19.0 | 4.9 to 24.4 | 219 |
-| tail FM depth cents | 25 | 12 to 63 | 4 to 198 | 219 |
+| tail AM rate Hz | 9.8 | 7.3 to 12.2 | 4.2 to 19.5 | 236 |
+| tail AM depth dB | 1.0 | 0.5 to 2.1 | 0.2 to 6.1 | 236 |
+| tail FM rate Hz | 12.7 | 7.6 to 19.0 | 4.9 to 23.9 | 229 |
+| tail FM depth cents | 26 | 12 to 64 | 4 to 199 | 229 |
 | side/mid dB | -22.9 | -31.2 to -19.6 | -55.0 to -12.1 | 238 |
 | side/mid 60 to 120 Hz dB | -38.7 | -51.8 to -28.4 | -83.3 to -12.4 | 238 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 252 | 79 to 400 | 25 to 3200 | 197 |
@@ -1155,7 +1155,7 @@ Medoids: ref_ce34d8b4ca, ref_849800682c, ref_58900819d0, ref_bba0a12627, ref_0f6
 | true peak minus momentary dB | 4.6 | 3.3 to 7.0 | 1.8 to 9.2 | 203 |
 | tok length ms | 17.0 | 10.0 to 30.0 | 5.0 to 30.0 | 203 |
 | tok contrast dB | 14.4 | 7.2 to 24.8 | -0.4 to 39.1 | 203 |
-| punch/tail boundary ms | 175 | 90 to 323 | 22 to 414 | 203 |
+| punch/tail boundary ms | 157 | 80 to 290 | 20 to 365 | 203 |
 | useful length ms | 390 | 390 to 730 | 331 to 2984 | 203 |
 | gate hold ms | 385 | 292 to 390 | 115 to 2876 | 203 |
 | gate release ms | 35 | 5 to 185 | 5 to 455 | 203 |
@@ -1167,30 +1167,30 @@ Medoids: ref_ce34d8b4ca, ref_849800682c, ref_58900819d0, ref_bba0a12627, ref_0f6
 | pitch curvature | 1.77 | 1.11 to 3.00 | 0.59 to 3.00 | 144 |
 | pitch settle ms (within 1 st) | 128 | 93 to 159 | 0 to 273 | 144 |
 | pitch fit error cents | 14 | 8 to 24 | 4 to 52 | 144 |
-| punch centroid Hz | 230 | 132 to 398 | 82 to 1160 | 203 |
-| tail centroid Hz | 114 | 63 to 307 | 46 to 1006 | 202 |
-| tail rolloff 85 % Hz | 112 | 71 to 244 | 57 to 1568 | 202 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 202 |
-| harmonic to inharmonic dB | 14.4 | 9.5 to 21.7 | 6.0 to 30.1 | 141 |
-| odd/even harmonics dB | +4.1 | -1.3 to +9.2 | -8.2 to +20.5 | 141 |
-| harmonics within 30 dB | 8 | 3 to 16 | 1 to 38 | 141 |
+| punch centroid Hz | 243 | 135 to 398 | 82 to 1225 | 203 |
+| tail centroid Hz | 115 | 64 to 308 | 47 to 918 | 203 |
+| tail rolloff 85 % Hz | 114 | 72 to 248 | 60 to 1560 | 203 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 203 |
+| harmonic to inharmonic dB | 14.2 | 9.5 to 21.3 | 6.2 to 29.7 | 155 |
+| odd/even harmonics dB | +4.4 | -1.0 to +9.6 | -8.2 to +20.6 | 155 |
+| harmonics within 30 dB | 8 | 4 to 16 | 1 to 37 | 155 |
 | strongest bell Hz | 366 | 258 to 562 | 200 to 4245 | 203 |
-| strongest residual resonance Hz | 551 | 396 to 1141 | 190 to 5098 | 197 |
-| comb cepstral strength | 4.8 | 3.4 to 7.9 | 2.7 to 28.0 | 203 |
-| comb delay ms | 7.08 | 2.42 to 11.26 | 0.94 to 20.86 | 203 |
+| strongest residual resonance Hz | 577 | 387 to 1119 | 182 to 6028 | 198 |
+| comb cepstral strength | 4.8 | 3.5 to 7.9 | 2.8 to 29.5 | 203 |
+| comb delay ms | 7.77 | 2.56 to 12.01 | 0.97 to 20.48 | 203 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 8.0 | 203 |
-| tail AM rate Hz | 10.2 | 7.3 to 14.2 | 5.5 to 23.6 | 153 |
-| tail AM depth dB | 2.0 | 0.7 to 3.9 | 0.2 to 9.1 | 153 |
-| tail FM rate Hz | 10.4 | 7.6 to 15.4 | 5.2 to 19.7 | 124 |
-| tail FM depth cents | 138 | 39 to 320 | 5 to 598 | 124 |
+| tail AM rate Hz | 10.2 | 6.8 to 14.2 | 5.1 to 23.4 | 171 |
+| tail AM depth dB | 2.1 | 0.8 to 4.3 | 0.2 to 10.2 | 171 |
+| tail FM rate Hz | 10.4 | 7.3 to 14.9 | 5.2 to 19.8 | 140 |
+| tail FM depth cents | 141 | 52 to 318 | 5 to 719 | 140 |
 | side/mid dB | -35.0 | -61.9 to -14.4 | -102.4 to -4.8 | 203 |
 | side/mid 60 to 120 Hz dB | -47.1 | -72.5 to -28.8 | -114.0 to -8.7 | 203 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 504 | 25 to 1468 | 118 |
 | tail vs key token cents | -23 | -63 to -1 | -198 to +44 | 43 |
 
-Pitch drop tracked in 53% of the full kicks (76 with a valid fit). Medians of those: tracked from 40 ms at 11.4 st above the tail, fitted start D#4, time constant 50 ms, curvature 1.29, within 1 st of the tail after 136 ms.
+Pitch drop tracked in 52% of the full kicks (76 with a valid fit). Medians of those: tracked from 40 ms at 11.4 st above the tail, fitted start D#4, time constant 50 ms, curvature 1.29, within 1 st of the tail after 136 ms.
 
-Medoids: ref_c75497128c, ref_78dcd1b7c7, ref_1439bbb385, ref_6349946bb7, ref_7e83b493d4. Outliers: 0.
+Medoids: ref_1439bbb385, ref_6349946bb7, ref_05bf231cfb, ref_213bdbfbf7, ref_7e83b493d4. Outliers: 0.
 
 #### gabber
 
@@ -1205,7 +1205,7 @@ Medoids: ref_c75497128c, ref_78dcd1b7c7, ref_1439bbb385, ref_6349946bb7, ref_7e8
 | true peak minus momentary dB | 4.7 | 3.3 to 6.8 | 1.8 to 8.7 | 124 |
 | tok length ms | 15.0 | 9.0 to 30.0 | 5.0 to 30.0 | 124 |
 | tok contrast dB | 13.3 | 8.5 to 21.5 | 4.5 to 38.1 | 124 |
-| punch/tail boundary ms | 204 | 119 to 355 | 20 to 473 | 124 |
+| punch/tail boundary ms | 178 | 107 to 347 | 19 to 473 | 124 |
 | useful length ms | 427 | 375 to 730 | 365 to 3000 | 124 |
 | gate hold ms | 375 | 305 to 492 | 0 to 2784 | 124 |
 | gate release ms | 100 | 5 to 178 | 0 to 293 | 124 |
@@ -1217,22 +1217,22 @@ Medoids: ref_c75497128c, ref_78dcd1b7c7, ref_1439bbb385, ref_6349946bb7, ref_7e8
 | pitch curvature | 1.49 | 1.02 to 2.84 | 0.58 to 3.00 | 112 |
 | pitch settle ms (within 1 st) | 137 | 101 to 169 | 57 to 225 | 112 |
 | pitch fit error cents | 15 | 7 to 25 | 3 to 99 | 112 |
-| punch centroid Hz | 161 | 118 to 264 | 96 to 475 | 124 |
-| tail centroid Hz | 88 | 67 to 116 | 51 to 409 | 124 |
-| tail rolloff 85 % Hz | 84 | 70 to 129 | 48 to 585 | 124 |
+| punch centroid Hz | 171 | 120 to 276 | 96 to 475 | 124 |
+| tail centroid Hz | 89 | 68 to 116 | 51 to 409 | 124 |
+| tail rolloff 85 % Hz | 86 | 70 to 128 | 48 to 585 | 124 |
 | tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.001 | 124 |
-| harmonic to inharmonic dB | 17.6 | 13.4 to 22.9 | 7.4 to 27.6 | 98 |
-| odd/even harmonics dB | +6.5 | +2.2 to +10.8 | -3.3 to +17.4 | 98 |
-| harmonics within 30 dB | 8 | 5 to 12 | 2 to 24 | 98 |
+| harmonic to inharmonic dB | 17.4 | 13.4 to 22.8 | 7.3 to 27.5 | 102 |
+| odd/even harmonics dB | +6.5 | +2.3 to +10.5 | -3.2 to +17.0 | 102 |
+| harmonics within 30 dB | 8 | 5 to 12 | 3 to 22 | 102 |
 | strongest bell Hz | 322 | 258 to 407 | 223 to 607 | 124 |
-| strongest residual resonance Hz | 630 | 422 to 999 | 268 to 5962 | 124 |
-| comb cepstral strength | 7.7 | 4.2 to 17.8 | 3.1 to 128.5 | 124 |
-| comb delay ms | 8.07 | 2.63 to 12.83 | 0.92 to 20.68 | 124 |
+| strongest residual resonance Hz | 650 | 435 to 1094 | 281 to 6929 | 123 |
+| comb cepstral strength | 7.0 | 4.2 to 16.0 | 3.1 to 103.5 | 124 |
+| comb delay ms | 7.80 | 2.63 to 12.83 | 0.92 to 20.49 | 124 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 7.0 | 124 |
-| tail AM rate Hz | 9.8 | 7.4 to 15.1 | 4.5 to 21.5 | 95 |
-| tail AM depth dB | 1.9 | 0.6 to 4.2 | 0.2 to 13.3 | 95 |
-| tail FM rate Hz | 10.7 | 7.3 to 18.4 | 4.0 to 21.4 | 84 |
-| tail FM depth cents | 41 | 19 to 184 | 7 to 478 | 84 |
+| tail AM rate Hz | 9.8 | 7.3 to 15.1 | 4.5 to 21.5 | 99 |
+| tail AM depth dB | 1.9 | 0.6 to 4.2 | 0.2 to 13.2 | 99 |
+| tail FM rate Hz | 10.5 | 7.3 to 18.2 | 4.0 to 21.4 | 88 |
+| tail FM depth cents | 44 | 19 to 188 | 7 to 474 | 88 |
 | side/mid dB | -38.0 | -51.9 to -29.1 | -85.5 to -13.4 | 118 |
 | side/mid 60 to 120 Hz dB | -43.9 | -64.5 to -32.6 | -90.7 to -19.7 | 118 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 1270 | 25 to 4032 | 66 |
@@ -1240,7 +1240,7 @@ Medoids: ref_c75497128c, ref_78dcd1b7c7, ref_1439bbb385, ref_6349946bb7, ref_7e8
 
 Pitch drop tracked in 64% of the full kicks (62 with a valid fit). Medians of those: tracked from 40 ms at 10.4 st above the tail, fitted start F#3, time constant 63 ms, curvature 1.48, within 1 st of the tail after 135 ms.
 
-Medoids: ref_68fd92210f, ref_18a5c47afb, ref_adaa36b0fc, ref_ecb24d1df4, ref_0819d45f0c. Outliers: 0.
+Medoids: ref_68fd92210f, ref_18a5c47afb, ref_ecb24d1df4, ref_e70af8ae90, ref_0819d45f0c. Outliers: 0.
 
 #### millennium
 
@@ -1307,7 +1307,7 @@ Derived: body, pitch and envelope from hardcore (203 library kicks); harmonic, n
 | true peak minus momentary dB | 4.6 | 3.3 to 7.0 | 1.8 to 9.2 | 203 |
 | tok length ms | 17.0 | 10.0 to 30.0 | 5.0 to 30.0 | 203 |
 | tok contrast dB | 14.4 | 7.2 to 24.8 | -0.4 to 39.1 | 203 |
-| punch/tail boundary ms | 175 | 90 to 323 | 22 to 414 | 203 |
+| punch/tail boundary ms | 157 | 80 to 290 | 20 to 365 | 203 |
 | useful length ms | 390 | 390 to 730 | 331 to 2984 | 203 |
 | gate hold ms | 385 | 292 to 390 | 115 to 2876 | 203 |
 | gate release ms | 35 | 5 to 185 | 5 to 455 | 203 |
@@ -1319,22 +1319,22 @@ Derived: body, pitch and envelope from hardcore (203 library kicks); harmonic, n
 | pitch curvature | 1.77 | 1.11 to 3.00 | 0.59 to 3.00 | 144 |
 | pitch settle ms (within 1 st) | 128 | 93 to 159 | 0 to 273 | 144 |
 | pitch fit error cents | 14 | 8 to 24 | 4 to 52 | 144 |
-| punch centroid Hz | 230 | 132 to 398 | 82 to 1160 | 203 |
-| tail centroid Hz | 207 | 99 to 446 | 55 to 997 | 537 |
-| tail rolloff 85 % Hz | 259 | 101 to 661 | 60 to 1450 | 537 |
-| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.004 | 537 |
-| harmonic to inharmonic dB | 9.8 | 6.6 to 14.1 | 3.4 to 24.7 | 224 |
-| odd/even harmonics dB | +1.6 | -0.3 to +4.9 | -5.9 to +11.2 | 224 |
-| harmonics within 30 dB | 12 | 4 to 27 | 2 to 60 | 224 |
+| punch centroid Hz | 243 | 135 to 398 | 82 to 1225 | 203 |
+| tail centroid Hz | 204 | 100 to 424 | 58 to 970 | 540 |
+| tail rolloff 85 % Hz | 254 | 103 to 646 | 62 to 1414 | 540 |
+| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.003 | 540 |
+| harmonic to inharmonic dB | 9.7 | 6.6 to 13.7 | 3.7 to 22.5 | 272 |
+| odd/even harmonics dB | +1.6 | -0.5 to +4.9 | -6.1 to +10.6 | 272 |
+| harmonics within 30 dB | 14 | 4 to 26 | 2 to 62 | 272 |
 | strongest bell Hz | 556 | 396 to 909 | 246 to 4026 | 535 |
-| strongest residual resonance Hz | 668 | 431 to 1518 | 217 to 7512 | 536 |
-| comb cepstral strength | 3.8 | 3.2 to 6.0 | 2.7 to 15.9 | 540 |
-| comb delay ms | 4.30 | 1.79 to 10.97 | 1.03 to 20.44 | 540 |
+| strongest residual resonance Hz | 680 | 444 to 1573 | 217 to 7641 | 537 |
+| comb cepstral strength | 3.8 | 3.2 to 6.1 | 2.7 to 16.0 | 540 |
+| comb delay ms | 4.29 | 1.79 to 10.68 | 1.01 to 19.94 | 540 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 8.0 | 203 |
-| tail AM rate Hz | 11.2 | 6.1 to 18.3 | 4.0 to 29.3 | 356 |
-| tail AM depth dB | 2.0 | 1.1 to 4.9 | 0.5 to 14.5 | 356 |
-| tail FM rate Hz | 10.7 | 6.0 to 15.1 | 4.4 to 22.6 | 205 |
-| tail FM depth cents | 131 | 48 to 343 | 12 to 575 | 205 |
+| tail AM rate Hz | 11.2 | 6.8 to 18.1 | 4.1 to 32.1 | 411 |
+| tail AM depth dB | 2.2 | 1.1 to 5.1 | 0.5 to 13.9 | 411 |
+| tail FM rate Hz | 11.1 | 7.2 to 15.4 | 4.7 to 22.9 | 252 |
+| tail FM depth cents | 130 | 48 to 285 | 13 to 578 | 252 |
 | side/mid dB | -35.0 | -61.9 to -14.4 | -102.4 to -4.8 | 203 |
 | side/mid 60 to 120 Hz dB | -47.1 | -72.5 to -28.8 | -114.0 to -8.7 | 203 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 504 | 25 to 1468 | 118 |
@@ -1351,7 +1351,7 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 | true peak minus momentary dB | 4.6 | 3.3 to 7.0 | 1.8 to 9.2 | 203 |
 | tok length ms | 17.0 | 10.0 to 30.0 | 5.0 to 30.0 | 203 |
 | tok contrast dB | 14.4 | 7.2 to 24.8 | -0.4 to 39.1 | 203 |
-| punch/tail boundary ms | 90 | 47 to 167 | 12 to 214 | 203 |
+| punch/tail boundary ms | 81 | 41 to 150 | 10 to 189 | 203 |
 | useful length ms | 200 | 200 to 200 | 171 to 200 | 203 |
 | gate hold ms | 199 | 151 to 200 | 59 to 200 | 203 |
 | gate release ms | 18 | 3 to 96 | 3 to 235 | 203 |
@@ -1363,22 +1363,22 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 | pitch curvature | 1.77 | 1.11 to 3.00 | 0.59 to 3.00 | 144 |
 | pitch settle ms (within 1 st) | 66 | 48 to 82 | 0 to 141 | 144 |
 | pitch fit error cents | 14 | 8 to 24 | 4 to 52 | 144 |
-| punch centroid Hz | 230 | 132 to 398 | 82 to 1160 | 203 |
-| tail centroid Hz | 114 | 63 to 307 | 46 to 1006 | 202 |
-| tail rolloff 85 % Hz | 112 | 71 to 244 | 57 to 1568 | 202 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 202 |
-| harmonic to inharmonic dB | 14.4 | 9.5 to 21.7 | 6.0 to 30.1 | 141 |
-| odd/even harmonics dB | +4.1 | -1.3 to +9.2 | -8.2 to +20.5 | 141 |
-| harmonics within 30 dB | 8 | 3 to 16 | 1 to 38 | 141 |
+| punch centroid Hz | 243 | 135 to 398 | 82 to 1225 | 203 |
+| tail centroid Hz | 115 | 64 to 308 | 47 to 918 | 203 |
+| tail rolloff 85 % Hz | 114 | 72 to 248 | 60 to 1560 | 203 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 203 |
+| harmonic to inharmonic dB | 14.2 | 9.5 to 21.3 | 6.2 to 29.7 | 155 |
+| odd/even harmonics dB | +4.4 | -1.0 to +9.6 | -8.2 to +20.6 | 155 |
+| harmonics within 30 dB | 8 | 4 to 16 | 1 to 37 | 155 |
 | strongest bell Hz | 366 | 258 to 562 | 200 to 4245 | 203 |
-| strongest residual resonance Hz | 551 | 396 to 1141 | 190 to 5098 | 197 |
-| comb cepstral strength | 4.8 | 3.4 to 7.9 | 2.7 to 28.0 | 203 |
-| comb delay ms | 7.08 | 2.42 to 11.26 | 0.94 to 20.86 | 203 |
+| strongest residual resonance Hz | 577 | 387 to 1119 | 182 to 6028 | 198 |
+| comb cepstral strength | 4.8 | 3.5 to 7.9 | 2.8 to 29.5 | 203 |
+| comb delay ms | 7.77 | 2.56 to 12.01 | 0.97 to 20.48 | 203 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 8.0 | 203 |
-| tail AM rate Hz | 10.2 | 7.3 to 14.2 | 5.5 to 23.6 | 153 |
-| tail AM depth dB | 2.0 | 0.7 to 3.9 | 0.2 to 9.1 | 153 |
-| tail FM rate Hz | 10.4 | 7.6 to 15.4 | 5.2 to 19.7 | 124 |
-| tail FM depth cents | 138 | 39 to 320 | 5 to 598 | 124 |
+| tail AM rate Hz | 10.2 | 6.8 to 14.2 | 5.1 to 23.4 | 171 |
+| tail AM depth dB | 2.1 | 0.8 to 4.3 | 0.2 to 10.2 | 171 |
+| tail FM rate Hz | 10.4 | 7.3 to 14.9 | 5.2 to 19.8 | 140 |
+| tail FM depth cents | 141 | 52 to 318 | 5 to 719 | 140 |
 | side/mid dB | -35.0 | -61.9 to -14.4 | -102.4 to -4.8 | 203 |
 | side/mid 60 to 120 Hz dB | -47.1 | -72.5 to -28.8 | -114.0 to -8.7 | 203 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 504 | 25 to 1468 | 118 |
@@ -1395,7 +1395,7 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 | true peak minus momentary dB | 4.6 | 3.3 to 7.0 | 1.8 to 9.2 | 203 |
 | tok length ms | 17.0 | 10.0 to 30.0 | 5.0 to 30.0 | 203 |
 | tok contrast dB | 14.4 | 7.2 to 24.8 | -0.4 to 39.1 | 203 |
-| punch/tail boundary ms | 111 | 57 to 204 | 14 to 262 | 203 |
+| punch/tail boundary ms | 99 | 50 to 184 | 12 to 231 | 203 |
 | useful length ms | 245 | 245 to 245 | 210 to 245 | 203 |
 | gate hold ms | 244 | 185 to 245 | 73 to 245 | 203 |
 | gate release ms | 22 | 3 to 117 | 3 to 288 | 203 |
@@ -1407,22 +1407,22 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 | pitch curvature | 1.77 | 1.11 to 3.00 | 0.59 to 3.00 | 144 |
 | pitch settle ms (within 1 st) | 81 | 59 to 100 | 0 to 173 | 144 |
 | pitch fit error cents | 14 | 8 to 24 | 4 to 52 | 144 |
-| punch centroid Hz | 230 | 132 to 398 | 82 to 1160 | 203 |
-| tail centroid Hz | 114 | 63 to 307 | 46 to 1006 | 202 |
-| tail rolloff 85 % Hz | 112 | 71 to 244 | 57 to 1568 | 202 |
-| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 202 |
-| harmonic to inharmonic dB | 14.4 | 9.5 to 21.7 | 6.0 to 30.1 | 141 |
-| odd/even harmonics dB | +4.1 | -1.3 to +9.2 | -8.2 to +20.5 | 141 |
-| harmonics within 30 dB | 8 | 3 to 16 | 1 to 38 | 141 |
+| punch centroid Hz | 243 | 135 to 398 | 82 to 1225 | 203 |
+| tail centroid Hz | 115 | 64 to 308 | 47 to 918 | 203 |
+| tail rolloff 85 % Hz | 114 | 72 to 248 | 60 to 1560 | 203 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.002 | 203 |
+| harmonic to inharmonic dB | 14.2 | 9.5 to 21.3 | 6.2 to 29.7 | 155 |
+| odd/even harmonics dB | +4.4 | -1.0 to +9.6 | -8.2 to +20.6 | 155 |
+| harmonics within 30 dB | 8 | 4 to 16 | 1 to 37 | 155 |
 | strongest bell Hz | 366 | 258 to 562 | 200 to 4245 | 203 |
-| strongest residual resonance Hz | 551 | 396 to 1141 | 190 to 5098 | 197 |
-| comb cepstral strength | 4.8 | 3.4 to 7.9 | 2.7 to 28.0 | 203 |
-| comb delay ms | 7.08 | 2.42 to 11.26 | 0.94 to 20.86 | 203 |
+| strongest residual resonance Hz | 577 | 387 to 1119 | 182 to 6028 | 198 |
+| comb cepstral strength | 4.8 | 3.5 to 7.9 | 2.8 to 29.5 | 203 |
+| comb delay ms | 7.77 | 2.56 to 12.01 | 0.97 to 20.48 | 203 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 8.0 | 203 |
-| tail AM rate Hz | 10.2 | 7.3 to 14.2 | 5.5 to 23.6 | 153 |
-| tail AM depth dB | 2.0 | 0.7 to 3.9 | 0.2 to 9.1 | 153 |
-| tail FM rate Hz | 10.4 | 7.6 to 15.4 | 5.2 to 19.7 | 124 |
-| tail FM depth cents | 138 | 39 to 320 | 5 to 598 | 124 |
+| tail AM rate Hz | 10.2 | 6.8 to 14.2 | 5.1 to 23.4 | 171 |
+| tail AM depth dB | 2.1 | 0.8 to 4.3 | 0.2 to 10.2 | 171 |
+| tail FM rate Hz | 10.4 | 7.3 to 14.9 | 5.2 to 19.8 | 140 |
+| tail FM depth cents | 141 | 52 to 318 | 5 to 719 | 140 |
 | side/mid dB | -35.0 | -61.9 to -14.4 | -102.4 to -4.8 | 203 |
 | side/mid 60 to 120 Hz dB | -47.1 | -72.5 to -28.8 | -114.0 to -8.7 | 203 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 126 | 25 to 504 | 25 to 1468 | 118 |
@@ -1441,7 +1441,7 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 | true peak minus momentary dB | 5.8 | 2.2 to 9.9 | 0.0 to 17.6 | 591 |
 | tok length ms | 17.0 | 8.0 to 30.0 | 3.0 to 30.0 | 591 |
 | tok contrast dB | 11.6 | 4.8 to 28.3 | -3.1 to 53.9 | 591 |
-| punch/tail boundary ms | 132 | 30 to 319 | 14 to 479 | 591 |
+| punch/tail boundary ms | 104 | 29 to 264 | 12 to 460 | 591 |
 | useful length ms | 600 | 335 to 1200 | 110 to 2979 | 591 |
 | gate hold ms | 413 | 256 to 725 | 40 to 2784 | 591 |
 | gate release ms | 65 | 5 to 135 | 5 to 575 | 591 |
@@ -1453,30 +1453,30 @@ Derived from hardcore (203 library kicks) by tempo rescaling: time features and 
 | pitch curvature | 3.00 | 2.45 to 3.00 | 0.77 to 3.00 | 356 |
 | pitch settle ms (within 1 st) | 74 | 0 to 132 | 0 to 438 | 356 |
 | pitch fit error cents | 17 | 9 to 41 | 4 to 1281 | 356 |
-| punch centroid Hz | 460 | 188 to 1092 | 112 to 2025 | 591 |
-| tail centroid Hz | 451 | 143 to 1029 | 48 to 1898 | 589 |
-| tail rolloff 85 % Hz | 482 | 131 to 1344 | 62 to 3199 | 589 |
-| tail flatness | 0.001 | 0.000 to 0.003 | 0.000 to 0.008 | 589 |
-| harmonic to inharmonic dB | 13.2 | 9.7 to 16.7 | 5.0 to 24.4 | 396 |
-| odd/even harmonics dB | +0.8 | -1.9 to +3.9 | -6.1 to +10.9 | 396 |
-| harmonics within 30 dB | 19 | 10 to 37 | 3 to 88 | 396 |
+| punch centroid Hz | 487 | 226 to 1123 | 118 to 2020 | 591 |
+| tail centroid Hz | 451 | 143 to 1020 | 62 to 1793 | 591 |
+| tail rolloff 85 % Hz | 472 | 131 to 1294 | 70 to 3046 | 591 |
+| tail flatness | 0.001 | 0.000 to 0.003 | 0.000 to 0.008 | 591 |
+| harmonic to inharmonic dB | 13.2 | 9.6 to 16.7 | 5.3 to 24.3 | 443 |
+| odd/even harmonics dB | +0.6 | -2.2 to +3.7 | -6.1 to +10.3 | 443 |
+| harmonics within 30 dB | 18 | 8 to 34 | 3 to 84 | 443 |
 | strongest bell Hz | 548 | 377 to 801 | 231 to 3075 | 587 |
-| strongest residual resonance Hz | 650 | 451 to 1084 | 237 to 5432 | 580 |
-| comb cepstral strength | 7.1 | 4.5 to 12.4 | 3.1 to 24.7 | 591 |
-| comb delay ms | 7.42 | 1.83 to 19.27 | 1.00 to 22.92 | 591 |
+| strongest residual resonance Hz | 674 | 457 to 1156 | 240 to 6036 | 581 |
+| comb cepstral strength | 8.1 | 4.7 to 13.4 | 3.1 to 26.8 | 591 |
+| comb delay ms | 6.21 | 1.77 to 19.27 | 0.98 to 22.92 | 591 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 4.0 | 591 |
-| tail AM rate Hz | 8.8 | 5.9 to 14.2 | 4.0 to 58.4 | 456 |
-| tail AM depth dB | 3.4 | 1.2 to 6.5 | 0.4 to 15.8 | 456 |
-| tail FM rate Hz | 11.2 | 6.7 to 17.7 | 4.0 to 91.4 | 357 |
-| tail FM depth cents | 99 | 41 to 235 | 12 to 557 | 357 |
+| tail AM rate Hz | 8.3 | 5.6 to 13.7 | 4.0 to 54.4 | 510 |
+| tail AM depth dB | 3.6 | 1.4 to 6.9 | 0.4 to 15.8 | 510 |
+| tail FM rate Hz | 10.2 | 6.7 to 17.1 | 4.0 to 90.8 | 410 |
+| tail FM depth cents | 104 | 41 to 239 | 12 to 547 | 410 |
 | side/mid dB | -17.9 | -40.8 to -5.6 | -83.2 to 0.6 | 556 |
 | side/mid 60 to 120 Hz dB | -22.4 | -42.2 to -8.6 | -121.0 to -2.3 | 556 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 63 | 25 to 1008 | 408 |
-| tail vs key token cents | +4 | -1 to +19 | -491 to +379 | 102 |
+| tail vs key token cents | +5 | -1 to +19 | -416 to +379 | 102 |
 
 Pitch drop tracked in 32% of the full kicks (103 with a valid fit). Medians of those: tracked from 30 ms at 14.4 st above the tail, fitted start C4, time constant 67 ms, curvature 2.61, within 1 st of the tail after 135 ms.
 
-Medoids: ref_800b70733d, ref_abbc38eb88, ref_4e14519416, ref_82a43f9b83, ref_d9415b2b28. Outliers: 0.
+Medoids: ref_800b70733d, ref_4e14519416, ref_82a43f9b83, ref_3c0e699d5a, ref_8d03017b6f. Outliers: 0.
 
 #### uptempo_zaag
 
@@ -1491,42 +1491,42 @@ Medoids: ref_800b70733d, ref_abbc38eb88, ref_4e14519416, ref_82a43f9b83, ref_d94
 | true peak minus momentary dB | 2.6 | 1.3 to 4.5 | 0.3 to 8.2 | 87 |
 | tok length ms | 19.0 | 6.0 to 30.0 | 2.0 to 30.0 | 87 |
 | tok contrast dB | 3.9 | 2.1 to 8.3 | -0.1 to 45.3 | 87 |
-| punch/tail boundary ms | 279 | 109 to 383 | 18 to 499 | 87 |
+| punch/tail boundary ms | 194 | 71 to 349 | 18 to 432 | 87 |
 | useful length ms | 734 | 605 to 1200 | 600 to 1296 | 87 |
 | gate hold ms | 595 | 395 to 792 | 340 to 1200 | 87 |
 | gate release ms | 120 | 5 to 225 | 5 to 323 | 87 |
 | pitch tracked from ms | 60 | 30 to 100 | 14 to 146 | 85 |
-| first tracked frame above tail st | -0.0 | -0.4 to 0.7 | -30.2 to 43.7 | 79 |
+| first tracked frame above tail st | -0.0 | -0.4 to 0.6 | -30.2 to 42.9 | 79 |
 | fitted start Hz (extrapolated to onset) | 49 | 43 to 98 | 35 to 746 | 59 |
 | pitch end Hz | 46.0 | 41.2 to 52.1 | 38.5 to 288.3 | 59 |
 | pitch time constant ms | 133 | 66 to 386 | 10 to 701 | 59 |
 | pitch curvature | 3.00 | 2.90 to 3.00 | 0.91 to 3.00 | 59 |
 | pitch settle ms (within 1 st) | 49 | 0 to 145 | 0 to 522 | 59 |
 | pitch fit error cents | 20 | 8 to 104 | 2 to 1449 | 59 |
-| punch centroid Hz | 475 | 265 to 732 | 95 to 1522 | 87 |
-| tail centroid Hz | 432 | 138 to 769 | 8 to 1718 | 85 |
-| tail rolloff 85 % Hz | 557 | 143 to 1199 | 25 to 2631 | 85 |
-| tail flatness | 0.001 | 0.000 to 0.002 | 0.000 to 0.005 | 85 |
-| harmonic to inharmonic dB | 12.3 | 9.8 to 16.1 | 6.8 to 34.3 | 65 |
-| odd/even harmonics dB | +3.0 | -0.9 to +8.8 | -4.9 to +28.7 | 65 |
-| harmonics within 30 dB | 16 | 6 to 33 | 2 to 72 | 65 |
+| punch centroid Hz | 480 | 268 to 740 | 95 to 1638 | 87 |
+| tail centroid Hz | 556 | 180 to 836 | 73 to 1621 | 87 |
+| tail rolloff 85 % Hz | 664 | 233 to 1251 | 70 to 2397 | 87 |
+| tail flatness | 0.001 | 0.000 to 0.002 | 0.000 to 0.005 | 87 |
+| harmonic to inharmonic dB | 12.6 | 9.8 to 17.0 | 6.5 to 32.8 | 78 |
+| odd/even harmonics dB | +2.9 | -1.0 to +8.6 | -5.2 to +25.3 | 78 |
+| harmonics within 30 dB | 15 | 6 to 33 | 2 to 68 | 78 |
 | strongest bell Hz | 571 | 370 to 692 | 244 to 1208 | 87 |
-| strongest residual resonance Hz | 674 | 513 to 832 | 296 to 1758 | 79 |
-| comb cepstral strength | 8.8 | 4.6 to 14.0 | 2.8 to 24.7 | 87 |
-| comb delay ms | 10.81 | 1.71 to 19.61 | 1.22 to 24.20 | 87 |
+| strongest residual resonance Hz | 650 | 470 to 832 | 330 to 1943 | 87 |
+| comb cepstral strength | 9.2 | 5.3 to 16.1 | 3.4 to 24.6 | 87 |
+| comb delay ms | 8.58 | 1.62 to 18.96 | 1.23 to 24.15 | 87 |
 | secondary onsets | 0.0 | 0.0 to 1.8 | 0.0 to 3.1 | 87 |
-| tail AM rate Hz | 6.6 | 4.5 to 11.0 | 4.0 to 34.2 | 70 |
-| tail AM depth dB | 3.6 | 2.0 to 5.7 | 0.4 to 11.1 | 70 |
-| tail FM rate Hz | 8.7 | 6.6 to 15.6 | 4.0 to 87.4 | 64 |
-| tail FM depth cents | 86 | 34 to 234 | 8 to 991 | 64 |
+| tail AM rate Hz | 6.8 | 4.5 to 11.2 | 4.0 to 43.1 | 83 |
+| tail AM depth dB | 3.8 | 2.1 to 6.1 | 0.5 to 12.5 | 83 |
+| tail FM rate Hz | 9.3 | 6.7 to 15.6 | 4.0 to 56.5 | 75 |
+| tail FM depth cents | 119 | 39 to 280 | 9 to 930 | 75 |
 | side/mid dB | -18.6 | -27.4 to -7.0 | -79.2 to -1.9 | 87 |
 | side/mid 60 to 120 Hz dB | -25.5 | -46.7 to -7.4 | -87.2 to 0.3 | 87 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 444 | 25 to 4032 | 76 |
 | tail vs key token cents | +5 | -0 to +31 | -72 to +566 | 31 |
 
-Pitch drop tracked in 20% of the full kicks (14 with a valid fit). Medians of those: tracked from 30 ms at 35.5 st above the tail, fitted start G4, time constant 116 ms, curvature 3.00, within 1 st of the tail after 259 ms.
+Pitch drop tracked in 19% of the full kicks (14 with a valid fit). Medians of those: tracked from 30 ms at 35.5 st above the tail, fitted start G4, time constant 116 ms, curvature 3.00, within 1 st of the tail after 259 ms.
 
-Medoids: ref_97d967df2d, ref_b4e2f8fa64, ref_6dcd24d509, ref_ad04950504, ref_abc3696c09. Outliers: 0.
+Medoids: ref_d663293189, ref_97d967df2d, ref_39ed7ed0a4, ref_ad04950504, ref_abc3696c09. Outliers: 0.
 
 #### piep
 
@@ -1541,7 +1541,7 @@ Medoids: ref_97d967df2d, ref_b4e2f8fa64, ref_6dcd24d509, ref_ad04950504, ref_abc
 | true peak minus momentary dB | 1.4 | 0.2 to 2.1 | -1.1 to 3.0 | 75 |
 | tok length ms | 30.0 | 30.0 to 30.0 | 11.0 to 30.0 | 75 |
 | tok contrast dB | 1.7 | 0.6 to 3.5 | -0.9 to 7.3 | 75 |
-| punch/tail boundary ms | 260 | 96 to 364 | 30 to 473 | 75 |
+| punch/tail boundary ms | 260 | 96 to 349 | 29 to 463 | 75 |
 | useful length ms | 1125 | 805 to 1295 | 560 to 1772 | 75 |
 | gate hold ms | 980 | 666 to 1205 | 538 to 1718 | 75 |
 | gate release ms | 20 | 5 to 105 | 5 to 250 | 75 |
@@ -1553,22 +1553,22 @@ Medoids: ref_97d967df2d, ref_b4e2f8fa64, ref_6dcd24d509, ref_ad04950504, ref_abc
 | pitch curvature | 3.00 | 2.98 to 3.00 | 0.93 to 3.00 | 66 |
 | pitch settle ms (within 1 st) | 37 | 0 to 115 | 0 to 252 | 66 |
 | pitch fit error cents | 9 | 6 to 25 | 4 to 138 | 66 |
-| punch centroid Hz | 1026 | 747 to 1358 | 508 to 2595 | 75 |
-| tail centroid Hz | 835 | 359 to 1583 | 169 to 2292 | 75 |
-| tail rolloff 85 % Hz | 1204 | 518 to 2100 | 140 to 3908 | 75 |
+| punch centroid Hz | 1026 | 747 to 1344 | 508 to 2595 | 75 |
+| tail centroid Hz | 835 | 359 to 1540 | 169 to 2292 | 75 |
+| tail rolloff 85 % Hz | 1200 | 518 to 2080 | 140 to 3908 | 75 |
 | tail flatness | 0.002 | 0.000 to 0.003 | 0.000 to 0.007 | 75 |
 | harmonic to inharmonic dB | 14.4 | 8.3 to 17.1 | 6.1 to 32.0 | 66 |
 | odd/even harmonics dB | +2.5 | +0.2 to +7.7 | -2.2 to +13.2 | 66 |
-| harmonics within 30 dB | 31 | 14 to 59 | 6 to 150 | 66 |
+| harmonics within 30 dB | 31 | 14 to 59 | 6 to 132 | 66 |
 | strongest bell Hz | 1044 | 344 to 2023 | 225 to 3178 | 75 |
-| strongest residual resonance Hz | 1102 | 730 to 1551 | 315 to 2993 | 75 |
-| comb cepstral strength | 12.5 | 8.3 to 21.0 | 5.5 to 52.3 | 75 |
-| comb delay ms | 18.21 | 1.12 to 20.69 | 0.70 to 23.21 | 75 |
+| strongest residual resonance Hz | 1107 | 752 to 1551 | 315 to 2993 | 75 |
+| comb cepstral strength | 12.5 | 8.3 to 20.7 | 5.5 to 52.3 | 75 |
+| comb delay ms | 18.21 | 1.12 to 20.69 | 0.75 to 23.21 | 75 |
 | secondary onsets | 0.0 | 0.0 to 1.0 | 0.0 to 4.8 | 75 |
-| tail AM rate Hz | 4.9 | 4.0 to 10.1 | 4.0 to 24.2 | 71 |
-| tail AM depth dB | 1.5 | 0.7 to 4.5 | 0.2 to 12.0 | 71 |
-| tail FM rate Hz | 9.9 | 5.4 to 14.7 | 4.0 to 19.4 | 64 |
-| tail FM depth cents | 35 | 14 to 78 | 1 to 295 | 64 |
+| tail AM rate Hz | 4.9 | 4.0 to 10.2 | 4.0 to 23.5 | 74 |
+| tail AM depth dB | 1.5 | 0.8 to 4.5 | 0.2 to 12.5 | 74 |
+| tail FM rate Hz | 9.0 | 5.4 to 14.7 | 4.0 to 19.4 | 65 |
+| tail FM depth cents | 36 | 14 to 83 | 1 to 286 | 65 |
 | side/mid dB | -14.2 | -24.8 to -7.3 | -88.5 to -2.4 | 75 |
 | side/mid 60 to 120 Hz dB | -21.8 | -31.3 to -10.1 | -114.2 to -2.3 | 75 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 126 | 25 to 504 | 64 |
@@ -1591,34 +1591,34 @@ Medoids: ref_15fa0504b1, ref_0aafa94f9a, ref_2601e9304e, ref_ed8a781bc1, ref_e90
 | true peak minus momentary dB | 0.7 | 0.2 to 1.4 | -0.4 to 5.3 | 71 |
 | tok length ms | 30.0 | 4.2 to 30.0 | 3.0 to 30.0 | 71 |
 | tok contrast dB | 4.2 | 2.3 to 6.7 | 0.4 to 8.9 | 71 |
-| punch/tail boundary ms | 194 | 125 to 361 | 30 to 465 | 71 |
+| punch/tail boundary ms | 189 | 97 to 322 | 4 to 460 | 71 |
 | useful length ms | 905 | 600 to 1200 | 550 to 1200 | 71 |
 | gate hold ms | 710 | 600 to 1200 | 440 to 1200 | 71 |
 | gate release ms | 5 | 5 to 119 | 5 to 210 | 71 |
 | pitch tracked from ms | 85 | 35 to 106 | 20 to 277 | 69 |
-| first tracked frame above tail st | -0.2 | -0.6 to 0.1 | -42.1 to 43.0 | 64 |
+| first tracked frame above tail st | -0.2 | -0.7 to 0.1 | -42.4 to 43.0 | 64 |
 | fitted start Hz (extrapolated to onset) | 58 | 46 to 235 | 26 to 955 | 54 |
 | pitch end Hz | 56.9 | 49.1 to 98.0 | 41.3 to 812.0 | 54 |
 | pitch time constant ms | 92 | 57 to 267 | 1 to 692 | 54 |
 | pitch curvature | 3.00 | 3.00 to 3.00 | 0.93 to 3.00 | 54 |
 | pitch settle ms (within 1 st) | 1 | 0 to 85 | 0 to 479 | 54 |
 | pitch fit error cents | 13 | 5 to 63 | 2 to 1082 | 54 |
-| punch centroid Hz | 728 | 404 to 981 | 250 to 1257 | 71 |
-| tail centroid Hz | 856 | 613 to 1093 | 90 to 1385 | 71 |
-| tail rolloff 85 % Hz | 1016 | 700 to 1379 | 70 to 1737 | 71 |
+| punch centroid Hz | 728 | 393 to 957 | 250 to 1257 | 71 |
+| tail centroid Hz | 856 | 613 to 1093 | 90 to 1384 | 71 |
+| tail rolloff 85 % Hz | 1016 | 694 to 1340 | 70 to 1737 | 71 |
 | tail flatness | 0.002 | 0.001 to 0.002 | 0.000 to 0.003 | 71 |
-| harmonic to inharmonic dB | 16.2 | 11.3 to 21.8 | 4.8 to 26.5 | 59 |
-| odd/even harmonics dB | +0.4 | -3.0 to +2.2 | -5.6 to +5.2 | 59 |
-| harmonics within 30 dB | 40 | 11 to 54 | 6 to 100 | 59 |
+| harmonic to inharmonic dB | 15.6 | 11.3 to 21.7 | 4.6 to 26.1 | 62 |
+| odd/even harmonics dB | +0.5 | -2.5 to +2.2 | -5.6 to +5.2 | 62 |
+| harmonics within 30 dB | 40 | 11 to 54 | 6 to 97 | 62 |
 | strongest bell Hz | 582 | 459 to 773 | 223 to 987 | 71 |
-| strongest residual resonance Hz | 615 | 522 to 832 | 346 to 1599 | 71 |
-| comb cepstral strength | 9.2 | 5.2 to 15.5 | 3.3 to 26.0 | 71 |
-| comb delay ms | 18.19 | 10.19 to 20.42 | 1.70 to 24.27 | 71 |
+| strongest residual resonance Hz | 615 | 522 to 832 | 347 to 1599 | 71 |
+| comb cepstral strength | 9.2 | 5.2 to 15.7 | 3.3 to 26.0 | 71 |
+| comb delay ms | 18.19 | 10.91 to 20.42 | 1.69 to 24.27 | 71 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 1.0 | 71 |
-| tail AM rate Hz | 6.8 | 5.7 to 13.6 | 4.0 to 62.1 | 63 |
-| tail AM depth dB | 5.2 | 1.2 to 9.1 | 0.3 to 11.7 | 63 |
-| tail FM rate Hz | 13.9 | 7.1 to 19.8 | 4.3 to 99.5 | 57 |
-| tail FM depth cents | 96 | 37 to 223 | 3 to 504 | 57 |
+| tail AM rate Hz | 6.8 | 5.6 to 13.7 | 4.0 to 78.1 | 70 |
+| tail AM depth dB | 5.1 | 1.6 to 8.5 | 0.3 to 11.4 | 70 |
+| tail FM rate Hz | 13.8 | 7.2 to 21.7 | 4.5 to 99.9 | 64 |
+| tail FM depth cents | 97 | 39 to 232 | 3 to 392 | 64 |
 | side/mid dB | -4.0 | -6.5 to -1.6 | -24.3 to 0.2 | 71 |
 | side/mid 60 to 120 Hz dB | -5.1 | -10.4 to -1.7 | -27.4 to 0.9 | 71 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 25 | 25 to 61 | 71 |
@@ -1626,7 +1626,7 @@ Medoids: ref_15fa0504b1, ref_0aafa94f9a, ref_2601e9304e, ref_ed8a781bc1, ref_e90
 
 Pitch drop tracked in 9% of the full kicks (3 with a valid fit). Medians of those: tracked from 25 ms at 43.7 st above the tail, fitted start E5, time constant 73 ms, curvature 3.00, within 1 st of the tail after 114 ms.
 
-Medoids: ref_110ef8d302, ref_841d61ba89, ref_c3a627fece, ref_35148a257f, ref_d5d8963180. Outliers: 0.
+Medoids: ref_841d61ba89, ref_c3a627fece, ref_35148a257f, ref_110ef8d302, ref_d5d8963180. Outliers: 0.
 
 #### microwave
 
@@ -1641,34 +1641,34 @@ Medoids: ref_110ef8d302, ref_841d61ba89, ref_c3a627fece, ref_35148a257f, ref_d5d
 | true peak minus momentary dB | 1.2 | 0.0 to 3.3 | -0.9 to 4.0 | 30 |
 | tok length ms | 4.5 | 3.0 to 16.0 | 2.0 to 30.0 | 30 |
 | tok contrast dB | 3.0 | 0.0 to 6.7 | -4.2 to 28.2 | 30 |
-| punch/tail boundary ms | 226 | 44 to 333 | 24 to 460 | 30 |
+| punch/tail boundary ms | 128 | 43 to 319 | 15 to 345 | 30 |
 | useful length ms | 1152 | 600 to 1200 | 600 to 1200 | 30 |
 | gate hold ms | 1012 | 600 to 1200 | 600 to 1200 | 30 |
 | gate release ms | 5 | 5 to 110 | 5 to 145 | 30 |
 | pitch tracked from ms | 40 | 29 to 71 | 10 to 374 | 29 |
-| first tracked frame above tail st | 0.2 | 0.0 to 1.3 | -0.9 to 15.2 | 28 |
+| first tracked frame above tail st | 0.1 | 0.0 to 1.0 | -1.1 to 15.2 | 28 |
 | fitted start Hz (extrapolated to onset) | 47 | 44 to 54 | 43 to 3145 | 23 |
 | pitch end Hz | 43.3 | 43.0 to 48.3 | 39.6 to 64.6 | 23 |
 | pitch time constant ms | 127 | 40 to 343 | 20 to 900 | 23 |
 | pitch curvature | 3.00 | 3.00 to 3.00 | 1.89 to 3.00 | 23 |
 | pitch settle ms (within 1 st) | 53 | 0 to 272 | 0 to 589 | 23 |
 | pitch fit error cents | 32 | 11 to 52 | 3 to 1023 | 23 |
-| punch centroid Hz | 584 | 266 to 1035 | 132 to 2303 | 30 |
-| tail centroid Hz | 946 | 416 to 1381 | 150 to 2220 | 30 |
+| punch centroid Hz | 441 | 251 to 752 | 108 to 2303 | 30 |
+| tail centroid Hz | 946 | 416 to 1397 | 150 to 2204 | 30 |
 | tail rolloff 85 % Hz | 1089 | 215 to 2015 | 117 to 3527 | 30 |
 | tail flatness | 0.003 | 0.001 to 0.005 | 0.000 to 0.007 | 30 |
-| harmonic to inharmonic dB | 14.0 | 11.4 to 16.5 | 8.0 to 18.4 | 25 |
-| odd/even harmonics dB | +4.5 | +0.8 to +11.7 | -2.2 to +20.6 | 25 |
-| harmonics within 30 dB | 8 | 6 to 86 | 4 to 127 | 25 |
+| harmonic to inharmonic dB | 13.3 | 11.3 to 16.3 | 8.7 to 18.3 | 27 |
+| odd/even harmonics dB | +3.0 | -0.4 to +9.9 | -2.4 to +20.6 | 27 |
+| harmonics within 30 dB | 28 | 6 to 88 | 6 to 126 | 27 |
 | strongest bell Hz | 553 | 309 to 642 | 305 to 1735 | 30 |
-| strongest residual resonance Hz | 642 | 562 to 973 | 440 to 1711 | 30 |
-| comb cepstral strength | 12.2 | 7.0 to 16.9 | 3.2 to 32.8 | 30 |
-| comb delay ms | 21.60 | 11.98 to 24.25 | 1.27 to 24.27 | 30 |
+| strongest residual resonance Hz | 656 | 562 to 978 | 445 to 1717 | 30 |
+| comb cepstral strength | 12.7 | 7.9 to 16.9 | 3.2 to 25.1 | 30 |
+| comb delay ms | 21.60 | 19.25 to 24.25 | 1.19 to 24.27 | 30 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 0.0 | 30 |
-| tail AM rate Hz | 4.8 | 4.0 to 7.6 | 4.0 to 14.4 | 26 |
-| tail AM depth dB | 2.5 | 1.5 to 3.3 | 0.4 to 5.4 | 26 |
-| tail FM rate Hz | 8.5 | 5.5 to 15.0 | 4.0 to 23.4 | 24 |
-| tail FM depth cents | 75 | 47 to 109 | 16 to 325 | 24 |
+| tail AM rate Hz | 4.6 | 4.0 to 6.8 | 4.0 to 13.7 | 30 |
+| tail AM depth dB | 2.7 | 1.8 to 4.0 | 0.4 to 6.4 | 30 |
+| tail FM rate Hz | 9.3 | 5.5 to 15.0 | 4.0 to 20.1 | 28 |
+| tail FM depth cents | 76 | 51 to 119 | 16 to 318 | 28 |
 | side/mid dB | -6.4 | -10.7 to -3.3 | -13.4 to -1.2 | 30 |
 | side/mid 60 to 120 Hz dB | -3.0 | -6.3 to -1.8 | -11.2 to 1.8 | 30 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 25 | 25 to 25 | 25 to 25 | 30 |
@@ -1676,7 +1676,7 @@ Medoids: ref_110ef8d302, ref_841d61ba89, ref_c3a627fece, ref_35148a257f, ref_d5d
 
 Pitch drop tracked in 7% of the full kicks (too few for statistics).
 
-Medoids: ref_50e9ecc899, ref_c05a2d4351, ref_7aed507734, ref_46b70bbaa2, ref_6ef96efd03. Outliers: 0.
+Medoids: ref_50e9ecc899, ref_7fe24a8701, ref_7aed507734, ref_6ef96efd03, ref_39582a0291. Outliers: 0.
 
 #### krach
 
@@ -1810,42 +1810,42 @@ Medoids: ref_192273dfd5. Outliers: 0.
 | true peak minus momentary dB | 7.4 | 5.4 to 9.0 | 2.6 to 11.7 | 609 |
 | tok length ms | 10.0 | 6.0 to 18.0 | 4.0 to 30.0 | 609 |
 | tok contrast dB | 33.5 | 19.4 to 51.9 | 6.0 to 71.2 | 609 |
-| punch/tail boundary ms | 115 | 40 to 210 | 19 to 359 | 609 |
+| punch/tail boundary ms | 104 | 30 to 191 | 19 to 320 | 609 |
 | useful length ms | 375 | 250 to 400 | 175 to 750 | 609 |
 | gate hold ms | 235 | 140 to 380 | 95 to 425 | 609 |
 | gate release ms | 55 | 10 to 115 | 5 to 255 | 609 |
 | pitch tracked from ms | 90 | 35 to 155 | 20 to 230 | 492 |
-| first tracked frame above tail st | 5.4 | 0.1 to 15.0 | -0.5 to 26.5 | 465 |
+| first tracked frame above tail st | 5.4 | 0.1 to 15.0 | -0.4 to 26.5 | 465 |
 | fitted start Hz (extrapolated to onset) | 138 | 58 to 303 | 28 to 3197 | 325 |
 | pitch end Hz | 48.7 | 43.6 to 52.1 | 38.4 to 58.1 | 325 |
 | pitch time constant ms | 86 | 57 to 136 | 21 to 277 | 325 |
 | pitch curvature | 2.71 | 1.61 to 3.00 | 0.68 to 3.00 | 325 |
 | pitch settle ms (within 1 st) | 140 | 93 to 180 | 0 to 256 | 325 |
 | pitch fit error cents | 19 | 9 to 33 | 3 to 70 | 325 |
-| punch centroid Hz | 181 | 117 to 317 | 81 to 904 | 609 |
-| tail centroid Hz | 75 | 56 to 100 | 39 to 259 | 607 |
-| tail rolloff 85 % Hz | 76 | 70 to 103 | 47 to 192 | 607 |
-| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.001 | 607 |
-| harmonic to inharmonic dB | 14.5 | 10.2 to 18.8 | 6.0 to 26.8 | 366 |
-| odd/even harmonics dB | +0.6 | -4.7 to +5.6 | -14.1 to +15.7 | 366 |
-| harmonics within 30 dB | 4 | 2 to 8 | 1 to 17 | 366 |
+| punch centroid Hz | 200 | 126 to 349 | 81 to 970 | 609 |
+| tail centroid Hz | 79 | 58 to 101 | 47 to 254 | 609 |
+| tail rolloff 85 % Hz | 79 | 70 to 104 | 53 to 192 | 609 |
+| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.001 | 609 |
+| harmonic to inharmonic dB | 13.7 | 9.2 to 18.3 | 5.3 to 26.5 | 432 |
+| odd/even harmonics dB | +0.0 | -5.3 to +5.3 | -13.3 to +14.9 | 432 |
+| harmonics within 30 dB | 4 | 2 to 8 | 1 to 16 | 432 |
 | strongest bell Hz | 456 | 293 to 943 | 211 to 5927 | 602 |
-| strongest residual resonance Hz | 744 | 410 to 3111 | 234 to 10242 | 568 |
-| comb cepstral strength | 6.3 | 3.8 to 14.1 | 2.8 to 53.4 | 609 |
-| comb delay ms | 7.54 | 2.12 to 14.10 | 1.00 to 21.50 | 609 |
+| strongest residual resonance Hz | 826 | 444 to 3504 | 246 to 9961 | 577 |
+| comb cepstral strength | 6.8 | 4.0 to 14.9 | 3.0 to 51.0 | 609 |
+| comb delay ms | 5.94 | 1.71 to 11.96 | 0.98 to 20.50 | 609 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 2.0 | 609 |
-| tail AM rate Hz | 13.7 | 9.8 to 18.6 | 5.9 to 29.3 | 413 |
-| tail AM depth dB | 1.9 | 0.8 to 3.4 | 0.2 to 7.7 | 413 |
-| tail FM rate Hz | 13.7 | 10.2 to 18.4 | 5.9 to 22.5 | 299 |
-| tail FM depth cents | 70 | 25 to 212 | 6 to 638 | 299 |
+| tail AM rate Hz | 13.2 | 9.8 to 17.6 | 5.6 to 29.0 | 477 |
+| tail AM depth dB | 2.1 | 0.9 to 3.8 | 0.3 to 8.3 | 477 |
+| tail FM rate Hz | 13.2 | 9.8 to 17.6 | 5.6 to 21.8 | 359 |
+| tail FM depth cents | 73 | 28 to 211 | 7 to 607 | 359 |
 | side/mid dB | -40.8 | -87.7 to -22.1 | -136.2 to -11.5 | 602 |
 | side/mid 60 to 120 Hz dB | -52.0 | -107.6 to -30.8 | -147.0 to -14.3 | 602 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 159 | 25 to 318 | 25 to 1008 | 315 |
-| tail vs key token cents | -1 | -22 to +11 | -129 to +159 | 45 |
+| tail vs key token cents | +0 | -19 to +17 | -117 to +171 | 45 |
 
 Pitch drop tracked in 55% of the full kicks (191 with a valid fit). Medians of those: tracked from 40 ms at 12.5 st above the tail, fitted start F#3, time constant 69 ms, curvature 2.00, within 1 st of the tail after 140 ms.
 
-Medoids: ref_d17091dc07, ref_aedfc94b5b, ref_aeda00a4b6, ref_c97c29966d, ref_536f774ff2. Outliers: 7.
+Medoids: ref_c97c29966d, ref_536f774ff2, ref_4631368cfb, ref_7555a3d409, ref_d7e9fcb583. Outliers: 8.
 
 #### schranz
 
@@ -1860,41 +1860,41 @@ Medoids: ref_d17091dc07, ref_aedfc94b5b, ref_aeda00a4b6, ref_c97c29966d, ref_536
 | true peak minus momentary dB | 4.9 | 4.0 to 7.3 | 3.1 to 16.1 | 115 |
 | tok length ms | 14.0 | 10.0 to 24.0 | 4.2 to 30.0 | 115 |
 | tok contrast dB | 15.4 | 10.9 to 21.3 | 4.2 to 27.1 | 115 |
-| punch/tail boundary ms | 205 | 115 to 309 | 19 to 367 | 115 |
+| punch/tail boundary ms | 185 | 110 to 285 | 19 to 353 | 115 |
 | useful length ms | 400 | 375 to 425 | 209 to 750 | 115 |
 | gate hold ms | 375 | 324 to 400 | 127 to 415 | 115 |
 | gate release ms | 15 | 5 to 60 | 5 to 346 | 115 |
 | pitch tracked from ms | 100 | 45 to 190 | 25 to 280 | 90 |
-| first tracked frame above tail st | 1.2 | 0.0 to 11.3 | -0.9 to 22.4 | 69 |
+| first tracked frame above tail st | 1.1 | 0.0 to 11.3 | -0.9 to 22.4 | 69 |
 | fitted start Hz (extrapolated to onset) | 173 | 61 to 828 | 28 to 3264 | 57 |
 | pitch end Hz | 51.7 | 47.5 to 55.6 | 40.3 to 62.6 | 57 |
 | pitch time constant ms | 77 | 55 to 139 | 12 to 304 | 57 |
 | pitch curvature | 2.70 | 1.48 to 3.00 | 0.65 to 3.00 | 57 |
 | pitch settle ms (within 1 st) | 138 | 102 to 189 | 0 to 282 | 57 |
 | pitch fit error cents | 19 | 9 to 32 | 3 to 82 | 57 |
-| punch centroid Hz | 159 | 118 to 238 | 76 to 710 | 115 |
-| tail centroid Hz | 145 | 75 to 284 | 50 to 583 | 115 |
-| tail rolloff 85 % Hz | 110 | 73 to 244 | 61 to 860 | 115 |
-| tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.003 | 115 |
-| harmonic to inharmonic dB | 12.2 | 8.8 to 19.0 | 6.9 to 29.2 | 55 |
-| odd/even harmonics dB | +4.7 | -0.4 to +11.2 | -3.4 to +22.4 | 55 |
-| harmonics within 30 dB | 6 | 4 to 16 | 2 to 36 | 55 |
+| punch centroid Hz | 165 | 121 to 238 | 76 to 710 | 115 |
+| tail centroid Hz | 141 | 77 to 260 | 50 to 585 | 115 |
+| tail rolloff 85 % Hz | 105 | 72 to 242 | 63 to 860 | 115 |
+| tail flatness | 0.000 | 0.000 to 0.001 | 0.000 to 0.003 | 115 |
+| harmonic to inharmonic dB | 12.4 | 8.7 to 18.4 | 6.5 to 28.5 | 65 |
+| odd/even harmonics dB | +4.4 | -0.5 to +9.5 | -3.1 to +20.6 | 65 |
+| harmonics within 30 dB | 6 | 4 to 14 | 2 to 34 | 65 |
 | strongest bell Hz | 510 | 351 to 1007 | 190 to 7929 | 115 |
-| strongest residual resonance Hz | 920 | 544 to 4222 | 223 to 8987 | 115 |
-| comb cepstral strength | 4.0 | 3.1 to 5.9 | 2.6 to 12.1 | 115 |
-| comb delay ms | 5.21 | 1.85 to 9.94 | 1.00 to 19.09 | 115 |
+| strongest residual resonance Hz | 867 | 476 to 4377 | 223 to 8987 | 115 |
+| comb cepstral strength | 4.0 | 3.1 to 6.8 | 2.6 to 16.8 | 115 |
+| comb delay ms | 5.21 | 1.95 to 9.58 | 1.11 to 19.09 | 115 |
 | secondary onsets | 0.0 | 0.0 to 0.0 | 0.0 to 2.0 | 115 |
-| tail AM rate Hz | 14.7 | 10.1 to 21.5 | 5.5 to 29.9 | 84 |
-| tail AM depth dB | 1.4 | 0.8 to 3.4 | 0.3 to 6.6 | 84 |
-| tail FM rate Hz | 14.2 | 10.7 to 18.3 | 6.8 to 23.6 | 48 |
-| tail FM depth cents | 67 | 21 to 232 | 4 to 456 | 48 |
+| tail AM rate Hz | 13.7 | 9.3 to 19.5 | 5.6 to 29.2 | 92 |
+| tail AM depth dB | 1.5 | 0.8 to 3.4 | 0.3 to 6.9 | 92 |
+| tail FM rate Hz | 13.2 | 9.5 to 17.6 | 6.4 to 23.4 | 57 |
+| tail FM depth cents | 94 | 23 to 204 | 5 to 424 | 57 |
 | side/mid dB | -18.8 | -21.4 to -16.0 | -65.7 to -5.0 | 98 |
 | side/mid 60 to 120 Hz dB | -31.9 | -41.5 to -18.6 | -75.2 to -3.0 | 98 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 40 | 25 to 200 | 25 to 318 | 91 |
 
 Pitch drop tracked in 41% of the full kicks (26 with a valid fit). Medians of those: tracked from 38 ms at 15.7 st above the tail, fitted start B3, time constant 64 ms, curvature 1.84, within 1 st of the tail after 134 ms.
 
-Medoids: ref_38aed11cd4, ref_faf03a75ba, ref_313de7c492, ref_05c25cb358, ref_ee84c326d0. Outliers: 0.
+Medoids: ref_38aed11cd4, ref_313de7c492, ref_05c25cb358, ref_940de6ffc6, ref_ee84c326d0. Outliers: 0.
 
 #### jumpstyle
 
@@ -1909,7 +1909,7 @@ Medoids: ref_38aed11cd4, ref_faf03a75ba, ref_313de7c492, ref_05c25cb358, ref_ee8
 | true peak minus momentary dB | 5.3 | 4.8 to 6.4 | 4.3 to 7.7 | 21 |
 | tok length ms | 30.0 | 28.0 to 30.0 | 13.3 to 30.0 | 21 |
 | tok contrast dB | 9.7 | 7.3 to 11.7 | 5.0 to 14.7 | 21 |
-| punch/tail boundary ms | 330 | 191 to 370 | 136 to 448 | 21 |
+| punch/tail boundary ms | 335 | 191 to 370 | 136 to 410 | 21 |
 | useful length ms | 800 | 800 to 800 | 800 to 800 | 21 |
 | gate hold ms | 430 | 404 to 458 | 280 to 501 | 21 |
 | gate release ms | 165 | 129 to 206 | 109 to 238 | 21 |
@@ -1921,22 +1921,22 @@ Medoids: ref_38aed11cd4, ref_faf03a75ba, ref_313de7c492, ref_05c25cb358, ref_ee8
 | pitch curvature | 2.77 | 1.52 to 3.00 | 0.83 to 3.00 | 17 |
 | pitch settle ms (within 1 st) | 149 | 115 to 170 | 38 to 191 | 17 |
 | pitch fit error cents | 34 | 26 to 52 | 10 to 109 | 17 |
-| punch centroid Hz | 136 | 112 to 210 | 82 to 298 | 21 |
-| tail centroid Hz | 60 | 55 to 64 | 52 to 74 | 21 |
+| punch centroid Hz | 136 | 113 to 210 | 82 to 298 | 21 |
+| tail centroid Hz | 60 | 55 to 64 | 52 to 75 | 21 |
 | tail rolloff 85 % Hz | 70 | 70 to 73 | 68 to 100 | 21 |
 | tail flatness | 0.000 | 0.000 to 0.000 | 0.000 to 0.000 | 21 |
-| harmonic to inharmonic dB | 20.6 | 15.6 to 25.2 | 5.8 to 37.3 | 19 |
-| odd/even harmonics dB | +2.1 | -5.1 to +5.0 | -20.3 to +9.6 | 19 |
-| harmonics within 30 dB | 5 | 3 to 5 | 1 to 6 | 19 |
+| harmonic to inharmonic dB | 19.8 | 13.6 to 24.0 | 3.8 to 36.3 | 21 |
+| odd/even harmonics dB | +1.7 | -5.2 to +4.9 | -20.6 to +9.6 | 21 |
+| harmonics within 30 dB | 4 | 3 to 5 | 2 to 6 | 21 |
 | strongest bell Hz | 293 | 258 to 466 | 220 to 990 | 21 |
-| strongest residual resonance Hz | 498 | 343 to 852 | 278 to 2777 | 20 |
-| comb cepstral strength | 4.2 | 3.4 to 5.8 | 3.0 to 80.1 | 21 |
-| comb delay ms | 10.83 | 2.03 to 17.79 | 0.91 to 21.30 | 21 |
+| strongest residual resonance Hz | 445 | 322 to 845 | 275 to 2700 | 21 |
+| comb cepstral strength | 4.1 | 3.3 to 5.1 | 2.8 to 16.5 | 21 |
+| comb delay ms | 10.83 | 2.14 to 17.79 | 1.12 to 21.30 | 21 |
 | secondary onsets | 1.0 | 0.0 to 1.0 | 0.0 to 1.0 | 21 |
-| tail AM rate Hz | 9.3 | 7.3 to 11.6 | 4.2 to 19.8 | 17 |
-| tail AM depth dB | 0.7 | 0.3 to 7.9 | 0.2 to 11.7 | 17 |
-| tail FM rate Hz | 10.2 | 5.8 to 17.7 | 4.4 to 20.5 | 17 |
-| tail FM depth cents | 66 | 15 to 864 | 8 to 1293 | 17 |
+| tail AM rate Hz | 9.0 | 5.9 to 11.2 | 4.3 to 20.7 | 18 |
+| tail AM depth dB | 1.1 | 0.3 to 8.0 | 0.2 to 11.7 | 18 |
+| tail FM rate Hz | 9.8 | 5.6 to 18.1 | 4.4 to 20.3 | 18 |
+| tail FM depth cents | 69 | 15 to 957 | 8 to 1275 | 18 |
 | side/mid dB | -44.9 | -48.6 to -36.8 | -55.8 to -30.5 | 21 |
 | side/mid 60 to 120 Hz dB | -55.3 | -64.5 to -47.8 | -71.6 to -41.2 | 21 |
 | mono crossover Hz (lowest band with side/mid above -20 dB) | 800 | 504 to 1008 | 126 to 1534 | 14 |
@@ -1944,7 +1944,7 @@ Medoids: ref_38aed11cd4, ref_faf03a75ba, ref_313de7c492, ref_05c25cb358, ref_ee8
 
 Pitch drop tracked in 43% of the full kicks (8 with a valid fit). Medians of those: tracked from 75 ms at 10.7 st above the tail, fitted start A3, time constant 84 ms, curvature 1.78, within 1 st of the tail after 167 ms.
 
-Medoids: ref_efb1d8b3e4, ref_9ab4bb18b3, ref_5926c52bdc, ref_92a07b2e89, ref_10504aecc4. Outliers: 0.
+Medoids: ref_efb1d8b3e4, ref_9ab4bb18b3, ref_5926c52bdc, ref_10504aecc4, ref_92a07b2e89. Outliers: 0.
 
 #### hardtek
 
