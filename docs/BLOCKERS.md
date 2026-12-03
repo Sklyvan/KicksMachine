@@ -13,8 +13,6 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 ## NOTE P1-DSP-016 (acceptance wording)
 - The criterion "energy before peak below -80 dB" cannot be met by any causal filter band-limited to 20 kHz at 48 kHz: the main lobe itself spans about 3 samples, so its rising edge already holds about 5 to 34% of the energy (2x to 4x). The implemented test checks what pre-ringing means: before the peak the round-trip impulse response is non-negative and rises monotonically (no oscillation), and all zeros are on the unit circle (minimum phase). The evaluator or planner should reword the criterion, for example "no sign change before the main peak".
 
-## BLOCKED P3-DSP-021/022 (live repitch worst case at 48 kHz, p99)
-- **What fails:** `BM_KickVoiceWorstCase` at 48 kHz live (5 tonal layers repitched +24 st, 8 punch retriggers, 150 BPM) has p99 per-block thread time 5.05 to 6.2% of the block period against the BRIEF 9b 5% live budget (D-083). p50 is 2.2 to 3.3%; the p99 blocks are the crossfade after a note-on (two cores) and the note-on block itself. 192 kHz passes its 50% dropout gate (p99 18 to 23%).
-- **What was tried (Opus 5.5):** polyphase Repitcher (5x to 8x faster); live upward varispeed limited to +12 st (halved the worst case, from p99 10 to 12%).
-- **Flag that hides it:** none; ordinary presets are far below it (default kick 13.6 us per 64-sample block at 48 kHz, 1.0%).
-- **What would unblock it:** a cheaper crossfade when both cores carry many instances, or an orchestrator decision that the 5% live budget applies to representative presets with this worst case gated on dropout headroom only.
+## RESOLVED P3-DSP-021/022 (live repitch worst case at 48 kHz, p99)
+- **Was:** `BM_KickVoiceWorstCase` at 48 kHz live (5 tonal layers repitched +24 st, 8 punch retriggers, 150 BPM) had p99 per-block thread time 5.05 to 7.2% of the block period against the BRIEF 9b 5% live budget (D-083).
+- **Resolved by D-084 (Opus 5.5), no flag, same samples:** shared retrigger hits (one render, delayed copies), repitch work ahead of need, exact-length latency priming, no libm floor on the hot path. p99 at 48 kHz is now 2.8 to 4.7% (p50 1.8 to 3.1%) in all four cases, 5 repetitions each; the gate passes 20 of 20 runs. 192 kHz p99 13 to 21% (gate 50%).
