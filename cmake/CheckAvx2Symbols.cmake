@@ -35,7 +35,13 @@ cmake_policy(VERSION 3.25) # IN_LIST and the list() forms below
 set(KM_AVX2_ALLOWED_DATA
     "_Avx2WmemEnabledWeakValue"
     "??$_Digit_pairs@D@std@@3U?$_Digit_pair_table@D@1@B"
-    "??$_Digit_pairs@_W@std@@3U?$_Digit_pair_table@_W@1@B")
+    "??$_Digit_pairs@_W@std@@3U?$_Digit_pair_table@_W@1@B"
+    # AddressSanitizer builds only (CI asan job): LLVM AddressSanitizer.cpp creates
+    # ___asan_globals_registered in every module with instrumented globals, "CommonLinkage,
+    # ConstantInt::get(IntptrTy, 0)", hidden: a zero intptr flag that stops double registration.
+    # Mach-O adds one leading underscore.
+    "___asan_globals_registered"
+    "____asan_globals_registered")
 # Compiler-generated code that MSVC emits at /Od (Debug) in every object, whatever its flags.
 # Evidence (llvm-objdump -d on SimdAvx2.cpp.obj and Simd.cpp.obj, MSVC 14.44 Debug): the four
 # __empty_global_delete overloads only spill their argument registers, push and pop rdi and
