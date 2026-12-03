@@ -5,6 +5,7 @@
 
 ## Done
 - P2 Milestone 1: `kicklab scan` and `kicklab classify` built and run on the real library: 60232 audio files (89.6 GB, scan 17 min cold, 3 s warm), 25162 kicks by name (8837 full, 7 kick-part and loop/roll/fx categories), 0.1 percent unclassified kick candidates, 3496 duplicate files, 170 pitched-copy groups, 337 unreadable (resource-fork stubs and truncated files). Also: 357 mixed files (a kick word next to another instrument or a vocal folder, not counted as kicks), 425 kicks without any style, 7211 files with no kick, part or style word in the name (sample listed in the private report, no spot check logged yet). 14 of 40 styles have under 10 samples (listed in the private report; this replaces "13 of 41", which counted the style ids wrongly and predates `color_zaag`). Numbers re-checked after the D-024 changes: unchanged. Next: P2 analysis (BRIEF 5).
+- Local MSVC (Build Tools 2022, cl 19.44): `scripts\build.ps1 -Config Release` builds the VST3 locally and the fast suite passes (D-002).
 - Library path confirmed (read-only). Brief in `docs/BRIEF.md`, AGPLv3 licence, README and repo hygiene.
 - Privacy guard: `scripts/privacy_scan.py` (tracked, staged, stdin modes), private library root and denylist in git-ignored `data/private/`.
 - DSP seed: band-limited oscillator (PolyBLEP/BLAMP, phase reset), multi-stage envelope with tension, DC blocker, ADAA1 shapers (hard, tanh, cubic, sine fold), fast tanh/exp2/log2 with tested error bounds, deterministic block-size independent kick renderer, render_cli, JUCE placeholder plugin.
@@ -19,7 +20,6 @@
 4. Branch ruleset on `main` once all required checks are green.
 
 ## Open issues
-- MSVC not installed locally (`docs/FOR_JOAN.md` item 1): plugin builds only in CI. DSP core builds locally with the portable clang.
 - Dependabot pip update failed once with a GitHub-side image error; recheck next week.
 
 ## Numbers
