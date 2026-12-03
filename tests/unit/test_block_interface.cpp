@@ -85,6 +85,7 @@ static_assert(shaperBlocksConform<shape::HardClip>());
 static_assert(shaperBlocksConform<shape::Tanh>());
 static_assert(shaperBlocksConform<shape::Cubic>());
 static_assert(shaperBlocksConform<shape::SineFold>());
+static_assert(shaperBlocksConform<shape::Overdrive>());
 static_assert(DspBlock<NonlinearStage<ShaperStage<shape::Tanh>, DcBlocker, ShaperStage<shape::HardClip>>>);
 
 // The forms are distinct: each block matches the form its header documents.
