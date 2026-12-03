@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <ios>
 #include <limits>
 #include <vector>
 
@@ -133,6 +134,49 @@ TEST_CASE("fastmath is defined at the domain edges", "[fastmath]") {
         CHECK(std::abs(static_cast<double>(fastmath::log2(x)) - std::log2(static_cast<double>(x))) < 1.0e-5);
     }
     CHECK(std::isnan(fastmath::tanh(nan)));
+}
+
+TEST_CASE("fastmath edge values are exactly the documented ones", "[fastmath]") {
+    // FastMath.h: log2 of 0, of a negative number and of NaN is -126, log2(+inf) is 128; exp2 is 0
+    // below -126 and clamps to 2^127 at and above 127.
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(fastmath::log2(0.0f) == -126.0f);
+    CHECK(fastmath::log2(-0.0f) == -126.0f);
+    CHECK(fastmath::log2(-1.0f) == -126.0f);
+    CHECK(fastmath::log2(-1.0e-40f) == -126.0f);
+    CHECK(fastmath::log2(-inf) == -126.0f);
+    CHECK(fastmath::log2(nan) == -126.0f);
+    CHECK(fastmath::log2(-nan) == -126.0f);
+    CHECK(fastmath::log2(inf) == 128.0f);
+    CHECK(fastmath::exp2(std::nextafter(-126.0f, -inf)) == 0.0f);
+    CHECK(fastmath::exp2(-126.5f) == 0.0f);
+    CHECK(fastmath::exp2(-1000.0f) == 0.0f);
+    CHECK(fastmath::exp2(-inf) == 0.0f);
+    CHECK(fastmath::exp2(127.0f) == 0x1p127f);
+    CHECK(fastmath::exp2(std::nextafter(127.0f, inf)) == 0x1p127f);
+    CHECK(fastmath::exp2(127.5f) == 0x1p127f);
+    CHECK(fastmath::exp2(1000.0f) == 0x1p127f);
+    CHECK(fastmath::exp2(inf) == 0x1p127f);
+}
+
+TEST_CASE("fast log2 holds its bound on every positive subnormal", "[fastmath]") {
+    // Exhaustive over the 2^23 - 1 positive subnormal floats (D-027 renormalises them by 2^23).
+    // Needs DAZ off: under DAZ a subnormal reads as 0 and gives -126 (documented).
+    volatile float smallest = 0x1p-149f;
+    REQUIRE(smallest > 0.0f);
+    double maxAbs = 0.0;
+    std::uint32_t worstBits = 0;
+    for (std::uint32_t b = 1; b < 0x00800000u; ++b) {
+        const float x = std::bit_cast<float>(b);
+        const double err = std::abs(static_cast<double>(fastmath::log2(x)) - std::log2(static_cast<double>(x)));
+        if (err > maxAbs) {
+            maxAbs = err;
+            worstBits = b;
+        }
+    }
+    INFO("worst subnormal 0x" << std::hex << worstBits << std::dec << ": abs error " << maxAbs);
+    CHECK(maxAbs < 1.0e-5);
 }
 
 TEST_CASE("fast exp2 and log2 hold their bounds over the whole float range", "[fastmath]") {
