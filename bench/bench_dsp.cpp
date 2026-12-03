@@ -255,6 +255,7 @@ BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 3)->Unit(benchmark::kMicrosecon
 // ---------------------------------------------------------------------------------------------
 // P3 reverbs (features P3-DSP-014 to 017). 128 samples per iteration at 48 kHz: percent of one
 // core = time / 2.667 ms. Self-contained section (own includes and helpers) for simple merges.
+#include "dsp/BandLimit.h"
 #include "dsp/DistortedReverb.h"
 #include "dsp/FdnReverb.h"
 #include "dsp/GatedReverb.h"
@@ -356,6 +357,109 @@ static void BM_DistortedReverb(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_DistortedReverb)->Args({0, 8})->Args({1, 1})->Args({1, 8})->Args({2, 8})->Args({3, 8});
+
+// Arg: render quality (1 Live, 3 Reference). 44.1 kHz, drive 8: the loop input band-limit runs
+// (D-086). Percent of one core = time / 2.902 ms (128 samples at 44.1 kHz).
+static void BM_DistortedReverb44k(benchmark::State& state) {
+    km::dsp::DistortedReverb r;
+    r.prepare(44100.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
+    r.setDecay(1.5f);
+    r.setDrive(8.0f);
+    r.setMix(1.0f);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_DistortedReverb44k)->Arg(1)->Arg(3);
+
+// The loop input band-limit alone (D-086), 128 samples at 44.1 kHz.
+static void BM_BandLimit(benchmark::State& state) {
+    km::dsp::BandLimit b;
+    b.prepare(44100.0);
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        b.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_BandLimit);
+
+// Worst case for the parameter ramps (D-087): a new decay and drive every block, so the ramp
+// instantiation runs all the time (an automation lane moving on every 128-sample block).
+// Arg for the distorted reverb: render quality (1 Live, 3 Reference).
+static void BM_FdnReverbRamping(benchmark::State& state) {
+    km::dsp::FdnReverb r;
+    r.prepare(48000.0, 128);
+    r.setDecay(1.5f);
+    r.setHfDamping(0.5f);
+    r.setModulation(0.3f, 0.7f);
+    r.setMix(1.0f);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    bool flip = false;
+    for (auto _ : state) {
+        r.setDecay(flip ? 1.5f : 1.6f);
+        flip = !flip;
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_FdnReverbRamping);
+
+static void BM_PlateReverbRamping(benchmark::State& state) {
+    km::dsp::PlateReverb r;
+    r.prepare(48000.0, 128);
+    r.setDecay(1.5f);
+    r.setHfDamping(0.5f);
+    r.setMix(1.0f);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    bool flip = false;
+    for (auto _ : state) {
+        r.setDecay(flip ? 1.5f : 1.6f);
+        flip = !flip;
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_PlateReverbRamping);
+
+static void BM_DistortedReverbRamping(benchmark::State& state) {
+    km::dsp::DistortedReverb r;
+    r.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
+    r.setDecay(1.5f);
+    r.setDrive(8.0f);
+    r.setMix(1.0f);
+    r.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128);
+    bool flip = false;
+    for (auto _ : state) {
+        r.setDecay(flip ? 1.5f : 1.6f);
+        r.setDrive(flip ? 8.0f : 9.0f);
+        flip = !flip;
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_DistortedReverbRamping)->Arg(1)->Arg(3);
 
 // Arg: render quality (1 Live, 2 LiveHq, 3 Reference). Gate driven per sample, as a lane would.
 static void BM_GatedReverb(benchmark::State& state) {

@@ -1,9 +1,10 @@
 #pragma once
 // DistortedReverb: FDN reverb with a shaper inside the feedback loop (feature P3-DSP-015).
-// BRIEF 6.1 and 6.2, DECISIONS D-075 and D-076. Used by: industrial, rumble and raw tails.
+// BRIEF 6.1 and 6.2, DECISIONS D-075, D-076, D-085 to D-087. Used by: industrial, rumble and raw
+// tails.
 //
-//   x -> pre-delay -> up (Oversampler) -> FdnCore at the high rate with a FeedbackShaper on every
-//     line -> down -> DC blocker -> mix with dry
+//   x -> pre-delay -> band-limit (below 48 kHz only, D-086) -> up (Oversampler) -> FdnCore at the
+//     high rate with a FeedbackShaper on every line -> down -> DC blocker -> mix with dry
 // Distortion inside a feedback loop gets oversampling only, never ADAA (BRIEF 6.2): the loop
 // shaper is a FeedbackShaper, which refuses stateful (ADAA) shapers at compile time. The whole
 // network runs at the oversampled rate (the linear parts between the shapers stay inside the one
@@ -13,7 +14,11 @@
 // 8x IIR; Eco 2x); ADAA never applies here. The loop recirculates every harmonic, so it needs more
 // oversampling than a shaper group, and the longest decay (the highest loop gain) is its worst
 // case, not a 1 s decay: Live 4x fails the -60 dBFS gate there even at drive 1 (D-076).
+// The loop matrix is FdnCore's Hadamard, fixed: Householder (diagonal 3/4, little mixing per pass)
+// read -57.7 dBFS Live and -76.0 dBFS Reference at 48 kHz, so the block does not offer it (D-085).
+// Drive, shape, decay, damping and modulation depth ramp over 10 ms inside FdnCore (D-087).
 
+#include "dsp/BandLimit.h"
 #include "dsp/DcBlocker.h"
 #include "dsp/FdnReverb.h"
 #include "dsp/FeedbackShaper.h"
@@ -32,8 +37,10 @@ public:
     static constexpr float kMaxDrive = 31.6227766f; // +30 dB into the loop shaper
     static constexpr float kMaxPreDelayMs = 100.0f;
     /// Loop oversampling for a render quality (D-076): Reference 16x FIR; Live and LiveHq 8x IIR;
-    /// Eco 2x. Aliasing stays below -80 dBFS (Reference) and -60 dBFS (Live, LiveHq) at every
-    /// drive and decay (tests/unit/test_distorted_reverb_aliasing.cpp); Eco is not gated (D-017).
+    /// Eco 2x. With the Hadamard loop, the 1 to 20 kHz sweep at 0 dBFS stays below -80 dBFS
+    /// (Reference) and -60 dBFS (Live, LiveHq) at drives 1 to 31.6 and decays of 1 s and 20 s, at
+    /// 44.1 kHz (with the band-limit, D-086) and 48 kHz: the rates the gate runs
+    /// (tests/unit/test_distorted_reverb_aliasing.cpp). Eco is not gated (D-017).
     static constexpr QualitySettings loopQuality(RenderQuality q) noexcept {
         switch (q) {
         case RenderQuality::Eco: return {2, OversamplingFilter::LiveIir, AdaaOrder::None};
@@ -55,12 +62,12 @@ public:
     void setDampingFrequency(float hz) noexcept { core_.setDampingFrequency(hz); }
     void setModulation(float depthMs, float rateHz) noexcept { core_.setModulation(depthMs, rateHz); }
     void setPreDelayMs(float ms) noexcept { pre_.setDelayMs(ms); }
-    void setMatrix(FdnMatrix m) noexcept { core_.setMatrix(m); }
     void setSimdPath(simd::Path p) noexcept { core_.setSimdPath(p); }
     void setMix(float wet) noexcept;
-    /// Drive into the loop shaper, 1 (0 dB) to kMaxDrive. Applies from the next process() call.
+    /// Drive into the loop shaper, 1 (0 dB) to kMaxDrive. Ramps over 10 ms from the next sample.
     void setDrive(float drive) noexcept;
-    /// Tanh (default) or HardClip; Linear makes the plain FDN at the oversampled rate.
+    /// Tanh (default) or HardClip; Linear makes the plain FDN at the oversampled rate. Crossfades
+    /// over 10 ms inside the loop (D-087).
     void setShape(LoopShape s) noexcept;
 
     /// In place, mono, any n.
@@ -70,9 +77,12 @@ public:
     double coreRate() const noexcept { return core_.rate(); }
     /// Delay of the wet path from the oversampling round trip, in base-rate samples.
     int latencySamples() const noexcept { return os_.latencySamples(); }
+    /// True when the loop input is band-limited (below 48 kHz, D-086).
+    bool bandLimited() const noexcept { return band_.active(); }
 
 private:
     PreDelay pre_;
+    BandLimit band_;
     Oversampler os_;
     FdnCore core_;
     DcBlocker dc_;

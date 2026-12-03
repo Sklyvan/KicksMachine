@@ -1,4 +1,4 @@
-// DistortedReverb (feature P3-DSP-015). DECISIONS D-075 and D-076.
+// DistortedReverb (feature P3-DSP-015). DECISIONS D-075, D-076, D-085 to D-087.
 #include "dsp/DistortedReverb.h"
 
 #include "dsp/Denormals.h"
@@ -18,6 +18,7 @@ void DistortedReverb::prepare(double sampleRate, int maxBlock, int factor, Overs
     maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
     wet_.assign(maxBlock_, 0.0f);
     pre_.prepare(sampleRate, kMaxPreDelayMs);
+    band_.prepare(sampleRate);
     os_.prepare(sampleRate, static_cast<int>(maxBlock_), factor, filter);
     core_.prepare(sampleRate * os_.factor());
     core_.setLoopShape(shape_, drive_);
@@ -27,6 +28,7 @@ void DistortedReverb::prepare(double sampleRate, int maxBlock, int factor, Overs
 
 void DistortedReverb::reset() noexcept {
     pre_.reset();
+    band_.reset();
     os_.reset();
     core_.reset();
     dc_.reset();
@@ -53,6 +55,7 @@ void DistortedReverb::process(float* data, std::size_t n) noexcept {
         const std::size_t m = std::min(n, maxBlock_);
         float* wet = wet_.data();
         pre_.process(data, wet, m);
+        band_.process(wet, m); // below 48 kHz: keeps tones out of the half-band transition band
         auto hi = os_.upsample(wet, m);
         core_.process(hi.data(), hi.data(), hi.size());
         os_.downsample(wet, m);

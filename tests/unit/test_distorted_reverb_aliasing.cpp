@@ -49,7 +49,9 @@ const char* matrixName(FdnMatrix m) { return m == FdnMatrix::Hadamard ? "Hadamar
 
 /// True when DistortedReverb lets a caller choose the loop matrix (D-085). Every matrix it accepts
 /// is gated; without the setter the loop runs FdnCore's default, Hadamard.
-constexpr bool kMatrixSelectable = requires(DistortedReverb& d) { d.setMatrix(FdnMatrix::Householder); };
+template <class R>
+constexpr bool kMatrixSelectableIn = requires(R& d) { d.setMatrix(FdnMatrix::Householder); };
+constexpr bool kMatrixSelectable = kMatrixSelectableIn<DistortedReverb>;
 
 std::vector<FdnMatrix> loopMatrices() {
     if constexpr (kMatrixSelectable) return {FdnMatrix::Hadamard, FdnMatrix::Householder};
