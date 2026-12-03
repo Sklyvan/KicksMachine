@@ -15,6 +15,7 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Revert:** once MSVC exists, `scripts/init.ps1` detects it and builds locally automatically.
 - **Update (2026-12-02, later):** Build Tools 2022 (MSVC 19.44) are installed. The plugin, the tests and render_cli now build locally with `scripts\build.ps1`; the portable clang stays for quick DSP-only builds and the sanitizer-style checks.
 - **Update (same day):** Joan approved the portable LLVM-MinGW clang 23 toolchain. It lives in the git-ignored `.toolchains/` and builds the DSP core, engine, tests, render_cli and benchmarks locally (`build-clang/`). The plugin still builds only with MSVC (CI) until Build Tools are installed.
+- **Status (2026-12-03):** the update above that says the plugin builds only in CI predates the install and is superseded. Confirmed: Build Tools 2022 17.14 with the x64 VC tools and Windows 11 SDK 26100; `scripts\build.ps1 -Config Release` produces the VST3 with cl 19.44 and the fast ctest suite passes. CI stays the authority for macOS and the sanitizers.
 
 ## D-008 Repository object format is SHA-256
 - **Decision:** the GitHub repository was created with the SHA-256 object format, so the local repository was re-initialised with `--object-format=sha256` (Joan chose this over recreating the remote as SHA-1).
@@ -119,3 +120,9 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** an `#if` around each function with shared symbol names (the ODR risk the contract forbids); a ctest-only check of the compile definition for path selection (vacuous); clamping NaN in `exp2` to 0 (the contract asks for NaN); leaving subnormal `log2` wrong but documented; an expected-failure tag on the failing sweep (a weakened gate).
 - **Why:** each choice keeps audio output bit-identical for existing callers (no `KM_DSP_VERSION` bump), keeps the audio path allocation-free and template-based, and every test that guards new code failed (to compile or to pass) before that code existed; the tests of existing behaviour (P1-DSP-012 ramp, P1-DSP-016B causality, the no-JUCE, hot-path and pin checks) passed on first run, as their contracts expected.
 - **Revert:** revert the PR #3 commits from "test(dsp): ADAA1 midpoint fallback on a 1e-9-step ramp from 0.4" up to the docs commit that adds this entry.
+
+## D-029 Drag-and-drop export of the rendered kick
+- **Decision:** Joan asked for a drag-and-drop export: drag the current kick out of the plugin as a WAV into the DAW or the file manager. Tracked as two new features: P5-EXP-001 (engine: render the chosen note and tempo with the reference renderer on the background render pool into a temporary WAV, identical to `render_cli`) and P7-UI-021 (editor: drag handle on the waveform display with a note selector, JUCE external file drag). BRIEF.md is kept verbatim; this entry is the requirement's source.
+- **Alternatives:** an "Export WAV" button with a save dialog only (slower in a DAW workflow); exporting MIDI (the plugin already receives MIDI from the host, so a MIDI file adds nothing).
+- **Why:** dragging a rendered kick onto an audio track is how producers resample and layer kicks. Reusing the reference renderer and the cache keeps the file identical to what the plugin plays and keeps rendering off the audio thread.
+- **Revert:** remove P5-EXP-001 and P7-UI-021 from `feature_list.json`.

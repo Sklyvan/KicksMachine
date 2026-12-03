@@ -4,6 +4,7 @@
 - **Phase:** P0 wrapping up (harness PR #1), then P1 reference renderer core in parallel with P2 analysis toolchain.
 
 ## Done
+- Local MSVC (Build Tools 2022, cl 19.44): `scripts\build.ps1 -Config Release` builds the VST3 locally and the fast suite passes (D-002).
 - Library path confirmed (read-only). Brief in `docs/BRIEF.md`, AGPLv3 licence, README and repo hygiene.
 - Privacy guard: `scripts/privacy_scan.py` (tracked, staged, stdin modes), private library root and denylist in git-ignored `data/private/`.
 - DSP seed: band-limited oscillator (PolyBLEP/BLAMP, phase reset), multi-stage envelope with tension, DC blocker, ADAA1 shapers (hard, tanh, cubic, sine fold), fast tanh/exp2/log2 with tested error bounds, deterministic block-size independent kick renderer, render_cli, JUCE placeholder plugin.
@@ -21,7 +22,6 @@
 4. Branch ruleset on `main` once all required checks are green.
 
 ## Open issues
-- MSVC Build Tools are installed locally (`docs/FOR_JOAN.md` item 1): `scripts\build.ps1 -DspOnly` builds and passes the fast suite (2026-12-03); the plugin build is still verified in CI. The portable clang build stays the second local compiler.
 - Dependabot pip update failed once with a GitHub-side image error; recheck next week.
 - Follow-ups from the PR #3 DSP review (no fix yet):
   - RTSan passes vacuously on this branch: only `NonlinearStage::process` carries `KM_REALTIME` (`Realtime.h`, taken from PR #7); every other audio-path function lacks `[[clang::nonblocking]]`, so the rtsan job checks almost nothing.

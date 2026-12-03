@@ -134,3 +134,20 @@ jobs:
             fi
             echo "VST3: ${{ steps.vst3.outputs.path }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  ci-result:
+    name: ci result
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require build success (skipped by the change filter is fine)
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "changes=$CHANGES build=$BUILD"
+          [ "$CHANGES" = "success" ] || exit 1
+          case "$BUILD" in success|skipped) ;; *) exit 1 ;; esac
