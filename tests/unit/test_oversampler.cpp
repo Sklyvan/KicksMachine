@@ -10,7 +10,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <complex>
 #include <cstddef>
 #include <numbers>
@@ -355,6 +357,63 @@ TEST_CASE("IIR round trip is causal: exact zeros before an impulse off the block
             CHECK(y[i + 1] >= y[i]);
         }
     }
+}
+
+TEST_CASE("Oversampler::process equals upsample, callable, downsample", "[oversampler]") {
+    // P1-DSP-001: the high-rate host form of process() is the two-call form, chunked by maxBlock.
+    // Bit-identical output for both filter families at 2x, 4x and 8x and for block sizes below,
+    // equal to and above maxBlock (256).
+    const ScopedNoDenormals ftz;
+    constexpr int kMaxBlock = 256;
+    auto shaper = [](std::span<float> hi) {
+        for (float& v : hi) v = static_cast<float>(std::tanh(3.0 * static_cast<double>(v)));
+    };
+    std::vector<float> x(4000);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = 0.9f * static_cast<float>(std::sin(2.0 * kPi * 997.0 * static_cast<double>(i) / kSr)) +
+               0.1f * static_cast<float>(std::sin(2.0 * kPi * 13001.0 * static_cast<double>(i) / kSr));
+    for (OversamplingFilter filter : {OversamplingFilter::LiveIir, OversamplingFilter::ReferenceFir}) {
+        for (int factor : {2, 4, 8}) {
+            for (std::size_t block : {std::size_t{1}, std::size_t{17}, std::size_t{64}, std::size_t{1031}}) {
+                Oversampler a, b;
+                a.prepare(kSr, kMaxBlock, factor, filter);
+                b.prepare(kSr, kMaxBlock, factor, filter);
+                std::vector<float> ya = x, yb = x;
+                std::size_t calls = 0;
+                for (std::size_t i = 0; i < x.size(); i += block) {
+                    const std::size_t n = std::min(block, x.size() - i);
+                    a.process(ya.data() + i, n, [&](std::span<float> hi) noexcept {
+                        CHECK(hi.size() <= static_cast<std::size_t>(kMaxBlock * factor));
+                        ++calls;
+                        shaper(hi);
+                    });
+                    // Reference: the documented two-call form, which needs n <= maxBlock.
+                    for (std::size_t j = 0; j < n; j += kMaxBlock) {
+                        const std::size_t m = std::min<std::size_t>(kMaxBlock, n - j);
+                        auto hi = b.upsample(yb.data() + i + j, m);
+                        shaper(hi);
+                        b.downsample(yb.data() + i + j, m);
+                    }
+                }
+                INFO(name(filter) << " " << factor << "x, block " << block);
+                CHECK(calls == b.upsampleCalls());
+                CHECK(a.upsampleCalls() == b.upsampleCalls());
+                CHECK(a.downsampleCalls() == b.downsampleCalls());
+                std::size_t mismatches = 0;
+                for (std::size_t i = 0; i < x.size(); ++i)
+                    if (std::bit_cast<std::uint32_t>(ya[i]) != std::bit_cast<std::uint32_t>(yb[i])) ++mismatches;
+                CHECK(mismatches == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("Oversampler::process and the block-interface defaults", "[oversampler]") {
+    // prepare(sampleRate, maxBlock) alone selects the BRIEF 6.2 default: live IIR at 4x.
+    Oversampler os;
+    os.prepare(kSr, 64);
+    CHECK(os.factor() == 4);
+    CHECK(os.filter() == OversamplingFilter::LiveIir);
 }
 
 TEST_CASE("oversampler output is independent of block size and stays finite", "[oversampler]") {
