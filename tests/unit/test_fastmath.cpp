@@ -140,7 +140,10 @@ TEST_CASE("fast exp2 and log2 hold their bounds over the whole float range", "[f
     // < 1e-5 for every positive finite float, subnormals included.
     double maxRel = 0.0;
     for (int i = -126000; i <= 127000; ++i) {
-        const float x = static_cast<float>(i) * 1.0e-3f;
+        // i / 1000.0 is correctly rounded, so the grid starts at exactly -126 (a float product
+        // i * 1e-3f lands just below -126, outside the documented domain).
+        const float x = static_cast<float>(i / 1000.0);
+        REQUIRE(x >= -126.0f);
         const double ref = std::exp2(static_cast<double>(x));
         maxRel = std::max(maxRel, std::abs(static_cast<double>(fastmath::exp2(x)) / ref - 1.0));
     }
