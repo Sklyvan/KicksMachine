@@ -177,12 +177,22 @@ double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extr
 void KickVoice::noteOn(int midiNote, int velocity) noexcept {
     // Overlapping note: the sounding core keeps going inside process() for the declick time while
     // the new kick starts on the other core. Nothing is rendered here beyond latency priming.
+    // A note-on during a running crossfade: only two cores exist, so one of the two sounding kicks
+    // must make room. Keep the louder-weighted one and fade it out from the weight it has now (not
+    // from full weight), and start the new kick on the other core. The dropped kick had at most half
+    // weight, and early or late in a fade (the common case) nearly none.
+    const bool fading = fadePos_ < fadeLen_;
+    const double wCur = fading ? static_cast<double>(fadePos_) / static_cast<double>(fadeLen_ + 1) : 1.0;
     fadeLen_ = fadePos_ = 0;
-    if (cores_[cur_].active && !fadeBuf_.empty()) {
+    if ((cores_[cur_].active || fading) && !fadeBuf_.empty()) {
         const double declick = 0.001 * std::clamp(static_cast<double>(params_.get(pid::kDeclickMs)), 2.0, 5.0);
         fadeLen_ = std::min(fadeBuf_.size(), static_cast<std::size_t>(std::lround(declick * sampleRate_)));
-        oldGain_ = playbackGain_;
-        cur_ ^= 1u;
+        if (fading && wCur < 0.5) {
+            oldGain_ = static_cast<float>(oldGain_ * (1.0 - wCur)); // keep the fading core, reuse cur_
+        } else {
+            oldGain_ = static_cast<float>(playbackGain_ * wCur);
+            cur_ ^= 1u;
+        }
     }
     startCore(cores_[cur_], midiNote, velocity);
 }

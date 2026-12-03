@@ -10,6 +10,9 @@
 
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
+#include <chrono>
+
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -220,3 +223,67 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, 1, 0})->Args({48000, 3, 0})->Args({192000, 1, 0})->Args({192000, 3, 0})
     ->Args({48000, 1, 1})->Args({48000, 3, 1})->Args({192000, 1, 1})->Args({192000, 3, 1})
     ->Unit(benchmark::kMicrosecond);
+// Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
+// 1, fixed note 41, played on note 65) and 8 punch retriggers 1/32 beat apart at 150 BPM, so 13
+// repitched instances overlap. Same pattern as the review probe: a note-on every 40 blocks of 64
+// samples. Manual time is the mean steady block (the block right after a note-on is reported
+// separately). Counters: core_pct (mean steady block / block period; gate 5% for live at 48 kHz,
+// BRIEF 9b live renderer per instance), max_pct (worst steady block), onset_max_pct (worst block after a note-on).
+static void BM_KickVoiceWorstCase64(benchmark::State& state) {
+    using namespace km::engine;
+    using Clock = std::chrono::steady_clock;
+    const double sr = static_cast<double>(state.range(0));
+    ParamValues p;
+    for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
+                   pid::Layer::Noise}) {
+        p.set(pid::layer(l, pid::LayerSlot::Enabled), 1.0f);
+        p.set(pid::layer(l, pid::LayerSlot::AmpHold), 2000.0f);
+        if (l == pid::Layer::Noise) continue;
+        p.set(pid::layer(l, pid::LayerSlot::Repitch), 1.0f);
+        p.set(pid::layer(l, pid::LayerSlot::KeyTrack), 1.0f);
+        p.set(pid::layer(l, pid::LayerSlot::FixedNote), 41.0f);
+    }
+    p.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
+    p.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
+    p.set(pid::retrig(pid::RetrigSlot::OffsetBeats), 0.03125f);
+    p.set(pid::kDeclickMs, 5.0f);
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(sr, 512, static_cast<km::dsp::RenderQuality>(state.range(1)));
+    voice->setParams(p);
+    voice->setTempo(150.0);
+    voice->noteOn(65, 100);
+    std::vector<float> buf(64);
+    const double periodUs = 64.0 / sr * 1e6;
+    double sum = 0.0, worst = 0.0, onsetWorst = 0.0;
+    std::int64_t blocks = 0;
+    int b = 0;
+    for (auto _ : state) {
+        if (b == 40) {
+            voice->noteOn(65, 100);
+            const auto t0 = Clock::now();
+            voice->process(buf.data(), buf.size());
+            const double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+            onsetWorst = std::max(onsetWorst, us);
+            b = 1;
+        }
+        const auto t0 = Clock::now();
+        voice->process(buf.data(), buf.size());
+        const double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+        benchmark::DoNotOptimize(buf.data());
+        state.SetIterationTime(us * 1e-6);
+        sum += us;
+        worst = std::max(worst, us);
+        ++blocks;
+        ++b;
+    }
+    const double meanPct = 100.0 * sum / static_cast<double>(std::max<std::int64_t>(blocks, 1)) / periodUs;
+    state.counters["core_pct"] = meanPct;
+    state.counters["max_pct"] = 100.0 * worst / periodUs;
+    state.counters["onset_max_pct"] = 100.0 * onsetWorst / periodUs;
+    // Gate: BRIEF 9b states the live budget at 48 kHz (at 192 kHz even the default voice exceeds 5%).
+    if (sr == 48000.0 && state.range(1) != 3 && meanPct > 5.0)
+        state.SkipWithError("live worst case above 5% of a core at 48 kHz");
+}
+BENCHMARK(BM_KickVoiceWorstCase64)
+    ->Args({48000, 1})->Args({192000, 1})->Args({48000, 3})->Args({192000, 3})
+    ->UseManualTime()->Unit(benchmark::kMicrosecond);

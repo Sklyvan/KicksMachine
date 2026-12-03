@@ -22,7 +22,8 @@
 // Retrigger: the voice owns two render cores (layers, clip chains, DC blocker). A note-on while the
 // current core sounds starts the new kick on the other core; process() keeps rendering the old core
 // for voice.declickMs (2 to 5 ms) and crossfades, so a note-on never renders audio up front. A
-// note-on during a running crossfade reuses the fading core (its remaining tail is dropped).
+// note-on during a running crossfade keeps the louder-weighted of the two kicks, fading it out from
+// its current weight, and reuses the other core (that kick, at most half weight, is dropped).
 //
 // Output: process() clamps the playback output to kSafetyCeiling, a runaway guard far above the
 // legal range (the true-peak output clipper, BRIEF 6.1, will own the legal ceiling).

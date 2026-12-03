@@ -153,6 +153,41 @@ TEST_CASE("repitch output does not depend on the block size", "[repitch]") {
     }
 }
 
+TEST_CASE("the streamed repitch equals the defining windowed-sinc sum", "[repitch]") {
+    // y[i] = sum_j K((j - i r) / s) x[j] / s with s = max(1, r), x[j] = 0 for j < 0, evaluated
+    // directly in double for every tap. The streamed implementation may reorder the sum (gather for
+    // r < 1, scatter for r > 1) but must compute the same filter.
+    auto signal = [](std::int64_t j) {
+        const auto t = static_cast<double>(j);
+        return static_cast<float>(0.4 * std::sin(0.013 * t) + 0.3 * std::sin(0.71 * t + 1.0) + 0.2 * std::sin(2.9 * t + 2.0));
+    };
+    for (const SincKernel* k : {&SincKernel::live(), &SincKernel::reference()}) {
+        for (double ratio : {0.25, 0.5, 0.7491, std::exp2(1.0 / 12.0), 1.9999, 2.0, 3.0, 4.0}) {
+            Repitcher r;
+            r.setKernel(k);
+            r.start(ratio);
+            std::int64_t pos = 0;
+            auto src = [&](float* d, std::size_t m) {
+                for (std::size_t i = 0; i < m; ++i) d[i] = signal(pos++);
+            };
+            std::vector<float> y(6000);
+            r.process(src, y.data(), y.size());
+            const double s = std::max(1.0, ratio), hw = 0.5 * k->taps() * s;
+            double worst = 0.0;
+            for (std::size_t i = 0; i < y.size(); i += 3) {
+                const double x = static_cast<double>(i) * ratio;
+                double acc = 0.0;
+                for (auto j = std::max<std::int64_t>(0, static_cast<std::int64_t>(std::ceil(x - hw)));
+                     j <= static_cast<std::int64_t>(std::floor(x + hw)); ++j)
+                    acc += static_cast<double>((*k)((static_cast<double>(j) - x) / s)) * signal(j);
+                worst = std::max(worst, std::abs(acc / s - static_cast<double>(y[i])));
+            }
+            INFO(k->taps() << " taps, ratio " << ratio << ": worst difference " << worst);
+            CHECK(worst < 2e-5);
+        }
+    }
+}
+
 TEST_CASE("ratio 1 passes the base render through unchanged", "[repitch]") {
     Repitcher r;
     r.setKernel(&SincKernel::reference());

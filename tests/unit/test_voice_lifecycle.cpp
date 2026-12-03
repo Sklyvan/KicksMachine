@@ -117,6 +117,38 @@ TEST_CASE("retrigger mid-voice crossfades over the declick time without a click"
     for (std::size_t i = fadeEnd; i < 4800; i += 37) CHECK(y[i] == f[i]);
 }
 
+TEST_CASE("a note-on during a running crossfade does not click", "[voice][declick]") {
+    // PR #9 review: a third note-on inside the crossfade reused the fading core and restarted the
+    // fade of the other one from full weight, so the fading kick vanished and the other jumped.
+    // With two cores one kick must still go: the louder-weighted one is kept and faded from its
+    // current weight, so near either end of the fade nothing audible is dropped; mid-fade at most
+    // half of one kick is (bounded more loosely, documented in D-069).
+    ParamValues v;
+    for (auto l : {Layer::Punch, Layer::Tail}) {
+        v.set(pid::layer(l, LayerSlot::StartPhase), 0.0f);
+        v.set(pid::layer(l, LayerSlot::AmpAttack), 3.0f);
+    }
+    v.set(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling), -6.0f);
+    v.set(pid::kDeclickMs, 3.0f); // 144 samples
+    const std::size_t second = 6000;
+    for (std::size_t third : {4u, 24u, 60u, 72u, 90u, 120u, 140u}) {
+        auto voice = makeVoice(v);
+        voice->noteOn(41, 127);
+        auto x = pull(*voice, second);
+        voice->noteOn(36, 127);
+        const auto y = pull(*voice, third);
+        voice->noteOn(46, 127);
+        const auto z = pull(*voice, 2400);
+        x.insert(x.end(), y.begin(), y.end());
+        x.insert(x.end(), z.begin(), z.end());
+        const std::size_t at = second + third;
+        INFO("third note-on " << third << " samples into the crossfade: step " << maxStep(x, at - 4, at + 4));
+        CHECK(km::test::allFinite(x));
+        const bool mid = third > 48 && third < 100;
+        CHECK(maxStep(x, at - 64, at + 400) < (mid ? 0.2f : 0.1f));
+    }
+}
+
 TEST_CASE("playback output never exceeds the fixed safety ceiling", "[voice][ceiling]") {
     ParamValues v;
     v.set(pid::fx(pid::Fx::BusClip, pid::kFxEnabled), 0.0f);

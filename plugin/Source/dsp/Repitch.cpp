@@ -34,6 +34,14 @@ SincKernel::SincKernel(int taps, int phases, double beta, double cutoff)
         const double sinc = t == 0.0 ? 1.0 : std::sin(x) / x;
         table_[j] = static_cast<float>(cutoff * sinc * window);
     }
+    // Polyphase bank: branch p, tap k holds K(k - half + 1 - p / phases), read from the grid above.
+    bank_.assign(static_cast<std::size_t>(phases + 1) * static_cast<std::size_t>(taps), 0.0f);
+    for (int p = 0; p <= phases; ++p)
+        for (int k = 0; k < taps; ++k) {
+            const int grid = (k - half + 1) * phases - p; // offset in table steps, |grid| <= half * phases
+            bank_[static_cast<std::size_t>(p) * static_cast<std::size_t>(taps) + static_cast<std::size_t>(k)] =
+                table_[static_cast<std::size_t>(grid < 0 ? -grid : grid)];
+        }
 }
 
 const SincKernel& SincKernel::live() {
