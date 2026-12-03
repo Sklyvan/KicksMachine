@@ -122,6 +122,56 @@ struct SineFold {
     static double F2(double x) noexcept { return -std::sin(x); }
 };
 
+/// Square-ish overdrive (P1-DSP-011, D-026): f(x) = sign(x) (1 - exp(-4 |x|)). Odd (no DC blocker
+/// needed), bounded by 1, monotone, slope 4 at the origin; flatter tops than tanh (a 0 dBFS sine
+/// at unity drive reads about 0.84 mean/peak against 0.69 for tanh).
+/// F(x) = |x| + (exp(-4 |x|) - 1) / 4, F2(x) = sign(x) (x^2 / 2 - |x| / 4 + (1 - exp(-4 |x|)) / 16).
+/// expm1 keeps f and F accurate near 0; F2 cancels there (its x and x^2 terms vanish), so below
+/// kF2SeriesLimit it uses its Taylor series.
+struct Overdrive {
+    static double f(double x) noexcept {
+        const double g = -std::expm1(-4.0 * std::abs(x));
+        return x < 0.0 ? -g : g;
+    }
+    static double F(double x) noexcept {
+        const double a = std::abs(x);
+        return a + 0.25 * std::expm1(-4.0 * a);
+    }
+
+    /// Below this |x| F2 uses its Taylor series; the closed form cancels near 0.
+    static constexpr double kF2SeriesLimit = 0.125;
+
+    /// |x| < 0.125: sum_{k=3..16} (-1)^(k+1) 4^(k-2) |x|^k / k! (truncation below 1e-18 relative).
+    /// Above: the closed form; its terms are at most a few times the result for |x| >= 0.125, so
+    /// the error is a few ulp of 0.03, under 1e-17 absolute near the switch.
+    static double F2(double x) noexcept {
+        const double a = std::abs(x);
+        double g;
+        if (a < kF2SeriesLimit) {
+            // c_k = (-1)^(k+1) 4^(k-2) / k!, k = 3..16, Horner in a.
+            constexpr double c3 = 4.0 / 6.0;
+            constexpr double c4 = -16.0 / 24.0;
+            constexpr double c5 = 64.0 / 120.0;
+            constexpr double c6 = -256.0 / 720.0;
+            constexpr double c7 = 1024.0 / 5040.0;
+            constexpr double c8 = -4096.0 / 40320.0;
+            constexpr double c9 = 16384.0 / 362880.0;
+            constexpr double c10 = -65536.0 / 3628800.0;
+            constexpr double c11 = 262144.0 / 39916800.0;
+            constexpr double c12 = -1048576.0 / 479001600.0;
+            constexpr double c13 = 4194304.0 / 6227020800.0;
+            constexpr double c14 = -16777216.0 / 87178291200.0;
+            constexpr double c15 = 67108864.0 / 1307674368000.0;
+            constexpr double c16 = -268435456.0 / 20922789888000.0;
+            g = a * a * a *
+                (c3 + a * (c4 + a * (c5 + a * (c6 + a * (c7 + a * (c8 + a * (c9 + a * (c10 + a * (c11 + a * (c12 + a * (c13 + a * (c14 + a * (c15 + a * c16)))))))))))));
+        } else {
+            g = (0.5 * a * a - 0.25 * a) - 0.0625 * std::expm1(-4.0 * a);
+        }
+        return x < 0.0 ? -g : g;
+    }
+};
+
 } // namespace shape
 
 /// Relative epsilon for the ADAA ill-conditioning fallback.
