@@ -38,6 +38,20 @@ struct RecordingGain {
     double peakGain() const noexcept { return std::abs(static_cast<double>(gain)); }
 };
 
+/// Shapes missing one member of km::dsp::Shape (negative cases).
+struct NoSlope {
+    static double f(double x) noexcept { return x; }
+    static double F(double x) noexcept { return 0.5 * x * x; }
+    static double F2(double x) noexcept { return x * x * x / 6.0; }
+    static double peak(double a) noexcept { return a; }
+};
+struct NoPeak {
+    [[maybe_unused]] static constexpr double kSmallSignalGain = 1.0;
+    static double f(double x) noexcept { return x; }
+    static double F(double x) noexcept { return 0.5 * x * x; }
+    static double F2(double x) noexcept { return x * x * x / 6.0; }
+};
+
 /// A linear stage that declares itself at most unity peak gain instead of a peakGain() hook.
 struct UnityProbe {
     static constexpr bool kPeakGainAtMostUnity = true;
@@ -554,18 +568,6 @@ TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear
     // |f(x)| for |x| <= a, which NonlinearStage::liveQuality() uses to carry the level.
     static_assert(Shape<shape::HardClip> && Shape<shape::Tanh> && Shape<shape::Cubic> && Shape<shape::SineFold> &&
                   Shape<shape::Overdrive>);
-    struct NoSlope {
-        static double f(double x) noexcept { return x; }
-        static double F(double x) noexcept { return 0.5 * x * x; }
-        static double F2(double x) noexcept { return x * x * x / 6.0; }
-        static double peak(double a) noexcept { return a; }
-    };
-    struct NoPeak {
-        static constexpr double kSmallSignalGain = 1.0;
-        static double f(double x) noexcept { return x; }
-        static double F(double x) noexcept { return 0.5 * x * x; }
-        static double F2(double x) noexcept { return x * x * x / 6.0; }
-    };
     static_assert(!Shape<NoSlope>);
     static_assert(!Shape<NoPeak>);
 
