@@ -4,6 +4,7 @@
 - **Phase:** P0 wrapping up (harness PR #1), then P1 reference renderer core in parallel with P2 analysis toolchain.
 
 ## Done
+- Evaluator (fresh context, d6def2f): P0-BLD-001, P0-BLD-002, P0-BLD-006 PASS (clean-clone configure with the C++20 status line, DSP-only build without a JUCE download, pinned requirements installing on Windows and Ubuntu in CI; each new pytest check mutation-tested). First features flipped to `passes: true`.
 - Local MSVC (Build Tools 2022, cl 19.44): `scripts\build.ps1 -Config Release` builds the VST3 locally and the fast suite passes (D-002).
 - Library path confirmed (read-only). Brief in `docs/BRIEF.md`, AGPLv3 licence, README and repo hygiene.
 - Privacy guard: `scripts/privacy_scan.py` (tracked, staged, stdin modes), private library root and denylist in git-ignored `data/private/`.

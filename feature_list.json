@@ -12,7 +12,7 @@
         "cmake -S . -B build configures with zero errors and CMAKE_CXX_STANDARD 20 reported",
         "tests/scripts/test_layout.py asserts every directory listed in BRIEF section 2 exists"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-002",
@@ -27,7 +27,7 @@
         "Building with -DspOnly succeeds on a clean checkout with no JUCE download",
         "tests/scripts/test_dsp_no_juce.py finds zero juce includes under plugin/Source/dsp"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-003",
@@ -342,7 +342,7 @@
         "pip install -r tools/requirements.txt succeeds on Windows and Ubuntu",
         "tests/scripts/test_requirements_pinned.py asserts every line has an exact == pin"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-001",
