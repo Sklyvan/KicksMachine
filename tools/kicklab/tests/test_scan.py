@@ -72,12 +72,12 @@ def test_scan_never_modifies_library(tmp_path: Path) -> None:
 def test_long_path_is_scanned(tmp_path: Path) -> None:
     root = tmp_path / "lib"
     deep = root.joinpath(*["d" * 40] * 8)
-    try:
-        _wav(Path(scan.fs_path(deep / "kick.wav")))
-    except OSError:
-        return  # file system without long path support
+    assert len(str(deep)) > 300
+    # No silent return: a file system that refuses the long path fails this test (P0-ANA-002 gap 2).
+    _wav(Path(scan.fs_path(deep / "kick.wav")))
     table = scan.scan_library(root, tmp_path / "scan.parquet", workers=1).table
     assert len(table) == 1 and table.iloc[0]["error"] == ""
+    assert table.iloc[0]["relpath"].count("/") == 8
 
 
 def test_ids_are_stable_salted_and_unique() -> None:
