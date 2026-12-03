@@ -59,7 +59,22 @@ inline void butterfly(B (&x)[NV], const B (&sgn)[NV]) noexcept {
     for (std::size_t v = 0; v < NV; ++v) x[v] = x[v] * sgn[v] + p[v];
 }
 
-template <class Ops, FdnMatrix M, class Shape>
+/// Loop shaper picked at run time, for the ramp instantiation (shape crossfade, D-087). The same
+/// expressions as the compile-time branch in kernel(), so the end of a ramp leaves no seam.
+template <class B>
+inline B shapeAt(LoopShape shape, const B& u, const B& drive, const B& invDrive) noexcept {
+    switch (shape) {
+    case LoopShape::Tanh: return FeedbackShaper<loopshape::Tanh>::process(flushTiny(u), drive, invDrive);
+    case LoopShape::HardClip: return FeedbackShaper<loopshape::HardClip>::process(flushTiny(u), drive, invDrive);
+    case LoopShape::Linear: break;
+    }
+    return u;
+}
+
+/// Ramp = false: fixed coefficients and a compile-time Shape. Ramp = true (D-087): b0, b1, a1,
+/// depth and drive move by their per-sample steps and the shaper crossfades from s.prevShape to
+/// s.shape at run time (Shape is unused).
+template <class Ops, FdnMatrix M, class Shape, bool Ramp = false>
 inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* out, std::size_t n) noexcept {
     using B = typename Ops::B;
     constexpr std::size_t L = Ops::kLanes;
@@ -93,7 +108,22 @@ inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* ou
     }
     const B one(1.0f), half(0.5f), threeHalves(1.5f);
     const B invSqrt8(0.35355339059327373f);
-    const B drive(s.drive), invDrive(s.invDrive);
+    [[maybe_unused]] const B drive(s.drive), invDrive(s.invDrive);
+
+    // Ramp state (Ramp = true only).
+    [[maybe_unused]] B b0s[NV], b1s[NV], a1s[NV], dps[NV];
+    [[maybe_unused]] float drv = s.drive, invDrv = s.invDrive, w = s.prevWeight;
+    [[maybe_unused]] const float drvStep = s.driveStep, wStep = s.prevWeightStep;
+    [[maybe_unused]] const LoopShape shapeNow = s.shape, shapePrev = s.prevShape;
+    if constexpr (Ramp) {
+        for (std::size_t v = 0; v < NV; ++v) {
+            const std::size_t o = v * L;
+            b0s[v] = Ops::load(s.b0Step + o);
+            b1s[v] = Ops::load(s.b1Step + o);
+            a1s[v] = Ops::load(s.a1Step + o);
+            dps[v] = Ops::load(s.depthStep + o);
+        }
+    }
 
     alignas(32) float t0[8], t1[8], tmp[8];
     alignas(32) std::int32_t idx[8];
@@ -103,6 +133,17 @@ inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* ou
 
     for (std::size_t t = 0; t < n; ++t) {
         const B x(in[t]);
+        if constexpr (Ramp) {
+            for (std::size_t v = 0; v < NV; ++v) {
+                b0[v] = b0[v] + b0s[v];
+                b1[v] = b1[v] + b1s[v];
+                a1[v] = a1[v] + a1s[v];
+                depth[v] = depth[v] + dps[v];
+            }
+            drv += drvStep;
+            invDrv = 1.0f / drv; // exact inverse every sample: the shaper stays passive
+            w += wStep;
+        }
 
         // Modulated read positions: integer part m0 = floor(d - 1/2) and fraction in [0.5, 1.5),
         // which keeps the Thiran pole a = (1 - frac) / (1 + frac) in (-0.2, 0.34].
@@ -129,7 +170,12 @@ inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* ou
             Ops::store(tmp + o, og[v] * r);
             const B u = b0[v] * r + z[v];
             z[v] = flushDenormal(b1[v] * r + a1[v] * u);
-            if constexpr (std::is_same_v<Shape, loopshape::Linear>) {
+            if constexpr (Ramp) {
+                const B dv(drv), iv(invDrv);
+                B y = shapeAt(shapeNow, u, dv, iv);
+                if (w > 0.0f) y = y + B(w) * (shapeAt(shapePrev, u, dv, iv) - y); // convex blend: passive
+                sv[v] = y;
+            } else if constexpr (std::is_same_v<Shape, loopshape::Linear>) {
                 sv[v] = u;
             } else {
                 // Dead zone first (D-078): the shaper polynomials would square tiny values into
@@ -177,15 +223,55 @@ inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* ou
         Ops::store(s.ap + o, ap[v]);
         Ops::store(s.lfoCos + o, lc[v]);
         Ops::store(s.lfoSin + o, ls[v]);
+        if constexpr (Ramp) {
+            Ops::store(s.b0 + o, b0[v]);
+            Ops::store(s.b1 + o, b1[v]);
+            Ops::store(s.a1 + o, a1[v]);
+            Ops::store(s.depth + o, depth[v]);
+        }
+    }
+    if constexpr (Ramp) {
+        s.drive = drv;
+        s.invDrive = invDrv;
+        s.prevWeight = w;
     }
     s.pos = pos;
     s.tick = tick;
 }
 
-/// Picks the matrix and loop-shape instantiation once per call.
+/// End of a parameter ramp: every value exactly at its target, the shape crossfade over. A
+/// template on Ops like everything in this file, so the AVX2 unit emits its own copy (D-050).
+template <class Ops>
+inline void endRamp(FdnState& s) noexcept {
+    for (std::size_t i = 0; i < FdnState::kLines; ++i) {
+        s.b0[i] = s.b0Target[i];
+        s.b1[i] = s.b1Target[i];
+        s.a1[i] = s.a1Target[i];
+        s.depth[i] = s.depthTarget[i];
+    }
+    s.drive = s.driveTarget;
+    s.invDrive = 1.0f / s.driveTarget;
+    s.prevShape = s.shape;
+    s.prevWeight = 0.0f;
+    s.prevWeightStep = 0.0f;
+}
+
+/// Picks the matrix and loop-shape instantiation once per call; the ramp instantiation runs first
+/// while a parameter ramp is in progress (D-087).
 template <class Ops>
 inline void run(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
     const bool had = s.matrix == FdnMatrix::Hadamard;
+    if (s.rampLeft > 0) {
+        const std::size_t k = n < s.rampLeft ? n : static_cast<std::size_t>(s.rampLeft);
+        if (had) kernel<Ops, FdnMatrix::Hadamard, loopshape::Linear, true>(s, ring, in, out, k);
+        else kernel<Ops, FdnMatrix::Householder, loopshape::Linear, true>(s, ring, in, out, k);
+        s.rampLeft -= static_cast<std::uint32_t>(k);
+        if (s.rampLeft == 0) endRamp<Ops>(s);
+        in += k;
+        out += k;
+        n -= k;
+        if (n == 0) return;
+    }
     switch (s.shape) {
     case LoopShape::Linear:
         return had ? kernel<Ops, FdnMatrix::Hadamard, loopshape::Linear>(s, ring, in, out, n)

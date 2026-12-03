@@ -52,6 +52,7 @@ void PlateReverb::Line::clear() noexcept {
 
 void PlateReverb::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
+    rampSamples_ = static_cast<std::uint32_t>(std::max(1L, std::lround(kRampSeconds * sampleRate)));
     maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
     wet_.assign(maxBlock_, 0.0f);
     pre_.prepare(sampleRate, kMaxPreDelayMs);
@@ -96,6 +97,23 @@ void PlateReverb::reset() noexcept {
     lfoS_ = 0.0;
     tick_ = 0;
     mix_.snap(mix_.target());
+    // Parameters land on their targets (note-on, prepare): no ramp from stale values.
+    for (Smoothed* v : {&bw_, &decay_, &db0_, &db1_, &da1_, &depth_}) v->snap();
+    rampLeft_ = 0;
+}
+
+void PlateReverb::startRamp() noexcept {
+    const float inv = 1.0f / static_cast<float>(rampSamples_);
+    for (Smoothed* v : {&bw_, &decay_, &db0_, &db1_, &da1_, &depth_}) v->step = (v->target - v->cur) * inv;
+    rampLeft_ = rampSamples_;
+}
+
+void PlateReverb::advanceRamp() noexcept {
+    if (--rampLeft_ == 0) {
+        for (Smoothed* v : {&bw_, &decay_, &db0_, &db1_, &da1_, &depth_}) v->snap();
+        return;
+    }
+    for (Smoothed* v : {&bw_, &decay_, &db0_, &db1_, &da1_, &depth_}) v->cur += v->step;
 }
 
 void PlateReverb::setDecay(float t60Seconds) noexcept {
@@ -116,14 +134,15 @@ void PlateReverb::updateDecay() noexcept {
     // Four decay gains per round trip of the effective loop time: g^4 = 10^(-3 L / T60).
     const double t = t60_;
     const double loop = kLoopSamples * (kLoopCalibration + kLoopCalibrationShort / (t * t)) / kDattorroRate; // s
-    decay_ = static_cast<float>(std::pow(10.0, -0.75 * loop / t60_));
+    decay_.target = static_cast<float>(std::pow(10.0, -0.75 * loop / t60_));
     // One damping shelf per half: DC gain 1, high-frequency gain giving T60 * ratio there.
     const double extra = 1.0 / (static_cast<double>(t60_) * hfRatio_) - 1.0 / t60_;
     const double gHf = std::pow(10.0, -3.0 * 0.5 * loop * extra);
     const ShelfCoefs c = dampingShelf(1.0, gHf, dampingHz_, sr_);
-    db0_ = static_cast<float>(c.b0);
-    db1_ = static_cast<float>(c.b1);
-    da1_ = static_cast<float>(c.a1);
+    db0_.target = static_cast<float>(c.b0);
+    db1_.target = static_cast<float>(c.b1);
+    da1_.target = static_cast<float>(c.a1);
+    startRamp();
 }
 
 void PlateReverb::setDampingFrequency(float hz) noexcept {
@@ -136,15 +155,21 @@ void PlateReverb::setDampingFrequency(float hz) noexcept {
 void PlateReverb::setModulation(float depthMs, float rateHz) noexcept {
     depthMs_ = std::clamp(depthMs, 0.0f, kMaxModDepthMs);
     rateHz_ = std::clamp(rateHz, 0.0f, kMaxModRateHz);
-    depth_ = static_cast<float>(depthMs_ * 1e-3 * sr_);
+    const auto depth = static_cast<float>(depthMs_ * 1e-3 * sr_);
     const double w = 2.0 * std::numbers::pi * rateHz_ / sr_;
     rotC_ = std::cos(w);
     rotS_ = std::sin(w);
+    if (depth == depth_.target) return;
+    depth_.target = depth;
+    startRamp();
 }
 
 void PlateReverb::setBandwidthHz(float hz) noexcept {
     bandwidthHz_ = std::clamp(hz, 20.0f, static_cast<float>(0.45 * sr_));
-    bw_ = static_cast<float>(1.0 - std::exp(-2.0 * std::numbers::pi * bandwidthHz_ / sr_));
+    const auto bw = static_cast<float>(1.0 - std::exp(-2.0 * std::numbers::pi * bandwidthHz_ / sr_));
+    if (bw == bw_.target) return;
+    bw_.target = bw;
+    startRamp();
 }
 
 void PlateReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
@@ -171,21 +196,24 @@ float PlateReverb::allpassModulated(Line& l, float delay, float g, float x, floa
 }
 
 void PlateReverb::process(float* data, std::size_t n) noexcept {
-    const float decay = decay_, db0 = db0_, db1 = db1_, da1 = da1_, bw = bw_;
+    // FTZ/DAZ for the whole call (D-078); the flushes inside the tank stay as the second defence.
+    const ScopedNoDenormals noDenormals;
     const float baseL = static_cast<float>(apLLen_), baseR = static_cast<float>(apRLen_);
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
         float* wet = wet_.data();
         pre_.process(data, wet, m);
         for (std::size_t i = 0; i < m; ++i) {
+            if (rampLeft_ > 0) advanceRamp(); // D-087
+            const float decay = decay_.cur, db0 = db0_.cur, db1 = db1_.cur, da1 = da1_.cur, bw = bw_.cur;
             bwState_ = flushTiny(bwState_ + bw * (wet[i] - bwState_));
             float v = bwState_;
             for (std::size_t k = 0; k < 4; ++k) v = allpass(diff_[k], diffLen_[k], kDiffGain[k], v);
 
             const float fromR = decay * dlR2_.read(dlR2Len_);
             const float fromL = decay * dlL2_.read(dlL2Len_);
-            const float modL = depth_ * static_cast<float>(lfoS_);
-            const float modR = depth_ * static_cast<float>(lfoC_);
+            const float modL = depth_.cur * static_cast<float>(lfoS_);
+            const float modR = depth_.cur * static_cast<float>(lfoC_);
 
             // Left half.
             float a = allpassModulated(apL_, baseL + modL, kDecayDiffusion1, v + fromR, thiranL_);

@@ -8,8 +8,9 @@
 // around the change is the change's own discontinuity.
 //
 // Bound: the stepped change may read at most 6 dB above the ramped reference, plus a -100 dBFS
-// floor for float rounding (both far below a click: an unsmoothed decay step reads about -40 dBFS
-// here). The loop shape is a choice with no ramp between values, so its reference is the larger
+// absolute floor (float rounding, and the corners of a linear ramp, which a 10 ms ramp driven per
+// sample by the test rounds off more). Both are far below a click: an unsmoothed step reads -28 to
+// -67 dBFS here. The loop shape is a choice with no ramp between values, so its reference is the larger
 // high-pass peak of the two shapes held steady over the same window.
 #include "dsp/DistortedReverb.h"
 #include "dsp/FdnReverb.h"
@@ -213,5 +214,123 @@ TEST_CASE("DistortedReverb: a loop shape switch makes no click", "[automation][d
              << ": high-pass peak " << 20.0 * std::log10(std::max(step, 1e-12)) << " dBFS switched, "
              << 20.0 * std::log10(std::max(steady, 1e-12)) << " dBFS for the larger steady shape");
         CHECK(step <= kRatio * steady + kFloor);
+    }
+}
+
+namespace {
+
+/// Changes applied at fixed sample positions: decay, HF damping (restarting the running ramp),
+/// modulation depth, drive, a shape switch and a second one inside that crossfade (deferred).
+template <class R>
+void automate(R& r, std::size_t at) {
+    switch (at) {
+    case 3000: r.setDecay(6.0f); break;
+    case 3200: r.setHfDamping(0.2f); break;
+    case 9000: r.setModulation(1.5f, 0.9f); break;
+    case 15000:
+        if constexpr (requires { r.setDrive(8.0f); }) r.setDrive(8.0f);
+        break;
+    case 15100:
+        if constexpr (requires { r.setShape(LoopShape::HardClip); }) r.setShape(LoopShape::HardClip);
+        break;
+    case 15300:
+        if constexpr (requires { r.setShape(LoopShape::Tanh); }) r.setShape(LoopShape::Tanh);
+        break;
+    default: break;
+    }
+}
+
+constexpr std::size_t kChanges[] = {3000, 3200, 9000, 15000, 15100, 15300};
+constexpr std::size_t kAutomatedLength = 24000;
+
+/// Renders noise in blocks of `block`, split at every change point so each setter lands on the
+/// same sample whatever the block size.
+template <class R>
+std::vector<float> automated(R& r, std::size_t block) {
+    std::vector<float> y(kAutomatedLength);
+    unsigned seed = 21u;
+    for (auto& v : y) {
+        seed = seed * 1664525u + 1013904223u;
+        v = 0.3f * (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f);
+    }
+    std::size_t i = 0;
+    while (i < y.size()) {
+        automate(r, i);
+        std::size_t end = std::min(y.size(), i + block);
+        for (std::size_t c : kChanges)
+            if (c > i && c < end) end = c;
+        r.process(y.data() + i, end - i);
+        i = end;
+    }
+    return y;
+}
+
+void makeDistorted(DistortedReverb& r, simd::Path p) {
+    distortedBase(r);
+    r.setSimdPath(p);
+    r.reset();
+}
+
+void makeFdn(FdnReverb& r, simd::Path p, FdnMatrix m) {
+    fdnBase(r);
+    r.setMatrix(m);
+    r.setSimdPath(p);
+    r.reset();
+}
+
+} // namespace
+
+TEST_CASE("Reverb ramps: scalar, baseline and AVX2 paths agree bit for bit through ramps and a shape crossfade",
+          "[automation][simd][reverb]") {
+    std::vector<float> refD, refH, refO;
+    {
+        DistortedReverb d;
+        makeDistorted(d, simd::Path::Scalar);
+        refD = automated(d, 64);
+        FdnReverb h;
+        makeFdn(h, simd::Path::Scalar, FdnMatrix::Hadamard);
+        refH = automated(h, 64);
+        FdnReverb o;
+        makeFdn(o, simd::Path::Scalar, FdnMatrix::Householder);
+        refO = automated(o, 64);
+    }
+    for (simd::Path p : {simd::Path::Baseline, simd::Path::Avx2}) {
+        if (!simd::isAvailable(p)) continue;
+        INFO("path " << static_cast<int>(p));
+        DistortedReverb d;
+        makeDistorted(d, p);
+        CHECK(automated(d, 64) == refD);
+        FdnReverb h;
+        makeFdn(h, p, FdnMatrix::Hadamard);
+        CHECK(automated(h, 64) == refH);
+        FdnReverb o;
+        makeFdn(o, p, FdnMatrix::Householder);
+        CHECK(automated(o, 64) == refO);
+    }
+}
+
+TEST_CASE("Reverb ramps: output with mid-run parameter changes does not depend on the block size", "[automation][reverb]") {
+    DistortedReverb d0;
+    makeDistorted(d0, simd::best());
+    const auto refD = automated(d0, 64);
+    FdnReverb f0;
+    makeFdn(f0, simd::best(), FdnMatrix::Hadamard);
+    const auto refF = automated(f0, 64);
+    PlateReverb p0;
+    plateBase(p0);
+    p0.reset();
+    const auto refP = automated(p0, 64);
+    for (std::size_t block : {std::size_t{1}, std::size_t{17}, std::size_t{1031}}) {
+        INFO("block " << block);
+        DistortedReverb d;
+        makeDistorted(d, simd::best());
+        CHECK(automated(d, block) == refD);
+        FdnReverb f;
+        makeFdn(f, simd::best(), FdnMatrix::Hadamard);
+        CHECK(automated(f, block) == refF);
+        PlateReverb p;
+        plateBase(p);
+        p.reset();
+        CHECK(automated(p, block) == refP);
     }
 }

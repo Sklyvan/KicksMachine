@@ -15,6 +15,13 @@
 // The delay memory is interleaved (frame t holds the 8 lines' samples for time t), so the write is
 // one aligned 8-float store. Every path runs the same float operations in the same order, so the
 // paths agree bit for bit.
+//
+// Parameter ramp (D-087): while rampLeft > 0 a second instantiation also moves b0, b1, a1, depth
+// and drive linearly to their targets every sample (invDrive = 1 / drive exactly, so the shaper
+// stays passive), and crossfades the loop shaper from prevShape to shape: s = f_new + w (f_old -
+// f_new), w from 1 to 0, a convex blend of two passive shapes, so still passive. Linear
+// interpolation keeps every damping shelf's DC and Nyquist gains (its extremes) between their end
+// values, so the loop gain never exceeds the larger of the two settings during the ramp.
 
 #include "dsp/FeedbackShaper.h"
 #include "dsp/Simd.h"
@@ -45,15 +52,32 @@ struct alignas(32) FdnState {
     alignas(32) float ap[kLines]{};      // Thiran interpolator state (previous read)
     alignas(32) float inGain[kLines]{};
     alignas(32) float outGain[kLines]{};
+    // Parameter ramp (D-087): targets of b0, b1, a1, depth and drive, and per-sample increments
+    // that reach them after rampLeft more samples (the owner sets both). At the end of the ramp the
+    // kernel snaps every value to its target and ends the loop-shape crossfade.
+    alignas(32) float b0Target[kLines]{};
+    alignas(32) float b1Target[kLines]{};
+    alignas(32) float a1Target[kLines]{};
+    alignas(32) float depthTarget[kLines]{};
+    alignas(32) float b0Step[kLines]{};
+    alignas(32) float b1Step[kLines]{};
+    alignas(32) float a1Step[kLines]{};
+    alignas(32) float depthStep[kLines]{};
     // No pointer to the delay memory: the owner passes it on every call, so copying the owner
     // (state and memory together) gives an independent network.
     std::size_t mask = 0;     // ring frames - 1 (a power of two minus one)
     std::size_t pos = 0;      // next frame to write
     std::uint32_t tick = 0;   // sample counter: LFO renormalisation on a fixed grid
+    std::uint32_t rampLeft = 0; // samples left in the parameter ramp (0: values are at their targets)
     FdnMatrix matrix = FdnMatrix::Hadamard;
     LoopShape shape = LoopShape::Linear;
+    LoopShape prevShape = LoopShape::Linear; // crossfaded out while prevWeight > 0
     float drive = 1.0f;
     float invDrive = 1.0f;
+    float driveTarget = 1.0f;
+    float driveStep = 0.0f;
+    float prevWeight = 0.0f;     // weight of prevShape in the loop shaper, ramps to 0
+    float prevWeightStep = 0.0f;
 };
 
 /// out[i] = FDN output for in[i]; out may alias in. `ring` holds s.mask + 1 frames. Any n.

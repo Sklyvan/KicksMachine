@@ -1,6 +1,8 @@
 // FdnReverb and FdnCore (feature P3-DSP-014). DECISIONS D-070 to D-072.
 #include "dsp/FdnReverb.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -30,6 +32,7 @@ constexpr double kInvSqrt8 = 0.35355339059327373;
 
 void FdnCore::prepare(double rate) {
     rate_ = rate;
+    rampSamples_ = static_cast<std::uint32_t>(std::max(1L, std::lround(kRampSeconds * rate)));
     int maxLen = 0;
     for (std::size_t i = 0; i < kLines; ++i) {
         // Nearest prime to the nominal length that no other line uses (searched outwards).
@@ -72,6 +75,49 @@ void FdnCore::reset() noexcept {
         st_.lfoSin[i] = static_cast<float>(std::sin(ph));
         st_.z[i] = 0.0f;
         st_.ap[i] = 0.0f;
+        // Parameters land on their targets (note-on, prepare): no ramp from stale values.
+        st_.b0[i] = st_.b0Target[i];
+        st_.b1[i] = st_.b1Target[i];
+        st_.a1[i] = st_.a1Target[i];
+        st_.depth[i] = st_.depthTarget[i];
+        st_.b0Step[i] = st_.b1Step[i] = st_.a1Step[i] = st_.depthStep[i] = 0.0f;
+    }
+    st_.drive = st_.driveTarget;
+    st_.invDrive = 1.0f / st_.driveTarget;
+    st_.driveStep = 0.0f;
+    st_.shape = st_.prevShape = shapeTarget_;
+    st_.prevWeight = st_.prevWeightStep = 0.0f;
+    st_.rampLeft = 0;
+}
+
+void FdnCore::startRamp() noexcept {
+    // A shape change starts a crossfade unless one is running; then it waits for that one (process).
+    if (st_.prevWeight <= 0.0f && shapeTarget_ != st_.shape) {
+        st_.prevShape = st_.shape;
+        st_.shape = shapeTarget_;
+        st_.prevWeight = 1.0f;
+    }
+    const float inv = 1.0f / static_cast<float>(rampSamples_);
+    for (std::size_t i = 0; i < kLines; ++i) {
+        st_.b0Step[i] = (st_.b0Target[i] - st_.b0[i]) * inv;
+        st_.b1Step[i] = (st_.b1Target[i] - st_.b1[i]) * inv;
+        st_.a1Step[i] = (st_.a1Target[i] - st_.a1[i]) * inv;
+        st_.depthStep[i] = (st_.depthTarget[i] - st_.depth[i]) * inv;
+    }
+    st_.driveStep = (st_.driveTarget - st_.drive) * inv;
+    st_.prevWeightStep = -st_.prevWeight * inv;
+    st_.rampLeft = rampSamples_;
+}
+
+void FdnCore::process(const float* in, float* out, std::size_t n) noexcept {
+    while (n > 0) {
+        const std::size_t k = st_.rampLeft > 0 ? std::min<std::size_t>(n, st_.rampLeft) : n;
+        simd::processFdn(path_, st_, ring_.data(), in, out, k);
+        in += k;
+        out += k;
+        n -= k;
+        // A shape asked for during a crossfade starts on the sample where that crossfade ends.
+        if (st_.rampLeft == 0 && st_.shape != shapeTarget_) startRamp();
     }
 }
 
@@ -104,33 +150,39 @@ void FdnCore::updateDamping() noexcept {
         const double gDc = std::pow(10.0, -3.0 * m / (static_cast<double>(t60_) * rate_));
         const double gHf = std::pow(10.0, -3.0 * m / (static_cast<double>(t60_) * hfRatio_ * rate_));
         const ShelfCoefs c = dampingShelf(gDc, gHf, dampingHz_, rate_);
-        st_.b0[i] = static_cast<float>(c.b0);
-        st_.b1[i] = static_cast<float>(c.b1);
-        st_.a1[i] = static_cast<float>(c.a1);
+        st_.b0Target[i] = static_cast<float>(c.b0);
+        st_.b1Target[i] = static_cast<float>(c.b1);
+        st_.a1Target[i] = static_cast<float>(c.a1);
     }
+    startRamp();
 }
 
 void FdnCore::setModulation(float depthMs, float rateHz) noexcept {
     depthMs_ = std::clamp(depthMs, 0.0f, kMaxModDepthMs);
     rateHz_ = std::clamp(rateHz, 0.0f, kMaxModRateHz);
+    const auto depth = static_cast<float>(depthMs_ * 1e-3 * rate_);
+    const bool depthChanged = depth != st_.depthTarget[0];
     for (std::size_t i = 0; i < kLines; ++i) {
-        st_.depth[i] = static_cast<float>(depthMs_ * 1e-3 * rate_);
+        st_.depthTarget[i] = depth;
         const double w = 2.0 * std::numbers::pi * rateHz_ * kRateFactor[i] / rate_;
         st_.rotCos[i] = static_cast<float>(std::cos(w));
         st_.rotSin[i] = static_cast<float>(std::sin(w));
     }
+    if (depthChanged) startRamp();
 }
 
 void FdnCore::setLoopShape(LoopShape s, float drive) noexcept {
-    st_.shape = s;
-    st_.drive = std::max(drive, 1.0f);
-    st_.invDrive = 1.0f / st_.drive;
+    const float d = std::max(drive, 1.0f);
+    if (d == st_.driveTarget && s == shapeTarget_) return;
+    st_.driveTarget = d;
+    shapeTarget_ = s;
+    startRamp();
 }
 
 double FdnCore::designT60(double hz) const noexcept {
     double rate = 0.0; // mean decay in dB per second
     for (std::size_t i = 0; i < kLines; ++i) {
-        const ShelfCoefs c{st_.b0[i], st_.b1[i], st_.a1[i]};
+        const ShelfCoefs c{st_.b0Target[i], st_.b1Target[i], st_.a1Target[i]};
         const double mag = c.magnitude(hz, rate_);
         rate += -20.0 * std::log10(mag) * rate_ / len_[i];
     }
@@ -155,6 +207,8 @@ void FdnReverb::reset() noexcept {
 void FdnReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
 
 void FdnReverb::process(float* data, std::size_t n) noexcept {
+    // FTZ/DAZ for the whole call (D-078); the flushes inside the loop stay as the second defence.
+    const ScopedNoDenormals noDenormals;
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
         float* wet = wet_.data();

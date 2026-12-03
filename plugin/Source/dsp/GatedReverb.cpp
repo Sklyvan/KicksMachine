@@ -1,6 +1,7 @@
 // GatedReverb (feature P3-DSP-016). DECISIONS D-077.
 #include "dsp/GatedReverb.h"
 
+#include "dsp/Denormals.h"
 #include "dsp/Simd.h"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ void GatedReverb::finish(float* data, std::size_t m) noexcept {
 }
 
 void GatedReverb::process(float* data, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-078
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
         reverb_.process(data, m);
@@ -62,6 +64,7 @@ void GatedReverb::process(float* data, std::size_t n) noexcept {
 }
 
 void GatedReverb::process(float* data, const float* gateGain, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-078
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
         reverb_.process(data, m);

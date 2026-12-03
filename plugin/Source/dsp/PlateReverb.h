@@ -11,6 +11,9 @@
 // tank half (ReverbDamping.h) gives T60 * ratio above its transition frequency. Modulated
 // allpasses read with first-order Thiran allpass interpolation (lossless, as Dattorro advises).
 // Scalar (serial structure). Mono in place, 100% wet capable.
+// Parameter changes never step (D-087): the decay gain, the damping shelf, the modulation depth and
+// the input bandwidth move to their new values over kRampSeconds (10 ms), per sample; reset() and
+// prepare() land on the targets at once.
 
 #include "dsp/ParamRamp.h"
 #include "dsp/PreDelay.h"
@@ -18,6 +21,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace km::dsp {
@@ -31,6 +35,7 @@ public:
     static constexpr float kMaxModRateHz = 4.0f;
     static constexpr float kMaxPreDelayMs = 100.0f;
     static constexpr float kDefaultDampingHz = 3000.0f;
+    static constexpr double kRampSeconds = 0.010; // parameter ramp (D-087)
 
     /// Allocates; call off the audio thread.
     void prepare(double sampleRate, int maxBlock);
@@ -47,7 +52,8 @@ public:
     /// In place, mono, any n.
     void process(float* data, std::size_t n) noexcept;
 
-    float decayGain() const noexcept { return decay_; }
+    /// Tank decay gain for the current settings (the value a running ramp ends on).
+    float decayGain() const noexcept { return decay_.target; }
 
 private:
     /// Ring buffer delay with power-of-two size; read(k) is the sample written k steps ago.
@@ -67,6 +73,18 @@ private:
     float allpassModulated(Line& l, float delay, float g, float x, float& thiran) noexcept;
     void updateDecay() noexcept;
 
+    /// A value that moves linearly to its target over the shared ramp (D-087).
+    struct Smoothed {
+        float cur = 0.0f, target = 0.0f, step = 0.0f;
+        void snap() noexcept {
+            cur = target;
+            step = 0.0f;
+        }
+    };
+    /// Restarts the ramp of every smoothed value from where it is to its target.
+    void startRamp() noexcept;
+    void advanceRamp() noexcept;
+
     double sr_ = 48000.0;
     std::size_t maxBlock_ = 1;
     PreDelay pre_;
@@ -79,11 +97,13 @@ private:
     std::size_t apRLen_ = 0, dlR1Len_ = 0, apR2Len_ = 0, dlR2Len_ = 0;
     std::array<std::size_t, 14> taps_{};
 
-    float bw_ = 0.8f, bwState_ = 0.0f;
+    Smoothed bw_{0.8f, 0.8f}, decay_{0.5f, 0.5f}, db0_{1.0f, 1.0f}, db1_, da1_, depth_;
+    std::uint32_t rampLeft_ = 0, rampSamples_ = 480;
+    float bwState_ = 0.0f;
     float thiranL_ = 0.0f, thiranR_ = 0.0f;
-    float decay_ = 0.5f, db0_ = 1.0f, db1_ = 0.0f, da1_ = 0.0f, dampL_ = 0.0f, dampR_ = 0.0f;
+    float dampL_ = 0.0f, dampR_ = 0.0f;
     float t60_ = 2.0f, hfRatio_ = 1.0f, dampingHz_ = kDefaultDampingHz, bandwidthHz_ = 12000.0f;
-    float depth_ = 0.0f, depthMs_ = 0.5f, rateHz_ = 1.0f;
+    float depthMs_ = 0.5f, rateHz_ = 1.0f;
     double lfoC_ = 1.0, lfoS_ = 0.0, rotC_ = 1.0, rotS_ = 0.0;
     std::size_t tick_ = 0;
     ParamRamp mix_{1.0f};

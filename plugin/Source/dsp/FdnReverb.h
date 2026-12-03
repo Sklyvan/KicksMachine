@@ -14,6 +14,11 @@
 //
 // FdnCore is the network alone, at any rate: DistortedReverb runs it oversampled with a loop
 // shaper (P3-DSP-015).
+//
+// Parameter changes never step (D-087): decay, HF damping, damping frequency, modulation depth,
+// drive and the loop shape move to their new values over kRampSeconds (10 ms), per sample, on
+// every path; the modulation rate turns the LFO phasor, so it changes without a jump anyway.
+// reset() and prepare() land on the targets at once.
 
 #include "dsp/FdnKernels.h"
 #include "dsp/FeedbackShaper.h"
@@ -24,6 +29,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace km::dsp {
@@ -41,6 +47,8 @@ public:
     static constexpr float kMaxModDepthMs = 2.0f;
     static constexpr float kMaxModRateHz = 8.0f;
     static constexpr float kDefaultDampingHz = 3000.0f;
+    /// Length of the parameter ramp (D-087), the same time at every rate.
+    static constexpr double kRampSeconds = 0.010;
     /// Nominal line lengths; prepare() rounds each to a distinct prime number of samples.
     static constexpr std::array<double, kLines> kLineMs = {7.1, 9.3, 11.9, 14.6, 18.1, 23.3, 29.6, 37.9};
 
@@ -54,21 +62,27 @@ public:
     void setModulation(float depthMs, float rateHz) noexcept;
     void setMatrix(FdnMatrix m) noexcept { st_.matrix = m; }
     /// Loop shaper with drive >= 1 (feedback-safe shapes only, see FeedbackShaper.h). Only for an
-    /// oversampled core (DistortedReverb): a shaper at the base rate would alias.
+    /// oversampled core (DistortedReverb): a shaper at the base rate would alias. Both ramp over
+    /// kRampSeconds; a shape asked for during a shape crossfade starts when that one ends.
     void setLoopShape(LoopShape s, float drive) noexcept;
     void setSimdPath(simd::Path p) noexcept { path_ = simd::resolve(p); }
 
     /// out may alias in. Any n.
-    void process(const float* in, float* out, std::size_t n) noexcept { simd::processFdn(path_, st_, ring_.data(), in, out, n); }
+    void process(const float* in, float* out, std::size_t n) noexcept;
+    /// True while a parameter ramp or a shape crossfade is running.
+    bool ramping() const noexcept { return st_.rampLeft > 0; }
 
     int lineLength(int i) const noexcept { return len_[static_cast<std::size_t>(i)]; }
     double rate() const noexcept { return rate_; }
     float decay() const noexcept { return t60_; }
-    /// T60 the damping filters give at `hz` (mean decay rate over the lines), for tests and UI.
+    /// T60 the damping filters give at `hz` (mean decay rate over the lines) once any running
+    /// ramp has ended, for tests and UI.
     double designT60(double hz) const noexcept;
 
 private:
     void updateDamping() noexcept;
+    /// Starts (or restarts) the ramp from the current values to the targets (D-087).
+    void startRamp() noexcept;
 
     double rate_ = 48000.0;
     std::array<int, kLines> len_{};
@@ -76,6 +90,8 @@ private:
     simd::FdnState st_{};
     simd::Path path_ = simd::best();
     float t60_ = 1.0f, hfRatio_ = 1.0f, dampingHz_ = kDefaultDampingHz, depthMs_ = 0.0f, rateHz_ = 0.7f;
+    LoopShape shapeTarget_ = LoopShape::Linear;
+    std::uint32_t rampSamples_ = 480;
 };
 
 class FdnReverb {
