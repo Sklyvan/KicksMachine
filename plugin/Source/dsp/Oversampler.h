@@ -18,7 +18,7 @@
 // Precondition: the caller holds FTZ and DAZ (ScopedNoDenormals) around upsample() and
 // downsample(). The IIR allpass sections are recursive and carry no anti-denormal offset: without
 // FTZ/DAZ their state decays into subnormals after a burst and stays there (a limit cycle near
-// 1e-45 at 20x to 30x the CPU). NonlinearStage::process holds the guard itself. Debug builds
+// 1e-45 at 22x to 31x the CPU). NonlinearStage::process holds the guard itself. Debug builds
 // assert the precondition on x86 (MXCSR); elsewhere the check is a no-op.
 //
 // The designs are normalised: at 48 kHz the passband is 20 kHz and nothing folds into 0 to 20 kHz;

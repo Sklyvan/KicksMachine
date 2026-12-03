@@ -2225,6 +2225,36 @@
       "passes": false
     },
     {
+      "id": "P3-DSP-026C",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-026"
+      ],
+      "description": "Aliasing and passband at 44.1 kHz: the normalised half-band designs end their passband at 18.4 kHz there, so the unprotected band (18.4 to 22.05 kHz) falls inside the 1 to 20 kHz sweep. Either designs with a 20 kHz passband at every supported rate, or a logged decision on a rate-dependent analysis band (docs/BLOCKERS.md NOTE P3-DSP-026C).",
+      "acceptance_tests": [
+        "ctest -L aliasing runs the 1 kHz to 20 kHz sweep at 0 dBFS at 44.1 kHz for every base shaper in every render quality (unity and +12 dB drive): aliased energy up to 20 kHz below -80 dBFS reference and below -60 dBFS live",
+        "Oversampler round trip at 44.1 kHz is flat within 0.1 dB up to 20 kHz in every render quality, or the logged decision states the analysis band and the test checks it"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-026D",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-026",
+        "P3-ENG-AA01"
+      ],
+      "description": "Aliasing at +24 dB drive: the 1 to 20 kHz sweep misses its limits at +24 dB in Live HQ (hard -53.7, tanh -57.1, cubic -52.1, sine fold -55.5 dBFS) and reference (hard -76.7, tanh -79.3, cubic -75.8). Either meet the gate at +24 dB, or log a decision that limits the 20 kHz gate to +12 dB and relies on the kick-band gate (20 Hz to 5 kHz) above it (docs/BLOCKERS.md NOTE P3-DSP-026D).",
+      "acceptance_tests": [
+        "ctest -L aliasing runs the 1 kHz to 20 kHz sweep at 0 dBFS at +24 dB drive for every shaper in the reference and live renderers: aliased energy up to 20 kHz below -80 dBFS reference and below -60 dBFS live, or the logged decision and the kick-band gate at every drive pass instead"
+      ],
+      "passes": false
+    },
+    {
       "id": "P3-DSP-027",
       "phase": "P3",
       "area": "dsp",
