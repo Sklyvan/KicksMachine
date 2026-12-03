@@ -109,7 +109,16 @@ public:
     /// Diagnostics: base-note samples the current note's repitch streams have rendered so far.
     [[nodiscard]] std::int64_t repitchBaseSamplesRendered() const noexcept;
 
+    /// Shared retrigger hits (D-084): the hits of one note are the same punch instance at different
+    /// start times, so the first hit is rendered and the others replay its output from a history
+    /// ring, delayed. Bit-identical to rendering every hit; on by default. Off is for tests and
+    /// diagnostics only. Takes effect at the next note-on.
+    void setSharedHits(bool on) noexcept { sharedHits_ = on; }
+
     static constexpr int kMaxRetriggers = 8;           ///< retrig.count upper bound
+    /// Shared-hit history per core (samples, power of two): hits share a render while the last one
+    /// starts at most kHitHistory - kSubBlock samples after the first (1.36 s at 48 kHz).
+    static constexpr std::size_t kHitHistory = std::size_t{1} << 16;
     static constexpr double kMaxRepitchSemitones = 24; ///< varispeed range; the rest moves the base note
     /// Live qualities (Eco, Live, LiveHq) varispeed upwards by at most an octave; the rest moves the
     /// base note. Pitching up costs the ratio in base synthesis and kernel taps (D-083). Reference
@@ -159,6 +168,12 @@ private:
         std::int64_t layerPos = 0;  ///< layer-time index of the next sub-block (0 at note-on)
         std::int64_t renderPos = 0; ///< output-time index of the next rendered sample (negative while priming)
         std::int64_t lengthSamples = 0;
+        // Shared retrigger hits (D-084): hits[0] renders and records its output by hit-local time;
+        // hits[1..] add it back delayed.
+        bool shareHits = false;
+        std::int64_t hitWritten = 0; ///< hit-local samples of hits[0] recorded so far
+        std::int64_t hitAmpLen = 0;  ///< samples until a direct (not repitched) hit's envelope ends
+        std::vector<float> hitHist;  ///< kHitHistory samples, sized in prepare()
         std::array<float, kSubBlock> pending{};
         std::size_t pendingPos = kSubBlock;
 
@@ -173,10 +188,19 @@ private:
     void startCore(Core& c, int midiNote, int velocity) noexcept;
     void resetCore(Core& c) noexcept;
     void renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept;
-    /// Adds the instance's next sub-block into out; returns false once it has finished for good.
-    bool renderInstance(LayerInst& L, std::int64_t layerPos, float* out) noexcept;
-    void renderSubBlock(Core& c, float* out) noexcept;
+    /// Adds the instance's next len samples (len <= kSubBlock) into out; returns false once it has
+    /// finished for good. The rendered samples stay in instBuf_[0, instLen_), placed at out + instOff_.
+    bool renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept;
+    /// Shared hit: adds hits[0]'s recorded output, delayed to H's start; same result and return
+    /// value as renderInstance(H, ...) would give.
+    bool addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept;
+    /// Renders the core's next n samples (n <= kSubBlock; shorter only for latency priming).
+    void renderSubBlock(Core& c, float* out, std::size_t n = kSubBlock) noexcept;
+    /// True once the instance can no longer contribute (envelope done and, repitched, read past).
+    [[nodiscard]] bool instanceDone(const LayerInst& L) const noexcept;
     void renderCore(Core& c, float* out, std::size_t n) noexcept;
+    /// Repitch work ahead of need on the core's sounding instances (output unchanged, D-084).
+    void prefetchCore(Core& c, std::size_t n) noexcept;
 
     ParamValues params_;
     double sampleRate_ = 48000.0;
@@ -190,6 +214,7 @@ private:
     int bucket_ = 0;
     double endFadeSamples_ = 240.0;
     std::uint64_t subBlocks_ = 0;
+    bool sharedHits_ = true;
 
     std::vector<float> fadeBuf_; ///< old core's output for the current process() call; sized in prepare()
     std::size_t fadeLen_ = 0;
@@ -207,6 +232,8 @@ private:
     std::array<float, kSubBlock> freqBuf_{};
     std::array<float, kSubBlock> oscBuf_{};
     std::array<float, kSubBlock> instBuf_{};
+    std::size_t instOff_ = 0; ///< renderInstance(): where instBuf_ was added in out
+    std::size_t instLen_ = 0; ///< renderInstance(): samples rendered (0 if none)
 };
 
 } // namespace km::engine

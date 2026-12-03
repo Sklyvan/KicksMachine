@@ -413,3 +413,95 @@ TEST_CASE("note-on cost stays bounded with repitch and retrigger", "[voice][repi
         CHECK(busy->repitchBaseSamplesRendered() <= 2048); // ring lookahead only, not the whole layer
     }
 }
+
+namespace {
+/// Overlapping notes (crossfades included) through process() in host blocks of `block` samples.
+std::vector<float> playSequence(const ParamValues& v, km::dsp::RenderQuality q, std::size_t block, bool shared) {
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kSr, 512, q);
+    voice->setSharedHits(shared);
+    voice->setParams(v);
+    voice->setTempo(150.0);
+    constexpr std::size_t kTotal = 60000;
+    constexpr std::size_t kNotes[] = {0, 2544, 16944, 31000}; // 53 ms, then 300 ms apart, then 292 ms
+    constexpr int kKeys[] = {65, 29, 50, 41};                 // up an octave, down, fractional, identity
+    std::vector<float> x(kTotal);
+    std::size_t next = 0;
+    for (std::size_t pos = 0; pos < kTotal;) {
+        if (next < std::size(kNotes) && pos == kNotes[next]) {
+            voice->noteOn(kKeys[next], 100);
+            ++next;
+        }
+        std::size_t n = std::min(block, kTotal - pos);
+        if (next < std::size(kNotes)) n = std::min(n, kNotes[next] - pos);
+        voice->process(x.data() + pos, n);
+        pos += n;
+    }
+    return x;
+}
+} // namespace
+
+TEST_CASE("shared retrigger hits are bit-identical to rendering every hit", "[voice][retrigger]") {
+    // D-084: the hits of a note are one punch instance started at different times, so the voice
+    // renders the first and replays it delayed for the others. That must not change a single bit:
+    // repitched up, down and not at all, direct hits, every quality, any host block size, across
+    // crossfades, and past the history ring's wrap and its size limit (then each hit renders).
+    auto repitched = [](float offsetBeats) {
+        ParamValues v; // every layer on and repitched, bus clip on (default), long holds
+        for (auto l : {Layer::Tok, Layer::Tick, Layer::Punch, Layer::Tail, Layer::Rumble, Layer::Noise}) {
+            v.set(pid::layer(l, LayerSlot::Enabled), 1.0f);
+            v.set(pid::layer(l, LayerSlot::AmpHold), 2000.0f);
+            if (l == Layer::Noise) continue;
+            v.set(pid::layer(l, LayerSlot::Repitch), 1.0f);
+            v.set(pid::layer(l, LayerSlot::KeyTrack), 1.0f);
+            v.set(pid::layer(l, LayerSlot::FixedNote), 41.0f);
+        }
+        v.set(pid::retrig(RetrigSlot::Enabled), 1.0f);
+        v.set(pid::retrig(RetrigSlot::Count), 8.0f);
+        v.set(pid::retrig(RetrigSlot::OffsetBeats), offsetBeats);
+        v.set(pid::retrig(RetrigSlot::Pitch), 5.0f);
+        return v;
+    };
+    auto direct = retriggerPatch(true, 8, 0.03125f, -6.0f, 0.0f); // plain hits, not repitched
+    direct.set(pid::layer(Layer::Punch, LayerSlot::AmpDecay), 30.0f);
+    struct Case {
+        const char* name;
+        ParamValues v;
+    };
+    // 1/32 beat: all 8 hits overlap; 1/4 beat: 0.7 s from first to last hit, the ring wraps; 1/2
+    // beat: 1.4 s, beyond the ring, so every hit renders itself.
+    const Case cases[] = {{"repitched 1/32", repitched(0.03125f)}, {"repitched 1/4", repitched(0.25f)},
+                          {"repitched 1/2", repitched(0.5f)},      {"direct", direct},
+                          {"busy", busyPatch()}};
+    for (const auto& c : cases) {
+        for (auto q : {km::dsp::RenderQuality::Live, km::dsp::RenderQuality::Eco, km::dsp::RenderQuality::Reference}) {
+            INFO(c.name << ", quality " << static_cast<int>(q));
+            const auto separate = playSequence(c.v, q, 64, false);
+            CHECK(km::test::allFinite(separate));
+            for (std::size_t block : {std::size_t{1}, std::size_t{17}, std::size_t{64}, std::size_t{128}}) {
+                INFO("block " << block);
+                CHECK(playSequence(c.v, q, block, true) == separate);
+            }
+        }
+    }
+    // And it saves the work: only the first hit's repitch stream renders. After 200 ms (every hit
+    // has started), eight shared hits have pulled exactly the base samples of one hit.
+    auto baseSamples = [&](int count, bool shared) {
+        auto v = repitched(0.03125f);
+        v.set(pid::retrig(RetrigSlot::Count), static_cast<float>(count));
+        auto voice = std::make_unique<KickVoice>();
+        voice->prepare(kSr, 512, km::dsp::RenderQuality::Live);
+        voice->setSharedHits(shared);
+        voice->setParams(v);
+        voice->setTempo(150.0);
+        voice->noteOn(65, 100);
+        std::vector<float> x(9600);
+        voice->processTimbre(x.data(), x.size());
+        return voice->repitchBaseSamplesRendered();
+    };
+    const auto one = baseSamples(1, true);
+    INFO("base samples: one hit " << one << ", eight shared " << baseSamples(8, true) << ", eight separate "
+                                  << baseSamples(8, false));
+    CHECK(baseSamples(8, true) == one);
+    CHECK(baseSamples(8, false) > one + 7 * 2 * 4800); // seven more streams, ratio 2, 100 ms or more each
+}

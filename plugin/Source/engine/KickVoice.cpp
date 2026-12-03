@@ -61,6 +61,7 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
         if (usesHqSwitch(quality_)) c.clipHq.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
         c.hq = false;
         c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, 3)));
+        c.hitHist.assign(kHitHistory, 0.0f);
     }
     endFadeSamples_ = std::max(1.0, kEndFadeSeconds * sampleRate_);
     fadeBuf_.assign(static_cast<std::size_t>(std::ceil(kMaxDeclickSeconds * sampleRate_)) + 1, 0.0f);
@@ -85,6 +86,8 @@ void KickVoice::resetCore(Core& c) noexcept {
     c.fracX1 = c.fracY1 = 0.0f;
     c.active = false;
     c.pendingPos = kSubBlock;
+    c.shareHits = false;
+    c.hitWritten = 0;
 }
 
 void KickVoice::reset() noexcept {
@@ -248,6 +251,14 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
         const double end = startInstance(H, Layer::Punch, midiNote, hitSemis, hitGain, startAt);
         lengthSec = std::max(lengthSec, static_cast<double>(startAt) / sampleRate_ + end);
     }
+    // Every hit is the same punch instance (same note, pitch offset, level and envelopes), only
+    // started later, so its samples by hit-local time are those of the first hit (D-084).
+    c.hitWritten = 0;
+    c.hitAmpLen = hits > 0 ? static_cast<std::int64_t>(c.hits[0].amp.samplesToFinish()) : 0;
+    c.shareHits = sharedHits_ && hits >= 2 && !c.hitHist.empty() &&
+                  c.hits[static_cast<std::size_t>(hits - 1)].startAt - c.hits[0].startAt +
+                          static_cast<std::int64_t>(kSubBlock) <=
+                      static_cast<std::int64_t>(kHitHistory);
 
     auto& N = c.noise;
     N.on = p.getBool(pid::layer(Layer::Noise, LayerSlot::Enabled));
@@ -303,10 +314,13 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
     c.layerPos = 0;
     c.renderPos = -static_cast<std::int64_t>(drop);
     c.pendingPos = kSubBlock;
+    // Priming renders exactly the dropped latency samples, in chunks of at most kSubBlock, so the
+    // core's 32-sample grid then starts on output sample 0. Every stage runs sample by sample, so the
+    // chunk sizes do not change the samples; a whole first sub-block would add up to 31 samples of
+    // render to the note-on block (D-084).
     while (drop > 0) {
-        renderSubBlock(c, c.pending.data());
         const std::size_t take = std::min(drop, kSubBlock);
-        c.pendingPos = take;
+        renderSubBlock(c, c.pending.data(), take);
         drop -= take;
     }
 }
@@ -322,30 +336,65 @@ void KickVoice::renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept {
     if (L.baseEnd < 0 && L.amp.finished()) L.baseEnd = L.baseRendered;
 }
 
-bool KickVoice::renderInstance(LayerInst& L, std::int64_t layerPos, float* out) noexcept {
-    constexpr auto n = static_cast<std::int64_t>(kSubBlock);
-    if (!L.on) return false;
-    if (L.startAt >= layerPos + n) return true; // a retrigger hit still to come
+bool KickVoice::instanceDone(const LayerInst& L) const noexcept {
     if (L.repitch) {
         // Finished once the base envelope has ended and the kernel has read past its last sample.
         const double halfWidth = 0.5 * static_cast<double>(kernel_->taps()) * std::max(1.0, L.rp.ratio());
-        if (L.baseEnd >= 0 && L.rp.position() > static_cast<double>(L.baseEnd) + halfWidth) return false;
-    } else if (L.amp.finished()) {
-        return false; // finished layers cost nothing
+        return L.baseEnd >= 0 && L.rp.position() > static_cast<double>(L.baseEnd) + halfWidth;
     }
+    return L.amp.finished(); // finished layers cost nothing
+}
+
+bool KickVoice::renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept {
+    const auto n = static_cast<std::int64_t>(len);
+    if (!L.on) return false;
+    if (L.startAt >= layerPos + n) return true; // a retrigger hit still to come
+    if (instanceDone(L)) return false;
     const auto off = static_cast<std::size_t>(std::max<std::int64_t>(0, L.startAt - layerPos));
-    const std::size_t m = kSubBlock - off;
+    const std::size_t m = len - off;
     if (L.repitch) {
         L.rp.process([this, &L](float* d, std::size_t k) { renderSynth(L, d, k); }, instBuf_.data(), m);
     } else {
         renderSynth(L, instBuf_.data(), m);
     }
     for (std::size_t i = 0; i < m; ++i) out[off + i] += instBuf_[i];
+    instOff_ = off;
+    instLen_ = m;
     return true;
 }
 
-void KickVoice::renderSubBlock(Core& c, float* out) noexcept {
-    constexpr std::size_t n = kSubBlock;
+bool KickVoice::addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept {
+    // The same decisions renderInstance(H) would take, from H's own hit-local time tau (the outputs
+    // it would have produced): hits[0] is ahead of H by their start difference, so it has already
+    // recorded H's samples for this sub-block.
+    const auto n = static_cast<std::int64_t>(len);
+    if (!H.on) return false;
+    if (H.startAt >= c.layerPos + n) return true; // still to come
+    const std::int64_t tau = std::max<std::int64_t>(0, c.layerPos - H.startAt);
+    const LayerInst& first = c.hits[0];
+    if (H.repitch) {
+        // instanceDone() at count = tau. If hits[0] does not know its envelope end yet, neither would
+        // H (it pulls no further ahead than hits[0] has), so H is not done.
+        const double halfWidth = 0.5 * static_cast<double>(kernel_->taps()) * std::max(1.0, H.rp.ratio());
+        if (first.baseEnd >= 0 &&
+            static_cast<double>(tau) * H.rp.ratio() > static_cast<double>(first.baseEnd) + halfWidth)
+            return false;
+    } else if (tau >= c.hitAmpLen) {
+        return false; // amp.finished() after tau samples
+    }
+    const auto off = static_cast<std::size_t>(std::max<std::int64_t>(0, H.startAt - c.layerPos));
+    // Past what hits[0] recorded (it has finished), H's samples are exact zeros: adding them changes
+    // nothing, so they are skipped.
+    const auto m = static_cast<std::size_t>(
+        std::clamp<std::int64_t>(c.hitWritten - tau, 0, static_cast<std::int64_t>(len - off)));
+    const float* hist = c.hitHist.data();
+    constexpr std::size_t mask = kHitHistory - 1;
+    for (std::size_t i = 0; i < m; ++i)
+        out[off + i] += hist[static_cast<std::size_t>(tau + static_cast<std::int64_t>(i)) & mask];
+    return true;
+}
+
+void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept {
     std::fill_n(out, n, 0.0f);
     if (!c.active) return;
     if (c.renderPos >= c.lengthSamples) {
@@ -354,8 +403,25 @@ void KickVoice::renderSubBlock(Core& c, float* out) noexcept {
     }
     ++subBlocks_;
     bool sounding = false;
-    for (auto& L : c.layers) sounding = renderInstance(L, c.layerPos, out) || sounding;
-    for (auto& H : c.hits) sounding = renderInstance(H, c.layerPos, out) || sounding;
+    for (auto& L : c.layers) sounding = renderInstance(L, c.layerPos, out, n) || sounding;
+    if (c.shareHits) {
+        // hits[0] renders and records by hit-local time; the others replay it delayed (D-084): the
+        // same values added in the same order as rendering every hit.
+        auto& first = c.hits[0];
+        instLen_ = 0;
+        sounding = renderInstance(first, c.layerPos, out, n) || sounding;
+        if (instLen_ > 0) {
+            const std::int64_t tau = c.layerPos + static_cast<std::int64_t>(instOff_) - first.startAt;
+            float* hist = c.hitHist.data();
+            constexpr std::size_t mask = kHitHistory - 1;
+            for (std::size_t i = 0; i < instLen_; ++i)
+                hist[static_cast<std::size_t>(tau + static_cast<std::int64_t>(i)) & mask] = instBuf_[i];
+            c.hitWritten = tau + static_cast<std::int64_t>(instLen_);
+        }
+        for (std::size_t k = 1; k < c.hits.size(); ++k) sounding = addSharedHit(c, c.hits[k], out, n) || sounding;
+    } else {
+        for (auto& H : c.hits) sounding = renderInstance(H, c.layerPos, out, n) || sounding;
+    }
     auto& N = c.noise;
     if (N.on && !N.amp.finished()) {
         sounding = true;
@@ -437,8 +503,28 @@ void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept {
 
 void KickVoice::processTimbre(float* out, std::size_t n) noexcept { renderCore(cores_[cur_], out, n); }
 
+void KickVoice::prefetchCore(Core& c, std::size_t n) noexcept {
+    // Repitch work ahead of need (D-084). Each instance may advance by its own n (what the next
+    // block will consume: same work, done earlier) plus a share of a core-wide extra 2 n while its
+    // lookahead fills, so a steady block costs at most its own work plus 2 n outputs' worth.
+    const auto own = static_cast<std::int64_t>(n);
+    auto extra = static_cast<std::int64_t>(2 * n);
+    auto run = [&](LayerInst& L) {
+        if (!L.on || !L.repitch || L.startAt >= c.layerPos || instanceDone(L)) return;
+        const std::int64_t used =
+            L.rp.prefetch([this, &L](float* d, std::size_t k) { renderSynth(L, d, k); }, own + extra);
+        extra -= std::max<std::int64_t>(0, used - own);
+    };
+    for (auto& L : c.layers) run(L);
+    for (std::size_t k = 0; k < (c.shareHits ? 1 : c.hits.size()); ++k) run(c.hits[k]); // shared: hits[0] only
+}
+
 void KickVoice::process(float* out, std::size_t n) noexcept {
+    // Crossfade blocks render two cores; steady blocks also do some of the current core's future
+    // repitch work, so the outgoing core has little left to do when the next note-on fades it out.
+    const bool steady = fadePos_ >= fadeLen_;
     renderCore(cores_[cur_], out, n);
+    if (steady) prefetchCore(cores_[cur_], n);
     const float g = playbackGain_;
     std::size_t i = 0;
     if (fadePos_ < fadeLen_) {
