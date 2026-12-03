@@ -79,3 +79,16 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** all names (false positives on ordinary words).
 - **Why:** `scripts/privacy_scan.py` matches entries as substrings of committed text.
 - **Revert:** n/a.
+
+## D-023 Retroactive contracts for PR #2 (kicklab scan and classify): how the acceptance text is read
+- **Decision:** the contracts for P0-ANA-001, P0-ANA-002, P2-ANA-001 to P2-ANA-010, P2-PRV-001, P2-PRV-002 and P2-DOC-001 in `docs/contracts/` were written after the code. They map each acceptance test to existing pytest names and list every gap; no `passes` flag changes because of them, and the missing tests are written before the evaluator runs. Readings fixed here:
+  1. "Identical final parquet" (P2-ANA-002): the read-back frames are equal including row order and dtypes, so the cache is saved sorted by relative path. Byte identity is not required.
+  2. "One canonical entry with 3 links" (P2-ANA-003): one row with an empty `dup_of` whose content has 3 members, itself plus two rows pointing to its id.
+  3. The property test of P2-ANA-007 is a seeded generator over names built from the YAML keywords, at least 500 cases, with no new dependency.
+  4. Every BRIEF 4 catalogue style gets at least one direct keyword; labels reached only through a combination rule (uptempo zaag, industrial hardcore) also get an explicit phrase keyword, and a `color_zaag` combination label is added.
+  5. P0-ANA-001: `analyze`, `targets`, `fit` and `report` are registered as subcommands that exit with code 2 and a "not implemented" message until their features land. The smoke test per subcommand is `<subcommand> --help` exiting 0, plus one fixture run for `scan` and `classify`.
+  6. An "unreadable" record (P0-ANA-002) is a scan row whose `error` starts with `open:` or `decode:`, plus one warning log line per file that names the exception type only.
+  7. Enharmonics (P2-ANA-008): both spellings parse to the token as written, and a pitch-class comparison (0 to 11) treats them as equal.
+- **Alternatives:** flip the features on the existing tests (weakens the acceptance text, BRIEF 0.8); add `hypothesis` for the property test (one more pinned dependency).
+- **Why:** CLAUDE.md "Picking up work" step 4 puts the contract and failing tests before the implementation. PR #2 skipped the contract, so the gaps are recorded instead of hidden.
+- **Revert:** delete the contracts and this entry; no code depends on them.
