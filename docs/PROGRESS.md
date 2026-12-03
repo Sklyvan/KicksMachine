@@ -18,6 +18,9 @@
 3. Exclude the `gh-pages` branch from push-triggered workflows.
 4. Branch ruleset on `main` once all required checks are green.
 
+## Queued for bench code owners (DSP PRs)
+- `bench/bench_dsp.cpp` `main()`: honour `KM_BENCH_REPORT_ONLY=1` (set by `bench.yml`, D-140): print the budget verdicts but exit 0. Without the variable keep exiting 1 when a gated benchmark is over budget (reference machine, local runs).
+
 ## Open issues
 - Dependabot pip update failed once with a GitHub-side image error; recheck next week.
 
