@@ -2,6 +2,7 @@
 // Retrigger acceptance: the second hit appears at the programmed offset within 1 sample at 160 BPM;
 // level and pitch offsets verified by spectral analysis within 0.5 dB and 5 cents.
 // Also: block-size independence, bit-exact render-key semantics and bounded note-on cost.
+#include "dsp/Denormals.h"
 #include "engine/KeyTracking.h"
 #include "engine/KickVoice.h"
 #include "engine/RenderKey.h"
@@ -504,4 +505,146 @@ TEST_CASE("shared retrigger hits are bit-identical to rendering every hit", "[vo
                                   << baseSamples(8, false));
     CHECK(baseSamples(8, true) == one);
     CHECK(baseSamples(8, false) > one + 7 * 2 * 4800); // seven more streams, ratio 2, 100 ms or more each
+}
+
+namespace {
+struct LongRun {
+    std::vector<float> x;
+    std::int64_t baseAtSecondNote = 0; ///< repitch base samples of the first note's core, before note 2
+    bool activeAtEnd = true;
+};
+
+/// A first note longer than 100000 samples (its hits sound for more than 2 s, so the shared-hit
+/// history wraps), then a second, short note at kSecond that crossfades it and rings out to idle
+/// before the end (every envelope finishes well inside voice.length).
+LongRun playLong(const ParamValues& v, const ParamValues& shortV, double bpm, km::dsp::RenderQuality q,
+                 std::size_t block, bool shared) {
+    constexpr std::size_t kSecond = 130000;
+    constexpr std::size_t kTotal = 230000;
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kSr, 512, q);
+    voice->setSharedHits(shared);
+    voice->setParams(v);
+    voice->setTempo(bpm);
+    LongRun r;
+    r.x.assign(kTotal, 1.0f);
+    voice->noteOn(65, 100);
+    for (std::size_t pos = 0; pos < kTotal;) {
+        if (pos == kSecond) {
+            r.baseAtSecondNote = voice->repitchBaseSamplesRendered();
+            voice->setParams(shortV);
+            voice->noteOn(50, 100);
+        }
+        std::size_t n = std::min(block, kTotal - pos);
+        if (pos < kSecond) n = std::min(n, kSecond - pos);
+        voice->process(r.x.data() + pos, n);
+        pos += n;
+    }
+    r.activeAtEnd = voice->isActive();
+    return r;
+}
+
+/// Every layer on, long holds, the punch retriggered 8 times at `offsetBeats`; repitched or direct.
+ParamValues longHits(bool repitch, float offsetBeats, float holdMs) {
+    ParamValues v;
+    for (auto l : {Layer::Tok, Layer::Tick, Layer::Punch, Layer::Tail, Layer::Rumble, Layer::Noise}) {
+        v.set(pid::layer(l, LayerSlot::Enabled), 1.0f);
+        v.set(pid::layer(l, LayerSlot::AmpHold), holdMs);
+        v.set(pid::layer(l, LayerSlot::AmpDecay), 40.0f);
+        if (l == Layer::Noise) continue;
+        v.set(pid::layer(l, LayerSlot::Repitch), repitch ? 1.0f : 0.0f);
+        v.set(pid::layer(l, LayerSlot::KeyTrack), 1.0f);
+        v.set(pid::layer(l, LayerSlot::FixedNote), 41.0f);
+    }
+    v.set(pid::retrig(RetrigSlot::Enabled), 1.0f);
+    v.set(pid::retrig(RetrigSlot::Count), 8.0f);
+    v.set(pid::retrig(RetrigSlot::OffsetBeats), offsetBeats);
+    v.set(pid::retrig(RetrigSlot::Pitch), 5.0f);
+    v.set(pid::kVoiceLengthSec, 8.0f);
+    v.set(pid::kDeclickMs, 5.0f);
+    return v;
+}
+} // namespace
+
+TEST_CASE("shared retrigger hits stay bit-identical past the history wrap and the size limit", "[voice][retrigger]") {
+    // PR #9 re-review: hits whose start lies more than KickVoice::kHitHistory - kSubBlock samples
+    // after the first cannot replay it. At 48 kHz, 1/2 beat: 154 BPM puts the 8th hit 65455 samples
+    // after the first (inside the 65504-sample limit, all 7 replay), 153.8 BPM 65540 (outside: the
+    // 8th renders itself, the others still replay, D-110). 1 beat at 100 BPM: hits 2 and 3 replay,
+    // 4 to 8 render. The first note sounds for more than 100000 samples, so the history wraps; the
+    // second rings out to idle. Shared must equal separate in every bit, and save the work.
+    struct Case {
+        const char* name;
+        ParamValues v;
+        double bpm;
+    };
+    const Case cases[] = {{"repitched 1/2 at 154", longHits(true, 0.5f, 2000.0f), 154.0},
+                          {"repitched 1/2 at 153.8", longHits(true, 0.5f, 2000.0f), 153.8},
+                          {"repitched 1 at 100", longHits(true, 1.0f, 2000.0f), 100.0},
+                          {"direct 1/2 at 153.8", longHits(false, 0.5f, 2000.0f), 153.8}};
+    for (const auto& c : cases) {
+        const auto shortV = [&] {
+            auto w = c.v;
+            for (auto l : {Layer::Tok, Layer::Tick, Layer::Punch, Layer::Tail, Layer::Rumble, Layer::Noise})
+                w.set(pid::layer(l, LayerSlot::AmpHold), 30.0f);
+            w.set(pid::retrig(RetrigSlot::OffsetBeats), 0.0625f);
+            return w;
+        }();
+        for (auto q : {km::dsp::RenderQuality::Live, km::dsp::RenderQuality::Reference}) {
+            INFO(c.name << ", quality " << static_cast<int>(q));
+            const auto separate = playLong(c.v, shortV, c.bpm, q, 64, false);
+            CHECK(km::test::allFinite(separate.x));
+            CHECK_FALSE(separate.activeAtEnd); // rang out to idle
+            CHECK(separate.x.back() == 0.0f);
+            for (std::size_t block : {std::size_t{1}, std::size_t{37}, std::size_t{128}}) {
+                INFO("block " << block);
+                const auto shared = playLong(c.v, shortV, c.bpm, q, block, true);
+                CHECK(shared.x == separate.x);
+                CHECK_FALSE(shared.activeAtEnd);
+            }
+        }
+    }
+    // Work: at 154 BPM one repitch stream serves all 8 hits; at 153.8 BPM the 8th hit adds its own
+    // stream; at 100 BPM, 1 beat, five hits render themselves.
+    auto base = [](float offset, double bpm, bool shared) {
+        const auto v = longHits(true, offset, 2000.0f);
+        return playLong(v, v, bpm, km::dsp::RenderQuality::Live, 64, shared).baseAtSecondNote;
+    };
+    const auto all154 = base(0.5f, 154.0, true);
+    const auto part1538 = base(0.5f, 153.8, true);
+    const auto sep1538 = base(0.5f, 153.8, false);
+    const auto part100 = base(1.0f, 100.0, true);
+    const auto sep100 = base(1.0f, 100.0, false);
+    INFO("base samples before note 2: 154 shared " << all154 << ", 153.8 shared " << part1538 << " separate "
+                                                   << sep1538 << ", 100 shared " << part100 << " separate " << sep100);
+    CHECK(part1538 > all154);
+    CHECK(part1538 < sep1538);
+    CHECK(part100 < sep100);
+}
+
+TEST_CASE("voice output does not depend on the caller's denormal mode", "[voice][repitch][retrigger]") {
+    // PR #9 re-review: every render path (latency priming at note-on, sub-blocks and the repitch
+    // work done ahead in process()) runs under the voice's own flush-to-zero guard, so a host or a
+    // test that holds none gets the same samples as one that does.
+    auto play = [](bool outerGuard, km::dsp::RenderQuality q) {
+        auto voice = std::make_unique<KickVoice>();
+        voice->prepare(kSr, 512, q);
+        auto v = longHits(true, 0.03125f, 200.0f);
+        v.set(pid::layer(Layer::Punch, LayerSlot::AmpDecay), 3000.0f);
+        v.set(pid::layer(Layer::Tail, LayerSlot::AmpDecay), 3000.0f);
+        voice->setParams(v);
+        voice->setTempo(150.0);
+        std::vector<float> x(200000);
+        for (std::size_t pos = 0; pos < x.size(); pos += 64) {
+            std::unique_ptr<km::dsp::ScopedNoDenormals> guard;
+            if (outerGuard) guard = std::make_unique<km::dsp::ScopedNoDenormals>();
+            if (pos % 96000 == 0) voice->noteOn(pos == 0 ? 65 : 29, 100);
+            voice->process(x.data() + pos, 64);
+        }
+        return x;
+    };
+    for (auto q : {km::dsp::RenderQuality::Live, km::dsp::RenderQuality::Reference}) {
+        INFO("quality " << static_cast<int>(q));
+        CHECK(play(false, q) == play(true, q));
+    }
 }
