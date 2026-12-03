@@ -60,8 +60,9 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// Drive thresholds of the drive-aware policy, as linear drive (the value given to setDrive()).
 /// Above +3 dB the live renderer leaves 4x (D-018). Above drive 16 (+24.1 dB) every renderer runs
 /// 16x (D-019): the kick-band gate needs it for live, and it buys the reference renderer about
-/// 20 dB of margin in the 20 kHz band at extreme drive while the worst four-group chain stays
-/// inside the 150 ms per-kick budget (16x from +12 dB would not: 158 ms for four diode groups).
+/// 20 dB of margin in the 20 kHz band at extreme drive. The worst four-group reference case sits
+/// just above the threshold (drive 16.01): 138 ms per 2 s kick, best of 9, for four diode groups
+/// on a full-scale input (BM_WorstCaseKick2s; budget 150 ms; 235 ms before the tanh tables).
 inline constexpr double kLiveHqAboveDrive = 1.4125375446227544; // 10^(3/20)
 inline constexpr double kSixteenXAboveDrive = 16.0;             // +24.08 dB
 
@@ -222,6 +223,16 @@ public:
 
     /// Applies a renderer quality with the drive-aware factor (D-019); `maxDrive` is the largest
     /// linear drive any stage of the group gets during the render.
+    ///
+    /// The factor changes ONLY here (prepare allocates, so never on the audio thread): a drive
+    /// that moves across a threshold during playback keeps the factor chosen at prepare. The engine
+    /// must therefore either prepare for the top of the drive range the render can reach (the
+    /// drive knob's maximum or the automation range), or keep pre-prepared groups for each factor
+    /// and swap them off the audio thread (P3-ENG-AA01 owns that choice). Note for the live
+    /// renderer: the IIR round-trip latency depends on the factor (measured 3.11 samples at 4x,
+    /// 4.24 at 8x, 5.36 at 16x at 48 kHz), so it shifts by about 1.1 samples across +3 dB and
+    /// again across drive 16; a swap must re-align (or report) latency. The reference FIR is
+    /// latency-matched across 8x and 16x (49 samples).
     void prepare(double sampleRate, int maxBlock, RenderQuality quality, double maxDrive) {
         apply(sampleRate, maxBlock, qualitySettings(quality, maxDrive));
     }
