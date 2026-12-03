@@ -101,10 +101,13 @@ TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x cli
 }
 
 TEST_CASE("ADAA1 improves the live sweep over the naive shaper", "[aliasing][sweep][adaa1]") {
-    // P1-DSP-011, reading in D-026: "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB
-    // below non-ADAA output". Same NonlinearStage and D-017 sweep, drive 4 (+12 dB), live IIR 8x
-    // (D-018), AdaaOrder::First against AdaaOrder::None, worst tone against worst tone. Gated for
-    // the clipping shapers; per-tone margins, the sine fold, IIR 4x and the base rate are printed.
+    // P1-DSP-011, read per D-088 (approved by Joan, 2026-12-03): "ADAA1 aliasing at 1 to 20 kHz
+    // 0 dBFS sweep is at least 20 dB below non-ADAA output". Same NonlinearStage and D-017 sweep,
+    // drive 4 (+12 dB), the live default IIR 4x, AdaaOrder::First against AdaaOrder::None, worst
+    // tone against worst tone. Gated for HardClip, Tanh, Cubic and Overdrive. Not at IIR 8x: there
+    // the naive tanh below about 11 kHz already sits at the IIR 8x decimator leakage floor
+    // (harmonics above 24 kHz through the 80 dB stage), so worst against worst measures the
+    // filter, not ADAA1. Printed only: the sine fold, IIR 8x and the base rate.
     const Settings iir8None{"live IIR 8x, no ADAA", 8, OversamplingFilter::LiveIir, AdaaOrder::None};
     const Settings iir8First{"live IIR 8x + ADAA1", 8, OversamplingFilter::LiveIir, AdaaOrder::First};
     const Settings iir4None{"live IIR 4x, no ADAA", 4, OversamplingFilter::LiveIir, AdaaOrder::None};
@@ -128,22 +131,22 @@ TEST_CASE("ADAA1 improves the live sweep over the naive shaper", "[aliasing][swe
         return worstOff - worstOn;
     };
 
-    // Gate (IIR 8x).
-    const double hard = improvement(shape::HardClip{}, "HardClip", iir8None, iir8First);
-    const double th = improvement(shape::Tanh{}, "Tanh", iir8None, iir8First);
-    const double cubic = improvement(shape::Cubic{}, "Cubic", iir8None, iir8First);
-    const double od = improvement(shape::Overdrive{}, "Overdrive", iir8None, iir8First);
-    INFO("ADAA1 improvement at IIR 8x, drive 4: HardClip " << hard << " dB, Tanh " << th << " dB, Cubic " << cubic
+    // Gate (IIR 4x, D-088).
+    const double hard = improvement(shape::HardClip{}, "HardClip", iir4None, iir4First);
+    const double th = improvement(shape::Tanh{}, "Tanh", iir4None, iir4First);
+    const double cubic = improvement(shape::Cubic{}, "Cubic", iir4None, iir4First);
+    const double od = improvement(shape::Overdrive{}, "Overdrive", iir4None, iir4First);
+    INFO("ADAA1 improvement at IIR 4x, drive 4: HardClip " << hard << " dB, Tanh " << th << " dB, Cubic " << cubic
                                                           << " dB, Overdrive " << od << " dB");
     CHECK(hard >= 20.0);
     CHECK(th >= 20.0);
     CHECK(cubic >= 20.0);
     CHECK(od >= 20.0);
 
-    // Printed only (D-026): the sine fold, and the same comparison at IIR 4x and at the base rate.
-    (void)improvement(shape::SineFold{}, "SineFold", iir8None, iir8First);
-    for (const auto* pair : {&iir4None, &baseNone}) {
-        const Settings& on = pair == &iir4None ? iir4First : baseFirst;
+    // Printed only (D-088): the sine fold at IIR 4x, and every shaper at IIR 8x and at the base rate.
+    (void)improvement(shape::SineFold{}, "SineFold", iir4None, iir4First);
+    for (const auto* pair : {&iir8None, &baseNone}) {
+        const Settings& on = pair == &iir8None ? iir8First : baseFirst;
         (void)improvement(shape::HardClip{}, "HardClip", *pair, on);
         (void)improvement(shape::Tanh{}, "Tanh", *pair, on);
         (void)improvement(shape::Cubic{}, "Cubic", *pair, on);
