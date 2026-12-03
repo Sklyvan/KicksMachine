@@ -160,6 +160,11 @@ TEST_CASE("folding shapers map drive to a bounded fold count; other shapers do n
     CHECK(20.0 * std::log10(boundedFoldDrive(std::pow(10.0, 24.0 / 20.0))) > 21.0);
     const double slope = (20.0 * std::log10(boundedFoldDrive(std::pow(10.0, 12.01 / 20.0))) - 12.0) / 0.01;
     CHECK(std::abs(slope - 1.0) < 1e-3);
+    // A negative (phase-inverting) drive maps by magnitude, as qualitySettings reads |maxDrive|: the
+    // mapping is odd, so -251.2 folds like +251.2 with the sign kept (PR #7 review round 2).
+    for (double d : {0.5, 3.98, 4.0, 63.1, 251.2, 1e6})
+        CHECK(boundedFoldDrive(-d) == -boundedFoldDrive(d));
+    CHECK(std::abs(boundedFoldDrive(-251.2)) < std::pow(10.0, 24.0 / 20.0));
     // The stage applies it to the folders only.
     ShaperStage<shape::Wavefolder> wf;
     ShaperStage<shape::SineFold> sf;

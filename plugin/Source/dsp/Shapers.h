@@ -23,8 +23,11 @@
 #include "dsp/TanhTables.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <numbers>
 
 namespace km::dsp {
@@ -57,7 +60,8 @@ struct Tanh {
     /// 0.125 <= |x| < 4: Taylor tables of F2 on 62 intervals of width 1/16, degree 12, generated with
     ///   mpmath (tools/dsp_design/design_tanh_tables.py, TanhTables.h); F is the derivative of the
     ///   same polynomial. Truncation is below 2^-58 relative; measured error is near 1 ulp against
-    ///   long-double quadrature. No exp, no log1p: 4 to 5 times cheaper than the closed form below 2
+    ///   mpmath values rounded once to double (tests/fixtures/TanhReference.h, D-049). No exp, no
+    ///   log1p: 4 to 5 times cheaper than the closed form below 2
     ///   (exp + log1p + a Bernoulli series, which also cancelled to about 1300 ulp of F2 there) and
     ///   about 2 times cheaper than exp + two 10-term series from 2 to 4.
     /// |x| < 0.125: Taylor series of F and F2 around 0.
@@ -117,8 +121,10 @@ struct Tanh {
     ///   log cosh t = t - ln 2 + log1p(exp(-2t)) and d/dt Li2(-exp(-2t)) = 2 log1p(exp(-2t))).
     /// 0.125 <= |x| < 4: the Taylor tables (their b_0 is this closed form at 60 digits).
     /// |x| < 0.125: Taylor series x^3/6 - x^5/60 + ... to x^15 (truncation below 1e-17 relative).
-    /// Error: near 1 ulp relative everywhere; checked against quadrature in test_adaa2 and
-    ///   test_waveshapers.
+    /// Error: near 1 ulp relative everywhere. Checked against mpmath values rounded once to double
+    ///   below 4 (test_waveshapers, tests/fixtures/TanhReference.h, D-049), against the closed form
+    ///   in long double from 2 on (test_waveshapers, heavy drive) and against Simpson quadrature of F
+    ///   to 1e-12 (test_adaa2, a consistency check, not the ulp bound).
     static double F2(double x) noexcept {
         const double a = std::abs(x);
         double g;
@@ -187,12 +193,16 @@ struct SineFold {
 inline constexpr double kFoldDriveKneeDb = 12.0;
 inline constexpr double kFoldDriveSpanDb = 12.0;
 
+/// Maps |drive| and keeps the sign (odd), as qualitySettings reads |maxDrive|: a phase-inverting
+/// drive of -251 folds like +251.
 inline double boundedFoldDrive(double drive) noexcept {
     constexpr double knee = 3.9810717055349722; // 10^(12/20)
-    if (!(drive > knee)) return drive;           // identity up to +12 dB (and for NaN)
-    const double db = 20.0 * std::log10(drive);
+    const double mag = std::abs(drive);
+    if (!(mag > knee)) return drive; // identity up to +12 dB (and for NaN)
+    const double db = 20.0 * std::log10(mag);
     const double eff = kFoldDriveKneeDb + kFoldDriveSpanDb * std::tanh((db - kFoldDriveKneeDb) / kFoldDriveSpanDb);
-    return std::pow(10.0, eff / 20.0);
+    const double out = std::pow(10.0, eff / 20.0);
+    return drive < 0.0 ? -out : out;
 }
 
 template <typename Fn>
@@ -297,20 +307,39 @@ private:
     double F1_ = 0.0;
 };
 
+/// True when a and b are the same double bit for bit (so any pure function of them is too).
+inline bool sameBits(double a, double b) noexcept {
+    return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+}
+
 /// Second-order ADAA (reference renderer only, BRIEF 6.2). One sample of delay. Precision: the
 /// second divided difference of F2 amplifies its rounding error by about 4 / (dx01 * dx02), so at
 /// the ill-conditioning threshold (dx ~ 1e-5) the output error is about 1e-6 (-120 dB); for
 /// oversampled audio the steps are far larger and the error is negligible.
+///
+/// Flat tops (DECISIONS D-090): a saturated group outputs flat tops, so the next group sees long runs
+/// of identical or nearly identical oversampled values (a half-band cascade turns a constant into a
+/// short cycle of values that differ in the last bits). There every sample takes the doubly
+/// ill-conditioned branch, whose output is f(midpoint) alone, but the eager form still computed
+/// F2(x) and D(x, x[n-1]) for the next sample (for the tanh family two more exp per sample, wasted
+/// while the run lasts). That branch now only marks them pending; the first sample that needs them
+/// computes F2(x[n-1]) and D(x[n-1], x[n-2]) with exactly the eager expressions, and f keeps a
+/// one-entry memo keyed on the argument's bits (an exactly constant input costs a compare). Every
+/// other branch is the eager form unchanged. A pure function of the same bits gives the same bits,
+/// so the output is identical to the eager form (tested bit for bit).
 template <typename Fn>
 class Adaa2 {
 public:
+    Adaa2() noexcept { reset(); } // every cached value is consistent from construction on
+
     /// Sets the shaper parameters and recomputes the cached F2(x[n-1]) and D(x[n-1], x[n-2]) with
-    /// the new curve, so a parameter change never produces a spike. Cheap, no allocation.
+    /// the new curve (and empties the f memo), so a parameter change never produces a spike or a
+    /// stale value. Cheap, no allocation.
     /// Threading: audio thread only, between process() calls; the engine smooths parameter steps.
     void setShaper(const Fn& fn) noexcept {
         fn_ = fn;
-        F2x1_ = fn_.F2(x1_);
-        d12_ = adaaIllConditioned(x1_, x2_) ? fn_.F(0.5 * (x1_ + x2_)) : (F2x1_ - fn_.F2(x2_)) / (x1_ - x2_);
+        materialize();
+        forgetMemo();
     }
     const Fn& shaper() const noexcept { return fn_; }
 
@@ -319,25 +348,13 @@ public:
         x2_ = 0.0;
         F2x1_ = fn_.F2(0.0);
         d12_ = fn_.F(0.0); // D(0, 0)
+        pending_ = false;
+        forgetMemo();
     }
 
     double tick(double x) noexcept {
-        const double F2x = fn_.F2(x);
-        const double d01 = adaaIllConditioned(x, x1_) ? fn_.F(0.5 * (x + x1_)) : (F2x - F2x1_) / (x - x1_);
-        double y;
-        if (!adaaIllConditioned(x, x2_)) {
-            y = 2.0 * (d01 - d12_) / (x - x2_);
-        } else {
-            const double xb = 0.5 * (x + x2_);
-            const double d = xb - x1_;
-            y = adaaIllConditioned(xb, x1_) ? fn_.f(0.5 * (xb + x1_))
-                                            : 2.0 / d * (fn_.F(xb) + (F2x1_ - fn_.F2(xb)) / d);
-        }
-        x2_ = x1_;
-        x1_ = x;
-        F2x1_ = F2x;
-        d12_ = d01;
-        return y;
+        if (isFlat(x, x1_, x2_)) [[unlikely]] return flatTick(x);
+        return regularTick(x, fn_.F2(x));
     }
 
     /// In-place block processing with pre-gain (drive) and post-gain. `drive` is the NOMINAL drive:
@@ -345,20 +362,91 @@ public:
     /// path that processes blocks (Adaa1, Adaa2, processNaiveWith and ShaperStage, which forwards
     /// the nominal drive) applies the same effective drive. tick() takes the already-driven input
     /// and maps nothing.
+    /// Two passes per chunk of kChunk samples, same results as tick() per sample (tested): the first
+    /// computes the inputs and F2 of every sample that is not flat (the ill-conditioning tests read
+    /// only inputs, so they are known in advance), with no dependency between samples, so the
+    /// evaluations overlap in the CPU; the second runs the recursion.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
         const float g = drive_(drive);
-        for (std::size_t i = 0; i < n; ++i) {
-            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * g) * outGain);
+        double xs[kChunk], F2s[kChunk];
+        bool flat[kChunk];
+        for (std::size_t i0 = 0; i0 < n; i0 += kChunk) {
+            const std::size_t m = std::min(kChunk, n - i0);
+            double p1 = x1_, p2 = x2_;
+            for (std::size_t j = 0; j < m; ++j) {
+                const double x = static_cast<double>(data[i0 + j]) * g;
+                xs[j] = x;
+                flat[j] = isFlat(x, p1, p2);
+                if (!flat[j]) F2s[j] = fn_.F2(x);
+                p2 = p1;
+                p1 = x;
+            }
+            for (std::size_t j = 0; j < m; ++j) {
+                const double y = flat[j] ? flatTick(xs[j]) : regularTick(xs[j], F2s[j]);
+                data[i0 + j] = static_cast<float>(y * outGain);
+            }
         }
     }
 
 private:
+    static constexpr std::size_t kChunk = 64;
+
+    /// x[n] close to x[n-2] and their midpoint close to x[n-1]: the output is f at the midpoint.
+    static bool isFlat(double x, double x1, double x2) noexcept {
+        return adaaIllConditioned(x, x2) && adaaIllConditioned(0.5 * (x + x2), x1);
+    }
+    /// Every sample that is not flat: the eager form, given F2(x).
+    double regularTick(double x, double F2x) noexcept {
+        if (pending_) [[unlikely]] materialize();
+        const double d01 = adaaIllConditioned(x, x1_) ? fn_.F(0.5 * (x + x1_)) : (F2x - F2x1_) / (x - x1_);
+        double y;
+        if (!adaaIllConditioned(x, x2_)) [[likely]] {
+            y = 2.0 * (d01 - d12_) / (x - x2_);
+        } else {
+            const double xb = 0.5 * (x + x2_);
+            const double d = xb - x1_;
+            y = 2.0 / d * (fn_.F(xb) + (F2x1_ - fn_.F2(xb)) / d);
+        }
+        x2_ = x1_;
+        x1_ = x;
+        F2x1_ = F2x;
+        d12_ = d01;
+        return y;
+    }
+    /// Doubly ill-conditioned sample: f at the midpoint; F2(x) and D(x, x[n-1]) stay pending.
+    KM_NOINLINE double flatTick(double x) noexcept KM_REALTIME {
+        const double xb = 0.5 * (x + x2_);
+        const double y = fat(0.5 * (xb + x1_));
+        x2_ = x1_;
+        x1_ = x;
+        pending_ = true;
+        return y;
+    }
+    /// F2(x[n-1]) and D(x[n-1], x[n-2]) from x[n-1] and x[n-2], exactly as the eager form computes them.
+    KM_NOINLINE void materialize() noexcept KM_REALTIME {
+        F2x1_ = fn_.F2(x1_);
+        d12_ = adaaIllConditioned(x1_, x2_) ? fn_.F(0.5 * (x1_ + x2_)) : (F2x1_ - fn_.F2(x2_)) / (x1_ - x2_);
+        pending_ = false;
+    }
+    /// Empty memo: a quiet NaN as key and value, which is also what f gives for that NaN.
+    void forgetMemo() noexcept { fArg_ = fVal_ = std::numeric_limits<double>::quiet_NaN(); }
+    /// f(v) with a one-entry memo.
+    double fat(double v) noexcept {
+        if (!sameBits(v, fArg_)) {
+            fArg_ = v;
+            fVal_ = fn_.f(v);
+        }
+        return fVal_;
+    }
+
     Fn fn_{};
     EffectiveDrive<Fn> drive_;
     double x1_ = 0.0;
     double x2_ = 0.0;
-    double F2x1_ = 0.0;
-    double d12_ = 0.0;
+    double F2x1_ = 0.0; ///< F2(x1_) unless pending_
+    double d12_ = 0.0;  ///< D(x1_, x2_) unless pending_
+    bool pending_ = false;
+    double fArg_ = 0.0, fVal_ = 0.0; ///< fVal_ == f(fArg_)
 };
 
 /// Naive (non anti-aliased) shaper, used as a reference in tests and inside oversampled feedback paths.
