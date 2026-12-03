@@ -42,6 +42,10 @@ SincKernel::SincKernel(int taps, int phases, double beta, double cutoff)
             bank_[static_cast<std::size_t>(p) * static_cast<std::size_t>(taps) + static_cast<std::size_t>(k)] =
                 table_[static_cast<std::size_t>(grid < 0 ? -grid : grid)];
         }
+    // Branch differences (branch p + 1 minus branch p, in float), so the interpolated tap is
+    // b + g * d with the same rounding as b0 + g * (b1 - b0).
+    delta_.assign(static_cast<std::size_t>(phases) * static_cast<std::size_t>(taps), 0.0f);
+    for (std::size_t i = 0; i < delta_.size(); ++i) delta_[i] = bank_[i + static_cast<std::size_t>(taps)] - bank_[i];
 }
 
 const SincKernel& SincKernel::live() {

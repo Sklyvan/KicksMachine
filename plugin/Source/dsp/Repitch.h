@@ -59,6 +59,10 @@ public:
     [[nodiscard]] const float* branch(int p) const noexcept {
         return bank_.data() + static_cast<std::size_t>(p) * static_cast<std::size_t>(taps_);
     }
+    /// branch(p + 1) - branch(p), tap by tap (p in 0..phases-1).
+    [[nodiscard]] const float* delta(int p) const noexcept {
+        return delta_.data() + static_cast<std::size_t>(p) * static_cast<std::size_t>(taps_);
+    }
 
 private:
     int taps_;
@@ -67,6 +71,7 @@ private:
     double cutoff_;
     std::vector<float> table_; ///< K(j / phases), j = 0 .. taps/2 * phases, plus a zero guard
     std::vector<float> bank_;  ///< (phases + 1) branches of taps coefficients
+    std::vector<float> delta_; ///< phases branch differences of taps coefficients
 };
 
 class Repitcher {
@@ -75,12 +80,24 @@ public:
     static constexpr std::size_t kMask = kRing - 1;
     static constexpr std::size_t kChunk = 32; ///< base samples per source call
     static constexpr std::size_t kPad = 64;   ///< zeros before base sample 0 (>= taps / 2, multiple of kChunk)
-    static constexpr std::size_t kAcc = 256;  ///< scatter accumulator ring (> 2 x 64 taps + 1)
+    static constexpr std::size_t kAcc = 512;  ///< scatter accumulator ring (> kAhead + 64 taps + 1)
+    /// prefetch(): scatter at most this many outputs ahead of the read position (pitching up), or
+    /// pull at most this many base samples ahead (pitching down).
+    static constexpr std::int64_t kAhead = 256;
     static constexpr int kMaxTaps = 64;
 
     void setKernel(const SincKernel* kernel) noexcept { kernel_ = kernel; }
     /// Restart at base sample 0 with a new ratio (clamped to [kMinRepitchRatio, kMaxRepitchRatio]).
     void start(double ratio) noexcept {
+        // Only the accumulator slots the previous run scattered into and has not read yet can be
+        // non-zero (process() clears each slot it reads): outputs count_ up to the last scattered
+        // base sample's reach. Clearing just those keeps a note-on cheap with the larger ring.
+        if (scatter_ && scattered_ > 0) {
+            const auto reach = static_cast<std::int64_t>(std::floor(static_cast<double>(scattered_ - 1) * inv_)) +
+                               static_cast<std::int64_t>(kMaxTaps / 2);
+            const std::int64_t hi = std::min(reach, count_ + static_cast<std::int64_t>(kAcc) - 1);
+            for (std::int64_t c = count_; c <= hi; ++c) acc_[static_cast<std::size_t>(c) & (kAcc - 1)] = 0.0f;
+        }
         ratio_ = std::fmin(std::fmax(ratio, kMinRepitchRatio), kMaxRepitchRatio);
         inv_ = 1.0 / ratio_;
         identity_ = ratio_ == 1.0;
@@ -90,9 +107,37 @@ public:
         scattered_ = 0;
         std::fill(ring_.begin(), ring_.begin() + kPad, 0.0f); // silence before the start
         std::fill(ring_.begin() + kRing, ring_.begin() + kRing + kPad, 0.0f);
-        acc_.fill(0.0f);
     }
     [[nodiscard]] double ratio() const noexcept { return ratio_; }
+
+    /// Does up to `budget` output samples' worth of future work now, so a later process() has less
+    /// to do: pitching up, it scatters base samples up to kAhead outputs ahead (pulling them from
+    /// src as needed); pitching down, it pulls base samples up to kAhead ahead. The output does not
+    /// change: base samples are pulled in the same order, and every accumulator slot receives its
+    /// contributions in the same order (increasing base sample), only earlier. Returns the budget
+    /// used (outputs ahead gained).
+    template <typename Source>
+    std::int64_t prefetch(Source&& src, std::int64_t budget) noexcept {
+        if (identity_ || budget <= 0) return 0;
+        const int taps = kernel_->taps();
+        const auto half = static_cast<std::int64_t>(taps / 2);
+        if (scatter_) {
+            // Scattered base samples cover outputs below scattered / r - half (complete) and touch
+            // outputs up to scattered / r + half, which must stay inside the accumulator ring.
+            const double from = static_cast<double>(scattered_) * inv_;
+            const double ahead = from - static_cast<double>(count_) - static_cast<double>(half);
+            const double room = static_cast<double>(kAhead) - ahead;
+            if (room <= 0.0) return 0;
+            const double limit = from + std::min(room, static_cast<double>(budget));
+            while (static_cast<double>(scattered_) * inv_ < limit) scatterOne(src, taps, half);
+            return static_cast<std::int64_t>(static_cast<double>(scattered_) * inv_ - from);
+        }
+        const auto need = static_cast<std::int64_t>(std::floor(position())) + half + 1;
+        const std::int64_t target = std::min(need + kAhead, written_ + budget);
+        const std::int64_t before = written_;
+        while (written_ < target) pull(src);
+        return written_ - before;
+    }
     /// Base samples pulled from the source so far.
     [[nodiscard]] std::int64_t baseSamplesRendered() const noexcept { return written_; }
     /// Base-sample position of the next output sample.
@@ -119,7 +164,7 @@ public:
         const auto phases = static_cast<double>(kernel_->phases());
         for (std::size_t i = 0; i < n; ++i) {
             const double x = static_cast<double>(count_) * ratio_;
-            const double fl = std::floor(x);
+            const double fl = floorNonNegative(x);
             const auto j0 = static_cast<std::int64_t>(fl);
             while (written_ <= j0 + half) pull(src);
             if (identity_) {
@@ -133,8 +178,9 @@ public:
                 const float* r =
                     ring_.data() + (static_cast<std::size_t>(j0 - half + 1 + static_cast<std::int64_t>(kPad)) & kMask);
                 const float d0 = dot(kernel_->branch(p), r, taps);
-                const float d1 = dot(kernel_->branch(p + 1), r, taps);
-                out[i] = d0 + g * (d1 - d0);
+                // On the branch grid (g = 0, e.g. every sample of an octave down) the second branch
+                // has no weight: d0 + 0 * (d1 - d0) is d0.
+                out[i] = g == 0.0f ? d0 : d0 + g * (dot(kernel_->branch(p + 1), r, taps) - d0);
             }
             ++count_;
         }
@@ -161,14 +207,10 @@ private:
         const float v =
             ring_[static_cast<std::size_t>(j + static_cast<std::int64_t>(kPad)) & kMask] * static_cast<float>(inv_);
         const double u = static_cast<double>(j) * inv_;
-        const double fl = std::floor(u);
+        const double fl = floorNonNegative(u);
         const double fp = (u - fl) * static_cast<double>(kernel_->phases());
         const int p = static_cast<int>(fp);
         const auto g = static_cast<float>(fp - static_cast<double>(p));
-        const float* __restrict b0 = kernel_->branch(p);
-        const float* __restrict b1 = kernel_->branch(p + 1);
-        alignas(32) std::array<float, kMaxTaps> w;
-        for (int k = 0; k < taps; ++k) w[static_cast<std::size_t>(k)] = (b0[k] + g * (b1[k] - b0[k])) * v;
         std::int64_t first = static_cast<std::int64_t>(fl) - half + 1;
         int k0 = 0;
         if (first < 0) { // outputs before the start do not exist
@@ -180,10 +222,34 @@ private:
         const auto n = static_cast<std::size_t>(taps - k0);
         const std::size_t n1 = std::min(n, kAcc - s);
         float* __restrict a = acc_.data();
-        const float* __restrict wk = w.data() + k0;
-        for (std::size_t m = 0; m < n1; ++m) a[s + m] += wk[m];
-        for (std::size_t m = n1; m < n; ++m) a[m - n1] += wk[m];
+        const float* __restrict b = kernel_->branch(p) + k0;
+        if (g == 0.0f) {
+            // On the branch grid (every base sample of an exact octave up): the tap is b0 * v, as
+            // (b0 + 0 * d) * v is. The tap is its own statement so a compiler that contracts
+            // a * b + c (arm64) cannot fuse it into the accumulation: the rounding stays per tap.
+            for (std::size_t m = 0; m < n1; ++m) {
+                const float w = b[m] * v;
+                a[s + m] += w;
+            }
+            for (std::size_t m = n1; m < n; ++m) {
+                const float w = b[m] * v;
+                a[m - n1] += w;
+            }
+            return;
+        }
+        const float* __restrict d = kernel_->delta(p) + k0;
+        for (std::size_t m = 0; m < n1; ++m) {
+            const float w = (b[m] + g * d[m]) * v;
+            a[s + m] += w;
+        }
+        for (std::size_t m = n1; m < n; ++m) {
+            const float w = (b[m] + g * d[m]) * v;
+            a[m - n1] += w;
+        }
     }
+
+    /// std::floor for x >= 0 (read positions): truncation, no libm call on the SSE2 baseline.
+    static double floorNonNegative(double x) noexcept { return static_cast<double>(static_cast<std::int64_t>(x)); }
 
     /// Dot product of n (multiple of 8) floats with eight independent partial sums (vectorises).
     static float dot(const float* __restrict a, const float* __restrict b, int n) noexcept {
