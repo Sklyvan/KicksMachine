@@ -43,6 +43,16 @@ private:
     std::uint64_t previous_ = 0;
 };
 
+/// True when FTZ and DAZ are both set on this thread (x86 MXCSR). Elsewhere it returns true: the
+/// check is x86 only. For debug assertions of the "caller holds ScopedNoDenormals" precondition.
+inline bool denormalsFlushed() noexcept {
+#if KM_HAS_SSE_CSR
+    return (_mm_getcsr() & 0x8040u) == 0x8040u;
+#else
+    return true;
+#endif
+}
+
 /// Tiny offset for feedback lines that must not decay into denormals.
 inline constexpr float kAntiDenormal = 1.0e-20f;
 
