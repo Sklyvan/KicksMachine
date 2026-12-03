@@ -67,8 +67,9 @@ foreach(_km_variant IN ITEMS adaa1 adaa2 shaper_stage control)
     endif()
 endforeach()
 
-# ODR guard for the AVX2 dispatch units (D-050, D-058): the SimdAvx2 and FdnAvx2 objects must share no weak or
-# COMDAT definition with any other object. Needs llvm-nm (or GNU nm off MSVC); skipped without it.
+# ODR guard for the AVX2 dispatch units (D-050, D-058, D-028): an *Avx2 object must share no code
+# and no data outside a named allowlist of MSVC runtime constants with a baseline object, and must
+# have no dynamic initialiser. Needs llvm-nm (or GNU nm off MSVC); skipped without it.
 get_filename_component(_km_cxx_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
 if(MSVC)
     find_program(KM_NM NAMES llvm-nm HINTS "${_km_cxx_dir}")
@@ -84,3 +85,31 @@ add_test(NAME avx2_symbol_isolation
         "-DOBJECTS=$<JOIN:$<TARGET_OBJECTS:km_dsp>;$<TARGET_OBJECTS:km_engine>;$<TARGET_OBJECTS:km_tests>,|>"
         -P "${PROJECT_SOURCE_DIR}/cmake/CheckAvx2Symbols.cmake")
 set_tests_properties(avx2_symbol_isolation PROPERTIES LABELS "fast" SKIP_REGULAR_EXPRESSION "KM_SKIP")
+
+# Self-tests of the guard (D-028): each scenario is one *Avx2.cpp built with the AVX2 flags of
+# SimdAvx2.cpp plus one baseline file, as an object library that is never linked. The leak
+# scenarios must fail with their own message; the clean one (which, with MSVC, shares only the
+# allowlisted UCRT and STL constants) must pass.
+if(KM_SIMD_AVX2_DISPATCH)
+    set(_km_guard_expect_code "shares code definitions")
+    set(_km_guard_expect_data "shares data definitions")
+    set(_km_guard_expect_init "has a dynamic initialiser")
+    set(_km_guard_expect_clean "AVX2 symbol check passed")
+    foreach(_scenario IN ITEMS CodeLeak DataLeak InitLeak Clean)
+        string(TOLOWER "${_scenario}" _lower)
+        set(_lib km_avx2_guard_${_lower})
+        add_library(${_lib} OBJECT avx2_guard/${_scenario}Avx2.cpp avx2_guard/${_scenario}Base.cpp)
+        target_link_libraries(${_lib} PRIVATE km::options)
+        set_source_files_properties(avx2_guard/${_scenario}Avx2.cpp PROPERTIES
+            COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}")
+        string(REGEX REPLACE "leak$" "" _kind "${_lower}")
+        add_test(NAME avx2_symbol_isolation_selftest_${_kind}
+            COMMAND ${CMAKE_COMMAND}
+                "-DNM=${KM_NM}"
+                "-DOBJECTS=$<JOIN:$<TARGET_OBJECTS:${_lib}>,|>"
+                -P "${PROJECT_SOURCE_DIR}/cmake/CheckAvx2Symbols.cmake")
+        set_tests_properties(avx2_symbol_isolation_selftest_${_kind} PROPERTIES
+            LABELS "fast" SKIP_REGULAR_EXPRESSION "KM_SKIP"
+            PASS_REGULAR_EXPRESSION "${_km_guard_expect_${_kind}}")
+    endforeach()
+endif()

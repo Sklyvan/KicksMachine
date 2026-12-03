@@ -14,8 +14,20 @@
 //
 // Per block (n <= maxBlock): auto hi = os.upsample(in, n); process hi in place; os.downsample(out, n).
 // `in` and `out` may alias. No allocation after prepare(); deterministic; float32 audio path.
+//
+// Precondition: the caller holds FTZ and DAZ (ScopedNoDenormals) around upsample() and
+// downsample(). The IIR allpass sections are recursive and carry no anti-denormal offset: without
+// FTZ/DAZ their state decays into subnormals after a burst and stays there (a limit cycle near
+// 1e-45 at 22x to 31x the CPU). NonlinearStage::process holds the guard itself. Debug builds
+// assert the precondition on x86 (MXCSR); elsewhere the check is a no-op.
+//
 // The designs are normalised: at 48 kHz the passband is 20 kHz and nothing folds into 0 to 20 kHz;
-// at other rates the edges scale with the sample rate.
+// at other rates the edges scale with the sample rate. The 20 to 24 kHz band is NOT protected:
+// stage 1 folds 24 to 28 kHz into it on the way down, and a following up-sampler images it back
+// above 24 kHz, where a later nonlinearity can mix it into the audio band. It is inaudible only if
+// nothing nonlinear follows (DECISIONS D-017, docs/BLOCKERS.md).
+
+#include "dsp/Denormals.h" // ScopedNoDenormals: the caller's precondition (above)
 
 #include "dsp/Denormals.h"
 

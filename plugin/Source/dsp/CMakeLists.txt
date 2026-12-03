@@ -36,18 +36,22 @@ if(NOT CMAKE_OSX_ARCHITECTURES)
         set(KM_SIMD_AVX2_DISPATCH ON)
     endif()
 endif()
+set(KM_AVX2_COMPILE_OPTIONS "")
 if(KM_SIMD_AVX2_DISPATCH)
     target_sources(km_dsp PRIVATE SimdAvx2.cpp FdnAvx2.cpp)
     if(MSVC)
-        set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+        set(KM_AVX2_COMPILE_OPTIONS "/arch:AVX2")
     else()
         # -fno-exceptions: the kernels never throw, and without it clang emits a COMDAT
         # __clang_call_terminate built with AVX2 flags, shared with every other object (D-058).
-        set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-fno-exceptions")
+        set(KM_AVX2_COMPILE_OPTIONS "-mavx2;-fno-exceptions")
     endif()
+    set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}")
     target_compile_definitions(km_dsp PRIVATE KM_SIMD_AVX2_DISPATCH=1)
 endif()
 set(KM_SIMD_AVX2_DISPATCH ${KM_SIMD_AVX2_DISPATCH} PARENT_SCOPE)
+# The same options compile the guard self-test fixtures in tests/avx2_guard (D-028).
+set(KM_AVX2_COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}" PARENT_SCOPE)
 
 # Guard (feature P3-DSP-023): AVX, AVX2, AVX-512, FMA or a native-CPU target must never reach the
 # baseline flags. Checks the global flags, every configuration's flags (single- and multi-config
