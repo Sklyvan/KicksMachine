@@ -19,10 +19,43 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <tuple>
 
 namespace km::dsp {
+
+// Optional stage members, detected with named concepts and small helpers. Not with a requires
+// expression written inline in a generic lambda: MSVC 19.44 evaluates that false, silently, inside
+// a lambda nested in a fold, so SubChain reported no ADAA delay there (PR #9 re-review, D-111).
+namespace reprocess_detail {
+
+template <typename T>
+concept HasSetOrder = requires(T& t, AdaaOrder order) { t.setOrder(order); };
+template <typename T>
+concept HasPrepare = requires(T& t, double highRate, int highBlock) { t.prepare(highRate, highBlock); };
+template <typename T>
+concept HasDelayHalfSamples = requires(const T& t) {
+    { t.delayHalfSamples() } -> std::convertible_to<int>;
+};
+
+template <typename T>
+void setOrderIfAny(T& s, AdaaOrder order) noexcept {
+    if constexpr (HasSetOrder<T>) s.setOrder(order);
+}
+template <typename T>
+void prepareIfAny(T& s, double highRate, int highBlock) {
+    if constexpr (HasPrepare<T>) s.prepare(highRate, highBlock);
+}
+template <typename T>
+int delayHalfSamplesOf(const T& s) noexcept {
+    if constexpr (HasDelayHalfSamples<T>)
+        return static_cast<int>(s.delayHalfSamples());
+    else
+        return 0;
+}
+
+} // namespace reprocess_detail
 
 template <typename... Stages>
 class SubChain {
@@ -30,14 +63,10 @@ class SubChain {
 
 public:
     void setOrder(AdaaOrder order) noexcept {
-        forEach([order](auto& s) {
-            if constexpr (requires { s.setOrder(order); }) s.setOrder(order);
-        });
+        forEach([order](auto& s) { reprocess_detail::setOrderIfAny(s, order); });
     }
     void prepare(double highRate, int highBlock) {
-        forEach([highRate, highBlock](auto& s) {
-            if constexpr (requires { s.prepare(highRate, highBlock); }) s.prepare(highRate, highBlock);
-        });
+        forEach([highRate, highBlock](auto& s) { reprocess_detail::prepareIfAny(s, highRate, highBlock); });
     }
     void reset() noexcept {
         forEach([](auto& s) { s.reset(); });
@@ -46,17 +75,8 @@ public:
         forEach([data, n](auto& s) { s.process(data, n); });
     }
     int delayHalfSamples() const noexcept {
-        int halves = 0;
-        std::apply(
-            [&halves](const auto&... s) {
-                ((halves += [](const auto& st) {
-                     if constexpr (requires { st.delayHalfSamples(); }) return st.delayHalfSamples();
-                     else return 0;
-                 }(s)),
-                 ...);
-            },
-            stages_);
-        return halves;
+        return std::apply([](const auto&... s) { return (0 + ... + reprocess_detail::delayHalfSamplesOf(s)); },
+                          stages_);
     }
 
     template <std::size_t I>
@@ -87,12 +107,10 @@ public:
     [[nodiscard]] int passes() const noexcept { return passes_; }
 
     void setOrder(AdaaOrder order) noexcept {
-        for (auto& c : chains_)
-            if constexpr (requires { c.setOrder(order); }) c.setOrder(order);
+        for (auto& c : chains_) reprocess_detail::setOrderIfAny(c, order);
     }
     void prepare(double highRate, int highBlock) {
-        for (auto& c : chains_)
-            if constexpr (requires { c.prepare(highRate, highBlock); }) c.prepare(highRate, highBlock);
+        for (auto& c : chains_) reprocess_detail::prepareIfAny(c, highRate, highBlock);
     }
     void reset() noexcept {
         for (auto& c : chains_) c.reset();
@@ -102,10 +120,7 @@ public:
     }
     /// Delay of the active passes in half samples at the rate the block runs at.
     int delayHalfSamples() const noexcept {
-        if constexpr (requires(const Chain& c) { c.delayHalfSamples(); })
-            return passes_ * chains_[0].delayHalfSamples();
-        else
-            return 0;
+        return passes_ * reprocess_detail::delayHalfSamplesOf(chains_[0]);
     }
 
     /// One pass's sub-chain (0-based), e.g. to set its drive.
