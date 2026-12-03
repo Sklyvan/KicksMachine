@@ -31,6 +31,8 @@ using namespace km::dsp;
 
 namespace {
 
+void* volatile gAllocSink = nullptr; // see the allocation counter self-test
+
 template <typename B>
 concept DspBlock = requires(B b, float* p, std::size_t n) {
     b.prepare(48000.0, 64);
@@ -173,17 +175,25 @@ TEST_CASE("the allocation counter sees plain and over-aligned allocations", "[nu
     struct alignas(64) Wide {
         float v[16];
     };
+    // Each pointer escapes through a volatile store. A new-expression whose result is only deleted
+    // may be elided ([expr.new]/10), and Apple clang does elide all four pairs at -O3 (the replaced
+    // operator new is then never called and the counter reads 0). Real audio-path allocations
+    // escape into object state, so this is the case the counter has to see.
+    const auto escape = [](auto* p) noexcept {
+        gAllocSink = p;
+        return p;
+    };
     const long before = km::test::audioThreadAllocations();
     {
         km::test::AudioThreadScope audio;
-        delete new int(1);
-        delete new Wide{};       // operator new(size, align_val_t)
-        delete[] new Wide[3]{};  // operator new[](size, align_val_t)
-        auto* p = new (std::nothrow) Wide{};
+        delete escape(new int(1));
+        delete escape(new Wide{});      // operator new(size, align_val_t)
+        delete[] escape(new Wide[3]{}); // operator new[](size, align_val_t)
+        auto* p = escape(new (std::nothrow) Wide{});
         delete p;
     }
     CHECK(km::test::audioThreadAllocations() - before == 4);
-    delete new Wide{}; // outside the scope: not counted
+    delete escape(new Wide{}); // outside the scope: not counted
     CHECK(km::test::audioThreadAllocations() - before == 4);
 }
 
