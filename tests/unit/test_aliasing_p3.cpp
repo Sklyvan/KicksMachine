@@ -4,6 +4,9 @@
 //   reference (FIR 8x + ADAA2): below -80 dBFS at drive 1 and drive 4
 //   live (IIR 4x + ADAA1):      below -60 dBFS at drive 1
 //   live HQ (IIR 8x + ADAA1):   below -60 dBFS at drive 4 (D-018: hard-driven groups run at 8x)
+//   live per the D-089 rule:    below -60 dBFS in the quality the rule picks at drive 1 and 4 for
+//                               the stage's current slope at the origin (D-122), and at IIR 4x at
+//                               the highest drive the rule keeps at 4x
 // Asymmetric shapers run with their DC blocker (each asymmetric ShaperStage runs its own).
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
@@ -64,21 +67,59 @@ double sweep(const char* name, const Settings& s, float drive, double limitDbfs,
     return worst;
 }
 
+/// The live quality the D-018 rule picks for the configured stage at `drive`, counting the stage's
+/// slope at the origin for its current parameters (D-089, D-122): the group's own liveQuality().
+template <typename Stage, typename Setup>
+RenderQuality ruleQuality(float drive, Setup& setup) {
+    NonlinearStage<Stage> chain;
+    setup(chain.template stage<0>());
+    chain.template stage<0>().setDrive(drive);
+    return chain.liveQuality();
+}
+
+const Settings& liveSettings(RenderQuality q) {
+    return q == RenderQuality::LiveHq ? kLiveHq : kLive;
+}
+
 template <typename Stage, typename Setup>
 void gate(const char* name, Setup&& setup) {
     const double refUnity = sweep<Stage>(name, kReference, 1.0f, -80.0, setup);
     const double refDriven = sweep<Stage>(name, kReference, 4.0f, -80.0, setup);
     const double liveUnity = sweep<Stage>(name, kLive, 1.0f, -60.0, setup);
     const double liveHqDriven = sweep<Stage>(name, kLiveHq, 4.0f, -60.0, setup);
+    // D-089 rule (as in test_aliasing.cpp): live in the quality the rule picks at unity and at
+    // drive 4, plus IIR 4x at the highest drive the rule keeps at 4x (at most unity). Settings
+    // already swept above are not repeated.
+    const RenderQuality qUnity = ruleQuality<Stage>(1.0f, setup);
+    const RenderQuality qDriven = ruleQuality<Stage>(4.0f, setup);
+    const double ruleUnity =
+        qUnity == RenderQuality::Live ? liveUnity : sweep<Stage>(name, liveSettings(qUnity), 1.0f, -60.0, setup);
+    const double ruleDriven =
+        qDriven == RenderQuality::LiveHq ? liveHqDriven : sweep<Stage>(name, liveSettings(qDriven), 4.0f, -60.0, setup);
+    float drive4x = 1.0f;
+    if (qUnity != RenderQuality::Live) {
+        NonlinearStage<Stage> probe;
+        setup(probe.template stage<0>());
+        probe.template stage<0>().setDrive(1.0f);
+        const double slope = probe.template stage<0>().smallSignalGain();
+        drive4x = std::nextafter(static_cast<float>(kLiveHqGainThreshold / slope), 0.0f);
+    }
+    REQUIRE(ruleQuality<Stage>(drive4x, setup) == RenderQuality::Live);
+    const double live4x = drive4x == 1.0f ? liveUnity : sweep<Stage>(name, kLive, drive4x, -60.0, setup);
     // Worst cases, visible with `km_tests "[sweep]" -s`.
     INFO(name << " worst dBFS: reference drive 1 " << refUnity << ", reference drive 4 " << refDriven
-              << ", live drive 1 " << liveUnity << ", live HQ drive 4 " << liveHqDriven);
+              << ", live drive 1 " << liveUnity << ", live HQ drive 4 " << liveHqDriven << ", rule: drive 1 "
+              << ruleUnity << ", drive 4 " << ruleDriven << ", live 4x at drive " << drive4x << " " << live4x);
     CHECK(refUnity < -80.0);
     CHECK(refDriven < -80.0);
     CHECK(liveUnity < -60.0);
     CHECK(liveHqDriven < -60.0);
+    CHECK(ruleUnity < -60.0);
+    CHECK(ruleDriven < -60.0);
+    CHECK(live4x < -60.0);
     WARN(name << " worst dBFS: reference drive 1 " << refUnity << ", reference drive 4 " << refDriven
-              << ", live drive 1 " << liveUnity << ", live HQ drive 4 " << liveHqDriven);
+              << ", live drive 1 " << liveUnity << ", live HQ drive 4 " << liveHqDriven << ", rule: drive 1 "
+              << ruleUnity << ", drive 4 " << ruleDriven << ", live 4x at drive " << drive4x << " " << live4x);
 }
 
 template <typename Fn>
