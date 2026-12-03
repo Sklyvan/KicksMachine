@@ -294,3 +294,49 @@ TEST_CASE("NonlinearStage tails after a burst reach exact zero without the calle
 #endif
     }
 }
+
+TEST_CASE("two-argument prepare uses the BRIEF 6.2 defaults and resets every block", "[nonlinear-stage][block-interface]") {
+    // P1-DSP-001 (D-026): prepare(sampleRate, maxBlock) is valid on every block. NonlinearStage
+    // defaults to RenderQuality::Live; the shaper blocks reset.
+    NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
+    chain.prepare(kSr, 64);
+    CHECK(chain.stage<0>().order() == AdaaOrder::First);
+    CHECK(chain.stage<1>().order() == AdaaOrder::First);
+    CHECK(chain.oversampler().factor() == 4);
+    CHECK(chain.oversampler().filter() == OversamplingFilter::LiveIir);
+
+    // Same output as the explicit Live quality.
+    NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> explicitLive;
+    explicitLive.prepare(kSr, 64, RenderQuality::Live);
+    const auto x = testSignal(500);
+    CHECK(runBlocks(chain, x, 64) == runBlocks(explicitLive, x, 64));
+
+    // prepare() on a shaper block clears its state, exactly like reset().
+    Adaa1<shape::Tanh> a1, a1Fresh;
+    Adaa2<shape::Tanh> a2, a2Fresh;
+    ShaperStage<shape::Cubic> st, stFresh;
+    std::vector<float> junk = testSignal(37);
+    a1.process(junk.data(), junk.size());
+    a2.process(junk.data(), junk.size());
+    st.process(junk.data(), junk.size());
+    a1.prepare(kSr, 64);
+    a2.prepare(kSr, 64);
+    st.prepare(kSr, 64);
+    a1Fresh.reset();
+    a2Fresh.reset();
+    stFresh.reset();
+    auto ya = x, yb = x;
+    a1.process(ya.data(), ya.size());
+    a1Fresh.process(yb.data(), yb.size());
+    CHECK(ya == yb);
+    ya = x;
+    yb = x;
+    a2.process(ya.data(), ya.size());
+    a2Fresh.process(yb.data(), yb.size());
+    CHECK(ya == yb);
+    ya = x;
+    yb = x;
+    st.process(ya.data(), ya.size());
+    stFresh.process(yb.data(), yb.size());
+    CHECK(ya == yb);
+}

@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstddef>
 #include <numbers>
+#include <span>
 #include <tuple>
 #include <type_traits>
 
@@ -116,8 +117,12 @@ class ShaperStage {
 public:
     static constexpr bool kAsymmetric = shaperIsAsymmetric<Fn>();
 
-    /// Rate the stage runs at (the oversampled rate inside NonlinearStage). Real-time safe.
-    void prepare(double rate, int /*maxBlock*/) noexcept {
+    /// Block interface (P1-DSP-001). `rate` is the rate the stage runs at (the oversampled rate
+    /// inside NonlinearStage). No buffers: the ADAA members only reset, and an asymmetric shaper's
+    /// DC blocker takes the rate. Real-time safe.
+    void prepare(double rate, int maxBlock) noexcept {
+        adaa1_.prepare(rate, maxBlock);
+        adaa2_.prepare(rate, maxBlock);
         if constexpr (kAsymmetric) {
             dc_.prepare(rate);
             dcActive_ = true;
@@ -219,7 +224,9 @@ public:
     }
 
     /// Applies a renderer quality: ADAA order on every shaper, then factor and filter family.
-    void prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+    /// prepare(sampleRate, maxBlock) alone selects RenderQuality::Live, the BRIEF 6.2 default
+    /// (D-026): reference renderers must pass RenderQuality::Reference explicitly.
+    void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live) {
         apply(sampleRate, maxBlock, qualitySettings(quality));
     }
 
@@ -247,14 +254,9 @@ public:
     /// In place, any n (chunked internally by maxBlock).
     void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals;
-        while (n > 0) {
-            const std::size_t m = std::min(n, maxBlock_);
-            auto hi = os_.upsample(data, m);
+        os_.process(data, n, [this](std::span<float> hi) noexcept {
             forEach([hi](auto& s) { s.process(hi.data(), hi.size()); });
-            os_.downsample(data, m);
-            data += m;
-            n -= m;
-        }
+        });
     }
 
     template <std::size_t I>
