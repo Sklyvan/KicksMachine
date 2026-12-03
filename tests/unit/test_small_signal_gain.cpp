@@ -154,20 +154,26 @@ TEST_CASE("stages and groups count the current slope in the live 8x switch (D-08
     CHECK(drawn.liveQuality() == RenderQuality::LiveHq); // about 2.08
 }
 
-TEST_CASE("the drive-aware prepare counts the steepest shaper slope for live 8x (D-089, D-122)", "[nonlinear-stage][quality-rule]") {
+TEST_CASE("the slope-aware drive settings count the steepest shaper slope for live 8x (D-089, D-122)", "[nonlinear-stage][quality-rule]") {
     // Half-sine (slope pi/2, +3.9 dB): live 8x already at unity drive.
     NonlinearStage<ShaperStage<shape::HalfSine>> hs;
     CHECK(hs.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8);
     CHECK(hs.qualitySettingsFor(RenderQuality::Live, 0.89).factor == 4); // 1.398, +2.9 dB
     CHECK(hs.qualitySettingsFor(RenderQuality::Live, 0.9).factor == 8);  // 1.414, +3.01 dB
-    hs.prepare(kSr, 64, RenderQuality::Live, 1.0);
+    // prepare(sampleRate, maxBlock, settings) applies them, ADAA order included.
+    hs.prepare(kSr, 64, hs.qualitySettingsFor(RenderQuality::Live, 1.0));
     CHECK(hs.oversampler().factor() == 8);
     CHECK(hs.oversampler().filter() == OversamplingFilter::LiveIir);
+    CHECK(hs.stage<0>().order() == AdaaOrder::First);
+    // prepare(sampleRate, maxBlock, quality, maxDrive) stays the drive-only D-019 policy
+    // (test_aliasing_kick_band.cpp pins it to qualitySettings(quality, maxDrive)).
+    hs.prepare(kSr, 64, RenderQuality::Live, 1.0);
+    CHECK(hs.oversampler().factor() == qualitySettings(RenderQuality::Live, 1.0).factor);
     // Unit-slope shapers keep the D-018 thresholds on the drive itself.
     NonlinearStage<ShaperStage<shape::HardClip>> hc;
     CHECK(hc.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 4);
     CHECK(hc.qualitySettingsFor(RenderQuality::Live, 1.42).factor == 8);
-    hc.prepare(kSr, 64, RenderQuality::Live, 1.0);
+    hc.prepare(kSr, 64, hc.qualitySettingsFor(RenderQuality::Live, 1.0));
     CHECK(hc.oversampler().factor() == 4);
     // The steepest stage decides; linear stages do not count.
     NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Overdrive>> mixed;
