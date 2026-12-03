@@ -79,3 +79,12 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** accept aliasing above -60 dBFS for fundamentals of 10 kHz and up at high drive.
 - **Why:** hard-dance kicks are driven far above +12 dB, the live renderer only runs on a cache miss, and 8x costs about 1.9x of one 4x stage (BLOCKERS P1-DSP-019).
 - **Revert:** change the drive threshold in the live renderer policy (feature P3-ENG-AA01).
+
+## D-021 Retroactive contracts for the anti-aliasing core: readings and per-group budgets
+- **Decision:** the contracts for P1-DSP-012, 013, 015, 016, 016B, 017, 018 and 019 (`docs/contracts/`) were written after the implementation. They map each acceptance text to the existing tests and list every shortfall under "Gaps"; no acceptance text is reworded and every reading below stays open to the evaluator.
+  - P1-DSP-013 "each shaper" is read as the hard and soft clippers of the feature description (HardClip, Tanh, Cubic); the 6 dB gain is measured at +12 dB drive.
+  - P1-DSP-019 "hard, soft and overdrive" is read as HardClip, Cubic and Tanh. No square-ish overdrive shaper exists yet (P1-DSP-011), which stays a gap.
+  - Block-level budgets derived from BRIEF 9b, on the reference machine at 48 kHz with 128-sample blocks (Google Benchmark mean). One single-shaper group: live 4x at most 20 us (0.75% of a core, so five groups leave 1.25% of the 5% live budget), live HQ 8x at most 40 us (1.5%, so three driven groups stay under 5% as P3-ENG-AA01 requires), reference FIR 8x + ADAA2 at most 40 us (30 ms per 2 s kick, one fifth of the 150 ms reference budget). Bare round trips: IIR 2x / 4x / 8x at most 3.3 / 6.7 / 13.3 us, FIR 8x at most 10 us.
+- **Alternatives:** no block-level budgets until the renderers exist (P3); rewording the acceptance texts to match the tests (forbidden by BRIEF 13.1).
+- **Why:** BRIEF 9b budgets whole renderers only; block-level shares let the evaluator judge this branch now. The reference share has about 4% headroom (38.4 us measured), flagged as a risk in the P1-DSP-017 contract.
+- **Revert:** edit the budget lines in `docs/contracts/P1-DSP-013.md`, `P1-DSP-015.md`, `P1-DSP-016.md` and `P1-DSP-017.md`.
