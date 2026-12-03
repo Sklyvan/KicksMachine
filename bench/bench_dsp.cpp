@@ -10,8 +10,12 @@
 
 #include <benchmark/benchmark.h>
 
+#include "ThreadTime.h"
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <vector>
 
@@ -220,3 +224,85 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, 1, 0})->Args({48000, 3, 0})->Args({192000, 1, 0})->Args({192000, 3, 0})
     ->Args({48000, 1, 1})->Args({48000, 3, 1})->Args({192000, 1, 1})->Args({192000, 3, 1})
     ->Unit(benchmark::kMicrosecond);
+// Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
+// 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers
+// 1/32 beat apart at 150 BPM (12.5 ms),
+// all held 2 s, so up to 13 repitched instances overlap, plus a second core during the 5 ms
+// crossfade after each note-on. Args: sample rate, quality, host block size, note-on interval in
+// ms. 53 ms is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding);
+// 300 ms lets all 8 hits sound for the last 200 ms of each interval (full overlap).
+// Metric (BRIEF 9b): thread time per host block (note-on included), p99, as a share of the block
+// period. Counters: p50_pct, p99_pct, max_pct, p99_us, period_us. Manual time is the per-block
+// thread time. A fixed 20000 blocks per run (no short probe runs, so the gates see full runs).
+// Gates (D-083): p99 below 5% of a core for live at 48 kHz (BRIEF 9b live renderer per instance)
+// and below 50% of the block period at 192 kHz (dropout headroom). A failed gate reports its p50 /
+// p99 / max in the error text, because an errored run drops its counters.
+static void BM_KickVoiceWorstCase(benchmark::State& state) {
+    using namespace km::engine;
+    const double sr = static_cast<double>(state.range(0));
+    const auto quality = static_cast<km::dsp::RenderQuality>(state.range(1));
+    const auto block = static_cast<std::size_t>(state.range(2));
+    const auto interval = static_cast<std::size_t>(std::lround(1e-3 * static_cast<double>(state.range(3)) * sr));
+    const auto blocksPerNote = std::max<std::size_t>(1, (interval + block / 2) / block);
+    ParamValues p;
+    for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
+                   pid::Layer::Noise}) {
+        p.set(pid::layer(l, pid::LayerSlot::Enabled), 1.0f);
+        p.set(pid::layer(l, pid::LayerSlot::AmpHold), 2000.0f);
+        if (l == pid::Layer::Noise) continue;
+        p.set(pid::layer(l, pid::LayerSlot::Repitch), 1.0f);
+        p.set(pid::layer(l, pid::LayerSlot::KeyTrack), 1.0f);
+        p.set(pid::layer(l, pid::LayerSlot::FixedNote), 41.0f);
+    }
+    p.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
+    p.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
+    p.set(pid::retrig(pid::RetrigSlot::OffsetBeats), 0.03125f);
+    p.set(pid::kDeclickMs, 5.0f);
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(sr, 512, quality);
+    voice->setParams(p);
+    voice->setTempo(150.0);
+    std::vector<float> buf(block);
+    // Two note intervals of warm-up so the measured blocks start in the repeating pattern.
+    for (std::size_t b = 0; b < 2 * blocksPerNote; ++b) {
+        if (b % blocksPerNote == 0) voice->noteOn(65, 100);
+        voice->process(buf.data(), block);
+    }
+    const double periodUs = static_cast<double>(block) / sr * 1e6;
+    std::vector<double> us;
+    us.reserve(1u << 20);
+    (void)km::bench::ticksPerMicrosecond(); // calibrate outside the timed region
+    std::size_t b = 0;
+    for (auto _ : state) {
+        const auto t0 = km::bench::threadTicks();
+        if (b == 0) voice->noteOn(65, 100);
+        voice->process(buf.data(), block);
+        const auto t1 = km::bench::threadTicks();
+        benchmark::DoNotOptimize(buf.data());
+        const double t = km::bench::ticksToMicroseconds(t0, t1);
+        state.SetIterationTime(t * 1e-6);
+        if (us.size() < us.capacity()) us.push_back(t);
+        if (++b == blocksPerNote) b = 0;
+    }
+    const double p99 = km::bench::percentile(us, 99.0);
+    const double p50Pct = 100.0 * km::bench::percentile(us, 50.0) / periodUs;
+    const double p99Pct = 100.0 * p99 / periodUs;
+    const double maxPct = 100.0 * km::bench::percentile(us, 100.0) / periodUs;
+    state.counters["p50_pct"] = p50Pct;
+    state.counters["p99_pct"] = p99Pct;
+    state.counters["max_pct"] = maxPct;
+    state.counters["p99_us"] = p99;
+    state.counters["period_us"] = periodUs;
+    if (quality == km::dsp::RenderQuality::Reference) return; // offline quality, no real-time budget
+    const double gatePct = sr == 48000.0 ? 5.0 : sr == 192000.0 ? 50.0 : 0.0;
+    if (gatePct > 0.0 && us.size() >= 1000 && p99Pct > gatePct) {
+        char msg[160];
+        std::snprintf(msg, sizeof msg, "live worst case over budget: p99 %.2f%% (gate %.0f%%), p50 %.2f%%, max %.2f%% of the block period",
+                      p99Pct, gatePct, p50Pct, maxPct);
+        state.SkipWithError(msg);
+    }
+}
+BENCHMARK(BM_KickVoiceWorstCase)
+    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}})
+    ->Args({48000, 3, 64, 300})->Args({192000, 3, 64, 300})
+    ->Iterations(20000)->UseManualTime()->Unit(benchmark::kMicrosecond);
