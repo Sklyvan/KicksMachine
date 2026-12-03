@@ -340,3 +340,51 @@ TEST_CASE("two-argument prepare uses the BRIEF 6.2 defaults and resets every blo
     stFresh.process(yb.data(), yb.size());
     CHECK(ya == yb);
 }
+
+TEST_CASE("live quality counts each shaper's small-signal gain toward the D-018 +3 dB switch", "[nonlinear-stage][quality-rule]") {
+    // D-018: live shaper groups driven above +3 dB run in LiveHq (IIR 8x + ADAA1). D-089: the drive
+    // that counts is the pre-gain times the shaper's own small-signal gain (slope at the origin),
+    // so Overdrive (slope 4) at unity drive is a +12 dB group.
+    CHECK(kLiveHqGainThreshold == Approx(std::pow(10.0, 3.0 / 20.0)).epsilon(1e-15));
+    CHECK(smallSignalGain<shape::HardClip>() == 1.0);
+    CHECK(smallSignalGain<shape::Tanh>() == 1.0);
+    CHECK(smallSignalGain<shape::SineFold>() == 1.0);
+    CHECK(smallSignalGain<shape::Cubic>() == 1.5);
+    CHECK(smallSignalGain<shape::Overdrive>() == 4.0);
+    // The constants are the slopes at the origin.
+    auto slope = [](auto shaper) {
+        using Fn = decltype(shaper);
+        return (Fn::f(1e-7) - Fn::f(-1e-7)) / 2e-7;
+    };
+    CHECK(slope(shape::HardClip{}) == Approx(smallSignalGain<shape::HardClip>()).epsilon(1e-6));
+    CHECK(slope(shape::Tanh{}) == Approx(smallSignalGain<shape::Tanh>()).epsilon(1e-6));
+    CHECK(slope(shape::SineFold{}) == Approx(smallSignalGain<shape::SineFold>()).epsilon(1e-6));
+    CHECK(slope(shape::Cubic{}) == Approx(smallSignalGain<shape::Cubic>()).epsilon(1e-6));
+    CHECK(slope(shape::Overdrive{}) == Approx(smallSignalGain<shape::Overdrive>()).epsilon(1e-6));
+
+    CHECK(liveQualityFor<shape::HardClip>(1.0f) == RenderQuality::Live);
+    CHECK(liveQualityFor<shape::HardClip>(1.41f) == RenderQuality::Live);   // +2.98 dB
+    CHECK(liveQualityFor<shape::HardClip>(1.42f) == RenderQuality::LiveHq); // +3.05 dB
+    CHECK(liveQualityFor<shape::Tanh>(4.0f) == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::Tanh>(-4.0f) == RenderQuality::LiveHq); // an inverting drive counts by magnitude
+    CHECK(liveQualityFor<shape::Overdrive>(1.0f) == RenderQuality::LiveHq); // +12.04 dB
+    CHECK(liveQualityFor<shape::Overdrive>(0.35f) == RenderQuality::Live);  // +2.92 dB
+    CHECK(liveQualityFor<shape::Overdrive>(0.36f) == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::Cubic>(1.0f) == RenderQuality::LiveHq); // +3.52 dB
+    CHECK(liveQualityFor<shape::Cubic>(0.94f) == RenderQuality::Live);
+
+    // A group runs at the quality its most driven stage needs; linear stages do not count.
+    NonlinearStage<ShaperStage<shape::HardClip>, RecordingGain, ShaperStage<shape::Overdrive>> group;
+    group.stage<0>().setDrive(1.0f);
+    group.stage<2>().setDrive(0.3f); // 1.2, +1.6 dB
+    CHECK(group.stage<2>().smallSignalGain() == Approx(1.2).epsilon(1e-6));
+    CHECK(group.liveQuality() == RenderQuality::Live);
+    group.stage<2>().setDrive(1.0f);
+    CHECK(group.liveQuality() == RenderQuality::LiveHq);
+    group.prepare(kSr, 64, group.liveQuality());
+    CHECK(group.oversampler().factor() == 8);
+    CHECK(group.oversampler().filter() == OversamplingFilter::LiveIir);
+    group.stage<0>().setDrive(2.0f);
+    group.stage<2>().setDrive(0.25f);
+    CHECK(group.liveQuality() == RenderQuality::LiveHq); // the hard clip at +6 dB
+}

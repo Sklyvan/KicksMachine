@@ -171,6 +171,7 @@ TEST_CASE("ADAA1 and ADAA2 stay finite across 1e6 random near-equal inputs", "[s
     check(shape::Tanh{});
     check(shape::Cubic{});
     check(shape::SineFold{});
+    check(shape::Overdrive{});
 }
 
 TEST_CASE("ADAA2 tracks f with one sample of delay on slowly varying input", "[shapers][adaa2]") {

@@ -1,7 +1,8 @@
 // Aliasing gate (BRIEF 6.2, skill adaa-and-oversampling-rules): a 0 dBFS sine swept from 1 kHz
 // to 20 kHz at 48 kHz through each memoryless shaper inside a NonlinearStage. Aliased
 // (non-harmonic) energy in the audio band must stay below -80 dBFS with the reference settings
-// (FIR 8x + ADAA2) and below -60 dBFS with the live settings (IIR 4x + ADAA1).
+// (FIR 8x + ADAA2) and below -60 dBFS with the live settings (IIR 4x + ADAA1, IIR 8x where the
+// D-018 rule selects live HQ; D-089 counts each shaper's small-signal gain toward that rule).
 //
 // Method (DECISIONS D-017): stepped sweep, 27 sixth-octave tones, each on an odd bin of a
 // 16384-point frame (coherent sampling, rectangular window, no leakage), analysed after 8192
@@ -68,25 +69,46 @@ double sweep(const char* shaperName, const Settings& s, float drive, double limi
     return worst;
 }
 
+/// The live settings the renderer runs for a render quality (Live or LiveHq).
+Settings liveSettings(RenderQuality q) {
+    return q == RenderQuality::LiveHq ? kLiveHq : kLive;
+}
+
 template <typename Fn>
 void gate(const char* shaperName) {
     const double refUnity = sweep<Fn>(shaperName, kReference, 1.0f, -80.0);
     const double refDriven = sweep<Fn>(shaperName, kReference, 4.0f, -80.0);
-    const double liveUnity = sweep<Fn>(shaperName, kLive, 1.0f, -60.0);
-    const double liveHqDriven = sweep<Fn>(shaperName, kLiveHq, 4.0f, -60.0);
+    // Live: the quality the D-018 rule picks at each drive, counting the shaper's own small-signal
+    // gain (D-089). For the unit-slope shapers (HardClip, Tanh, SineFold) these are the D-017
+    // settings: unity at IIR 4x, drive 4 at IIR 8x.
+    const double liveUnity = sweep<Fn>(shaperName, liveSettings(liveQualityFor<Fn>(1.0f)), 1.0f, -60.0);
+    const double liveDriven = sweep<Fn>(shaperName, liveSettings(liveQualityFor<Fn>(4.0f)), 4.0f, -60.0);
+    // Live 4x at the highest drive the rule keeps at 4x, at most unity (0 dBFS): for a unit-slope
+    // shaper that is unity, for Overdrive (+12 dB small-signal gain) about -9 dB.
+    const float switchDrive = static_cast<float>(kLiveHqGainThreshold / smallSignalGain<Fn>());
+    const float drive4x = switchDrive >= 1.0f ? 1.0f : std::nextafter(switchDrive, 0.0f);
+    REQUIRE(liveQualityFor<Fn>(drive4x) == RenderQuality::Live);
+    const double live4x = sweep<Fn>(shaperName, kLive, drive4x, -60.0);
     // Worst cases, visible with `km_tests "[sweep]" -s`.
     CHECK(refUnity < -80.0);
     CHECK(refDriven < -80.0);
     CHECK(liveUnity < -60.0);
-    CHECK(liveHqDriven < -60.0);
+    CHECK(liveDriven < -60.0);
+    CHECK(live4x < -60.0);
 }
 
 } // namespace
 
 TEST_CASE("aliasing sweep: hard clip", "[aliasing][sweep]") { gate<shape::HardClip>("HardClip"); }
 TEST_CASE("aliasing sweep: tanh", "[aliasing][sweep]") { gate<shape::Tanh>("Tanh"); }
-TEST_CASE("aliasing sweep: cubic", "[aliasing][sweep]") { gate<shape::Cubic>("Cubic"); }
+TEST_CASE("aliasing sweep: cubic", "[aliasing][sweep]") {
+    gate<shape::Cubic>("Cubic");
+    // Cubic's slope 1.5 (+3.5 dB) moves unity drive to IIR 8x under D-089; the D-017 check of the
+    // live default IIR 4x at 0 dBFS and unity drive stays.
+    CHECK(sweep<shape::Cubic>("Cubic", kLive, 1.0f, -60.0) < -60.0);
+}
 TEST_CASE("aliasing sweep: sine fold", "[aliasing][sweep]") { gate<shape::SineFold>("SineFold"); }
+TEST_CASE("aliasing sweep: overdrive", "[aliasing][sweep]") { gate<shape::Overdrive>("Overdrive"); }
 
 TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x clipper", "[aliasing][sweep]") {
     // Harness sanity: a hard clipper at +12 dB drive with neither oversampling nor ADAA aliases badly.
@@ -169,6 +191,7 @@ TEST_CASE("ADAA2 improves the reference sweep over ADAA1", "[aliasing][sweep][ad
     CHECK(improvement(shape::HardClip{}, "HardClip") >= 6.0);
     CHECK(improvement(shape::Tanh{}, "Tanh") >= 6.0);
     CHECK(improvement(shape::Cubic{}, "Cubic") >= 6.0);
+    CHECK(improvement(shape::Overdrive{}, "Overdrive") >= 6.0);
     // The sine fold is band-limited enough that both orders sit at the filter floor (about
     // -109 dBFS): ADAA2 must not be worse and both must stay far below the gate.
     const double f1 = sweep<shape::SineFold>("SineFold", refAdaa1, 4.0f);
