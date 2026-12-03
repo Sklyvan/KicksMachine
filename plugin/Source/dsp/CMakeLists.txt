@@ -10,6 +10,14 @@ add_library(km_dsp STATIC
     Phaser.cpp
     ResonatorBank.cpp
     RingModulator.cpp
+    # P3 reverbs (DECISIONS D-070 to D-077): FDN core and kernels, plate, type switch,
+    # in-loop distortion, gated reverb.
+    FdnSimd.cpp
+    FdnReverb.cpp
+    PlateReverb.cpp
+    Reverb.cpp
+    DistortedReverb.cpp
+    GatedReverb.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -30,7 +38,7 @@ if(NOT CMAKE_OSX_ARCHITECTURES)
 endif()
 set(KM_AVX2_COMPILE_OPTIONS "")
 if(KM_SIMD_AVX2_DISPATCH)
-    target_sources(km_dsp PRIVATE SimdAvx2.cpp)
+    target_sources(km_dsp PRIVATE SimdAvx2.cpp FdnAvx2.cpp)
     if(MSVC)
         set(KM_AVX2_COMPILE_OPTIONS "/arch:AVX2")
     else()
@@ -38,7 +46,7 @@ if(KM_SIMD_AVX2_DISPATCH)
         # __clang_call_terminate built with AVX2 flags, shared with every other object (D-058).
         set(KM_AVX2_COMPILE_OPTIONS "-mavx2;-fno-exceptions")
     endif()
-    set_source_files_properties(SimdAvx2.cpp PROPERTIES COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}")
+    set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}")
     target_compile_definitions(km_dsp PRIVATE KM_SIMD_AVX2_DISPATCH=1)
 endif()
 set(KM_SIMD_AVX2_DISPATCH ${KM_SIMD_AVX2_DISPATCH} PARENT_SCOPE)

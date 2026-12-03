@@ -268,6 +268,111 @@ TEST_CASE("NonlinearStage accepts blocks larger than maxBlock and extreme input"
     CHECK(km::test::peakAbs(x) <= l1 + 1e-4);
 }
 
+// D-130: a drive glide moves the pre-gain per sample (linear part, then two one-poles), lands
+// exactly on the target and then runs the fixed-drive kernel, so the output after the glide equals
+// a stage that was set to the target directly (the ADAA state holds the last driven inputs, which
+// are the same).
+TEST_CASE("ShaperStage drive glide is smooth, block-split safe and lands on the fixed-drive kernel", "[nonlinear-stage]") {
+    constexpr int kRamp = 100;
+    for (double k : {1.0, 0.05}) {
+        for (AdaaOrder order : {AdaaOrder::None, AdaaOrder::First, AdaaOrder::Second}) {
+            INFO("order " << static_cast<int>(order) << " smoothing coefficient " << k);
+            std::vector<float> x(1200);
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] = 0.6f * std::sin(0.037f * static_cast<float>(i));
+            const auto make = [&](float drive) {
+                ShaperStage<shape::Tanh> s;
+                s.setOrder(order);
+                s.setDriveGlide(kRamp, k);
+                s.setDrive(drive);
+                s.reset();
+                return s;
+            };
+
+            // Glide from 2 to 6, one sample per call, recording the drive and where it lands.
+            auto single = make(2.0f);
+            single.glideDrive(6.0f);
+            CHECK(single.driveGliding());
+            CHECK(single.driveTarget() == 6.0f);
+            auto a = x;
+            std::size_t landed = 0;
+            float prev = 2.0f, maxStep = 0.0f;
+            bool monotonic = true;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                single.process(a.data() + i, 1);
+                const float d = single.drive();
+                monotonic = monotonic && d >= prev && d <= 6.0f;
+                maxStep = std::max(maxStep, d - prev);
+                prev = d;
+                if (landed == 0 && !single.driveGliding()) landed = i + 1;
+            }
+            CHECK(monotonic);
+            CHECK(maxStep <= 4.0f / kRamp * 1.0001f); // never faster than the linear part
+            CHECK(single.drive() == 6.0f);
+            REQUIRE(landed >= static_cast<std::size_t>(kRamp));
+            CHECK(landed < x.size() - 10);
+
+            // The same glide in uneven blocks and in one call.
+            auto uneven = make(2.0f);
+            uneven.glideDrive(6.0f);
+            auto b = x;
+            for (std::size_t i = 0, n = 7; i < b.size(); i += n, n = n * 3 % 61 + 1)
+                uneven.process(b.data() + i, std::min(n, b.size() - i));
+            CHECK(a == b);
+            auto whole = make(2.0f);
+            whole.glideDrive(6.0f);
+            auto c = x;
+            whole.process(c.data(), c.size());
+            CHECK(a == c);
+
+            // After the glide (plus the ADAA memory) the output is bit for bit a stage held at 6.
+            auto fixed = make(6.0f);
+            auto f = x;
+            fixed.process(f.data(), f.size());
+            bool same = true;
+            for (std::size_t i = landed + 2; i < x.size(); ++i) same = same && a[i] == f[i];
+            CHECK(same);
+
+            // A new target mid-glide continues from the current value: no jump in the drive.
+            auto re = make(2.0f);
+            re.glideDrive(6.0f);
+            auto r = x;
+            re.process(r.data(), 40);
+            const float before = re.drive();
+            re.glideDrive(3.0f);
+            re.process(r.data() + 40, 1);
+            CHECK(std::abs(re.drive() - before) <= 4.0f / kRamp * 1.0001f);
+
+            // Re-targeting to the current target does nothing; reset() lands a running glide.
+            single.glideDrive(6.0f);
+            CHECK_FALSE(single.driveGliding());
+            single.glideDrive(1.0f);
+            single.reset();
+            CHECK_FALSE(single.driveGliding());
+            CHECK(single.drive() == 1.0f);
+        }
+    }
+
+    // With the one-poles off the glide is linear: drive(k) = 2 + 4 (k + 1) / kRamp.
+    ShaperStage<shape::Tanh> naive;
+    naive.setOrder(AdaaOrder::None);
+    naive.setDriveGlide(kRamp, 1.0);
+    naive.setDrive(2.0f);
+    naive.glideDrive(6.0f);
+    std::vector<float> small(kRamp, 0.01f);
+    naive.process(small.data(), small.size());
+    CHECK_FALSE(naive.driveGliding());
+    for (int k = 0; k < kRamp; ++k) {
+        const double d = 2.0 + 4.0 * (k + 1) / kRamp;
+        CHECK(small[static_cast<std::size_t>(k)] == Approx(std::tanh(0.01 * d)).epsilon(1e-5));
+    }
+
+    // No glide configured: glideDrive() steps like setDrive().
+    ShaperStage<shape::Tanh> step;
+    step.glideDrive(3.0f);
+    CHECK_FALSE(step.driveGliding());
+    CHECK(step.drive() == 3.0f);
+}
+
 TEST_CASE("NonlinearStage tails after a burst reach exact zero without the caller's FTZ/DAZ", "[nonlinear-stage][denormal]") {
     // The stage holds ScopedNoDenormals itself (the half-band IIRs are feedback paths). Without it
     // a tanh group's tail sits near 1e-45 for good and costs 4x to 8x the CPU (PR #3 review).

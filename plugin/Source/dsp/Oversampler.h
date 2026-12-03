@@ -29,6 +29,8 @@
 
 #include "dsp/Denormals.h" // ScopedNoDenormals: the caller's precondition (above)
 
+#include "dsp/Denormals.h"
+
 #include <array>
 #include <cstddef>
 #include <span>
@@ -67,7 +69,11 @@ private:
     std::size_t k_ = 0, m_ = 0, pos_ = 0;
 };
 
-/// Cascade of first-order allpasses (a + z^-1) / (1 + a z^-1) at the low rate.
+/// Cascade of first-order allpasses (a + z^-1) / (1 + a z^-1) at the low rate. Without FTZ a
+/// decaying tail settles into a subnormal limit cycle (measured 25x slower on 10 s of silence after
+/// a burst, feature P3-DSP-027), so the half-bands dead-zone flush the state every 32 samples on a
+/// fixed grid (flushState(), DECISIONS D-078). Per-sample flushing cost 40 to 55% of the IIR round
+/// trip; the grid keeps the output independent of the block size.
 class AllpassChain {
 public:
     static constexpr std::size_t kMax = 8;
@@ -81,6 +87,9 @@ public:
         }
         mem_[n_] = x;
         return x;
+    }
+    void flushState() noexcept {
+        for (std::size_t i = 0; i <= n_; ++i) mem_[i] = flushTiny(mem_[i]);
     }
 
 private:
@@ -96,6 +105,7 @@ public:
     void process(const float* in, std::size_t n, float* out) noexcept;
 private:
     AllpassChain p0_, p1_;
+    unsigned count_ = 0; // flush grid (D-078)
 };
 
 class IirHalfbandDown {
@@ -106,6 +116,7 @@ public:
 private:
     AllpassChain p0_, p1_;
     float prevOdd_ = 0.0f;
+    unsigned count_ = 0; // flush grid (D-078)
 };
 
 } // namespace detail

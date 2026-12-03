@@ -1,6 +1,7 @@
 // SIMD layer (feature P3-DSP-023): baseline flags, runtime dispatch, every path against the scalar
 // reference. BRIEF 6.3, DECISIONS D-050.
 #include "dsp/Simd.h"
+#include "dsp/SimdExact.h"
 #include "dsp/SimdKernels.h"
 #include "ResponseUtils.h"
 
@@ -161,4 +162,38 @@ TEST_CASE("flushDenormal keeps normal values and flushes tiny ones", "[simd]") {
     CHECK(simd::flushDenormal(1.0e-30f) == 0.0f);
     CHECK(simd::flushDenormal(1.0e-40f) == 0.0f); // subnormal input
     CHECK(simd::flushDenormal(0.0f) == 0.0f);
+}
+
+// D-131: xsimd's neon64 arch divides and takes square roots of float batches with an estimate and
+// Newton-Raphson steps (not correctly rounded), so feedback loops on NEON drifted from the scalar
+// reference. divExact and sqrtExact must give the scalar IEEE result in every lane of the build's
+// default batch (neon64 on Apple silicon, the SSE2 baseline on x64).
+TEST_CASE("divExact and sqrtExact match scalar IEEE division and square root bit for bit", "[simd]") {
+    using B = xsimd::batch<float>;
+    constexpr std::size_t L = B::size;
+    unsigned seed = 12345u;
+    const auto next = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f; // [0, 1)
+    };
+    std::size_t divMismatch = 0, sqrtMismatch = 0;
+    alignas(64) float a[L], b[L], q[L], r[L];
+    for (int it = 0; it < 20000; ++it) {
+        for (std::size_t i = 0; i < L; ++i) {
+            const float e = std::ldexp(1.0f, static_cast<int>(next() * 40.0f) - 20); // 2^-20 to 2^20
+            a[i] = (next() - 0.5f) * e;
+            b[i] = (0.5f + next()) * std::ldexp(1.0f, static_cast<int>(next() * 8.0f) - 4);
+        }
+        simd::divExact(B::load_aligned(a), B::load_aligned(b)).store_aligned(q);
+        simd::sqrtExact(B::load_aligned(b)).store_aligned(r);
+        for (std::size_t i = 0; i < L; ++i) {
+            divMismatch += q[i] != a[i] / b[i];
+            sqrtMismatch += r[i] != std::sqrt(b[i]);
+        }
+    }
+    INFO("arch " << B::arch_type::name());
+    CHECK(divMismatch == 0);
+    CHECK(sqrtMismatch == 0);
+    CHECK(simd::divExact(1.0f, 3.0f) == 1.0f / 3.0f);
+    CHECK(simd::sqrtExact(2.0f) == std::sqrt(2.0f));
 }
