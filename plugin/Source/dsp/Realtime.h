@@ -18,3 +18,11 @@
 #ifndef KM_REALTIME
 #define KM_REALTIME
 #endif
+
+// KM_NOINLINE keeps a rarely taken path out of a hot loop (it marks the function, before its
+// return type).
+#if defined(_MSC_VER) && !defined(__clang__)
+#define KM_NOINLINE __declspec(noinline)
+#else
+#define KM_NOINLINE __attribute__((noinline))
+#endif
