@@ -56,3 +56,31 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** an "Export WAV" button with a save dialog only (slower in a DAW workflow); exporting MIDI (the plugin already receives MIDI from the host, so a MIDI file adds nothing).
 - **Why:** dragging a rendered kick onto an audio track is how producers resample and layer kicks. Reusing the reference renderer and the cache keeps the file identical to what the plugin plays and keeps rendering off the audio thread.
 - **Revert:** remove P5-EXP-001 and P7-UI-021 from `feature_list.json`.
+
+## D-140 Benchmarks run on pull requests, report only off the reference machine
+- **Decision:** `bench.yml` also runs on `pull_request` (path filtered). GitHub-hosted runners are not the reference machine (i5-12400F), so wall-clock and thread-time gates are report only there: the workflow sets `KM_BENCH_REPORT_ONLY=1` and tolerates a non-zero `km_bench` exit while still requiring `bench.json`. PR runs compare against `dev/bench/` on gh-pages but never write it (`auto-push` and `save-data-file` off); `fail-on-alert` stays false (120% alert threshold). Not a required check.
+- **Alternatives:** `continue-on-error` on the whole job (hides build failures); keep main only (no early signal).
+- **Why:** early trend signal on PRs without false red from noisy shared hardware. The Cachegrind instruction gate in linux-quality remains the hard, machine independent gate.
+- **Revert:** drop the `pull_request` trigger and the env var.
+
+## D-141 Linux Debug (assert enabled) ctest job in linux-quality
+- **Decision:** new job `debug-tests` (clang, `CMAKE_BUILD_TYPE=Debug`, `-DKM_BUILD_PLUGIN=OFF`, `ctest -L fast`) is part of `linux quality result`; the aggregate now needs sanitizers, debug-tests and cachegrind to all succeed.
+- **Why:** Release and RelWithDebInfo builds define NDEBUG, so `assert` was never exercised in CI.
+- **Revert:** remove the job and its aggregate entry.
+
+## D-142 python.yml change filter covers the C++ tree
+- **Decision:** the python filter also matches `tests/`, `CMakeLists.txt`, `cmake/`, `plugin/Source/`, `render_cli/`, `bench/` and `.gitignore`, so the layout, no-JUCE, hot-path and fastmath guard tests in `tests/scripts` run whenever the files they inspect change. `python result` still accepts a skipped `kicklab` job.
+- **Why:** those tests read the C++ tree; a C++-only PR could break them unnoticed.
+- **Revert:** narrow the regex.
+
+## D-143 DSP-only configure must not fetch JUCE
+- **Decision:** after each `-DKM_BUILD_PLUGIN=OFF` configure in linux-quality (sanitizers, debug-tests, cachegrind) a step fails if `build/_deps/juce-src` or `$FETCHCONTENT_BASE_DIR/juce-src` exists (CI sets `FETCHCONTENT_BASE_DIR` to `.deps`, so both locations are checked).
+- **Revert:** remove the steps.
+
+## D-144 macOS runner pinned, configure arguments quoted via a bash array
+- **Decision:** `macos-latest` becomes `macos-15` in ci.yml (a fixed image gets scheduled predictably and avoids silent label migration); the universal architectures live in a separate `osx_archs` matrix value and are passed as a quoted array element in ci.yml and release.yml. The job timeout stays 60 minutes. Runs cancelled with 0 steps and no runner are queue starvation or concurrency cancellation, not a workflow defect; re-run if one recurs.
+- **Revert:** restore `macos-latest` and the inline value.
+
+## D-145 Git long paths on Windows CI
+- **Decision:** a first step in the Windows build jobs (ci.yml, release.yml) runs `git config --global core.longpaths true`, before checkout and configure, so JUCE sources do not hit "Filename too long". CI only.
+- **Revert:** remove the step.
