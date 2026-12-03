@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <span>
 #include <tuple>
 
 namespace km::dsp {
@@ -53,6 +54,12 @@ public:
     AdaaOrder order() const noexcept { return order_; }
     void setDrive(float drive) noexcept { drive_ = drive; }
     void setOutputGain(float gain) noexcept { gain_ = gain; }
+
+    /// Block interface (P1-DSP-001): no buffers, so prepare() only resets.
+    void prepare(double sampleRate, int maxBlock) noexcept {
+        adaa1_.prepare(sampleRate, maxBlock);
+        adaa2_.prepare(sampleRate, maxBlock);
+    }
 
     void reset() noexcept {
         adaa1_.reset();
@@ -108,7 +115,9 @@ public:
     }
 
     /// Applies a renderer quality: ADAA order on every shaper, then factor and filter family.
-    void prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+    /// prepare(sampleRate, maxBlock) alone selects RenderQuality::Live, the BRIEF 6.2 default
+    /// (D-026): reference renderers must pass RenderQuality::Reference explicitly.
+    void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live) {
         const QualitySettings q = qualitySettings(quality);
         setAdaaOrder(q.order);
         prepare(sampleRate, maxBlock, q.factor, q.filter);
@@ -122,14 +131,9 @@ public:
     /// In place, any n (chunked internally by maxBlock).
     void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals;
-        while (n > 0) {
-            const std::size_t m = std::min(n, maxBlock_);
-            auto hi = os_.upsample(data, m);
+        os_.process(data, n, [this](std::span<float> hi) noexcept {
             forEach([hi](auto& s) { s.process(hi.data(), hi.size()); });
-            os_.downsample(data, m);
-            data += m;
-            n -= m;
-        }
+        });
     }
 
     template <std::size_t I>

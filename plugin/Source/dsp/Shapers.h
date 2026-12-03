@@ -135,6 +135,10 @@ inline bool adaaIllConditioned(double a, double b) noexcept {
 template <typename Fn>
 class Adaa1 {
 public:
+    /// Block interface (P1-DSP-001): memoryless apart from one sample of state, so prepare() only
+    /// resets. The rate and block size do not change the maths.
+    void prepare(double /*sampleRate*/, int /*maxBlock*/) noexcept { reset(); }
+
     void reset() noexcept {
         x1_ = 0.0;
         F1_ = Fn::F(0.0);
@@ -173,6 +177,9 @@ private:
 template <typename Fn>
 class Adaa2 {
 public:
+    /// Block interface (P1-DSP-001): prepare() only resets (two samples of state, no buffers).
+    void prepare(double /*sampleRate*/, int /*maxBlock*/) noexcept { reset(); }
+
     void reset() noexcept {
         x1_ = 0.0;
         x2_ = 0.0;

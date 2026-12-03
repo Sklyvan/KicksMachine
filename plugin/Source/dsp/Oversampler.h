@@ -13,7 +13,7 @@
 //    sample per ADAA2 shaper), so callers can trim it sample-exactly.
 //
 // Per block (n <= maxBlock): auto hi = os.upsample(in, n); process hi in place; os.downsample(out, n).
-// `in` and `out` may alias. No allocation after prepare(); deterministic; float32 audio path.
+// `in` and `out` may alias. Or, for any n: os.process(data, n, [&](std::span<float> hi) { ... }). No allocation after prepare(); deterministic; float32 audio path.
 //
 // Precondition: the caller holds FTZ and DAZ (ScopedNoDenormals) around upsample() and
 // downsample(). The IIR allpass sections are recursive and carry no anti-denormal offset: without
@@ -118,9 +118,27 @@ public:
     /// factor in {1, 2, 4, 8, 16} (others are rounded up to the next power of two, max 16).
     /// innerDelayTopRate: whole top-rate samples of delay that the caller's processing between
     /// upsample() and downsample() adds; included in the latency (and in the FIR padding).
-    void prepare(double sampleRate, int maxBlock, int factor, OversamplingFilter filter,
-                 int innerDelayTopRate = 0);
+    /// prepare(sampleRate, maxBlock) alone selects the BRIEF 6.2 live default: IIR at 4x (D-026).
+    void prepare(double sampleRate, int maxBlock, int factor = 4,
+                 OversamplingFilter filter = OversamplingFilter::LiveIir, int innerDelayTopRate = 0);
     void reset() noexcept;
+
+    /// High-rate host form of the block interface (P1-DSP-001): for any n, in chunks of at most
+    /// maxBlock base-rate samples, upsample() the chunk, call atHighRate(std::span<float>) on the
+    /// oversampled samples (process them in place), then downsample() back into `data`.
+    /// Bit-identical to calling the three steps by hand. The callable is a template parameter
+    /// (no std::function); it runs on the audio thread and must not throw or allocate.
+    template <typename F>
+    void process(float* data, std::size_t n, F&& atHighRate) noexcept {
+        const std::size_t chunk = maxBlock_ > 0 ? maxBlock_ : 1;
+        while (n > 0) {
+            const std::size_t m = n < chunk ? n : chunk;
+            atHighRate(upsample(data, m));
+            downsample(data, m);
+            data += m;
+            n -= m;
+        }
+    }
 
     /// Upsamples n <= maxBlock base-rate samples; returns n * factor samples at the high rate,
     /// valid until the next upsample(). Process them in place, then call downsample().
