@@ -61,7 +61,7 @@ public:
     ScopedDenormalsAllowed& operator=(const ScopedDenormalsAllowed&) = delete;
 
 private:
-    unsigned int previous_ = 0;
+    [[maybe_unused]] unsigned int previous_ = 0; // unused where the guard is a no-op
 };
 
 template <typename Stage>
