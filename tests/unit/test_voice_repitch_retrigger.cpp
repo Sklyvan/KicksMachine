@@ -515,12 +515,11 @@ struct LongRun {
 };
 
 /// A first note longer than 100000 samples (its hits sound for more than 2 s, so the shared-hit
-/// history wraps), then a second, short note at kSecond that crossfades it and rings out to idle
-/// before the end (every envelope finishes well inside voice.length).
+/// history wraps), then a second note (`shortV`) at kSecond that crossfades it and rings out to
+/// idle before `kTotal` (every envelope finishes well inside voice.length).
 LongRun playLong(const ParamValues& v, const ParamValues& shortV, double bpm, km::dsp::RenderQuality q,
-                 std::size_t block, bool shared) {
+                 std::size_t block, bool shared, std::size_t kTotal = 230000) {
     constexpr std::size_t kSecond = 130000;
-    constexpr std::size_t kTotal = 230000;
     auto voice = std::make_unique<KickVoice>();
     voice->prepare(kSr, 512, q);
     voice->setSharedHits(shared);
@@ -572,19 +571,24 @@ TEST_CASE("shared retrigger hits stay bit-identical past the history wrap and th
     // after the first (inside the 65504-sample limit, all 7 replay), 153.8 BPM 65540 (outside: the
     // 8th renders itself, the others still replay, D-110). 1 beat at 100 BPM: hits 2 and 3 replay,
     // 4 to 8 render. The first note sounds for more than 100000 samples, so the history wraps; the
-    // second rings out to idle. Shared must equal separate in every bit, and save the work.
+    // second rings out to idle: short, or (longSecond) the same long patch, whose 8th hit renders
+    // itself while the history wraps again. Shared must equal separate in every bit, and save the work.
     struct Case {
         const char* name;
         ParamValues v;
         double bpm;
+        bool longSecond = false;
     };
     const Case cases[] = {{"repitched 1/2 at 154", longHits(true, 0.5f, 2000.0f), 154.0},
                           {"repitched 1/2 at 153.8", longHits(true, 0.5f, 2000.0f), 153.8},
                           {"repitched 1 at 100", longHits(true, 1.0f, 2000.0f), 100.0},
-                          {"direct 1/2 at 153.8", longHits(false, 0.5f, 2000.0f), 153.8}};
+                          {"direct 1/2 at 153.8", longHits(false, 0.5f, 2000.0f), 153.8},
+                          {"repitched 1/2 at 153.8, long second note", longHits(true, 0.5f, 2000.0f), 153.8, true}};
     for (const auto& c : cases) {
+        const std::size_t total = c.longSecond ? 330000 : 230000;
         const auto shortV = [&] {
             auto w = c.v;
+            if (c.longSecond) return w;
             for (auto l : {Layer::Tok, Layer::Tick, Layer::Punch, Layer::Tail, Layer::Rumble, Layer::Noise})
                 w.set(pid::layer(l, LayerSlot::AmpHold), 30.0f);
             w.set(pid::retrig(RetrigSlot::OffsetBeats), 0.0625f);
@@ -592,13 +596,13 @@ TEST_CASE("shared retrigger hits stay bit-identical past the history wrap and th
         }();
         for (auto q : {km::dsp::RenderQuality::Live, km::dsp::RenderQuality::Reference}) {
             INFO(c.name << ", quality " << static_cast<int>(q));
-            const auto separate = playLong(c.v, shortV, c.bpm, q, 64, false);
+            const auto separate = playLong(c.v, shortV, c.bpm, q, 64, false, total);
             CHECK(km::test::allFinite(separate.x));
             CHECK_FALSE(separate.activeAtEnd); // rang out to idle
             CHECK(separate.x.back() == 0.0f);
             for (std::size_t block : {std::size_t{1}, std::size_t{37}, std::size_t{128}}) {
                 INFO("block " << block);
-                const auto shared = playLong(c.v, shortV, c.bpm, q, block, true);
+                const auto shared = playLong(c.v, shortV, c.bpm, q, block, true, total);
                 CHECK(shared.x == separate.x);
                 CHECK_FALSE(shared.activeAtEnd);
             }

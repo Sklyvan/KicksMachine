@@ -124,6 +124,12 @@ TEST_CASE("one oversampling pair per group whatever the number of passes", "[rep
     };
     for (int passes = 2; passes <= 5; ++passes)
         CHECK(std::abs(latency(passes) - latency(1) - 0.5 * (passes - 1) / 4.0) < 1e-9);
+    // Absolute (PR #9 re-review: on MSVC 19.44 a nested detection made SubChain report no ADAA delay
+    // at all): one pass in a SubChain declares the latency of the same shaper as a direct stage.
+    NonlinearStage<ShaperStage<shape::Tanh>> direct;
+    direct.prepare(kSr, 64, RenderQuality::Live);
+    CHECK(std::abs(latency(1) - direct.latencyExact()) < 1e-12);
+    CHECK(direct.latencyExact() > direct.oversampler().latencyExact()); // the ADAA half sample is in it
 }
 
 TEST_CASE("each pass keeps its own filter state and sees the oversampled rate", "[reprocess]") {
