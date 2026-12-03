@@ -2960,6 +2960,26 @@
       "passes": false
     },
     {
+      "id": "P5-EXP-001",
+      "phase": "P5",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004",
+        "P5-PLG-002",
+        "P5-PLG-004"
+      ],
+      "description": "Export render for drag and drop (Joan's request, D-029): render the current state at a chosen MIDI note, velocity and tempo with the reference renderer on the background render pool, never on the audio thread, into a WAV file in a temporary export folder.",
+      "acceptance_tests": [
+        "Exported WAV equals render_cli for the same preset, note, velocity, BPM, sample rate and quality reference (sample-exact, hash compared)",
+        "WAV at the host sample rate, 24-bit PCM, channel count of the voice; length runs until the tail falls below -120 dBFS plus at most 10 ms, capped at 4 s",
+        "Tempo-synced automation lanes use the chosen BPM (defaults to the host tempo); a cache hit on the exact key is reused instead of re-rendering",
+        "File name <preset>_<note>_<bpm>bpm.wav, sanitised for Windows and macOS; written only under the OS temp export folder, never inside the library root, and old exports are cleaned up when the instance closes",
+        "20 exports while the host simulator plays at 64 samples cause no dropouts and no audio-thread allocation, lock or I/O (P5-PLG-009 checks)"
+      ],
+      "passes": false
+    },
+    {
       "id": "P6-FIT-001",
       "phase": "P6",
       "area": "fitting",
@@ -4161,6 +4181,23 @@
       "acceptance_tests": [
         "Pixel-difference script against mockups below a documented threshold",
         "Self-check notes in PROGRESS about contrast and alignment"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P7-UI-021",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-005",
+        "P5-EXP-001"
+      ],
+      "description": "Drag the kick out of the plugin (Joan's request, D-029): a drag handle on the centre waveform display, with a note selector (defaults to the last played MIDI note) and the tempo shown, starts an external file drag of the exported WAV into the host or the file manager.",
+      "acceptance_tests": [
+        "Starting a drag requests P5-EXP-001 with the selected note and tempo and hands exactly that file to the external drag (JUCE performExternalDragDropOfFiles); unit test with a fake drag container",
+        "If the export is not ready the handle shows the render status and the drag starts when it completes; the message thread is never blocked for more than 16 ms",
+        "Manual, in docs/03_ableton_checklist.md: dropping onto an Ableton audio track and onto the desktop or Explorer and Finder gives a WAV that plays the selected note at the shown tempo"
       ],
       "passes": false
     },

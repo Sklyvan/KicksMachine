@@ -62,11 +62,18 @@ void checkAdaa1Ramp(const char* name) {
     s.reset();
     const double x0 = 0.4;
     (void)s.tick(x0);
+    double xPrev = x0;
     for (int i = 1; i < 1000; ++i) {
-        const double y = s.tick(x0 + i * 1e-9);
+        const double x = x0 + i * 1e-9;
+        const double y = s.tick(x);
         INFO(name << ", ramp sample " << i);
         CHECK(std::isfinite(y));
         CHECK(y == Approx(Fn::f(x0 + (i - 0.5) * 1e-9)).margin(1e-6));
+        // Discriminating: the ramp moves only 1e-6 in total, so the 1e-6 margin above also passes a
+        // broken fallback (the divided difference, about 1e-8 off here, or f(x), 5e-10 off). The
+        // midpoint branch computes exactly Fn::f(0.5 * (x + xPrev)) in double.
+        CHECK(y == Fn::f(0.5 * (x + xPrev)));
+        xPrev = x;
     }
 }
 } // namespace

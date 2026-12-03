@@ -4,9 +4,13 @@
 // Paths: by default tanh, exp2 and log2 are the fast approximations below. With the compile
 // definition KM_FASTMATH_REFERENCE=1 (CMake option KM_FASTMATH_REFERENCE, default OFF) they
 // forward to the float std:: functions, bit for bit; that path is for tests and comparisons,
-// shipping builds use the fast path. Each path lives in its own inline namespace (fast or
-// reference), so translation units built with and without the flag never define the same inline
-// symbol differently (one-definition rule). kReferencePath reports which path a unit sees.
+// shipping builds use the fast path (configuring it with KM_BUILD_PLUGIN=ON fails,
+// cmake/FastMathGuard.cmake). Each path lives in its own inline namespace (fast or reference), so
+// the fastmath symbols themselves (tanh, exp2, log2, semitonesToRatio, kReferencePath) never get
+// two definitions across translation units built with and without the flag. The guarantee covers
+// fastmath symbols only: any other inline function or template that calls them keeps one name
+// for both meanings, so units that mix the flag must not share such callers (one-definition
+// rule). kReferencePath reports which path a unit sees.
 //
 // Tested bounds of the fast path (tests/unit/test_fastmath.cpp; never loosen them, BRIEF 0.8):
 //   tanh  max abs error < 1e-4 on [-5, 5] (Pade [7/6] alone: 1.5e-5 on [-4, 4]); |tanh| <= 1

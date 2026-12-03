@@ -139,10 +139,18 @@ TEST_CASE("ADAA2 on a 1e-9-step ramp equals f at the centre sample", "[shapers][
     double x = 0.4;
     (void)s.tick(x);
     (void)s.tick(x + 1e-9);
+    double x2 = x, x1 = x + 1e-9;
     for (int i = 2; i < 1000; ++i) {
-        const double y = s.tick(x + i * 1e-9);
+        const double x0 = x + i * 1e-9;
+        const double y = s.tick(x0);
         CHECK(std::isfinite(y));
         CHECK(y == Approx(std::tanh(x + (i - 1) * 1e-9)).margin(1e-6)); // centre of the 3-sample window
+        // Discriminating: the 1e-6 margin is wider than the whole 1e-6 ramp. Every pair is
+        // ill-conditioned, so ADAA2 takes its innermost fallback, f((xb + x[n-1]) / 2) with
+        // xb = (x[n] + x[n-2]) / 2, computed exactly like this in double.
+        CHECK(y == shape::Tanh::f(0.5 * (0.5 * (x0 + x2) + x1)));
+        x2 = x1;
+        x1 = x0;
     }
 }
 
@@ -175,6 +183,7 @@ TEST_CASE("ADAA1 and ADAA2 stay finite across 1e6 random near-equal inputs", "[s
     check(shape::Tanh{});
     check(shape::Cubic{});
     check(shape::SineFold{});
+    check(shape::Overdrive{});
 }
 
 TEST_CASE("ADAA2 tracks f with one sample of delay on slowly varying input", "[shapers][adaa2]") {
