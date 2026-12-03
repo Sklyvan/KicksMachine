@@ -52,6 +52,7 @@ styles:
   kloenk_pvc: {family: rawstyle, specificity: 4, keywords: [kloenk, kloonk, klonk, kloenks, pvc]}
   zaag: {family: rawstyle, specificity: 4, keywords: [zaag, zaagkick, saw kick, sawkick, zaagtand, sawtooth]}
   color: {family: rawstyle, specificity: 4, keywords: [color, colour, colors, colours, rainbow, colorful, colourful, chord kick, chordkick]}
+  color_zaag: {family: rawstyle, specificity: 5, keywords: [color zaag, colour zaag, colorzaag, rainbow zaag]}
   tonal: {family: rawstyle, specificity: 3, keywords: [tonal, tonality]}
   klaplong: {family: rawstyle, specificity: 4, keywords: [klaplong, klap long, pingpong, ping pong]}
   barrel: {family: rawstyle, specificity: 4, keywords: [barrel, barrels, tube kick]}
@@ -63,7 +64,7 @@ styles:
   frenchcore: {family: hardcore, specificity: 4, keywords: [frenchcore, french core]}
   uptempo: {family: uptempo, specificity: 3, keywords: [uptempo, up tempo, up-tempo, uptempo hardcore, uptempo kick]}
   uptempo_bounce: {family: uptempo, specificity: 4, keywords: [bounce, bouncy, bouncing]}
-  uptempo_zaag: {family: uptempo, specificity: 5, keywords: []}
+  uptempo_zaag: {family: uptempo, specificity: 5, keywords: [uptempo zaag, up tempo zaag, uptempo zaagkick]}
   piep: {family: uptempo, specificity: 4, keywords: [piep, peep, pieper]}
   helicopter: {family: uptempo, specificity: 4, keywords: [helicopter, heli, chopper]}
   krach: {family: uptempo, specificity: 4, keywords: [krach, deutscher krach, deutsche krach, german krach, deutscher, krachkick]}
@@ -72,7 +73,7 @@ styles:
   terrorcore: {family: hardcore, specificity: 3, keywords: [terrorcore, terror kick]}
   speedcore: {family: hardcore, specificity: 3, keywords: [speedcore, speed core, extratone, splittercore]}
   crossbreed: {family: hardcore, specificity: 4, keywords: [crossbreed, cross breed, dnb hardcore]}
-  industrial_hardcore: {family: hardcore, specificity: 5, keywords: []}
+  industrial_hardcore: {family: hardcore, specificity: 5, keywords: [industrial hardcore, industrial gabber]}
   # Adjacent
   hard_techno: {family: adjacent, specificity: 2, keywords: [hard techno, hardtechno, techno, hypertechno, hyper techno, neorave, neo rave]}
   schranz: {family: adjacent, specificity: 3, keywords: [schranz, hard groove, hardgroove]}
@@ -82,6 +83,7 @@ styles:
 
 # Extra labels added when every listed style matched (the combination is more specific).
 combos:
+  - {all: [color, zaag], add: color_zaag}
   - {all: [zaag, uptempo], add: uptempo_zaag}
   - {all: [zaag, hardcore], add: uptempo_zaag}
   - {all: [industrial, hardcore], add: industrial_hardcore}
