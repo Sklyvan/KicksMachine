@@ -510,3 +510,45 @@ TEST_CASE("IIR tails after a burst reach exact zero and never output a subnormal
         CHECK(lastNonZero + 48000 < y.size()); // exact zeros for (at least) the last second
     }
 }
+
+TEST_CASE("Oversampler::process holds FTZ/DAZ itself and restores the caller's mode", "[oversampler][iir][denormal]") {
+    // process() is an audio-path entry point: unlike bare upsample()/downsample() it must not rely
+    // on the caller's ScopedNoDenormals (realtime-safety checklist).
+#if KM_HAS_SSE_CSR
+    struct DenormalsAllowed {
+        unsigned int previous = _mm_getcsr();
+        DenormalsAllowed() noexcept { _mm_setcsr(previous & ~0x8040u); }
+        ~DenormalsAllowed() noexcept { _mm_setcsr(previous); }
+    } allow;
+#endif
+    const std::size_t block = 64, burst = 12000, silence = 96000; // 0.25 s of 60 Hz, then 2 s
+    for (int factor : {2, 4, 8, 16}) {
+        INFO("IIR " << factor << "x");
+        Oversampler os;
+        os.prepare(kSr, static_cast<int>(block), factor, OversamplingFilter::LiveIir);
+        std::vector<float> y(burst + silence, 0.0f);
+        for (std::size_t i = 0; i < burst; ++i) y[i] = static_cast<float>(0.8 * std::sin(2.0 * kPi * 60.0 * double(i) / kSr));
+        std::size_t subnormal = 0, callsWithoutFtz = 0;
+        for (std::size_t i = 0; i < y.size(); i += block) {
+            os.process(y.data() + i, std::min(block, y.size() - i), [&](std::span<float> hi) noexcept {
+#if KM_HAS_SSE_CSR
+                if ((_mm_getcsr() & 0x8040u) != 0x8040u) ++callsWithoutFtz;
+#endif
+                for (float v : hi)
+                    if (std::fpclassify(v) == FP_SUBNORMAL) ++subnormal;
+            });
+        }
+        std::size_t lastNonZero = 0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            if (std::fpclassify(y[i]) == FP_SUBNORMAL) ++subnormal;
+            if (y[i] != 0.0f) lastNonZero = i;
+        }
+        INFO("last non-zero output sample " << lastNonZero << " of " << y.size());
+        CHECK(callsWithoutFtz == 0);
+        CHECK(subnormal == 0);
+        CHECK(lastNonZero + 48000 < y.size()); // exact zeros for (at least) the last second
+#if KM_HAS_SSE_CSR
+        CHECK((_mm_getcsr() & 0x8040u) == 0u); // the caller's mode is back
+#endif
+    }
+}
