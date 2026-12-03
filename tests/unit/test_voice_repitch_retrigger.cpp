@@ -145,6 +145,65 @@ TEST_CASE("repitched layers keep the key-tracked pitch within 1 cent", "[voice][
     }
 }
 
+TEST_CASE("live varispeed goes up at most an octave and reference two with the pitch exact", "[voice][repitch]") {
+    // D-083: pitching up by r costs r times the base synthesis and r times the kernel taps, so the
+    // live renderer varispeeds upwards by at most 12 semitones (the rest moves the base note) while
+    // the reference renderer keeps +-24. Downwards both keep -24. Checked through the base samples
+    // the repitch stream pulls per output sample (the varispeed ratio), the pitch, and the live
+    // envelope against the reference one at +24.
+    const auto v = singleLayer(Layer::Tail, 41, 1.0f, true);
+    constexpr std::size_t kOut = 9600;
+    auto baseSamples = [&](int note, km::dsp::RenderQuality q) {
+        auto voice = std::make_unique<KickVoice>();
+        voice->prepare(kSr, 512, q);
+        voice->setParams(v);
+        voice->setTempo(150.0);
+        voice->noteOn(note, 127);
+        std::vector<float> x(kOut);
+        voice->processTimbre(x.data(), kOut);
+        return static_cast<double>(voice->repitchBaseSamplesRendered()) / static_cast<double>(kOut);
+    };
+    struct Case {
+        int note;
+        double live, reference; // expected varispeed ratio
+    };
+    for (const Case c : {Case{65, 2.0, 4.0}, Case{59, 2.0, std::exp2(18.0 / 12.0)}, Case{53, 2.0, 2.0},
+                         Case{46, std::exp2(5.0 / 12.0), std::exp2(5.0 / 12.0)}, Case{17, 0.25, 0.25}}) {
+        const double live = baseSamples(c.note, km::dsp::RenderQuality::Live);
+        const double ref = baseSamples(c.note, km::dsp::RenderQuality::Reference);
+        INFO("note " << c.note << ": base samples per output " << live << " live, " << ref << " reference");
+        // The stream reads ahead by at most one 32-sample chunk plus the kernel half width.
+        CHECK(live >= c.live);
+        CHECK(live < c.live + 160.0 / static_cast<double>(kOut));
+        CHECK(ref >= c.reference);
+        CHECK(ref < c.reference + 320.0 / static_cast<double>(kOut));
+        CHECK(baseSamples(c.note, km::dsp::RenderQuality::Eco) == live);
+        CHECK(baseSamples(c.note, km::dsp::RenderQuality::LiveHq) == live);
+    }
+    // +24 semitones: exact pitch in both, and the same envelope (RMS over windows of 40 periods).
+    const auto live = render(v, 65, 150.0, 48000, 0, km::dsp::RenderQuality::Live);
+    const auto ref = render(v, 65, 150.0, 48000, 0, km::dsp::RenderQuality::Reference);
+    for (const auto* x : {&live, &ref}) {
+        const double hz = peakHz(*x, 2000, 16000, midiNoteHz(65));
+        INFO("note 65: " << hz << " Hz");
+        CHECK(std::abs(cents(hz, midiNoteHz(65))) < 1.0);
+    }
+    auto rms = [](const std::vector<float>& x, std::size_t from, std::size_t n) {
+        double s = 0.0;
+        for (std::size_t i = from; i < from + n; ++i) s += static_cast<double>(x[i]) * x[i];
+        return std::sqrt(s / static_cast<double>(n));
+    };
+    const auto w = static_cast<std::size_t>(std::lround(40.0 * kSr / midiNoteHz(65)));
+    double worst = 0.0;
+    for (std::size_t k = 1; (k + 1) * w <= live.size(); ++k) {
+        const double a = rms(live, k * w, w), b = rms(ref, k * w, w);
+        if (b < 0.01) continue;
+        worst = std::max(worst, std::abs(20.0 * std::log10(a / b)));
+    }
+    INFO("worst live vs reference envelope deviation at +24 semitones: " << worst << " dB");
+    CHECK(worst < 0.2);
+}
+
 TEST_CASE("a beat-held repitched layer stays locked to the tempo", "[voice][repitch][tempo]") {
     // One beat is 0.5 s at 120 BPM and 0.4 s at 150 BPM whatever the note (square tail, 1 ms decay,
     // measured like the tempo tests: the last sample above half the held level).

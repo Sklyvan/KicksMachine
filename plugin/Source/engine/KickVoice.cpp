@@ -140,15 +140,19 @@ double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extr
     L.baseEnd = -1;
 
     // Render and repitch (D-080): synthesise at the base note (the layer's fixed note, where key
-    // tracking is neutral) and read back at ratio 2^(semis / 12). Semitones beyond +-24 move the
-    // base note instead, so the varispeed ratio stays in [1/4, 4] and the pitch is still exact.
+    // tracking is neutral) and read back at ratio 2^(semis / 12). Semitones beyond the varispeed
+    // range move the base note instead, so the pitch is still exact. Range: -24 to +24 semitones
+    // (ratio 1/4 to 4) in Reference, -24 to +12 (1/4 to 2) live, where pitching up costs the ratio
+    // in synthesis and taps on the audio thread (D-083).
     double ratio = 1.0;
     double synthNote = layerBaseNote(p, l, midiNote) + extraSemis;
     L.repitch = false;
     if (p.getBool(pid::layer(l, LayerSlot::Repitch))) {
         const double fixed = p.get(pid::layer(l, LayerSlot::FixedNote));
         const double semis = p.get(pid::layer(l, LayerSlot::KeyTrack)) * (static_cast<double>(midiNote) - fixed) + extraSemis;
-        const double varispeed = std::clamp(semis, -kMaxRepitchSemitones, kMaxRepitchSemitones);
+        const double maxUp =
+            quality_ == dsp::RenderQuality::Reference ? kMaxRepitchSemitones : kMaxLiveRepitchUpSemitones;
+        const double varispeed = std::clamp(semis, -kMaxRepitchSemitones, maxUp);
         synthNote = layerBaseNote(p, l, static_cast<int>(fixed)) + (semis - varispeed);
         if (varispeed != 0.0) {
             ratio = std::exp2(varispeed / 12.0);

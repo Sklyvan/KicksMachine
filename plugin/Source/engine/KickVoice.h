@@ -34,7 +34,8 @@
 // (its fixed note, where key tracking is neutral) and read back varispeed by dsp::Repitcher at
 // 2^(keyTrack * (note - fixedNote) / 12), streamed sub-block by sub-block (no up-front render).
 // Envelope times are stretched by the ratio in the base render, so timing is note-independent.
-// The live kernel serves Eco, Live and LiveHq, the reference kernel serves Reference.
+// The live kernel serves Eco, Live and LiveHq, the reference kernel serves Reference. Live
+// varispeed spans -24 to +12 semitones, reference -24 to +24; beyond that the base note moves (D-083).
 //
 // Punch retrigger (P3-DSP-022, D-081): up to 8 extra punch hits at k * retrig.offsetBeats with
 // retrig.level and retrig.pitch, each an independent punch instance (repitched like the punch).
@@ -110,6 +111,10 @@ public:
 
     static constexpr int kMaxRetriggers = 8;           ///< retrig.count upper bound
     static constexpr double kMaxRepitchSemitones = 24; ///< varispeed range; the rest moves the base note
+    /// Live qualities (Eco, Live, LiveHq) varispeed upwards by at most an octave; the rest moves the
+    /// base note. Pitching up costs the ratio in base synthesis and kernel taps (D-083). Reference
+    /// keeps the full +-24 range, and downwards live keeps it too.
+    static constexpr double kMaxLiveRepitchUpSemitones = 12;
 
 private:
     using ClipChain = dsp::NonlinearStage<dsp::ShaperStage<dsp::shape::Tanh>>;
