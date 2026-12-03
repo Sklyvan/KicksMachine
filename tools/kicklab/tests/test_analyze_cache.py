@@ -27,3 +27,13 @@ def test_rows_are_reanalysed_when_the_bpm_changes(tmp_path: Path) -> None:
     assert [j.id for j in pending_jobs([_job("c", 190.0)], tmp_path, retry_failed=False)] == ["c"]
     cache = load_cache(tmp_path, columns=["id", "bpm_used"])
     assert set(cache["id"]) == {"a", "b", "c"} and cache["bpm_used"].notna().sum() == 1
+
+
+def test_rows_of_an_older_feature_version_are_reanalysed(tmp_path: Path) -> None:
+    rows = [
+        {"id": "a", "hash": "h_a", "error": "", "feature_version": FEATURE_VERSION - 1, "bpm_used": None},
+        {"id": "b", "hash": "h_b", "error": "", "feature_version": FEATURE_VERSION, "bpm_used": None},
+    ]
+    _write_shard(rows, tmp_path)
+    pending = pending_jobs([_job("a", None), _job("b", None)], tmp_path, retry_failed=False)
+    assert [j.id for j in pending] == ["a"]

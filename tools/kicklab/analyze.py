@@ -24,7 +24,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 3
+FEATURE_VERSION = 4  # bump when per-file rules change (pitch fit, segmentation, BPM use): older rows re-run
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0
