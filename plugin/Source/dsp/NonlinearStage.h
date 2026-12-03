@@ -14,6 +14,7 @@
 
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
+#include "dsp/Realtime.h"
 #include "dsp/Shapers.h"
 
 #include <algorithm>
@@ -119,7 +120,7 @@ public:
     }
 
     /// In place, any n (chunked internally by maxBlock).
-    void process(float* data, std::size_t n) noexcept {
+    void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals;
         while (n > 0) {
             const std::size_t m = std::min(n, maxBlock_);

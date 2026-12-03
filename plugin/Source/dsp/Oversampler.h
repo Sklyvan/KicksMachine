@@ -27,6 +27,8 @@
 // above 24 kHz, where a later nonlinearity can mix it into the audio band. It is inaudible only if
 // nothing nonlinear follows (DECISIONS D-017, docs/BLOCKERS.md).
 
+#include "dsp/Denormals.h" // ScopedNoDenormals: the caller's precondition (above)
+
 #include <array>
 #include <cstddef>
 #include <span>

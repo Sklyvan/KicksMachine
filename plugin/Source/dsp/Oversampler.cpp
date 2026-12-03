@@ -1,6 +1,5 @@
 #include "dsp/Oversampler.h"
 
-#include "dsp/Denormals.h"
 #include "dsp/HalfbandCoeffs.h"
 
 #include <algorithm>
