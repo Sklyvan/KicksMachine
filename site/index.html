@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KicksMachine: hard dance kick synthesizer (VST3 and Standalone)</title>
+  <meta name="description" content="KicksMachine is a free, open source VST3 and Standalone instrument that synthesizes hardstyle, rawstyle, hardcore and uptempo kicks. Pure synthesis, no samples. Pre-release.">
+  <meta name="theme-color" content="#000000">
+  <link rel="canonical" href="https://sklyvan.github.io/KicksMachine/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="KicksMachine">
+  <meta property="og:title" content="KicksMachine: hard dance kick synthesizer">
+  <meta property="og:description" content="Hardstyle, rawstyle, hardcore and uptempo kicks, synthesized from scratch. VST3 and Standalone for Windows and macOS. No samples. Pre-release.">
+  <meta property="og:url" content="https://sklyvan.github.io/KicksMachine/">
+  <meta property="og:image" content="https://sklyvan.github.io/KicksMachine/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KicksMachine logo text over a distorted kick waveform with an orange pitch curve">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#top" aria-label="KicksMachine, back to top">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>KicksMachine</span>
+      </a>
+      <nav aria-label="Main">
+        <ul class="nav">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#styles">Styles</a></li>
+          <li><a href="#performance">Performance</a></li>
+          <li><a href="#requirements">Formats</a></li>
+          <li><a href="#roadmap">Roadmap</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+      </nav>
+      <a class="btn btn-small" href="https://github.com/Sklyvan/KicksMachine">GitHub</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="dot" aria-hidden="true"></span> Pre-release: v0.1.0 in development</p>
+          <h1 id="hero-title">Kicks<br><span class="accent">Machine</span></h1>
+          <p class="pitch">The hard dance kick synthesizer. Hardstyle, rawstyle, hardcore and uptempo kicks built from oscillators, distortion and reverb. <strong>No samples inside.</strong></p>
+          <div class="cta">
+            <a class="btn btn-primary" href="https://github.com/Sklyvan/KicksMachine/releases">
+              Download
+              <span class="btn-note">v0.1.0 coming soon</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/Sklyvan/KicksMachine">
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+              Source on GitHub
+            </a>
+          </div>
+          <ul class="chips" aria-label="Key facts">
+            <li>VST3</li><li>Standalone</li><li>Windows</li><li>macOS</li><li>AGPLv3</li>
+          </ul>
+        </div>
+        <figure class="scope" aria-labelledby="scope-cap">
+          <div class="scope-head" aria-hidden="true">
+            <span>KICK / F#1 / 155 BPM</span><span class="live">RENDER</span>
+          </div>
+          <canvas id="kick" width="640" height="360" role="img" aria-label="Animated drawing of a synthesized kick: a sine wave whose pitch sweeps down fast while it is driven into distortion, with the falling pitch curve drawn in orange.">A synthesized kick waveform with a falling pitch curve.</canvas>
+          <figcaption id="scope-cap">Procedural drawing: a pitch-swept sine, driven into a clipper. Drawn live in your browser, no audio involved.</figcaption>
+        </figure>
+      </div>
+      <svg class="hero-wave" aria-hidden="true" viewBox="0 0 1440 80" preserveAspectRatio="none"><path d="M0 40 Q 60 0 120 40 T 240 40 T 360 40 T 480 40 T 600 40 T 720 40 T 840 40 T 960 40 T 1080 40 T 1200 40 T 1320 40 T 1440 40" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <p class="kicker">01 / Features</p>
+        <h2 id="features-title">Everything a hard dance kick needs, in one voice</h2>
+        <p class="lede">KicksMachine follows the way hard dance producers actually build kicks: separate layers, EQ before distortion, repeated passes, render and repitch. The features below are the v0.1.0 design target and are being built now.</p>
+        <div class="cards">
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">A</span>Layered kick voice</h3>
+            <p>Tok (with an optional Tick), Punch, Tail and Rumble layers, each with its own configurable block chain, summed into a Bus chain. The MIDI note sets the tail pitch, so the kick follows your track key.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">B</span>Shapers and distortion</h3>
+            <p>Hard, soft and diode clippers, square-ish overdrive, drawn waveshapers, inflator, sine fold, half-sine shaper, wavefolder and bitcrusher. <strong>Reprocess passes</strong> repeat an EQ, clip, distortion chain several times until the tonal tail appears.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">C</span>Oversampling and anti-aliasing</h3>
+            <p>Antiderivative anti-aliasing (ADAA) on memoryless shapers and oversampling at 2x, 4x (default) or 8x, with up to 16x for offline renders. Each nonlinear block will be checked by an automated aliasing test in CI.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">D</span>Reverbs that feed the distortion</h3>
+            <p>An 8 by 8 feedback delay network with a gain-automated gate, 100% wet capable for gated and kloenk tails, plus a plate as an alternative colour. Reverb can sit before distortion, the way raw kicks are made.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">E</span>Repitch and retrigger</h3>
+            <p>Render a layer at its base note, then varispeed it per MIDI note with high quality windowed-sinc interpolation. Retrigger fires extra Punch hits at tempo-synced offsets for klaplong and helicopter patterns.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">F</span>Tone tools</h3>
+            <p>Static flanger and phaser used as filters, allpass disperser, tuned resonator bank, channel vocoder, formant shifter, ring modulator, up to 20 EQ bells and upward multiband dynamics.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">G</span>Presets, macros and Roll</h3>
+            <p>Style preset families with 4 to 8 macros each, a browser with search and favourites, and a <strong>Roll</strong> button that draws a fresh preset from the fitted range of a style. Presets are small JSON parameter files.</p>
+          </article>
+          <article class="card">
+            <h3><span class="num" aria-hidden="true">H</span>Automation lanes</h3>
+            <p>Few-point curves over 0 to 4 beats or 0 to 2 seconds on any parameter: the sub knock of krach, the bounce of uptempo, the gate of a raw reverb, the bell that makes a zaag punch.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Styles -->
+    <section class="section section-alt" id="styles" aria-labelledby="styles-title">
+      <div class="wrap">
+        <p class="kicker">02 / Styles</p>
+        <h2 id="styles-title">Built for the whole hard dance spectrum</h2>
+        <p class="lede">Every style below is planned to get its own preset family. Presets that have not yet been reviewed by ear carry an "unverified" badge.</p>
+        <div class="styles">
+          <div class="style-group">
+            <h3>Hardstyle</h3>
+            <ul class="tags">
+              <li>Euphoric</li><li>Reverse bass</li><li>Mid-intro</li><li>Laser</li><li>Hardpsy</li><li>Screech kicks</li><li>Early hardstyle</li>
+            </ul>
+          </div>
+          <div class="style-group">
+            <h3>Rawstyle</h3>
+            <ul class="tags">
+              <li>Raw</li><li>Gated</li><li>Industrial</li><li>Kloenk</li><li>Zaag</li><li>Color</li><li>Tonal</li><li>Klaplong</li><li>Barrel</li>
+            </ul>
+          </div>
+          <div class="style-group">
+            <h3>Hardcore and uptempo</h3>
+            <ul class="tags">
+              <li>Gabber</li><li>Millennium</li><li>Mainstream</li><li>Frenchcore</li><li>Uptempo</li><li>Bounce</li><li>Piep</li><li>Helicopter</li><li>Krach</li><li>Microwave</li><li>Downtempo</li><li>Terrorcore</li><li>Crossbreed</li><li>Industrial hardcore</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Approach -->
+    <section class="section" id="approach" aria-labelledby="approach-title">
+      <div class="wrap split">
+        <div>
+          <p class="kicker">03 / Sound design approach</p>
+          <h2 id="approach-title">Synthesis only. Not a sample player.</h2>
+          <p>Every sound in KicksMachine comes from its own DSP: oscillators, envelopes, filters, distortion, reverb, and resampling of its <em>own</em> output. The plugin ships no audio and never loads audio files.</p>
+          <p>Style presets are plain parameter sets. They are tuned offline against measured characteristics of each style, such as pitch curves, spectra and envelopes, and only those anonymised numbers are published.</p>
+          <p>The kick voice has no randomness: oscillators reset to a stored phase on every note, so hit number one hundred sounds exactly like hit number one.</p>
+        </div>
+        <ol class="chain" aria-label="Signal flow of one kick">
+          <li><b>Osc</b><span>sine, saw, square, wavetable</span></li>
+          <li><b>Pitch env</b><span>C4 to F1 in about 150 ms</span></li>
+          <li><b>EQ</b><span>boost 400 Hz to 1 kHz</span></li>
+          <li><b>Distort</b><span>x 3 to 5 reprocess passes</span></li>
+          <li><b>Reverb</b><span>gated, feeding the clip</span></li>
+          <li><b>Render + repitch</b><span>to the MIDI note</span></li>
+          <li><b>Bus</b><span>mono below 200 Hz, safety clip</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Performance -->
+    <section class="section section-alt" id="performance" aria-labelledby="perf-title">
+      <div class="wrap">
+        <p class="kicker">04 / Performance and quality</p>
+        <h2 id="perf-title">Light on your CPU by design</h2>
+        <p class="lede">A kick is deterministic, so KicksMachine renders it when you change a setting and plays it from a cache on every hit. These are the project's <strong>budgets</strong>: design goals that CI and benchmarks will hold it to. They are not measured results yet.</p>
+        <div class="table-wrap">
+          <table class="budgets">
+            <caption class="sr-only">Performance budgets (goals, not yet measured)</caption>
+            <thead><tr><th scope="col">Metric</th><th scope="col">Goal</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Cached playback, 48 kHz, 128 samples</th><td>&lt; 0.3% of one core per instance</td></tr>
+              <tr><th scope="row">Idle, no note playing</th><td>&lt; 0.05%</td></tr>
+              <tr><th scope="row">Live renderer at 4x oversampling</th><td>&lt; 5% of one core per instance</td></tr>
+              <tr><th scope="row">Background render of a 2 s kick</th><td>&lt; 60 ms standard, &lt; 150 ms high quality</td></tr>
+              <tr><th scope="row">Editor idle</th><td>&lt; 0.5% CPU</td></tr>
+              <tr><th scope="row">Memory per instance, cache included</th><td>&lt; 64 MB</td></tr>
+              <tr><th scope="row">Load and state restore</th><td>&lt; 200 ms to playable</td></tr>
+              <tr><th scope="row">20 instances in one Live set</th><td>no dropouts at 64 samples</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul class="ticks">
+          <li><b>Never stale.</b> A cache miss plays through the live renderer, so a bounce or freeze never prints an old sound.</li>
+          <li><b>Same sound at any buffer size.</b> Fixed 32-sample internal blocks, 44.1 to 192 kHz.</li>
+          <li><b>Real-time safe.</b> No locks, allocations, logging or file access on the audio thread, checked by sanitizers in CI.</li>
+          <li><b>Two renderers.</b> A high quality reference renderer defines the sound; a cheaper live renderer must stay within a frozen tolerance of it.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- UI -->
+    <section class="section" id="ui" aria-labelledby="ui-title">
+      <div class="wrap">
+        <p class="kicker">05 / Interface</p>
+        <h2 id="ui-title">The interface is being built</h2>
+        <div class="ui-grid">
+          <figure class="shot">
+            <img src="assets/ui.png" width="962" height="648" loading="lazy" alt="Screenshot of the current KicksMachine Standalone window: a black panel with an orange outline and the KicksMachine name in the centre. The full editor is not built yet.">
+            <figcaption><span class="badge">Work in progress UI</span> Real screenshot of the current Standalone build. It shows a placeholder editor.</figcaption>
+          </figure>
+          <figure class="mock" aria-labelledby="mock-cap">
+            <div class="mock-frame" aria-hidden="true">
+              <div class="m-head"><span class="m-logo"></span><span class="m-pill">Raw / Gated 03</span><span class="m-pill m-roll">Roll</span><span class="m-pill">A/B</span><span class="m-pill m-q">4x</span></div>
+              <svg class="m-wave" viewBox="0 0 400 120" preserveAspectRatio="none">
+                <path id="mockwave" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="1.2" d=""/>
+                <path d="M0 8 C 30 60, 60 92, 120 98 L 400 100" fill="none" stroke="#ff6e00" stroke-width="2.5"/>
+              </svg>
+              <div class="m-layers"><span>Tok</span><span class="on">Punch</span><span>Tail</span><span>Rumble</span><span>Bus</span></div>
+              <div class="m-macros"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            </div>
+            <figcaption id="mock-cap"><span class="badge badge-dim">Planned layout</span> Illustration of the planned editor: preset browser and Roll in the header, waveform with the pitch curve in orange, layer strip, macro row.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Requirements -->
+    <section class="section section-alt" id="requirements" aria-labelledby="req-title">
+      <div class="wrap">
+        <p class="kicker">06 / Formats and requirements</p>
+        <h2 id="req-title">Formats and system requirements</h2>
+        <div class="req">
+          <div class="req-card">
+            <h3>Windows</h3>
+            <ul>
+              <li>Windows 11, 64-bit (x64)</li>
+              <li>VST3 plug-in and Standalone app</li>
+              <li>Installer to the common VST3 folder, plus a zip</li>
+            </ul>
+          </div>
+          <div class="req-card">
+            <h3>macOS</h3>
+            <ul>
+              <li>Universal build: Apple silicon and Intel</li>
+              <li>VST3 plug-in and Standalone app</li>
+              <li>.pkg installer, plus a zip</li>
+            </ul>
+          </div>
+          <div class="req-card">
+            <h3>Hosts</h3>
+            <ul>
+              <li>Designed and tested for Ableton Live 12, with the Live 13 beta on the test list</li>
+              <li>Any VST3 host should work</li>
+              <li>Monophonic kick voice, sample rates 44.1 to 192 kHz</li>
+            </ul>
+          </div>
+        </div>
+        <p class="note">Planned for v0.1.0. AU and CLAP are not part of v0.1.0. First releases may be unsigned until code signing is set up. KicksMachine has no telemetry and no network access.</p>
+      </div>
+    </section>
+
+    <!-- Roadmap -->
+    <section class="section" id="roadmap" aria-labelledby="roadmap-title">
+      <div class="wrap">
+        <p class="kicker">07 / Status</p>
+        <h2 id="roadmap-title">Roadmap to v0.1.0</h2>
+        <p class="lede">KicksMachine is <strong>pre-release</strong>. There is no downloadable build yet; v0.1.0 will be published on GitHub Releases when it is ready.</p>
+        <ol class="road">
+          <li class="done"><span class="st">Done</span><div><b>Foundation</b><p>Repository, licence, build system, CI workflows, privacy guard.</p></div></li>
+          <li class="wip"><span class="st">In progress</span><div><b>DSP core</b><p>Oscillators, envelopes, shapers, oversampling, EQ, reverbs, resonators and the rest of the block set.</p></div></li>
+          <li class="wip"><span class="st">In progress</span><div><b>Style analysis</b><p>Offline measurement tools that produce per-style targets.</p></div></li>
+          <li><span class="st">Planned</span><div><b>Render cache and live renderer</b><p>Render on change, play from cache, equivalence tests.</p></div></li>
+          <li><span class="st">Planned</span><div><b>Plugin, state and presets</b><p>VST3 and Standalone wrapper, parameters, preset fitting per style.</p></div></li>
+          <li><span class="st">Planned</span><div><b>Interface</b><p>The editor shown in the illustration above.</p></div></li>
+          <li><span class="st">Planned</span><div><b>v0.1.0 release</b><p>Installers for Windows and macOS on GitHub Releases.</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section section-alt" id="faq" aria-labelledby="faq-title">
+      <div class="wrap narrow">
+        <p class="kicker">08 / FAQ</p>
+        <h2 id="faq-title">Questions</h2>
+        <details>
+          <summary>Can I download it today?</summary>
+          <p>Not yet. KicksMachine is in development and v0.1.0 is coming soon. Watch the <a href="https://github.com/Sklyvan/KicksMachine/releases">Releases page</a> on GitHub, or build it from source.</p>
+        </details>
+        <details>
+          <summary>Does it include samples?</summary>
+          <p>No. Every sound is synthesized by the plugin. It ships no audio files and cannot load any. Presets are parameter files.</p>
+        </details>
+        <details>
+          <summary>Is it free?</summary>
+          <p>Yes. KicksMachine is free and open source under the GNU Affero General Public License v3.0. You can use it in your productions; the licence applies to the software, not to the music you make with it.</p>
+        </details>
+        <details>
+          <summary>Which DAWs are supported?</summary>
+          <p>It is designed and tested for Ableton Live, and as a VST3 plug-in it should work in other VST3 hosts. A Standalone app is also built. AU and CLAP are not planned for v0.1.0.</p>
+        </details>
+        <details>
+          <summary>Will it be heavy on my CPU?</summary>
+          <p>It is designed not to be. Kicks are rendered when you change a setting and replayed from a cache, with a goal of under 0.3% of one core per instance during playback. See the <a href="#performance">performance goals</a>.</p>
+        </details>
+        <details>
+          <summary>Can I build it myself?</summary>
+          <p>Yes. The <a href="https://github.com/Sklyvan/KicksMachine#build">README</a> lists the build steps for Windows (Visual Studio 2022) and macOS (Xcode 15 or newer).</p>
+        </details>
+        <details>
+          <summary>Can I contribute?</summary>
+          <p>Issues and pull requests are welcome. Read <a href="https://github.com/Sklyvan/KicksMachine/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> first.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-grid">
+      <div>
+        <a class="brand" href="#top"><img src="favicon.svg" alt="" width="24" height="24"><span>KicksMachine</span></a>
+        <p class="small">Free software under the <a href="https://github.com/Sklyvan/KicksMachine/blob/main/LICENSE">GNU AGPL v3.0</a>. If you distribute a build, modified or not, you must offer its complete source under the same licence. No warranty.</p>
+      </div>
+      <ul class="footer-links">
+        <li><a href="https://github.com/Sklyvan/KicksMachine">Source code</a></li>
+        <li><a href="https://github.com/Sklyvan/KicksMachine/releases">Releases</a></li>
+        <li><a href="https://github.com/Sklyvan/KicksMachine/issues">Issues</a></li>
+        <li><a href="https://github.com/Sklyvan/KicksMachine/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/Sklyvan/KicksMachine/blob/main/docs/LICENSES.md">Third-party licences</a></li>
+      </ul>
+      <p class="small legal">VST is a trademark of Steinberg Media Technologies GmbH. Ableton and Live are trademarks of Ableton AG. KicksMachine is not affiliated with Steinberg or Ableton. This site uses no cookies, trackers or third-party resources.</p>
+    </div>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>
