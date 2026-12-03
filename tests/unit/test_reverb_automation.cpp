@@ -1,0 +1,217 @@
+// Parameter automation without zipper noise in the reverbs (features P3-DSP-014, 015, 017;
+// BRIEF 6.3; DECISIONS D-087). Every loop parameter of FdnReverb, PlateReverb and DistortedReverb
+// is changed mid-tail with one setter call (a step, as a host or an automation lane delivers it
+// per block) and compared against a ramped reference: the same change spread by the test over
+// 10 ms, one setter call per sample. A click is broadband, so the measure is the peak of the output
+// after a 4th-order Butterworth high-pass at 4 kHz while a 110 Hz sine (faded in, no onset click)
+// keeps the tail going: the tail itself has nothing up there, so whatever the high-pass reads
+// around the change is the change's own discontinuity.
+//
+// Bound: the stepped change may read at most 6 dB above the ramped reference, plus a -100 dBFS
+// floor for float rounding (both far below a click: an unsmoothed decay step reads about -40 dBFS
+// here). The loop shape is a choice with no ramp between values, so its reference is the larger
+// high-pass peak of the two shapes held steady over the same window.
+#include "dsp/DistortedReverb.h"
+#include "dsp/FdnReverb.h"
+#include "dsp/PlateReverb.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <numbers>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace km::dsp;
+
+namespace {
+
+constexpr double kSr = 48000.0;
+constexpr std::size_t kBlock = 64;
+constexpr std::size_t kChange = 24000;        // 0.5 s into the tail, on a block boundary
+constexpr std::size_t kRefRamp = 480;         // 10 ms ramped reference
+constexpr std::size_t kTotal = kChange + 9600; // 0.2 s after the change
+constexpr std::size_t kWindowStart = kChange - 256;
+constexpr double kHighPassHz = 4000.0;
+constexpr double kRatio = 2.0;  // +6 dB over the reference
+constexpr double kFloor = 1e-5; // -100 dBFS
+
+/// 4th-order Butterworth high-pass: two RBJ biquads (Q 0.5412 and 1.3066), double precision.
+std::vector<double> highPass(const std::vector<float>& x, double fc) {
+    std::vector<double> y(x.begin(), x.end());
+    for (double q : {0.54119610014619701, 1.3065629648763764}) {
+        const double w = 2.0 * std::numbers::pi * fc / kSr;
+        const double alpha = std::sin(w) / (2.0 * q);
+        const double c = std::cos(w);
+        const double a0 = 1.0 + alpha;
+        const double b0 = (1.0 + c) / 2.0 / a0, b1 = -(1.0 + c) / a0, b2 = (1.0 + c) / 2.0 / a0;
+        const double a1 = -2.0 * c / a0, a2 = (1.0 - alpha) / a0;
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (double& v : y) {
+            const double o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = v;
+            y2 = y1;
+            y1 = o;
+            v = o;
+        }
+    }
+    return y;
+}
+
+double hfPeak(const std::vector<float>& y) {
+    const auto h = highPass(y, kHighPassHz);
+    double p = 0.0;
+    for (std::size_t i = kWindowStart; i < h.size(); ++i) p = std::max(p, std::abs(h[i]));
+    return p;
+}
+
+/// 110 Hz sine at amplitude a, faded in over 50 ms (raised cosine) so the onset adds no click.
+std::vector<float> excitation(float a) {
+    std::vector<float> x(kTotal);
+    const std::size_t fade = 2400;
+    for (std::size_t i = 0; i < kTotal; ++i) {
+        const double g = i < fade ? 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(i) / fade) : 1.0;
+        x[i] = static_cast<float>(a * g * std::sin(2.0 * std::numbers::pi * 110.0 * static_cast<double>(i) / kSr));
+    }
+    return x;
+}
+
+enum class Mode { HoldFrom, HoldTo, Step, Ramp };
+
+/// Renders the excitation through a fresh reverb from `make`, with the parameter at `from` until
+/// kChange, then: Step sets `to` once; Ramp sets from + (to - from) (k + 1) / kRefRamp before
+/// each of the next kRefRamp samples (one sample per process call); HoldFrom and HoldTo keep one
+/// value for the whole run.
+template <class R>
+std::vector<float> render(const std::function<void(R&)>& make, const std::function<void(R&, float)>& set, float from, float to,
+                          Mode mode, float amplitude) {
+    R r;
+    make(r);
+    set(r, mode == Mode::HoldTo ? to : from);
+    r.reset();
+    std::vector<float> y = excitation(amplitude);
+    std::size_t i = 0;
+    for (; i < kChange; i += kBlock) r.process(y.data() + i, kBlock);
+    if (mode == Mode::Step) set(r, to);
+    if (mode == Mode::Ramp) {
+        for (std::size_t k = 0; k < kRefRamp; ++k, ++i) {
+            set(r, from + (to - from) * static_cast<float>(k + 1) / static_cast<float>(kRefRamp));
+            r.process(y.data() + i, 1);
+        }
+    }
+    while (i < kTotal) {
+        const std::size_t m = std::min(kBlock, kTotal - i);
+        r.process(y.data() + i, m);
+        i += m;
+    }
+    return y;
+}
+
+template <class R>
+struct Case {
+    std::string name;
+    std::function<void(R&, float)> set;
+    float from, to;
+};
+
+template <class R>
+void checkSteps(const std::function<void(R&)>& make, const std::vector<Case<R>>& cases, float amplitude) {
+    for (const auto& c : cases) {
+        const double step = hfPeak(render<R>(make, c.set, c.from, c.to, Mode::Step, amplitude));
+        const double ramp = hfPeak(render<R>(make, c.set, c.from, c.to, Mode::Ramp, amplitude));
+        INFO(c.name << " " << c.from << " -> " << c.to << ": high-pass peak " << 20.0 * std::log10(std::max(step, 1e-12))
+                    << " dBFS stepped, " << 20.0 * std::log10(std::max(ramp, 1e-12)) << " dBFS with the 10 ms ramp");
+        CHECK(step <= kRatio * ramp + kFloor);
+    }
+}
+
+void fdnBase(FdnReverb& r) {
+    r.prepare(kSr, static_cast<int>(kBlock));
+    r.setDecay(2.0f);
+    r.setHfDamping(0.5f);
+    r.setDampingFrequency(3000.0f);
+    r.setModulation(0.0f, 0.7f);
+    r.setMix(1.0f);
+}
+
+void plateBase(PlateReverb& r) {
+    r.prepare(kSr, static_cast<int>(kBlock));
+    r.setDecay(2.0f);
+    r.setHfDamping(0.5f);
+    r.setDampingFrequency(3000.0f);
+    r.setModulation(0.0f, 1.0f);
+    r.setMix(1.0f);
+}
+
+void distortedBase(DistortedReverb& r) {
+    r.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live);
+    r.setShape(LoopShape::Tanh);
+    r.setDrive(4.0f);
+    r.setDecay(2.0f);
+    r.setHfDamping(0.5f);
+    r.setDampingFrequency(3000.0f);
+    r.setModulation(0.0f, 0.7f);
+    r.setMix(1.0f);
+}
+
+} // namespace
+
+TEST_CASE("FdnReverb: stepped loop parameters make no click (smoothed like a 10 ms ramp)", "[automation][fdn][reverb]") {
+    using R = FdnReverb;
+    const std::vector<Case<R>> cases = {
+        {"decay", [](R& r, float v) { r.setDecay(v); }, 0.5f, 5.0f},
+        {"decay", [](R& r, float v) { r.setDecay(v); }, 5.0f, 0.5f},
+        {"HF damping", [](R& r, float v) { r.setHfDamping(v); }, 1.0f, 0.1f},
+        {"damping frequency", [](R& r, float v) { r.setDampingFrequency(v); }, 1000.0f, 8000.0f},
+        {"modulation depth", [](R& r, float v) { r.setModulation(v, 0.7f); }, 0.0f, FdnCore::kMaxModDepthMs},
+    };
+    checkSteps<R>(fdnBase, cases, 0.25f);
+}
+
+TEST_CASE("PlateReverb: stepped tank parameters make no click (smoothed like a 10 ms ramp)", "[automation][plate][reverb]") {
+    using R = PlateReverb;
+    const std::vector<Case<R>> cases = {
+        {"decay", [](R& r, float v) { r.setDecay(v); }, 1.0f, 8.0f},
+        {"decay", [](R& r, float v) { r.setDecay(v); }, 8.0f, 1.0f},
+        {"HF damping", [](R& r, float v) { r.setHfDamping(v); }, 1.0f, 0.1f},
+        {"damping frequency", [](R& r, float v) { r.setDampingFrequency(v); }, 1000.0f, 8000.0f},
+        {"modulation depth", [](R& r, float v) { r.setModulation(v, 1.0f); }, 0.0f, PlateReverb::kMaxModDepthMs},
+    };
+    checkSteps<R>(plateBase, cases, 0.25f);
+}
+
+TEST_CASE("DistortedReverb: stepped drive and loop parameters make no click (smoothed like a 10 ms ramp)",
+          "[automation][distorted][reverb]") {
+    using R = DistortedReverb;
+    const std::vector<Case<R>> cases = {
+        {"drive", [](R& r, float v) { r.setDrive(v); }, 1.0f, 8.0f},
+        {"drive", [](R& r, float v) { r.setDrive(v); }, 8.0f, 1.0f},
+        {"decay", [](R& r, float v) { r.setDecay(v); }, 0.5f, 5.0f},
+        {"HF damping", [](R& r, float v) { r.setHfDamping(v); }, 1.0f, 0.1f},
+        {"damping frequency", [](R& r, float v) { r.setDampingFrequency(v); }, 1000.0f, 8000.0f},
+        {"modulation depth", [](R& r, float v) { r.setModulation(v, 0.7f); }, 0.0f, FdnCore::kMaxModDepthMs},
+    };
+    checkSteps<R>(distortedBase, cases, 0.25f);
+}
+
+TEST_CASE("DistortedReverb: a loop shape switch makes no click", "[automation][distorted][reverb]") {
+    using R = DistortedReverb;
+    const std::function<void(R&, float)> shape = [](R& r, float v) {
+        r.setDrive(8.0f);
+        r.setShape(v < 0.5f ? LoopShape::Tanh : LoopShape::HardClip);
+    };
+    for (const auto& [from, to] : {std::pair{0.0f, 1.0f}, std::pair{1.0f, 0.0f}}) {
+        const double step = hfPeak(render<R>(distortedBase, shape, from, to, Mode::Step, 0.25f));
+        const double steady = std::max(hfPeak(render<R>(distortedBase, shape, from, to, Mode::HoldFrom, 0.25f)),
+                                       hfPeak(render<R>(distortedBase, shape, from, to, Mode::HoldTo, 0.25f)));
+        INFO((from < 0.5f ? "Tanh -> HardClip" : "HardClip -> Tanh")
+             << ": high-pass peak " << 20.0 * std::log10(std::max(step, 1e-12)) << " dBFS switched, "
+             << 20.0 * std::log10(std::max(steady, 1e-12)) << " dBFS for the larger steady shape");
+        CHECK(step <= kRatio * steady + kFloor);
+    }
+}

@@ -25,6 +25,7 @@ add_executable(km_tests
     unit/test_distorted_reverb_aliasing.cpp
     unit/test_gated_reverb.cpp
     unit/test_reverb_tails.cpp
+    unit/test_reverb_automation.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
