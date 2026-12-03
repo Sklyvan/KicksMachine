@@ -92,3 +92,16 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** flip the features on the existing tests (weakens the acceptance text, BRIEF 0.8); add `hypothesis` for the property test (one more pinned dependency).
 - **Why:** CLAUDE.md "Picking up work" step 4 puts the contract and failing tests before the implementation. PR #2 skipped the contract, so the gaps are recorded instead of hidden.
 - **Revert:** delete the contracts and this entry; no code depends on them.
+
+## D-024 Closing the D-023 gaps in kicklab (scan, classify, report)
+- **Decision:**
+  1. Writes: `config.ensure_writable` raises `LibraryWriteError` for any path inside the library. It guards the scan cache, the salt, the denylist, the id map, the classified table and the private report, and `scan` and `classify` refuse to start (exit 2) when the private data or docs directory resolves inside the library. The message carries no path.
+  2. The saved scan cache is sorted by relative path at every checkpoint (D-023 item 1). Each unreadable file (`open:`, `decode:` or `hash:`) logs one warning with the exception type only (D-023 item 6).
+  3. `assign_ids` resolves collisions in sorted path order, so the id map and the classified table agree whatever order the paths arrive in.
+  4. Key parsing: a note letter with an octave digit (`C1`, `F#2`) is a key, because the contract table needs all 12 pitch classes with octaves and key-named folders are the main use. It is not a key right after a label word (`take A1`, `variant B2`, `alt C3`, `layer D1`, `set E2`, and similar). A bare letter still needs an accidental, mode, octave or the `key` prefix. Mode words are case-insensitive (`D Minor`). `names.pitch_class` and `names.key_identity` implement D-023 item 7; pitched-copy grouping counts distinct `key_identity` values, so `C#1` and `Db1` are one pitch while `C1` and `C2` stay two.
+  5. The private report gains an "Other files" section with a seeded sample, so kicks that no keyword matches can be reviewed (P2-DOC-001 gap 3). `classify` on an empty scan returns an empty typed table instead of raising.
+  6. Catalogue keywords: `uptempo_zaag` and `industrial_hardcore` have phrase keywords, `color_zaag` is a new style with its combination rule (specificity 5), so the YAML holds 40 style ids.
+  7. `analyze`, `targets`, `fit` and `report` are stub subcommands (D-023 item 5).
+- **Alternatives:** reject every bare letter plus digit as a key (breaks the 12-variant group and key-named folders); add a title-case word list instead of a label-word list (more brittle).
+- **Why:** closes the NOT MET and MISSING items of the retroactive contracts with tests written first, without weakening any existing test.
+- **Revert:** drop `ensure_writable` calls (loses the guard), restore `names._is_key` (variant labels read as keys again), remove the `color_zaag` entry and combination.
