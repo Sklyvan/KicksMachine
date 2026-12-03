@@ -1,5 +1,8 @@
 // Oversampler: half-band designs, image and alias rejection, latency, delay trimming,
-// reconstruction, block-size independence. BRIEF 6.2, DECISIONS D-015.
+// reconstruction, block-size independence, decaying tails. BRIEF 6.2, DECISIONS D-015.
+// Precondition of the Oversampler: the caller holds FTZ/DAZ (ScopedNoDenormals), so every test
+// that runs audio through it holds one.
+#include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
 #include "TestUtils.h"
 
@@ -127,6 +130,7 @@ TEST_CASE("IIR half-band stages meet their per-factor stopband targets", "[overs
 }
 
 TEST_CASE("upsampling images and downsampling aliases are rejected", "[oversampler]") {
+    const ScopedNoDenormals ftz;
     const std::size_t frame = 4096, warm = 4096;
     for (auto filter : {OversamplingFilter::ReferenceFir, OversamplingFilter::LiveIir}) {
         for (int fi = 0; fi < 4; ++fi) {
@@ -175,6 +179,7 @@ TEST_CASE("upsampling images and downsampling aliases are rejected", "[oversampl
 }
 
 TEST_CASE("FIR round trip delay is an exact integer and the impulse lands on it", "[oversampler][fir]") {
+    const ScopedNoDenormals ftz;
     for (int factor : {1, 2, 4, 8, 16}) {
         for (int inner : {0, 1, 3}) {
             Oversampler os;
@@ -213,6 +218,7 @@ TEST_CASE("FIR round trip delay is an exact integer and the impulse lands on it"
 }
 
 TEST_CASE("trimmed FIR round trip of a 1 kHz sine has its cross-correlation peak at lag 0", "[oversampler][fir]") {
+    const ScopedNoDenormals ftz;
     const std::size_t len = 4800;
     std::vector<float> x(len);
     for (std::size_t i = 0; i < len; ++i) x[i] = static_cast<float>(std::sin(2.0 * kPi * 1000.0 * double(i) / kSr));
@@ -239,6 +245,7 @@ TEST_CASE("trimmed FIR round trip of a 1 kHz sine has its cross-correlation peak
 }
 
 TEST_CASE("FIR up then down reconstructs a band-limited signal sample-exactly after trimming", "[oversampler][fir]") {
+    const ScopedNoDenormals ftz;
     const std::size_t len = 8192;
     std::vector<float> x(len);
     const double freqs[] = {43.0, 100.0, 1000.0, 5000.0, 12000.0, 18000.0};
@@ -260,6 +267,7 @@ TEST_CASE("FIR up then down reconstructs a band-limited signal sample-exactly af
 }
 
 TEST_CASE("IIR up then down keeps tone levels and reports its latency", "[oversampler][iir]") {
+    const ScopedNoDenormals ftz;
     for (int factor : kFactors) {
         Oversampler os;
         os.prepare(kSr, 1024, factor, OversamplingFilter::LiveIir);
@@ -299,6 +307,7 @@ TEST_CASE("IIR up then down keeps tone levels and reports its latency", "[oversa
 }
 
 TEST_CASE("IIR round trip has no pre-ringing", "[oversampler][iir]") {
+    const ScopedNoDenormals ftz;
     for (int factor : kFactors) {
         Oversampler os;
         os.prepare(kSr, 64, factor, OversamplingFilter::LiveIir);
@@ -318,6 +327,7 @@ TEST_CASE("IIR round trip has no pre-ringing", "[oversampler][iir]") {
 }
 
 TEST_CASE("oversampler output is independent of block size and stays finite", "[oversampler]") {
+    const ScopedNoDenormals ftz;
     std::vector<float> x(4133);
     for (std::size_t i = 0; i < x.size(); ++i)
         x[i] = static_cast<float>(0.9 * std::sin(0.05 * double(i)) + 0.1 * std::sin(1.7 * double(i)));
@@ -340,6 +350,7 @@ TEST_CASE("oversampler output is independent of block size and stays finite", "[
 }
 
 TEST_CASE("oversampler survives extreme input and works at 44.1 to 192 kHz", "[oversampler]") {
+    const ScopedNoDenormals ftz;
     for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
         for (auto filter : {OversamplingFilter::ReferenceFir, OversamplingFilter::LiveIir}) {
             Oversampler os;
@@ -361,6 +372,7 @@ TEST_CASE("oversampler survives extreme input and works at 44.1 to 192 kHz", "[o
 }
 
 TEST_CASE("factor 1 is an exact pass-through", "[oversampler]") {
+    const ScopedNoDenormals ftz;
     for (auto filter : {OversamplingFilter::ReferenceFir, OversamplingFilter::LiveIir}) {
         Oversampler os;
         os.prepare(kSr, 32, 1, filter);
@@ -372,5 +384,39 @@ TEST_CASE("factor 1 is an exact pass-through", "[oversampler]") {
         std::vector<float> y(32);
         os.downsample(y.data(), y.size());
         CHECK(y == x);
+    }
+}
+
+TEST_CASE("IIR tails after a burst reach exact zero and never output a subnormal", "[oversampler][iir][denormal]") {
+    // The allpass sections are recursive: without FTZ/DAZ their state decays into subnormals and
+    // stays there (a limit cycle near 1e-45 at 20x to 30x the CPU). Under the stated precondition
+    // the tail must flush to exact zeros at both rates.
+    const ScopedNoDenormals ftz;
+    const std::size_t block = 64, burst = 12000, silence = 96000; // 0.25 s of 60 Hz, then 2 s
+    for (int factor : {2, 4, 8, 16}) {
+        INFO("IIR " << factor << "x");
+        Oversampler os;
+        os.prepare(kSr, static_cast<int>(block), factor, OversamplingFilter::LiveIir);
+        std::vector<float> x(burst + silence, 0.0f), y(x.size(), 0.0f);
+        for (std::size_t i = 0; i < burst; ++i) x[i] = static_cast<float>(0.8 * std::sin(2.0 * kPi * 60.0 * double(i) / kSr));
+        std::size_t subnormal = 0, highNonZero = 0;
+        for (std::size_t i = 0; i < x.size(); i += block) {
+            const std::size_t n = std::min(block, x.size() - i);
+            auto hi = os.upsample(x.data() + i, n);
+            for (float v : hi) {
+                if (std::fpclassify(v) == FP_SUBNORMAL) ++subnormal;
+                if (i + n == x.size() && v != 0.0f) ++highNonZero;
+            }
+            os.downsample(y.data() + i, n);
+        }
+        for (float v : y)
+            if (std::fpclassify(v) == FP_SUBNORMAL) ++subnormal;
+        std::size_t lastNonZero = 0;
+        for (std::size_t i = 0; i < y.size(); ++i)
+            if (y[i] != 0.0f) lastNonZero = i;
+        INFO("last non-zero output sample " << lastNonZero << " of " << y.size());
+        CHECK(subnormal == 0);
+        CHECK(highNonZero == 0);          // the up-sampler state has flushed too
+        CHECK(lastNonZero + 48000 < y.size()); // exact zeros for (at least) the last second
     }
 }

@@ -9,7 +9,8 @@
 - DSP seed: band-limited oscillator (PolyBLEP/BLAMP, phase reset), multi-stage envelope with tension, DC blocker, ADAA1 shapers (hard, tanh, cubic, sine fold), fast tanh/exp2/log2 with tested error bounds, deterministic block-size independent kick renderer, render_cli, JUCE placeholder plugin.
 - P1 anti-aliasing core (branch `feat/dsp-oversampling`, awaiting review and evaluator): `Oversampler` (live IIR and reference FIR half-band cascades, 2x to 16x, exact FIR delay trimming), `Adaa2` with second antiderivatives for hard clip, tanh, cubic and sine fold, `NonlinearStage` (one up/down pair per shaper group, `RenderQuality` presets), coefficient design script `tools/dsp_design/`. Aliasing sweep gate in ctest label `aliasing`. Live 4x at high drive is logged in `docs/BLOCKERS.md`.
 - P3 shapers, drawn curve, EQ and lanes (branch `feat/p3-shapers-eq-lanes`, awaiting review and evaluator; P3-DSP-001 to 005 and 027): diode, inflator, half-sine, rounded wavefolder, bitcrusher, selectable waveshaper (`Waveshapers.h`); drawn curve with LUT-integrated ADAA and a lock-free triple-buffer handoff (`DrawnCurve.h`); automation lanes on `Envelope` (`AutomationLane.h`); 20-bell EQ with RBJ static and TPT SVF automated bells (`ParametricEq.h`); DC blocker at the high rate after every asymmetric stage and FTZ/DAZ inside `NonlinearStage` and the EQ. Review round 1: lanes latch at note-on, EQ bells start clean on enable, single DrawnCurve consumer, `KM_REALTIME` (`Realtime.h`) for RTSan, kick-band aliasing gate at every drive with a drive-aware oversampling policy and bounded folder drive (D-019), bitcrusher depth from Character (D-020). Decisions D-019, D-020, D-040 to D-048; bitcrusher below 8 bits and the 20 kHz band above +12 dB logged in `docs/BLOCKERS.md`.
-- Tests: 53 Catch2 (47 fast, 6 aliasing; local clang), 38 pytest (privacy scan, policy hooks, kicklab config). With the P3 branch: 111 Catch2 (91 fast, 20 aliasing).
+- PR #3 review round 1: `NonlinearStage::process` holds FTZ/DAZ and the `Oversampler` states (and debug-asserts on x86) that its caller must; decaying tails now flush to exact zero (D-015 note). Three aliasing shortfalls no contract covered are logged in `docs/BLOCKERS.md` (P3-DSP-026B to 026D; 026B added to `feature_list.json`), and D-017 is qualified.
+- Tests: 55 Catch2 on the base (49 fast, 6 aliasing; local clang), 38 pytest (privacy scan, policy hooks, kicklab config). With the P3 branch merged: TESTCOUNT.
 - CI: first Windows MSVC build green end to end (build, ctest, pluginval strictness 10, VST3 artifact). Workflows registered; SHA-256 repository works with checkout.
 - Harness: 11 agents, 11 skills, policy hooks with tests, settings with attribution disabled, 271 features in `feature_list.json`.
 
@@ -22,6 +23,12 @@
 ## Open issues
 - MSVC not installed locally (`docs/FOR_JOAN.md` item 1): plugin builds only in CI. DSP core builds locally with the portable clang.
 - Dependabot pip update failed once with a GitHub-side image error; recheck next week.
+- Follow-ups from the PR #3 DSP review (no fix yet):
+  - RTSan passes vacuously on this branch: only `NonlinearStage::process` carries `KM_REALTIME` (`Realtime.h`, taken from PR #7); every other audio-path function lacks `[[clang::nonblocking]]`, so the rtsan job checks almost nothing.
+  - Drive and output gain are unsmoothed in `NonlinearStage`/`ShaperStage`: a 100 ms drive ramp from 1 to 8 applied per 32-sample block steps at -44.6 dBFS.
+  - `BM_Adaa1Tanh` and `BM_Adaa2Tanh` measure degenerate input (the in-place output feeds the next iteration and converges); refill the buffer each iteration.
+  - Silent clamps: `Oversampler::upsample`/`downsample` truncate n > maxBlock, and `FirHalfbandUp/Down::setTaps` drop taps beyond `kMaxSide`, both without an assert.
+  - Latency rounding is defined three ways: `std::lround` in `Oversampler` and `NonlinearStage`, D-015 "pad to 4 samples", D-018 "rounded up to whole samples (5)". Pick one rule before P5 reports plugin latency.
 
 ## Numbers
 - Reference machine: Intel Core i5-12400F (6P cores, 12 threads), 32 GB RAM, Windows 11 Pro.

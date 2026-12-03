@@ -1,5 +1,7 @@
 // NonlinearStage: a chain of memoryless shapers (and linear blocks) inside ONE up/down pair.
-// BRIEF 6.2 grouping rule.
+// BRIEF 6.2 grouping rule. A bare Oversampler needs the caller's FTZ/DAZ (ScopedNoDenormals);
+// NonlinearStage sets them itself.
+#include "dsp/Denormals.h"
 #include "dsp/NonlinearStage.h"
 #include "TestUtils.h"
 
@@ -40,6 +42,28 @@ std::vector<float> testSignal(std::size_t n) {
     return x;
 }
 
+/// Clears FTZ and DAZ for its scope (x86 MXCSR; no-op elsewhere, where they are off by default),
+/// so a block under test cannot lean on a guard held by its caller.
+class ScopedDenormalsAllowed {
+public:
+    ScopedDenormalsAllowed() noexcept {
+#if KM_HAS_SSE_CSR
+        previous_ = _mm_getcsr();
+        _mm_setcsr(previous_ & ~0x8040u);
+#endif
+    }
+    ~ScopedDenormalsAllowed() noexcept {
+#if KM_HAS_SSE_CSR
+        _mm_setcsr(previous_);
+#endif
+    }
+    ScopedDenormalsAllowed(const ScopedDenormalsAllowed&) = delete;
+    ScopedDenormalsAllowed& operator=(const ScopedDenormalsAllowed&) = delete;
+
+private:
+    [[maybe_unused]] unsigned int previous_ = 0; // unused where the guard is a no-op
+};
+
 template <typename Stage>
 std::vector<float> runBlocks(Stage& st, std::vector<float> x, std::size_t block) {
     for (std::size_t i = 0; i < x.size(); i += block) st.process(x.data() + i, std::min(block, x.size() - i));
@@ -49,6 +73,7 @@ std::vector<float> runBlocks(Stage& st, std::vector<float> x, std::size_t block)
 } // namespace
 
 TEST_CASE("NonlinearStage runs the whole chain inside one up/down pair", "[nonlinear-stage]") {
+    const ScopedNoDenormals ftz; // for the bare Oversampler below
     for (auto filter : {OversamplingFilter::ReferenceFir, OversamplingFilter::LiveIir}) {
         NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain, ShaperStage<shape::HardClip>> chain;
         chain.stage<0>().setDrive(3.0f);
@@ -209,6 +234,7 @@ TEST_CASE("NonlinearStage output is independent of block size", "[nonlinear-stag
 }
 
 TEST_CASE("NonlinearStage accepts blocks larger than maxBlock and extreme input", "[nonlinear-stage]") {
+    const ScopedNoDenormals ftz; // for the bare Oversampler below
     NonlinearStage<ShaperStage<shape::HardClip>> st;
     st.stage<0>().setDrive(10.0f);
     st.setAdaaOrder(AdaaOrder::Second);
@@ -240,4 +266,31 @@ TEST_CASE("NonlinearStage accepts blocks larger than maxBlock and extreme input"
     }
     INFO("peak " << km::test::peakAbs(x) << ", L1 bound " << l1);
     CHECK(km::test::peakAbs(x) <= l1 + 1e-4);
+}
+
+TEST_CASE("NonlinearStage tails after a burst reach exact zero without the caller's FTZ/DAZ", "[nonlinear-stage][denormal]") {
+    // The stage holds ScopedNoDenormals itself (the half-band IIRs are feedback paths). Without it
+    // a tanh group's tail sits near 1e-45 for good and costs 4x to 8x the CPU (PR #3 review).
+    const ScopedDenormalsAllowed allow;
+    const std::size_t block = 128, burst = 12000, silence = 96000; // 0.25 s of 60 Hz, then 2 s
+    for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+        INFO("quality " << static_cast<int>(q));
+        NonlinearStage<ShaperStage<shape::Tanh>> st;
+        st.prepare(kSr, static_cast<int>(block), q);
+        std::vector<float> x(burst + silence, 0.0f);
+        for (std::size_t i = 0; i < burst; ++i) x[i] = static_cast<float>(0.8 * std::sin(2.0 * 3.141592653589793 * 60.0 * double(i) / kSr));
+        const auto y = runBlocks(st, x, block);
+        std::size_t subnormal = 0, lastNonZero = 0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            if (std::fpclassify(y[i]) == FP_SUBNORMAL) ++subnormal;
+            if (y[i] != 0.0f) lastNonZero = i;
+        }
+        INFO("last non-zero output sample " << lastNonZero << " of " << y.size());
+        CHECK(km::test::allFinite(y));
+        CHECK(subnormal == 0);
+        CHECK(lastNonZero + 48000 < y.size()); // exact zeros for (at least) the last second
+#if KM_HAS_SSE_CSR
+        CHECK((_mm_getcsr() & 0x8040u) == 0u); // the stage restored the caller's mode
+#endif
+    }
 }
