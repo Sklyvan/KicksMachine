@@ -26,3 +26,4 @@
 - Reference machine: Intel Core i5-12400F (6P cores, 12 threads), 32 GB RAM, Windows 11 Pro.
 - Oversampling (clang 23 Release, 128-sample blocks, wall time): IIR round trip 2x / 4x / 8x 1.0 / 2.9 / 6.6 us; FIR 4x / 8x / 16x 5.2 / 7.6 / 13.1 us. One tanh stage in a NonlinearStage: live 4x 12.2 us (0.46% of a core at 48 kHz), live HQ 8x 22.7 us, reference 8x + ADAA2 38.4 us (29 ms per 2 s kick).
 - Latency (base samples): IIR 2.70 / 2.99 / 4.18 / 5.33 at 2x / 4x / 8x / 16x; FIR 41 / 47 / 49 / 49 (exact).
+- Distorted reverb (P3-DSP-015, PR #8, D-076 correction): the loop runs at 8x for Live at every drive; the aliasing sweep now covers decays of 1 s and 20 s for every quality and both shapes. Worst Live -62.0 dBFS (hard clip, drive 31.6, 20 s; gate -60), Reference -82.2 dBFS (gate -80). 128 samples at 48 kHz, machine shared: Live drive 1 19.5 us (4x) before, 26.0 us (8x) after (0.98% of a core); Live drive 8 28.2 us; LiveHq 27.4 us; Reference 16x 49.7 us; Eco 6.5 us.
