@@ -341,6 +341,65 @@ TEST_CASE("two-argument prepare uses the BRIEF 6.2 defaults and resets every blo
     CHECK(ya == yb);
 }
 
+TEST_CASE("a stage set to AdaaOrder::None keeps it under every render quality", "[nonlinear-stage][adaa-lock]") {
+    // Shapers inside feedback loops must not use ADAA (BRIEF 6.2): a quality preset must never turn
+    // it back on. Two-argument prepare() applies RenderQuality::Live.
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>> fb;
+        fb.setAdaaOrder(AdaaOrder::None);
+        CHECK(fb.stage<0>().orderLocked());
+        fb.prepare(kSr, 64);
+        CHECK(fb.stage<0>().order() == AdaaOrder::None);
+        for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+            fb.prepare(kSr, 64, q);
+            CHECK(fb.stage<0>().order() == AdaaOrder::None);
+            CHECK(fb.oversampler().factor() == qualitySettings(q).factor); // factor and filter still apply
+        }
+        // Same output as the naive shaper at the same oversampling (no ADAA delay sneaks in).
+        NonlinearStage<ShaperStage<shape::Tanh>> naive;
+        naive.setAdaaOrder(AdaaOrder::None);
+        naive.prepare(kSr, 64, 8, OversamplingFilter::ReferenceFir);
+        fb.prepare(kSr, 64, RenderQuality::Reference);
+        const auto x = testSignal(500);
+        CHECK(runBlocks(fb, x, 64) == runBlocks(naive, x, 64));
+        CHECK(fb.latencySamples() == naive.latencySamples());
+    }
+    // In a group only the None stage keeps its order; the others follow the quality.
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> group;
+        group.stage<1>().setOrder(AdaaOrder::None);
+        group.prepare(kSr, 64, RenderQuality::Reference);
+        CHECK(group.stage<0>().order() == AdaaOrder::Second);
+        CHECK(group.stage<1>().order() == AdaaOrder::None);
+        group.prepare(kSr, 64);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::None);
+    }
+    // An explicit lock keeps any order; unlocking hands the stage back to the presets.
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> group;
+        group.stage<0>().setOrder(AdaaOrder::First);
+        group.stage<0>().lockOrder();
+        CHECK(group.stage<0>().orderLocked());
+        CHECK_FALSE(group.stage<1>().orderLocked());
+        group.prepare(kSr, 64, RenderQuality::Reference);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::Second);
+        group.setAdaaOrder(AdaaOrder::None); // a group-wide explicit order skips locked stages too
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::None);
+        group.stage<0>().lockOrder(false);
+        group.prepare(kSr, 64, RenderQuality::Reference);
+        CHECK(group.stage<0>().order() == AdaaOrder::Second);
+        CHECK(group.stage<1>().order() == AdaaOrder::None); // still None: set by the group, so locked
+        // Only the stage itself moves a None stage back to ADAA.
+        group.stage<1>().setOrder(AdaaOrder::First);
+        CHECK_FALSE(group.stage<1>().orderLocked());
+        group.prepare(kSr, 64, RenderQuality::Reference);
+        CHECK(group.stage<1>().order() == AdaaOrder::Second);
+    }
+}
+
 TEST_CASE("live quality counts each shaper's small-signal gain toward the D-018 +3 dB switch", "[nonlinear-stage][quality-rule]") {
     // D-018: live shaper groups driven above +3 dB run in LiveHq (IIR 8x + ADAA1). D-089: the drive
     // that counts is the pre-gain times the shaper's own small-signal gain (slope at the origin),
