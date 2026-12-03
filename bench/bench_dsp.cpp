@@ -1,4 +1,5 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+// Own main(): exits nonzero when a gated benchmark (BM_KickVoiceWorstCase) is over its budget.
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
@@ -13,6 +14,7 @@
 #include "ThreadTime.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -225,30 +227,43 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, 1, 1})->Args({48000, 3, 1})->Args({192000, 1, 1})->Args({192000, 3, 1})
     ->Unit(benchmark::kMicrosecond);
 // Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
-// 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers
-// 1/32 beat apart at 150 BPM (12.5 ms),
-// all held 2 s, so up to 13 repitched instances overlap, plus a second core during the 5 ms
+// 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,
+// every layer held, so up to 13 repitched instances overlap, plus a second core during the 5 ms
 // crossfade after each note-on. Args: sample rate, quality, host block size, note-on interval in
-// ms. 53 ms is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding);
-// 300 ms lets all 8 hits sound for the last 200 ms of each interval (full overlap).
+// ms, retrigger offset in 1/32 beats (150 BPM), amp hold in ms.
+// - Offset 1 (1/32 beat, 12.5 ms), hold 2000 ms: the hits share one render (D-084). Interval 53 ms
+//   is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding); 300 ms lets
+//   all 8 hits sound for the last 200 ms of each interval (full overlap).
+// - Hits beyond the shared-hit history (KickVoice::kHitHistory, 1.36 s at 48 kHz) render
+//   themselves (PR #9 re-review, D-110). Offset 16 (1/2 beat, 200 ms), hold 4000 ms, interval
+//   2400 ms: the klaplong spacing of D-081, the hits span 1.4 s, so the 8th hit renders itself
+//   (before D-110 every hit did). Offset 32 (1 beat, 400 ms), interval 3600 ms: hits 2 to 4 replay
+//   the first, hits 5 to 8 render themselves, all overlapping (10 rendered instances).
 // Metric (BRIEF 9b): thread time per host block (note-on included), p99, as a share of the block
 // period. Counters: p50_pct, p99_pct, max_pct, p99_us, period_us. Manual time is the per-block
 // thread time. A fixed 20000 blocks per run (no short probe runs, so the gates see full runs).
 // Gates (D-083): p99 below 5% of a core for live at 48 kHz (BRIEF 9b live renderer per instance)
 // and below 50% of the block period at 192 kHz (dropout headroom). A failed gate reports its p50 /
-// p99 / max in the error text, because an errored run drops its counters.
+// p99 / max in the error text, because an errored run drops its counters, and makes km_bench exit
+// nonzero (main below; SkipWithError alone does not change the exit status).
+namespace worst {
+std::atomic<int> overBudget{0};
+} // namespace worst
+
 static void BM_KickVoiceWorstCase(benchmark::State& state) {
     using namespace km::engine;
     const double sr = static_cast<double>(state.range(0));
     const auto quality = static_cast<km::dsp::RenderQuality>(state.range(1));
     const auto block = static_cast<std::size_t>(state.range(2));
     const auto interval = static_cast<std::size_t>(std::lround(1e-3 * static_cast<double>(state.range(3)) * sr));
+    const auto offsetBeats = static_cast<float>(state.range(4)) / 32.0f;
+    const auto holdMs = static_cast<float>(state.range(5));
     const auto blocksPerNote = std::max<std::size_t>(1, (interval + block / 2) / block);
     ParamValues p;
     for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
                    pid::Layer::Noise}) {
         p.set(pid::layer(l, pid::LayerSlot::Enabled), 1.0f);
-        p.set(pid::layer(l, pid::LayerSlot::AmpHold), 2000.0f);
+        p.set(pid::layer(l, pid::LayerSlot::AmpHold), holdMs);
         if (l == pid::Layer::Noise) continue;
         p.set(pid::layer(l, pid::LayerSlot::Repitch), 1.0f);
         p.set(pid::layer(l, pid::LayerSlot::KeyTrack), 1.0f);
@@ -256,7 +271,7 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     }
     p.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
     p.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
-    p.set(pid::retrig(pid::RetrigSlot::OffsetBeats), 0.03125f);
+    p.set(pid::retrig(pid::RetrigSlot::OffsetBeats), offsetBeats);
     p.set(pid::kDeclickMs, 5.0f);
     auto voice = std::make_unique<KickVoice>();
     voice->prepare(sr, 512, quality);
@@ -300,9 +315,26 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
         std::snprintf(msg, sizeof msg, "live worst case over budget: p99 %.2f%% (gate %.0f%%), p50 %.2f%%, max %.2f%% of the block period",
                       p99Pct, gatePct, p50Pct, maxPct);
         state.SkipWithError(msg);
+        worst::overBudget.fetch_add(1);
     }
 }
 BENCHMARK(BM_KickVoiceWorstCase)
-    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}})
-    ->Args({48000, 3, 64, 300})->Args({192000, 3, 64, 300})
+    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}, {1}, {2000}})
+    ->Args({48000, 3, 64, 300, 1, 2000})->Args({192000, 3, 64, 300, 1, 2000})
+    // Hits beyond the shared-hit history render themselves (D-110): 1/2 beat and 1 beat apart.
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {2400}, {16}, {4000}})
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {3600}, {32}, {4000}})
+    ->Args({192000, 1, 64, 2400, 16, 4000})->Args({192000, 1, 64, 3600, 32, 4000})
     ->Iterations(20000)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
+int main(int argc, char** argv) {
+    benchmark::Initialize(&argc, argv);
+    if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
+    benchmark::RunSpecifiedBenchmarks();
+    benchmark::Shutdown();
+    if (const int n = worst::overBudget.load(); n > 0) {
+        std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase run(s) over the live budget (D-083)\n", n);
+        return 1;
+    }
+    return 0;
+}
