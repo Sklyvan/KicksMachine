@@ -13,18 +13,90 @@
 // DECISIONS D-040 (curve definitions) and D-041 (bitcrusher scope).
 
 #include "dsp/Shapers.h"
+#include "dsp/WaveshaperTables.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numbers>
 
 namespace km::dsp::shape {
 
 namespace detail {
 inline double sgn(double x) noexcept { return x < 0.0 ? -1.0 : 1.0; }
+
+/// Antiderivatives of an odd curve from the binade tables of WaveshaperTables.h (D-022). `T` is
+/// one of waveshaper_tables::Atan, ::Algebraic. Every function takes a = |x| >= 0.
+namespace odd_table {
+namespace wt = waveshaper_tables;
+/// Interval of a in [kLo, kHi): binade from the exponent bits, sub-interval from the top mantissa bits.
+inline int index(double a) noexcept {
+    const auto bits = std::bit_cast<std::uint64_t>(a);
+    const int e = static_cast<int>(bits >> 52) - 1023;
+    const int s = static_cast<int>((bits >> (52 - wt::kSubBits)) & (wt::kSub - 1));
+    return (e - wt::kMinExp) * wt::kSub + s;
+}
+template <typename T>
+double F2(double a) noexcept {
+    const auto k = static_cast<std::size_t>(index(a));
+    const double t = a - T::kCentre[k]; // exact (Sterbenz): a and the centre share a binade
+    const auto& b = T::kF2[k];
+    double p = b[T::kDegree];
+    for (int j = T::kDegree - 1; j >= 0; --j) p = p * t + b[static_cast<std::size_t>(j)];
+    return p;
+}
+template <typename T>
+double F(double a) noexcept {
+    const auto k = static_cast<std::size_t>(index(a));
+    const double t = a - T::kCentre[k];
+    const auto& b = T::kF[k];
+    double p = b[T::kDegree - 1];
+    for (int j = T::kDegree - 2; j >= 0; --j) p = p * t + b[static_cast<std::size_t>(j)];
+    return p;
+}
+/// Taylor series around 0 for a < kLo: F2 = a^3 P(a^2), F = a^2 Q(a^2).
+template <typename T>
+double seriesF2(double a) noexcept {
+    const double a2 = a * a;
+    double p = T::kSeriesF2[T::kSeriesTerms - 1];
+    for (int j = T::kSeriesTerms - 2; j >= 0; --j) p = p * a2 + T::kSeriesF2[static_cast<std::size_t>(j)];
+    return a * a2 * p;
+}
+template <typename T>
+double seriesF(double a) noexcept {
+    const double a2 = a * a;
+    double p = T::kSeriesF[T::kSeriesTerms - 1];
+    for (int j = T::kSeriesTerms - 2; j >= 0; --j) p = p * a2 + T::kSeriesF[static_cast<std::size_t>(j)];
+    return a2 * p;
+}
+/// Even F of an odd curve: series, tables, then the closed form `closedF` (also for NaN).
+template <typename T, typename Closed>
+double evenF(double x, Closed closedF) noexcept {
+    const double a = std::abs(x);
+    if (a < wt::kLo) return seriesF<T>(a);
+    if (a < wt::kHi) return F<T>(a);
+    return closedF(a);
+}
+/// Odd F2 of an odd curve: series, tables, then the closed form `closedF2` (also for NaN).
+template <typename T, typename Closed>
+double oddF2(double x, Closed closedF2) noexcept {
+    const double a = std::abs(x);
+    double g;
+    if (a < wt::kLo) g = seriesF2<T>(a);
+    else if (a < wt::kHi) g = F2<T>(a);
+    else g = closedF2(a);
+    return x < 0.0 ? -g : g;
+}
+} // namespace odd_table
 } // namespace detail
 
 /// Arctangent soft clip scaled to unit slope at 0 and +-1 asymptotes: f = atan(c x) / c, c = pi/2.
+/// F and F2 (D-022): Taylor series below 2^-6, Taylor tables on [2^-6, 1024) (WaveshaperTables.h,
+/// tools/dsp_design/design_waveshaper_tables.py; truncation below 2^-58 relative, about 1 ulp
+/// measured against mpmath), closed form beyond. No atan or log1p per call below 1024: the closed
+/// form costs both and was the hot loop of four atan groups at 16x (PR #7 review round 2).
 struct Atan {
     static constexpr double c = 0.5 * std::numbers::pi;
     /// Unscaled antiderivatives of atan(u): A = u atan u - ln(1 + u^2) / 2,
@@ -34,20 +106,34 @@ struct Atan {
         return 0.5 * (u * u - 1.0) * std::atan(u) + 0.5 * u - 0.5 * u * std::log1p(u * u);
     }
     static double f(double x) noexcept { return std::atan(c * x) / c; }
-    static double F(double x) noexcept { return A(c * x) / (c * c); }
-    static double F2(double x) noexcept { return A2(c * x) / (c * c * c); }
+    /// Closed forms, used for |x| >= 1024 (they cancel near 0, where the series takes over).
+    static double FClosed(double x) noexcept { return A(c * x) / (c * c); }
+    static double F2Closed(double x) noexcept { return A2(c * x) / (c * c * c); }
+    static double F(double x) noexcept {
+        return detail::odd_table::evenF<waveshaper_tables::Atan>(x, FClosed);
+    }
+    static double F2(double x) noexcept {
+        return detail::odd_table::oddF2<waveshaper_tables::Atan>(x, F2Closed);
+    }
 };
 
-/// Algebraic soft clip x / sqrt(1 + x^2).
+/// Algebraic soft clip x / sqrt(1 + x^2). F and F2 as for Atan (D-022): series, tables, closed form
+/// from 1024 on (the closed F2 costs an asinh per call).
 struct Algebraic {
     static double f(double x) noexcept { return x / std::sqrt(1.0 + x * x); }
     /// sqrt(1 + x^2) - 1, written without cancellation near 0.
-    static double F(double x) noexcept {
+    static double FClosed(double x) noexcept {
         const double r = std::sqrt(1.0 + x * x);
         return x * x / (r + 1.0);
     }
     /// (x sqrt(1 + x^2) + asinh x) / 2 - x.
-    static double F2(double x) noexcept { return 0.5 * (x * std::sqrt(1.0 + x * x) + std::asinh(x)) - x; }
+    static double F2Closed(double x) noexcept { return 0.5 * (x * std::sqrt(1.0 + x * x) + std::asinh(x)) - x; }
+    static double F(double x) noexcept {
+        return detail::odd_table::evenF<waveshaper_tables::Algebraic>(x, FClosed);
+    }
+    static double F2(double x) noexcept {
+        return detail::odd_table::oddF2<waveshaper_tables::Algebraic>(x, F2Closed);
+    }
 };
 
 /// Waveshaper with a selectable analytic curve (all odd). Per-sample switch, no virtual dispatch.

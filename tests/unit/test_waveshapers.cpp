@@ -6,6 +6,7 @@
 #include "dsp/Waveshapers.h"
 #include "TestUtils.h"
 #include "fixtures/TanhReference.h"
+#include "fixtures/WaveshaperReference.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -314,6 +315,69 @@ TEST_CASE("tanh antiderivatives on 0.125 <= |x| < 4 are accurate to a few ulp an
         CHECK(std::abs(shape::Tanh::F(hi) - shape::Tanh::F(lo)) <= 4.0 * std::numeric_limits<double>::epsilon() * shape::Tanh::F(hi));
         CHECK(shape::Tanh::F2(hi) >= shape::Tanh::F2(lo)); // monotone across the join
         CHECK(shape::Tanh::F(hi) >= shape::Tanh::F(lo));
+    }
+}
+
+namespace {
+
+/// Atan and Algebraic F and F2 (series, binade tables, closed form; D-022) against mpmath values
+/// rounded once to double (tests/fixtures/WaveshaperReference.h from
+/// tools/dsp_design/design_waveshaper_reference.py).
+template <typename Fn, std::size_t NS, std::size_t NJ>
+void checkOddCurveAccuracy(const char* name, const km::test::waveshaper_reference::Point (&sweep)[NS],
+                           const km::test::waveshaper_reference::Point (&joins)[NJ]) {
+    INFO(name);
+    constexpr double eps = std::numeric_limits<double>::epsilon();
+    double worstF = 0.0, worstF2 = 0.0, atF = 0.0, atF2 = 0.0;
+    const auto check = [&](const km::test::waveshaper_reference::Point& p) {
+        const double eF = std::abs(Fn::F(p.a) - p.F) / p.F;
+        const double eF2 = std::abs(Fn::F2(p.a) - p.F2) / p.F2;
+        if (eF > worstF) worstF = eF, atF = p.a;
+        if (eF2 > worstF2) worstF2 = eF2, atF2 = p.a;
+        CHECK(Fn::F(-p.a) == Fn::F(p.a));   // even
+        CHECK(Fn::F2(-p.a) == -Fn::F2(p.a)); // odd
+    };
+    std::size_t i = 0;
+    for (double a = 1e-3; a < 4096.0; a *= 1.0137, ++i) {
+        REQUIRE(i < NS);
+        REQUIRE(sweep[i].a == a); // the fixture holds exactly these sweep points
+        check(sweep[i]);
+    }
+    REQUIRE(i == NS);
+    INFO("sweep worst relative error: F " << worstF / eps << " eps at " << atF << ", F2 " << worstF2 / eps << " eps at " << atF2);
+    CHECK(worstF < 4.0 * eps);
+    CHECK(worstF2 < 4.0 * eps);
+    // Every join of the tables (and the series and closed-form switches), approached from below and
+    // taken exactly: both sides near-ulp bounds the jump an ADAA2 divided difference would amplify.
+    worstF = worstF2 = 0.0;
+    for (const auto& p : joins) check(p);
+    INFO("joins worst relative error: F " << worstF / eps << " eps at " << atF << ", F2 " << worstF2 / eps << " eps at " << atF2);
+    CHECK(worstF < 4.0 * eps);
+    CHECK(worstF2 < 4.0 * eps);
+    for (std::size_t j = 0; j + 1 < NJ; j += 2) {
+        const double lo = joins[j].a, hi = joins[j + 1].a;
+        REQUIRE(lo == std::nextafter(hi, 0.0));
+        INFO("join " << hi);
+        // The jump across a join is a few ulp of the value (each side is near-ulp). Not checked for
+        // monotonicity: at 1024 the table and the closed form are each within 1 ulp, so F can step
+        // down by an ulp there, which no divided difference notices.
+        CHECK(std::abs(Fn::F2(hi) - Fn::F2(lo)) <= 4.0 * eps * Fn::F2(hi));
+        CHECK(std::abs(Fn::F(hi) - Fn::F(lo)) <= 4.0 * eps * Fn::F(hi));
+    }
+}
+
+} // namespace
+
+TEST_CASE("atan and algebraic antiderivatives are near-ulp and continuous at every table join", "[shapers][p3][adaa]") {
+    namespace ref = km::test::waveshaper_reference;
+    checkOddCurveAccuracy<shape::Atan>("atan", ref::kAtanSweep, ref::kAtanJoins);
+    checkOddCurveAccuracy<shape::Algebraic>("algebraic", ref::kAlgebraicSweep, ref::kAlgebraicJoins);
+    // The closed forms the tables replace agree with them to near-ulp inside the table range too
+    // (above 2^-6, where the closed forms do not cancel much), so the switch at 1024 is seamless.
+    for (double a = 0.1; a < 1024.0; a *= 1.37) {
+        INFO("a = " << a);
+        CHECK(shape::Atan::F2(a) == Approx(shape::Atan::F2Closed(a)).epsilon(1e-13));
+        CHECK(shape::Algebraic::F2(a) == Approx(shape::Algebraic::F2Closed(a)).epsilon(1e-13));
     }
 }
 
