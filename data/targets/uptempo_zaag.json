@@ -10,30 +10,30 @@
  "notes": "Pitch fit statistics cover the tracked frames only (from pitch_first_ms). Layered kicks often hold the tail note from the first trackable frame; pitch_drop_when_tracked summarises the kicks whose first tracked frame is at least 3 semitones above the tail.",
  "features": {
   "am_depth_db": {
-   "median": 3.595,
+   "median": 3.812,
    "iqr": [
-    1.988,
-    5.681
+    2.112,
+    6.122
    ],
    "p05_p95": [
-    0.3766,
-    11.08
+    0.4584,
+    12.48
    ],
-   "n": 70,
-   "weighted_n": 70.0
+   "n": 83,
+   "weighted_n": 83.0
   },
   "am_rate_hz": {
-   "median": 6.592,
+   "median": 6.836,
    "iqr": [
-    4.517,
-    10.99
+    4.547,
+    11.23
    ],
    "p05_p95": [
     4.028,
-    34.18
+    43.14
    ],
-   "n": 70,
-   "weighted_n": 70.0
+   "n": 83,
+   "weighted_n": 83.0
   },
   "bell_1_hz": {
    "median": 570.6,
@@ -127,53 +127,53 @@
    "weighted_n": 87.0
   },
   "comb_delay_ms": {
-   "median": 10.81,
+   "median": 8.583,
    "iqr": [
-    1.714,
-    19.61
+    1.625,
+    18.96
    ],
    "p05_p95": [
-    1.223,
-    24.2
+    1.229,
+    24.15
    ],
    "n": 87,
    "weighted_n": 87.0
   },
   "comb_delay_x_f0": {
-   "median": 0.8815,
+   "median": 0.5927,
    "iqr": [
-    0.1003,
+    0.09064,
     1.001
    ],
    "p05_p95": [
-    0.058,
-    3.657
+    0.05928,
+    1.783
    ],
    "n": 79,
    "weighted_n": 79.0
   },
   "comb_spacing_hz": {
-   "median": 92.49,
+   "median": 116.5,
    "iqr": [
-    50.98,
-    583.6
+    52.76,
+    615.7
    ],
    "p05_p95": [
-    41.32,
-    817.8
+    41.41,
+    813.6
    ],
    "n": 87,
    "weighted_n": 87.0
   },
   "comb_strength": {
-   "median": 8.843,
+   "median": 9.174,
    "iqr": [
-    4.553,
-    13.96
+    5.278,
+    16.13
    ],
    "p05_p95": [
-    2.777,
-    24.71
+    3.414,
+    24.63
    ],
    "n": 87,
    "weighted_n": 87.0
@@ -205,14 +205,14 @@
    "weighted_n": 87.0
   },
   "env_rebound_db": {
-   "median": 7.911,
+   "median": 7.265,
    "iqr": [
-    2.755,
-    15.51
+    3.037,
+    15.45
    ],
    "p05_p95": [
     0.0,
-    25.01
+    25.14
    ],
    "n": 87,
    "weighted_n": 87.0
@@ -221,92 +221,92 @@
    "median": 665.0,
    "iqr": [
     600.0,
-    1090.0
+    1080.0
    ],
    "p05_p95": [
     410.0,
-    1253.0
+    1234.0
    ],
    "n": 73,
    "weighted_n": 73.0
   },
   "fm_depth_cents": {
-   "median": 86.5,
+   "median": 118.8,
    "iqr": [
-    33.93,
-    234.0
+    38.98,
+    280.5
    ],
    "p05_p95": [
-    7.522,
-    990.8
+    9.155,
+    930.3
    ],
-   "n": 64,
-   "weighted_n": 64.0
+   "n": 75,
+   "weighted_n": 75.0
   },
   "fm_rate_hz": {
-   "median": 8.728,
+   "median": 9.277,
    "iqr": [
-    6.592,
+    6.744,
     15.62
    ],
    "p05_p95": [
     4.028,
-    87.4
+    56.55
    ],
-   "n": 64,
-   "weighted_n": 64.0
+   "n": 75,
+   "weighted_n": 75.0
   },
   "harm_count_minus30db": {
-   "median": 16.0,
+   "median": 15.0,
    "iqr": [
     6.0,
-    33.25
+    33.0
    ],
    "p05_p95": [
     2.0,
-    71.87
+    68.2
    ],
-   "n": 65,
-   "weighted_n": 65.0
+   "n": 78,
+   "weighted_n": 78.0
   },
   "harm_energy_ratio": {
-   "median": 0.9479,
+   "median": 0.9426,
    "iqr": [
-    0.8784,
-    0.9739
+    0.8782,
+    0.972
    ],
    "p05_p95": [
-    0.7741,
-    0.9918
+    0.6674,
+    0.9912
    ],
-   "n": 65,
-   "weighted_n": 65.0
+   "n": 78,
+   "weighted_n": 78.0
   },
   "harm_hnr_db": {
-   "median": 12.29,
+   "median": 12.58,
    "iqr": [
-    9.846,
-    16.05
+    9.844,
+    17.02
    ],
    "p05_p95": [
-    6.791,
-    34.29
+    6.501,
+    32.8
    ],
-   "n": 65,
-   "weighted_n": 65.0
+   "n": 78,
+   "weighted_n": 78.0
   },
   "harm_odd_even_db": {
-   "median": 3.002,
+   "median": 2.876,
    "iqr": [
-    -0.8846,
-    8.845
+    -1.037,
+    8.642
    ],
    "p05_p95": [
-    -4.935,
-    28.67
+    -5.155,
+    25.26
    ],
-   "n": 65,
-   "weighted_n": 65.0
+   "n": 78,
+   "weighted_n": 78.0
   },
   "key_dev_cents": {
    "median": 4.57,
@@ -481,11 +481,11 @@
    "median": -0.01216,
    "iqr": [
     -0.4239,
-    0.7392
+    0.6203
    ],
    "p05_p95": [
     -30.2,
-    43.7
+    42.93
    ],
    "n": 79,
    "weighted_n": 79.0
@@ -660,27 +660,27 @@
    "weighted_n": 87.0
   },
   "pitch_tail_hz": {
-   "median": 46.45,
+   "median": 46.52,
    "iqr": [
     41.85,
-    58.5
+    60.88
    ],
    "p05_p95": [
     38.68,
-    717.6
+    760.8
    ],
    "n": 79,
    "weighted_n": 79.0
   },
   "pitch_tail_midi": {
-   "median": 30.08,
+   "median": 30.1,
    "iqr": [
     28.27,
-    34.07
+    34.75
    ],
    "p05_p95": [
     26.91,
-    77.46
+    78.47
    ],
    "n": 79,
    "weighted_n": 79.0
@@ -701,7 +701,7 @@
   "res_harmonics_removed": {
    "median": 1.0,
    "iqr": [
-    0.25,
+    1.0,
     1.0
    ],
    "p05_p95": [
@@ -712,92 +712,92 @@
    "weighted_n": 87.0
   },
   "res_peak_1_hz": {
-   "median": 673.8,
+   "median": 650.4,
    "iqr": [
-    512.7,
+    470.2,
     832.0
    ],
    "p05_p95": [
-    296.5,
-    1758.0
+    330.2,
+    1943.0
    ],
-   "n": 79,
-   "weighted_n": 79.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "res_peak_1_prom_db": {
-   "median": 12.78,
+   "median": 12.77,
    "iqr": [
-    9.417,
+    9.929,
     15.91
    ],
    "p05_p95": [
-    5.401,
-    22.07
+    6.45,
+    21.2
    ],
-   "n": 79,
-   "weighted_n": 79.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "res_peak_2_hz": {
-   "median": 814.5,
+   "median": 802.7,
    "iqr": [
-    555.2,
-    1446.0
+    556.6,
+    1455.0
    ],
    "p05_p95": [
-    285.4,
-    2580.0
+    280.4,
+    2727.0
    ],
-   "n": 77,
-   "weighted_n": 77.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "res_peak_2_prom_db": {
-   "median": 9.962,
+   "median": 9.963,
    "iqr": [
-    6.763,
-    11.83
+    7.13,
+    11.84
    ],
    "p05_p95": [
-    4.944,
-    18.92
+    5.156,
+    17.31
    ],
-   "n": 77,
-   "weighted_n": 77.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "res_peak_3_hz": {
    "median": 899.4,
    "iqr": [
-    457.0,
-    1975.0
+    544.9,
+    1875.0
    ],
    "p05_p95": [
-    322.3,
-    3908.0
+    317.6,
+    3734.0
    ],
-   "n": 76,
-   "weighted_n": 76.0
+   "n": 86,
+   "weighted_n": 86.0
   },
   "res_peak_3_prom_db": {
-   "median": 7.531,
+   "median": 7.748,
    "iqr": [
-    5.763,
-    10.33
+    6.376,
+    10.39
    ],
    "p05_p95": [
-    4.438,
-    17.39
+    4.427,
+    14.97
    ],
-   "n": 76,
-   "weighted_n": 76.0
+   "n": 86,
+   "weighted_n": 86.0
   },
   "res_peak_count_6db": {
-   "median": 4.0,
+   "median": 5.0,
    "iqr": [
-    1.25,
-    8.0
+    3.0,
+    9.0
    ],
    "p05_p95": [
-    0.0,
-    15.3
+    1.0,
+    15.0
    ],
    "n": 87,
    "weighted_n": 87.0
@@ -907,14 +907,14 @@
    "weighted_n": 87.0
   },
   "seg_boundary_ms": {
-   "median": 278.7,
+   "median": 193.7,
    "iqr": [
-    109.0,
-    383.4
+    71.25,
+    348.7
    ],
    "p05_p95": [
     18.08,
-    498.7
+    432.2
    ],
    "n": 87,
    "weighted_n": 87.0
@@ -1076,30 +1076,30 @@
    "weighted_n": 87.0
   },
   "spec_centroid_punch_hz": {
-   "median": 474.9,
+   "median": 480.3,
    "iqr": [
-    265.1,
-    731.6
+    268.4,
+    740.3
    ],
    "p05_p95": [
     94.58,
-    1522.0
+    1638.0
    ],
    "n": 87,
    "weighted_n": 87.0
   },
   "spec_centroid_tail_hz": {
-   "median": 432.4,
+   "median": 556.4,
    "iqr": [
-    137.6,
-    768.6
+    180.3,
+    836.2
    ],
    "p05_p95": [
-    8.13,
-    1718.0
+    72.93,
+    1621.0
    ],
-   "n": 85,
-   "weighted_n": 85.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "spec_centroid_tok_hz": {
    "median": 939.1,
@@ -1117,28 +1117,28 @@
   "spec_flatness_punch": {
    "median": 0.001169,
    "iqr": [
-    0.0005182,
+    0.0005508,
     0.002146
    ],
    "p05_p95": [
-    0.0001728,
+    0.0001863,
     0.009541
    ],
    "n": 87,
    "weighted_n": 87.0
   },
   "spec_flatness_tail": {
-   "median": 0.000961,
+   "median": 0.001114,
    "iqr": [
-    0.0001217,
-    0.0022
+    0.0002347,
+    0.002266
    ],
    "p05_p95": [
-    7.725e-07,
-    0.004835
+    8.138e-07,
+    0.00481
    ],
-   "n": 85,
-   "weighted_n": 85.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "spec_flatness_tok": {
    "median": 0.01113,
@@ -1154,30 +1154,30 @@
    "weighted_n": 87.0
   },
   "spec_rolloff_punch_hz": {
-   "median": 647.7,
+   "median": 685.1,
    "iqr": [
-    296.4,
-    998.8
+    301.1,
+    1081.0
    ],
    "p05_p95": [
     85.55,
-    2332.0
+    2344.0
    ],
    "n": 87,
    "weighted_n": 87.0
   },
   "spec_rolloff_tail_hz": {
-   "median": 556.8,
+   "median": 663.8,
    "iqr": [
-    143.4,
-    1199.0
+    233.0,
+    1251.0
    ],
    "p05_p95": [
-    24.69,
-    2631.0
+    69.89,
+    2397.0
    ],
-   "n": 85,
-   "weighted_n": 85.0
+   "n": 87,
+   "weighted_n": 87.0
   },
   "spec_rolloff_tok_hz": {
    "median": 1304.0,
@@ -1367,7 +1367,7 @@
   "hard_cut": 0.494,
   "natural_decay": 0.023
  },
- "pitch_drop_tracked_share": 0.2025,
+ "pitch_drop_tracked_share": 0.1899,
  "pitch_drop_when_tracked": {
   "pitch_first_ms": {
    "median": 30.0,
@@ -2700,26 +2700,26 @@
  },
  "harmonic_profile_db": [
   0.0,
-  -26.53,
-  -14.33,
-  -31.1,
-  -20.74,
-  -31.31,
-  -23.7,
-  -32.31,
-  -26.5,
-  -31.91,
-  -27.29,
-  -31.1,
-  -28.26,
-  -33.33,
-  -29.14,
-  -31.91
+  -25.03,
+  -14.98,
+  -29.77,
+  -21.38,
+  -31.72,
+  -23.99,
+  -32.52,
+  -27.07,
+  -31.78,
+  -27.96,
+  -30.75,
+  -27.8,
+  -32.67,
+  -29.15,
+  -32.41
  ],
  "medoids": [
+  "ref_d663293189",
   "ref_97d967df2d",
-  "ref_b4e2f8fa64",
-  "ref_6dcd24d509",
+  "ref_39ed7ed0a4",
   "ref_ad04950504",
   "ref_abc3696c09"
  ],
@@ -3094,17 +3094,17 @@
    "files": 10,
    "features": {
     "am_depth_db": {
-     "median": 2.047,
+     "median": 2.977,
      "iqr": [
-      1.117,
-      2.977
+      2.511,
+      3.195
      ],
      "p05_p95": [
       1.117,
-      2.977
+      3.317
      ],
-     "n": 2,
-     "weighted_n": 2.0
+     "n": 5,
+     "weighted_n": 5.0
     },
     "bell_1_hz": {
      "median": 632.6,
@@ -3146,43 +3146,43 @@
      "weighted_n": 10.0
     },
     "fm_depth_cents": {
-     "median": 86.61,
+     "median": 115.3,
      "iqr": [
-      57.88,
-      115.3
+      50.08,
+      236.5
      ],
      "p05_p95": [
-      57.88,
-      115.3
+      26.7,
+      406.9
      ],
-     "n": 2,
-     "weighted_n": 2.0
+     "n": 5,
+     "weighted_n": 5.0
     },
     "harm_hnr_db": {
-     "median": 12.72,
+     "median": 12.76,
      "iqr": [
-      8.639,
-      14.34
+      6.777,
+      13.93
      ],
      "p05_p95": [
-      6.685,
+      4.73,
       16.34
      ],
-     "n": 9,
-     "weighted_n": 9.0
+     "n": 10,
+     "weighted_n": 10.0
     },
     "harm_odd_even_db": {
-     "median": 0.5814,
+     "median": 0.7586,
      "iqr": [
-      -1.209,
-      3.165
+      -1.0,
+      2.653
      ],
      "p05_p95": [
-      -5.366,
+      -2.547,
       7.257
      ],
-     "n": 9,
-     "weighted_n": 9.0
+     "n": 10,
+     "weighted_n": 10.0
     },
     "lufs_short_term_max": {
      "median": -14.62,
@@ -3367,9 +3367,9 @@
      "weighted_n": 10.0
     },
     "spec_centroid_punch_hz": {
-     "median": 96.06,
+     "median": 86.17,
      "iqr": [
-      82.51,
+      72.42,
       112.3
      ],
      "p05_p95": [
@@ -3380,9 +3380,9 @@
      "weighted_n": 10.0
     },
     "spec_centroid_tail_hz": {
-     "median": 298.5,
+     "median": 291.2,
      "iqr": [
-      179.4,
+      181.7,
       766.9
      ],
      "p05_p95": [
@@ -3406,9 +3406,9 @@
      "weighted_n": 10.0
     },
     "spec_flatness_tail": {
-     "median": 0.008524,
+     "median": 0.006945,
      "iqr": [
-      0.004455,
+      0.004468,
       0.01416
      ],
      "p05_p95": [
@@ -3448,9 +3448,9 @@
    "medoids": [
     "ref_425069f727",
     "ref_628be09dc5",
-    "ref_33d09a9528",
-    "ref_b98464aee4",
-    "ref_675ba8e10d"
+    "ref_795bcf63cf",
+    "ref_675ba8e10d",
+    "ref_b98464aee4"
    ]
   }
  }
