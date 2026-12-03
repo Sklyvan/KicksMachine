@@ -37,6 +37,28 @@ static void BM_Adaa1Tanh(benchmark::State& state) {
 }
 BENCHMARK(BM_Adaa1Tanh);
 
+// ADAA1 on a driven sine (P1-DSP-011): a 0 dBFS 997 Hz sine at 192 kHz (a 4x live high-rate
+// block) copied in fresh every iteration, drive 4. Budget: 26 ns per sample (D-026).
+template <typename Fn>
+static void BM_Adaa1Sine(benchmark::State& state) {
+    km::dsp::Adaa1<Fn> s;
+    s.prepare(192000.0, 512);
+    std::vector<float> src(512), buf(512);
+    for (std::size_t i = 0; i < src.size(); ++i)
+        src[i] = static_cast<float>(std::sin(2.0 * 3.141592653589793 * 997.0 * static_cast<double>(i) / 192000.0));
+    for (auto _ : state) {
+        buf = src;
+        s.process(buf.data(), buf.size(), 4.0f);
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 512);
+}
+BENCHMARK(BM_Adaa1Sine<km::dsp::shape::HardClip>)->Name("BM_Adaa1HardClip");
+BENCHMARK(BM_Adaa1Sine<km::dsp::shape::Tanh>)->Name("BM_Adaa1TanhSine");
+BENCHMARK(BM_Adaa1Sine<km::dsp::shape::Cubic>)->Name("BM_Adaa1Cubic");
+BENCHMARK(BM_Adaa1Sine<km::dsp::shape::Overdrive>)->Name("BM_Adaa1Overdrive");
+
 static void BM_Adaa2Tanh(benchmark::State& state) {
     km::dsp::Adaa2<km::dsp::shape::Tanh> s;
     s.reset();
