@@ -40,16 +40,11 @@ constexpr Settings kReference{"reference FIR 8x + ADAA2", 8, OversamplingFilter:
 constexpr Settings kLive{"live IIR 4x + ADAA1", 4, OversamplingFilter::LiveIir, AdaaOrder::First};
 constexpr Settings kLiveHq{"live HQ IIR 8x + ADAA1", 8, OversamplingFilter::LiveIir, AdaaOrder::First};
 
-/// Runs the sweep and, if limitDbfs is finite, checks every tone; returns the worst aliased energy in dBFS.
-/// perTone, if given, receives the aliased energy of every tone in sweep order.
-template <typename Fn>
-double sweep(const char* shaperName, const Settings& s, float drive, double limitDbfs = HUGE_VAL,
-             std::vector<double>* perTone = nullptr) {
-    NonlinearStage<ShaperStage<Fn>> chain;
-    chain.template stage<0>().setDrive(drive);
-    chain.setAdaaOrder(s.order);
-    chain.prepare(kSr, static_cast<int>(kBlock), s.factor, s.filter);
-
+/// Runs the sweep through a prepared chain and, if limitDbfs is finite, checks every tone; returns
+/// the worst aliased energy in dBFS. perTone, if given, receives every tone's aliased energy.
+template <typename Chain>
+double sweepChain(Chain& chain, const char* shaperName, const char* settingsName, float drive,
+                  double limitDbfs = HUGE_VAL, std::vector<double>* perTone = nullptr) {
     double worst = -400.0;
     std::vector<float> x(kSettle + kFrame);
     for (std::size_t bin : km::test::sweepBins(kSr, kFrame)) {
@@ -60,13 +55,24 @@ double sweep(const char* shaperName, const Settings& s, float drive, double limi
         for (std::size_t i = 0; i < x.size(); i += kBlock) chain.process(x.data() + i, std::min(kBlock, x.size() - i));
         const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
         const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
-        INFO(shaperName << ", " << s.name << ", drive " << drive << ", tone " << hz << " Hz: "
+        INFO(shaperName << ", " << settingsName << ", drive " << drive << ", tone " << hz << " Hz: "
                         << a << " dBFS aliased");
         if (std::isfinite(limitDbfs)) CHECK(a < limitDbfs);
         if (perTone) perTone->push_back(a);
         worst = std::max(worst, a);
     }
     return worst;
+}
+
+/// One shaper Fn at pre-gain `drive` in a NonlinearStage with settings s (see sweepChain).
+template <typename Fn>
+double sweep(const char* shaperName, const Settings& s, float drive, double limitDbfs = HUGE_VAL,
+             std::vector<double>* perTone = nullptr) {
+    NonlinearStage<ShaperStage<Fn>> chain;
+    chain.template stage<0>().setDrive(drive);
+    chain.setAdaaOrder(s.order);
+    chain.prepare(kSr, static_cast<int>(kBlock), s.factor, s.filter);
+    return sweepChain(chain, shaperName, s.name, drive, limitDbfs, perTone);
 }
 
 /// The live settings the renderer runs for a render quality (Live or LiveHq).
@@ -109,6 +115,35 @@ TEST_CASE("aliasing sweep: cubic", "[aliasing][sweep]") {
 }
 TEST_CASE("aliasing sweep: sine fold", "[aliasing][sweep]") { gate<shape::SineFold>("SineFold"); }
 TEST_CASE("aliasing sweep: overdrive", "[aliasing][sweep]") { gate<shape::Overdrive>("Overdrive"); }
+
+TEST_CASE("aliasing sweep: cascades at the quality liveQuality() returns", "[aliasing][sweep]") {
+    // PR #3 review round 4: a group's live quality carries the level through the chain (D-089).
+    // Both cascades returned Live under the per-stage maximum and failed the gate at IIR 4x
+    // (-53.7 and -61.0 dBFS); at the returned quality they must stay below -60 dBFS. IIR 4x is
+    // printed for comparison.
+    auto run = [](auto& chain, const char* name) {
+        const RenderQuality q = chain.liveQuality();
+        REQUIRE(q == RenderQuality::LiveHq);
+        const Settings s = liveSettings(q);
+        chain.prepare(kSr, static_cast<int>(kBlock), q);
+        const double atQuality = sweepChain(chain, name, s.name, 1.0f, -60.0);
+        chain.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live);
+        const double at4x = sweepChain(chain, name, kLive.name, 1.0f);
+        std::printf("%s: %s %.1f dBFS (returned), %s %.1f dBFS\n", name, s.name, atQuality, kLive.name, at4x);
+        CHECK(atQuality < -60.0);
+    };
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setOutputGain(4.0f);
+        chain.stage<1>().setDrive(0.35f);
+        run(chain, "HardClip x4 -> Overdrive 0.35");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setOutputGain(4.0f);
+        run(chain, "HardClip x4 -> Tanh 1");
+    }
+}
 
 TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x clipper", "[aliasing][sweep]") {
     // Harness sanity: a hard clipper at +12 dB drive with neither oversampling nor ADAA aliases badly.
