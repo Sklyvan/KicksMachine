@@ -16,6 +16,11 @@ public:
     }
     void reset() noexcept { x1_ = 0.0f; y1_ = 0.0f; }
 
+    /// Peak (L-infinity) gain bound: the L1 norm of the impulse response, 1 + (1 - r) sum r^n = 2
+    /// for any cutoff (a full-scale step from -1 to 1 passes as a jump of 2). A steady sine sees at
+    /// most 2 / (1 + r). Used by NonlinearStage::liveQuality() (D-089).
+    double peakGain() const noexcept { return 2.0; }
+
     void process(float* data, std::size_t n) noexcept {
         float x1 = x1_, y1 = y1_;
         const float r = r_;

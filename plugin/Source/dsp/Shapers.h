@@ -13,12 +13,16 @@
 // When x[n] and x[n-2] are ill-conditioned the limit form is used:
 //   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
 // and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
-// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F), and
-// kSmallSignalGain, its slope at the origin: the live renderer counts it as drive when it picks
-// the oversampling factor (D-018, D-089).
+// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F),
+// kSmallSignalGain, its slope at the origin, and peak(a), the largest |f(x)| for |x| <= a. The live
+// renderer counts the slope as drive when it picks the oversampling factor and carries peak()
+// through a group to find the level each stage sees (D-018, D-089). The concept Shape requires all
+// five. The slope is a proxy for how hard a curve is driven: it fails for curves with zero slope
+// at the origin (x^3) or a jump there; such a shape needs its own drive rule before it is added.
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <numbers>
 
@@ -29,6 +33,7 @@ namespace shape {
 struct HardClip {
     static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
+    static double peak(double a) noexcept { return std::min(std::abs(a), 1.0); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         return a <= 1.0 ? 0.5 * x * x : a - 0.5;
@@ -45,6 +50,7 @@ struct HardClip {
 struct Tanh {
     static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::tanh(x); }
+    static double peak(double a) noexcept { return std::tanh(std::abs(a)); }
     /// log(cosh(x)), stable for large |x|.
     static double F(double x) noexcept {
         const double a = std::abs(x);
@@ -102,6 +108,8 @@ struct Cubic {
         if (x <= -1.0) return -1.0;
         return 1.5 * x - 0.5 * x * x * x;
     }
+    /// f rises monotonically on [0, 1] (slope 1.5 (1 - x^2)) and is 1 beyond.
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         if (a >= 1.0) return a - 0.375; // continuity at |x| = 1: 0.75 - 0.125 = 0.625 = 1 - 0.375
@@ -124,6 +132,10 @@ struct Cubic {
 struct SineFold {
     static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::sin(x); }
+    static double peak(double a) noexcept {
+        const double m = std::abs(a);
+        return m >= 0.5 * std::numbers::pi ? 1.0 : std::sin(m);
+    }
     static double F(double x) noexcept { return -std::cos(x); }
     static double F2(double x) noexcept { return -std::sin(x); }
 };
@@ -142,6 +154,7 @@ struct Overdrive {
         const double g = -std::expm1(-4.0 * std::abs(x));
         return x < 0.0 ? -g : g;
     }
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         return a + 0.25 * std::expm1(-4.0 * a);
@@ -182,6 +195,17 @@ struct Overdrive {
 };
 
 } // namespace shape
+
+/// A memoryless shape usable in ShaperStage: f, its antiderivatives F and F2, the slope at the
+/// origin kSmallSignalGain and the output peak bound peak(a) (see the header comment).
+template <typename Fn>
+concept Shape = requires(double x) {
+    { Fn::f(x) } -> std::convertible_to<double>;
+    { Fn::F(x) } -> std::convertible_to<double>;
+    { Fn::F2(x) } -> std::convertible_to<double>;
+    { Fn::peak(x) } -> std::convertible_to<double>;
+    { Fn::kSmallSignalGain } -> std::convertible_to<double>;
+};
 
 /// Relative epsilon for the ADAA ill-conditioning fallback.
 inline constexpr double kAdaaRelEps = 1.0e-5;
