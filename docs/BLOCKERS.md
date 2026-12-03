@@ -10,6 +10,10 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 
 - **Orchestrator decision (D-018):** take the first option. Tracked as feature P3-ENG-AA01; this blocker closes when that feature passes.
 
+## NOTE P3-ENG-AA01 (gate the whole-kick reference time)
+- The feature's description and acceptance tests in `feature_list.json` (protected) cover only the live renderer. The reference renderer has a hard budget too (BRIEF 9b: background render of a 2 s kick under 150 ms), and today only its shaper groups are gated: `BM_WorstCaseKick2s` fails the benchmark run when four reference groups of any shaper type exceed the 120 ms shaper share (D-022), which leaves 30 ms for everything else at the base rate (oscillators, EQ, dispersers, repitch, layer mix).
+- **To add when the engine assembles whole kicks (planner or evaluator, for P3-ENG-AA01 or the reference renderer feature):** a whole-kick reference benchmark over the worst preset and drive combinations (every group at the top of its drive range, drive just above 16 included) that fails the run above 150 ms best-of, and an acceptance line for it. Without it the 30 ms remainder is an assumption, not a check.
+
 ## NOTE P1-DSP-016 (acceptance wording)
 - The criterion "energy before peak below -80 dB" cannot be met by any causal filter band-limited to 20 kHz at 48 kHz: the main lobe itself spans about 3 samples, so its rising edge already holds about 5 to 34% of the energy (2x to 4x). The implemented test checks what pre-ringing means: before the peak the round-trip impulse response is non-negative and rises monotonically (no oscillation), and all zeros are on the unit circle (minimum phase). The evaluator or planner should reword the criterion, for example "no sign change before the main peak".
 

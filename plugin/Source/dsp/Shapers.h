@@ -60,7 +60,8 @@ struct Tanh {
     /// 0.125 <= |x| < 4: Taylor tables of F2 on 62 intervals of width 1/16, degree 12, generated with
     ///   mpmath (tools/dsp_design/design_tanh_tables.py, TanhTables.h); F is the derivative of the
     ///   same polynomial. Truncation is below 2^-58 relative; measured error is near 1 ulp against
-    ///   long-double quadrature. No exp, no log1p: 4 to 5 times cheaper than the closed form below 2
+    ///   mpmath values rounded once to double (tests/fixtures/TanhReference.h, D-049). No exp, no
+    ///   log1p: 4 to 5 times cheaper than the closed form below 2
     ///   (exp + log1p + a Bernoulli series, which also cancelled to about 1300 ulp of F2 there) and
     ///   about 2 times cheaper than exp + two 10-term series from 2 to 4.
     /// |x| < 0.125: Taylor series of F and F2 around 0.
@@ -120,8 +121,10 @@ struct Tanh {
     ///   log cosh t = t - ln 2 + log1p(exp(-2t)) and d/dt Li2(-exp(-2t)) = 2 log1p(exp(-2t))).
     /// 0.125 <= |x| < 4: the Taylor tables (their b_0 is this closed form at 60 digits).
     /// |x| < 0.125: Taylor series x^3/6 - x^5/60 + ... to x^15 (truncation below 1e-17 relative).
-    /// Error: near 1 ulp relative everywhere; checked against quadrature in test_adaa2 and
-    ///   test_waveshapers.
+    /// Error: near 1 ulp relative everywhere. Checked against mpmath values rounded once to double
+    ///   below 4 (test_waveshapers, tests/fixtures/TanhReference.h, D-049), against the closed form
+    ///   in long double from 2 on (test_waveshapers, heavy drive) and against Simpson quadrature of F
+    ///   to 1e-12 (test_adaa2, a consistency check, not the ulp bound).
     static double F2(double x) noexcept {
         const double a = std::abs(x);
         double g;

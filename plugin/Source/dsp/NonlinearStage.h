@@ -60,9 +60,11 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// Drive thresholds of the drive-aware policy, as linear drive (the value given to setDrive()).
 /// Above +3 dB the live renderer leaves 4x (D-018). Above drive 16 (+24.1 dB) every renderer runs
 /// 16x (D-019): the kick-band gate needs it for live, and it buys the reference renderer about
-/// 20 dB of margin in the 20 kHz band at extreme drive. The worst four-group reference case sits
-/// just above the threshold (drive 16.01): 138 ms per 2 s kick, best of 9, for four diode groups
-/// on a full-scale input (BM_WorstCaseKick2s; budget 150 ms; 235 ms before the tanh tables).
+/// 20 dB of margin in the 20 kHz band at extreme drive. The cost sits just above the threshold
+/// (drive 16.01): BM_WorstCaseKick2s runs four reference groups of every shaper type and fails
+/// above a 120 ms shaper share of the 150 ms budget per 2 s kick (D-022). Worst measured: 109 ms,
+/// best of 11, four diode groups each fed a full-scale input (169 ms for four waveshaper tanh
+/// groups in series before D-022).
 inline constexpr double kLiveHqAboveDrive = 1.4125375446227544; // 10^(3/20)
 inline constexpr double kSixteenXAboveDrive = 16.0;             // +24.08 dB
 
