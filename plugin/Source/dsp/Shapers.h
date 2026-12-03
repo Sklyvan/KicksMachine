@@ -187,12 +187,16 @@ struct SineFold {
 inline constexpr double kFoldDriveKneeDb = 12.0;
 inline constexpr double kFoldDriveSpanDb = 12.0;
 
+/// Maps |drive| and keeps the sign (odd), as qualitySettings reads |maxDrive|: a phase-inverting
+/// drive of -251 folds like +251.
 inline double boundedFoldDrive(double drive) noexcept {
     constexpr double knee = 3.9810717055349722; // 10^(12/20)
-    if (!(drive > knee)) return drive;           // identity up to +12 dB (and for NaN)
-    const double db = 20.0 * std::log10(drive);
+    const double mag = std::abs(drive);
+    if (!(mag > knee)) return drive; // identity up to +12 dB (and for NaN)
+    const double db = 20.0 * std::log10(mag);
     const double eff = kFoldDriveKneeDb + kFoldDriveSpanDb * std::tanh((db - kFoldDriveKneeDb) / kFoldDriveSpanDb);
-    return std::pow(10.0, eff / 20.0);
+    const double out = std::pow(10.0, eff / 20.0);
+    return drive < 0.0 ? -out : out;
 }
 
 template <typename Fn>
