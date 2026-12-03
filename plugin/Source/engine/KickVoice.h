@@ -109,15 +109,16 @@ public:
     /// Diagnostics: base-note samples the current note's repitch streams have rendered so far.
     [[nodiscard]] std::int64_t repitchBaseSamplesRendered() const noexcept;
 
-    /// Shared retrigger hits (D-084): the hits of one note are the same punch instance at different
-    /// start times, so the first hit is rendered and the others replay its output from a history
-    /// ring, delayed. Bit-identical to rendering every hit; on by default. Off is for tests and
-    /// diagnostics only. Takes effect at the next note-on.
+    /// Shared retrigger hits (D-084, D-110): the hits of one note are the same punch instance at
+    /// different start times, so the first hit is rendered and the others replay its output from a
+    /// history ring, delayed. A hit that starts more than kHitHistory - kSubBlock samples after the
+    /// first renders itself. Bit-identical to rendering every hit; on by default. Off is for tests
+    /// and diagnostics only. Takes effect at the next note-on.
     void setSharedHits(bool on) noexcept { sharedHits_ = on; }
 
     static constexpr int kMaxRetriggers = 8;           ///< retrig.count upper bound
-    /// Shared-hit history per core (samples, power of two): hits share a render while the last one
-    /// starts at most kHitHistory - kSubBlock samples after the first (1.36 s at 48 kHz).
+    /// Shared-hit history per core (samples, power of two): a hit replays the first one's render
+    /// while it starts at most kHitHistory - kSubBlock samples after it (1.36 s at 48 kHz).
     static constexpr std::size_t kHitHistory = std::size_t{1} << 16;
     static constexpr double kMaxRepitchSemitones = 24; ///< varispeed range; the rest moves the base note
     /// Live qualities (Eco, Live, LiveHq) varispeed upwards by at most an octave; the rest moves the
@@ -168,14 +169,19 @@ private:
         std::int64_t layerPos = 0;  ///< layer-time index of the next sub-block (0 at note-on)
         std::int64_t renderPos = 0; ///< output-time index of the next rendered sample (negative while priming)
         std::int64_t lengthSamples = 0;
-        // Shared retrigger hits (D-084): hits[0] renders and records its output by hit-local time;
-        // hits[1..] add it back delayed.
-        bool shareHits = false;
+        // Shared retrigger hits (D-084, D-110): hits[0] renders and records its output by hit-local
+        // time; hits[1..sharedHits] add it back delayed, later hits render themselves.
+        std::size_t sharedHits = 0;
         std::int64_t hitWritten = 0; ///< hit-local samples of hits[0] recorded so far
         std::int64_t hitAmpLen = 0;  ///< samples until a direct (not repitched) hit's envelope ends
         std::vector<float> hitHist;  ///< kHitHistory samples, sized in prepare()
         std::array<float, kSubBlock> pending{};
+        std::size_t pendingLen = kSubBlock; ///< samples in pending: up to the next grid boundary
         std::size_t pendingPos = kSubBlock;
+        // The core runs on a 32-sample grid in layer time (D-110). Latency priming may end inside a
+        // grid sub-block; lifetime decisions are taken once per whole grid sub-block.
+        bool gridSounding = false;
+        float gridPeak = 0.0f;
 
         ClipChain& clip() noexcept { return hq ? clipHq : clipMain; }
         const ClipChain& clip() const noexcept { return hq ? clipHq : clipMain; }
@@ -194,7 +200,8 @@ private:
     /// Shared hit: adds hits[0]'s recorded output, delayed to H's start; same result and return
     /// value as renderInstance(H, ...) would give.
     bool addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept;
-    /// Renders the core's next n samples (n <= kSubBlock; shorter only for latency priming).
+    /// Renders the core's next n samples, n <= kSubBlock and never across a 32-sample boundary of
+    /// layer time (shorter only around the end of the latency priming).
     void renderSubBlock(Core& c, float* out, std::size_t n = kSubBlock) noexcept;
     /// True once the instance can no longer contribute (envelope done and, repitched, read past).
     [[nodiscard]] bool instanceDone(const LayerInst& L) const noexcept;
