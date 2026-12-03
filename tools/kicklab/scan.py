@@ -20,6 +20,8 @@ from typing import Any
 import pandas as pd
 import soundfile as sf
 
+from kicklab.config import ensure_writable
+
 LOG = logging.getLogger("kicklab.scan")
 
 AUDIO_EXTENSIONS = frozenset({".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg"})
@@ -162,7 +164,9 @@ def _load_cache(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def _save(rows: list[dict[str, Any]], path: Path) -> None:
-    frame = pd.DataFrame(rows, columns=COLUMNS)
+    """Write the cache sorted by relpath (so read-back is independent of run history), atomically."""
+    ensure_writable(path)
+    frame = pd.DataFrame(rows, columns=COLUMNS).sort_values("relpath", ignore_index=True)
     tmp = path.with_suffix(".tmp")
     frame.to_parquet(tmp, index=False)
     os.replace(tmp, path)

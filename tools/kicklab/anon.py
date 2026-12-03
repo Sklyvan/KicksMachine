@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from kicklab.config import ensure_writable
 from kicklab.names import normalise
 
 LOG = logging.getLogger("kicklab.anon")
@@ -34,6 +35,7 @@ def load_or_create_salt(private: Path) -> str:
     path = private / "id_salt.txt"
     if path.is_file():
         return path.read_text(encoding="utf-8").strip()
+    ensure_writable(path)
     salt = secrets.token_hex(16)
     path.write_text(salt, encoding="utf-8")
     return salt
@@ -97,4 +99,5 @@ def build_denylist(relpaths: Iterable[str], extra_generic: Iterable[str] = ()) -
 def write_denylist(names: list[str], path: Path) -> None:
     """Write the denylist consumed by ``scripts/privacy_scan.py``."""
     header = "# private, git-ignored; names made only of generic words are excluded\n"
+    ensure_writable(path)
     path.write_text(header + "\n".join(names) + "\n", encoding="utf-8")

@@ -47,6 +47,10 @@ def library_root() -> Path | None:
     return None
 
 
+class LibraryWriteError(RuntimeError):
+    """Raised when something would be written inside the read-only reference library."""
+
+
 def is_inside_library(path: Path) -> bool:
     """Return True if ``path`` lies inside the read-only library (writes there are forbidden)."""
     root = library_root()
@@ -57,3 +61,29 @@ def is_inside_library(path: Path) -> bool:
     except ValueError:
         return False
     return True
+
+
+def ensure_writable(path: Path) -> Path:
+    """Return ``path`` unchanged, or raise if it lies inside the library.
+
+    Every kicklab write goes through this check (BRIEF 0.2). The message carries no path
+    because logs can end up in public CI output.
+
+    Parameters
+    ----------
+    path : Path
+        File or directory kicklab is about to create or overwrite.
+
+    Returns
+    -------
+    Path
+        The same path, for chaining.
+
+    Raises
+    ------
+    LibraryWriteError
+        If ``path`` is the library root or below it.
+    """
+    if is_inside_library(path):
+        raise LibraryWriteError("refusing to write inside the read-only reference library")
+    return path
