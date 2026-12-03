@@ -177,16 +177,7 @@ public:
     /// (drive times the shape's slope at the origin) is above +3 dB, else Live. Linear stages and
     /// stages without smallSignalGain() do not count. Pass it to prepare(); allocation-free.
     RenderQuality liveQuality() const noexcept {
-        double g = 0.0;
-        std::apply(
-            [&g](const auto&... s) {
-                (
-                    [&g](const auto& st) {
-                        if constexpr (requires { st.smallSignalGain(); }) g = std::max(g, st.smallSignalGain());
-                    }(s),
-                    ...);
-            },
-            stages_);
+        const double g = std::apply([](const Stages&... s) { return std::max({0.0, stageGain(s)...}); }, stages_);
         return liveQualityForGain(g);
     }
 
@@ -213,6 +204,13 @@ public:
     const Oversampler& oversampler() const noexcept { return os_; }
 
 private:
+    /// A stage's small-signal gain, or 0 for stages without one (linear blocks).
+    template <typename S>
+    static double stageGain(const S& s) noexcept {
+        if constexpr (requires(const S& t) { t.smallSignalGain(); }) return s.smallSignalGain();
+        else return 0.0;
+    }
+
     template <typename F>
     void forEach(F&& f) {
         std::apply([&f](auto&... s) { (f(s), ...); }, stages_);
