@@ -1,4 +1,5 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+#include "dsp/Denormals.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
@@ -52,6 +53,7 @@ BENCHMARK(BM_Adaa2Tanh);
 // Args: factor, filter (0 = live IIR, 1 = reference FIR).
 static void BM_OversamplerRoundTrip(benchmark::State& state) {
     const auto filter = state.range(1) == 0 ? km::dsp::OversamplingFilter::LiveIir : km::dsp::OversamplingFilter::ReferenceFir;
+    const km::dsp::ScopedNoDenormals noDenormals; // the Oversampler's precondition
     km::dsp::Oversampler os;
     os.prepare(48000.0, 128, static_cast<int>(state.range(0)), filter);
     std::vector<float> buf(128, 0.25f);

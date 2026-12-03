@@ -12,6 +12,7 @@
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): use AdaaOrder::None.
 
+#include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
 #include "dsp/Shapers.h"
 
@@ -119,6 +120,7 @@ public:
 
     /// In place, any n (chunked internally by maxBlock).
     void process(float* data, std::size_t n) noexcept {
+        const ScopedNoDenormals noDenormals;
         while (n > 0) {
             const std::size_t m = std::min(n, maxBlock_);
             auto hi = os_.upsample(data, m);

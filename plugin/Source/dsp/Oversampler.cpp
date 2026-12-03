@@ -1,8 +1,10 @@
 #include "dsp/Oversampler.h"
 
+#include "dsp/Denormals.h"
 #include "dsp/HalfbandCoeffs.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 
 namespace km::dsp {
@@ -216,6 +218,7 @@ void Oversampler::reset() noexcept {
 }
 
 std::span<float> Oversampler::upsample(const float* in, std::size_t n) noexcept {
+    assert(denormalsFlushed() && "Oversampler::upsample: caller must hold ScopedNoDenormals (FTZ/DAZ)");
     n = std::min(n, maxBlock_);
     ++upCalls_;
     const bool fir = filter_ == OversamplingFilter::ReferenceFir;
@@ -243,6 +246,7 @@ std::span<float> Oversampler::upsample(const float* in, std::size_t n) noexcept 
 }
 
 void Oversampler::downsample(float* out, std::size_t n) noexcept {
+    assert(denormalsFlushed() && "Oversampler::downsample: caller must hold ScopedNoDenormals (FTZ/DAZ)");
     n = std::min(n, maxBlock_);
     ++downCalls_;
     float* top = topInA_ ? bufA_.data() : bufB_.data();
