@@ -186,6 +186,8 @@ TEST_CASE("ADAA2 improves the reference sweep over ADAA1", "[aliasing][sweep][ad
         const double a1 = sweep<Fn>(name, refAdaa1, 4.0f);
         const double a2 = sweep<Fn>(name, kReference, 4.0f);
         INFO(name << ": ADAA1 " << a1 << " dBFS, ADAA2 " << a2 << " dBFS");
+        std::printf("%s, reference FIR 8x, drive 4: ADAA1 %.1f dBFS, ADAA2 %.1f dBFS, improvement %.1f dB\n", name, a1,
+                    a2, a1 - a2);
         return a1 - a2;
     };
     CHECK(improvement(shape::HardClip{}, "HardClip") >= 6.0);
