@@ -13,7 +13,9 @@
 // When x[n] and x[n-2] are ill-conditioned the limit form is used:
 //   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
 // and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
-// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F).
+// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F), and
+// kSmallSignalGain, its slope at the origin: the live renderer counts it as drive when it picks
+// the oversampling factor (D-018, D-089).
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +27,7 @@ namespace km::dsp {
 namespace shape {
 
 struct HardClip {
+    static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
@@ -40,6 +43,7 @@ struct HardClip {
 };
 
 struct Tanh {
+    static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::tanh(x); }
     /// log(cosh(x)), stable for large |x|.
     static double F(double x) noexcept {
@@ -92,6 +96,7 @@ struct Tanh {
 
 /// Cubic soft clip: 1.5x - 0.5x^3 on [-1, 1], saturates at +-1.
 struct Cubic {
+    static constexpr double kSmallSignalGain = 1.5; // +3.5 dB
     static double f(double x) noexcept {
         if (x >= 1.0) return 1.0;
         if (x <= -1.0) return -1.0;
@@ -117,6 +122,7 @@ struct Cubic {
 
 /// Sine fold: sin(x). Antiderivatives -cos(x) and -sin(x).
 struct SineFold {
+    static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::sin(x); }
     static double F(double x) noexcept { return -std::cos(x); }
     static double F2(double x) noexcept { return -std::sin(x); }
@@ -128,7 +134,10 @@ struct SineFold {
 /// F(x) = |x| + (exp(-4 |x|) - 1) / 4, F2(x) = sign(x) (x^2 / 2 - |x| / 4 + (1 - exp(-4 |x|)) / 16).
 /// expm1 keeps f and F accurate near 0; F2 cancels there (its x and x^2 terms vanish), so below
 /// kF2SeriesLimit it uses its Taylor series.
+/// For aliasing, unity drive is +12 dB: the slope 4 at the origin acts as drive, so a 0 dBFS sine
+/// at unity drive aliases like tanh at drive 4 (D-089; the live renderer runs it at 8x).
 struct Overdrive {
+    static constexpr double kSmallSignalGain = 4.0; // +12.04 dB
     static double f(double x) noexcept {
         const double g = -std::expm1(-4.0 * std::abs(x));
         return x < 0.0 ? -g : g;
