@@ -40,8 +40,10 @@ jobs:
         if: runner.os == 'Windows'
       - name: Configure and build
         shell: bash
+        env:
+          CMAKE_EXTRA: ${{ matrix.cmake_extra }}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR" ${{ matrix.cmake_extra }}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR" $CMAKE_EXTRA
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure --timeout 600
       - name: Locate bundle

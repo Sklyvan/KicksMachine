@@ -50,6 +50,7 @@ RULE_FILES = {
     "docs/BRIEF.md",
     "scripts/privacy_scan.py",
     "tests/scripts/test_privacy_scan.py",
+    "tests/scripts/test_policy_hook.py",
     ".claude/hooks/policy.py",
     ".claude/agents/privacy-auditor.md",
 }

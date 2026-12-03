@@ -17,8 +17,9 @@ class ScopedNoDenormals {
 public:
     ScopedNoDenormals() noexcept {
 #if KM_HAS_SSE_CSR
-        previous_ = _mm_getcsr();
-        _mm_setcsr(previous_ | 0x8040u); // FTZ (bit 15) | DAZ (bit 6)
+        const unsigned int csr = _mm_getcsr();
+        previous_ = csr;
+        _mm_setcsr(csr | 0x8040u); // FTZ (bit 15) | DAZ (bit 6)
 #elif defined(__aarch64__) || defined(_M_ARM64)
         std::uint64_t fpcr = 0;
         asm volatile("mrs %0, fpcr" : "=r"(fpcr));

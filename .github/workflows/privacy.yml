@@ -1,7 +1,9 @@
 name: privacy
 
 on:
+  workflow_dispatch:
   push:
+    branches-ignore: [gh-pages]
   pull_request:
     types: [opened, edited, synchronize, reopened]
 
@@ -33,7 +35,12 @@ jobs:
             range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
           else
             before="${{ github.event.before }}"
-            if [ -z "$before" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then range="HEAD~1..HEAD"; else range="$before..HEAD"; fi
+            if [ -z "$before" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+              # first push, new branch or force push: no usable base; scan the head commit
+              if git rev-parse -q --verify "HEAD~1" >/dev/null; then range="HEAD~1..HEAD"; else range="HEAD"; fi
+            else
+              range="$before..HEAD"
+            fi
           fi
           git log --format='%B' "$range" | python scripts/privacy_scan.py --stdin
       - name: Scan pull request title and body

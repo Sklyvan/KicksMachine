@@ -1,6 +1,7 @@
 name: ci
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -83,11 +84,15 @@ jobs:
           key: deps-${{ matrix.key }}-${{ hashFiles('cmake/Dependencies.cmake') }}
       - name: Configure
         shell: bash
+        env:
+          CMAKE_EXTRA: ${{ matrix.cmake_extra }}
+        # CMAKE_EXTRA is expanded by bash (word split, no shell parsing), so the
+        # ';' in -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 reaches cmake as one argument.
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR"
-          ${{ matrix.cmake_extra }}
+          $CMAKE_EXTRA
       - name: Build
         run: cmake --build build --parallel
       - name: Tests (unit, golden, tolerance, aliasing)

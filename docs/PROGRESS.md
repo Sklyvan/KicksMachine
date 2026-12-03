@@ -1,14 +1,25 @@
 # Progress
 
 ## Now
-- **Phase:** P0 skeleton, build, CI, hooks, privacy guard.
-- **Next:** P1 reference renderer core in parallel with P2 analysis toolchain.
+- **Phase:** P0 wrapping up (harness PR #1), then P1 reference renderer core in parallel with P2 analysis toolchain.
 
 ## Done
-- Library path confirmed (read-only). Repo initialised, brief copied to `docs/BRIEF.md`, licence, privacy scan.
+- Library path confirmed (read-only). Brief in `docs/BRIEF.md`, AGPLv3 licence, README and repo hygiene.
+- Privacy guard: `scripts/privacy_scan.py` (tracked, staged, stdin modes), private library root and denylist in git-ignored `data/private/`.
+- DSP seed: band-limited oscillator (PolyBLEP/BLAMP, phase reset), multi-stage envelope with tension, DC blocker, ADAA1 shapers (hard, tanh, cubic, sine fold), fast tanh/exp2/log2 with tested error bounds, deterministic block-size independent kick renderer, render_cli, JUCE placeholder plugin.
+- Tests: 20 Catch2 (local clang), 38 pytest (privacy scan, policy hooks, kicklab config).
+- CI: first Windows MSVC build green end to end (build, ctest, pluginval strictness 10, VST3 artifact). Workflows registered; SHA-256 repository works with checkout.
+- Harness: 11 agents, 11 skills, policy hooks with tests, settings with attribution disabled, 271 features in `feature_list.json`.
+
+## Queued for ci-release-engineer (custom agents load at the next session start)
+1. `ci.yml` and `release.yml`: quote the macOS matrix value (`"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"`); bash splits it at `;` (macOS Configure fails with exit 127).
+2. `privacy.yml`: commit-message scan must handle a head commit without a parent (failed on the first push and on the gh-pages branch).
+3. Exclude the `gh-pages` branch from push-triggered workflows.
+4. Branch ruleset on `main` once all required checks are green.
 
 ## Open issues
-- No local MSVC (D-002, `docs/FOR_JOAN.md` item 1). C++ verified in CI.
+- MSVC not installed locally (`docs/FOR_JOAN.md` item 1): plugin builds only in CI. DSP core builds locally with the portable clang.
+- Dependabot pip update failed once with a GitHub-side image error; recheck next week.
 
 ## Numbers
 - Reference machine: Intel Core i5-12400F (6P cores, 12 threads), 32 GB RAM, Windows 11 Pro.
