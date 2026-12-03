@@ -18,6 +18,11 @@ add_library(km_dsp STATIC
     Reverb.cpp
     DistortedReverb.cpp
     GatedReverb.cpp
+    # P3 dynamics and bus blocks (DECISIONS D-100 to D-106): multiband dynamics, transient shaper,
+    # stereo widener, mono-below-crossover.
+    MultibandDynamics.cpp
+    TransientShaper.cpp
+    StereoBus.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

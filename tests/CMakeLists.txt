@@ -25,6 +25,11 @@ add_executable(km_tests
     unit/test_distorted_reverb_aliasing.cpp
     unit/test_gated_reverb.cpp
     unit/test_reverb_tails.cpp
+    # P3 dynamics and bus blocks (P3-DSP-018, 019, 027).
+    unit/test_multiband_dynamics.cpp
+    unit/test_bus_blocks.cpp
+    unit/test_dynamics_bus_aliasing.cpp
+    unit/test_dynamics_bus_tails.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
