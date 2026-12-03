@@ -18,6 +18,14 @@ from kicklab.config import library_root, private_dir, private_docs_dir
 
 LOG = logging.getLogger("kicklab")
 
+# Registered now so `--help` shows the whole toolchain; each exits 2 until its feature lands (D-023).
+STUBS = {
+    "analyze": "measure per-file audio features (BRIEF 5)",
+    "targets": "aggregate anonymised per-style targets (BRIEF 5)",
+    "fit": "fit synthesizer presets to the targets (BRIEF 7)",
+    "report": "write the public analysis report",
+}
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Create the top-level argument parser."""
@@ -29,6 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("scan", help="scan the library (read-only), cache to data/private/scan.parquet")
     scan.add_argument("--workers", type=int, default=16, help="I/O threads")
     sub.add_parser("classify", help="classify scanned files by name and write the private report")
+    for name, text in STUBS.items():
+        sub.add_parser(name, help=f"{text} (not implemented yet)")
     return parser
 
 
@@ -117,5 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_scan(args.workers)
     if args.command == "classify":
         return run_classify()
+    if args.command in STUBS:
+        LOG.error("%s: not implemented yet", args.command)
+        return 2
     parser.print_help()
     return 0
