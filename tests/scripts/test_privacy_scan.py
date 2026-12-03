@@ -96,3 +96,27 @@ def test_private_file_name_in_path_blocked() -> None:
     assert "private-name" in rules(
         ps.scan_file("docs/zaag kick 07 f#.wav.md", b"ok", None, DENY)
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/private/01_library_report.md",
+        "data/private/classified.parquet",
+        "data/private/scan.parquet",
+        "data/private/id_map.parquet",
+        "data/private/id_salt.txt",
+        "data/private/privacy_denylist.txt",
+    ],
+)
+def test_private_report_path_is_git_ignored(path: str) -> None:
+    """Every file `kicklab scan` and `kicklab classify` write must be covered by .gitignore."""
+    import subprocess
+
+    result = subprocess.run(
+        ["git", "check-ignore", "--quiet", path],
+        cwd=SCRIPT.parents[1],
+        check=False,
+        capture_output=True,
+    )
+    assert result.returncode == 0, f"{path} is not git-ignored"

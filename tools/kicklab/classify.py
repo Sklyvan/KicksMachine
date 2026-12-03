@@ -242,8 +242,37 @@ def assign_duplicates(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+_NEW_TEXT_COLUMNS = (
+    "state",
+    "category",
+    "styles",
+    "primary_style",
+    "flags",
+    "id",
+    "pack",
+    "group_id",
+    "dup_of",
+)
+
+
+def _empty_classified(scan: pd.DataFrame) -> pd.DataFrame:
+    """Classified table of an empty scan: every column present with a usable dtype."""
+    frame = scan.iloc[0:0].copy()
+    for col in _NEW_TEXT_COLUMNS:
+        frame[col] = pd.Series([], dtype=object)
+    frame["key"] = pd.Series([], dtype=object)
+    frame["bpm"] = pd.Series([], dtype=object)
+    frame["group_size"] = pd.Series([], dtype="int64")
+    frame["is_group_rep"] = pd.Series([], dtype=bool)
+    frame["weight"] = pd.Series([], dtype="float64")
+    frame["is_kick"] = pd.Series([], dtype=bool)
+    return frame
+
+
 def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFrame:
     """Classify every scanned file and attach ids, pitched-copy groups, duplicates and weights."""
+    if scan.empty:
+        return _empty_classified(scan)
     rows = [
         classify_name(rules, rel, dur) for rel, dur in zip(scan["relpath"], scan["duration"], strict=True)
     ]

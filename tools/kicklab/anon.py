@@ -48,18 +48,23 @@ def make_id(relpath: str, salt: str, length: int = ID_HEX_LEN) -> str:
 
 
 def assign_ids(relpaths: Iterable[str], salt: str) -> list[str]:
-    """Return one id per path, lengthening on the (unlikely) collision."""
+    """Return one id per path, lengthening on the (unlikely) collision.
+
+    Collisions are resolved in sorted path order, so a path gets the same id whatever order the
+    caller passes the paths in (the id map and the classified table must always agree).
+    """
+    rels = list(relpaths)
     seen: dict[str, str] = {}
-    out: list[str] = []
-    for rel in relpaths:
+    chosen: dict[str, str] = {}
+    for rel in sorted(set(rels)):
         length = ID_HEX_LEN
         ident = make_id(rel, salt, length)
         while seen.get(ident, rel) != rel:
             length += 2
             ident = make_id(rel, salt, length)
         seen[ident] = rel
-        out.append(ident)
-    return out
+        chosen[rel] = ident
+    return [chosen[rel] for rel in rels]
 
 
 def id_map(relpaths: Iterable[str], salt: str) -> pd.DataFrame:

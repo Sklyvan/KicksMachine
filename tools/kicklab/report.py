@@ -101,6 +101,14 @@ def build_report(frame: pd.DataFrame, other_files: dict[str, int], style_names: 
         "",
         *_samples(amb),
     ]
+    other = frame[frame["state"].eq("other")]
+    out += [
+        "## Other files (no kick, part or style word; sample to spot kicks the rules missed)",
+        "",
+        f"- {len(other)} files",
+        "",
+        *_samples(other),
+    ]
     out += ["## Pitched-copy groups", ""]
     groups = frame[frame["group_id"].ne("")]
     out += [f"- {groups['group_id'].nunique()} groups covering {len(groups)} files", ""]
