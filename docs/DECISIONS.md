@@ -13,6 +13,7 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** portable LLVM-MinGW toolchain for DSP-only local builds; waiting for Joan.
 - **Why:** CI uses the real target compilers, so results are authoritative; nothing else is blocked.
 - **Revert:** once MSVC exists, `scripts/init.ps1` detects it and builds locally automatically.
+- **Update (2026-12-02, later):** Build Tools 2022 (MSVC 19.44) are installed. The plugin, the tests and render_cli now build locally with `scripts\build.ps1`; the portable clang stays for quick DSP-only builds and the sanitizer-style checks.
 - **Update (same day):** Joan approved the portable LLVM-MinGW clang 23 toolchain. It lives in the git-ignored `.toolchains/` and builds the DSP core, engine, tests, render_cli and benchmarks locally (`build-clang/`). The plugin still builds only with MSVC (CI) until Build Tools are installed.
 
 ## D-008 Repository object format is SHA-256

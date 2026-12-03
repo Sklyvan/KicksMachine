@@ -2,9 +2,9 @@
 
 Actions that need your administrator rights, credentials or ears. Everything else continues without you.
 
-## 1. Install the C++ toolchain (admin, unblocks local C++ builds)
+## 1. Install the C++ toolchain (admin, unblocks local C++ builds): DONE
 
-Run in an elevated PowerShell (Run as administrator):
+Done on 2026-12-02: Build Tools 2022 17.14 (MSVC 19.44). `.\scripts\build.ps1 -Config Release` builds the VST3 and the standalone app locally. Kept for reference, the command was (elevated PowerShell):
 
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --add Microsoft.VisualStudio.Component.VC.CMake.Project --includeRecommended"
