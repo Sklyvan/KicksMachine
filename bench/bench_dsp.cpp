@@ -478,3 +478,24 @@ static void BM_GatedReverb(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_GatedReverb)->Arg(1)->Arg(2)->Arg(3);
+
+// Worst case of the drive glide (D-130): a new drive every block, so the glide never ends.
+static void BM_GatedReverbDriveGliding(benchmark::State& state) {
+    km::dsp::GatedReverb g;
+    g.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
+    g.reverb().setDecay(1.0f);
+    g.setDrive(4.0f);
+    g.reset();
+    const auto in = reverbBenchInput(128);
+    std::vector<float> buf(128), gain(128, 0.7f);
+    bool flip = false;
+    for (auto _ : state) {
+        g.setDrive(flip ? 4.0f : 5.0f);
+        flip = !flip;
+        buf = in;
+        g.process(buf.data(), gain.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_GatedReverbDriveGliding)->Arg(1)->Arg(3);

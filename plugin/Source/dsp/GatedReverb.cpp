@@ -16,6 +16,9 @@ void GatedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality
     reverb_.prepare(sampleRate, maxBlock);
     reverb_.setMix(1.0f);
     dist_.prepare(sampleRate, maxBlock, quality);
+    const double highRate = sampleRate * dist_.oversampler().factor(); // the stage runs here
+    dist_.stage<0>().setDriveGlide(static_cast<int>(std::lround(kDriveRampSeconds * highRate)),
+                                   1.0 - std::exp(-1.0 / (kDriveSmoothingSeconds * highRate)));
     dc_.prepare(sampleRate, maxBlock);
     setGateSmoothingMs(smoothingMs_);
     reset();
@@ -41,7 +44,10 @@ void GatedReverb::setGateSmoothingMs(float ms) noexcept {
     k_ = smoothingMs_ > 0.0f ? static_cast<float>(1.0 - std::exp(-1.0 / (smoothingMs_ * 1e-3 * sr_))) : 1.0f;
 }
 
-void GatedReverb::setDrive(float drive) noexcept { dist_.stage<0>().setDrive(std::max(drive, 1e-3f)); }
+void GatedReverb::setDrive(float drive) noexcept {
+    if (!std::isfinite(drive)) return; // D-058: a non-finite parameter never reaches the audio path
+    dist_.stage<0>().glideDrive(std::max(drive, 1e-3f)); // D-130
+}
 
 void GatedReverb::setOutputGain(float gain) noexcept { out_.setTarget(std::max(gain, 0.0f)); }
 

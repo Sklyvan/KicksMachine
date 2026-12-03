@@ -44,23 +44,74 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 }
 
 /// One memoryless shaper with drive (pre-gain), output gain and a selectable ADAA order.
+/// The drive is a plain pre-gain into the shaper: the ADAA state holds the driven input and the
+/// output gain does not depend on it, so it can move per sample (glideDrive, DECISIONS D-130).
 template <typename Fn>
 class ShaperStage {
 public:
     void setOrder(AdaaOrder order) noexcept { order_ = order; }
     AdaaOrder order() const noexcept { return order_; }
-    void setDrive(float drive) noexcept { drive_ = drive; }
+    /// Sets the drive at once (a step). Cancels a running glide.
+    void setDrive(float drive) noexcept {
+        drive_ = target_ = drive;
+        lin_ = s1_ = s2_ = drive;
+        linLeft_ = 0;
+        gliding_ = false;
+    }
+    /// Shape of glideDrive(), in samples at the rate the stage runs at: a linear ramp over
+    /// `rampSamples`, then two one-poles in series with coefficient `smoothCoeff` (0 < k <= 1; 1
+    /// turns them off). The one-poles round the ramp's corners: a linear drive ramp alone has a
+    /// slope step at each end, which a loud input turns into an audible tick (D-130).
+    void setDriveGlide(int rampSamples, double smoothCoeff) noexcept {
+        glideSamples_ = std::max(rampSamples, 0);
+        k_ = std::clamp(smoothCoeff, 1e-9, 1.0);
+    }
+    /// Moves the drive to `drive` along the glide, per sample, from wherever it is (a new target
+    /// during a glide restarts the linear part from its current value; the one-poles carry on, so
+    /// the drive stays smooth). Lands exactly on `drive`, then the fixed-drive kernel runs again.
+    /// Returns at once for the current target, so a per-block setter call costs nothing. With no
+    /// glide configured it steps like setDrive().
+    void glideDrive(float drive) noexcept {
+        if (!std::isfinite(drive) || drive == target_) return;
+        if (glideSamples_ == 0) {
+            setDrive(drive);
+            return;
+        }
+        if (!gliding_) lin_ = s1_ = s2_ = drive_;
+        target_ = drive;
+        linStep_ = (static_cast<double>(target_) - lin_) / static_cast<double>(glideSamples_);
+        linLeft_ = glideSamples_;
+        gliding_ = true;
+    }
+    float drive() const noexcept { return drive_; }
+    float driveTarget() const noexcept { return target_; }
+    bool driveGliding() const noexcept { return gliding_; }
     void setOutputGain(float gain) noexcept { gain_ = gain; }
 
+    /// Clears the shaper state and lands the drive on its target.
     void reset() noexcept {
         adaa1_.reset();
         adaa2_.reset();
+        drive_ = target_;
+        lin_ = s1_ = s2_ = target_;
+        linLeft_ = 0;
+        gliding_ = false;
     }
 
     /// Delay in half samples at the rate the stage runs at: ADAA1 adds 1/2, ADAA2 adds 1.
     int delayHalfSamples() const noexcept { return static_cast<int>(order_); }
 
     void process(float* data, std::size_t n) noexcept {
+        if (gliding_) { // glide samples first, then the fixed-drive kernel below (unchanged)
+            std::size_t m = 0;
+            switch (order_) {
+            case AdaaOrder::None: m = processGlide(data, n, [](double x) { return Fn::f(x); }); break;
+            case AdaaOrder::First: m = processGlide(data, n, [this](double x) { return adaa1_.tick(x); }); break;
+            case AdaaOrder::Second: m = processGlide(data, n, [this](double x) { return adaa2_.tick(x); }); break;
+            }
+            data += m;
+            n -= m;
+        }
         switch (order_) {
         case AdaaOrder::None: processNaive<Fn>(data, n, drive_, gain_); break;
         case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_); break;
@@ -69,11 +120,46 @@ public:
     }
 
 private:
+    /// Next glide value; ends the glide on the sample it lands on the target.
+    double nextDrive() noexcept {
+        const double target = target_;
+        if (linLeft_ > 0) lin_ = --linLeft_ == 0 ? target : lin_ + linStep_;
+        if (k_ >= 1.0) {
+            s1_ = s2_ = lin_;
+        } else {
+            s1_ += k_ * (lin_ - s1_);
+            s2_ += k_ * (s1_ - s2_);
+        }
+        const double eps = 1e-6 * std::max(1.0, std::abs(target)); // double state: no stall above it
+        if (linLeft_ == 0 && std::abs(s1_ - target) <= eps && std::abs(s2_ - target) <= eps) {
+            lin_ = s1_ = s2_ = target;
+            drive_ = target_;
+            gliding_ = false;
+            return target;
+        }
+        drive_ = static_cast<float>(s2_);
+        return s2_;
+    }
+
+    template <typename Tick>
+    std::size_t processGlide(float* data, std::size_t n, Tick&& tick) noexcept {
+        std::size_t i = 0;
+        for (; i < n && gliding_; ++i) {
+            const double d = nextDrive();
+            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * d) * gain_);
+        }
+        return i;
+    }
+
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
     AdaaOrder order_ = AdaaOrder::First;
-    float drive_ = 1.0f;
+    float drive_ = 1.0f;  // the value the fixed kernel uses; the latest glide value while gliding
+    float target_ = 1.0f;
     float gain_ = 1.0f;
+    double lin_ = 1.0, linStep_ = 0.0, s1_ = 1.0, s2_ = 1.0, k_ = 1.0;
+    int glideSamples_ = 0, linLeft_ = 0;
+    bool gliding_ = false;
 };
 
 template <typename... Stages>

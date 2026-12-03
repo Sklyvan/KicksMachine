@@ -9,6 +9,10 @@
 // over 32 samples, which turns per-sub-block values into a continuous piecewise-linear curve).
 // Both pass a critically damped two-pole smoother (two one-poles, time constant 1 ms by default)
 // so even a stepped lane cannot zipper. Typical lane: held low during the punch, opened after.
+// The drive glides to a new value per sample at the oversampled rate inside the shaper stage: a
+// linear ramp over kDriveRampSeconds (10 ms, as the reverb loops in D-087) through two one-poles
+// of kDriveSmoothingSeconds, which round the ramp's corners (DECISIONS D-130); reset() and
+// prepare() land on the latest value.
 
 #include "dsp/DcBlocker.h"
 #include "dsp/NonlinearStage.h"
@@ -24,6 +28,8 @@ namespace km::dsp {
 class GatedReverb {
 public:
     static constexpr float kDefaultSmoothingMs = 1.0f;
+    static constexpr double kDriveRampSeconds = 0.010;       // drive glide: linear part (D-130)
+    static constexpr double kDriveSmoothingSeconds = 0.0005; // then two one-poles of 0.5 ms each
 
     /// Allocates; call off the audio thread.
     void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live);
@@ -37,7 +43,8 @@ public:
     void setGateGain(float gain) noexcept;
     /// Smoothing time constant of each of the two one-poles; 0 turns smoothing off.
     void setGateSmoothingMs(float ms) noexcept;
-    /// Drive into the tanh (linear gain > 0) and gain after the distortion.
+    /// Drive into the tanh (linear gain > 0, glides as described above) and gain after the
+    /// distortion.
     void setDrive(float drive) noexcept;
     void setOutputGain(float gain) noexcept;
 
