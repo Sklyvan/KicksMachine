@@ -22,7 +22,9 @@
 // Retrigger: the voice owns two render cores (layers, clip chains, DC blocker). A note-on while the
 // current core sounds starts the new kick on the other core; process() keeps rendering the old core
 // for voice.declickMs (2 to 5 ms) and crossfades, so a note-on never renders audio up front. A
-// note-on during a running crossfade reuses the fading core (its remaining tail is dropped).
+// note-on during a running crossfade keeps the louder-weighted of the two kicks, fading it out from
+// its current weight, and reuses the other core. That kick (at most half weight) is dropped; its
+// last output value is ramped to zero over the declick time (residual fade), so nothing steps.
 //
 // Output: process() clamps the playback output to kSafetyCeiling, a runaway guard far above the
 // legal range (the true-peak output clipper, BRIEF 6.1, will own the legal ceiling).
@@ -94,7 +96,9 @@ public:
     [[nodiscard]] float playbackGain() const noexcept { return playbackGain_; }
     [[nodiscard]] int timbreBucket() const noexcept { return bucket_; }
     /// True while the current note sounds or a crossfade is running.
-    [[nodiscard]] bool isActive() const noexcept { return cores_[cur_].active || fadePos_ < fadeLen_; }
+    [[nodiscard]] bool isActive() const noexcept {
+        return cores_[cur_].active || fadePos_ < fadeLen_ || residualLeft_ > 0;
+    }
     /// Layers of the current note still computing (enabled, envelope not finished); 0 when idle.
     [[nodiscard]] int activeLayerCount() const noexcept;
     /// Oversampling factor of the bus clipper chosen at the last note-on.
@@ -185,6 +189,13 @@ private:
     std::vector<float> fadeBuf_; ///< old core's output for the current process() call; sized in prepare()
     std::size_t fadeLen_ = 0;
     std::size_t fadePos_ = 0;
+    float lastNewOut_ = 0.0f; ///< last crossfade sample: weighted contribution of the current core
+    float lastOldOut_ = 0.0f; ///< last crossfade sample: weighted contribution of the old core
+    // Residual fade: the last output value of a kick dropped by a third note-on, ramped linearly to
+    // zero over the declick time so the drop is continuous.
+    float residual_ = 0.0f;
+    float residualStep_ = 0.0f;
+    std::size_t residualLeft_ = 0;
 
     std::array<float, kSubBlock> pitchBuf_{};
     std::array<float, kSubBlock> ampBuf_{};

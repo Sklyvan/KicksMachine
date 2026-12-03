@@ -91,6 +91,9 @@ void KickVoice::reset() noexcept {
     for (auto& c : cores_) resetCore(c);
     cur_ = 0;
     fadeLen_ = fadePos_ = 0;
+    lastNewOut_ = lastOldOut_ = 0.0f;
+    residual_ = residualStep_ = 0.0f;
+    residualLeft_ = 0;
 }
 
 void KickVoice::setParams(const ParamValues& values) noexcept { params_.assignQuantised(values); }
@@ -177,12 +180,33 @@ double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extr
 void KickVoice::noteOn(int midiNote, int velocity) noexcept {
     // Overlapping note: the sounding core keeps going inside process() for the declick time while
     // the new kick starts on the other core. Nothing is rendered here beyond latency priming.
+    // A note-on during a running crossfade: only two cores exist, so one of the two sounding kicks
+    // must make room. Keep the louder-weighted one and fade it out from the weight it has now (not
+    // from full weight), and start the new kick on the other core. The dropped kick had at most half
+    // weight, and early or late in a fade (the common case) nearly none. Its last output value is
+    // not cut: it ramps to zero over the new declick time (residual fade), on top of any residual
+    // still running.
+    const bool fading = fadePos_ < fadeLen_;
+    const bool started = fading && fadePos_ > 0; // the crossfade has produced output already
+    const double wCur = fading ? static_cast<double>(fadePos_) / static_cast<double>(fadeLen_ + 1) : 1.0;
     fadeLen_ = fadePos_ = 0;
-    if (cores_[cur_].active && !fadeBuf_.empty()) {
+    if ((cores_[cur_].active || fading) && !fadeBuf_.empty()) {
         const double declick = 0.001 * std::clamp(static_cast<double>(params_.get(pid::kDeclickMs)), 2.0, 5.0);
         fadeLen_ = std::min(fadeBuf_.size(), static_cast<std::size_t>(std::lround(declick * sampleRate_)));
-        oldGain_ = playbackGain_;
-        cur_ ^= 1u;
+        float dropped = 0.0f;
+        if (fading && wCur < 0.5) {
+            oldGain_ = static_cast<float>(oldGain_ * (1.0 - wCur)); // keep the fading core, reuse cur_
+            dropped = started ? lastNewOut_ : 0.0f;
+        } else {
+            oldGain_ = static_cast<float>(playbackGain_ * wCur);
+            cur_ ^= 1u;
+            dropped = started ? lastOldOut_ : 0.0f;
+        }
+        if (dropped != 0.0f) {
+            residual_ = (residualLeft_ > 0 ? residual_ : 0.0f) + dropped;
+            residualLeft_ = std::max<std::size_t>(fadeLen_, 1);
+            residualStep_ = residual_ / static_cast<float>(residualLeft_); // reaches zero on the last sample
+        }
     }
     startCore(cores_[cur_], midiNote, velocity);
 }
@@ -419,14 +443,30 @@ void KickVoice::process(float* out, std::size_t n) noexcept {
         const std::size_t m = std::min(n, fadeLen_ - fadePos_);
         renderCore(old, fadeBuf_.data(), m);
         const float inv = 1.0f / static_cast<float>(fadeLen_ + 1);
+        const float lastIn = m > 0 ? out[m - 1] : 0.0f;
         for (; i < m; ++i, ++fadePos_) {
             const float r = static_cast<float>(fadePos_ + 1) * inv;
             const float o = fadeBuf_[i] * oldGain_;
             out[i] = out[i] * g * r + o * (1.0f - r);
         }
+        if (m > 0) {
+            // Both contributions of the last crossfade sample, for the residual fade in noteOn().
+            const float r = static_cast<float>(fadePos_) * inv;
+            lastNewOut_ = lastIn * g * r;
+            lastOldOut_ = fadeBuf_[m - 1] * oldGain_ * (1.0f - r);
+        }
         if (fadePos_ >= fadeLen_) old.active = false;
     }
     for (; i < n; ++i) out[i] = out[i] * g;
+    if (residualLeft_ > 0) {
+        const std::size_t m = std::min(n, residualLeft_);
+        for (std::size_t k = 0; k < m; ++k) {
+            residual_ -= residualStep_;
+            out[k] += residual_;
+        }
+        residualLeft_ -= m;
+        if (residualLeft_ == 0) residual_ = 0.0f;
+    }
     for (std::size_t k = 0; k < n; ++k) out[k] = std::clamp(out[k], -kSafetyCeiling, kSafetyCeiling);
 }
 
