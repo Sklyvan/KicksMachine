@@ -17,6 +17,10 @@ void svfBankAvx2(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept
     impl::svfBank<xsimd::avx2>(b, x, n, acc);
 }
 
+void vocoderAvx2(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    impl::vocoder<xsimd::avx2>(b, mod, car, n, acc);
+}
+
 bool avx2TranslationUnitHasAvx2() noexcept { return true; }
 
 } // namespace km::dsp::simd::detail

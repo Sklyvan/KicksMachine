@@ -101,4 +101,57 @@ inline void svfBank(SvfBank& b, const float* x, std::size_t n, float* acc) noexc
     }
 }
 
+/// Channel vocoder bands (see VocoderBank): same layout and accumulation order as svfBank.
+template <class A>
+inline void vocoder(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    using B = xsimd::batch<float, A>;
+    constexpr std::size_t L = B::size;
+    static_assert(kGroup % L == 0, "group must be a whole number of vectors");
+    const B two(2.0f), zero(0.0f);
+
+    for (std::size_t r = 0; r < b.padded; r += L) {
+        const B a1 = B::load_aligned(b.a1 + r);
+        const B a2 = B::load_aligned(b.a2 + r);
+        const B a3 = B::load_aligned(b.a3 + r);
+        const B k = B::load_aligned(b.k + r);
+        const B kk = B::load_aligned(b.kk + r);
+        const B gk = B::load_aligned(b.gk + r);
+        const B att = B::load_aligned(b.att + r);
+        const B rel = B::load_aligned(b.rel + r);
+        B am1 = B::load_aligned(b.am1 + r);
+        B am2 = B::load_aligned(b.am2 + r);
+        B ac1 = B::load_aligned(b.ac1 + r);
+        B ac2 = B::load_aligned(b.ac2 + r);
+        B env = B::load_aligned(b.env + r);
+        float* dst = acc + r % kGroup;
+        const bool first = r < kGroup;
+        for (std::size_t i = 0; i < n; ++i, dst += kGroup) {
+            const B m(mod[i]);
+            const B v3 = m - am2;
+            const B v1 = a1 * am1 + a2 * v3;
+            const B v2 = (am2 + a2 * am1) + a3 * v3;
+            am1 = flushDenormal(two * v1 - am1);
+            am2 = flushDenormal(two * v2 - am2);
+            const B hp = (m - k * v1) - v2;
+            const B p = kk * (v1 * v1 - v2 * hp);
+            const B e = xsimd::sqrt(xsimd::select(p > zero, p, zero));
+            const B c = xsimd::select(e > env, att, rel);
+            env = flushDenormal(env + c * (e - env));
+            const B w3 = B(car[i]) - ac2;
+            const B w1 = a1 * ac1 + a2 * w3;
+            const B w2 = (ac2 + a2 * ac1) + a3 * w3;
+            ac1 = flushDenormal(two * w1 - ac1);
+            ac2 = flushDenormal(two * w2 - ac2);
+            const B o = (gk * env) * w1;
+            if (first) o.store_unaligned(dst);
+            else (B::load_unaligned(dst) + o).store_unaligned(dst);
+        }
+        am1.store_aligned(b.am1 + r);
+        am2.store_aligned(b.am2 + r);
+        ac1.store_aligned(b.ac1 + r);
+        ac2.store_aligned(b.ac2 + r);
+        env.store_aligned(b.env + r);
+    }
+}
+
 } // namespace km::dsp::simd::impl

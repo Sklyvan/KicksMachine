@@ -63,7 +63,45 @@ void svfBankScalar(SvfBank& b, const float* x, std::size_t n, float* acc) noexce
     }
 }
 
+void vocoderScalar(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    for (std::size_t r = 0; r < b.padded; ++r) {
+        const float a1 = b.a1[r], a2 = b.a2[r], a3 = b.a3[r], k = b.k[r], kk = b.kk[r], gk = b.gk[r];
+        const float att = b.att[r], rel = b.rel[r];
+        float am1 = b.am1[r], am2 = b.am2[r], ac1 = b.ac1[r], ac2 = b.ac2[r], env = b.env[r];
+        float* dst = acc + r % kGroup;
+        const bool first = r < kGroup;
+        for (std::size_t i = 0; i < n; ++i, dst += kGroup) {
+            const float m = mod[i];
+            const float v3 = m - am2;
+            const float v1 = a1 * am1 + a2 * v3;
+            const float v2 = (am2 + a2 * am1) + a3 * v3;
+            am1 = flushDenormal(2.0f * v1 - am1);
+            am2 = flushDenormal(2.0f * v2 - am2);
+            const float hp = (m - k * v1) - v2;
+            const float p = kk * (v1 * v1 - v2 * hp);
+            const float e = std::sqrt(p > 0.0f ? p : 0.0f);
+            const float c = e > env ? att : rel;
+            env = flushDenormal(env + c * (e - env));
+            const float w3 = car[i] - ac2;
+            const float w1 = a1 * ac1 + a2 * w3;
+            const float w2 = (ac2 + a2 * ac1) + a3 * w3;
+            ac1 = flushDenormal(2.0f * w1 - ac1);
+            ac2 = flushDenormal(2.0f * w2 - ac2);
+            const float o = (gk * env) * w1;
+            *dst = first ? o : *dst + o;
+        }
+        b.am1[r] = am1;
+        b.am2[r] = am2;
+        b.ac1[r] = ac1;
+        b.ac2[r] = ac2;
+        b.env[r] = env;
+    }
+}
+
 #if KM_SIMD_HAS_BASELINE
+void vocoderBaseline(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    impl::vocoder<KmBaselineArch>(b, mod, car, n, acc);
+}
 void cascadeBaseline(AllpassCascade& c, float* x, std::size_t n) noexcept { impl::cascade<KmBaselineArch>(c, x, n); }
 void svfBankBaseline(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept {
     impl::svfBank<KmBaselineArch>(b, x, n, acc);
@@ -71,12 +109,18 @@ void svfBankBaseline(SvfBank& b, const float* x, std::size_t n, float* acc) noex
 #else
 void cascadeBaseline(AllpassCascade& c, float* x, std::size_t n) noexcept { cascadeScalar(c, x, n); }
 void svfBankBaseline(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept { svfBankScalar(b, x, n, acc); }
+void vocoderBaseline(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    vocoderScalar(b, mod, car, n, acc);
+}
 #endif
 
 #if !KM_SIMD_AVX2_DISPATCH
 // Never selected (isAvailable(Avx2) is false); defined so the dispatch table links.
 void cascadeAvx2(AllpassCascade& c, float* x, std::size_t n) noexcept { cascadeScalar(c, x, n); }
 void svfBankAvx2(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept { svfBankScalar(b, x, n, acc); }
+void vocoderAvx2(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    vocoderScalar(b, mod, car, n, acc);
+}
 bool avx2TranslationUnitHasAvx2() noexcept { return false; }
 #endif
 } // namespace detail
@@ -160,6 +204,16 @@ void processSvfBank(Path path, SvfBank& b, const float* x, std::size_t n, float*
         [[fallthrough]];
     case Path::Baseline: return detail::svfBankBaseline(b, x, n, acc);
     case Path::Scalar: return detail::svfBankScalar(b, x, n, acc);
+    }
+}
+
+void processVocoder(Path path, VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept {
+    switch (path) {
+    case Path::Avx2:
+        if (cpuHasAvx2()) return detail::vocoderAvx2(b, mod, car, n, acc);
+        [[fallthrough]];
+    case Path::Baseline: return detail::vocoderBaseline(b, mod, car, n, acc);
+    case Path::Scalar: return detail::vocoderScalar(b, mod, car, n, acc);
     }
 }
 

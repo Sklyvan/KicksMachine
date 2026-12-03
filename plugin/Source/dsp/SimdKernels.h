@@ -50,6 +50,25 @@ struct alignas(32) SvfBank {
 /// for i < n. acc holds n * kGroup floats. The caller reduces the 8 partial sums in a fixed order.
 void processSvfBank(Path path, SvfBank& b, const float* x, std::size_t n, float* acc) noexcept;
 
+/// Channel vocoder bands (DECISIONS D-090, D-091). Per band, an analysis TPT band-pass on the
+/// modulator m and a synthesis one on the carrier c share the coefficients:
+///   analysis:  v3 = m - am2;  v1 = a1 am1 + a2 v3;  v2 = (am2 + a2 am1) + a3 v3;
+///              am1 = 2 v1 - am1;  am2 = 2 v2 - am2  (both flushed);  hp = (m - k v1) - v2
+///   envelope:  p = kk (v1 v1 - v2 hp)  (kk = k^2: the squared amplitude of the unity-peak
+///              band-pass, exact and ripple free for a sinusoid);  e = sqrt(p > 0 ? p : 0)
+///              env += (e > env ? att : rel) (e - env)  (flushed)
+///   synthesis: the same band-pass on c gives w1;  out += (gk env) w1  (gk = gain k)
+/// Unused bands up to `padded` must have gk 0 and finite coefficients.
+struct alignas(32) VocoderBank {
+    static constexpr std::size_t kMax = 24;
+    float a1[kMax]{}, a2[kMax]{}, a3[kMax]{}, k[kMax]{}, kk[kMax]{}, gk[kMax]{}, att[kMax]{}, rel[kMax]{};
+    float am1[kMax]{}, am2[kMax]{}, ac1[kMax]{}, ac2[kMax]{}, env[kMax]{};
+    std::size_t padded = 0; // multiple of kGroup
+};
+
+/// Same output layout as processSvfBank: acc[i * kGroup + j] holds the partial sums over groups.
+void processVocoder(Path path, VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept;
+
 /// Fixed-order sum of the 8 partial sums of one sample (same on every path).
 inline float reduceGroup(const float* p) noexcept {
     return ((p[0] + p[4]) + (p[2] + p[6])) + ((p[1] + p[5]) + (p[3] + p[7]));
@@ -62,6 +81,9 @@ void cascadeAvx2(AllpassCascade& c, float* x, std::size_t n) noexcept;
 void svfBankScalar(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept;
 void svfBankBaseline(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept;
 void svfBankAvx2(SvfBank& b, const float* x, std::size_t n, float* acc) noexcept;
+void vocoderScalar(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept;
+void vocoderBaseline(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept;
+void vocoderAvx2(VocoderBank& b, const float* mod, const float* car, std::size_t n, float* acc) noexcept;
 } // namespace detail
 
 } // namespace km::dsp::simd
