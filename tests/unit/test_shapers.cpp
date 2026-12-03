@@ -51,6 +51,32 @@ TEST_CASE("ADAA1 falls back to the midpoint on ill-conditioned input", "[shapers
     CHECK(y2 == Approx(1.0).margin(1e-9));
 }
 
+namespace {
+template <typename Fn>
+void checkAdaa1Ramp(const char* name) {
+    // 1e-9 steps are far below the relative epsilon, so every sample takes the midpoint branch:
+    // y[n] = f((x[n] + x[n-1]) / 2), the half-sample-delayed centre of the 2-sample window.
+    Adaa1<Fn> s;
+    s.reset();
+    const double x0 = 0.4;
+    (void)s.tick(x0);
+    for (int i = 1; i < 1000; ++i) {
+        const double y = s.tick(x0 + i * 1e-9);
+        INFO(name << ", ramp sample " << i);
+        CHECK(std::isfinite(y));
+        CHECK(y == Approx(Fn::f(x0 + (i - 0.5) * 1e-9)).margin(1e-6));
+    }
+}
+} // namespace
+
+TEST_CASE("ADAA1 on a 1e-9-step ramp equals f at the midpoint", "[shapers][adaa]") {
+    // P1-DSP-012: the ramp starts at 0.4, in the unsaturated region of every shaper.
+    checkAdaa1Ramp<shape::Tanh>("Tanh");
+    checkAdaa1Ramp<shape::HardClip>("HardClip");
+    checkAdaa1Ramp<shape::Cubic>("Cubic");
+    checkAdaa1Ramp<shape::SineFold>("SineFold");
+}
+
 TEST_CASE("ADAA1 hard clip aliases less than naive", "[shapers][adaa][aliasing]") {
     const double sr = 48000.0, f0 = 1979.0;
     auto x = sine(f0, sr, 16384, 1.0f);
