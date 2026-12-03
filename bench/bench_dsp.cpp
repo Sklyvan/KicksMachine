@@ -1,4 +1,5 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+// Own main(): exits nonzero when a gated benchmark (BM_WorstCaseKick2s) is over its budget.
 #include "dsp/AutomationLane.h"
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
@@ -13,9 +14,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <numbers>
 #include <vector>
 
@@ -200,66 +203,215 @@ static void BM_DiodeChainKick2s(benchmark::State& state) {
 }
 BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg(36)->Arg(48)->Unit(benchmark::kMillisecond);
 
-// ---- Real worst case of the drive-aware policy (PR #7 review round 2): drive 16.01, just above the
-// 16x threshold, where the shapers still spend most samples in the mid range |x| < 4 (the costly
-// one before the tanh tables). Arg 0: input, 0 full scale, 1 -20 dBFS, 2 full scale decaying with
-// tau 0.5 s. Arg 1: layout, 0 four diode groups in series, 1 four diode groups each fed the input,
-// 2 the mixed chain of BM_ShaperChainKick2s in series, 3 its groups each fed the input. Arg 2: 1
-// reference, 0 live. GATING: a reference case whose fastest iteration (counter best_ms; the
-// fastest, so other load on the machine does not count) exceeds the 150 ms per-kick budget
-// (BRIEF 9b) is labelled OVER BUDGET. Measure on an idle machine.
-static void BM_WorstCaseKick2s(benchmark::State& state) {
-    using namespace km::dsp;
-    constexpr double drive = 16.01;
-    const auto input = state.range(0), layout = state.range(1);
-    const RenderQuality q = state.range(2) == 1 ? RenderQuality::Reference : RenderQuality::Live;
-    std::array<NonlinearStage<ShaperStage<shape::Diode>>, 4> diodes;
-    NonlinearStage<ShaperStage<shape::Tanh>> g1;
-    NonlinearStage<ShaperStage<shape::Diode>> g2;
-    NonlinearStage<ShaperStage<shape::Wavefolder>> g3;
-    NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> g4;
-    for (auto& s : diodes) s.stage<0>().setDrive(static_cast<float>(drive));
-    g1.stage<0>().setDrive(static_cast<float>(drive));
-    g2.stage<0>().setDrive(static_cast<float>(drive));
-    g3.stage<0>().setDrive(static_cast<float>(drive));
-    g4.stage<0>().setDrive(static_cast<float>(drive));
-    for (auto& s : diodes) s.prepare(48000.0, 128, q, drive);
-    g1.prepare(48000.0, 128, q, drive);
-    g2.prepare(48000.0, 128, q, drive);
-    g3.prepare(48000.0, 128, q, drive);
-    g4.prepare(48000.0, 128, q, drive);
-    const double amp = input == 1 ? 0.1 : 1.0;
-    std::vector<float> kick(96000), buf(96000);
+// ---- Reference budget gate for the shaper groups of one 2 s kick (BRIEF 9b; DECISIONS D-022).
+// Every shaper type (each waveshaper curve separately, the diode at asymmetry 0.5 and 1, the drawn
+// curve) runs as FOUR identical reference groups, each in its own oversampling pair with the
+// drive-aware policy, on a kick-like 400 Hz to 50 Hz sweep in 128-sample blocks; the mixed chain
+// of BM_ShaperChainKick2s is one more case. Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
+// above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
+// fast-path switch at 20). Arg 2: input, 0 full scale with the groups in series (each fed the
+// previous one's output, so saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with
+// every group fed the input. Arg 3: 1 reference (gated), 0 live (reported only).
+// GATE: a reference case whose fastest iteration (best_ms; the fastest, so other load on the machine
+// does not count) exceeds kShaperShareMs fails with SkipWithError and makes km_bench exit nonzero.
+// Measure on an idle machine.
+namespace worst {
+
+constexpr double kKickBudgetMs = 150.0; // BRIEF 9b: background render of a 2 s kick, reference
+constexpr double kShaperShareMs = 120.0; // share of it for four shaper groups (DECISIONS D-022)
+std::atomic<int> overBudget{0};
+
+using namespace km::dsp;
+
+enum Case : int {
+    kHardClip, kTanh, kCubic, kSineFold, kDiodeHalf, kDiodeFull, kHalfSine, kInflator, kWavefolder,
+    kBitcrusher, kWsTanh, kWsAtan, kWsAlgebraic, kWsCubic, kWsHardClip, kDrawn, kMixed, kCaseCount
+};
+
+const char* caseName(int c) {
+    static constexpr const char* names[kCaseCount] = {
+        "hard clip", "tanh", "cubic", "sine fold", "diode asym 0.5", "diode asym 1", "half-sine", "inflator",
+        "wavefolder", "bitcrusher 8 bit", "waveshaper tanh", "waveshaper atan", "waveshaper algebraic",
+        "waveshaper cubic", "waveshaper hard clip", "drawn curve", "mixed chain"};
+    return c >= 0 && c < kCaseCount ? names[c] : "?";
+}
+
+std::vector<float> kickInput(double amp) {
+    std::vector<float> kick(96000);
     double phase = 0.0;
     for (std::size_t i = 0; i < kick.size(); ++i) {
         const double t = static_cast<double>(i) / 48000.0;
         phase += 2.0 * std::numbers::pi * (50.0 + 350.0 * std::exp(-t / 0.04)) / 48000.0;
-        kick[i] = static_cast<float>(amp * std::sin(phase) * (input == 2 ? std::exp(-t / 0.5) : 1.0));
+        kick[i] = static_cast<float>(amp * std::sin(phase));
     }
-    const auto run = [&](auto& group, bool fresh) {
-        if (fresh) buf = kick;
+    return kick;
+}
+
+/// Four groups; `setup(group)` configures the stages of one group before its prepare.
+template <typename Group, typename Setup>
+double runFour(benchmark::State& state, Setup setup, double drive, RenderQuality q, int input) {
+    std::array<Group, 4> g;
+    for (auto& s : g) {
+        setup(s);
+        s.prepare(48000.0, 128, q, drive);
+    }
+    const std::vector<float> kick = kickInput(input == 1 ? 0.1 : 1.0);
+    std::vector<float> buf(kick.size());
+    const auto run = [&buf](Group& group) {
         for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
     };
     double best = 1e30;
     for (auto _ : state) {
         const auto t0 = std::chrono::steady_clock::now();
-        switch (layout) {
-        case 0: buf = kick; for (auto& s : diodes) run(s, false); break;
-        case 1: for (auto& s : diodes) run(s, true); break;
-        case 2: buf = kick; run(g1, false); run(g2, false); run(g3, false); run(g4, false); break;
-        default: run(g1, true); run(g2, true); run(g3, true); run(g4, true); break;
+        if (input == 2) {
+            for (auto& s : g) {
+                std::copy(kick.begin(), kick.end(), buf.begin());
+                run(s);
+            }
+        } else {
+            std::copy(kick.begin(), kick.end(), buf.begin());
+            for (auto& s : g) run(s);
         }
         benchmark::DoNotOptimize(buf.data());
         best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
-    state.counters["factor"] = g1.oversampler().factor();
+    state.counters["factor"] = g[0].oversampler().factor();
+    return best;
+}
+
+template <typename Fn, typename Configure>
+double runShaper(benchmark::State& state, Configure configure, double drive, RenderQuality q, int input) {
+    return runFour<NonlinearStage<ShaperStage<Fn>>>(
+        state,
+        [&](auto& s) {
+            Fn fn;
+            configure(fn);
+            s.template stage<0>().setShaper(fn);
+            s.template stage<0>().setDrive(static_cast<float>(drive));
+        },
+        drive, q, input);
+}
+
+template <typename Fn>
+double runPlain(benchmark::State& state, double drive, RenderQuality q, int input) {
+    return runShaper<Fn>(state, [](Fn&) {}, drive, q, input);
+}
+
+double runWaveshaper(benchmark::State& state, shape::Waveshaper::Curve curve, double drive, RenderQuality q, int input) {
+    return runShaper<shape::Waveshaper>(state, [curve](shape::Waveshaper& w) { w.setCurve(curve); }, drive, q, input);
+}
+
+double runCase(benchmark::State& state, int c, double drive, RenderQuality q, int input) {
+    using C = shape::Waveshaper::Curve;
+    switch (c) {
+    case kHardClip: return runPlain<shape::HardClip>(state, drive, q, input);
+    case kTanh: return runPlain<shape::Tanh>(state, drive, q, input);
+    case kCubic: return runPlain<shape::Cubic>(state, drive, q, input);
+    case kSineFold: return runPlain<shape::SineFold>(state, drive, q, input);
+    case kDiodeHalf:
+        return runShaper<shape::Diode>(state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, q, input);
+    case kDiodeFull:
+        return runShaper<shape::Diode>(state, [](shape::Diode& d) { d.setAsymmetry(1.0); }, drive, q, input);
+    case kHalfSine: return runPlain<shape::HalfSine>(state, drive, q, input);
+    case kInflator: return runPlain<shape::Inflator>(state, drive, q, input);
+    case kWavefolder: return runPlain<shape::Wavefolder>(state, drive, q, input);
+    case kBitcrusher:
+        return runShaper<shape::Bitcrusher>(state, [](shape::Bitcrusher& b) { b.setCharacter(0.0); }, drive, q, input);
+    case kWsTanh: return runWaveshaper(state, C::Tanh, drive, q, input);
+    case kWsAtan: return runWaveshaper(state, C::Atan, drive, q, input);
+    case kWsAlgebraic: return runWaveshaper(state, C::Algebraic, drive, q, input);
+    case kWsCubic: return runWaveshaper(state, C::Cubic, drive, q, input);
+    case kWsHardClip: return runWaveshaper(state, C::HardClip, drive, q, input);
+    case kDrawn: {
+        // One curve per group: a DrawnCurve has a single consumer.
+        static std::array<DrawnCurve, 4> curves;
+        static bool ready = false;
+        if (!ready) {
+            const CurvePoint pts[] = {{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}};
+            for (auto& cv : curves) cv.setPoints(pts);
+            ready = true;
+        }
+        std::size_t next = 0;
+        return runFour<NonlinearStage<DrawnShaperStage>>(
+            state,
+            [&](auto& s) {
+                s.template stage<0>().setSource(&curves[next++ % curves.size()]);
+                s.template stage<0>().setDrive(static_cast<float>(drive));
+            },
+            drive, q, input);
+    }
+    default: {
+        // The mixed chain of BM_ShaperChainKick2s: tanh, diode, wavefolder, inflator into hard clip.
+        NonlinearStage<ShaperStage<shape::Tanh>> g1;
+        NonlinearStage<ShaperStage<shape::Diode>> g2;
+        NonlinearStage<ShaperStage<shape::Wavefolder>> g3;
+        NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> g4;
+        g1.stage<0>().setDrive(static_cast<float>(drive));
+        g2.stage<0>().setDrive(static_cast<float>(drive));
+        g3.stage<0>().setDrive(static_cast<float>(drive));
+        g4.stage<0>().setDrive(static_cast<float>(drive));
+        g1.prepare(48000.0, 128, q, drive);
+        g2.prepare(48000.0, 128, q, drive);
+        g3.prepare(48000.0, 128, q, drive);
+        g4.prepare(48000.0, 128, q, drive);
+        const std::vector<float> kick = kickInput(input == 1 ? 0.1 : 1.0);
+        std::vector<float> buf(kick.size());
+        const auto run = [&buf](auto& group) {
+            for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
+        };
+        const auto fresh = [&] { std::copy(kick.begin(), kick.end(), buf.begin()); };
+        double best = 1e30;
+        for (auto _ : state) {
+            const auto t0 = std::chrono::steady_clock::now();
+            fresh();
+            run(g1);
+            if (input == 2) fresh();
+            run(g2);
+            if (input == 2) fresh();
+            run(g3);
+            if (input == 2) fresh();
+            run(g4);
+            benchmark::DoNotOptimize(buf.data());
+            best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
+        state.counters["factor"] = g1.oversampler().factor();
+        return best;
+    }
+    }
+}
+
+} // namespace worst
+
+static void BM_WorstCaseKick2s(benchmark::State& state) {
+    const int c = static_cast<int>(state.range(0));
+    const double drive = state.range(1) == 0 ? 16.01 : 32.0;
+    const int input = static_cast<int>(state.range(2));
+    const bool ref = state.range(3) == 1;
+    const auto q = ref ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
+    const double best = worst::runCase(state, c, drive, q, input);
+    static constexpr const char* inputs[] = {"full scale, series", "-20 dBFS, series", "full scale, each fed"};
+    char label[160];
+    std::snprintf(label, sizeof label, "%s x4, drive %.2f, %s, %s", worst::caseName(c), drive, inputs[input % 3],
+                  ref ? "reference" : "live");
     state.counters["best_ms"] = best;
-    state.counters["budget_ms"] = q == RenderQuality::Reference ? 150.0 : 0.0;
-    if (q == RenderQuality::Reference && best > 150.0) state.SetLabel("OVER BUDGET: 150 ms per 2 s kick (BRIEF 9b)");
+    state.counters["share_ms"] = ref ? worst::kShaperShareMs : 0.0;
+    if (ref && best > worst::kShaperShareMs) {
+        char msg[320];
+        std::snprintf(msg, sizeof msg,
+                      "OVER BUDGET: %s: best %.1f ms > %.0f ms shaper share of the %.0f ms reference budget per 2 s "
+                      "kick (BRIEF 9b, D-022)",
+                      label, best, worst::kShaperShareMs, worst::kKickBudgetMs);
+        std::fprintf(stderr, "%s\n", msg);
+        worst::overBudget.fetch_add(1);
+        state.SkipWithError(msg);
+        return;
+    }
+    state.SetLabel(label);
 }
 BENCHMARK(BM_WorstCaseKick2s)
-    ->ArgsProduct({{0, 1, 2}, {0, 1, 2, 3}, {1}})
-    ->Args({0, 1, 0})->Args({1, 1, 0})->Args({2, 1, 0})
+    ->ArgsProduct({benchmark::CreateDenseRange(0, worst::kCaseCount - 1, 1), {0, 1}, {0, 1, 2}, {1}})
+    ->Args({worst::kDiodeHalf, 0, 2, 0})->Args({worst::kMixed, 0, 0, 0})->Args({worst::kTanh, 0, 2, 0})
+    ->Iterations(11)
     ->Unit(benchmark::kMillisecond);
 
 // ---- Drawn curve (P3-DSP-005): LUT-integrated ADAA in a NonlinearStage, 128 base-rate samples.
@@ -361,3 +513,16 @@ static void BM_ParametricEq(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_ParametricEq)->Arg(0)->Arg(1)->Arg(2);
+
+int main(int argc, char** argv) {
+    benchmark::Initialize(&argc, argv);
+    if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
+    benchmark::RunSpecifiedBenchmarks();
+    benchmark::Shutdown();
+    if (const int n = worst::overBudget.load(); n > 0) {
+        std::fprintf(stderr, "km_bench: %d reference case(s) over the %.0f ms shaper share (D-022)\n", n,
+                     worst::kShaperShareMs);
+        return 1;
+    }
+    return 0;
+}
