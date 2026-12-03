@@ -50,3 +50,9 @@ Format: decision, alternatives, why, how to revert. Newest last.
 
 ## D-007 Attribution policy wins over tool defaults
 - **Decision:** no co-author trailers or "generated with" lines anywhere, as BRIEF rule 0.7 requires, even where the coding tool's defaults would add them. Enforced by `.claude/settings.json`, the commit hooks and `privacy_scan.py --stdin`.
+
+## D-029 Drag-and-drop export of the rendered kick
+- **Decision:** Joan asked for a drag-and-drop export: drag the current kick out of the plugin as a WAV into the DAW or the file manager. Tracked as two new features: P5-EXP-001 (engine: render the chosen note and tempo with the reference renderer on the background render pool into a temporary WAV, identical to `render_cli`) and P7-UI-021 (editor: drag handle on the waveform display with a note selector, JUCE external file drag). BRIEF.md is kept verbatim; this entry is the requirement's source.
+- **Alternatives:** an "Export WAV" button with a save dialog only (slower in a DAW workflow); exporting MIDI (the plugin already receives MIDI from the host, so a MIDI file adds nothing).
+- **Why:** dragging a rendered kick onto an audio track is how producers resample and layer kicks. Reusing the reference renderer and the cache keeps the file identical to what the plugin plays and keeps rendering off the audio thread.
+- **Revert:** remove P5-EXP-001 and P7-UI-021 from `feature_list.json`.
