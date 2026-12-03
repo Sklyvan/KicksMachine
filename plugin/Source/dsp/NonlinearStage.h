@@ -5,12 +5,16 @@
 //
 // Stages are processed in order at the oversampled rate. A stage needs reset() and
 // process(float*, std::size_t); optionally prepare(double highRate, int highMaxBlock) (called
-// with the oversampled rate and block), setOrder(AdaaOrder) and delayHalfSamples() (its delay in
-// half samples at the high rate, so the reference FIR round trip stays a whole number of samples).
-// Configure the ADAA order before prepare(): it sets the declared inner delay.
+// with the oversampled rate and block), setOrder(AdaaOrder) with orderLocked() and
+// delayHalfSamples() (its delay in half samples at the high rate, so the reference FIR round trip
+// stays a whole number of samples). Configure the ADAA order before prepare(): it sets the
+// declared inner delay.
 //
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
-// Shapers inside feedback loops must not use this ADAA path (oversampling only): use AdaaOrder::None.
+// Shapers inside feedback loops must not use this ADAA path (oversampling only): set that stage to
+// AdaaOrder::None. A stage at None, or one locked with lockOrder(), is locked: the group-wide
+// setAdaaOrder() and the quality presets of prepare() leave its order alone; only the stage's own
+// setOrder() changes it.
 
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
@@ -74,8 +78,13 @@ constexpr RenderQuality liveQualityFor(float drive) noexcept {
 template <typename Fn>
 class ShaperStage {
 public:
+    /// Explicit per-stage order; always applies, even to a locked stage.
     void setOrder(AdaaOrder order) noexcept { order_ = order; }
     AdaaOrder order() const noexcept { return order_; }
+    /// Keeps the current order under group-wide orders and quality presets (until unlocked).
+    void lockOrder(bool locked = true) noexcept { locked_ = locked; }
+    /// True when locked explicitly or set to AdaaOrder::None (a shaper inside a feedback loop).
+    bool orderLocked() const noexcept { return locked_ || order_ == AdaaOrder::None; }
     void setDrive(float drive) noexcept { drive_ = drive; }
     void setOutputGain(float gain) noexcept { gain_ = gain; }
     /// |drive| times the shape's slope at the origin: the gain D-018 compares with +3 dB (D-089).
@@ -110,6 +119,7 @@ private:
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
     AdaaOrder order_ = AdaaOrder::First;
+    bool locked_ = false;
     float drive_ = 1.0f;
     float gain_ = 1.0f;
 };
@@ -119,10 +129,15 @@ class NonlinearStage {
     static_assert(sizeof...(Stages) > 0, "NonlinearStage needs at least one stage");
 
 public:
-    /// Sets the ADAA order of every stage that has one (call before prepare()).
+    /// Sets the ADAA order of every stage that has one, except locked stages (orderLocked(): set
+    /// to AdaaOrder::None or locked explicitly). Call before prepare().
     void setAdaaOrder(AdaaOrder order) noexcept {
         forEach([order](auto& s) {
-            if constexpr (requires { s.setOrder(order); }) s.setOrder(order);
+            if constexpr (requires { s.setOrder(order); }) {
+                bool locked = false;
+                if constexpr (requires { s.orderLocked(); }) locked = s.orderLocked();
+                if (!locked) s.setOrder(order);
+            }
         });
     }
 
@@ -143,7 +158,8 @@ public:
         reset();
     }
 
-    /// Applies a renderer quality: ADAA order on every shaper, then factor and filter family.
+    /// Applies a renderer quality: ADAA order on every unlocked shaper (a stage at AdaaOrder::None
+    /// or locked keeps its order, see setAdaaOrder()), then factor and filter family.
     /// prepare(sampleRate, maxBlock) alone selects RenderQuality::Live, the BRIEF 6.2 default
     /// (D-026): reference renderers must pass RenderQuality::Reference explicitly.
     void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live) {
