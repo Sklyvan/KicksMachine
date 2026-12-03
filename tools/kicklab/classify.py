@@ -13,7 +13,7 @@ import yaml
 
 from kicklab.anon import assign_ids
 from kicklab.config import CONFIG_DIR
-from kicklab.names import keyword_regex, normalise, parse_bpm, parse_key, strip_key_and_bpm
+from kicklab.names import key_identity, keyword_regex, normalise, parse_bpm, parse_key, strip_key_and_bpm
 
 LOG = logging.getLogger("kicklab.classify")
 
@@ -214,7 +214,7 @@ def assign_groups(frame: pd.DataFrame) -> pd.DataFrame:
     sig = frame.loc[mask, "relpath"].map(group_signature)
     for _, idx in sig.groupby(sig).groups.items():
         members = frame.loc[idx]
-        if members["key"].nunique() < 2:
+        if members["key"].map(key_identity).nunique() < 2:  # C# and Db at one octave are one pitch
             continue
         rep = members["relpath"].idxmin()
         frame.loc[idx, "group_id"] = "grp_" + frame.loc[rep, "id"][4:]

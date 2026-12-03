@@ -9,12 +9,18 @@ from collections.abc import Iterable
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 _KEY_RE = re.compile(
-    r"(?<![A-Za-z0-9#])(?:key[ _-]?)?([A-G])([#b]?)((?: ?(?:maj|major|min|minor))|m)?(-?\d)?(?![A-Za-z0-9#])"
+    r"(?<![A-Za-z0-9#])(?:key[ _-]?)?([A-G])([#b]?)((?: ?(?i:major|maj|minor|min))|m)?(-?\d)?(?![A-Za-z0-9#])"
 )
 _BPM_RE = re.compile(
     r"(?<![0-9])(\d{2,3})(?:[ _-]?bpm)(?![a-z])|(?<![a-z])bpm[ _-]?(\d{2,3})(?![0-9])", re.IGNORECASE
 )
 BPM_RANGE = (60, 330)
+# Words that make a following note-like token a variant number, not a key ("take A1", "variant B2").
+_LABEL_BEFORE = re.compile(
+    r"(?<![a-z])(?:take|var|variant|variation|version|ver|alt|alternate|layer|set|part|pack|vol|volume"
+    r"|no|nr|number|id|type|sample|sound|preset|patch|style)[ _-]*$",
+    re.IGNORECASE,
+)
 
 
 def normalise(text: str) -> str:
@@ -55,10 +61,42 @@ def parse_bpm(text: str) -> int | None:
 
 
 def _is_key(match: re.Match[str]) -> bool:
-    """Bare letters (``A``, ``B``) are labels, so require an accidental, mode, octave or ``key`` prefix."""
+    """Decide whether a note-like match is a key (D-024).
+
+    Bare letters (``A``, ``B``) are labels, so an accidental, mode, octave digit or ``key`` prefix is
+    required. A letter and octave digit (``C1``, ``F#2``) is a key, except right after a label word
+    (``take A1``, ``variant B2``), where it numbers a variant and is not a pitch.
+    """
+    if _LABEL_BEFORE.search(match.string[: match.start()]):
+        return False
     return bool(
         match.group(2) or match.group(3) or match.group(4) or match.group(0).lower().startswith("key")
     )
+
+
+_NOTE_RE = re.compile(r"([A-G])([#b]?)([mM]?)(-?\d)?")
+_NATURALS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def pitch_class(key: str | None) -> int | None:
+    """Return the pitch class (0 = C to 11 = B) of a key token, or ``None`` if it is not one.
+
+    Enharmonic spellings are equal: ``pitch_class("C#") == pitch_class("Db")`` (D-023 item 7).
+    """
+    match = _NOTE_RE.fullmatch(key or "")
+    if match is None:
+        return None
+    shift = {"#": 1, "b": -1, "": 0}[match.group(2)]
+    return (_NATURALS[match.group(1)] + shift) % 12
+
+
+def key_identity(key: str | None) -> tuple[int, str] | None:
+    """Return ``(pitch class, octave text)``: equal for enharmonic spellings at the same octave only."""
+    pc = pitch_class(key)
+    if pc is None or key is None:
+        return None
+    match = _NOTE_RE.fullmatch(key)
+    return (pc, (match.group(4) or "") if match else "")
 
 
 def parse_key(text: str) -> str | None:
