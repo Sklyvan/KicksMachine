@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <numbers>
 #include <vector>
@@ -212,7 +213,10 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
 // fast-path switch at 20). Arg 2: input, 0 full scale with the groups in series (each fed the
 // previous one's output, so saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with
-// every group fed the input. Arg 3: 1 reference (gated), 0 live (reported only).
+// every group fed the input, 3 to 12 flat tops with a noise floor, every group fed the input
+// (flatTopInput: the clipped output of an earlier group, plus a click or noise tail under it; the
+// oversampled steps then sit near the 1e-5 relative ill-conditioning threshold of ADAA2).
+// Arg 3: 1 reference (gated), 0 live (reported only).
 // GATE: a reference case whose fastest iteration (best_ms; the fastest, so other load on the machine
 // does not count) exceeds kShaperShareMs fails with SkipWithError and makes km_bench exit nonzero.
 // Measure on an idle machine.
@@ -248,6 +252,50 @@ std::vector<float> kickInput(double amp) {
     return kick;
 }
 
+// Flat-topped inputs: inputs 3 to 12. (input - 3) / 5 picks the top level (0: 1.0, 1: 0.2) and
+// (input - 3) % 5 the noise floor (-100, -90, -80, -70, -60 dBFS peak). The sweep is driven 4x into
+// a hard clip at the top level (flat for about 84% of each period), plus seeded white noise,
+// uniform in [-a, a] with a the noise floor.
+constexpr int kFirstFlatInput = 3;
+constexpr int kFlatInputCount = 10;
+constexpr double kFlatTops[] = {1.0, 0.2};
+constexpr int kNoiseDb[] = {-100, -90, -80, -70, -60};
+
+std::vector<float> flatTopInput(int input) {
+    const int k = input - kFirstFlatInput;
+    const double top = kFlatTops[k / 5];
+    const double a = std::pow(10.0, kNoiseDb[k % 5] / 20.0);
+    std::vector<float> x = kickInput(1.0);
+    std::uint32_t r = 0x2545F491u; // xorshift32, fixed seed: the same input on every run
+    for (auto& v : x) {
+        r ^= r << 13;
+        r ^= r >> 17;
+        r ^= r << 5;
+        const double u = static_cast<double>(r) / 4294967296.0 * 2.0 - 1.0;
+        v = static_cast<float>(top * std::clamp(4.0 * static_cast<double>(v), -1.0, 1.0) + a * u);
+    }
+    return x;
+}
+
+std::vector<float> gateInput(int input) {
+    if (input >= kFirstFlatInput) return flatTopInput(input);
+    return kickInput(input == 1 ? 0.1 : 1.0);
+}
+
+/// Every group fed the input (instead of the previous group's output).
+bool eachFed(int input) { return input == 2 || input >= kFirstFlatInput; }
+
+const char* inputName(int input) {
+    static constexpr const char* names[] = {
+        "full scale, series", "-20 dBFS, series", "full scale, each fed",
+        "tops 1.0 + noise -100 dBFS, each fed", "tops 1.0 + noise -90 dBFS, each fed",
+        "tops 1.0 + noise -80 dBFS, each fed", "tops 1.0 + noise -70 dBFS, each fed",
+        "tops 1.0 + noise -60 dBFS, each fed", "tops 0.2 + noise -100 dBFS, each fed",
+        "tops 0.2 + noise -90 dBFS, each fed", "tops 0.2 + noise -80 dBFS, each fed",
+        "tops 0.2 + noise -70 dBFS, each fed", "tops 0.2 + noise -60 dBFS, each fed"};
+    return input >= 0 && input < kFirstFlatInput + kFlatInputCount ? names[input] : "?";
+}
+
 /// Four groups; `setup(group)` configures the stages of one group before its prepare.
 template <typename Group, typename Setup>
 double runFour(benchmark::State& state, Setup setup, double drive, RenderQuality q, int input) {
@@ -256,7 +304,7 @@ double runFour(benchmark::State& state, Setup setup, double drive, RenderQuality
         setup(s);
         s.prepare(48000.0, 128, q, drive);
     }
-    const std::vector<float> kick = kickInput(input == 1 ? 0.1 : 1.0);
+    const std::vector<float> kick = gateInput(input);
     std::vector<float> buf(kick.size());
     const auto run = [&buf](Group& group) {
         for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
@@ -264,7 +312,7 @@ double runFour(benchmark::State& state, Setup setup, double drive, RenderQuality
     double best = 1e30;
     for (auto _ : state) {
         const auto t0 = std::chrono::steady_clock::now();
-        if (input == 2) {
+        if (eachFed(input)) {
             for (auto& s : g) {
                 std::copy(kick.begin(), kick.end(), buf.begin());
                 run(s);
@@ -355,7 +403,7 @@ double runCase(benchmark::State& state, int c, double drive, RenderQuality q, in
         g2.prepare(48000.0, 128, q, drive);
         g3.prepare(48000.0, 128, q, drive);
         g4.prepare(48000.0, 128, q, drive);
-        const std::vector<float> kick = kickInput(input == 1 ? 0.1 : 1.0);
+        const std::vector<float> kick = gateInput(input);
         std::vector<float> buf(kick.size());
         const auto run = [&buf](auto& group) {
             for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
@@ -366,11 +414,11 @@ double runCase(benchmark::State& state, int c, double drive, RenderQuality q, in
             const auto t0 = std::chrono::steady_clock::now();
             fresh();
             run(g1);
-            if (input == 2) fresh();
+            if (eachFed(input)) fresh();
             run(g2);
-            if (input == 2) fresh();
+            if (eachFed(input)) fresh();
             run(g3);
-            if (input == 2) fresh();
+            if (eachFed(input)) fresh();
             run(g4);
             benchmark::DoNotOptimize(buf.data());
             best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -390,9 +438,8 @@ static void BM_WorstCaseKick2s(benchmark::State& state) {
     const bool ref = state.range(3) == 1;
     const auto q = ref ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
     const double best = worst::runCase(state, c, drive, q, input);
-    static constexpr const char* inputs[] = {"full scale, series", "-20 dBFS, series", "full scale, each fed"};
     char label[160];
-    std::snprintf(label, sizeof label, "%s x4, drive %.2f, %s, %s", worst::caseName(c), drive, inputs[input % 3],
+    std::snprintf(label, sizeof label, "%s x4, drive %.2f, %s, %s", worst::caseName(c), drive, worst::inputName(input),
                   ref ? "reference" : "live");
     state.counters["best_ms"] = best;
     state.counters["share_ms"] = ref ? worst::kShaperShareMs : 0.0;
@@ -410,7 +457,8 @@ static void BM_WorstCaseKick2s(benchmark::State& state) {
     state.SetLabel(label);
 }
 BENCHMARK(BM_WorstCaseKick2s)
-    ->ArgsProduct({benchmark::CreateDenseRange(0, worst::kCaseCount - 1, 1), {0, 1}, {0, 1, 2}, {1}})
+    ->ArgsProduct({benchmark::CreateDenseRange(0, worst::kCaseCount - 1, 1), {0, 1},
+                   benchmark::CreateDenseRange(0, worst::kFirstFlatInput + worst::kFlatInputCount - 1, 1), {1}})
     ->Args({worst::kDiodeHalf, 0, 2, 0})->Args({worst::kMixed, 0, 0, 0})->Args({worst::kTanh, 0, 2, 0})
     ->Iterations(11)
     ->Unit(benchmark::kMillisecond);
