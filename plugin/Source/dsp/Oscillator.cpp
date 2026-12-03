@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace km::dsp {
@@ -36,6 +37,12 @@ inline double polyBlamp(double t, double dt) noexcept {
 
 inline double wrap(double p) noexcept { return p - std::floor(p); }
 
+/// wrap() for p >= 0 (every per-sample phase step): truncation is floor there, and on the SSE2
+/// baseline it avoids a libm call per sample. Same value as wrap(p).
+inline double wrapNonNegative(double p) noexcept {
+    return p - static_cast<double>(static_cast<std::int64_t>(p));
+}
+
 } // namespace
 
 void Oscillator::prepare(double sampleRate, int /*maxBlock*/) noexcept {
@@ -63,7 +70,7 @@ float Oscillator::renderSample(double dt) noexcept {
         case Waveform::Square: {
             y = t < 0.5 ? 1.0 : -1.0;
             y += polyBlep(t, dt);
-            y -= polyBlep(wrap(t + 0.5), dt);
+            y -= polyBlep(wrapNonNegative(t + 0.5), dt);
             break;
         }
         case Waveform::Triangle: {
@@ -72,12 +79,12 @@ float Oscillator::renderSample(double dt) noexcept {
             // Slope changes by 8 per cycle; with this BLAMP normalisation the residual scale is 4 * dt
             // (verified numerically: alias energy -53 dB vs -38 dB naive at 2.6 kHz / 48 kHz).
             const double slopeJump = 4.0 * dt;
-            y -= slopeJump * polyBlamp(wrap(t - 0.25 + 1.0), dt);
-            y += slopeJump * polyBlamp(wrap(t - 0.75 + 1.0), dt);
+            y -= slopeJump * polyBlamp(wrapNonNegative(t - 0.25 + 1.0), dt);
+            y += slopeJump * polyBlamp(wrapNonNegative(t - 0.75 + 1.0), dt);
             break;
         }
     }
-    phase_ = wrap(t + dt);
+    phase_ = wrapNonNegative(t + dt); // t in [0, 1), dt in [0, 0.5]
     return static_cast<float>(y);
 }
 
