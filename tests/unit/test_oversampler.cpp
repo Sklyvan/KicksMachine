@@ -326,6 +326,37 @@ TEST_CASE("IIR round trip has no pre-ringing", "[oversampler][iir]") {
     }
 }
 
+TEST_CASE("IIR round trip is causal: exact zeros before an impulse off the block edge", "[oversampler][iir]") {
+    // P1-DSP-016B: "zero output before the input impulse" needs earlier output samples to inspect.
+    // The impulse sits at index 101, processed in 48-sample blocks, so it lands 5 samples into
+    // the third block (not on a block boundary). Before the peak the response is strictly
+    // non-negative (no tolerance) and non-decreasing.
+    const ScopedNoDenormals ftz;
+    constexpr std::size_t kImpulse = 101, kBlock = 48, kLen = 256;
+    static_assert(kImpulse % kBlock != 0);
+    for (int factor : kFactors) {
+        Oversampler os;
+        os.prepare(kSr, static_cast<int>(kBlock), factor, OversamplingFilter::LiveIir);
+        std::vector<float> x(kLen, 0.0f);
+        x[kImpulse] = 1.0f;
+        const auto y = roundTrip(os, x, kBlock);
+        INFO("IIR " << factor << "x");
+        for (std::size_t i = 0; i < kImpulse; ++i) {
+            INFO("sample " << i << " before the impulse: " << y[i]);
+            CHECK(y[i] == 0.0f);
+        }
+        const auto peak = static_cast<std::size_t>(std::max_element(y.begin(), y.end()) - y.begin());
+        INFO("peak at " << peak);
+        REQUIRE(peak >= kImpulse);
+        CHECK(peak - kImpulse <= 6);
+        for (std::size_t i = kImpulse; i < peak; ++i) {
+            INFO("sample " << i << ": " << y[i] << " then " << y[i + 1]);
+            CHECK(y[i] >= 0.0f);
+            CHECK(y[i + 1] >= y[i]);
+        }
+    }
+}
+
 TEST_CASE("oversampler output is independent of block size and stays finite", "[oversampler]") {
     const ScopedNoDenormals ftz;
     std::vector<float> x(4133);
