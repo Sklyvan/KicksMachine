@@ -9,8 +9,8 @@
 
 namespace km::dsp {
 
-void DistortedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality, float maxDrive) {
-    const QualitySettings q = loopQuality(quality, maxDrive);
+void DistortedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+    const QualitySettings q = loopQuality(quality);
     prepare(sampleRate, maxBlock, q.factor, q.filter);
 }
 

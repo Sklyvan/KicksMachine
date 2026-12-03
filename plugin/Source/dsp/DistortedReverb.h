@@ -9,9 +9,10 @@
 // network runs at the oversampled rate (the linear parts between the shapers stay inside the one
 // up/down pair, as the grouping rule asks). The loop shaper is passive (apply(d x) / d), so every
 // drive keeps the loop stable and the tail decays. Output = wet only at mix 1.
-// Render quality and the largest drive set the factor and filter (loopQuality: Reference 16x
-// FIR; Live 4x IIR, 8x above +3 dB of drive; Eco 2x, LiveHq 8x IIR); ADAA never applies here.
-// The loop recirculates every harmonic, so it needs more oversampling than a shaper group.
+// The render quality sets the factor and filter (loopQuality: Reference 16x FIR; Live and LiveHq
+// 8x IIR; Eco 2x); ADAA never applies here. The loop recirculates every harmonic, so it needs more
+// oversampling than a shaper group, and the longest decay (the highest loop gain) is its worst
+// case, not a 1 s decay: Live 4x fails the -60 dBFS gate there even at drive 1 (D-076).
 
 #include "dsp/DcBlocker.h"
 #include "dsp/FdnReverb.h"
@@ -30,28 +31,21 @@ class DistortedReverb {
 public:
     static constexpr float kMaxDrive = 31.6227766f; // +30 dB into the loop shaper
     static constexpr float kMaxPreDelayMs = 100.0f;
-    /// Live runs the loop at 8x above this drive (+3 dB), as for shaper groups (D-018).
-    static constexpr float kLive8xDrive = 1.41253754f;
-
-    /// Loop oversampling for a render quality and the largest drive the render will use
-    /// (D-076): Reference 16x FIR at every drive; Live 4x IIR up to kLive8xDrive and 8x above;
-    /// Eco 2x and LiveHq 8x IIR. Aliasing stays below -80 dBFS (Reference) and -60 dBFS (Live)
-    /// up to that drive (tests/unit/test_distorted_reverb_aliasing.cpp).
-    static constexpr QualitySettings loopQuality(RenderQuality q, float maxDrive) noexcept {
+    /// Loop oversampling for a render quality (D-076): Reference 16x FIR; Live and LiveHq 8x IIR;
+    /// Eco 2x. Aliasing stays below -80 dBFS (Reference) and -60 dBFS (Live, LiveHq) at every
+    /// drive and decay (tests/unit/test_distorted_reverb_aliasing.cpp); Eco is not gated (D-017).
+    static constexpr QualitySettings loopQuality(RenderQuality q) noexcept {
         switch (q) {
         case RenderQuality::Eco: return {2, OversamplingFilter::LiveIir, AdaaOrder::None};
         case RenderQuality::Live:
-            return {maxDrive > kLive8xDrive ? 8 : 4, OversamplingFilter::LiveIir, AdaaOrder::None};
         case RenderQuality::LiveHq: return {8, OversamplingFilter::LiveIir, AdaaOrder::None};
         case RenderQuality::Reference: return {16, OversamplingFilter::ReferenceFir, AdaaOrder::None};
         }
         return {8, OversamplingFilter::ReferenceFir, AdaaOrder::None};
     }
 
-    /// Allocates; call off the audio thread. `maxDrive` is the largest drive of the render (the
-    /// loop factor depends on it, see loopQuality); a higher setDrive() still works but is not
-    /// covered by the aliasing bound.
-    void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live, float maxDrive = kMaxDrive);
+    /// Allocates; call off the audio thread. The loop factor depends on the quality only (loopQuality).
+    void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live);
     /// Explicit loop oversampling: factor 1 to 16, either filter family.
     void prepare(double sampleRate, int maxBlock, int factor, OversamplingFilter filter);
     void reset() noexcept;

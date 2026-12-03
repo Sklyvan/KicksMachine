@@ -147,7 +147,7 @@ void gate(RenderQuality q, const char* label, double limitDbfs, float decay, std
             const Result r = sweep(
                 shape, drive, decay,
                 [&](DistortedReverb& d) {
-                    d.prepare(kSr, static_cast<int>(kBlock), q, drive);
+                    d.prepare(kSr, static_cast<int>(kBlock), q);
                     factor = d.oversamplingFactor();
                 },
                 label, limitDbfs);
@@ -199,7 +199,7 @@ TEST_CASE("DistortedReverb aliasing sweep: eco measured at 1 s and the maximum d
 }
 
 TEST_CASE("DistortedReverb aliasing sweep: the metric sees the loop alias at too low a factor", "[aliasing][sweep][distorted]") {
-    // Harness sanity: the loop at 4x and maximum drive (what Live ran before D-076's drive rule).
+    // Harness sanity: the loop at 4x and maximum drive (what Live ran before D-076).
     const Result r = sweep(LoopShape::HardClip, DistortedReverb::kMaxDrive, 1.0f,
                            [](DistortedReverb& d) { d.prepare(kSr, static_cast<int>(kBlock), 4, OversamplingFilter::LiveIir); },
                            "forced 4x");

@@ -70,26 +70,28 @@ TEST_CASE("Loop shapes are passive: odd, monotonic, |f(x)| <= |x|, slope <= 1, s
 }
 
 TEST_CASE("DistortedReverb: the loop is oversampled for every render quality", "[distorted]") {
-    // D-076: Reference 16x at every drive; Live 4x up to +3 dB of drive and 8x above (D-018); the
-    // default maximum drive is the full range.
+    // D-076: Reference 16x FIR; Live and LiveHq 8x IIR at every drive and decay (Live 4x fails the
+    // -60 dBFS gate at long decays even at drive 1); Eco 2x.
     struct Q {
         RenderQuality q;
-        float maxDrive;
         int factor;
+        OversamplingFilter filter;
     };
-    const float hot = DistortedReverb::kMaxDrive;
-    for (const Q c : {Q{RenderQuality::Eco, 1.0f, 2}, Q{RenderQuality::Live, 1.0f, 4}, Q{RenderQuality::Live, 1.41f, 4},
-                      Q{RenderQuality::Live, 1.42f, 8}, Q{RenderQuality::Live, hot, 8}, Q{RenderQuality::LiveHq, 1.0f, 8},
-                      Q{RenderQuality::Reference, 1.0f, 16}, Q{RenderQuality::Reference, hot, 16}}) {
+    for (const Q c : {Q{RenderQuality::Eco, 2, OversamplingFilter::LiveIir}, Q{RenderQuality::Live, 8, OversamplingFilter::LiveIir},
+                      Q{RenderQuality::LiveHq, 8, OversamplingFilter::LiveIir},
+                      Q{RenderQuality::Reference, 16, OversamplingFilter::ReferenceFir}}) {
         DistortedReverb r;
-        r.prepare(48000.0, 64, c.q, c.maxDrive);
-        INFO("quality " << static_cast<int>(c.q) << " max drive " << c.maxDrive);
+        r.prepare(48000.0, 64, c.q);
+        INFO("quality " << static_cast<int>(c.q));
         CHECK(r.oversamplingFactor() == c.factor);
         CHECK(r.coreRate() == 48000.0 * c.factor);
+        CHECK(DistortedReverb::loopQuality(c.q).factor == c.factor);
+        CHECK(DistortedReverb::loopQuality(c.q).filter == c.filter);
+        CHECK(DistortedReverb::loopQuality(c.q).order == AdaaOrder::None); // never ADAA in a loop
     }
     DistortedReverb def;
     def.prepare(48000.0, 64);
-    CHECK(def.oversamplingFactor() == 8); // Live at the full drive range
+    CHECK(def.oversamplingFactor() == 8); // Live
 }
 
 TEST_CASE("DistortedReverb: loop with drive at maximum stays bounded below 4.0 over 60 s of noise", "[distorted][stability]") {
