@@ -1,8 +1,10 @@
 // Aliasing of the in-loop distortion (feature P3-DSP-015, BRIEF 6.2): the D-017 stepped sweep
-// (27 tones, 1 kHz to 20 kHz at 0 dBFS and 48 kHz, coherent 16384-point frame, every non-harmonic
-// bin up to 20 kHz counts) through DistortedReverb, for every render quality and both loop shapes,
-// at loop drives 1 to 31.6 (+30 dB) and at decays of 1 s and the largest the parameter allows
-// (FdnCore::kMaxDecay, 20 s). Reference must stay below -80 dBFS, Live and LiveHq below -60 dBFS,
+// (27 tones, 1 kHz to 20 kHz at 0 dBFS, coherent 16384-point frame, every non-harmonic bin up to
+// 20 kHz counts) through DistortedReverb, for every render quality and both loop shapes, at loop
+// drives 1 to 31.6 (+30 dB) and at decays of 1 s and the largest the parameter allows
+// (FdnCore::kMaxDecay, 20 s), at 44.1 kHz and 48 kHz (D-086: at 44.1 kHz the oversampler's
+// transition band starts at 18.4 kHz, inside the sweep), and for every feedback matrix the block
+// lets a caller choose (D-085). Reference must stay below -80 dBFS, Live and LiveHq below -60 dBFS,
 // with the loop oversampling that prepare() picks for the quality (DECISIONS D-076). Eco (2x) is
 // measured and reported but not gated, as in D-017.
 //
@@ -35,12 +37,29 @@ using namespace km::dsp;
 
 namespace {
 
-constexpr double kSr = 48000.0;
+constexpr double kSr = 48000.0;                 // the harness sanity checks
+constexpr double kRates[] = {44100.0, 48000.0}; // every gated case runs at both
 constexpr std::size_t kFrame = 16384;
 constexpr std::size_t kSettleFrames = 8; // 2^17 samples (2.7 s) before the first analysed frame
 constexpr std::size_t kBlock = 4096;
 constexpr double kTransientMarginDb = 20.0;
 constexpr float kMaxDecay = FdnCore::kMaxDecay;
+
+const char* matrixName(FdnMatrix m) { return m == FdnMatrix::Hadamard ? "Hadamard" : "Householder"; }
+
+/// True when DistortedReverb lets a caller choose the loop matrix (D-085). Every matrix it accepts
+/// is gated; without the setter the loop runs FdnCore's default, Hadamard.
+constexpr bool kMatrixSelectable = requires(DistortedReverb& d) { d.setMatrix(FdnMatrix::Householder); };
+
+std::vector<FdnMatrix> loopMatrices() {
+    if constexpr (kMatrixSelectable) return {FdnMatrix::Hadamard, FdnMatrix::Householder};
+    return {FdnMatrix::Hadamard};
+}
+
+template <class R>
+void selectMatrix([[maybe_unused]] R& d, [[maybe_unused]] FdnMatrix m) {
+    if constexpr (requires { d.setMatrix(m); }) d.setMatrix(m);
+}
 
 const char* shapeName(LoopShape s) {
     switch (s) {
@@ -63,10 +82,11 @@ struct Result {
 /// One tone through the loop, settled as described at the top. Returns the measured aliasing and
 /// the bound on the residual onset transient (dBFS), and whether the bound reached its target.
 template <class Prepare>
-void tone(std::size_t bin, LoopShape shape, float drive, float decay, Prepare prepare, double limitDbfs, Result& res,
-          double& aliased, double& transient, double& settleS) {
+void tone(double sr, FdnMatrix matrix, std::size_t bin, LoopShape shape, float drive, float decay, Prepare prepare, double limitDbfs,
+          Result& res, double& aliased, double& transient, double& settleS) {
     DistortedReverb r;
-    prepare(r);
+    prepare(r, sr);
+    selectMatrix(r, matrix);
     r.setShape(shape);
     r.setDrive(drive);
     r.setDecay(decay);
@@ -76,7 +96,7 @@ void tone(std::size_t bin, LoopShape shape, float drive, float decay, Prepare pr
     r.reset();
 
     // Per-frame decay of the linear loop and the frame lag m with r^m <= 1/2.
-    const double rFrame = std::pow(10.0, -3.0 * static_cast<double>(kFrame) / (kSr * static_cast<double>(decay)));
+    const double rFrame = std::pow(10.0, -3.0 * static_cast<double>(kFrame) / (sr * static_cast<double>(decay)));
     std::size_t m = 1;
     double rm = rFrame;
     while (rm > 0.5) {
@@ -85,7 +105,7 @@ void tone(std::size_t bin, LoopShape shape, float drive, float decay, Prepare pr
     }
     const double gainDb = 20.0 * std::log10(rm / (1.0 - rm));
     const std::size_t maxFrames = kSettleFrames + 1 +
-        static_cast<std::size_t>(std::ceil(2.5 * static_cast<double>(decay) * kSr / static_cast<double>(kFrame)));
+        static_cast<std::size_t>(std::ceil(2.5 * static_cast<double>(decay) * sr / static_cast<double>(kFrame)));
 
     std::vector<float> period(kFrame);
     for (std::size_t i = 0; i < kFrame; ++i)
@@ -103,7 +123,7 @@ void tone(std::size_t bin, LoopShape shape, float drive, float decay, Prepare pr
         if (k < kSettleFrames || k < m) continue;
         const float* g = f - m * kFrame;
         for (std::size_t i = 0; i < kFrame; ++i) diff[i] = f[i] - g[i];
-        aliased = km::test::aliasedEnergyDbfs(f, kFrame, bin, kSr);
+        aliased = km::test::aliasedEnergyDbfs(f, kFrame, bin, sr);
         transient = km::test::levelDbfs(diff.data(), kFrame) + gainDb;
         const double target = (std::isfinite(limitDbfs) ? limitDbfs : aliased) - kTransientMarginDb;
         if (transient < target) break;
@@ -112,21 +132,22 @@ void tone(std::size_t bin, LoopShape shape, float drive, float decay, Prepare pr
         res.converged = false;
         k = maxFrames - 1;
     }
-    settleS = static_cast<double>(k * kFrame) / kSr;
+    settleS = static_cast<double>(k * kFrame) / sr;
 }
 
 template <class Prepare>
-Result sweep(LoopShape shape, float drive, float decay, Prepare prepare, const char* label, double limitDbfs = HUGE_VAL) {
+Result sweep(double sr, FdnMatrix matrix, LoopShape shape, float drive, float decay, Prepare prepare, const char* label,
+             double limitDbfs = HUGE_VAL) {
     Result res;
-    for (std::size_t bin : km::test::sweepBins(kSr, kFrame)) {
+    for (std::size_t bin : km::test::sweepBins(sr, kFrame)) {
         double a = 0.0;
         double t = 0.0;
         double settleS = 0.0;
         const bool before = res.converged;
-        tone(bin, shape, drive, decay, prepare, limitDbfs, res, a, t, settleS);
+        tone(sr, matrix, bin, shape, drive, decay, prepare, limitDbfs, res, a, t, settleS);
         const double bound = dbAdd(a, t);
-        INFO(shapeName(shape) << ", " << label << ", drive " << drive << ", decay " << decay << " s, tone "
-                              << static_cast<double>(bin) * kSr / static_cast<double>(kFrame) << " Hz: " << a
+        INFO(shapeName(shape) << ", " << matrixName(matrix) << ", " << label << ", " << sr << " Hz, drive " << drive << ", decay "
+                              << decay << " s, tone " << static_cast<double>(bin) * sr / static_cast<double>(kFrame) << " Hz: " << a
                               << " dBFS aliased, residual transient below " << t << " dBFS after " << settleS << " s");
         if (std::isfinite(limitDbfs)) {
             CHECK(res.converged == before);
@@ -141,24 +162,29 @@ Result sweep(LoopShape shape, float drive, float decay, Prepare prepare, const c
 }
 
 void gate(RenderQuality q, const char* label, double limitDbfs, float decay, std::initializer_list<float> drives) {
-    for (LoopShape shape : {LoopShape::Tanh, LoopShape::HardClip}) {
-        for (float drive : drives) {
-            int factor = 0;
-            const Result r = sweep(
-                shape, drive, decay,
-                [&](DistortedReverb& d) {
-                    d.prepare(kSr, static_cast<int>(kBlock), q);
-                    factor = d.oversamplingFactor();
-                },
-                label, limitDbfs);
-            WARN(shapeName(shape) << ", " << label << " (" << factor << "x), drive " << drive << ", decay " << decay << " s: worst "
-                                  << r.worst << " dBFS, with the transient bound " << r.worstBound << " (residual transient below "
-                                  << r.worstTransient << ", longest settle " << r.longestSettleS << " s)");
-            if (std::isfinite(limitDbfs)) {
-                CHECK(r.converged);
-                CHECK(r.worstBound < limitDbfs);
-            } else {
-                CHECK(std::isfinite(r.worst));
+    for (double sr : kRates) {
+        for (FdnMatrix matrix : loopMatrices()) {
+            for (LoopShape shape : {LoopShape::Tanh, LoopShape::HardClip}) {
+                for (float drive : drives) {
+                    int factor = 0;
+                    const Result r = sweep(
+                        sr, matrix, shape, drive, decay,
+                        [&](DistortedReverb& d, double rate) {
+                            d.prepare(rate, static_cast<int>(kBlock), q);
+                            factor = d.oversamplingFactor();
+                        },
+                        label, limitDbfs);
+                    WARN(shapeName(shape) << ", " << matrixName(matrix) << ", " << label << " (" << factor << "x), " << sr
+                                          << " Hz, drive " << drive << ", decay " << decay << " s: worst " << r.worst
+                                          << " dBFS, with the transient bound " << r.worstBound << " (residual transient below "
+                                          << r.worstTransient << ", longest settle " << r.longestSettleS << " s)");
+                    if (std::isfinite(limitDbfs)) {
+                        CHECK(r.converged);
+                        CHECK(r.worstBound < limitDbfs);
+                    } else {
+                        CHECK(std::isfinite(r.worst));
+                    }
+                }
             }
         }
     }
@@ -200,8 +226,8 @@ TEST_CASE("DistortedReverb aliasing sweep: eco measured at 1 s and the maximum d
 
 TEST_CASE("DistortedReverb aliasing sweep: the metric sees the loop alias at too low a factor", "[aliasing][sweep][distorted]") {
     // Harness sanity: the loop at 4x and maximum drive (what Live ran before D-076).
-    const Result r = sweep(LoopShape::HardClip, DistortedReverb::kMaxDrive, 1.0f,
-                           [](DistortedReverb& d) { d.prepare(kSr, static_cast<int>(kBlock), 4, OversamplingFilter::LiveIir); },
+    const Result r = sweep(kSr, FdnMatrix::Hadamard, LoopShape::HardClip, DistortedReverb::kMaxDrive, 1.0f,
+                           [](DistortedReverb& d, double rate) { d.prepare(rate, static_cast<int>(kBlock), 4, OversamplingFilter::LiveIir); },
                            "forced 4x");
     INFO("HardClip, 4x, drive 31.6, decay 1 s: worst " << r.worst << " dBFS");
     CHECK(r.worst > -60.0);
@@ -214,8 +240,8 @@ TEST_CASE("DistortedReverb aliasing sweep: the settle leaves no transient in a l
     // gate (-20 dBFS measured); the convergence settle brings it 20 dB below that gate (-83 dBFS
     // measured, gated at -70 to leave room for other compilers). Run longer, the change between
     // frames stalls near -90 dBFS: a steady float rounding floor of the near-lossless 20 s loop.
-    const auto live = [](DistortedReverb& d) { d.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live); };
-    const Result r = sweep(LoopShape::Linear, 1.0f, kMaxDecay, live, "linear loop", -60.0);
+    const auto live = [](DistortedReverb& d, double rate) { d.prepare(rate, static_cast<int>(kBlock), RenderQuality::Live); };
+    const Result r = sweep(kSr, FdnMatrix::Hadamard, LoopShape::Linear, 1.0f, kMaxDecay, live, "linear loop", -60.0);
     WARN("Linear loop, live, decay 20 s: worst " << r.worst << " dBFS, residual transient below " << r.worstTransient
                                                  << ", longest settle " << r.longestSettleS << " s");
     CHECK(r.converged);
@@ -223,7 +249,7 @@ TEST_CASE("DistortedReverb aliasing sweep: the settle leaves no transient in a l
 
     // The old fixed settle at the same decay: one tone, the first analysed frame.
     DistortedReverb d;
-    live(d);
+    live(d, kSr);
     d.setShape(LoopShape::Linear);
     d.setDecay(kMaxDecay);
     d.setHfDamping(1.0f);
