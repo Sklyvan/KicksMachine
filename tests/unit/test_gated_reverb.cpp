@@ -1,7 +1,11 @@
 // GatedReverb (feature P3-DSP-016): 100% wet reverb, gate gain (an automation lane later; a
 // synthetic curve here), then oversampled distortion. Wet level below -40 dB during the punch,
 // above -6 dB after 80 ms, no zipper noise. DECISIONS D-077.
+#include "dsp/DcBlocker.h"
+#include "dsp/Denormals.h"
 #include "dsp/GatedReverb.h"
+#include "dsp/NonlinearStage.h"
+#include "dsp/Reverb.h"
 #include "ReverbUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -190,5 +194,85 @@ TEST_CASE("GatedReverb: a copy is an independent gated reverb", "[gated][copy]")
             g.process(x.data(), gain.data(), x.size());
         };
         CHECK(copyIsIndependent([&] { return make(type); }, proc, 4800, 9600));
+    }
+}
+
+// D-130: with the drive settled (no change since reset) GatedReverb is bit for bit the plain
+// chain with a fixed-drive shaper stage: reverb, open gate (exactly 1), NonlinearStage with
+// ShaperStage::setDrive, DcBlocker::processFlushed, flushTiny. The drive ramp costs nothing and
+// changes nothing when it is not moving.
+TEST_CASE("GatedReverb: a settled drive is bit-identical to the fixed-drive chain", "[gated][invariance]") {
+    for (RenderQuality q : {RenderQuality::Live, RenderQuality::Reference}) {
+        for (ReverbType type : {ReverbType::Fdn, ReverbType::Plate}) {
+            for (float drive : {1.0f, 4.0f, 8.0f}) {
+                INFO("quality " << static_cast<int>(q) << " type " << static_cast<int>(type) << " drive " << drive);
+                constexpr int kMax = 256;
+                GatedReverb g;
+                g.prepare(kSr, kMax, q);
+                g.reverb().setType(type);
+                g.reverb().setDecay(1.0f);
+                g.reverb().setHfDamping(0.5f);
+                g.setDrive(drive);
+                g.setGateGain(1.0f);
+                g.reset();
+
+                Reverb rv;
+                rv.prepare(kSr, kMax);
+                rv.setMix(1.0f);
+                rv.setType(type);
+                rv.setDecay(1.0f);
+                rv.setHfDamping(0.5f);
+                rv.reset();
+                NonlinearStage<ShaperStage<shape::Tanh>> dist;
+                dist.prepare(kSr, kMax, q);
+                dist.stage<0>().setDrive(drive);
+                DcBlocker dc;
+                dc.prepare(kSr, kMax);
+                dc.reset();
+
+                const auto x = syntheticKick(kSr, 0.5);
+                auto a = x;
+                auto b = x;
+                for (std::size_t i = 0; i < x.size(); i += kMax) {
+                    const std::size_t m = std::min<std::size_t>(kMax, x.size() - i);
+                    g.process(a.data() + i, m);
+                    const ScopedNoDenormals noDenormals;
+                    float* d = b.data() + i;
+                    rv.process(d, m);
+                    dist.process(d, m);
+                    dc.processFlushed(d, m);
+                    for (std::size_t k = 0; k < m; ++k) d[k] = flushTiny(d[k]);
+                }
+                CHECK(a == b);
+            }
+        }
+    }
+}
+
+TEST_CASE("GatedReverb: drive changes do not depend on the block size", "[gated][invariance]") {
+    for (ReverbType type : {ReverbType::Fdn, ReverbType::Plate}) {
+        const auto x = syntheticKick(kSr, 0.4);
+        const auto run = [&](std::size_t block) {
+            auto g = make(type);
+            std::vector<float> y = x;
+            const std::size_t changes[] = {4000, 4100, 9000};
+            const float drives[] = {8.0f, 3.0f, 1.5f};
+            std::size_t i = 0;
+            while (i < y.size()) {
+                for (std::size_t c = 0; c < 3; ++c)
+                    if (changes[c] == i) g->setDrive(drives[c]);
+                std::size_t end = std::min(y.size(), i + block);
+                for (std::size_t c : changes)
+                    if (c > i && c < end) end = c;
+                g->process(y.data() + i, end - i);
+                i = end;
+            }
+            return y;
+        };
+        const auto y0 = run(1);
+        for (std::size_t block : {17u, 64u, 1031u}) {
+            INFO("type " << static_cast<int>(type) << " block " << block);
+            CHECK(run(block) == y0);
+        }
     }
 }

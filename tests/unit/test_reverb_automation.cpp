@@ -12,8 +12,14 @@
 // sample by the test rounds off more). Both are far below a click: an unsmoothed step reads -28 to
 // -67 dBFS here. The loop shape is a choice with no ramp between values, so its reference is the larger
 // high-pass peak of the two shapes held steady over the same window.
+//
+// Absolute cap (D-130): every stepped change must also read at most -70 dBFS after the high-pass,
+// whatever its reference reads, so the bound does not rest on the implementation alone. The
+// GatedReverb drive (the tanh after the gate, outside any loop) is checked the same way, for both
+// reverb types, both directions, and small steps (2 to 2.2, 4 to 4.05) as well as large ones.
 #include "dsp/DistortedReverb.h"
 #include "dsp/FdnReverb.h"
+#include "dsp/GatedReverb.h"
 #include "dsp/PlateReverb.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -40,6 +46,7 @@ constexpr std::size_t kWindowStart = kChange - 256;
 constexpr double kHighPassHz = 4000.0;
 constexpr double kRatio = 2.0;  // +6 dB over the reference
 constexpr double kFloor = 1e-5; // -100 dBFS
+constexpr double kCap = 3.1622776601683794e-4; // -70 dBFS absolute cap on every stepped change
 
 /// 4th-order Butterworth high-pass: two RBJ biquads (Q 0.5412 and 1.3066), double precision.
 std::vector<double> highPass(const std::vector<float>& x, double fc) {
@@ -128,6 +135,7 @@ void checkSteps(const std::function<void(R&)>& make, const std::vector<Case<R>>&
         INFO(c.name << " " << c.from << " -> " << c.to << ": high-pass peak " << 20.0 * std::log10(std::max(step, 1e-12))
                     << " dBFS stepped, " << 20.0 * std::log10(std::max(ramp, 1e-12)) << " dBFS with the 10 ms ramp");
         CHECK(step <= kRatio * ramp + kFloor);
+        CHECK(step <= kCap);
     }
 }
 
@@ -158,6 +166,26 @@ void distortedBase(DistortedReverb& r) {
     r.setDampingFrequency(3000.0f);
     r.setModulation(0.0f, 0.7f);
     r.setMix(1.0f);
+}
+
+template <ReverbType T>
+void gatedBase(GatedReverb& r) {
+    r.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live);
+    r.reverb().setType(T);
+    r.reverb().setDecay(2.0f);
+    r.reverb().setHfDamping(0.5f);
+    r.reverb().setDampingFrequency(3000.0f);
+    r.setGateGain(1.0f);
+    r.setOutputGain(1.0f);
+}
+
+std::vector<Case<GatedReverb>> gatedDriveCases() {
+    using R = GatedReverb;
+    const auto drive = [](R& r, float v) { r.setDrive(v); };
+    return {
+        {"drive", drive, 1.0f, 8.0f}, {"drive", drive, 8.0f, 1.0f}, {"drive", drive, 2.0f, 2.2f},
+        {"drive", drive, 2.2f, 2.0f}, {"drive", drive, 4.0f, 4.05f}, {"drive", drive, 4.05f, 4.0f},
+    };
 }
 
 } // namespace
@@ -200,6 +228,11 @@ TEST_CASE("DistortedReverb: stepped drive and loop parameters make no click (smo
     checkSteps<R>(distortedBase, cases, 0.25f);
 }
 
+TEST_CASE("GatedReverb: a stepped drive makes no click (smoothed like a 10 ms ramp)", "[automation][gated][reverb]") {
+    SECTION("FDN") { checkSteps<GatedReverb>(gatedBase<ReverbType::Fdn>, gatedDriveCases(), 0.25f); }
+    SECTION("plate") { checkSteps<GatedReverb>(gatedBase<ReverbType::Plate>, gatedDriveCases(), 0.25f); }
+}
+
 TEST_CASE("DistortedReverb: a loop shape switch makes no click", "[automation][distorted][reverb]") {
     using R = DistortedReverb;
     const std::function<void(R&, float)> shape = [](R& r, float v) {
@@ -214,6 +247,7 @@ TEST_CASE("DistortedReverb: a loop shape switch makes no click", "[automation][d
              << ": high-pass peak " << 20.0 * std::log10(std::max(step, 1e-12)) << " dBFS switched, "
              << 20.0 * std::log10(std::max(steady, 1e-12)) << " dBFS for the larger steady shape");
         CHECK(step <= kRatio * steady + kFloor);
+        CHECK(step <= kCap);
     }
 }
 
