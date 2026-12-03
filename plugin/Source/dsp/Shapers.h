@@ -314,8 +314,10 @@ inline bool sameBits(double a, double b) noexcept {
 
 /// Second-order ADAA (reference renderer only, BRIEF 6.2). One sample of delay. Precision: the
 /// second divided difference of F2 amplifies its rounding error by about 4 / (dx01 * dx02), so at
-/// the ill-conditioning threshold (dx ~ 1e-5) the output error is about 1e-6 (-120 dB); for
-/// oversampled audio the steps are far larger and the error is negligible.
+/// the ill-conditioning threshold (dx ~ 1e-5 relative) the output error is about 1e-6 (-120 dB)
+/// for |x| <= 1 and about 4e-6 (-108 dB) above |x| = 1, where F2 grows like x^2 / 2 and the
+/// threshold step grows with |x| (measured, PR #7 review round 3); for oversampled audio the steps
+/// are far larger and the error is negligible.
 ///
 /// Flat tops (DECISIONS D-022): a saturated group outputs flat tops, so the next group sees long runs
 /// of identical or nearly identical oversampled values (a half-band cascade turns a constant into a

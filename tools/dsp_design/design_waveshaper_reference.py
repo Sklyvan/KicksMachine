@@ -13,8 +13,10 @@ extended long double; D-049). Two point sets per curve:
 - joins: every interval boundary b of the tables (and the series and closed-form switches) and the
   double just below it, so accuracy on both sides bounds the jump at every join.
 
-F2 is computed from the closed form at 50 digits and cross-checked against quadrature of F, so
-neither path is trusted alone. The atan curve uses the C++ constant c = pi / 2 rounded to double.
+F and F2 are computed from their closed forms at 50 digits and each is cross-checked by quadrature
+of the function below it (F against the curve f, F2 against F), so no closed form is trusted alone
+and none of them shares an assumption with the table generator. The atan curve uses the C++
+constant c = pi / 2 rounded to double.
 """
 
 from __future__ import annotations
@@ -33,6 +35,10 @@ MIN_EXP, MAX_EXP, SUB = -6, 9, 8  # must match design_waveshaper_tables.py
 C_ATAN = mp.mpf(math.pi / 2)
 
 
+def atan_f(x):
+    return mp.atan(C_ATAN * x) / C_ATAN  # shape::Atan::f
+
+
 def atan_F(x):  # noqa: N802
     u = C_ATAN * x
     return (u * mp.atan(u) - mp.log(1 + u * u) / 2) / C_ATAN**2
@@ -41,6 +47,10 @@ def atan_F(x):  # noqa: N802
 def atan_F2(x):  # noqa: N802
     u = C_ATAN * x
     return ((u * u - 1) / 2 * mp.atan(u) + u / 2 - u / 2 * mp.log(1 + u * u)) / C_ATAN**3
+
+
+def alg_f(x):
+    return x / mp.sqrt(1 + x * x)  # shape::Algebraic::f
 
 
 def alg_F(x):  # noqa: N802
@@ -75,15 +85,21 @@ def joins() -> list[float]:
     return out
 
 
-def table(points, F, F2) -> list[tuple[float, float, float]]:  # noqa: N803
+def integral(g, a: float, x):
+    """Integral of g from 0 to x (split at 1, 8 and 64 for large x)."""
+    return mp.quad(g, [0, x]) if a < 64 else mp.quad(g, [0, 1, 8, 64, x])
+
+
+def table(points, f, F, F2) -> list[tuple[float, float, float]]:  # noqa: N803
     rows = []
     for a in points:
         x = mp.mpf(a)
-        f2 = F2(x)
-        quad = mp.quad(F, [0, x]) if a < 64 else mp.quad(F, [0, 1, 8, 64, x])
-        if abs(quad - f2) > AGREE * abs(f2):
-            raise SystemExit(f"F2 closed form and quadrature disagree at a = {a!r}")
-        rows.append((a, to_double(F(x)), to_double(f2)))
+        f1, f2 = F(x), F2(x)
+        if abs(integral(f, a, x) - f1) > AGREE * abs(f1):
+            raise SystemExit(f"F closed form and quadrature of f disagree at a = {a!r}")
+        if abs(integral(F, a, x) - f2) > AGREE * abs(f2):
+            raise SystemExit(f"F2 closed form and quadrature of F disagree at a = {a!r}")
+        rows.append((a, to_double(f1), to_double(f2)))
     return rows
 
 
@@ -110,13 +126,13 @@ def main() -> None:
         "    double a, F, F2;",
         "};",
         "",
-        *emit("kAtanSweep", table(sw, atan_F, atan_F2)),
+        *emit("kAtanSweep", table(sw, atan_f, atan_F, atan_F2)),
         "",
-        *emit("kAtanJoins", table(jn, atan_F, atan_F2)),
+        *emit("kAtanJoins", table(jn, atan_f, atan_F, atan_F2)),
         "",
-        *emit("kAlgebraicSweep", table(sw, alg_F, alg_F2)),
+        *emit("kAlgebraicSweep", table(sw, alg_f, alg_F, alg_F2)),
         "",
-        *emit("kAlgebraicJoins", table(jn, alg_F, alg_F2)),
+        *emit("kAlgebraicJoins", table(jn, alg_f, alg_F, alg_F2)),
         "",
         "} // namespace km::test::waveshaper_reference",
         "",
