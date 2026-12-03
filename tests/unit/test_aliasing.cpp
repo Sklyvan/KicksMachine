@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <numbers>
 #include <vector>
 
@@ -39,8 +40,10 @@ constexpr Settings kLive{"live IIR 4x + ADAA1", 4, OversamplingFilter::LiveIir, 
 constexpr Settings kLiveHq{"live HQ IIR 8x + ADAA1", 8, OversamplingFilter::LiveIir, AdaaOrder::First};
 
 /// Runs the sweep and, if limitDbfs is finite, checks every tone; returns the worst aliased energy in dBFS.
+/// perTone, if given, receives the aliased energy of every tone in sweep order.
 template <typename Fn>
-double sweep(const char* shaperName, const Settings& s, float drive, double limitDbfs = HUGE_VAL) {
+double sweep(const char* shaperName, const Settings& s, float drive, double limitDbfs = HUGE_VAL,
+             std::vector<double>* perTone = nullptr) {
     NonlinearStage<ShaperStage<Fn>> chain;
     chain.template stage<0>().setDrive(drive);
     chain.setAdaaOrder(s.order);
@@ -59,6 +62,7 @@ double sweep(const char* shaperName, const Settings& s, float drive, double limi
         INFO(shaperName << ", " << s.name << ", drive " << drive << ", tone " << hz << " Hz: "
                         << a << " dBFS aliased");
         if (std::isfinite(limitDbfs)) CHECK(a < limitDbfs);
+        if (perTone) perTone->push_back(a);
         worst = std::max(worst, a);
     }
     return worst;
@@ -94,6 +98,58 @@ TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x cli
     const Settings ref4x{"reference FIR 4x + ADAA2", 4, OversamplingFilter::ReferenceFir, AdaaOrder::Second};
     const double adaaWorst = sweep<shape::Tanh>("Tanh", ref4x, 1.0f, -80.0);
     CHECK(adaaWorst < -80.0);
+}
+
+TEST_CASE("ADAA1 improves the live sweep over the naive shaper", "[aliasing][sweep][adaa1]") {
+    // P1-DSP-011, reading in D-026: "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB
+    // below non-ADAA output". Same NonlinearStage and D-017 sweep, drive 4 (+12 dB), live IIR 8x
+    // (D-018), AdaaOrder::First against AdaaOrder::None, worst tone against worst tone. Gated for
+    // the clipping shapers; per-tone margins, the sine fold, IIR 4x and the base rate are printed.
+    const Settings iir8None{"live IIR 8x, no ADAA", 8, OversamplingFilter::LiveIir, AdaaOrder::None};
+    const Settings iir8First{"live IIR 8x + ADAA1", 8, OversamplingFilter::LiveIir, AdaaOrder::First};
+    const Settings iir4None{"live IIR 4x, no ADAA", 4, OversamplingFilter::LiveIir, AdaaOrder::None};
+    const Settings iir4First{"live IIR 4x + ADAA1", 4, OversamplingFilter::LiveIir, AdaaOrder::First};
+    const Settings baseNone{"base rate, no ADAA", 1, OversamplingFilter::LiveIir, AdaaOrder::None};
+    const Settings baseFirst{"base rate + ADAA1", 1, OversamplingFilter::LiveIir, AdaaOrder::First};
+    constexpr float kDrive = 4.0f;
+
+    auto improvement = [&](auto shaper, const char* name, const Settings& off, const Settings& on) {
+        using Fn = decltype(shaper);
+        std::vector<double> offTones, onTones;
+        const double worstOff = sweep<Fn>(name, off, kDrive, HUGE_VAL, &offTones);
+        const double worstOn = sweep<Fn>(name, on, kDrive, HUGE_VAL, &onTones);
+        const auto bins = km::test::sweepBins(kSr, kFrame);
+        std::printf("%s, %s against %s, drive %.0f: worst %.1f dBFS -> %.1f dBFS, improvement %.1f dB\n", name,
+                    on.name, off.name, static_cast<double>(kDrive), worstOff, worstOn, worstOff - worstOn);
+        for (std::size_t i = 0; i < onTones.size() && i < bins.size(); ++i)
+            std::printf("    %8.1f Hz: %7.1f -> %7.1f dBFS (margin %5.1f dB)\n",
+                        static_cast<double>(bins[i]) * kSr / static_cast<double>(kFrame), offTones[i], onTones[i],
+                        offTones[i] - onTones[i]);
+        return worstOff - worstOn;
+    };
+
+    // Gate (IIR 8x).
+    const double hard = improvement(shape::HardClip{}, "HardClip", iir8None, iir8First);
+    const double th = improvement(shape::Tanh{}, "Tanh", iir8None, iir8First);
+    const double cubic = improvement(shape::Cubic{}, "Cubic", iir8None, iir8First);
+    const double od = improvement(shape::Overdrive{}, "Overdrive", iir8None, iir8First);
+    INFO("ADAA1 improvement at IIR 8x, drive 4: HardClip " << hard << " dB, Tanh " << th << " dB, Cubic " << cubic
+                                                          << " dB, Overdrive " << od << " dB");
+    CHECK(hard >= 20.0);
+    CHECK(th >= 20.0);
+    CHECK(cubic >= 20.0);
+    CHECK(od >= 20.0);
+
+    // Printed only (D-026): the sine fold, and the same comparison at IIR 4x and at the base rate.
+    (void)improvement(shape::SineFold{}, "SineFold", iir8None, iir8First);
+    for (const auto* pair : {&iir4None, &baseNone}) {
+        const Settings& on = pair == &iir4None ? iir4First : baseFirst;
+        (void)improvement(shape::HardClip{}, "HardClip", *pair, on);
+        (void)improvement(shape::Tanh{}, "Tanh", *pair, on);
+        (void)improvement(shape::Cubic{}, "Cubic", *pair, on);
+        (void)improvement(shape::Overdrive{}, "Overdrive", *pair, on);
+        (void)improvement(shape::SineFold{}, "SineFold", *pair, on);
+    }
 }
 
 TEST_CASE("ADAA2 improves the reference sweep over ADAA1", "[aliasing][sweep][adaa2]") {
