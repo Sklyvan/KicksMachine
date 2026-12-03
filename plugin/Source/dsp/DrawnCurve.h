@@ -34,6 +34,7 @@
 
 #include "dsp/NonlinearStage.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -71,6 +72,13 @@ public:
     /// stay near f'' * kStep; sharp corners read like their slope jump. Lets the live renderer
     /// policy pick the oversampling factor for a drawn curve (DECISIONS D-044).
     double maxSlopeBreak() const noexcept { return maxBreak_; }
+    /// Slope at the origin: the steeper of the two intervals that meet at x = 0 (a node). The
+    /// small-signal gain the live 8x switch counts (D-089, D-122).
+    double slopeAtOrigin() const noexcept {
+        constexpr std::size_t mid = kIntervals / 2;
+        const double l = n_[mid - 1].m, r = n_[mid].m;
+        return std::max(l < 0.0 ? -l : l, r < 0.0 ? -r : r);
+    }
 
     double f(double x) const noexcept {
         if (x > -1.0 && x < 1.0) {
@@ -189,7 +197,12 @@ namespace shape {
 /// Drawn curves may be asymmetric, so the group always gets a DC blocker.
 struct LutCurve {
     static constexpr bool kAsymmetric = true;
+    /// Bound over every drawable curve (|y| <= 4): a full-range step inside one table interval.
+    static constexpr double kSmallSignalGain = 8.0 / CurveTable::kStep;
     const CurveTable* table = nullptr;
+
+    /// Slope at the origin of the current table (identity: 1).
+    double smallSignalGain() const noexcept { return table ? table->slopeAtOrigin() : 1.0; }
 
     double f(double x) const noexcept { return table ? table->f(x) : x; }
     double F(double x) const noexcept { return table ? table->F(x) : 0.5 * x * x; }
@@ -229,7 +242,13 @@ public:
     bool hasSource() const noexcept { return source_ != nullptr; }
     void setOrder(AdaaOrder order) noexcept { stage_.setOrder(order); }
     AdaaOrder order() const noexcept { return stage_.order(); }
+    void lockOrder(bool locked = true) noexcept { stage_.lockOrder(locked); }
+    bool orderLocked() const noexcept { return stage_.orderLocked(); }
     void setDrive(float drive) noexcept { stage_.setDrive(drive); }
+    /// Slope at the origin of the current table, and that times the drive (D-089, D-122). The live
+    /// renderer still runs groups with kinked drawn curves in LiveHq (D-044, maxSlopeBreak()).
+    double shaperSlope() const noexcept { return stage_.shaperSlope(); }
+    double smallSignalGain() const noexcept { return stage_.smallSignalGain(); }
     void setOutputGain(float gain) noexcept { stage_.setOutputGain(gain); }
     int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
     /// Rate the stage runs at: prepares the DC blocker that follows the (asymmetric) curve.

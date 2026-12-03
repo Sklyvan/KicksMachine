@@ -17,11 +17,13 @@
 // blockers are feedback paths with decaying tails.
 //
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
-// Drive-aware policy (DECISIONS D-018, D-019): qualitySettings(quality, maxDrive) raises the factor
-// with the group's largest drive: live 4x up to +3 dB, 8x up to drive 16 (+24.1 dB), 16x above;
-// reference FIR 8x up to drive 16, FIR 16x above. prepare(sampleRate, maxBlock, quality, maxDrive)
-// applies it. The live 8x switch counts a shaper's slope at the origin as drive (D-089):
-// liveQualityFor<Fn>(drive), ShaperStage::smallSignalGain(), NonlinearStage::liveQuality().
+// Drive-aware policy (DECISIONS D-018, D-019, D-089, D-122): qualitySettings(quality, maxDrive)
+// raises the factor with the group's largest drive: live 4x up to +3 dB, 8x up to drive 16
+// (+24.1 dB), 16x above; reference FIR 8x up to drive 16, FIR 16x above. The live 4x to 8x switch
+// counts each shaper's slope at the origin as drive (D-089): liveQualityFor<Fn>(drive),
+// ShaperStage::smallSignalGain(), NonlinearStage::liveQuality() and
+// NonlinearStage::qualitySettingsFor(quality, maxDrive), which prepare(sampleRate, maxBlock,
+// settings) applies. prepare(sampleRate, maxBlock, quality, maxDrive) is the drive-only D-019 part.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): set that stage to
 // AdaaOrder::None. A stage at None, or one locked with lockOrder(), is locked: the group-wide
 // setAdaaOrder() and the quality presets of prepare() leave its order alone; only the stage's own
@@ -77,11 +79,20 @@ inline constexpr double kLiveHqGainThreshold = 1.4125375446227544;
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
 
-/// Slope of shape Fn at the origin (Fn::kSmallSignalGain, 1 if a shape does not declare it).
+/// Slope of shape Fn at the origin (Fn::kSmallSignalGain, 1 if a shape does not declare it). For a
+/// parameterised shape the constant is the largest slope over its parameter range (D-122).
 template <typename Fn>
 constexpr double smallSignalGain() noexcept {
     if constexpr (requires { Fn::kSmallSignalGain; }) return Fn::kSmallSignalGain;
     else return 1.0;
+}
+
+/// Slope at the origin of one shaper instance: its smallSignalGain() member (the slope for the
+/// current parameters) when it has one, else the type's constant (D-122).
+template <typename Fn>
+double smallSignalGain(const Fn& fn) noexcept {
+    if constexpr (requires(const Fn& f) { f.smallSignalGain(); }) return fn.smallSignalGain();
+    else return smallSignalGain<Fn>();
 }
 
 /// Live quality for an effective small-signal gain (|drive| times the shaper's own gain, D-089).
@@ -90,7 +101,8 @@ constexpr RenderQuality liveQualityForGain(double effectiveGain) noexcept {
 }
 
 /// Live quality for one shaper Fn at pre-gain `drive` (D-018 counting the shape's slope, D-089):
-/// HardClip at unity runs at 4x, Overdrive at unity (+12 dB) at 8x.
+/// HardClip at unity runs at 4x, Overdrive at unity (+12 dB) at 8x. Parameterised shapes count
+/// their steepest setting here; ShaperStage::smallSignalGain() counts the current one.
 template <typename Fn>
 constexpr RenderQuality liveQualityFor(float drive) noexcept {
     const double d = static_cast<double>(drive);
@@ -183,10 +195,13 @@ public:
     void setDrive(float drive) noexcept { drive_ = drive; }
     float drive() const noexcept { return static_cast<float>(effectiveDrive<Fn>(drive_)); } ///< effective drive
     void setOutputGain(float gain) noexcept { gain_ = gain; }
-    /// |drive| times the shape's slope at the origin: the gain D-018 compares with +3 dB (D-089).
+    /// Slope of the current shaper at the origin (its current parameters, D-122).
+    double shaperSlope() const noexcept { return km::dsp::smallSignalGain(fn_); }
+    /// |effective drive| times the shape's slope at the origin: the gain D-018 compares with +3 dB
+    /// (D-089). Folding shapers count their bounded effective drive (D-019).
     double smallSignalGain() const noexcept {
-        const double d = static_cast<double>(drive_);
-        return (d < 0.0 ? -d : d) * km::dsp::smallSignalGain<Fn>();
+        const double d = effectiveDrive<Fn>(static_cast<double>(drive_));
+        return (d < 0.0 ? -d : d) * shaperSlope();
     }
 
     void reset() noexcept {
@@ -276,7 +291,9 @@ public:
     }
 
     /// Applies a renderer quality with the drive-aware factor (D-019); `maxDrive` is the largest
-    /// linear drive any stage of the group gets during the render.
+    /// linear drive any stage of the group gets during the render. Drive only (D-019): it does not
+    /// count the shapers' slopes; prepare(sampleRate, maxBlock, qualitySettingsFor(quality,
+    /// maxDrive)) applies the slope-aware policy (D-089, D-122).
     ///
     /// The factor changes ONLY here (prepare allocates, so never on the audio thread): a drive
     /// that moves across a threshold during playback keeps the factor chosen at prepare. The engine
@@ -289,6 +306,24 @@ public:
     /// latency-matched across 8x and 16x (49 samples).
     void prepare(double sampleRate, int maxBlock, RenderQuality quality, double maxDrive) {
         apply(sampleRate, maxBlock, qualitySettings(quality, maxDrive));
+    }
+
+    /// Applies explicit settings: ADAA order on every unlocked shaper, then factor and filter.
+    void prepare(double sampleRate, int maxBlock, const QualitySettings& settings) {
+        apply(sampleRate, maxBlock, settings);
+    }
+
+    /// Drive-aware settings that count the shapers' slopes (D-089, D-122), allocation-free: those of
+    /// qualitySettings(quality, maxDrive), except that Live runs 8x when |maxDrive| times the
+    /// steepest shaper slope at the origin (current parameters) is above +3 dB. The 16x threshold
+    /// stays on the drive itself (D-019). Pass the result to prepare(sampleRate, maxBlock, settings).
+    QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
+        QualitySettings s = qualitySettings(quality, maxDrive);
+        const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
+        if (quality == RenderQuality::Live && s.factor == 4 &&
+            liveQualityForGain(d * maxShaperSlope()) == RenderQuality::LiveHq)
+            s.factor = 8;
+        return s;
     }
 
     void reset() noexcept {
@@ -332,6 +367,17 @@ private:
     static double stageGain(const S& s) noexcept {
         if constexpr (requires(const S& t) { t.smallSignalGain(); }) return s.smallSignalGain();
         else return 0.0;
+    }
+    /// A stage's shaper slope at the origin, or 0 for stages without one (linear blocks).
+    template <typename S>
+    static double stageSlope(const S& s) noexcept {
+        if constexpr (requires(const S& t) { t.shaperSlope(); }) return s.shaperSlope();
+        else return 0.0;
+    }
+    /// Steepest shaper slope at the origin in the group (1 when no stage reports one).
+    double maxShaperSlope() const noexcept {
+        const double m = std::apply([](const Stages&... s) { return std::max({0.0, stageSlope(s)...}); }, stages_);
+        return m > 0.0 ? m : 1.0;
     }
 
     void apply(double sampleRate, int maxBlock, const QualitySettings& q) {

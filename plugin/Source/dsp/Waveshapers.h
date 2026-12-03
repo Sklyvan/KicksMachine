@@ -10,6 +10,9 @@
 // numerical integration in tests/unit/test_waveshapers.cpp. Parameters are set from the control
 // side (per block) through ShaperStage::setShaper(), which keeps the ADAA state consistent.
 // Only `Diode` is asymmetric (kAsymmetric): NonlinearStage adds a DC blocker after it.
+// Every shaper declares kSmallSignalGain, its slope at the origin (D-089); a parameterised one
+// declares the largest slope over its parameter range and reports the slope of its current
+// parameters through smallSignalGain() (D-122).
 // DECISIONS D-040 (curve definitions) and D-041 (bitcrusher scope).
 
 #include "dsp/Shapers.h"
@@ -98,6 +101,7 @@ double oddF2(double x, Closed closedF2) noexcept {
 /// measured against mpmath), closed form beyond. No atan or log1p per call below 1024: the closed
 /// form costs both and was the hot loop of four atan groups at 16x (PR #7 review round 2).
 struct Atan {
+    static constexpr double kSmallSignalGain = 1.0;
     static constexpr double c = 0.5 * std::numbers::pi;
     /// Unscaled antiderivatives of atan(u): A = u atan u - ln(1 + u^2) / 2,
     /// A2 = (u^2 - 1)/2 atan u + u/2 - u/2 ln(1 + u^2) (A2' = A).
@@ -120,6 +124,7 @@ struct Atan {
 /// Algebraic soft clip x / sqrt(1 + x^2). F and F2 as for Atan (D-022): series, tables, closed form
 /// from 1024 on (the closed F2 costs an asinh per call).
 struct Algebraic {
+    static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return x / std::sqrt(1.0 + x * x); }
     /// sqrt(1 + x^2) - 1, written without cancellation near 0.
     static double FClosed(double x) noexcept {
@@ -139,8 +144,14 @@ struct Algebraic {
 /// Waveshaper with a selectable analytic curve (all odd). Per-sample switch, no virtual dispatch.
 struct Waveshaper {
     enum class Curve { Tanh, Atan, Algebraic, Cubic, HardClip };
+    /// Steepest curve at the origin: cubic, 1.5.
+    static constexpr double kSmallSignalGain = Cubic::kSmallSignalGain;
 
     void setCurve(Curve c) noexcept { curve = c; }
+    /// Slope at the origin of the current curve.
+    double smallSignalGain() const noexcept {
+        return curve == Curve::Cubic ? Cubic::kSmallSignalGain : 1.0; // tanh, atan, algebraic, hard clip: 1
+    }
 
     double f(double x) const noexcept {
         switch (curve) {
@@ -182,6 +193,7 @@ struct Waveshaper {
 /// harmonics and DC, hence kAsymmetric.
 struct Diode {
     static constexpr bool kAsymmetric = true;
+    static constexpr double kSmallSignalGain = 1.0; // both halves leave 0 with slope 1
 
     /// asymmetry in [0, 1]: 0 is a symmetric tanh, 1 lets the negative half reach -5.
     void setAsymmetry(double asymmetry) noexcept { a = 1.0 - 0.8 * std::clamp(asymmetry, 0.0, 1.0); }
@@ -198,6 +210,7 @@ struct Diode {
 /// smoother than the hard clip and, unlike the sine fold, never folds back.
 struct HalfSine {
     static constexpr double c = 0.5 * std::numbers::pi;
+    static constexpr double kSmallSignalGain = c; // +3.92 dB
 
     static double f(double x) noexcept { return std::abs(x) <= 1.0 ? std::sin(c * x) : detail::sgn(x); }
     /// (1 - cos(c s)) / c = 2 sin^2(c s / 2) / c for s = |x| <= 1; 1/c + (s - 1) beyond (even).
@@ -229,7 +242,12 @@ struct HalfSine {
 /// f = (1 - effect) clamp(x) + effect sign(x) g(|clamp(x)|): input clipped at 0 dBFS (the
 /// original's clip switch, always on so the output is bounded), odd, C1 at the knee.
 struct Inflator {
+    /// Slope at 0 is (1 - effect) + effect (1.5 + curve): largest at curve +50 %, effect 100 %.
+    static constexpr double kSmallSignalGain = 2.0;
+
     Inflator() noexcept { update(); }
+    /// Slope at the origin for the current curve and effect.
+    double smallSignalGain() const noexcept { return (1.0 - e_) + e_ * k1_; }
 
     /// curve in [-0.5, 0.5] (the original's -50..+50 %), effect in [0, 1] (dry/wet of the curve).
     void setCurve(double curve) noexcept {
@@ -292,6 +310,7 @@ private:
 /// integral of Phi1 over one period.
 struct Wavefolder {
     static constexpr bool kBoundedDrive = true; // drive maps to a bounded fold count (D-019)
+    static constexpr double kSmallSignalGain = 1.0; // the rising edge through 0, at every softness
 
     Wavefolder() noexcept { setSoftness(0.5); }
 
@@ -369,6 +388,9 @@ private:
 ///   F2 = x^3/6 - Q(x) q^2/24 - u^3/6   (u^2/2 integrates to q^3/24 per step)
 /// and beyond the clip point both continue with the constant level Q1 = Q(1).
 struct Bitcrusher {
+    /// The staircase is flat inside its first step; its gain is the chord slope over whole steps, 1.
+    static constexpr double kSmallSignalGain = 1.0;
+
     Bitcrusher() noexcept { setBits(8.0); }
 
     /// Registry mapping (DECISIONS D-020): the generic Character parameter 0..1 maps linearly to
