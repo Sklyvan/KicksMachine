@@ -1,4 +1,5 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+#include "dsp/FastMath.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
@@ -7,6 +8,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -84,6 +86,39 @@ static void BM_NonlinearStageTanh(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_NonlinearStageTanh)->Arg(0)->Arg(1)->Arg(2);
+
+// Fast math against std:: (P1-DSP-003): 128 float samples per iteration, the input buffer is
+// copied in fresh every iteration so each call sees the same spread of arguments.
+namespace {
+template <typename Fn>
+void runUnary(benchmark::State& state, float lo, float hi, bool logSpaced, Fn fn) {
+    std::vector<float> src(128), buf(128);
+    for (std::size_t i = 0; i < src.size(); ++i) {
+        const float t = static_cast<float>(i) / 127.0f;
+        src[i] = logSpaced ? lo * std::pow(hi / lo, t) : lo + (hi - lo) * t;
+    }
+    for (auto _ : state) {
+        buf = src;
+        for (float& v : buf) v = fn(v);
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+} // namespace
+
+static void BM_FastTanh(benchmark::State& s) { runUnary(s, -5.0f, 5.0f, false, [](float x) { return km::dsp::fastmath::tanh(x); }); }
+static void BM_StdTanh(benchmark::State& s) { runUnary(s, -5.0f, 5.0f, false, [](float x) { return std::tanh(x); }); }
+static void BM_FastExp2(benchmark::State& s) { runUnary(s, -10.0f, 10.0f, false, [](float x) { return km::dsp::fastmath::exp2(x); }); }
+static void BM_StdExp2(benchmark::State& s) { runUnary(s, -10.0f, 10.0f, false, [](float x) { return std::exp2(x); }); }
+static void BM_FastLog2(benchmark::State& s) { runUnary(s, 1.0e-3f, 1.0e3f, true, [](float x) { return km::dsp::fastmath::log2(x); }); }
+static void BM_StdLog2(benchmark::State& s) { runUnary(s, 1.0e-3f, 1.0e3f, true, [](float x) { return std::log2(x); }); }
+BENCHMARK(BM_FastTanh);
+BENCHMARK(BM_StdTanh);
+BENCHMARK(BM_FastExp2);
+BENCHMARK(BM_StdExp2);
+BENCHMARK(BM_FastLog2);
+BENCHMARK(BM_StdLog2);
 
 // One 2 s kick at 48 kHz rendered offline (background render budget: < 60 ms standard).
 static void BM_RenderKick2s(benchmark::State& state) {
