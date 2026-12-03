@@ -14,6 +14,7 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Why:** CI uses the real target compilers, so results are authoritative; nothing else is blocked.
 - **Revert:** once MSVC exists, `scripts/init.ps1` detects it and builds locally automatically.
 - **Update (same day):** Joan approved the portable LLVM-MinGW clang 23 toolchain. It lives in the git-ignored `.toolchains/` and builds the DSP core, engine, tests, render_cli and benchmarks locally (`build-clang/`). The plugin still builds only with MSVC (CI) until Build Tools are installed.
+- **Status (2026-12-03):** the update above that says the plugin builds only in CI predates the install and is superseded. Confirmed: Build Tools 2022 17.14 with the x64 VC tools and Windows 11 SDK 26100; `scripts\build.ps1 -Config Release` produces the VST3 with cl 19.44 and the fast ctest suite passes. CI stays the authority for macOS and the sanitizers.
 
 ## D-008 Repository object format is SHA-256
 - **Decision:** the GitHub repository was created with the SHA-256 object format, so the local repository was re-initialised with `--object-format=sha256` (Joan chose this over recreating the remote as SHA-1).
