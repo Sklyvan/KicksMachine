@@ -90,3 +90,19 @@ jobs:
           cmake --build build --parallel --target km_instr
       - name: Count instructions and compare with baseline (+10% fails)
         run: python bench/cachegrind_gate.py --exe build/bench/km_instr --baseline bench/instructions_baseline.json --max-regression 0.10
+
+  linux-quality-result:
+    name: linux quality result
+    needs: [sanitizers, cachegrind]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all quality jobs to succeed
+        shell: bash
+        env:
+          SAN: ${{ needs.sanitizers.result }}
+          CG: ${{ needs.cachegrind.result }}
+        run: |
+          echo "sanitizers=$SAN cachegrind=$CG"
+          [ "$SAN" = "success" ] && [ "$CG" = "success" ]
