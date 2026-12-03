@@ -11,7 +11,9 @@
 
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -197,6 +199,68 @@ static void BM_DiodeChainKick2s(benchmark::State& state) {
     state.counters["factor"] = g[0].oversampler().factor();
 }
 BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg(36)->Arg(48)->Unit(benchmark::kMillisecond);
+
+// ---- Real worst case of the drive-aware policy (PR #7 review round 2): drive 16.01, just above the
+// 16x threshold, where the shapers still spend most samples in the mid range |x| < 4 (the costly
+// one before the tanh tables). Arg 0: input, 0 full scale, 1 -20 dBFS, 2 full scale decaying with
+// tau 0.5 s. Arg 1: layout, 0 four diode groups in series, 1 four diode groups each fed the input,
+// 2 the mixed chain of BM_ShaperChainKick2s in series, 3 its groups each fed the input. Arg 2: 1
+// reference, 0 live. GATING: a reference case whose fastest iteration (counter best_ms; the
+// fastest, so other load on the machine does not count) exceeds the 150 ms per-kick budget
+// (BRIEF 9b) is labelled OVER BUDGET. Measure on an idle machine.
+static void BM_WorstCaseKick2s(benchmark::State& state) {
+    using namespace km::dsp;
+    constexpr double drive = 16.01;
+    const auto input = state.range(0), layout = state.range(1);
+    const RenderQuality q = state.range(2) == 1 ? RenderQuality::Reference : RenderQuality::Live;
+    std::array<NonlinearStage<ShaperStage<shape::Diode>>, 4> diodes;
+    NonlinearStage<ShaperStage<shape::Tanh>> g1;
+    NonlinearStage<ShaperStage<shape::Diode>> g2;
+    NonlinearStage<ShaperStage<shape::Wavefolder>> g3;
+    NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> g4;
+    for (auto& s : diodes) s.stage<0>().setDrive(static_cast<float>(drive));
+    g1.stage<0>().setDrive(static_cast<float>(drive));
+    g2.stage<0>().setDrive(static_cast<float>(drive));
+    g3.stage<0>().setDrive(static_cast<float>(drive));
+    g4.stage<0>().setDrive(static_cast<float>(drive));
+    for (auto& s : diodes) s.prepare(48000.0, 128, q, drive);
+    g1.prepare(48000.0, 128, q, drive);
+    g2.prepare(48000.0, 128, q, drive);
+    g3.prepare(48000.0, 128, q, drive);
+    g4.prepare(48000.0, 128, q, drive);
+    const double amp = input == 1 ? 0.1 : 1.0;
+    std::vector<float> kick(96000), buf(96000);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < kick.size(); ++i) {
+        const double t = static_cast<double>(i) / 48000.0;
+        phase += 2.0 * std::numbers::pi * (50.0 + 350.0 * std::exp(-t / 0.04)) / 48000.0;
+        kick[i] = static_cast<float>(amp * std::sin(phase) * (input == 2 ? std::exp(-t / 0.5) : 1.0));
+    }
+    const auto run = [&](auto& group, bool fresh) {
+        if (fresh) buf = kick;
+        for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
+    };
+    double best = 1e30;
+    for (auto _ : state) {
+        const auto t0 = std::chrono::steady_clock::now();
+        switch (layout) {
+        case 0: buf = kick; for (auto& s : diodes) run(s, false); break;
+        case 1: for (auto& s : diodes) run(s, true); break;
+        case 2: buf = kick; run(g1, false); run(g2, false); run(g3, false); run(g4, false); break;
+        default: run(g1, true); run(g2, true); run(g3, true); run(g4, true); break;
+        }
+        benchmark::DoNotOptimize(buf.data());
+        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+    state.counters["factor"] = g1.oversampler().factor();
+    state.counters["best_ms"] = best;
+    state.counters["budget_ms"] = q == RenderQuality::Reference ? 150.0 : 0.0;
+    if (q == RenderQuality::Reference && best > 150.0) state.SetLabel("OVER BUDGET: 150 ms per 2 s kick (BRIEF 9b)");
+}
+BENCHMARK(BM_WorstCaseKick2s)
+    ->ArgsProduct({{0, 1, 2}, {0, 1, 2, 3}, {1}})
+    ->Args({0, 1, 0})->Args({1, 1, 0})->Args({2, 1, 0})
+    ->Unit(benchmark::kMillisecond);
 
 // ---- Drawn curve (P3-DSP-005): LUT-integrated ADAA in a NonlinearStage, 128 base-rate samples.
 // Arg 0: live IIR 4x + ADAA1; 1: live HQ IIR 8x + ADAA1 (D-044); 2: reference FIR 8x + ADAA2.
