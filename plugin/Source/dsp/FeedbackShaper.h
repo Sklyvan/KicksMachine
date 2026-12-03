@@ -15,6 +15,8 @@
 // apply(d x) / d never raises the loop gain above the linear loop's. That makes the loop stable
 // for every drive: energy can only be removed.
 
+#include "dsp/SimdExact.h"
+
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -37,14 +39,16 @@ inline T clampv(T x, T lo, T hi) noexcept {
     }
 }
 
-/// Square root for float and for xsimd batches; IEEE correctly rounded on every path.
+/// Square root for float and for xsimd batches; IEEE correctly rounded on every path (D-131).
 template <class T>
 inline T sqrtv(T x) noexcept {
-    if constexpr (std::is_same_v<T, float>) {
-        return std::sqrt(x);
-    } else {
-        return sqrt(x);
-    }
+    return simd::sqrtExact(x);
+}
+
+/// Division for float and for xsimd batches; IEEE correctly rounded on every path (D-131).
+template <class T>
+inline T divv(T a, T b) noexcept {
+    return simd::divExact(a, b);
 }
 
 struct Linear {
@@ -63,7 +67,7 @@ struct Tanh {
         const T c2 = c * c;
         const T num = c * (T(135135.0f) + c2 * (T(17325.0f) + c2 * (T(378.0f) + c2)));
         const T den = T(135135.0f) + c2 * (T(62370.0f) + c2 * (T(3150.0f) + c2 * T(28.0f)));
-        return num / den;
+        return divv(num, den);
     }
 };
 
@@ -77,7 +81,7 @@ struct HardClip {
     static T apply(T x) noexcept {
         const T c = clampv(x, T(-64.0f), T(64.0f));
         const T c2 = c * c;
-        return c / sqrtv(sqrtv(T(1.0f) + c2 * c2));
+        return divv(c, sqrtv(sqrtv(T(1.0f) + c2 * c2)));
     }
 };
 

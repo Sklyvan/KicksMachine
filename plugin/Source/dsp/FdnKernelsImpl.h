@@ -9,6 +9,7 @@
 
 #include "dsp/FdnKernels.h"
 #include "dsp/FeedbackShaper.h"
+#include "dsp/SimdExact.h"
 
 #include <xsimd/xsimd.hpp>
 
@@ -152,7 +153,7 @@ inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* ou
             const B d = delay[v] + depth[v] * ls[v];
             const B fl = Ops::floor(d - half);
             const B frac = d - fl;
-            a[v] = (one - frac) / (one + frac);
+            a[v] = divExact(one - frac, one + frac); // correctly rounded on NEON too (D-131)
             Ops::storeInt(idx + v * L, fl);
         }
         // Gather the 2 taps of every line (delays m0 and m0 + 1; m0 >= 2).
