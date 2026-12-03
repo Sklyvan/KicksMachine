@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -230,7 +232,8 @@ BENCHMARK(BM_KickVoiceBlock64)
 // 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,
 // every layer held, so up to 13 repitched instances overlap, plus a second core during the 5 ms
 // crossfade after each note-on. Args: sample rate, quality, host block size, note-on interval in
-// ms, retrigger offset in 1/32 beats (150 BPM), amp hold in ms.
+// ms, retrigger offset in 1/32 beats, amp hold in ms (every layer), tempo in 1/10 BPM, punch amp
+// decay in ms (0: the default).
 // - Offset 1 (1/32 beat, 12.5 ms), hold 2000 ms: the hits share one render (D-084). Interval 53 ms
 //   is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding); 300 ms lets
 //   all 8 hits sound for the last 200 ms of each interval (full overlap).
@@ -239,15 +242,34 @@ BENCHMARK(BM_KickVoiceBlock64)
 //   2400 ms: the klaplong spacing of D-081, the hits span 1.4 s, so the 8th hit renders itself
 //   (before D-110 every hit did). Offset 32 (1 beat, 400 ms), interval 3600 ms: hits 2 to 4 replay
 //   the first, hits 5 to 8 render themselves, all overlapping (10 rendered instances).
+// - No hit can share: offset 32 (1 beat) at 43.9 BPM puts hit 2 at 65604 samples after hit 1 at
+//   48 kHz, past the 65504-sample limit, so all 8 hits render themselves. Hold 4000 ms and punch
+//   decay 8000 ms (the maxima) keep all 13 repitched streams sounding together; interval 12000 ms
+//   (PR #9 re-review, D-110).
 // Metric (BRIEF 9b): thread time per host block (note-on included), p99, as a share of the block
 // period. Counters: p50_pct, p99_pct, max_pct, p99_us, period_us. Manual time is the per-block
 // thread time. A fixed 20000 blocks per run (no short probe runs, so the gates see full runs).
 // Gates (D-083): p99 below 5% of a core for live at 48 kHz (BRIEF 9b live renderer per instance)
 // and below 50% of the block period at 192 kHz (dropout headroom). A failed gate reports its p50 /
 // p99 / max in the error text, because an errored run drops its counters, and makes km_bench exit
-// nonzero (main below; SkipWithError alone does not change the exit status).
+// nonzero (main below; SkipWithError alone does not change the exit status), unless
+// KM_BENCH_REPORT_ONLY=1 (bench.yml off the reference machine, D-140): then it reports and exits 0.
 namespace worst {
 std::atomic<int> overBudget{0};
+
+/// KM_BENCH_REPORT_ONLY=1: report over-budget runs but exit 0 (D-140).
+bool reportOnly() {
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t len = 0;
+    const bool on = _dupenv_s(&value, &len, "KM_BENCH_REPORT_ONLY") == 0 && value != nullptr && std::strcmp(value, "1") == 0;
+    std::free(value);
+    return on;
+#else
+    const char* value = std::getenv("KM_BENCH_REPORT_ONLY");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+#endif
+}
 } // namespace worst
 
 static void BM_KickVoiceWorstCase(benchmark::State& state) {
@@ -258,6 +280,8 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     const auto interval = static_cast<std::size_t>(std::lround(1e-3 * static_cast<double>(state.range(3)) * sr));
     const auto offsetBeats = static_cast<float>(state.range(4)) / 32.0f;
     const auto holdMs = static_cast<float>(state.range(5));
+    const double bpm = 0.1 * static_cast<double>(state.range(6));
+    const auto punchDecayMs = static_cast<float>(state.range(7));
     const auto blocksPerNote = std::max<std::size_t>(1, (interval + block / 2) / block);
     ParamValues p;
     for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
@@ -272,11 +296,12 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     p.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
     p.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
     p.set(pid::retrig(pid::RetrigSlot::OffsetBeats), offsetBeats);
+    if (punchDecayMs > 0.0f) p.set(pid::layer(pid::Layer::Punch, pid::LayerSlot::AmpDecay), punchDecayMs);
     p.set(pid::kDeclickMs, 5.0f);
     auto voice = std::make_unique<KickVoice>();
     voice->prepare(sr, 512, quality);
     voice->setParams(p);
-    voice->setTempo(150.0);
+    voice->setTempo(bpm);
     std::vector<float> buf(block);
     // Two note intervals of warm-up so the measured blocks start in the repeating pattern.
     for (std::size_t b = 0; b < 2 * blocksPerNote; ++b) {
@@ -319,12 +344,14 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_KickVoiceWorstCase)
-    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}, {1}, {2000}})
-    ->Args({48000, 3, 64, 300, 1, 2000})->Args({192000, 3, 64, 300, 1, 2000})
+    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}, {1}, {2000}, {1500}, {0}})
+    ->Args({48000, 3, 64, 300, 1, 2000, 1500, 0})->Args({192000, 3, 64, 300, 1, 2000, 1500, 0})
     // Hits beyond the shared-hit history render themselves (D-110): 1/2 beat and 1 beat apart.
-    ->ArgsProduct({{48000}, {1}, {64, 128}, {2400}, {16}, {4000}})
-    ->ArgsProduct({{48000}, {1}, {64, 128}, {3600}, {32}, {4000}})
-    ->Args({192000, 1, 64, 2400, 16, 4000})->Args({192000, 1, 64, 3600, 32, 4000})
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {2400}, {16}, {4000}, {1500}, {0}})
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {3600}, {32}, {4000}, {1500}, {0}})
+    ->Args({192000, 1, 64, 2400, 16, 4000, 1500, 0})->Args({192000, 1, 64, 3600, 32, 4000, 1500, 0})
+    // No hit can share: 1 beat at 43.9 BPM, maximum hold and decay (D-110).
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {12000}, {32}, {4000}, {439}, {8000}})
     ->Iterations(20000)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 int main(int argc, char** argv) {
@@ -333,8 +360,11 @@ int main(int argc, char** argv) {
     benchmark::RunSpecifiedBenchmarks();
     benchmark::Shutdown();
     if (const int n = worst::overBudget.load(); n > 0) {
-        std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase run(s) over the live budget (D-083)\n", n);
-        return 1;
+        // Off the reference machine (i5-12400F) the gates are report only (bench.yml, D-140).
+        const bool report = worst::reportOnly();
+        std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase run(s) over the live budget (D-083)%s\n", n,
+                     report ? "; KM_BENCH_REPORT_ONLY=1, exit 0" : "");
+        return report ? 0 : 1;
     }
     return 0;
 }
