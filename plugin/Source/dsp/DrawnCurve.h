@@ -284,10 +284,12 @@ public:
     bool hasSource() const noexcept { return source_ != nullptr; }
     /// Order API forwarded to the inner ShaperStage (P1-DSP-013, D-129): order() is the order
     /// process() runs, the requested one capped by limitOrder(), which NonlinearStage::prepare()
-    /// sets from the filter family (First on the live IIR, Second on the reference FIR).
+    /// sets from the filter family (First on the live IIR, Second on the reference FIR). The cap
+    /// takes the group's OrderCapKey, forwarded as given (StageOrderProtocol, PR #15).
     void setOrder(AdaaOrder order) noexcept { stage_.setOrder(order); }
     AdaaOrder order() const noexcept { return stage_.order(); }
-    void limitOrder(AdaaOrder highest) noexcept { stage_.limitOrder(highest); }
+    AdaaOrder requestedOrder() const noexcept { return stage_.requestedOrder(); }
+    void limitOrder(const OrderCapKey& key, AdaaOrder highest) noexcept { stage_.limitOrder(key, highest); }
     void lockOrder(bool locked = true) noexcept { stage_.lockOrder(locked); }
     bool orderLocked() const noexcept { return stage_.orderLocked(); }
     bool presetsKeepOrder() const noexcept { return stage_.presetsKeepOrder(); }
