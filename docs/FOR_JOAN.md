@@ -47,4 +47,4 @@ The pineapple-banana mascot is a vector placeholder in `plugin/Resources/mascot.
 
 ## 6. Quiet machine for a reference benchmark run (optional, when asked)
 
-The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict. On this machine the Logitech Options+ background agent (`logioptionsplus_agent`) holds about one core. Before a reference benchmark run, quit Logitech Options+ (tray icon, Quit, or end `logioptionsplus_agent` in Task Manager) and restart it afterwards. Agents never stop it themselves.
+The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict (no other process above about 2% of a core). During the round-5 measurements a background desktop utility held about one core. Before a reference benchmark run, close background applications that use CPU (check Task Manager, sorted by CPU) and restart them afterwards. Agents never stop your processes themselves.
