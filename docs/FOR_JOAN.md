@@ -44,3 +44,7 @@ You review by ear after the build is done. Start with `docs/LISTENING_TODO.md` (
 ## 5. Mascot artwork
 
 The pineapple-banana mascot is a vector placeholder in `plugin/Resources/mascot.svg`. Replace that one file with the real artwork (SVG preferred, same name).
+
+## 6. Quiet machine for a reference benchmark run (optional, when asked)
+
+The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict. On this machine the Logitech Options+ background agent (`logioptionsplus_agent`) holds about one core. Before a reference benchmark run, quit Logitech Options+ (tray icon, Quit, or end `logioptionsplus_agent` in Task Manager) and restart it afterwards. Agents never stop it themselves.

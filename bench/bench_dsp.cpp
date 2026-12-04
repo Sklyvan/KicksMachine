@@ -245,8 +245,8 @@ BENCHMARK(BM_KickVoiceBlock64)
 //   the first, hits 5 to 8 render themselves, all overlapping (10 rendered instances).
 // - No hit can share: offset 32 (1 beat) at 43.9 BPM puts hit 2 at 65604 samples after hit 1 at
 //   48 kHz, past the 65504-sample limit, so all 8 hits render themselves. Hold 4000 ms and decay
-//   8000 ms (the maxima) on every layer keep the 5 layers sounding until hit 8 has started (9.6 s
-//   after the note), so all 13 repitched streams render together, each pulling 2 base samples per
+//   8000 ms (the maxima) on every layer keep the 5 layers sounding until hit 8 has started (8 beats,
+//   10.9 s after the note), so all 13 repitched streams render together, each pulling 2 base samples per
 //   output sample (+12 st): 26 at the peak. Interval 12000 ms (PR #9 re-review, D-110, D-112).
 //   The setup checks that peak (base samples pulled per output over 4096-sample windows of the
 //   warm-up) and fails the run if the configuration is lighter, so the gate cannot lose load.

@@ -282,9 +282,15 @@ private:
     /// consecutive calls read back exactly what the previous call stored (no partial overlaps).
     /// Each lane computes its tap as the scalar form does, b * v on the branch grid (Z) and
     /// (b + g * d) * v off it, with tap index c - first; lanes outside 0..taps-1 read the kernel's
-    /// zero padding and add +0 or -0, which leaves the slot unchanged: a slot starts at +0 and a
-    /// round-to-nearest sum is -0 only when both terms are, so a slot is never -0. Outputs before
-    /// the start (c < 0) do not exist and are skipped.
+    /// zero padding and add +0 or -0, which leaves the slot unchanged unless the slot is -0. A slot
+    /// starts at +0, and with IEEE results a round-to-nearest sum is -0 only when both terms are.
+    /// Under flush-to-zero (ScopedNoDenormals) a negative sum below 2^-126 is flushed to -0; that
+    /// needs both terms at most 2^-103 in magnitude (about 1e-31: the sum is exact there, and only
+    /// a term below 2^-103 has a step finer than 2^-126), and a +0 from a pad lane then turns it
+    /// into +0. Only the sign of a zero changes, and the same lanes touch the same slots in the same
+    /// order for any block size or prefetch split (the vectors sit on the output index), so the
+    /// output stays deterministic and block-size independent. Outputs before the start (c < 0) do
+    /// not exist and are skipped.
     template <int K, bool Z0, bool Z1>
     void addTaps(int taps, const Tap& t0, const Tap& t1) noexcept {
         using B = FloatBatch; // pinned architecture (SimdArch.h), not the including file's default
