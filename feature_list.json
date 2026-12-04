@@ -1800,7 +1800,7 @@
         "Notch spacing equals f0 for k=1 within 1% across notes F1 to C3",
         "Thiran static delay accuracy within 0.01 sample; feedback stable for gain up to 0.95"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-007",
