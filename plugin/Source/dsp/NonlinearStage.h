@@ -86,10 +86,13 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// (drive 16.01): BM_WorstCaseKick2s runs four reference groups of every shaper type and fails
 /// above a 120 ms shaper share of the 150 ms budget per 2 s kick (D-022). The tanh family's
 /// noisy flat tops broke it at 16x (up to 138 ms), so the shape-aware qualitySettingsFor keeps the
-/// reference at FIR 8x for groups of only that family (D-121; 71 ms at worst). The per-stage
-/// qualitySettingsForStages (D-124) also exempts shapers that stay linear (a clipper behind a
-/// tanh), and a group can opt in (D-126). Gate method (D-125): thread CPU time, best of 11,
-/// re-measured before a case counts as over. Still over: [diode 0.5, hard clip] at 16x (BLOCKERS).
+/// reference at FIR 8x when a tanh-family shaper is the only shaper of its group outside its
+/// exactly linear range (D-121; 71 ms at worst). The per-stage qualitySettingsForStages (D-124)
+/// exempts shapers that stay linear (a clipper behind a tanh), and a group can opt in (D-126, for a
+/// shaper curved from the origin only). Above drive 16 a group may hold at most one shaper outside
+/// its linear range (D-139, NonlinearStage::checkLayout()); the rejected layouts stay in the gate
+/// on its known-over list (bench/BenchGate.h). Gate method (D-125): thread CPU time, best of 11,
+/// re-measured before a case counts as over.
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
 
@@ -334,10 +337,15 @@ public:
     }
     /// True when the argument (inputPeak x |effective drive|) stays inside the shape's exactly linear
     /// range, linearUpTo() (HardClip: 1), so the stage adds no aliasing there (D-124). NaN: false.
-    bool linearOver(double inputPeak) const noexcept {
-        const double arg = magnitude(inputPeak) * magnitude(effectiveDrive<Fn>(drive_));
+    bool linearOver(double inputPeak) const noexcept { return linearOverAt(inputPeak, drive_); }
+    /// The same at a given nominal drive instead of the current one (qualitySettingsFor()).
+    bool linearOverAt(double inputPeak, double drive) const noexcept {
+        const double arg = magnitude(inputPeak) * magnitude(effectiveDrive<Fn>(drive));
         return arg <= km::dsp::linearUpTo(fn_);
     }
+    /// The current shape's exactly linear range, linearUpTo(): 1 for a clipper, 0 for a shape
+    /// curved from the origin. The D-126 group opt-in stands in only where it is 0 (D-139).
+    double linearRange() const noexcept { return km::dsp::linearUpTo(fn_); }
     /// Argument rule (D-123): true when the argument (inputPeak x |effective drive|) can pass the
     /// shape's argumentSwitchLevel() (the drawn curve's end corner at +-1), or is NaN. Shapes
     /// without one: always false.
@@ -397,6 +405,40 @@ template <typename S>
 constexpr bool stageIsAsymmetric() noexcept {
     if constexpr (requires { S::kAsymmetric; }) return S::kAsymmetric;
     else return false;
+}
+
+/// D-139 (orchestrator decision, PR #7 round 5): above drive 16 at most this many shapers of one
+/// oversampling group may be outside their exactly linear range. Two such shapers miss the -80
+/// dBFS kick-band gate even at FIR 16x ([diode 0.5 d, unity hard clip] -76.6 dBFS at drive 63.1;
+/// [tanh d, tanh d] -78.0 at 16.01) and cost more than the 120 ms shaper share; splitting them
+/// into two oversampling pairs is worse (about -40 dBFS). The rule lifts only when both the cost
+/// is inside the share and a chain kick-band gate at -80 dBFS passes (docs/BLOCKERS.md).
+inline constexpr int kMaxShapersOutsideLinearAbove16 = 1;
+
+/// Why a group layout is or is not supported (D-139).
+enum class GroupLayoutReason {
+    Supported,               ///< nothing above drive 16, or at most one shaper outside its linear range
+    SeveralNonlinearAbove16, ///< some argument above 16 and two or more shapers outside their linear range
+    NonFinite,               ///< a NaN or infinite level, gain or argument (fail safe)
+};
+
+/// Result of the D-139 layout rule: the reason plus the walk's two inputs, for the engine's log.
+struct GroupLayoutCheck {
+    GroupLayoutReason reason;
+    int shapersOutsideLinearRange; ///< shapers whose argument can leave their exactly linear range
+    bool above16;                  ///< some shaper's argument (level reaching it x |drive|) above 16
+    constexpr bool supported() const noexcept { return reason == GroupLayoutReason::Supported; }
+};
+
+/// The D-139 rule from the stage walk's results (NonlinearStage::checkLayout() computes them).
+/// The engine (P3-ENG-AA01) must call checkLayout() for every group it builds, with every stage at
+/// the top of its drive range, and either reject a layout that is not supported or cap its drives
+/// at 16. It must never split the group into two oversampling pairs.
+constexpr GroupLayoutCheck groupLayoutSupported(bool above16, int shapersOutsideLinearRange, bool nonFinite) noexcept {
+    GroupLayoutReason r = GroupLayoutReason::Supported;
+    if (nonFinite) r = GroupLayoutReason::NonFinite;
+    else if (above16 && shapersOutsideLinearRange > kMaxShapersOutsideLinearAbove16) r = GroupLayoutReason::SeveralNonlinearAbove16;
+    return {r, shapersOutsideLinearRange, above16};
 }
 
 template <typename... Stages>
@@ -495,61 +537,73 @@ public:
     /// when the level carried through the group as in liveQuality(), with every shaper at maxDrive
     /// (current parameters and output gains), drives any shaper above its switch level. The 16x
     /// threshold stays on the drive itself (D-019). Pass the result to prepare(sampleRate,
-    /// maxBlock, settings). Reference: FIR 8x instead of 16x above drive 16 when every shaper of the
-    /// group opts in (the tanh family, D-121) or the group is opted in (D-126); linear stages do not
-    /// count.
+    /// maxBlock, settings). Reference above drive 16: FIR 8x instead of 16x only when, with every
+    /// shaper at maxDrive and the level carried through the group, at most one shaper leaves its
+    /// exactly linear range (D-139) and that shaper keeps FIR 8x (the tanh family, D-121), or is
+    /// curved from the origin in a group that is opted in (D-126). A clipper at maxDrive above 1
+    /// leaves its linear range, so the opt-in never applies to a group with one. Linear stages do
+    /// not count.
     QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
         QualitySettings s = qualitySettings(quality, maxDrive);
         const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
         if (quality == RenderQuality::Live && s.factor == 4 && (anyStageOverAt(d) || carriedHqAt(d))) s.factor = 8;
-        if (quality == RenderQuality::Reference && s.factor == 16 && (groupFir8x_ || everyShaperKeepsReference8x()))
-            s.factor = 8;
+        if (quality == RenderQuality::Reference && s.factor == 16 && referenceKeeps8xAt(d)) s.factor = 8;
         return s;
     }
 
     /// Group opt-in to reference FIR 8x above drive 16 (D-126; D-121 extended to one group layout,
-    /// orchestrator decision PR #7 round 4): every shaper of the group then counts as keeping 8x,
-    /// in qualitySettingsFor() and qualitySettingsForStages(). Live qualities and the NaN fail-safe
-    /// are unchanged. Set it ONLY for a layout that the kick-band gate and the 8x ratchet test
-    /// cover (test_aliasing_kick_band.cpp); today [waveshaper atan, unity hard clip]. The engine
-    /// sets it per layout (P3-ENG-AA01). Off by default; control side, before prepare.
+    /// orchestrator decision PR #7 round 4): it stands in for a shaper's own D-121 opt-in, and only
+    /// for a shaper curved from the origin (linearRange() 0). A shaper with a linear range (a
+    /// clipper) that leaves it still forces 16x, and two shapers outside their linear range force
+    /// 16x whatever the flag (PR #7 round 5, D-139). Applies in qualitySettingsFor() and
+    /// qualitySettingsForStages(). Live qualities and the NaN fail-safe are unchanged. Set it ONLY
+    /// for a layout that the kick-band gate and the 8x ratchet test cover
+    /// (test_aliasing_kick_band.cpp); today [waveshaper atan, unity hard clip]. The engine sets it
+    /// per layout (P3-ENG-AA01). Off by default; control side, before prepare.
     void setReferenceFir8xAtHighDrive(bool on) noexcept { groupFir8x_ = on; }
     bool referenceFir8xAtHighDrive() const noexcept { return groupFir8x_; }
 
     /// Per-stage settings (D-124), allocation-free: each shaper at its CURRENT drive, which the
     /// caller sets to the top of that stage's own range before calling. The level is carried
-    /// through the group as in liveQuality() (exact peak(), output gains, linear peak gains), and
-    /// each shaper's argument is the level reaching it x |nominal drive|. Then:
+    /// through the group from `inputPeak` (default 1 = 0 dBFS, as liveQuality()) with exact peak(),
+    /// output gains and linear peak gains, and each shaper's argument is the level reaching it x
+    /// |nominal drive|. Then:
     ///  - Live and LiveHq: 16x when some shaper's argument is above 16 (D-019 per stage).
-    ///  - Reference: when some shaper's argument is above 16, 16x unless every shaper either keeps
-    ///    FIR 8x (D-121) or stays inside its exactly linear range for the level reaching it
-    ///    (linearUpTo(): a hard clip that cannot clip, |argument| <= 1, is a moving average under
-    ///    ADAA2 and adds no aliasing), or the group is opted in (D-126). A clipper that CAN clip
-    ///    counts even below 16: fed an already broadband signal it aliases at 8x (measured:
-    ///    [diode 0.5 at drive 16.01, unity hard clip] at FIR 8x reads -73.9 dBFS in the kick band).
-    ///  - Live below that: 8x when liveQuality() picks LiveHq or some shaper's argument is above
-    ///    +3 dB (D-018 per stage), else 4x. Eco: 2x.
-    /// A NaN or infinite level, gain or argument picks 16x (fail safe). For a single shaper this is
-    /// exactly qualitySettingsFor(quality, its drive) (tested).
-    QualitySettings qualitySettingsForStages(RenderQuality quality) const noexcept {
+    ///  - Reference: when some shaper's argument is above 16, FIR 8x only when at most one shaper
+    ///    leaves its exactly linear range for the level reaching it (D-139; linearUpTo(): a hard
+    ///    clip that cannot clip, |argument| <= 1, is a moving average under ADAA2 and adds no
+    ///    aliasing) and that shaper keeps FIR 8x (D-121), or is curved from the origin in a group
+    ///    that is opted in (D-126); else 16x. A layout with two shapers outside their linear range
+    ///    gets 16x here and is rejected by checkLayout() (D-139). A clipper that CAN clip counts
+    ///    even below 16: fed an already broadband signal it aliases at 8x (measured: [diode 0.5
+    ///    at drive 16.01, unity hard clip] at FIR 8x reads -73.9 dBFS in the kick band).
+    ///  - Live below that: 8x when liveQuality(inputPeak) picks LiveHq or some shaper's argument is
+    ///    above +3 dB (D-018 per stage), else 4x. Eco: 2x.
+    /// A NaN or infinite input peak, level, gain or argument picks 16x (fail safe). For a single
+    /// shaper this is exactly qualitySettingsFor(quality, its drive) (tested).
+    QualitySettings qualitySettingsForStages(RenderQuality quality, double inputPeak = 1.0) const noexcept {
         QualitySettings s = qualitySettings(quality);
         if (quality == RenderQuality::Eco) return s;
-        StageWalk w{{1.0, 1.0, false}, false, false, false, false};
-        std::apply([&w](const Stages&... st) { (visitStage(st, w), ...); }, stages_);
-        constexpr double kMax = std::numeric_limits<double>::max();
-        if (!(w.c.level <= kMax) || !(w.c.composite <= kMax)) w.nonFinite = true;
-        if (w.nonFinite) {
-            w.c.hq = true;
-            w.over16 = true;
-        }
+        const StageWalk w = walkStages(inputPeak);
         if (quality == RenderQuality::Reference) {
-            s.factor = (w.nonFinite || (w.over16 && w.needs16 && !groupFir8x_)) ? 16 : 8;
+            const bool keeps8x = !w.needs16 && w.outside <= kMaxShapersOutsideLinearAbove16;
+            s.factor = (w.nonFinite || (w.over16 && !keeps8x)) ? 16 : 8;
         } else if (w.over16) {
             s.factor = 16;
         } else if (quality == RenderQuality::Live) {
             s.factor = (w.c.hq || w.overDrive3dB) ? 8 : 4;
         }
         return s;
+    }
+
+    /// The D-139 layout rule for this group, allocation-free: the walk of qualitySettingsForStages()
+    /// (every shaper at its CURRENT drive, set by the caller to the top of its range, from
+    /// `inputPeak`) fed to groupLayoutSupported(). Above drive 16 at most one shaper may leave its
+    /// exactly linear range; the engine (P3-ENG-AA01) rejects a group that is not supported or caps
+    /// its drives at 16, and never splits it into two oversampling pairs.
+    GroupLayoutCheck checkLayout(double inputPeak = 1.0) const noexcept {
+        const StageWalk w = walkStages(inputPeak);
+        return groupLayoutSupported(w.over16, w.outside, w.nonFinite);
     }
 
     void reset() noexcept {
@@ -701,15 +755,49 @@ private:
             visitLevel(s, c);
         }
     }
-    /// What qualitySettingsForStages() carries: the liveQuality() walk plus the per-stage D-019 and
-    /// D-018 drive checks on each shaper's argument.
+    /// The shape's exactly linear range for the opt-in rule: linearRange() when the stage has one,
+    /// else 0 (curved from the origin).
+    template <typename S>
+    static double stageLinearRange(const S& s) noexcept {
+        if constexpr (requires(const S& t) { t.linearRange(); }) return s.linearRange();
+        else return 0.0;
+    }
+    /// Counts one shaper for the reference 8x rule above drive 16 (D-121, D-126, D-139): a shaper
+    /// inside its exactly linear range adds nothing; one outside counts, and needs 16x unless it
+    /// keeps FIR 8x on its own or the group opt-in stands in for it (curved from the origin only).
+    template <typename S>
+    static void countOutsideLinear(const S& s, bool linear, bool groupFir8x, int& outside, bool& needs16) noexcept {
+        if (linear) return;
+        ++outside;
+        bool keeps8x = false;
+        if constexpr (requires(const S& t) { t.referenceFir8xAtHighDrive(); }) keeps8x = s.referenceFir8xAtHighDrive();
+        if (groupFir8x && stageLinearRange(s) == 0.0) keeps8x = true;
+        if (!keeps8x) needs16 = true;
+    }
+
+    /// What qualitySettingsForStages() and checkLayout() carry: the liveQuality() walk plus the
+    /// per-stage D-019 and D-018 drive checks on each shaper's argument and the D-139 count.
     struct StageWalk {
         ChainLevel c;
+        bool groupFir8x;   // the D-126 opt-in of the group
         bool over16;       // some shaper's argument above 16
-        bool needs16;      // some shaper neither keeps reference FIR 8x (D-121) nor stays linear
+        int outside;       // shapers outside their exactly linear range (D-139)
+        bool needs16;      // some shaper outside its linear range that does not keep FIR 8x
         bool overDrive3dB; // some shaper's argument above +3 dB (D-018)
         bool nonFinite;    // a NaN or infinite argument, level or gain: 16x whatever the opt-ins
     };
+    StageWalk walkStages(double inputPeak) const noexcept {
+        const double in = magnitude(inputPeak);
+        StageWalk w{{in, in, false}, groupFir8x_, false, 0, false, false, false};
+        std::apply([&w](const Stages&... st) { (visitStage(st, w), ...); }, stages_);
+        constexpr double kMax = std::numeric_limits<double>::max();
+        if (!(in <= kMax) || !(w.c.level <= kMax) || !(w.c.composite <= kMax)) w.nonFinite = true;
+        if (w.nonFinite) {
+            w.c.hq = true;
+            w.over16 = true;
+        }
+        return w;
+    }
     template <typename S>
     static void visitStage(const S& s, StageWalk& w) noexcept {
         if constexpr (isShaperStage<S>()) {
@@ -718,28 +806,40 @@ private:
             const double arg = w.c.level * drive;
             if (!(arg <= std::numeric_limits<double>::max())) w.nonFinite = true;
             if (!(arg <= kSixteenXAboveDrive)) w.over16 = true;
-            bool exempt = false;
-            if constexpr (requires(const S& t) { t.referenceFir8xAtHighDrive(); }) exempt = s.referenceFir8xAtHighDrive();
-            if constexpr (requires(const S& t) { t.linearOver(1.0); }) exempt = exempt || s.linearOver(w.c.level);
-            if (!exempt) w.needs16 = true;
+            bool linear = false;
+            if constexpr (requires(const S& t) { t.linearOver(1.0); }) linear = s.linearOver(w.c.level);
+            countOutsideLinear(s, linear, w.groupFir8x, w.outside, w.needs16);
             if (!(arg <= kLiveHqAboveDrive)) w.overDrive3dB = true;
         }
         visitLevel(s, w.c);
     }
 
-    /// True when the group has a shaper and every shaper keeps reference FIR 8x above drive 16
-    /// (D-121). A shaper stage without referenceFir8xAtHighDrive() does not.
-    bool everyShaperKeepsReference8x() const noexcept {
-        bool any = false, all = true;
-        forEachConst([&any, &all](const auto& s) {
-            if constexpr (isShaperStage<std::remove_cvref_t<decltype(s)>>()) {
-                any = true;
-                bool ok = false;
-                if constexpr (requires { s.referenceFir8xAtHighDrive(); }) ok = s.referenceFir8xAtHighDrive();
-                all = all && ok;
-            }
-        });
-        return any && all;
+    /// qualitySettingsFor()'s reference 8x rule above drive 16: every shaper at nominal drive
+    /// `drive`, the level carried as in carriedHqAt(); true when at most one shaper leaves its
+    /// exactly linear range and it keeps FIR 8x (D-121, D-126, D-139). Not finite: false.
+    struct DriveWalk {
+        ChainLevel c;
+        int outside;
+        bool needs16;
+    };
+    bool referenceKeeps8xAt(double drive) const noexcept {
+        DriveWalk w{{1.0, 1.0, false}, 0, false};
+        const bool groupFir8x = groupFir8x_;
+        std::apply([&w, drive, groupFir8x](const Stages&... s) { (visitLinearAt(s, drive, groupFir8x, w), ...); },
+                   stages_);
+        constexpr double kMax = std::numeric_limits<double>::max();
+        if (!(w.c.level <= kMax) || !(w.c.composite <= kMax)) return false;
+        return !w.needs16 && w.outside <= kMaxShapersOutsideLinearAbove16;
+    }
+    template <typename S>
+    static void visitLinearAt(const S& s, double drive, bool groupFir8x, DriveWalk& w) noexcept {
+        if constexpr (isShaperStage<S>()) {
+            bool linear = false;
+            if constexpr (requires(const S& t) { t.linearOverAt(1.0, 1.0); }) linear = s.linearOverAt(w.c.level, drive);
+            else if constexpr (requires(const S& t) { t.linearOver(1.0); }) linear = s.linearOver(w.c.level);
+            countOutsideLinear(s, linear, groupFir8x, w.outside, w.needs16);
+        }
+        visitLevelAt(s, drive, w.c);
     }
     /// True when any shaper on its own (full-scale input) at nominal drive `drive` is above its
     /// switch level: the per-stage slope rule (D-089, D-122). Linear stages do not count.

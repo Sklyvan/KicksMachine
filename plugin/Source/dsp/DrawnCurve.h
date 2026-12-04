@@ -314,6 +314,8 @@ public:
     }
     bool argumentOver(double inputPeak) const noexcept { return stage_.argumentOver(inputPeak); }
     bool linearOver(double inputPeak) const noexcept { return stage_.linearOver(inputPeak); }
+    bool linearOverAt(double inputPeak, double drive) const noexcept { return stage_.linearOverAt(inputPeak, drive); }
+    double linearRange() const noexcept { return stage_.linearRange(); }
     bool argumentOverAt(double inputPeak, double drive) const noexcept { return stage_.argumentOverAt(inputPeak, drive); }
     int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
     /// Rate the stage runs at: prepares the DC blocker that follows the (asymmetric) curve.

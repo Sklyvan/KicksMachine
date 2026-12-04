@@ -742,12 +742,17 @@ TEST_CASE("groups above drive 16 with two shapers outside their linear range are
     CHECK(withDc.checkLayout().supported());
     withDc.stage<0>().setOutputGain(0.55f);
     CHECK_FALSE(withDc.checkLayout().supported());
-    // Nothing above drive 16: any layout is supported (16x is not reached).
+    // Nothing above drive 16: any layout is supported (16x is not reached). The second diode sees
+    // up to 2 (the first diode stage's DC blocker), so its drive 4 gives an argument of 8.
     NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::Diode>> mild;
     mild.stage<0>().setShaper(half);
     mild.stage<1>().setShaper(half);
     mild.stage<0>().setDrive(16.0f);
-    mild.stage<1>().setDrive(16.0f);
+    mild.stage<1>().setDrive(4.0f);
+    CHECK(mild.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    mild.stage<1>().setDrive(9.0f); // argument about 18: rejected
+    CHECK_FALSE(mild.checkLayout().supported());
+    mild.stage<1>().setDrive(4.0f);
     const GroupLayoutCheck m = mild.checkLayout();
     CHECK(m.supported());
     CHECK_FALSE(m.above16);
@@ -872,11 +877,14 @@ auto atanClipSetup = [](WsClip& g, double d) {
 };
 
 // Two shapers outside their linear range above drive 16 (PR #7 round 5): 16x by the policy and
-// rejected by D-139. Ratchet bounds (dBFS, kAbove16 order): measured on clang in PR #7 round 5,
-// plus 0.2 dB, rounded up to 0.1 dB (at most 0.3 dB of slack).
-constexpr std::array<double, 5> kRatchetDiodeTanhKick{-120.4, -116.7, -79.0, -69.7, -66.4};
-constexpr std::array<double, 5> kRatchetDiodeDiodeKick{-79.2, -73.1, -71.5, -65.7, -61.5};
-constexpr std::array<double, 5> kRatchetTanhTanhKick{-77.8, -74.1, -73.7, -66.0, -63.0};
+// rejected by D-139. Ratchet bounds (dBFS, kAbove16 order): measured on clang in PR #7 round 5
+// (two decimals), rounded up to 0.1 dB, plus 0.2 dB (0.2 to 0.31 dB of slack, inside the 0.5 dB
+// allowance). Measured: [diode 0.5, tanh unity] -120.56 / -116.87 / -79.15 / -69.90 / -66.62;
+// [diode 0.5, diode 0.5] -79.42 / -73.30 / -71.73 / -65.87 / -61.71; [tanh, tanh] -77.96 / -74.27
+// / -73.93 / -66.17 / -63.23 (the reviewer's figures agree).
+constexpr std::array<double, 5> kRatchetDiodeTanhKick{-120.3, -116.6, -78.9, -69.6, -66.4};
+constexpr std::array<double, 5> kRatchetDiodeDiodeKick{-79.2, -73.0, -71.5, -65.6, -61.5};
+constexpr std::array<double, 5> kRatchetTanhTanhKick{-77.7, -74.0, -73.7, -65.9, -63.0};
 
 using DiodeTanh = NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::Tanh>>;
 using DiodeDiode = NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::Diode>>;
@@ -934,7 +942,7 @@ TEST_CASE("splitting a rejected layout into two oversampling pairs is worse than
           "[aliasing][sweep][kick-band]") {
     // PR #7 round 5 measured about -40 dBFS in the kick band for [diode asymmetry 0.5 d] and
     // [unity hard clip] in two oversampling pairs. Reproduced here: the diode runs in its own pair
-    // (FIR 16x, its per-stage setting), its base-rate output goes through a second pair holding
+    // (FIR 8x, its per-stage setting, D-121), its base-rate output goes through a second pair holding
     // the clipper at FIR 8x (its per-stage setting for a full-scale input) and at FIR 16x. Printed
     // per drive; each split must read worse than the one-pair group at 16x, which is why D-139
     // rejects or caps a layout and never splits it.
@@ -952,7 +960,7 @@ TEST_CASE("splitting a rejected layout into two oversampling pairs is worse than
             a.stage<0>().setShaper(half);
             a.stage<0>().setDrive(static_cast<float>(d));
             const QualitySettings sa = a.qualitySettingsForStages(RenderQuality::Reference);
-            REQUIRE(sa.factor == 16);
+            REQUIRE(sa.factor == 8); // a lone diode keeps FIR 8x (D-121)
             a.prepare(kSr, static_cast<int>(kBlock), sa);
             Clip b;
             QualitySettings sb = b.qualitySettingsForStages(RenderQuality::Reference);
