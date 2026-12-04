@@ -40,6 +40,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 
@@ -90,6 +91,14 @@ public:
         const double l = f(-m), r = f(m);
         return std::max({peakWithin_[k], l < 0.0 ? -l : l, r < 0.0 ? -r : r});
     }
+    /// Steepest |slope| over |x| <= a (D-123): every table interval that meets [-a, a], a running
+    /// maximum outwards from the origin. Beyond +-1 the curve is flat, so a >= 1 (or NaN) reads the
+    /// whole table. Never below slopeAtOrigin().
+    double maxSlopeWithin(double a) const noexcept {
+        const double m = a < 0.0 ? -a : a;
+        if (!(m < 1.0)) return slopeWithin_.back();
+        return slopeWithin_[static_cast<std::size_t>(m / kStep)]; // exact: kStep is a power of two
+    }
 
     double f(double x) const noexcept {
         if (x > -1.0 && x < 1.0) {
@@ -136,6 +145,9 @@ private:
     std::array<Node, kIntervals + 1> n_{};
     /// peakWithin_[k]: largest |f| over the nodes within k intervals of the origin.
     std::array<double, kIntervals / 2 + 1> peakWithin_{};
+    /// slopeWithin_[k]: largest |slope| over the intervals k or fewer intervals from the origin
+    /// (intervals mid - 1 - k to mid + k).
+    std::array<double, kIntervals / 2> slopeWithin_{};
     double maxBreak_ = 0.0;
 };
 
@@ -222,6 +234,15 @@ struct LutCurve {
     /// 8x switch level of the current table: min(+3 dB, slope at the origin), the level at which the
     /// argument reaches the corner at +-1 (D-089). Kinks inside the table are D-044's concern.
     double liveHqSwitchLevel() const noexcept { return std::min(kLiveHqGainThreshold, smallSignalGain()); }
+    /// Argument rule (D-123): the live renderer runs 8x once |argument| can pass 1, the corner into
+    /// the flat ends, whatever the slope at the origin (a dead zone or a flat-centred curve has
+    /// slope 0 there, so the level rule above cannot see it). The identity has no corner.
+    double argumentSwitchLevel() const noexcept {
+        return table ? 1.0 : std::numeric_limits<double>::infinity();
+    }
+    /// Steepest slope over |x| <= a (identity: 1): the composite small-signal gain counts it instead
+    /// of the slope at the origin, so a flat centre does not zero it (D-123).
+    double maxSlopeWithin(double a) const noexcept { return table ? table->maxSlopeWithin(a) : 1.0; }
 
     double f(double x) const noexcept { return table ? table->f(x) : x; }
     double F(double x) const noexcept { return table ? table->F(x) : 0.5 * x * x; }
@@ -279,6 +300,13 @@ public:
     double outputPeak(double inputPeak) const noexcept { return stage_.outputPeak(inputPeak); }
     double smallSignalGainAt(double drive) const noexcept { return stage_.smallSignalGainAt(drive); }
     double outputPeakAt(double inputPeak, double drive) const noexcept { return stage_.outputPeakAt(inputPeak, drive); }
+    /// Composite gain and argument rule of the current table (D-123), forwarded.
+    double compositeGain(double inputPeak) const noexcept { return stage_.compositeGain(inputPeak); }
+    double compositeGainAt(double inputPeak, double drive) const noexcept {
+        return stage_.compositeGainAt(inputPeak, drive);
+    }
+    bool argumentOver(double inputPeak) const noexcept { return stage_.argumentOver(inputPeak); }
+    bool argumentOverAt(double inputPeak, double drive) const noexcept { return stage_.argumentOverAt(inputPeak, drive); }
     int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
     /// Rate the stage runs at: prepares the DC blocker that follows the (asymmetric) curve.
     void prepare(double rate, int maxBlock) noexcept { stage_.prepare(rate, maxBlock); }

@@ -23,7 +23,7 @@
 // Those levels hold for one shaper; a chain also carries the composite small-signal gain
 // (NonlinearStage::liveQuality(), D-089). The slope is a proxy for how hard a curve is driven: it
 // fails for curves with zero slope at the origin (x^3) or a jump there; such a shape needs its
-// own drive rule before it is added.
+// own drive rule before it is added (the drawn curve has one: argument and reachable slope, D-123).
 // Shapers are small value types: parameterless ones use static members, parameterised ones
 // (Waveshapers.h, DrawnCurve.h) const members; Adaa1/Adaa2 hold an instance and call through it.
 // For a parameterised shaper kSmallSignalGain is the steepest slope over its parameter range, and

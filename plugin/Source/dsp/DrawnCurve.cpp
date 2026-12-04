@@ -61,6 +61,12 @@ void CurveTable::integrate() noexcept {
         run = std::max({run, std::abs(n_[mid - k].f), std::abs(n_[mid + k].f)});
         peakWithin_[k] = run;
     }
+    // Running maximum of |slope| over the intervals, outwards from the origin (maxSlopeWithin()).
+    double steep = 0.0;
+    for (std::size_t k = 0; k < mid; ++k) {
+        steep = std::max({steep, std::abs(n_[mid - 1 - k].m), std::abs(n_[mid + k].m)});
+        slopeWithin_[k] = steep;
+    }
     n_[kIntervals].F = F;
     n_[kIntervals].F2 = F2;
     // Largest slope break inside the drawn range (the joins to the flat extensions beyond +-1 are a

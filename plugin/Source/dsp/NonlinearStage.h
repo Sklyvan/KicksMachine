@@ -249,6 +249,30 @@ public:
         if constexpr (kAsymmetric) return p * HighRateDcBlocker::peakGain();
         else return p;
     }
+    /// Factor this stage puts on the composite small-signal gain for inputs of peak `inputPeak`
+    /// (output gain excluded): |effective drive| x slope. A shape with maxSlopeWithin(a) counts the
+    /// steepest slope over the argument range it can reach instead of the slope at the origin
+    /// (D-123: a dead zone or a flat-centred drawn curve), so the factor is never below
+    /// smallSignalGain(); every other shape gives smallSignalGain() exactly.
+    double compositeGain(double inputPeak) const noexcept { return compositeGainAt(inputPeak, drive_); }
+    double compositeGainAt(double inputPeak, double drive) const noexcept {
+        const double d = magnitude(effectiveDrive<Fn>(drive));
+        if constexpr (requires(const Fn& f) { f.maxSlopeWithin(1.0); })
+            return d * fn_.maxSlopeWithin(magnitude(inputPeak) * d);
+        else return d * shaperSlope();
+    }
+    /// Argument rule (D-123): true when the argument (inputPeak x |effective drive|) can pass the
+    /// shape's argumentSwitchLevel() (the drawn curve's end corner at +-1), or is NaN. Shapes
+    /// without one: always false.
+    bool argumentOver(double inputPeak) const noexcept { return argumentOverAt(inputPeak, drive_); }
+    bool argumentOverAt(double inputPeak, double drive) const noexcept {
+        if constexpr (requires(const Fn& f) { f.argumentSwitchLevel(); }) {
+            const double arg = magnitude(inputPeak) * magnitude(effectiveDrive<Fn>(drive));
+            return !(arg <= fn_.argumentSwitchLevel());
+        } else {
+            return false;
+        }
+    }
 
     void reset() noexcept {
         adaa1_.reset();
@@ -469,10 +493,15 @@ private:
     static void visitLevel(const S& s, ChainLevel& c) noexcept {
         if constexpr (isShaperStage<S>()) {
             const double g = s.smallSignalGain(); // |drive| x slope
+            double gc = g;                         // composite factor (D-123: steepest reachable slope)
+            if constexpr (requires(const S& t) { t.compositeGain(1.0); }) gc = s.compositeGain(c.level);
+            if constexpr (requires(const S& t) { t.argumentOver(1.0); }) {
+                if (s.argumentOver(c.level)) c.hq = true;
+            }
             if (liveQualityForGain(c.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) c.hq = true;
-            if (liveQualityForGain(c.composite * g, kLiveHqGainThreshold) == RenderQuality::LiveHq) c.hq = true;
+            if (liveQualityForGain(c.composite * gc, kLiveHqGainThreshold) == RenderQuality::LiveHq) c.hq = true;
             c.level = s.outputPeak(c.level);
-            c.composite *= g * magnitude(static_cast<double>(s.outputGain()));
+            c.composite *= gc * magnitude(static_cast<double>(s.outputGain()));
         } else {
             if constexpr (requires(const S& t) { t.peakGain(); }) {
                 c.level *= s.peakGain();
@@ -508,10 +537,15 @@ private:
                           t.liveHqSwitchLevel();
                       }) {
             const double g = s.smallSignalGainAt(drive); // |drive| x slope
+            double gc = g;
+            if constexpr (requires(const S& t) { t.compositeGainAt(1.0, 1.0); }) gc = s.compositeGainAt(c.level, drive);
+            if constexpr (requires(const S& t) { t.argumentOverAt(1.0, 1.0); }) {
+                if (s.argumentOverAt(c.level, drive)) c.hq = true;
+            }
             if (liveQualityForGain(c.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) c.hq = true;
-            if (liveQualityForGain(c.composite * g, kLiveHqGainThreshold) == RenderQuality::LiveHq) c.hq = true;
+            if (liveQualityForGain(c.composite * gc, kLiveHqGainThreshold) == RenderQuality::LiveHq) c.hq = true;
             c.level = s.outputPeakAt(c.level, drive);
-            c.composite *= g * magnitude(static_cast<double>(s.outputGain()));
+            c.composite *= gc * magnitude(static_cast<double>(s.outputGain()));
         } else {
             visitLevel(s, c);
         }
@@ -538,6 +572,9 @@ private:
             if constexpr (requires { s.smallSignalGainAt(1.0); s.liveHqSwitchLevel(); }) {
                 if (liveQualityForGain(s.smallSignalGainAt(drive), s.liveHqSwitchLevel()) == RenderQuality::LiveHq)
                     hq = true;
+            }
+            if constexpr (requires { s.argumentOverAt(1.0, 1.0); }) {
+                if (s.argumentOverAt(1.0, drive)) hq = true;
             }
         });
         return hq;
