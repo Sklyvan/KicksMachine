@@ -7,10 +7,15 @@
 //    clean state, from an FTZ-only state and with nested guards. Each starting state clears the
 //    sticky exception flags, and an inexact division inside the scope changes the register, so a
 //    destructor that restored only the flush bits, or restored only when they differ, fails.
+//    The no-flush-bits, already-flushed and nested sections also start with one sticky flag other
+//    than inexact already set (ZE, divide by zero, bit 2), so a destructor that drops the flags
+//    that were set before the guard (writes previous & ~0x3F) fails the exit check too.
 //    x86: MXCSR holds both control and sticky flags; the inexact flag (PE, bit 5) is asserted set
-//    inside the scope and cleared again after exit. arm64: the flags live in FPSR, which the
-//    guard neither saves nor restores (it promises FPCR only, D-154), so an inexact operation
-//    cannot change FPCR; there the test asserts the FPCR word, which is what the guard promises.
+//    inside the scope and cleared again after exit, and the preset ZE flag is asserted set inside
+//    the scope and still set after exit. arm64: the flags live in FPSR, which the guard neither
+//    saves nor restores (it promises FPCR only, D-154), so there is no flag to preset and an
+//    inexact operation cannot change FPCR; there the test asserts the FPCR word, which is what
+//    the guard promises.
 // 3. Every block process() call holds the guard itself (D-154): a subnormal input never reaches a
 //    block's feedback state, even when the caller holds no guard.
 
@@ -41,13 +46,20 @@ namespace {
 #if KM_HAS_SSE_CSR
 constexpr fpenv::Word kStickyFlags = 0x003Fu; // MXCSR IE DE ZE OE UE PE (bits 0 to 5)
 constexpr fpenv::Word kInexactFlag = 0x0020u; // MXCSR PE (bit 5)
+constexpr fpenv::Word kPresetFlag = 0x0004u;  // MXCSR ZE (bit 2): set before the guard, must survive
 #else
 constexpr fpenv::Word kStickyFlags = 0; // arm64: sticky flags live in FPSR, not in FPCR
+constexpr fpenv::Word kPresetFlag = 0;
 #endif
 
 /// The start state for a restore section: `w` with every sticky exception flag cleared, so a flag
 /// raised inside the guard's scope shows up as a change of the whole word.
 fpenv::Word withoutFlags(fpenv::Word w) { return w & ~kStickyFlags; }
+
+/// The start state for a section that also checks flags set before the guard survive it: `w` with
+/// every sticky flag cleared except ZE (x86). ZE is not raised by anything inside the scope, so
+/// only a destructor that writes back the saved flags keeps it.
+fpenv::Word withPresetFlag(fpenv::Word w) { return withoutFlags(w) | kPresetFlag; }
 
 /// An inexact float division the compiler cannot fold (volatile operands and result). Raises the
 /// x86 inexact flag; on arm64 it raises FPSR.IXC, outside the guarded register.
@@ -58,10 +70,13 @@ void raiseInexact() {
     (void)q;
 }
 
-/// Asserts the inexact operation above changed the register inside the guard's scope (x86).
+/// Asserts the inexact operation above changed the register inside the guard's scope, and that
+/// the flag preset before the guard is still set there (x86).
 void checkInexactRaised() {
 #if KM_HAS_SSE_CSR
-    CHECK((fpenv::read() & kInexactFlag) == kInexactFlag);
+    const fpenv::Word w = fpenv::read();
+    CHECK((w & kInexactFlag) == kInexactFlag);
+    CHECK((w & kPresetFlag) == kPresetFlag);
 #endif
 }
 
@@ -159,7 +174,7 @@ TEST_CASE("denormal guard sets the flush bits and restores the previous state", 
     const fpenv::Word original = fpenv::read();
 
     SECTION("from a state with no flush bits") {
-        const fpenv::Word clean = withoutFlags(original & ~fpenv::kFlushBits);
+        const fpenv::Word clean = withPresetFlag(original & ~fpenv::kFlushBits);
         fpenv::write(clean);
         {
             const ScopedNoDenormals guard;
@@ -171,7 +186,7 @@ TEST_CASE("denormal guard sets the flush bits and restores the previous state", 
             raiseInexact();
             checkInexactRaised();
         }
-        CHECK(fpenv::read() == clean); // the whole word: flush bits and the flag raised inside
+        CHECK(fpenv::read() == clean); // the whole word: flush bits, the preset flag, no inexact
         CHECK_FALSE(denormalsFlushed());
     }
 
@@ -206,7 +221,7 @@ TEST_CASE("denormal guard sets the flush bits and restores the previous state", 
 #endif
 
     SECTION("from an already flushed state") {
-        const fpenv::Word flushed = withoutFlags(original) | fpenv::kFlushBits;
+        const fpenv::Word flushed = withPresetFlag(original) | fpenv::kFlushBits;
         fpenv::write(flushed);
         {
             const ScopedNoDenormals guard;
@@ -214,11 +229,11 @@ TEST_CASE("denormal guard sets the flush bits and restores the previous state", 
             raiseInexact();
             checkInexactRaised();
         }
-        CHECK(fpenv::read() == flushed); // the flag raised inside is gone: the guard restored
+        CHECK(fpenv::read() == flushed); // inexact gone, preset flag kept: the guard restored
     }
 
     SECTION("nested guards restore in order") {
-        const fpenv::Word clean = withoutFlags(original & ~fpenv::kFlushBits);
+        const fpenv::Word clean = withPresetFlag(original & ~fpenv::kFlushBits);
         fpenv::write(clean);
         {
             const ScopedNoDenormals outer;
