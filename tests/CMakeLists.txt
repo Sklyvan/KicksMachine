@@ -22,6 +22,7 @@ add_executable(km_tests
     unit/test_small_signal_gain.cpp
     unit/test_adaa2_near.cpp
     unit/test_bench_gate.cpp
+    unit/test_fp_determinism.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
