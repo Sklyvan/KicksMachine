@@ -332,10 +332,10 @@ TEST_CASE("P3 stages carry the level through the group (D-089)", "[nonlinear-sta
     CHECK(drawn.stage<0>().outputGain() == 0.5f);
     CHECK(drawn.liveQuality() == RenderQuality::LiveHq); // the drawn curve itself: slope about 2.08
     drawn.stage<0>().setDrive(0.5f); // about 1.04
-    const double level = 2.0 * 0.5 * lut.peak(0.5); // what reaches the clipper
-    drawn.stage<1>().setDrive(static_cast<float>(1.40 / level));
+    const double level = 2.0 * 0.5 * lut.peak(0.5); // what reaches the clipper (switch level 1)
+    drawn.stage<1>().setDrive(static_cast<float>(0.99 / level));
     CHECK(drawn.liveQuality() == RenderQuality::Live);
-    drawn.stage<1>().setDrive(static_cast<float>(1.43 / level));
+    drawn.stage<1>().setDrive(static_cast<float>(1.01 / level));
     CHECK(drawn.liveQuality() == RenderQuality::LiveHq);
     drawn.stage<0>().setOrder(AdaaOrder::None);
     CHECK(drawn.stage<0>().presetsKeepOrder());
@@ -375,4 +375,66 @@ TEST_CASE("the slope-aware drive settings carry the level through the group (D-0
     // Other qualities keep their D-019 settings.
     CHECK(dc.qualitySettingsFor(RenderQuality::Reference, 0.85).factor == 8);
     CHECK(dc.qualitySettingsFor(RenderQuality::Eco, 0.85).factor == 2);
+}
+
+TEST_CASE("every P3 shaper declares its 8x switch level (D-089)", "[nonlinear-stage][quality-rule]") {
+    // +3 dB for curves that are C1 everywhere; min(+3 dB, slope) for curves with a corner where the
+    // argument reaches +-1 (input clamp), as HardClip at 1. Parameterised shapers declare the
+    // lowest level over their range and report the current one.
+    CHECK(shape::Atan::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::Algebraic::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::Diode::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::HalfSine::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::Wavefolder::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::Bitcrusher::kLiveHqSwitchLevel == 1.0);
+    CHECK(shape::Waveshaper::kLiveHqSwitchLevel == 1.0);
+    CHECK(shape::Inflator::kLiveHqSwitchLevel == 1.0);
+    CHECK(shape::LutCurve::kLiveHqSwitchLevel == 1.0);
+
+    using C = shape::Waveshaper::Curve;
+    for (C c : {C::Tanh, C::Atan, C::Algebraic, C::Cubic, C::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(c);
+        INFO("curve " << static_cast<int>(c));
+        CHECK(liveHqSwitchLevel(w) == (c == C::HardClip ? 1.0 : kLiveHqGainThreshold));
+        CHECK(liveHqSwitchLevel(w) >= shape::Waveshaper::kLiveHqSwitchLevel);
+    }
+    for (double curve : {-0.5, 0.0, 0.5}) {
+        for (double effect : {0.0, 0.4, 1.0}) {
+            shape::Inflator inf;
+            inf.setCurve(curve);
+            inf.setEffect(effect);
+            INFO("inflator curve " << curve << ", effect " << effect);
+            const double expected =
+                effect < 1.0 ? std::min(kLiveHqGainThreshold, smallSignalGain(inf)) : kLiveHqGainThreshold;
+            CHECK(liveHqSwitchLevel(inf) == expected);
+            CHECK(liveHqSwitchLevel(inf) >= shape::Inflator::kLiveHqSwitchLevel);
+        }
+    }
+    CHECK(liveHqSwitchLevel(shape::LutCurve{}) == 1.0); // identity: slope 1
+    DrawnCurve smooth;
+    const std::array<CurvePoint, 3> pts{{{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}}};
+    REQUIRE(smooth.setPoints(pts));
+    const shape::LutCurve lut{&smooth.acquire()};
+    CHECK(liveHqSwitchLevel(lut) == kLiveHqGainThreshold); // slope about 2.08
+
+    // Stages report the current level; the group switches per stage.
+    ShaperStage<shape::Waveshaper> ws;
+    shape::Waveshaper hard;
+    hard.setCurve(C::HardClip);
+    ws.setShaper(hard);
+    CHECK(ws.liveHqSwitchLevel() == 1.0);
+    NonlinearStage<ShaperStage<shape::Waveshaper>> g;
+    g.stage<0>().setShaper(hard);
+    g.stage<0>().setDrive(1.0f);
+    CHECK(g.liveQuality() == RenderQuality::Live);
+    g.stage<0>().setDrive(1.05f);
+    CHECK(g.liveQuality() == RenderQuality::LiveHq); // a clipping hard-clip curve
+    CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.05).factor == 8);
+    CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 4);
+    shape::Waveshaper soft;
+    soft.setCurve(C::Atan);
+    g.stage<0>().setShaper(soft);
+    CHECK(g.liveQuality() == RenderQuality::Live); // atan at 1.05
+    CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.05).factor == 4);
 }

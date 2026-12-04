@@ -74,11 +74,13 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// above a 120 ms shaper share of the 150 ms budget per 2 s kick (D-022). Worst measured: 109 ms,
 /// best of 11, four diode groups each fed a full-scale input (169 ms for four waveshaper tanh
 /// groups in series before D-022).
-/// D-018: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when it is driven
-/// above +3 dB, i.e. when its effective small-signal gain exceeds 10^(3/20).
-inline constexpr double kLiveHqGainThreshold = 1.4125375446227544;
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
+
+// D-018, D-089: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when a
+// shaper's effective level (input level x |drive| x slope) exceeds that shape's
+// kLiveHqSwitchLevel: +3 dB (kLiveHqGainThreshold, Shapers.h) for the smooth curves, 1.0 for
+// HardClip. Parameters are clamped upstream; a NaN level or gain still picks LiveHq (fail safe).
 
 /// Slope of shape Fn at the origin (Fn::kSmallSignalGain, required by the Shape concept). For a
 /// parameterised shape the constant is the largest slope over its parameter range (D-122).
@@ -95,19 +97,28 @@ double smallSignalGain(const Fn& fn) noexcept {
     else return smallSignalGain<Fn>();
 }
 
-/// Live quality for an effective small-signal gain: input level times |drive| times the shape's
-/// slope (D-089).
-constexpr RenderQuality liveQualityForGain(double effectiveGain) noexcept {
-    return effectiveGain > kLiveHqGainThreshold ? RenderQuality::LiveHq : RenderQuality::Live;
+/// 8x switch level of one shaper instance: its liveHqSwitchLevel() member (the level for the
+/// current parameters) when it has one, else the type's constant (D-089, D-122).
+template <Shape Fn>
+double liveHqSwitchLevel(const Fn& fn) noexcept {
+    if constexpr (requires(const Fn& f) { f.liveHqSwitchLevel(); }) return fn.liveHqSwitchLevel();
+    else return Fn::kLiveHqSwitchLevel;
 }
 
-/// Live quality for one shaper Fn at pre-gain `drive` (D-018 counting the shape's slope, D-089):
-/// HardClip at unity runs at 4x, Overdrive at unity (+12 dB) at 8x. Parameterised shapes count
-/// their steepest setting here; ShaperStage::smallSignalGain() counts the current one.
-template <typename Fn>
+/// Live quality for an effective level (input level x |drive| x slope) against a switch level
+/// (D-089). Live only when level <= switchLevel; NaN gives LiveHq.
+constexpr RenderQuality liveQualityForGain(double effectiveGain, double switchLevel = kLiveHqGainThreshold) noexcept {
+    return effectiveGain <= switchLevel ? RenderQuality::Live : RenderQuality::LiveHq;
+}
+
+/// Live quality for one shaper Fn at pre-gain `drive` on a full-scale input (D-018, D-089):
+/// HardClip at unity runs at 4x and at any higher drive at 8x; Overdrive at unity (+12 dB) at 8x.
+/// Parameterised shapes count their steepest setting and lowest switch level here;
+/// ShaperStage::smallSignalGain() and liveHqSwitchLevel() count the current ones.
+template <Shape Fn>
 constexpr RenderQuality liveQualityFor(float drive) noexcept {
     const double d = static_cast<double>(drive);
-    return liveQualityForGain((d < 0.0 ? -d : d) * smallSignalGain<Fn>());
+    return liveQualityForGain((d < 0.0 ? -d : d) * smallSignalGain<Fn>(), Fn::kLiveHqSwitchLevel);
 }
 
 /// Drive-aware settings (DECISIONS D-019). `maxDrive` is the largest linear drive any shaper of the
@@ -208,9 +219,13 @@ public:
     float outputGain() const noexcept { return gain_; }
     /// Slope of the current shaper at the origin (its current parameters, D-122).
     double shaperSlope() const noexcept { return km::dsp::smallSignalGain(fn_); }
-    /// |effective drive| times the shape's slope at the origin, for a full-scale input: the gain
-    /// D-018 compares with +3 dB (D-089). Folding shapers count their bounded effective drive (D-019).
+    /// |effective drive| times the shape's slope at the origin, for a full-scale input: the level
+    /// D-018 compares with the switch level (D-089). Folding shapers count their bounded effective
+    /// drive (D-019).
     double smallSignalGain() const noexcept { return smallSignalGainAt(drive_); }
+    /// The current shape's 8x switch level (D-089): LiveHq when input level x smallSignalGain()
+    /// exceeds it.
+    double liveHqSwitchLevel() const noexcept { return km::dsp::liveHqSwitchLevel(fn_); }
     /// Peak of the output for inputs of peak `inputPeak`: |output gain| x peak of f over
     /// |x| <= inputPeak |effective drive|, times the DC blocker's peak gain (2) for an asymmetric
     /// shaper, whose blocker runs inside the stage.
@@ -338,17 +353,16 @@ public:
     }
 
     /// Drive-aware settings that count the shapers' slopes (D-089, D-122), allocation-free: those of
-    /// qualitySettings(quality, maxDrive), except that Live runs 8x when |maxDrive| times the
-    /// steepest shaper slope at the origin (current parameters) is above +3 dB, or when the level
-    /// carried through the group as in liveQuality(), with every shaper at maxDrive (current
-    /// parameters and output gains), drives any shaper above +3 dB. The 16x threshold stays on the
-    /// drive itself (D-019). Pass the result to prepare(sampleRate, maxBlock, settings).
+    /// qualitySettings(quality, maxDrive), except that Live runs 8x when |maxDrive| times any
+    /// shaper's slope at the origin (current parameters) is above that shaper's switch level, or
+    /// when the level carried through the group as in liveQuality(), with every shaper at maxDrive
+    /// (current parameters and output gains), drives any shaper above its switch level. The 16x
+    /// threshold stays on the drive itself (D-019). Pass the result to prepare(sampleRate,
+    /// maxBlock, settings).
     QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
         QualitySettings s = qualitySettings(quality, maxDrive);
         const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
-        if (quality == RenderQuality::Live && s.factor == 4 &&
-            liveQualityForGain(std::max(d * maxShaperSlope(), carriedGainAt(d))) == RenderQuality::LiveHq)
-            s.factor = 8;
+        if (quality == RenderQuality::Live && s.factor == 4 && (anyStageOverAt(d) || carriedHqAt(d))) s.factor = 8;
         return s;
     }
 
@@ -357,16 +371,17 @@ public:
         forEach([](auto& s) { s.reset(); });
     }
 
-    /// Live quality for this group (D-018, D-089): carries the input level (peak 1, 0 dBFS)
-    /// through the stages in order. Each shaper sees eff = level x |drive| x slope; the largest eff
-    /// decides (LiveHq above +3 dB), then level = shaper.outputPeak(level). A linear stage
-    /// multiplies the level by its peakGain(), or declares kPeakGainAtMostUnity. Pass the result
-    /// to prepare(); allocation-free.
-    RenderQuality liveQuality() const noexcept {
-        double level = 1.0;
-        double worst = 0.0;
-        std::apply([&level, &worst](const Stages&... s) { (visitLevel(s, level, worst), ...); }, stages_);
-        return liveQualityForGain(worst);
+    /// Live quality for this group (D-018, D-089): carries the input level (inputPeak, default 1 =
+    /// 0 dBFS) through the stages in order. Each shaper sees eff = level x |drive| x slope and asks
+    /// for LiveHq when eff exceeds its shape's kLiveHqSwitchLevel; then level =
+    /// shaper.outputPeak(level). A linear stage multiplies the level by its peakGain(), or declares
+    /// kPeakGainAtMostUnity. A NaN anywhere gives LiveHq (parameters are clamped upstream; this is
+    /// the fail-safe). Pass the result to prepare(); allocation-free.
+    RenderQuality liveQuality(double inputPeak = 1.0) const noexcept {
+        double level = inputPeak < 0.0 ? -inputPeak : inputPeak;
+        bool hq = !(level == level); // NaN input: fail safe
+        std::apply([&level, &hq](const Stages&... s) { (visitLevel(s, level, hq), ...); }, stages_);
+        return hq ? RenderQuality::LiveHq : RenderQuality::Live;
     }
 
     /// In place, any n (chunked internally by maxBlock).
@@ -395,12 +410,14 @@ private:
     /// One step of liveQuality(): shapers record level x small-signal gain and pass their output
     /// peak on; linear stages scale the level by their peak gain.
     template <typename S>
-    static void visitLevel(const S& s, double& level, double& worst) noexcept {
+    static void visitLevel(const S& s, double& level, bool& hq) noexcept {
         if constexpr (requires(const S& t) {
                           t.smallSignalGain();
                           t.outputPeak(1.0);
+                          t.liveHqSwitchLevel();
                       }) {
-            worst = std::max(worst, level * s.smallSignalGain());
+            if (liveQualityForGain(level * s.smallSignalGain(), s.liveHqSwitchLevel()) == RenderQuality::LiveHq)
+                hq = true;
             level = s.outputPeak(level);
         } else if constexpr (requires(const S& t) { t.peakGain(); }) {
             level *= s.peakGain();
@@ -410,41 +427,42 @@ private:
                           "static constexpr bool kPeakGainAtMostUnity = true");
         }
     }
-    /// liveQuality()'s level walk with every shaper at nominal drive `drive`: the largest effective
-    /// small-signal gain any shaper sees. Shapers without the *At() members count their current drive.
-    double carriedGainAt(double drive) const noexcept {
+    /// liveQuality()'s level walk with every shaper at nominal drive `drive` (full-scale input): true
+    /// when any shaper's level exceeds its switch level. Shapers without the *At() members count
+    /// their current drive.
+    bool carriedHqAt(double drive) const noexcept {
         double level = 1.0;
-        double worst = 0.0;
-        std::apply([&level, &worst, drive](const Stages&... s) { (visitLevelAt(s, drive, level, worst), ...); },
-                   stages_);
-        return worst;
+        bool hq = false;
+        std::apply([&level, &hq, drive](const Stages&... s) { (visitLevelAt(s, drive, level, hq), ...); }, stages_);
+        return hq;
     }
     template <typename S>
-    static void visitLevelAt(const S& s, double drive, double& level, double& worst) noexcept {
+    static void visitLevelAt(const S& s, double drive, double& level, bool& hq) noexcept {
         if constexpr (requires(const S& t) {
                           t.smallSignalGainAt(1.0);
                           t.outputPeakAt(1.0, 1.0);
+                          t.liveHqSwitchLevel();
                       }) {
-            worst = std::max(worst, level * s.smallSignalGainAt(drive));
+            if (liveQualityForGain(level * s.smallSignalGainAt(drive), s.liveHqSwitchLevel()) == RenderQuality::LiveHq)
+                hq = true;
             level = s.outputPeakAt(level, drive);
         } else {
-            visitLevel(s, level, worst);
+            visitLevel(s, level, hq);
         }
     }
-    /// A stage's shaper slope at the origin, or 0 for stages without one (linear blocks).
-    template <typename S>
-    static double stageSlope(const S& s) noexcept {
-        if constexpr (requires(const S& t) { t.shaperSlope(); }) return s.shaperSlope();
-        else return 0.0;
-    }
-    /// Steepest shaper slope at the origin in the group (1 when no stage reports one).
-    double maxShaperSlope() const noexcept {
-        const double m = std::apply([](const Stages&... s) { return std::max({0.0, stageSlope(s)...}); }, stages_);
-        return m > 0.0 ? m : 1.0;
+    /// True when any shaper on its own (full-scale input) at nominal drive `drive` is above its
+    /// switch level: the per-stage slope rule (D-089, D-122). Linear stages do not count.
+    bool anyStageOverAt(double drive) const noexcept {
+        bool hq = false;
+        forEachConst([&hq, drive](const auto& s) {
+            if constexpr (requires { s.smallSignalGainAt(1.0); s.liveHqSwitchLevel(); }) {
+                if (liveQualityForGain(s.smallSignalGainAt(drive), s.liveHqSwitchLevel()) == RenderQuality::LiveHq)
+                    hq = true;
+            }
+        });
+        return hq;
     }
 
-    /// Quality presets and explicit settings: the order goes to every shaper except those at
-    /// AdaaOrder::None or locked (presetsKeepOrder()), then factor and filter.
     void apply(double sampleRate, int maxBlock, const QualitySettings& q) {
         forEach([order = q.order](auto& s) {
             if constexpr (requires { s.setOrder(order); }) {
@@ -459,6 +477,10 @@ private:
     template <typename F>
     void forEach(F&& f) {
         std::apply([&f](auto&... s) { (f(s), ...); }, stages_);
+    }
+    template <typename F>
+    void forEachConst(F&& f) const {
+        std::apply([&f](const auto&... s) { (f(s), ...); }, stages_);
     }
 
     std::tuple<Stages...> stages_{};

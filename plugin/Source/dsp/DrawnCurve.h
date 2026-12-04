@@ -212,10 +212,16 @@ struct LutCurve {
     static constexpr bool kAsymmetric = true;
     /// Bound over every drawable curve (|y| <= 4): a full-range step inside one table interval.
     static constexpr double kSmallSignalGain = 8.0 / CurveTable::kStep;
+    /// Type-level switch level (liveQualityFor, with the type's slope bound above): HardClip's 1, so
+    /// any driven drawn curve reads LiveHq there. The member gives the level of the current table.
+    static constexpr double kLiveHqSwitchLevel = 1.0;
     const CurveTable* table = nullptr;
 
     /// Slope at the origin of the current table (identity: 1).
     double smallSignalGain() const noexcept { return table ? table->slopeAtOrigin() : 1.0; }
+    /// 8x switch level of the current table: min(+3 dB, slope at the origin), the level at which the
+    /// argument reaches the corner at +-1 (D-089). Kinks inside the table are D-044's concern.
+    double liveHqSwitchLevel() const noexcept { return std::min(kLiveHqGainThreshold, smallSignalGain()); }
 
     double f(double x) const noexcept { return table ? table->f(x) : x; }
     double F(double x) const noexcept { return table ? table->F(x) : 0.5 * x * x; }
@@ -265,6 +271,7 @@ public:
     /// renderer still runs groups with kinked drawn curves in LiveHq (D-044, maxSlopeBreak()).
     double shaperSlope() const noexcept { return stage_.shaperSlope(); }
     double smallSignalGain() const noexcept { return stage_.smallSignalGain(); }
+    double liveHqSwitchLevel() const noexcept { return stage_.liveHqSwitchLevel(); }
     void setOutputGain(float gain) noexcept { stage_.setOutputGain(gain); }
     float outputGain() const noexcept { return stage_.outputGain(); }
     /// Output peak bound for inputs of peak `inputPeak` over the table the stage holds (the newest

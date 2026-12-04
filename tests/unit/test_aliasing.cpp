@@ -89,12 +89,15 @@ void gate(const char* shaperName) {
     // settings: unity at IIR 4x, drive 4 at IIR 8x.
     const double liveUnity = sweep<Fn>(shaperName, liveSettings(liveQualityFor<Fn>(1.0f)), 1.0f, -60.0);
     const double liveDriven = sweep<Fn>(shaperName, liveSettings(liveQualityFor<Fn>(4.0f)), 4.0f, -60.0);
-    // Live 4x at the highest drive the rule keeps at 4x, at most unity (0 dBFS): for a unit-slope
-    // shaper that is unity, for Overdrive (+12 dB small-signal gain) about -9 dB.
-    const float switchDrive = static_cast<float>(kLiveHqGainThreshold / smallSignalGain<Fn>());
-    const float drive4x = switchDrive >= 1.0f ? 1.0f : std::nextafter(switchDrive, 0.0f);
-    REQUIRE(liveQualityFor<Fn>(drive4x) == RenderQuality::Live);
+    // Live 4x at the highest drive the rule keeps at 4x: just below the shape's own switch level
+    // (D-089, amended in PR #3 review round 5; no clamp to unity, where the hard clipper never
+    // clips). HardClip switches at level 1, the others at +3 dB.
+    float drive4x = std::nextafter(static_cast<float>(Fn::kLiveHqSwitchLevel / Fn::kSmallSignalGain), 0.0f);
+    while (liveQualityFor<Fn>(drive4x) != RenderQuality::Live) drive4x = std::nextafter(drive4x, 0.0f);
+    REQUIRE(liveQualityFor<Fn>(std::nextafter(drive4x, 100.0f) * 1.001f) == RenderQuality::LiveHq);
     const double live4x = sweep<Fn>(shaperName, kLive, drive4x, -60.0);
+    std::printf("%s: live IIR 4x at drive %.6f (top of its 4x range): %.1f dBFS\n", shaperName,
+                static_cast<double>(drive4x), live4x);
     // Worst cases, visible with `km_tests "[sweep]" -s`.
     CHECK(refUnity < -80.0);
     CHECK(refDriven < -80.0);
@@ -142,6 +145,33 @@ TEST_CASE("aliasing sweep: cascades at the quality liveQuality() returns", "[ali
         NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
         chain.stage<0>().setOutputGain(4.0f);
         run(chain, "HardClip x4 -> Tanh 1");
+    }
+    // PR #3 review round 5: a hard clipper that clips by 0 to +3 dB stayed at 4x (-51.8 to
+    // -59.9 dBFS). Alone, and behind shapers that leave the level just under +3 dB.
+    for (float drive : {1.1f, 1.2f, 1.3f, 1.41f}) {
+        NonlinearStage<ShaperStage<shape::HardClip>> chain;
+        chain.stage<0>().setDrive(drive);
+        char name[48];
+        std::snprintf(name, sizeof name, "HardClip %.2f", static_cast<double>(drive));
+        run(chain, name);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
+        chain.stage<0>().setOutputGain(1.85f); // level 1.85 tanh(1) = 1.409
+        run(chain, "Tanh 1 x1.85 -> HardClip 1");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
+        chain.stage<0>().setDrive(1.41f);
+        chain.stage<0>().setOutputGain(1.59f); // level 1.59 tanh(1.41) = 1.411
+        run(chain, "Tanh 1.41 x1.59 -> HardClip 1");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Cubic>, ShaperStage<shape::HardClip>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setDrive(0.94f);
+        chain.stage<1>().setDrive(1.41f);
+        chain.stage<2>().setDrive(0.353f);
+        run(chain, "Cubic 0.94 -> HardClip 1.41 -> Overdrive 0.353");
     }
 }
 

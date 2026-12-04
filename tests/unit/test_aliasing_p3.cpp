@@ -88,7 +88,8 @@ void gate(const char* name, Setup&& setup) {
     const double liveUnity = sweep<Stage>(name, kLive, 1.0f, -60.0, setup);
     const double liveHqDriven = sweep<Stage>(name, kLiveHq, 4.0f, -60.0, setup);
     // D-089 rule (as in test_aliasing.cpp): live in the quality the rule picks at unity and at
-    // drive 4, plus IIR 4x at the highest drive the rule keeps at 4x (at most unity). Settings
+    // drive 4, plus IIR 4x just below the stage's own switch level (its kLiveHqSwitchLevel for the
+    // current parameters, PR #3 review round 5), the highest drive the rule keeps at 4x. Settings
     // already swept above are not repeated.
     const RenderQuality qUnity = ruleQuality<Stage>(1.0f, setup);
     const RenderQuality qDriven = ruleQuality<Stage>(4.0f, setup);
@@ -97,14 +98,17 @@ void gate(const char* name, Setup&& setup) {
     const double ruleDriven =
         qDriven == RenderQuality::LiveHq ? liveHqDriven : sweep<Stage>(name, liveSettings(qDriven), 4.0f, -60.0, setup);
     float drive4x = 1.0f;
-    if (qUnity != RenderQuality::Live) {
+    {
         NonlinearStage<Stage> probe;
         setup(probe.template stage<0>());
         probe.template stage<0>().setDrive(1.0f);
         const double slope = probe.template stage<0>().smallSignalGain();
-        drive4x = std::nextafter(static_cast<float>(kLiveHqGainThreshold / slope), 0.0f);
+        const double level = probe.template stage<0>().liveHqSwitchLevel();
+        drive4x = std::nextafter(static_cast<float>(level / slope), 0.0f);
+        if (ruleQuality<Stage>(drive4x, setup) != RenderQuality::Live) drive4x = std::nextafter(drive4x, 0.0f);
     }
     REQUIRE(ruleQuality<Stage>(drive4x, setup) == RenderQuality::Live);
+    REQUIRE(ruleQuality<Stage>(std::nextafter(drive4x * 1.001f, 2.0f * drive4x), setup) == RenderQuality::LiveHq);
     const double live4x = drive4x == 1.0f ? liveUnity : sweep<Stage>(name, kLive, drive4x, -60.0, setup);
     // Worst cases, visible with `km_tests "[sweep]" -s`.
     INFO(name << " worst dBFS: reference drive 1 " << refUnity << ", reference drive 4 " << refDriven
