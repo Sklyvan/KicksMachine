@@ -312,9 +312,10 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // the wall time, reported only). A reading over kShaperShareMs is re-measured, up to
 // kConfirmRounds more rounds of kIterations, and counts as over only when every round reads over
 // (confirm_rounds counts them). Then the case fails with SkipWithError and km_bench exits nonzero.
-// With KM_BENCH_REPORT_ONLY=1 the case keeps its timing, is labelled OVER BUDGET and printed, and
-// km_bench exits 0. The gate registers Repetitions(1), so --benchmark_repetitions (bench.yml: 5)
-// does not multiply it; it is already a best of kIterations. Measure on an idle machine.
+// With KM_BENCH_REPORT_ONLY=1 the case skips the re-measure (D-127: nothing is decided there),
+// keeps its timing, is labelled OVER BUDGET and printed, and km_bench exits 0. The gate registers
+// Repetitions(1), so --benchmark_repetitions (bench.yml: 5) does not multiply it; it is already a
+// best of kIterations. Measure on an idle machine.
 namespace worst {
 
 constexpr double kKickBudgetMs = 150.0; // BRIEF 9b: background render of a 2 s kick, reference
@@ -426,7 +427,8 @@ double timeGate(benchmark::State& state, double confirmAbove, Body&& body) {
     Timing t;
     for (auto _ : state) t.once(body);
     int rounds = 0;
-    const double best = km::bench::confirmedBest(t.best, confirmAbove, kConfirmRounds, [&] {
+    const int maxRounds = km::bench::confirmRounds(kConfirmRounds, kReportOnly); // D-127
+    const double best = km::bench::confirmedBest(t.best, confirmAbove, maxRounds, [&] {
         ++rounds;
         double round = 1e30;
         for (int i = 0; i < kIterations; ++i) round = std::min(round, t.once(body));

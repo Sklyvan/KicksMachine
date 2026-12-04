@@ -16,6 +16,13 @@ constexpr int exitCode(int overBudget, bool reportOnlyMode) noexcept {
     return overBudget > 0 && !reportOnlyMode ? 1 : 0;
 }
 
+/// Re-measure rounds for the confirming re-measure (D-125): `rounds` when the gate decides, none
+/// in report-only mode, where nothing is decided and every reference case on a shared runner
+/// reads over the share (re-measuring them all would push bench.yml past its time limit, D-127).
+constexpr int confirmRounds(int rounds, bool reportOnlyMode) noexcept {
+    return reportOnlyMode ? 0 : rounds;
+}
+
 /// Confirming re-measure (D-125): a reading `first` above `share` (or NaN) is re-measured with
 /// `measure()` up to `rounds` times, stopping at the first reading at or under the share. Returns
 /// the best (lowest) reading, so a case counts as over only when every round reads over.
