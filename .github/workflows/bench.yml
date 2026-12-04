@@ -37,8 +37,8 @@ jobs:
       - name: Run benchmarks (report only on shared runners, not the reference machine)
         shell: bash
         env:
-          # Honoured by km_bench once the DSP PRs land their main(); until then the
-          # exit code is tolerated below. Budget gates only mean something on the
+          # Honoured by km_bench once bench/BenchGate.h exists; until then a non-zero
+          # exit is tolerated below, afterwards it fails the job. Budget gates only mean something on the
           # reference machine (i5-12400F), see docs/BRIEF.md 9b.
           KM_BENCH_REPORT_ONLY: "1"
         run: |
@@ -46,7 +46,14 @@ jobs:
           build/bench/km_bench --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_out=bench.json --benchmark_out_format=json || rc=$?
           [ -s bench.json ] || { echo "::error::km_bench produced no bench.json (exit $rc)"; exit 1; }
           if [ "$rc" -ne 0 ]; then
-            echo "::warning::km_bench exited $rc (budget gate over on a shared runner, report only)"
+            if [ -f bench/BenchGate.h ]; then
+              # km_bench honours KM_BENCH_REPORT_ONLY and exits 0 on a budget miss,
+              # so a non-zero exit here is a crash or a failed setup assertion.
+              echo "::error::km_bench exited $rc (crash or failed setup assertion, report only already exits 0 on a budget miss)"
+              exit "$rc"
+            fi
+            # Legacy km_bench (google benchmark_main, no BenchGate): cannot report only.
+            echo "::warning::km_bench exited $rc (legacy main without BenchGate, tolerated)"
           fi
       - name: Store history on gh-pages
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
