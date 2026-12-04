@@ -29,7 +29,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <xsimd/xsimd.hpp>
+#include "dsp/SimdArch.h"
 
 namespace km::dsp {
 
@@ -287,7 +287,7 @@ private:
     /// the start (c < 0) do not exist and are skipped.
     template <int K, bool Z0, bool Z1>
     void addTaps(int taps, const Tap& t0, const Tap& t1) noexcept {
-        using B = xsimd::batch<float>;
+        using B = FloatBatch; // pinned architecture (SimdArch.h), not the including file's default
         constexpr auto kW = static_cast<std::int64_t>(B::size);
         static_assert(B::size <= SincKernel::kTapPad + 1 && kAcc % B::size == 0);
         const std::int64_t first = t0.first;
@@ -336,7 +336,7 @@ private:
     }
 
     /// scatter: pending output c at c & (kAcc - 1); aligned for the SIMD scatter
-    alignas(xsimd::batch<float>::arch_type::alignment()) std::array<float, kAcc> acc_{};
+    alignas(SimdArch::alignment()) std::array<float, kAcc> acc_{};
     const SincKernel* kernel_ = nullptr;
     std::array<float, 2 * kRing> ring_{}; ///< base sample j at (j + kPad) & kMask, mirrored once
     double ratio_ = 1.0;

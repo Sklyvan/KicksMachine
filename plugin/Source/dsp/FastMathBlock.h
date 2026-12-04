@@ -7,8 +7,7 @@
 // of the repitch worst case there.
 
 #include "dsp/FastMath.h"
-
-#include <xsimd/xsimd.hpp>
+#include "dsp/SimdArch.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,8 +16,8 @@ namespace km::dsp::fastmath {
 
 /// out[i] = scale * semitonesToRatio(semis[i]), bit for bit.
 inline void semitonesToRatioTimes(const float* semis, float scale, float* out, std::size_t n) noexcept {
-    using B = xsimd::batch<float>;
-    using I = xsimd::batch<std::int32_t>;
+    using B = FloatBatch; // pinned architecture (SimdArch.h), not the including file's default
+    using I = Int32Batch;
     constexpr std::size_t kW = B::size;
     std::size_t i = 0;
     for (; i + kW <= n; i += kW) {
@@ -43,7 +42,7 @@ inline void semitonesToRatioTimes(const float* semis, float scale, float* out, s
 
 /// out[i] = a[i] * b[i] * g (left to right), bit for bit.
 inline void multiply3(const float* a, const float* b, float g, float* out, std::size_t n) noexcept {
-    using B = xsimd::batch<float>;
+    using B = FloatBatch;
     constexpr std::size_t kW = B::size;
     std::size_t i = 0;
     for (; i + kW <= n; i += kW)
