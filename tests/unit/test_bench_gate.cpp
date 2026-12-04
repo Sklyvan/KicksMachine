@@ -71,8 +71,9 @@ TEST_CASE("the confirming re-measure runs only when the gate decides", "[bench-g
     CHECK(confirmRounds(5, true) == 0);
 }
 
-// Runs serially under ctest (tests/CMakeLists.txt, D-128): it compares the thread clock with wall time.
-TEST_CASE("thread CPU time counts running time, not sleeping", "[bench-gate][thread-clock]") {
+// Runs serially under ctest ([timing], tests/CMakeLists.txt, D-128): it compares the thread clock
+// with wall time.
+TEST_CASE("thread CPU time counts running time, not sleeping", "[bench-gate][timing]") {
     using km::bench::threadCpuMs;
     using clock = std::chrono::steady_clock;
     double prev = threadCpuMs();

@@ -125,7 +125,8 @@ void checkTail(const std::string& name, Block& block) {
 
 } // namespace
 
-TEST_CASE("decaying 10 s tails cost at most 1.5x the denormal-free baseline", "[numerics][p3][denormal]") {
+// Runs serially under ctest (tests/CMakeLists.txt, D-128): it compares timings.
+TEST_CASE("decaying 10 s tails cost at most 1.5x the denormal-free baseline", "[numerics][p3][denormal][timing]") {
     {
         ParametricEq eq;
         eq.prepare(48000.0, 128);
