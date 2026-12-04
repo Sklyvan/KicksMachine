@@ -202,9 +202,9 @@ TEST_CASE("fast exp2 and log2 hold their bounds over the whole float range", "[f
 }
 
 namespace {
-/// The fast exp2 as first written (std::floor for the integer part). The floor-free version
-/// (integer truncation with a sign correction, so MSVC on the SSE2 baseline does not call floorf)
-/// must give the same bits: the engine's pitch path uses it, and renders must not move.
+/// The fast exp2 recipe (std::floor for the integer part). The block form computes the floor by
+/// truncation with a correction and must give the same bits: the engine's pitch path uses it,
+/// and renders must not move.
 float exp2FloorRecipe(float x) {
     if (x != x) return x;
     if (x < -126.0f) return 0.0f;
@@ -217,38 +217,80 @@ float exp2FloorRecipe(float x) {
 }
 } // namespace
 
-TEST_CASE("fast exp2 equals the floor-based recipe bit for bit", "[fastmath]") {
-    // P1-DSP-003 on MSVC (PR #3 evaluator): std::floor became a floorf call and made fast exp2
-    // slower than std::exp2. Every float in [-130, 130] at 1/4096 steps, plus each integer and
-    // its neighbours one ulp either side, and signed zeros.
-    std::size_t bad = 0, n = 0;
-    auto check = [&](float x) {
-        ++n;
-        if (std::bit_cast<std::uint32_t>(fastmath::exp2(x)) != std::bit_cast<std::uint32_t>(exp2FloorRecipe(x))) {
-            if (bad < 8) UNSCOPED_INFO("exp2(" << x << ") differs");
-            ++bad;
-        }
-    };
-    for (int i = -130 * 4096; i <= 130 * 4096; ++i) check(static_cast<float>(i) / 4096.0f);
+TEST_CASE("fast exp2 block form equals the scalar recipe bit for bit", "[fastmath]") {
+    // P1-DSP-003 on MSVC (PR #3 evaluator): MSVC leaves the scalar loop scalar and vectorises
+    // std::exp2, so loops use the xsimd block form. Every float in [-130, 130] at 1/4096 steps,
+    // each integer and its neighbours one ulp either side, signed zeros, infinities and NaN;
+    // scalar and block both against the std::floor recipe.
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<float> xs;
+    for (int i = -130 * 4096; i <= 130 * 4096; ++i) xs.push_back(static_cast<float>(i) / 4096.0f);
     for (int k = -130; k <= 130; ++k) {
         const float x = static_cast<float>(k);
-        check(x);
-        check(std::nextafter(x, -1000.0f));
-        check(std::nextafter(x, 1000.0f));
+        xs.insert(xs.end(), {x, std::nextafter(x, -1000.0f), std::nextafter(x, 1000.0f)});
     }
-    check(0.0f);
-    check(-0.0f);
-    check(1.0e-30f);
-    check(-1.0e-30f);
-    check(0x1p-149f);
-    check(-0x1p-149f);
+    xs.insert(xs.end(), {0.0f, -0.0f, 1.0e-30f, -1.0e-30f, 0x1p-149f, -0x1p-149f, inf, -inf, 1.0e30f, -1.0e30f});
+    std::vector<float> block(xs.size());
+    fastmath::exp2(xs.data(), block.data(), xs.size());
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        const auto want = std::bit_cast<std::uint32_t>(exp2FloorRecipe(xs[i]));
+        if (std::bit_cast<std::uint32_t>(fastmath::exp2(xs[i])) != want ||
+            std::bit_cast<std::uint32_t>(block[i]) != want) {
+            if (bad < 8) UNSCOPED_INFO("exp2(" << xs[i] << ") differs");
+            ++bad;
+        }
+    }
     CHECK(bad == 0);
-    CHECK(n > 2000000);
+    CHECK(xs.size() > 1000000); // 1 064 961 grid points plus the integers, their neighbours and the extras
+    // NaN stays NaN; every length 0 to 40 (tails) and in place.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> v(40);
+    for (std::size_t len = 0; len <= v.size(); ++len) {
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] = (i % 5 == 3) ? nan : -7.3f + 0.37f * static_cast<float>(i);
+        std::vector<float> ref(v);
+        fastmath::exp2(v.data(), v.data(), len);
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const float want = i < len ? fastmath::exp2(ref[i]) : ref[i];
+            INFO("length " << len << ", element " << i);
+            CHECK(std::bit_cast<std::uint32_t>(v[i]) == std::bit_cast<std::uint32_t>(want));
+        }
+    }
+}
+
+TEST_CASE("fast log2 block form equals the scalar form bit for bit", "[fastmath]") {
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> xs;
+    for (std::uint32_t b = 1; b < 0x00800000u; b += 97u) xs.push_back(std::bit_cast<float>(b)); // subnormals
+    for (std::uint32_t e = 1; e < 255; ++e)
+        for (std::uint32_t m = 0; m < 0x00800000u; m += 70001u) xs.push_back(std::bit_cast<float>((e << 23) | m));
+    xs.insert(xs.end(), {0.0f, -0.0f, -1.0f, -1.0e-40f, inf, -inf, nan, -nan, 0x1p-149f, 0x1.fffffep127f});
+    std::vector<float> block(xs.size());
+    fastmath::log2(xs.data(), block.data(), xs.size());
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (std::bit_cast<std::uint32_t>(block[i]) != std::bit_cast<std::uint32_t>(fastmath::log2(xs[i]))) {
+            if (bad < 8) UNSCOPED_INFO("log2(" << xs[i] << ") differs");
+            ++bad;
+        }
+    }
+    CHECK(bad == 0);
+    std::vector<float> v(40);
+    for (std::size_t len = 0; len <= v.size(); ++len) {
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] = 0.001f * static_cast<float>((i * 7919u) % 100000u);
+        std::vector<float> ref(v);
+        fastmath::log2(v.data(), v.data(), len);
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const float want = i < len ? fastmath::log2(ref[i]) : ref[i];
+            INFO("length " << len << ", element " << i);
+            CHECK(std::bit_cast<std::uint32_t>(v[i]) == std::bit_cast<std::uint32_t>(want));
+        }
+    }
 }
 
 TEST_CASE("fast log2 is exact on powers of two and holds its bound on every normal float", "[fastmath]") {
-    // The division-free log2 (PR #3 evaluator, P1-DSP-003 on MSVC): exponent k plus a polynomial
-    // in z - 1, z in [sqrt(1/2), sqrt(2)). Powers of two give k exactly (z = 1).
+    // Powers of two give the exponent exactly (mantissa 1, so the series term is 0).
     for (int k = -149; k <= 127; ++k) {
         const float x = std::ldexp(1.0f, k);
         INFO("log2(2^" << k << ")");
