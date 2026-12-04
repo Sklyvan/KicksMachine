@@ -676,7 +676,7 @@
         "tests/unit/test_block_interface.cpp static_asserts the interface for every block via a concept",
         "grep for std::function and virtual in plugin/Source/dsp hot paths returns none (script check)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-002",
@@ -706,7 +706,7 @@
         "tests/unit/test_fastmath.cpp asserts max abs error of tanh below 1e-4 on [-5, 5] and documented bounds for exp2/log2",
         "Reference path build flag produces std:: results bit-for-bit in test"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-004",
@@ -827,7 +827,7 @@
         "tests/unit/test_shapers.cpp: ADAA1 output equals direct evaluation within 1e-6 for DC input",
         "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB below non-ADAA output"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-012",
@@ -842,7 +842,7 @@
         "Unit test feeds a constant and a 1e-9-step ramp: output finite and equals f(midpoint) within 1e-6",
         "No NaN or Inf across 1e6 random near-equal input pairs"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-013",
@@ -888,7 +888,7 @@
         "Measured stopband attenuation at least 100 dB for each factor",
         "Round-trip of a 1 kHz sine shows delay trimmed to exactly 0 samples (cross-correlation peak at lag 0)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-016",
@@ -903,7 +903,7 @@
         "Reported latency between 1 and 3 samples at 4x",
         "Impulse test shows no pre-ringing before the main peak (energy before peak below -80 dB)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-017",
@@ -920,7 +920,7 @@
         "Unit test counts up/down conversions for a 3-stage chain and asserts exactly one pair",
         "Output matches a per-stage oversampled chain within -80 dB RMS difference"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-018",
@@ -936,7 +936,7 @@
         "tests/unit/test_aliasing.cpp measures a known-aliasing naive clipper above -40 dBFS and an ADAA+4x clipper below -80 dBFS in reference mode",
         "Harness labelled 'aliasing' in ctest"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-019",
@@ -4405,7 +4405,7 @@
         "Impulse through the live IIR up/down pair at 2x, 4x and 8x: zero output before the input impulse, non-negative and monotonically rising samples before the peak, peak within 6 base-rate samples",
         "No oscillation (sign change) before the main peak"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-ENG-AA01",
