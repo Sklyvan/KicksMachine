@@ -21,8 +21,10 @@ add_executable(km_tests
     unit/test_block_interface.cpp
     unit/test_small_signal_gain.cpp
     unit/test_adaa2_near.cpp
+    unit/test_bench_gate.cpp
 )
-target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
+target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
 # What the fast-math selection test expects in this binary (set here, independent of FastMath.h).
 target_compile_definitions(km_tests PRIVATE KM_TEST_EXPECT_REFERENCE_MATH=$<IF:$<BOOL:${KM_FASTMATH_REFERENCE}>,1,0>)
