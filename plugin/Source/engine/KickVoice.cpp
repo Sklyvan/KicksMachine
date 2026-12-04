@@ -171,7 +171,13 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
     const float driveDb = p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive)) +
                           timbreDriveOffsetDb(bucket_, buckets, p.get(pid::kVelTimbreDepth));
     c.clipOn = p.getBool(pid::fx(pid::Fx::BusClip, pid::kFxEnabled));
-    c.hq = usesHqSwitch(quality_) && driveDb > kHqDriveThresholdDb;
+    // D-018, D-089: the bus clipper is one Tanh stage on a full-scale input, where the group's
+    // liveQuality() (peak level and composite gain) reduces to drive x slope (1) against
+    // Tanh::kLiveHqSwitchLevel (+3 dB). Compared in dB so exactly +3 dB stays at 4x (the float
+    // drive rounds 3e-8 above the threshold); NaN gives LiveHq, as in liveQualityForGain().
+    static_assert(dsp::smallSignalGain<dsp::shape::Tanh>() == 1.0 &&
+                  dsp::shape::Tanh::kLiveHqSwitchLevel == dsp::kLiveHqGainThreshold);
+    c.hq = usesHqSwitch(quality_) && !(driveDb <= kHqDriveThresholdDb);
     auto& clip = c.clip();
     auto& shaper = clip.stage<0>();
     shaper.setDrive(dbToGain(driveDb));
@@ -225,7 +231,10 @@ void KickVoice::renderSubBlock(Core& c, float* out) noexcept {
         sounding = true;
         L.pitch.process(pitchBuf_.data(), n);
         const auto base = static_cast<float>(L.baseHz);
-        for (std::size_t i = 0; i < n; ++i) freqBuf_[i] = base * dsp::fastmath::semitonesToRatio(pitchBuf_[i]);
+        // base x semitonesToRatio(pitch) through the block exp2 (D-148: same bits, vectorised on MSVC too).
+        for (std::size_t i = 0; i < n; ++i) freqBuf_[i] = pitchBuf_[i] * (1.0f / 12.0f);
+        dsp::fastmath::exp2(freqBuf_.data(), freqBuf_.data(), n);
+        for (std::size_t i = 0; i < n; ++i) freqBuf_[i] = base * freqBuf_[i];
         L.osc.process(freqBuf_.data(), oscBuf_.data(), n);
         L.amp.process(ampBuf_.data(), n);
         for (std::size_t i = 0; i < n; ++i) out[i] += oscBuf_[i] * ampBuf_[i] * L.gain;

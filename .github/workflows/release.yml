@@ -29,8 +29,13 @@ jobs:
             cmake_extra: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
           - os: macos-latest
             key: macos
-            cmake_extra: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            cmake_extra: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            osx_archs: arm64;x86_64
     steps:
+      - name: Enable git long paths (JUCE checkout, Windows only)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -40,8 +45,14 @@ jobs:
         if: runner.os == 'Windows'
       - name: Configure and build
         shell: bash
+        env:
+          CMAKE_EXTRA: ${{ matrix.cmake_extra }}
+          OSX_ARCHS: ${{ matrix.osx_archs }}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR" ${{ matrix.cmake_extra }}
+          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DFETCHCONTENT_BASE_DIR=$FETCHCONTENT_BASE_DIR")
+          [ -z "$OSX_ARCHS" ] || args+=("-DCMAKE_OSX_ARCHITECTURES=$OSX_ARCHS")
+          # shellcheck disable=SC2086
+          cmake "${args[@]}" $CMAKE_EXTRA
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure --timeout 600
       - name: Locate bundle

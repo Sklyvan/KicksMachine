@@ -22,6 +22,13 @@ else()
     endif()
 endif()
 
+# P1-DSP-003 (D-026): std:: reference path for fastmath; km_tests_refmath sets it on its own.
+# Never in a plugin build (configure fails).
+include(FastMathGuard)
+if(KM_FASTMATH_REFERENCE)
+    target_compile_definitions(km_options INTERFACE KM_FASTMATH_REFERENCE=1)
+endif()
+
 if(KM_ALLOC_GUARD)
     target_compile_definitions(km_options INTERFACE KM_ALLOC_GUARD=1)
 endif()
