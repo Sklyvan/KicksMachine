@@ -286,7 +286,14 @@ namespace worst {
 constexpr double kKickBudgetMs = 150.0; // BRIEF 9b: background render of a 2 s kick, reference
 constexpr double kShaperShareMs = 120.0; // share of it for four shaper groups (DECISIONS D-022)
 std::atomic<int> overBudget{0};
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996) // getenv: read once during static initialisation, single thread
+#endif
 const bool kReportOnly = km::bench::reportOnly(std::getenv("KM_BENCH_REPORT_ONLY"));
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 using namespace km::dsp;
 
