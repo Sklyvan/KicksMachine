@@ -326,11 +326,18 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Unchanged:** the gate on the reference machine (`KM_BENCH_REPORT_ONLY` unset) re-measures as D-125 says; the 120 ms share; bench.yml (not edited, reserved for ci-release-engineer).
 - **Revert:** `confirmRounds` and its call in `timeGate`; the D-127 test then fails to build.
 
-## D-128 The thread clock test runs serially under ctest
-- **Decision (dsp-engineer):** "thread CPU time counts running time, not sleeping" (`test_bench_gate.cpp`, D-125) carries the Catch tag `[thread-clock]` and its own `catch_discover_tests` registration with `RUN_SERIAL TRUE` (label still `fast`); the general fast registration excludes the tag. Its assertions and bounds are unchanged.
+## D-128 Timing tests run serially under ctest
+- **Decision (dsp-engineer):** tests that compare times carry the Catch tag `[timing]` and their own `catch_discover_tests` registration with `RUN_SERIAL TRUE` (label still `fast`); the general fast registration excludes the tag. Their assertions and bounds are unchanged. Today: "thread CPU time counts running time, not sleeping" (`test_bench_gate.cpp`, D-125) and "decaying 10 s tails cost at most 1.5x the denormal-free baseline" (`test_numerics_p3.cpp`; it failed once in four local `ctest -j 8` runs after the main merge and passed 3 of 3 alone).
 - **Why:** the test compares thread CPU time with wall time over a 40 ms spin (`busyCpu > 0.25 * busyWall`). Under `ctest -j 8` next to the aliasing sweeps it failed once in a full local run, and with the sweeps at `-j 24` it failed 50 of 60 runs (4.9 to 6.0 ms of CPU in 99 to 112 ms of wall): the scheduler held the thread off the core, which is what the clock is meant to exclude, not a clock fault. Alone, and with the sweeps at `-j 12`, 0 of 40 runs failed. CI runs ctest without `-j`, so it was never exposed there.
 - **Alternatives:** best of several tries (changes what the assertion means); lower the 0.25 bound (a weaker test; not allowed).
 - **Revert:** the tag and the second registration in `tests/CMakeLists.txt`.
+
+## D-129 The drawn stage forwards limitOrder()
+- **Coordinator instruction (PR #7 after PR #3 merged to main at 8c6fe98):** every PR #7 stage with `setOrder` provides `order()` and `limitOrder()` (main ac4a260 caps every stage at ADAA1 on the live IIR, locked or not; a follow-up makes the pair a compile-time requirement).
+- **Decision (dsp-engineer):** `DrawnShaperStage` forwards `limitOrder()` to its inner `ShaperStage<LutCurve>` (it already forwarded `order()`, which now returns the running order). The waveshapers are shapes inside `ShaperStage<Waveshaper>` and need nothing; no other PR #7 stage has an order API.
+- **Why:** without the hook `NonlinearStage::prepare()` falls back to `setOrder(First)` on the live IIR, which overwrites the request, so a drawn stage locked at Second stayed at First after a later reference prepare (the new test failed 3 assertions, `1 == 2`, before the forward).
+- **Test:** `test_drawn_curve.cpp`, "a drawn stage locked at AdaaOrder::Second runs ADAA1 live and ADAA2 again for the reference" (Eco, Live, LiveHq, 4-arg IIR and FIR, direct `limitOrder`).
+- **Revert:** the forward; the test then fails to build.
 
 ## D-140 Benchmarks run on pull requests, report only off the reference machine
 - **Decision:** `bench.yml` also runs on `pull_request` (path filtered). GitHub-hosted runners are not the reference machine (i5-12400F), so wall-clock and thread-time gates are report only there: the workflow sets `KM_BENCH_REPORT_ONLY=1` and tolerates a non-zero `km_bench` exit while still requiring `bench.json`. PR runs compare against `dev/bench/` on gh-pages but never write it (`auto-push` and `save-data-file` off); `fail-on-alert` stays false (120% alert threshold). Not a required check.
