@@ -357,7 +357,7 @@
         "python -m kicklab --help lists scan, classify, analyze, targets, fit, report subcommands",
         "pytest tools/kicklab/tests passes with a smoke test per subcommand"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-002",
@@ -372,7 +372,7 @@
         "pytest creates a 300-character nested path and a file with accents and brackets in a temp dir and reads both",
         "A permission-denied file yields a logged 'unreadable' record and the run continues"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-002",
@@ -1201,7 +1201,7 @@
         "pytest on a synthetic fixture tree finds every audio file and records all listed fields",
         "Library root is read from KICKLAB_LIBRARY_ROOT or data/private/library_root.txt, never a committed value"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-002",
@@ -1216,7 +1216,7 @@
         "pytest: second scan of an unchanged tree reads zero audio headers (counter check)",
         "Killing the scan mid-run and restarting completes with identical final parquet"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-003",
@@ -1231,7 +1231,7 @@
         "Fixture with 3 identical files across folders yields one canonical entry with 3 links",
         "Duplicates counted in the report"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-PRV-001",
@@ -1246,7 +1246,7 @@
         "pytest monkeypatches open/write APIs and runs scan+classify on a fixture root: zero write attempts",
         "Library root mtime and file hashes are unchanged after a run"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-PRV-002",
@@ -1276,7 +1276,7 @@
         "pytest table of at least 60 synthetic names: precision and recall each at least 95%",
         "'screech kick' included, 'screech lead' excluded"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-005",
@@ -1291,7 +1291,7 @@
         "pytest assigns each category correctly on a labelled name table",
         "Kick parts are never counted as full_kick"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-006",
@@ -1336,7 +1336,7 @@
         "pytest table of 30 name patterns parsed correctly including sharps and flats and enharmonics",
         "Names without tokens return null, never a guess"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-009",
