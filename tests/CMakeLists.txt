@@ -10,9 +10,21 @@ add_executable(km_tests
     unit/test_adaa2.cpp
     unit/test_nonlinear_stage.cpp
     unit/test_aliasing.cpp
+    # Parameters, presets, macros, velocity, tempo and key tracking (P3 plugin-engineer)
+    unit/test_param_registry.cpp
+    unit/test_param_schema_freeze.cpp
+    unit/test_preset_io.cpp
+    unit/test_macros.cpp
+    unit/test_velocity.cpp
+    unit/test_tempo_relative.cpp
+    unit/test_key_tracking.cpp
+    unit/test_voice_lifecycle.cpp
+    unit/test_voice_aliasing.cpp
     unit/test_block_interface.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# Protected golden files (tests/golden/, D-009): read-only inputs of the snapshot tests.
+target_compile_definitions(km_tests PRIVATE KM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
 # What the fast-math selection test expects in this binary (set here, independent of FastMath.h).
 target_compile_definitions(km_tests PRIVATE KM_TEST_EXPECT_REFERENCE_MATH=$<IF:$<BOOL:${KM_FASTMATH_REFERENCE}>,1,0>)
