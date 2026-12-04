@@ -27,5 +27,5 @@ Once MSVC is installed, `.\scripts\build.ps1` builds everything (see docs/FOR_JO
 ## Rules
 - Every dependency is pinned by full commit hash in `cmake/Dependencies.cmake` and listed in `docs/LICENSES.md`.
 - Warnings flags come from `km::options`; link it PRIVATE in libraries and directly in executables.
-- Never add `-ffast-math` or `/fp:fast` (determinism).
+- Never add `-ffast-math` or `/fp:fast` (determinism). GCC and clang build every target with `-ffp-contract=off`, and configure fails when `CMAKE_<LANG>_FLAGS` (or a per-config variant) carries `-ffast-math`, `-Ofast`, `-ffp-contract=fast` or another unsafe-math flag (D-152). Where fusing is wanted, call `xsimd::fma` explicitly.
 - Bump `KM_DSP_VERSION` in the root CMakeLists.txt whenever DSP output changes for identical parameters.
