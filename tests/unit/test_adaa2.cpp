@@ -73,8 +73,10 @@ TEST_CASE("tanh second antiderivative is accurate near zero and continuous at th
         CHECK(shape::Tanh::F2(x) == Approx(ref).epsilon(1e-13));
     }
     const double s = shape::Tanh::kF2SeriesLimit;
-    // Both branches are accurate to a few ulp of 0.41 (the closed form's cancelling terms).
-    CHECK(std::abs(shape::Tanh::F2(std::nextafter(s, 0.0)) - shape::Tanh::F2(s)) < 1e-15);
+    // The original bound (commit 9f1aa6c loosened it to 1e-15; restored in PR #3 review round 6).
+    // 1 ulp of F2(s) = 3.25e-4 is 5.4e-20, so 1e-16 is attainable; the closed form's cancelling
+    // terms (about 0.41) leave a gap of 4.41e-17 on clang and MSVC.
+    CHECK(std::abs(shape::Tanh::F2(std::nextafter(s, 0.0)) - shape::Tanh::F2(s)) < 1e-16);
     // Large |x|: F2 = x^2/2 - |x| ln 2 + pi^2/24 once exp(-2|x|) underflows.
     const double big = 400.0;
     CHECK(shape::Tanh::F2(big) ==
