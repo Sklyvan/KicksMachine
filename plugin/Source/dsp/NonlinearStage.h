@@ -113,6 +113,15 @@ double liveHqSwitchLevel(const Fn& fn) noexcept {
     else return Fn::kLiveHqSwitchLevel;
 }
 
+/// Largest |argument| up to which shape Fn is exactly linear (D-124): its linearUpTo() member, else
+/// Fn::kLinearUpTo, else 0 (curved from the origin). HardClip: 1.
+template <Shape Fn>
+double linearUpTo(const Fn& fn) noexcept {
+    if constexpr (requires(const Fn& f) { f.linearUpTo(); }) return fn.linearUpTo();
+    else if constexpr (requires { Fn::kLinearUpTo; }) return Fn::kLinearUpTo;
+    else return 0.0;
+}
+
 /// Live quality for an effective level (input level x |drive| x slope) against a switch level
 /// (D-089). Live only when level <= switchLevel; NaN gives LiveHq.
 constexpr RenderQuality liveQualityForGain(double effectiveGain, double switchLevel = kLiveHqGainThreshold) noexcept {
@@ -262,6 +271,12 @@ public:
             return d * fn_.maxSlopeWithin(magnitude(inputPeak) * d);
         else return d * shaperSlope();
     }
+    /// True when the argument (inputPeak x |effective drive|) stays inside the shape's exactly linear
+    /// range, linearUpTo() (HardClip: 1), so the stage adds no aliasing there (D-124). NaN: false.
+    bool linearOver(double inputPeak) const noexcept {
+        const double arg = magnitude(inputPeak) * magnitude(effectiveDrive<Fn>(drive_));
+        return arg <= km::dsp::linearUpTo(fn_);
+    }
     /// Argument rule (D-123): true when the argument (inputPeak x |effective drive|) can pass the
     /// shape's argumentSwitchLevel() (the drawn curve's end corner at +-1), or is NaN. Shapes
     /// without one: always false.
@@ -394,22 +409,37 @@ public:
     /// (current parameters and output gains), drives any shaper above its switch level. The 16x
     /// threshold stays on the drive itself (D-019). Pass the result to prepare(sampleRate,
     /// maxBlock, settings). Reference: FIR 8x instead of 16x above drive 16 when every shaper of the
-    /// group opts in (the tanh family, D-121); linear stages do not count.
+    /// group opts in (the tanh family, D-121) or the group is opted in (D-126); linear stages do not
+    /// count.
     QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
         QualitySettings s = qualitySettings(quality, maxDrive);
         const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
         if (quality == RenderQuality::Live && s.factor == 4 && (anyStageOverAt(d) || carriedHqAt(d))) s.factor = 8;
-        if (quality == RenderQuality::Reference && s.factor == 16 && everyShaperKeepsReference8x()) s.factor = 8;
+        if (quality == RenderQuality::Reference && s.factor == 16 && (groupFir8x_ || everyShaperKeepsReference8x()))
+            s.factor = 8;
         return s;
     }
+
+    /// Group opt-in to reference FIR 8x above drive 16 (D-126; D-121 extended to one group layout,
+    /// orchestrator decision PR #7 round 4): every shaper of the group then counts as keeping 8x,
+    /// in qualitySettingsFor() and qualitySettingsForStages(). Live qualities and the NaN fail-safe
+    /// are unchanged. Set it ONLY for a layout that the kick-band gate and the 8x ratchet test
+    /// cover (test_aliasing_kick_band.cpp); today [waveshaper atan, unity hard clip]. The engine
+    /// sets it per layout (P3-ENG-AA01). Off by default; control side, before prepare.
+    void setReferenceFir8xAtHighDrive(bool on) noexcept { groupFir8x_ = on; }
+    bool referenceFir8xAtHighDrive() const noexcept { return groupFir8x_; }
 
     /// Per-stage settings (D-124), allocation-free: each shaper at its CURRENT drive, which the
     /// caller sets to the top of that stage's own range before calling. The level is carried
     /// through the group as in liveQuality() (exact peak(), output gains, linear peak gains), and
     /// each shaper's argument is the level reaching it x |nominal drive|. Then:
-    ///  - 16x where some shaper's argument is above 16 (D-019 per stage; a clipper that the level
-    ///    reaching it cannot drive past 16 does not count). Reference: only such shapers that do
-    ///    not keep FIR 8x (D-121) count; otherwise FIR 8x.
+    ///  - Live and LiveHq: 16x when some shaper's argument is above 16 (D-019 per stage).
+    ///  - Reference: when some shaper's argument is above 16, 16x unless every shaper either keeps
+    ///    FIR 8x (D-121) or stays inside its exactly linear range for the level reaching it
+    ///    (linearUpTo(): a hard clip that cannot clip, |argument| <= 1, is a moving average under
+    ///    ADAA2 and adds no aliasing), or the group is opted in (D-126). A clipper that CAN clip
+    ///    counts even below 16: fed an already broadband signal it aliases at 8x (measured:
+    ///    [diode 0.5 at drive 16.01, unity hard clip] at FIR 8x reads -73.9 dBFS in the kick band).
     ///  - Live below that: 8x when liveQuality() picks LiveHq or some shaper's argument is above
     ///    +3 dB (D-018 per stage), else 4x. Eco: 2x.
     /// A NaN or infinite level, gain or argument picks 16x (fail safe). For a single shaper this is
@@ -417,16 +447,16 @@ public:
     QualitySettings qualitySettingsForStages(RenderQuality quality) const noexcept {
         QualitySettings s = qualitySettings(quality);
         if (quality == RenderQuality::Eco) return s;
-        StageWalk w{{1.0, 1.0, false}, false, false, false};
+        StageWalk w{{1.0, 1.0, false}, false, false, false, false};
         std::apply([&w](const Stages&... st) { (visitStage(st, w), ...); }, stages_);
         constexpr double kMax = std::numeric_limits<double>::max();
-        if (!(w.c.level <= kMax) || !(w.c.composite <= kMax)) {
+        if (!(w.c.level <= kMax) || !(w.c.composite <= kMax)) w.nonFinite = true;
+        if (w.nonFinite) {
             w.c.hq = true;
             w.over16 = true;
-            w.over16Strict = true;
         }
         if (quality == RenderQuality::Reference) {
-            s.factor = w.over16Strict ? 16 : 8;
+            s.factor = (w.nonFinite || (w.over16 && w.needs16 && !groupFir8x_)) ? 16 : 8;
         } else if (w.over16) {
             s.factor = 16;
         } else if (quality == RenderQuality::Live) {
@@ -588,8 +618,9 @@ private:
     struct StageWalk {
         ChainLevel c;
         bool over16;       // some shaper's argument above 16
-        bool over16Strict; // ... and that shaper does not keep reference FIR 8x (D-121)
+        bool needs16;      // some shaper neither keeps reference FIR 8x (D-121) nor stays linear
         bool overDrive3dB; // some shaper's argument above +3 dB (D-018)
+        bool nonFinite;    // a NaN or infinite argument, level or gain: 16x whatever the opt-ins
     };
     template <typename S>
     static void visitStage(const S& s, StageWalk& w) noexcept {
@@ -597,12 +628,12 @@ private:
             double drive = s.smallSignalGain(); // fallback: |effective drive| x slope
             if constexpr (requires(const S& t) { t.nominalDrive(); }) drive = magnitude(static_cast<double>(s.nominalDrive()));
             const double arg = w.c.level * drive;
-            if (!(arg <= kSixteenXAboveDrive)) {
-                w.over16 = true;
-                bool keeps8x = false;
-                if constexpr (requires(const S& t) { t.referenceFir8xAtHighDrive(); }) keeps8x = s.referenceFir8xAtHighDrive();
-                if (!keeps8x) w.over16Strict = true;
-            }
+            if (!(arg <= std::numeric_limits<double>::max())) w.nonFinite = true;
+            if (!(arg <= kSixteenXAboveDrive)) w.over16 = true;
+            bool exempt = false;
+            if constexpr (requires(const S& t) { t.referenceFir8xAtHighDrive(); }) exempt = s.referenceFir8xAtHighDrive();
+            if constexpr (requires(const S& t) { t.linearOver(1.0); }) exempt = exempt || s.linearOver(w.c.level);
+            if (!exempt) w.needs16 = true;
             if (!(arg <= kLiveHqAboveDrive)) w.overDrive3dB = true;
         }
         visitLevel(s, w.c);
@@ -662,6 +693,7 @@ private:
     Oversampler os_;
     std::size_t maxBlock_ = 1;
     int oddHalf_ = 0;
+    bool groupFir8x_ = false; ///< D-126 group opt-in
 };
 
 } // namespace km::dsp

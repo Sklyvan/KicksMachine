@@ -165,6 +165,8 @@ struct Waveshaper {
     bool adaa2NearFallback() const noexcept { return curve == Curve::Tanh; }
     /// Reference FIR 8x above drive 16 (D-121) for the tanh curve only.
     bool referenceFir8xAtHighDrive() const noexcept { return curve == Curve::Tanh; }
+    /// The hard-clip curve is exactly linear for |x| <= 1 (D-124); the others curve from 0.
+    double linearUpTo() const noexcept { return curve == Curve::HardClip ? 1.0 : 0.0; }
     /// Slope at the origin of the current curve.
     double smallSignalGain() const noexcept {
         return curve == Curve::Cubic ? Cubic::kSmallSignalGain : 1.0; // tanh, atan, algebraic, hard clip: 1

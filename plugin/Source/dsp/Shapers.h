@@ -55,6 +55,7 @@ namespace shape {
 struct HardClip {
     static constexpr double kSmallSignalGain = 1.0;
     static constexpr double kLiveHqSwitchLevel = 1.0; // any clipping runs at 8x (D-089 round 5)
+    static constexpr double kLinearUpTo = 1.0;         // f(x) = x for |x| <= 1 (D-124)
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
     static double peak(double a) noexcept { return std::min(std::abs(a), 1.0); }
     static double F(double x) noexcept {
