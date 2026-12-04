@@ -292,6 +292,10 @@ struct AnyShaper {
         all([o](auto& s) { s.setOrder(o); });
     }
     AdaaOrder order() const noexcept { return th.order(); }
+    /// The group's order cap (StageOrderProtocol), forwarded to every alternative.
+    void limitOrder(const OrderCapKey& key, AdaaOrder highest) noexcept {
+        all([&key, highest](auto& s) { s.limitOrder(key, highest); });
+    }
     int delayHalfSamples() const noexcept { return th.delayHalfSamples(); }
     void prepare(double sr, int maxBlock) noexcept {
         all([&](auto& s) { s.prepare(sr, maxBlock); });
@@ -483,6 +487,28 @@ TEST_CASE("aliasing sweep: chains at the top of the composite rule's Live range"
         NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
         chain.stage<0>().setDrive(1.41f);
         live4x(chain, "Tanh 1.41 -> HardClip 1");
+    }
+    // PR #3 review round 7: the worst Live chains of the reviewer's 1,785-chain probe, with a
+    // make-up gain on the last stage that brings the output to full scale. The rule ignores a
+    // finite last-stage output gain (no later shaper compares it, D-089); the margin was 0.9 and
+    // 1.1 dB (-60.9 and -61.1 dBFS).
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>, ShaperStage<shape::Cubic>,
+                       ShaperStage<shape::Overdrive>>
+            chain;
+        chain.stage<0>().setDrive(0.3528f);
+        chain.stage<1>().setDrive(0.25f);
+        chain.stage<2>().setDrive(0.6667f);
+        chain.stage<3>().setDrive(0.25f);
+        chain.stage<3>().setOutputGain(2.507f);
+        live4x(chain, "Overdrive 0.3528 -> Overdrive 0.25 -> Cubic 0.6667 -> Overdrive 0.25 x2.507");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setDrive(0.3525f);
+        chain.stage<1>().setDrive(0.2502f);
+        chain.stage<1>().setOutputGain(1.8825f);
+        live4x(chain, "Overdrive 0.3525 -> Overdrive 0.2502 x1.8825");
     }
 
     // Seeded random set over all five shapes: 2 to 4 stages, levels -6 to +3 dB; a quarter

@@ -19,6 +19,10 @@
 //   exp2  max relative error < 1e-6 on [-126, 127] (gate on [-30, 30] and on the whole range).
 //         Domain edges: x < -126 (and -inf) gives 0; x > 127 (and +inf) clamps to 2^127, finite;
 //         exp2(NaN) is NaN. Non-decreasing over the whole line.
+//         FTZ/DAZ: scalar and block give the same bits in either mode (tested). Between the
+//         modes only a negative subnormal input differs, because DAZ reads it as 0: plain mode
+//         gives 0x1.fffffap-1, FTZ/DAZ gives exactly 1.0, both within the bound (true value 1).
+//         Outputs are never subnormal (2^-126 or 0 at the bottom), so FTZ changes nothing else.
 //   log2  max abs error < 1e-5 for every positive finite float, subnormals included (gate on
 //         [1e-6, 1e6], on 2^-149 to 2^128 and on a stride through every binade); exact on
 //         powers of two. log2 of 0, of a negative number and of NaN is
@@ -39,7 +43,14 @@
 // No floating-point contraction in the fast functions: arm64 clang would fuse a * b + c into one
 // FMA (-ffp-contract=on), giving different bits from x86-64 and from the xsimd block forms, whose
 // multiply and add stay separate. With it off the results are the same bits on every target.
-// MSVC does not contract without /fp:contract; GCC would need -ffp-contract=off (not used here).
+// MSVC does not contract without /fp:contract. GCC and clang rely on the pragma below; the build
+// does not set -ffp-contract=off globally yet (D-148: held back, it changes other DSP output where
+// FMA exists). -ffast-math implies -ffp-contract=fast, which overrides the pragma and changes the
+// bits (PR #3 review round 7), so it is rejected outright; a bare -ffp-contract=fast has no macro
+// and is not caught here.
+#if defined(__FAST_MATH__)
+#error "FastMath.h: -ffast-math (or -ffp-contract=fast through it) breaks the bit-exact fast functions; build with -fno-fast-math"
+#endif
 #if defined(__clang__)
 #define KM_FASTMATH_NO_CONTRACT _Pragma("clang fp contract(off)")
 #else

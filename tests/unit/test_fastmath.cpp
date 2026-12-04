@@ -351,6 +351,58 @@ TEST_CASE("fast log2 gives the same bits with flush-to-zero and denormals-are-ze
     CHECK(fastmath::log2(0x1p-149f) == -149.0f);
 }
 
+TEST_CASE("fast exp2 scalar equals block with flush-to-zero and denormals-are-zero off and on", "[fastmath]") {
+    // PR #3 review round 7: in each floating-point mode the scalar and block forms give the same
+    // bits. Between the modes only a negative subnormal input differs (DAZ reads it as 0): plain
+    // mode gives 0x1.fffffap-1, FTZ/DAZ gives 1.0, both within the 1e-6 relative bound of the
+    // true value 1 (FastMath.h). Outputs are never subnormal (2^-126 or 0 at the bottom), so FTZ
+    // changes nothing else.
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> xs;
+    for (std::uint32_t b = 1; b < 0x00800000u; b += 31u) {
+        xs.push_back(std::bit_cast<float>(b));               // positive subnormals
+        xs.push_back(std::bit_cast<float>(b | 0x80000000u)); // negative subnormals
+    }
+    for (int i = -130 * 256; i <= 130 * 256; ++i) xs.push_back(static_cast<float>(i) / 256.0f);
+    xs.insert(xs.end(), {0.0f, -0.0f, 0x1p-126f, -0x1p-126f, -126.0f, std::nextafter(-126.0f, -200.0f), 127.0f, inf,
+                         -inf, nan});
+    auto run = [&xs](std::vector<float>& scalar, std::vector<float>& block) {
+        scalar.resize(xs.size());
+        block.resize(xs.size());
+        for (std::size_t i = 0; i < xs.size(); ++i) scalar[i] = fastmath::exp2(xs[i]);
+        fastmath::exp2(xs.data(), block.data(), xs.size());
+    };
+    std::vector<float> plainScalar, plainBlock, flushedScalar, flushedBlock;
+    run(plainScalar, plainBlock);
+    {
+        const FlushDenormals mode;
+        volatile float tiny = 0x1p-149f;
+        volatile float flushed = tiny * 1.0f;
+        if (FlushDenormals::available) REQUIRE(flushed == 0.0f); // the mode is really on
+        run(flushedScalar, flushedBlock);
+    }
+    auto bits = [](float v) { return std::bit_cast<std::uint32_t>(v); };
+    std::size_t badPlain = 0, badFlushed = 0, badModes = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (bits(plainScalar[i]) != bits(plainBlock[i])) ++badPlain;
+        if (bits(flushedScalar[i]) != bits(flushedBlock[i])) ++badFlushed;
+        const bool negativeSubnormal = xs[i] < 0.0f && xs[i] > -0x1p-126f;
+        if (negativeSubnormal) {
+            CHECK(bits(plainScalar[i]) == bits(0x1.fffffap-1f));
+            if (FlushDenormals::available) CHECK(bits(flushedScalar[i]) == bits(1.0f));
+            CHECK(std::abs(static_cast<double>(plainScalar[i]) - 1.0) <= 1e-6);
+        } else if (bits(plainScalar[i]) != bits(flushedScalar[i])) {
+            if (badModes < 8) UNSCOPED_INFO("exp2(" << xs[i] << "): " << plainScalar[i] << " plain, " << flushedScalar[i]
+                                                    << " flushed");
+            ++badModes;
+        }
+    }
+    CHECK(badPlain == 0);
+    CHECK(badFlushed == 0);
+    CHECK(badModes == 0);
+}
+
 TEST_CASE("fast log2 is exact on powers of two and holds its bound on every normal float", "[fastmath]") {
     // Powers of two give the exponent exactly (mantissa 1, so the series term is 0).
     for (int k = -149; k <= 127; ++k) {
