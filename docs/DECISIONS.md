@@ -84,3 +84,8 @@ Format: decision, alternatives, why, how to revert. Newest last.
 ## D-145 Git long paths on Windows CI
 - **Decision:** a first step in the Windows build jobs (ci.yml, release.yml) runs `git config --global core.longpaths true`, before checkout and configure, so JUCE sources do not hit "Filename too long". CI only.
 - **Revert:** remove the step.
+
+## D-150 bench.yml: non-zero km_bench exit fails the job once BenchGate exists
+- **Decision:** with `KM_BENCH_REPORT_ONLY=1` a budget miss exits 0, so any non-zero exit is a crash or failed setup assertion and now fails the step. Strictness is gated on `bench/BenchGate.h` existing (PRs #7 and #9 add it); main's km_bench still uses `benchmark_main`, ignores the variable and can exit non-zero on a budget miss, so until then the exit stays a warning. The empty or missing `bench.json` check is unchanged. Note: PR #7 registers its 2 s worst-case gate with `Repetitions(1)`; the 45 minute job timeout and the 5 repetitions of the other cases are unaffected, no change needed.
+- **Alternatives:** unconditional strictness (would turn main's budget misses red); sequencing only (no safe window).
+- **Revert:** remove the `BenchGate.h` branch and keep the warning.
