@@ -26,6 +26,10 @@
 
 using namespace km::dsp;
 
+// Every supported target (x86-64 SSE, arm64) has a flush control register; a new target without
+// one must extend Denormals.h rather than pass these tests vacuously.
+static_assert(fpenv::kAvailable, "no FTZ/DAZ control register on this target");
+
 namespace {
 
 // A bank of one-pole feedback lines y = a * y + x with no input after the seed: the generic
@@ -119,7 +123,6 @@ TEST_CASE("denormal guard: DcBlocker tail costs at most 10x a normal signal with
 }
 
 TEST_CASE("denormal guard sets the flush bits and restores the previous state", "[denormals][fpenv]") {
-    if (!fpenv::kAvailable) SKIP("no FTZ/DAZ control register on this target");
     const fpenv::Word original = fpenv::read();
 
     SECTION("from a state with no flush bits") {
@@ -199,11 +202,9 @@ TEST_CASE("denormal guard sets the flush bits and restores the previous state", 
 
 TEST_CASE("every block process() holds the guard itself", "[denormals][blocks]") {
     // D-154: the caller holds no guard here. With the block's own guard a subnormal input reads as
-    // zero (DAZ), so the output is exactly zero instead of a decaying subnormal. Checked on x86
-    // only, where the test can clear the caller's mode; elsewhere the guard is covered above.
+    // zero (x86 DAZ, arm64 FZ), so the output is exactly zero instead of a decaying subnormal.
     // Oscillator::process holds the guard too, but has no feedback state in which a subnormal
     // could be observed (its phase is a double near 0.25 to 1), so it is not probed here.
-#if KM_HAS_SSE_CSR
     const fpenv::Word original = fpenv::read();
     fpenv::write(original & ~fpenv::kFlushBits);
     REQUIRE_FALSE(denormalsFlushed());
@@ -241,7 +242,4 @@ TEST_CASE("every block process() holds the guard itself", "[denormals][blocks]")
     // The block restored the caller's mode on return.
     CHECK_FALSE(denormalsFlushed());
     fpenv::write(original);
-#else
-    SKIP("x86 only");
-#endif
 }
