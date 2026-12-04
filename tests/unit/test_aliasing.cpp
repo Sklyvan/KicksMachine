@@ -292,6 +292,10 @@ struct AnyShaper {
         all([o](auto& s) { s.setOrder(o); });
     }
     AdaaOrder order() const noexcept { return th.order(); }
+    /// The group's order cap (StageOrderProtocol), forwarded to every alternative.
+    void limitOrder(const OrderCapKey& key, AdaaOrder highest) noexcept {
+        all([&key, highest](auto& s) { s.limitOrder(key, highest); });
+    }
     int delayHalfSamples() const noexcept { return th.delayHalfSamples(); }
     void prepare(double sr, int maxBlock) noexcept {
         all([&](auto& s) { s.prepare(sr, maxBlock); });

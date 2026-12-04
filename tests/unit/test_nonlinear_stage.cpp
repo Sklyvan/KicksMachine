@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 #include <vector>
 
 using namespace km::dsp;
@@ -125,8 +126,11 @@ TEST_CASE("NonlinearStage runs the whole chain inside one up/down pair", "[nonli
 
         // Same thing by hand: one oversampler, three blocks at the high rate.
         Oversampler os;
-        // Two ADAA2 stages: two top-rate samples of delay; two ADAA1 stages: one.
-        os.prepare(kSr, 256, 4, filter, static_cast<int>(runs));
+        // Inner delay in whole top-rate samples: each shaper delays by order half samples (ADAA1
+        // half a sample, ADAA2 one), so two ADAA2 stages give two samples and two ADAA1 stages one.
+        constexpr int kShapers = 2;
+        const int innerDelayTopRate = kShapers * static_cast<int>(runs) / 2;
+        os.prepare(kSr, 256, 4, filter, innerDelayTopRate);
         ShaperStage<shape::Tanh> a;
         a.setDrive(3.0f);
         a.setOrder(runs);
@@ -393,6 +397,11 @@ TEST_CASE("NonlinearStage output is independent of block size", "[nonlinear-stag
                 return st;
             };
             auto ref = make();
+            // The order that runs: the live IIR caps Second at First (P1-DSP-013).
+            const AdaaOrder runs =
+                filter == OversamplingFilter::LiveIir && order == AdaaOrder::Second ? AdaaOrder::First : order;
+            CHECK(ref.stage<0>().order() == runs);
+            CHECK(ref.stage<1>().order() == runs);
             const auto yRef = runBlocks(ref, x, 1031);
             CHECK(km::test::allFinite(yRef));
             for (std::size_t block : {1u, 17u, 64u}) {
@@ -594,12 +603,17 @@ TEST_CASE("a stage set to AdaaOrder::None keeps it under every render quality", 
 
 namespace {
 
-/// A stage with setOrder() and order() but no limitOrder() hook: NonlinearStage must still keep
-/// ADAA2 out of a live IIR path for it.
+/// A wrapper stage that forwards the ADAA order protocol (setOrder(), order(), limitOrder() with
+/// the group's key, and the lock) to the shaper it wraps: NonlinearStage must keep ADAA2 out of a
+/// live IIR path for it exactly as for a bare ShaperStage.
 struct PlainOrderStage {
     ShaperStage<shape::Tanh> inner;
     void setOrder(AdaaOrder o) noexcept { inner.setOrder(o); }
     AdaaOrder order() const noexcept { return inner.order(); }
+    void limitOrder(const OrderCapKey& key, AdaaOrder highest) noexcept { inner.limitOrder(key, highest); }
+    void lockOrder(bool locked = true) noexcept { inner.lockOrder(locked); }
+    bool orderLocked() const noexcept { return inner.orderLocked(); }
+    bool presetsKeepOrder() const noexcept { return inner.presetsKeepOrder(); }
     int delayHalfSamples() const noexcept { return inner.delayHalfSamples(); }
     void prepare(double sr, int maxBlock) noexcept { inner.prepare(sr, maxBlock); }
     void reset() noexcept { inner.reset(); }
@@ -654,13 +668,39 @@ TEST_CASE("a stage locked at AdaaOrder::Second runs ADAA1 under Eco, Live and Li
             expectAdaa1(group, factor, locked ? "locked Second, 4-arg IIR" : "Second, 4-arg IIR");
         }
     }
-    // A stage without the limitOrder() hook is held to the same rule.
+    // A wrapper stage that forwards the protocol is held to the same rule.
     {
         NonlinearStage<PlainOrderStage> group;
         group.stage<0>().inner.setDrive(kDrive);
         group.setAdaaOrder(AdaaOrder::Second);
         group.prepare(kSr, 64, RenderQuality::Live);
-        expectAdaa1(group, 4, "plain stage, Live");
+        expectAdaa1(group, 4, "wrapper stage, Live");
+    }
+    // Wrapper stage: an order set after a live prepare, group-wide or on the stage, stays First
+    // and the declared latency stays that of ADAA1 (PR #3 review round 8).
+    for (int how = 0; how < 2; ++how) {
+        NonlinearStage<PlainOrderStage> group;
+        group.stage<0>().inner.setDrive(kDrive);
+        group.prepare(kSr, 64, RenderQuality::Live);
+        const double latency = group.latencyExact();
+        const int latencySamples = group.latencySamples();
+        if (how == 0)
+            group.setAdaaOrder(AdaaOrder::Second);
+        else
+            group.stage<0>().setOrder(AdaaOrder::Second);
+        CHECK(group.latencyExact() == latency);
+        CHECK(group.latencySamples() == latencySamples);
+        expectAdaa1(group, 4, how == 0 ? "wrapper stage, setAdaaOrder after Live" : "wrapper stage, setOrder after Live");
+    }
+    // Wrapper stage locked at Second (presetsKeepOrder()) under Eco, Live and LiveHq runs First.
+    for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq}) {
+        NonlinearStage<PlainOrderStage> group;
+        group.stage<0>().inner.setDrive(kDrive);
+        group.stage<0>().setOrder(AdaaOrder::Second);
+        group.stage<0>().lockOrder();
+        CHECK(group.stage<0>().presetsKeepOrder());
+        group.prepare(kSr, 64, q);
+        expectAdaa1(group, qualitySettings(q).factor, "wrapper stage locked at Second, quality preset");
     }
     // The reference keeps ADAA2: a locked Second stage runs Second again once the group is
     // prepared for Reference or with the reference FIR.
@@ -671,7 +711,11 @@ TEST_CASE("a stage locked at AdaaOrder::Second runs ADAA1 under Eco, Live and Li
         group.prepare(kSr, 64, RenderQuality::Live);
         CHECK(group.stage<0>().order() == AdaaOrder::First);
         CHECK(group.stage<1>().order() == AdaaOrder::First);
+        // requestedOrder() is what the preset asked for, kept under the live cap.
+        CHECK(group.stage<0>().requestedOrder() == AdaaOrder::Second);
+        CHECK(group.stage<1>().requestedOrder() == AdaaOrder::First);
         group.prepare(kSr, 64, RenderQuality::Reference);
+        CHECK(group.stage<0>().requestedOrder() == AdaaOrder::Second);
         CHECK(group.stage<0>().order() == AdaaOrder::Second);
         CHECK(group.stage<1>().order() == AdaaOrder::Second);
         CHECK(group.latencyExact() == static_cast<double>(group.latencySamples()));
@@ -695,6 +739,62 @@ TEST_CASE("a stage locked at AdaaOrder::Second runs ADAA1 under Eco, Live and Li
             CHECK(group.stage<0>().order() == lockedOrder);
         }
     }
+}
+
+namespace {
+
+/// Stages that break the ADAA order protocol (negative cases for StageOrderProtocol).
+struct SetOrderOnly {
+    void setOrder(AdaaOrder) noexcept {}
+    void reset() noexcept {}
+    void process(float*, std::size_t) noexcept {}
+};
+struct NoLimitOrder {
+    AdaaOrder o = AdaaOrder::First;
+    void setOrder(AdaaOrder x) noexcept { o = x; }
+    AdaaOrder order() const noexcept { return o; }
+    void reset() noexcept {}
+    void process(float*, std::size_t) noexcept {}
+};
+struct NoOrderQuery {
+    void setOrder(AdaaOrder) noexcept {}
+    void limitOrder(const OrderCapKey&, AdaaOrder) noexcept {}
+    bool presetsKeepOrder() const noexcept { return true; }
+    void reset() noexcept {}
+    void process(float*, std::size_t) noexcept {}
+};
+
+} // namespace
+
+TEST_CASE("every stage with an ADAA order takes the group's cap, enforced at compile time", "[nonlinear-stage][adaa-lock]") {
+    // PR #3 review round 8: a stage with setOrder() must also have order() and limitOrder(), or a
+    // NonlinearStage holding it does not compile (static_assert on StageOrderProtocol). Stages
+    // without an ADAA order (linear blocks) are unaffected.
+    STATIC_REQUIRE(StageOrderProtocol<ShaperStage<shape::Tanh>>);
+    STATIC_REQUIRE(StageOrderProtocol<ShaperStage<shape::HardClip>>);
+    STATIC_REQUIRE(StageOrderProtocol<PlainOrderStage>);
+    STATIC_REQUIRE(StageOrderProtocol<RecordingGain>);
+    STATIC_REQUIRE(StageOrderProtocol<UnityProbe>);
+    STATIC_REQUIRE_FALSE(StageOrderProtocol<SetOrderOnly>);
+    STATIC_REQUIRE_FALSE(StageOrderProtocol<NoLimitOrder>);
+    STATIC_REQUIRE_FALSE(StageOrderProtocol<NoOrderQuery>);
+    // Only NonlinearStage can make the key limitOrder() needs: nobody else can raise a cap.
+    STATIC_REQUIRE_FALSE(std::is_default_constructible_v<OrderCapKey>);
+    STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<OrderCapKey>);
+    STATIC_REQUIRE_FALSE(std::is_move_constructible_v<OrderCapKey>);
+}
+
+TEST_CASE("a value-initialised RenderQuality is Live", "[nonlinear-stage][quality-rule]") {
+    // A defaulted field must never select eco or the reference by accident (PR #3 review round 8).
+    STATIC_REQUIRE(RenderQuality{} == RenderQuality::Live);
+    STATIC_REQUIRE(static_cast<int>(RenderQuality::Live) == 0);
+    STATIC_REQUIRE(static_cast<int>(RenderQuality::Eco) == 1);
+    STATIC_REQUIRE(static_cast<int>(RenderQuality::LiveHq) == 2);
+    STATIC_REQUIRE(static_cast<int>(RenderQuality::Reference) == 3);
+    const QualitySettings s = qualitySettings(RenderQuality{});
+    CHECK(s.factor == 4);
+    CHECK(s.filter == OversamplingFilter::LiveIir);
+    CHECK(s.order == AdaaOrder::First);
 }
 
 TEST_CASE("the live policy selects Live or LiveHq and never Eco", "[nonlinear-stage][quality-rule]") {
