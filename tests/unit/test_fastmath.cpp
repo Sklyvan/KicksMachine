@@ -200,4 +200,123 @@ TEST_CASE("fast exp2 and log2 hold their bounds over the whole float range", "[f
     }
     CHECK(maxAbs < 1.0e-5);
 }
+
+namespace {
+/// The fast exp2 recipe (std::floor for the integer part). The block form computes the floor by
+/// truncation with a correction and must give the same bits: the engine's pitch path uses it,
+/// and renders must not move.
+float exp2FloorRecipe(float x) {
+#if defined(__clang__)
+#pragma clang fp contract(off) // as in FastMath.h: no FMA, same bits on every target
+#endif
+    if (x != x) return x;
+    if (x < -126.0f) return 0.0f;
+    if (x > 127.0f) x = 127.0f;
+    const float fi = std::floor(x);
+    const float f = x - fi;
+    const float p = 1.0f + f * (0.693151589f + f * (0.240164372f + f * (0.0557937297f + f * (0.0090311809f + f * 0.00185874787f))));
+    const auto bits = static_cast<std::uint32_t>(static_cast<std::int32_t>(fi) + 127) << 23;
+    return p * std::bit_cast<float>(bits);
+}
+} // namespace
+
+TEST_CASE("fast exp2 block form equals the scalar recipe bit for bit", "[fastmath]") {
+    // P1-DSP-003 on MSVC (PR #3 evaluator): MSVC leaves the scalar loop scalar and vectorises
+    // std::exp2, so loops use the xsimd block form. Every float in [-130, 130] at 1/4096 steps,
+    // each integer and its neighbours one ulp either side, signed zeros, infinities and NaN;
+    // scalar and block both against the std::floor recipe.
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<float> xs;
+    for (int i = -130 * 4096; i <= 130 * 4096; ++i) xs.push_back(static_cast<float>(i) / 4096.0f);
+    for (int k = -130; k <= 130; ++k) {
+        const float x = static_cast<float>(k);
+        xs.insert(xs.end(), {x, std::nextafter(x, -1000.0f), std::nextafter(x, 1000.0f)});
+    }
+    xs.insert(xs.end(), {0.0f, -0.0f, 1.0e-30f, -1.0e-30f, 0x1p-149f, -0x1p-149f, inf, -inf, 1.0e30f, -1.0e30f});
+    std::vector<float> block(xs.size());
+    fastmath::exp2(xs.data(), block.data(), xs.size());
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        const auto want = std::bit_cast<std::uint32_t>(exp2FloorRecipe(xs[i]));
+        if (std::bit_cast<std::uint32_t>(fastmath::exp2(xs[i])) != want ||
+            std::bit_cast<std::uint32_t>(block[i]) != want) {
+            if (bad < 8) UNSCOPED_INFO("exp2(" << xs[i] << ") differs");
+            ++bad;
+        }
+    }
+    CHECK(bad == 0);
+    CHECK(xs.size() > 1000000); // 1 064 961 grid points plus the integers, their neighbours and the extras
+    // NaN stays NaN; every length 0 to 40 (tails) and in place.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> v(40);
+    for (std::size_t len = 0; len <= v.size(); ++len) {
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] = (i % 5 == 3) ? nan : -7.3f + 0.37f * static_cast<float>(i);
+        std::vector<float> ref(v);
+        fastmath::exp2(v.data(), v.data(), len);
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const float want = i < len ? fastmath::exp2(ref[i]) : ref[i];
+            INFO("length " << len << ", element " << i);
+            CHECK(std::bit_cast<std::uint32_t>(v[i]) == std::bit_cast<std::uint32_t>(want));
+        }
+    }
+}
+
+TEST_CASE("fast log2 block form equals the scalar form bit for bit", "[fastmath]") {
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> xs;
+    for (std::uint32_t b = 1; b < 0x00800000u; b += 97u) xs.push_back(std::bit_cast<float>(b)); // subnormals
+    for (std::uint32_t e = 1; e < 255; ++e)
+        for (std::uint32_t m = 0; m < 0x00800000u; m += 70001u) xs.push_back(std::bit_cast<float>((e << 23) | m));
+    xs.insert(xs.end(), {0.0f, -0.0f, -1.0f, -1.0e-40f, inf, -inf, nan, -nan, 0x1p-149f, 0x1.fffffep127f});
+    std::vector<float> block(xs.size());
+    fastmath::log2(xs.data(), block.data(), xs.size());
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (std::bit_cast<std::uint32_t>(block[i]) != std::bit_cast<std::uint32_t>(fastmath::log2(xs[i]))) {
+            if (bad < 8) UNSCOPED_INFO("log2(" << xs[i] << ") differs");
+            ++bad;
+        }
+    }
+    CHECK(bad == 0);
+    std::vector<float> v(40);
+    for (std::size_t len = 0; len <= v.size(); ++len) {
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] = 0.001f * static_cast<float>((i * 7919u) % 100000u);
+        std::vector<float> ref(v);
+        fastmath::log2(v.data(), v.data(), len);
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const float want = i < len ? fastmath::log2(ref[i]) : ref[i];
+            INFO("length " << len << ", element " << i);
+            CHECK(std::bit_cast<std::uint32_t>(v[i]) == std::bit_cast<std::uint32_t>(want));
+        }
+    }
+}
+
+TEST_CASE("fast log2 is exact on powers of two and holds its bound on every normal float", "[fastmath]") {
+    // Powers of two give the exponent exactly (mantissa 1, so the series term is 0).
+    for (int k = -149; k <= 127; ++k) {
+        const float x = std::ldexp(1.0f, k);
+        INFO("log2(2^" << k << ")");
+        CHECK(fastmath::log2(x) == static_cast<float>(k));
+    }
+    // Every 7001st mantissa of every normal binade (about 300 000 floats; all 2 billion are too
+    // many for the fast label), plus both ends of each binade and the sqrt(2) fold point.
+    double maxAbs = 0.0;
+    std::uint32_t worstBits = 0;
+    for (std::uint32_t e = 1; e < 255; ++e) {
+        auto at = [&](std::uint32_t mant) {
+            const std::uint32_t b = (e << 23) | (mant & 0x007FFFFFu);
+            const float x = std::bit_cast<float>(b);
+            const double err = std::abs(static_cast<double>(fastmath::log2(x)) - std::log2(static_cast<double>(x)));
+            if (err > maxAbs) {
+                maxAbs = err;
+                worstBits = b;
+            }
+        };
+        for (std::uint32_t m = 0; m < 0x00800000u; m += 7001u) at(m);
+        for (std::uint32_t m : {0u, 1u, 0x003504F2u, 0x003504F3u, 0x003504F4u, 0x007FFFFEu, 0x007FFFFFu}) at(m);
+    }
+    INFO("worst 0x" << std::hex << worstBits << std::dec << ": abs error " << maxAbs);
+    CHECK(maxAbs < 1.0e-5);
+}
 #endif

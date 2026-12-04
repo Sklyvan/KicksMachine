@@ -14,20 +14,37 @@
 //
 // Tested bounds of the fast path (tests/unit/test_fastmath.cpp; never loosen them, BRIEF 0.8):
 //   tanh  max abs error < 1e-4 on [-5, 5] (Pade [7/6] alone: 1.5e-5 on [-4, 4]); |tanh| <= 1
-//         everywhere; tanh(0) == 0; tanh(NaN) is NaN.
+//         everywhere; tanh(0) == 0; tanh(NaN) is NaN. Not monotone: steps down by 1.49e-5 at
+//         |x| = 4, so not a waveshaper as it stands (see tanh below).
 //   exp2  max relative error < 1e-6 on [-126, 127] (gate on [-30, 30] and on the whole range).
 //         Domain edges: x < -126 (and -inf) gives 0; x > 127 (and +inf) clamps to 2^127, finite;
 //         exp2(NaN) is NaN. Non-decreasing over the whole line.
 //   log2  max abs error < 1e-5 for every positive finite float, subnormals included (gate on
-//         [1e-6, 1e6] and on 2^-149 to 2^128). log2 of 0, of a negative number and of NaN is
+//         [1e-6, 1e6], on 2^-149 to 2^128 and on a stride through every binade); exact on
+//         powers of two. log2 of 0, of a negative number and of NaN is
 //         -126 (finite: callers use it for levels, never for signs); log2(+inf) is 128.
 //         Under DAZ a subnormal input reads as 0 and gives -126.
+//   Block forms exp2(in, out, n) and log2(in, out, n): bit for bit the scalar results (tested),
+//         vectorised with xsimd; use them in loops.
 // With the reference path the edges follow std::: log2(0) = -inf, log2(-1) = NaN, exp2 overflows
 // to +inf. Callers must not rely on either edge behaviour.
 
+#include <xsimd/xsimd.hpp>
+
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+
+// No floating-point contraction in the fast functions: arm64 clang would fuse a * b + c into one
+// FMA (-ffp-contract=on), giving different bits from x86-64 and from the xsimd block forms, whose
+// multiply and add stay separate. With it off the results are the same bits on every target.
+// MSVC does not contract without /fp:contract; GCC would need -ffp-contract=off (not used here).
+#if defined(__clang__)
+#define KM_FASTMATH_NO_CONTRACT _Pragma("clang fp contract(off)")
+#else
+#define KM_FASTMATH_NO_CONTRACT
+#endif
 
 #if defined(KM_FASTMATH_REFERENCE) && KM_FASTMATH_REFERENCE
 #define KM_FASTMATH_USE_REFERENCE 1
@@ -46,6 +63,12 @@ inline constexpr bool kReferencePath = true;
 inline float tanh(float x) noexcept { return std::tanh(x); }
 inline float exp2(float x) noexcept { return std::exp2(x); }
 inline float log2(float x) noexcept { return std::log2(x); }
+inline void exp2(const float* in, float* out, std::size_t n) noexcept {
+    for (std::size_t i = 0; i < n; ++i) out[i] = std::exp2(in[i]);
+}
+inline void log2(const float* in, float* out, std::size_t n) noexcept {
+    for (std::size_t i = 0; i < n; ++i) out[i] = std::log2(in[i]);
+}
 
 /// Semitones to frequency ratio.
 inline float semitonesToRatio(float semis) noexcept { return exp2(semis * (1.0f / 12.0f)); }
@@ -62,6 +85,10 @@ inline float exp2(float x) noexcept;
 
 /// tanh: Pade [7/6] rational on |x| <= 4 (abs error 1.5e-5), 1 - 2/(e^{2x}+1) beyond.
 /// Max abs error < 1e-4 on [-5, 5] and bounded to [-1, 1] everywhere. NaN propagates.
+/// Not monotone: at |x| = 4 the Pade branch ends 1.49e-5 above the exponential branch, so the
+/// output steps down there. Do not use it as a waveshaper (the step is a discontinuity that
+/// aliases, and ADAA needs a continuous curve) without removing the step first; the shapers in
+/// Shapers.h use std::tanh.
 inline float tanh(float x) noexcept {
     constexpr float kPadeRange = 4.0f;
     if (x > kPadeRange || x < -kPadeRange) {
@@ -80,7 +107,9 @@ inline float tanh(float x) noexcept {
 /// 2^x: integer part via exponent bits, fraction via a degree-5 polynomial. Relative error
 /// < 1e-6 on [-126, 127]; below -126 the result is 0, above 127 it clamps to 2^127; NaN is
 /// returned unchanged (guarded: converting NaN to an integer is undefined behaviour).
+/// In loops use the block form below: with MSVC this scalar form stays scalar and std::exp2 wins.
 inline float exp2(float x) noexcept {
+    KM_FASTMATH_NO_CONTRACT
     if (x != x) return x; // NaN
     if (x < -126.0f) return 0.0f;
     if (x > 127.0f) x = 127.0f;
@@ -95,7 +124,9 @@ inline float exp2(float x) noexcept {
 /// log2(x) for x > 0: exponent bits plus an atanh series on the mantissa in [1, 2). Subnormal
 /// inputs are scaled by 2^23 first, so their exponent and mantissa are read correctly. Absolute
 /// error < 1e-5 for every positive finite float; 0, negatives and NaN give -126.
+/// In loops use the block form below (see exp2).
 inline float log2(float x) noexcept {
+    KM_FASTMATH_NO_CONTRACT
     if (!(x > 0.0f)) return -126.0f;
     auto bits = std::bit_cast<std::uint32_t>(x);
     float bias = 127.0f;
@@ -112,6 +143,65 @@ inline float log2(float x) noexcept {
     return e + 2.8853900817779268f * s;
 }
 
+// Block forms: out[i] = exp2(in[i]) or log2(in[i]) for i < n, bit for bit equal to the scalar
+// functions above, xsimd::batch<float>::size lanes at a time (SSE2 on the x86-64 baseline, NEON
+// on arm64), the tail through the scalar form. in may equal out. Every lane runs the scalar
+// recipe with the same operations in the same order (floor by truncation plus a correction,
+// which equals std::floor exactly), so the results do not depend on the lane count. Why: MSVC
+// does not vectorise the scalar loops (bit casts and branches) but does vectorise std::exp2 and
+// std::log2, so per sample the fast functions lost to std:: there (PR #3 evaluator, P1-DSP-003).
+inline void exp2(const float* in, float* out, std::size_t n) noexcept {
+    KM_FASTMATH_NO_CONTRACT
+    using B = xsimd::batch<float>;
+    using I = xsimd::batch<std::int32_t>;
+    constexpr std::size_t kLanes = B::size;
+    std::size_t i = 0;
+    for (; i + kLanes <= n; i += kLanes) {
+        const B x0 = B::load_unaligned(in + i);
+        const B x = xsimd::min(x0, B(127.0f)); // NaN lanes are restored below
+        I k = xsimd::to_int(x);                // truncation toward zero
+        const B kt = xsimd::to_float(k);
+        k = xsimd::select(xsimd::batch_bool_cast<std::int32_t>(kt > x), k - I(1), k); // floor
+        const B fi = xsimd::to_float(k);
+        const B f = x - fi;
+        const B p = B(1.0f) +
+                    f * (B(0.693151589f) +
+                         f * (B(0.240164372f) +
+                              f * (B(0.0557937297f) + f * (B(0.0090311809f) + f * B(0.00185874787f)))));
+        const B scale = xsimd::bitwise_cast<float>((k + I(127)) << 23);
+        B y = p * scale;
+        y = xsimd::select(x0 < B(-126.0f), B(0.0f), y);
+        y = xsimd::select(x0 != x0, x0, y);
+        y.store_unaligned(out + i);
+    }
+    for (; i < n; ++i) out[i] = exp2(in[i]);
+}
+
+inline void log2(const float* in, float* out, std::size_t n) noexcept {
+    KM_FASTMATH_NO_CONTRACT
+    using B = xsimd::batch<float>;
+    using I = xsimd::batch<std::int32_t>;
+    constexpr std::size_t kLanes = B::size;
+    std::size_t i = 0;
+    for (; i + kLanes <= n; i += kLanes) {
+        const B x = B::load_unaligned(in + i);
+        const I raw = xsimd::bitwise_cast<std::int32_t>(x);
+        const I scaled = xsimd::bitwise_cast<std::int32_t>(x * B(8388608.0f)); // 2^23
+        const auto sub = (raw & I(0x7F800000)) == I(0);
+        const I bits = xsimd::select(sub, scaled, raw);
+        const B bias = xsimd::select(xsimd::batch_bool_cast<float>(sub), B(150.0f), B(127.0f));
+        const B e = xsimd::to_float((bits >> 23) & I(0xFF)) - bias;
+        const B m = xsimd::bitwise_cast<float>((bits & I(0x007FFFFF)) | I(0x3F800000));
+        const B t = (m - B(1.0f)) / (m + B(1.0f));
+        const B t2 = t * t;
+        const B s = t * (B(1.0f) +
+                         t2 * (B(1.0f / 3.0f) + t2 * (B(1.0f / 5.0f) + t2 * (B(1.0f / 7.0f) + t2 * B(1.0f / 9.0f)))));
+        const B y = e + B(2.8853900817779268f) * s;
+        xsimd::select(x > B(0.0f), y, B(-126.0f)).store_unaligned(out + i);
+    }
+    for (; i < n; ++i) out[i] = log2(in[i]);
+}
+
 /// Semitones to frequency ratio.
 inline float semitonesToRatio(float semis) noexcept { return exp2(semis * (1.0f / 12.0f)); }
 
@@ -126,3 +216,4 @@ inline double midiToHz(double note) noexcept { return 440.0 * std::exp2((note - 
 } // namespace km::dsp::fastmath
 
 #undef KM_FASTMATH_USE_REFERENCE
+#undef KM_FASTMATH_NO_CONTRACT

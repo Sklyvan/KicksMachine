@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 using namespace km::dsp;
@@ -191,6 +193,138 @@ TEST_CASE("grouped chain matches a per-stage oversampled chain within -80 dB RMS
     const double db = 10.0 * std::log10(diff / ref);
     INFO("grouped vs per-stage RMS difference " << db << " dB");
     CHECK(db < -80.0);
+}
+
+namespace {
+
+/// Grouped (A then B inside one up/down pair) against per-stage (one pair per shaper) at
+/// reference quality: RMS difference in dB of the per-stage output, after trimming each chain's
+/// latency and skipping the first 2048 samples (D-147).
+template <typename A, typename B>
+double groupedVsPerStageDb(const std::vector<float>& x, double sr, std::size_t block, float drive) {
+    const auto q = RenderQuality::Reference;
+    NonlinearStage<ShaperStage<A>, ShaperStage<B>> grouped;
+    grouped.template stage<0>().setDrive(drive);
+    grouped.template stage<1>().setDrive(drive);
+    grouped.prepare(sr, 512, q);
+    const auto yg = runBlocks(grouped, x, block);
+    NonlinearStage<ShaperStage<A>> s1;
+    NonlinearStage<ShaperStage<B>> s2;
+    s1.template stage<0>().setDrive(drive);
+    s2.template stage<0>().setDrive(drive);
+    s1.prepare(sr, 512, q);
+    s2.prepare(sr, 512, q);
+    const auto yp = runBlocks(s2, runBlocks(s1, x, block), block);
+    const auto lg = static_cast<std::size_t>(grouped.latencySamples());
+    const auto lp = static_cast<std::size_t>(s1.latencySamples() + s2.latencySamples());
+    double diff = 0.0, ref = 0.0;
+    for (std::size_t n = 2048; n + std::max(lg, lp) < x.size(); ++n) {
+        const double a = yg[n + lg], b = yp[n + lp];
+        diff += (a - b) * (a - b);
+        ref += b * b;
+    }
+    return 10.0 * std::log10(diff / ref);
+}
+
+/// Two tones (f1 at a1, f2 at a2).
+std::vector<float> twoTones(double f1, double a1, double f2, double a2, double sr, std::size_t len) {
+    std::vector<float> x(len);
+    for (std::size_t i = 0; i < len; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        x[i] = static_cast<float>(a1 * std::sin(2.0 * std::numbers::pi * f1 * t) +
+                                  a2 * std::sin(2.0 * std::numbers::pi * f2 * t));
+    }
+    return x;
+}
+
+/// Exponential pitch sweep from `from` to `to` Hz over len samples (a kick's falling pitch).
+std::vector<float> pitchSweep(double from, double to, double amp, double sr, std::size_t len) {
+    std::vector<float> x(len);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < len; ++i) {
+        const double f = from * std::pow(to / from, static_cast<double>(i) / static_cast<double>(len));
+        phase += 2.0 * std::numbers::pi * f / sr;
+        x[i] = static_cast<float>(amp * std::sin(phase));
+    }
+    return x;
+}
+
+/// Calls fn.template operator()<A, B>(names) for all 25 ordered pairs of the five shapes.
+template <typename Fn>
+void forEachShapePair(Fn&& fn) {
+    auto row = [&]<typename A>(const char* na) {
+        fn.template operator()<A, shape::HardClip>(na, "HardClip");
+        fn.template operator()<A, shape::Tanh>(na, "Tanh");
+        fn.template operator()<A, shape::Cubic>(na, "Cubic");
+        fn.template operator()<A, shape::SineFold>(na, "SineFold");
+        fn.template operator()<A, shape::Overdrive>(na, "Overdrive");
+    };
+    row.template operator()<shape::HardClip>("HardClip");
+    row.template operator()<shape::Tanh>("Tanh");
+    row.template operator()<shape::Cubic>("Cubic");
+    row.template operator()<shape::SineFold>("SineFold");
+    row.template operator()<shape::Overdrive>("Overdrive");
+}
+
+} // namespace
+
+TEST_CASE("grouped matches per-stage within -80 dB RMS for tonal content up to F_max", "[nonlinear-stage][sweep]") {
+    // P1-DSP-017 AT2, scoped by D-025 (reference quality) and D-147: grouping is an equivalence
+    // only while the chain's products stay inside the protected passband, where both chains keep
+    // them. Measured over all 25 ordered shape pairs (both stages at the same drive), 44.1, 48 and
+    // 96 kHz, block sizes 1 and 37, two tones (F, 0.618 F) and a falling sweep (F to F / 4): every
+    // case stays below -80 dB when drive <= 4 and F <= 220 Hz / drive. From the candidate bounds
+    // 55, 110, 220 and 440 Hz that gives F_max = 55 Hz at drive 4, 110 Hz at drive 2 and 220 Hz
+    // at drive 1. No bound holds up to drive 16: at 55 Hz, HardClip into SineFold reads -72.7 dB
+    // at drive 8 and -45.8 dB at drive 16 (D-147). Gated here: every pair at each (F_max, drive)
+    // at 48 kHz, block 37; the two worst pairs of the measurement at every rate and block size.
+    // In the aliasing label (tag [sweep]) for its runtime.
+    struct Bound {
+        double fMax;
+        float drive;
+    };
+    constexpr Bound kClass[] = {{55.0, 4.0f}, {110.0, 2.0f}, {220.0, 1.0f}};
+    constexpr std::size_t kLen = 16384;
+    double worst = -400.0;
+    auto both = [&]<typename A, typename B>(const char* na, const char* nb, const Bound& c, double sr,
+                                            std::size_t block) {
+        const double tones = groupedVsPerStageDb<A, B>(twoTones(c.fMax, 0.7, 0.618 * c.fMax, 0.25, sr, kLen), sr,
+                                                       block, c.drive);
+        const double sweep =
+            groupedVsPerStageDb<A, B>(pitchSweep(c.fMax, c.fMax / 4.0, 0.9, sr, kLen), sr, block, c.drive);
+        INFO(na << " -> " << nb << ", F " << c.fMax << " Hz, drive " << c.drive << ", " << sr << " Hz, block "
+                << block << ": two tones " << tones << " dB, sweep " << sweep << " dB");
+        CHECK(tones < -80.0);
+        CHECK(sweep < -80.0);
+        worst = std::max({worst, tones, sweep});
+    };
+    for (const Bound& c : kClass) {
+        forEachShapePair([&]<typename A, typename B>(const char* na, const char* nb) {
+            both.template operator()<A, B>(na, nb, c, 48000.0, 37);
+        });
+        for (double sr : {44100.0, 48000.0, 96000.0}) {
+            for (std::size_t block : {std::size_t{1}, std::size_t{37}}) {
+                both.template operator()<shape::HardClip, shape::SineFold>("HardClip", "SineFold", c, sr, block);
+                both.template operator()<shape::Overdrive, shape::Overdrive>("Overdrive", "Overdrive", c, sr, block);
+            }
+        }
+    }
+    std::printf("AT2 class (drive <= 4, F <= 220 Hz / drive): worst grouped vs per-stage %.1f dB\n", worst);
+
+    // Printed only (D-147): outside the class the chains differ by design. The per-stage chain
+    // low-passes at the base-rate Nyquist between the shapers; the grouped chain keeps the
+    // products above 20 kHz for the next shaper (the more correct result).
+    const double hf1 = groupedVsPerStageDb<shape::Tanh, shape::Tanh>(twoTones(3000.0, 0.5, 7000.0, 0.5, 48000.0, kLen),
+                                                                     48000.0, 37, 4.0f);
+    const double hf2 = groupedVsPerStageDb<shape::Tanh, shape::Tanh>(pitchSweep(3000.0, 50.0, 0.9, 48000.0, kLen),
+                                                                     48000.0, 37, 4.0f);
+    const double hf3 = groupedVsPerStageDb<shape::Tanh, shape::Tanh>(pitchSweep(1000.0, 50.0, 0.9, 48000.0, kLen),
+                                                                     48000.0, 37, 4.0f);
+    const double hd = groupedVsPerStageDb<shape::HardClip, shape::SineFold>(
+        twoTones(55.0, 0.7, 0.618 * 55.0, 0.25, 48000.0, kLen), 48000.0, 37, 16.0f);
+    std::printf("outside the class at 48 kHz: Tanh -> Tanh drive 4, 3 + 7 kHz %.1f dB, sweep 3 kHz to 50 Hz %.1f dB, "
+                "sweep 1 kHz to 50 Hz %.1f dB; HardClip -> SineFold drive 16 at 55 Hz %.1f dB\n",
+                hf1, hf2, hf3, hd);
 }
 
 TEST_CASE("render quality maps to the BRIEF settings and live never uses ADAA2", "[nonlinear-stage]") {
@@ -603,6 +737,178 @@ TEST_CASE("live quality takes the input peak and fails safe on NaN", "[nonlinear
     CHECK(chain.liveQuality() == RenderQuality::LiveHq);
     CHECK(liveQualityFor<shape::Tanh>(nan) == RenderQuality::LiveHq);
     CHECK(liveQualityFor<shape::HardClip>(nan) == RenderQuality::LiveHq);
+    // PR #3 review round 6: a NaN (or infinite) gain on the last stage has no later shaper to
+    // compare it against; it still picks LiveHq (D-089).
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>> single;
+        CHECK(single.liveQuality() == RenderQuality::Live);
+        single.stage<0>().setOutputGain(nan);
+        CHECK(single.liveQuality() == RenderQuality::LiveHq);
+        single.stage<0>().setOutputGain(std::numeric_limits<float>::infinity());
+        CHECK(single.liveQuality() == RenderQuality::LiveHq);
+        single.stage<0>().setOutputGain(1.0f);
+        CHECK(single.liveQuality() == RenderQuality::Live);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain> trailing;
+        trailing.stage<1>().gain = 1.0f;
+        CHECK(trailing.liveQuality() == RenderQuality::Live);
+        trailing.stage<1>().gain = nan;
+        CHECK(trailing.liveQuality() == RenderQuality::LiveHq);
+    }
+}
+
+TEST_CASE("live quality counts the composite small-signal gain along the chain", "[nonlinear-stage][quality-rule]") {
+    // PR #3 review round 6 (D-089 amendment): each smooth shaper below +3 dB at the peak level
+    // that reaches it still left chains at -53 to -59 dBFS at IIR 4x. The rule also carries the
+    // composite small-signal gain, the product of |drive| x slope x |output gain| along the
+    // chain with no saturation credit, and runs at IIR 8x when it exceeds +3 dB at any shaper's
+    // argument. These seven chains returned Live before.
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(1.865f); // peak level: 1.865 x 0.756 = 1.41; composite 1.412 x 1.865 = 2.63
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<1>().setDrive(1.0f);
+        chain.stage<0>().setOutputGain(1.865f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(0.466f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        const float d1 = static_cast<float>(1.19 / shape::Overdrive::kSmallSignalGain);
+        chain.stage<0>().setDrive(d1);
+        chain.stage<1>().setDrive(static_cast<float>(1.411 / shape::Overdrive::peak(static_cast<double>(d1))));
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(1.41f);
+        chain.stage<0>().setOutputGain(1.59f);
+        chain.stage<1>().setOutputGain(1.59f);
+        chain.stage<2>().setOutputGain(1.59f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        // Four tanh at 1.0897 each: composite 1.0897^4 = 1.410 (+2.98 dB) stays Live; 1.0905 each
+        // reaches 1.414 (+3.01 dB).
+        chain.stage<0>().setOutputGain(1.0f);
+        chain.stage<1>().setOutputGain(1.0f);
+        chain.stage<2>().setOutputGain(1.0f);
+        chain.stage<0>().setDrive(1.0897f);
+        chain.stage<1>().setDrive(1.0897f);
+        chain.stage<2>().setDrive(1.0897f);
+        chain.stage<3>().setDrive(1.0897f);
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        chain.stage<3>().setDrive(1.0905f);
+        chain.stage<2>().setDrive(1.0905f);
+        chain.stage<1>().setDrive(1.0905f);
+        chain.stage<0>().setDrive(1.0905f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>,
+                       ShaperStage<shape::Overdrive>>
+            chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(0.25f);
+        chain.stage<2>().setDrive(0.25f);
+        chain.stage<3>().setDrive(0.25f);
+        chain.stage<0>().setOutputGain(1.86f);
+        chain.stage<1>().setOutputGain(1.86f);
+        chain.stage<2>().setOutputGain(1.86f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::SineFold>, ShaperStage<shape::Cubic>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<0>().setOutputGain(1.86f);
+        chain.stage<1>().setOutputGain(1.43f);
+        chain.stage<2>().setDrive(0.667f);
+        chain.stage<2>().setOutputGain(1.41f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        // Two tanh: composite d0 x d1 against +3 dB, and it scales with the input peak.
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(1.18f);
+        chain.stage<1>().setDrive(1.19f); // 1.404
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        CHECK(chain.liveQuality(1.005) == RenderQuality::Live);   // 1.411
+        CHECK(chain.liveQuality(1.01) == RenderQuality::LiveHq);  // 1.418
+        chain.stage<0>().setDrive(1.19f);                          // 1.416
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        CHECK(chain.liveQuality(0.99) == RenderQuality::Live); // 1.402
+        chain.stage<0>().setDrive(-1.19f);                       // by magnitude
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        // A hard clipper below level 1 passes its input unchanged and adds no saturation credit:
+        // the composite gain through it counts for the tanh after it.
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(1.2f);
+        chain.stage<2>().setDrive(1.2f); // peak level 0.834 x 1.2 = 1.0; composite 1.44
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<2>().setDrive(1.17f); // composite 1.404
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        // The hard clipper obeys the composite rule at +3 dB too, and keeps its own level-1 switch.
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> clip;
+        clip.stage<0>().setDrive(1.4f);
+        CHECK(clip.liveQuality() == RenderQuality::Live); // composite 1.4, peak 0.885
+        clip.stage<0>().setOutputGain(1.02f);
+        CHECK(clip.liveQuality() == RenderQuality::LiveHq); // composite 1.428
+        clip.stage<0>().setDrive(0.5f);
+        clip.stage<0>().setOutputGain(2.2f);
+        CHECK(clip.liveQuality() == RenderQuality::LiveHq); // composite 1.1, but peak 2.2 x 0.462 = 1.017 clips
+    }
+    {
+        // A linear stage without smallSignalGain() counts with its peakGain() (an upper bound on
+        // its gain at every frequency).
+        NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(1.2f);
+        chain.stage<1>().gain = 1.2f; // peak level 1.2 x 0.834 = 1.0; composite 1.44
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<1>().gain = 1.1f; // composite 1.32
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+    }
+}
+
+TEST_CASE("DcBlocker small-signal gain is its largest gain over frequency", "[nonlinear-stage][quality-rule]") {
+    // H(z) = (1 - z^-1) / (1 - r z^-1) peaks at Nyquist: 2 / (1 + r). liveQuality() multiplies the
+    // composite small-signal gain by it (D-089 amendment); the peak level still uses peakGain() = 2.
+    for (double sr : {44100.0, 48000.0, 192000.0, 768000.0}) {
+        DcBlocker dc;
+        dc.prepare(sr, 64);
+        const double r = std::exp(-2.0 * std::numbers::pi * 7.0 / sr);
+        INFO("sample rate " << sr);
+        CHECK(dc.smallSignalGain() == Approx(2.0 / (1.0 + r)).epsilon(1e-6));
+        CHECK(dc.smallSignalGain() >= 1.0);
+        CHECK(dc.smallSignalGain() < 1.001);
+        // |H| on a frequency grid (double precision) never exceeds the bound and meets it at Nyquist.
+        double maxMag = 0.0;
+        for (int k = 0; k <= 4096; ++k) {
+            const double w = std::numbers::pi * k / 4096.0;
+            const double nr = 1.0 - std::cos(w), ni = std::sin(w);         // 1 - e^{-jw}
+            const double dr = 1.0 - r * std::cos(w), di = r * std::sin(w); // 1 - r e^{-jw}
+            maxMag = std::max(maxMag, std::sqrt((nr * nr + ni * ni) / (dr * dr + di * di)));
+        }
+        CHECK(maxMag == Approx(2.0 / (1.0 + r)).epsilon(1e-12));
+        CHECK(maxMag <= dc.smallSignalGain() + 1e-6);
+        // The float recursion at Nyquist (alternating +-1) settles within float rounding of the
+        // bound: per-step rounding of about 6e-8 adds up over 1 / (1 - r) samples (up to 1.2e-4 at
+        // 192 kHz), far below what the +3 dB switch resolves.
+        std::vector<float> x(400000);
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] = (i % 2 == 0) ? 1.0f : -1.0f;
+        dc.process(x.data(), x.size());
+        CHECK(std::abs(std::abs(static_cast<double>(x.back())) - dc.smallSignalGain()) < 2e-4);
+    }
 }
 
 TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear-stage][quality-rule]") {

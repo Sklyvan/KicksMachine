@@ -20,8 +20,10 @@
 // through a group to find the level each stage sees (D-018, D-089). The concept Shape requires all
 // six. Switch levels are set from the D-017 sweep at live IIR 4x: +3 dB (kLiveHqGainThreshold) for
 // the smooth curves, 1.0 for HardClip, whose corner aliases above -60 dBFS as soon as it clips.
-// The slope is a proxy for how hard a curve is driven: it fails for curves with zero slope
-// at the origin (x^3) or a jump there; such a shape needs its own drive rule before it is added.
+// Those levels hold for one shaper; a chain also carries the composite small-signal gain
+// (NonlinearStage::liveQuality(), D-089). The slope is a proxy for how hard a curve is driven: it
+// fails for curves with zero slope at the origin (x^3) or a jump there; such a shape needs its
+// own drive rule before it is added.
 // Shapers are small value types: parameterless ones use static members, parameterised ones
 // (Waveshapers.h, DrawnCurve.h) const members; Adaa1/Adaa2 hold an instance and call through it.
 // For a parameterised shaper kSmallSignalGain is the steepest slope over its parameter range, and

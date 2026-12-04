@@ -15,10 +15,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <numbers>
+#include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace km::dsp;
@@ -93,7 +97,10 @@ void gate(const char* shaperName) {
     // (D-089, amended in PR #3 review round 5; no clamp to unity, where the hard clipper never
     // clips). HardClip switches at level 1, the others at +3 dB.
     float drive4x = std::nextafter(static_cast<float>(Fn::kLiveHqSwitchLevel / Fn::kSmallSignalGain), 0.0f);
-    while (liveQualityFor<Fn>(drive4x) != RenderQuality::Live) drive4x = std::nextafter(drive4x, 0.0f);
+    // Bounded: a rule that never returns Live fails here instead of spinning.
+    for (int step = 0; step < 64 && liveQualityFor<Fn>(drive4x) != RenderQuality::Live; ++step)
+        drive4x = std::nextafter(drive4x, 0.0f);
+    REQUIRE(liveQualityFor<Fn>(drive4x) == RenderQuality::Live);
     REQUIRE(liveQualityFor<Fn>(std::nextafter(drive4x, 100.0f) * 1.001f) == RenderQuality::LiveHq);
     const double live4x = sweep<Fn>(shaperName, kLive, drive4x, -60.0);
     std::printf("%s: live IIR 4x at drive %.6f (top of its 4x range): %.1f dBFS\n", shaperName,
@@ -173,6 +180,328 @@ TEST_CASE("aliasing sweep: cascades at the quality liveQuality() returns", "[ali
         chain.stage<2>().setDrive(0.353f);
         run(chain, "Cubic 0.94 -> HardClip 1.41 -> Overdrive 0.353");
     }
+    // PR #3 review round 6: smooth shapers each just under +3 dB at the level that reaches them
+    // returned Live and missed at IIR 4x (in brackets). Their composite small-signal gain (product
+    // of |drive| x slope x |output gain| along the chain, no saturation credit; D-089 amendment)
+    // is above +3 dB, so they run at IIR 8x.
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(1.865f);
+        run(chain, "Overdrive 0.353 -> Tanh 1.865"); // -57.1
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<0>().setOutputGain(1.865f);
+        run(chain, "Overdrive 0.353 x1.865 -> Tanh 1"); // -57.1
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(0.466f);
+        run(chain, "Overdrive 0.353 -> Overdrive 0.466"); // -58.4
+    }
+    {
+        // Effective levels 1.19 and 1.411: the tanh drive divides by the overdrive's output peak.
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        const float d1 = static_cast<float>(1.19 / shape::Overdrive::kSmallSignalGain);
+        chain.stage<0>().setDrive(d1);
+        chain.stage<1>().setDrive(static_cast<float>(1.411 / shape::Overdrive::peak(static_cast<double>(d1))));
+        run(chain, "Overdrive at 1.19 -> Tanh at 1.411"); // -59.2
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(1.41f);
+        chain.stage<0>().setOutputGain(1.59f);
+        chain.stage<1>().setOutputGain(1.59f);
+        chain.stage<2>().setOutputGain(1.59f);
+        run(chain, "4 x Tanh, each at level 1.41"); // -56.2
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>,
+                       ShaperStage<shape::Overdrive>>
+            chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(0.25f);
+        chain.stage<2>().setDrive(0.25f);
+        chain.stage<3>().setDrive(0.25f);
+        chain.stage<0>().setOutputGain(1.86f);
+        chain.stage<1>().setOutputGain(1.86f);
+        chain.stage<2>().setOutputGain(1.86f);
+        run(chain, "4 x Overdrive, each at effective level 1.41"); // -56.1
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::SineFold>, ShaperStage<shape::Cubic>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<0>().setOutputGain(1.86f);
+        chain.stage<1>().setOutputGain(1.43f);
+        chain.stage<2>().setDrive(0.667f);
+        chain.stage<2>().setOutputGain(1.41f);
+        run(chain, "Overdrive -> SineFold -> Cubic -> Tanh, each at about 1.41"); // -53.5
+    }
+}
+
+namespace {
+
+/// One of the five shapes, chosen at run time, for seeded random chains. Forwards the ShaperStage
+/// interface that NonlinearStage and liveQuality() use.
+struct AnyShaper {
+    enum Kind { kHardClip, kTanh, kCubic, kSineFold, kOverdrive, kKinds };
+    static constexpr const char* kNames[kKinds] = {"HardClip", "Tanh", "Cubic", "SineFold", "Overdrive"};
+    static constexpr double kSlopes[kKinds] = {shape::HardClip::kSmallSignalGain, shape::Tanh::kSmallSignalGain,
+                                               shape::Cubic::kSmallSignalGain, shape::SineFold::kSmallSignalGain,
+                                               shape::Overdrive::kSmallSignalGain};
+
+    int kind = kTanh;
+    ShaperStage<shape::HardClip> hc;
+    ShaperStage<shape::Tanh> th;
+    ShaperStage<shape::Cubic> cu;
+    ShaperStage<shape::SineFold> sf;
+    ShaperStage<shape::Overdrive> od;
+
+    template <typename Self, typename F>
+    static decltype(auto) with(Self& self, F&& f) {
+        switch (self.kind) {
+        case kHardClip: return f(self.hc);
+        case kTanh: return f(self.th);
+        case kCubic: return f(self.cu);
+        case kSineFold: return f(self.sf);
+        default: return f(self.od);
+        }
+    }
+    template <typename F>
+    void all(F&& f) {
+        f(hc), f(th), f(cu), f(sf), f(od);
+    }
+
+    void set(int k, float drive, float gain) {
+        kind = k;
+        all([&](auto& s) {
+            s.setDrive(drive);
+            s.setOutputGain(gain);
+        });
+    }
+    void setOrder(AdaaOrder o) noexcept {
+        all([o](auto& s) { s.setOrder(o); });
+    }
+    AdaaOrder order() const noexcept { return th.order(); }
+    int delayHalfSamples() const noexcept { return th.delayHalfSamples(); }
+    void prepare(double sr, int maxBlock) noexcept {
+        all([&](auto& s) { s.prepare(sr, maxBlock); });
+    }
+    void reset() noexcept {
+        all([](auto& s) { s.reset(); });
+    }
+    void process(float* d, std::size_t n) noexcept {
+        with(*this, [&](auto& s) { s.process(d, n); });
+    }
+    double smallSignalGain() const noexcept {
+        return with(*this, [](const auto& s) { return s.smallSignalGain(); });
+    }
+    float outputGain() const noexcept {
+        return with(*this, [](const auto& s) { return s.outputGain(); });
+    }
+    double outputPeak(double p) const noexcept {
+        return with(*this, [p](const auto& s) { return s.outputPeak(p); });
+    }
+    double liveHqSwitchLevel() const noexcept {
+        return with(*this, [](const auto& s) { return s.liveHqSwitchLevel(); });
+    }
+};
+
+/// Deterministic uniform in [0, 1): raw std::mt19937 output (fully specified by the standard),
+/// not a std:: distribution, so every compiler draws the same chains.
+double uniform01(std::mt19937& rng) {
+    return static_cast<double>(rng()) * (1.0 / 4294967296.0);
+}
+
+template <std::size_t N>
+struct AnyChain;
+template <>
+struct AnyChain<2> {
+    using type = NonlinearStage<AnyShaper, AnyShaper>;
+};
+template <>
+struct AnyChain<3> {
+    using type = NonlinearStage<AnyShaper, AnyShaper, AnyShaper>;
+};
+template <>
+struct AnyChain<4> {
+    using type = NonlinearStage<AnyShaper, AnyShaper, AnyShaper, AnyShaper>;
+};
+
+struct RandomChainStats {
+    int live = 0, liveHq = 0;
+    double worstLive = -400.0, worstLiveHq = -400.0;
+};
+
+/// Builds a random chain of N shapers on a 0 dBFS input: each stage gets a random shape and an
+/// effective level (peak level reaching it x |drive| x slope) of -6 to +3 dB, and half the stages
+/// normalise their output peak to 0.999. mode 1 rescales the first drive so the largest composite
+/// small-signal gain sits just under +3 dB, mode 2 just over it, mode 0 leaves the chain as drawn.
+/// Then sweeps it at the quality liveQuality() returns and checks -60 dBFS.
+template <std::size_t N>
+void randomChain(std::mt19937& rng, int index, int mode, RandomChainStats& stats) {
+    std::array<AnyShaper, N> spec{};
+    std::array<int, N> kinds{};
+    std::array<float, N> drives{}, gains{};
+    double level = 1.0;
+    for (std::size_t i = 0; i < N; ++i) {
+        kinds[i] = static_cast<int>(rng() % AnyShaper::kKinds);
+        const double effDb = -6.0 + 9.0 * uniform01(rng);
+        const double eff = std::pow(10.0, effDb / 20.0);
+        drives[i] = static_cast<float>(eff / (level * AnyShaper::kSlopes[kinds[i]]));
+        spec[i].set(kinds[i], drives[i], 1.0f);
+        gains[i] = 1.0f;
+        if (rng() % 2 == 1) gains[i] = static_cast<float>(0.999 / spec[i].outputPeak(level));
+        spec[i].set(kinds[i], drives[i], gains[i]);
+        level = spec[i].outputPeak(level);
+    }
+    // Composite small-signal gain reaching each shaper's argument, computed here independently
+    // of liveQuality(); it scales linearly with the first drive.
+    auto maxComposite = [&] {
+        double c = 1.0, m = 0.0;
+        for (std::size_t i = 0; i < N; ++i) {
+            const double arg = c * std::abs(static_cast<double>(drives[i])) * AnyShaper::kSlopes[kinds[i]];
+            m = std::max(m, arg);
+            c = arg * std::abs(static_cast<double>(gains[i]));
+        }
+        return m;
+    };
+    if (mode != 0) {
+        const double target = kLiveHqGainThreshold * (mode == 1 ? 0.999 : 1.001);
+        drives[0] = static_cast<float>(static_cast<double>(drives[0]) * target / maxComposite());
+    }
+    const double composite = maxComposite();
+
+    typename AnyChain<N>::type chain;
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        (chain.template stage<I>().set(kinds[I], drives[I], gains[I]), ...);
+    }(std::make_index_sequence<N>{});
+
+    std::string name = "random chain " + std::to_string(index) + ":";
+    for (std::size_t i = 0; i < N; ++i) {
+        char b[64];
+        std::snprintf(b, sizeof b, "%s %s %.4f x%.4f", i ? " ->" : "", AnyShaper::kNames[kinds[i]],
+                      static_cast<double>(drives[i]), static_cast<double>(gains[i]));
+        name += b;
+    }
+    const RenderQuality q = chain.liveQuality();
+    // The composite rule (D-089 amendment): above +3 dB anywhere in the chain means IIR 8x.
+    if (composite > kLiveHqGainThreshold) {
+        INFO(name << ", composite " << composite);
+        REQUIRE(q == RenderQuality::LiveHq);
+    }
+    const Settings s = liveSettings(q);
+    chain.prepare(kSr, static_cast<int>(kBlock), q);
+    const double worst = sweepChain(chain, name.c_str(), s.name, 1.0f, -60.0);
+    std::printf("%s (composite %.3f): %s %.1f dBFS\n", name.c_str(), composite, s.name, worst);
+    if (q == RenderQuality::Live) {
+        ++stats.live;
+        stats.worstLive = std::max(stats.worstLive, worst);
+    } else {
+        ++stats.liveHq;
+        stats.worstLiveHq = std::max(stats.worstLiveHq, worst);
+    }
+}
+
+} // namespace
+
+TEST_CASE("aliasing sweep: chains at the top of the composite rule's Live range", "[aliasing][sweep]") {
+    // PR #3 review round 6 (D-089 amendment): chains the composite small-signal gain rule keeps at
+    // Live, just under +3 dB, must read below -60 dBFS at IIR 4x; chains it sends to LiveHq below
+    // -60 dBFS at IIR 8x.
+    auto live4x = [](auto& chain, const char* name) {
+        REQUIRE(chain.liveQuality() == RenderQuality::Live);
+        chain.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live);
+        const double worst = sweepChain(chain, name, kLive.name, 1.0f, -60.0);
+        std::printf("%s: %s %.1f dBFS (kept at Live)\n", name, kLive.name, worst);
+        CHECK(worst < -60.0);
+    };
+    // Deterministic list: composite small-signal gain 1.41 (+2.98 dB) at the last shaper.
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(0.25f);
+        chain.stage<1>().setDrive(1.41f);
+        live4x(chain, "Overdrive 0.25 -> Tanh 1.41");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setDrive(0.25f);
+        chain.stage<1>().setDrive(0.3525f);
+        live4x(chain, "Overdrive 0.25 -> Overdrive 0.3525");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(1.0897f);
+        chain.stage<1>().setDrive(1.0897f);
+        chain.stage<2>().setDrive(1.0897f);
+        chain.stage<3>().setDrive(1.0897f);
+        live4x(chain, "4 x Tanh 1.0897");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>,
+                       ShaperStage<shape::Overdrive>>
+            chain;
+        chain.stage<0>().setDrive(0.27243f);
+        chain.stage<1>().setDrive(0.27243f);
+        chain.stage<2>().setDrive(0.27243f);
+        chain.stage<3>().setDrive(0.27243f);
+        live4x(chain, "4 x Overdrive 0.27243");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::SineFold>, ShaperStage<shape::Cubic>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(0.27243f);
+        chain.stage<1>().setDrive(1.0897f);
+        chain.stage<2>().setDrive(0.72647f);
+        chain.stage<3>().setDrive(1.0897f);
+        live4x(chain, "Overdrive 0.27243 -> SineFold 1.0897 -> Cubic 0.72647 -> Tanh 1.0897");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Cubic>, ShaperStage<shape::SineFold>> chain;
+        chain.stage<0>().setDrive(0.94f);
+        live4x(chain, "Cubic 0.94 -> SineFold 1");
+    }
+    {
+        // The hard clipper passes level 1 without clipping; the tanh after it sees composite 1.41.
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<1>().setDrive(1.41f);
+        live4x(chain, "HardClip 1 -> Tanh 1.41");
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
+        chain.stage<0>().setDrive(1.41f);
+        live4x(chain, "Tanh 1.41 -> HardClip 1");
+    }
+
+    // Seeded random set over all five shapes: 2 to 4 stages, levels -6 to +3 dB; a quarter
+    // rescaled just under the composite boundary and a quarter just over it.
+    std::mt19937 rng(20261204u);
+    RandomChainStats stats;
+    constexpr int kChains = 48;
+    for (int i = 0; i < kChains; ++i) {
+        const int mode = i % 4 == 0 ? 1 : i % 4 == 2 ? 2 : 0;
+        switch (2 + static_cast<int>(rng() % 3)) {
+        case 2: randomChain<2>(rng, i, mode, stats); break;
+        case 3: randomChain<3>(rng, i, mode, stats); break;
+        default: randomChain<4>(rng, i, mode, stats); break;
+        }
+    }
+    std::printf("random chains: %d at Live (worst %.1f dBFS at IIR 4x), %d at LiveHq (worst %.1f dBFS at IIR 8x)\n",
+                stats.live, stats.worstLive, stats.liveHq, stats.worstLiveHq);
+    CHECK(stats.live + stats.liveHq == kChains);
+    CHECK(stats.live >= kChains / 4); // the gate must exercise the Live range, not only LiveHq
+    CHECK(stats.worstLive < -60.0);
+    CHECK(stats.worstLiveHq < -60.0);
 }
 
 TEST_CASE("aliasing harness detects a naive clipper and passes an ADAA2 + 4x clipper", "[aliasing][sweep]") {
