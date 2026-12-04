@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 using namespace km::dsp;
@@ -603,6 +604,178 @@ TEST_CASE("live quality takes the input peak and fails safe on NaN", "[nonlinear
     CHECK(chain.liveQuality() == RenderQuality::LiveHq);
     CHECK(liveQualityFor<shape::Tanh>(nan) == RenderQuality::LiveHq);
     CHECK(liveQualityFor<shape::HardClip>(nan) == RenderQuality::LiveHq);
+    // PR #3 review round 6: a NaN (or infinite) gain on the last stage has no later shaper to
+    // compare it against; it still picks LiveHq (D-089).
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>> single;
+        CHECK(single.liveQuality() == RenderQuality::Live);
+        single.stage<0>().setOutputGain(nan);
+        CHECK(single.liveQuality() == RenderQuality::LiveHq);
+        single.stage<0>().setOutputGain(std::numeric_limits<float>::infinity());
+        CHECK(single.liveQuality() == RenderQuality::LiveHq);
+        single.stage<0>().setOutputGain(1.0f);
+        CHECK(single.liveQuality() == RenderQuality::Live);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain> trailing;
+        trailing.stage<1>().gain = 1.0f;
+        CHECK(trailing.liveQuality() == RenderQuality::Live);
+        trailing.stage<1>().gain = nan;
+        CHECK(trailing.liveQuality() == RenderQuality::LiveHq);
+    }
+}
+
+TEST_CASE("live quality counts the composite small-signal gain along the chain", "[nonlinear-stage][quality-rule]") {
+    // PR #3 review round 6 (D-089 amendment): each smooth shaper below +3 dB at the peak level
+    // that reaches it still left chains at -53 to -59 dBFS at IIR 4x. The rule also carries the
+    // composite small-signal gain, the product of |drive| x slope x |output gain| along the
+    // chain with no saturation credit, and runs at IIR 8x when it exceeds +3 dB at any shaper's
+    // argument. These seven chains returned Live before.
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(1.865f); // peak level: 1.865 x 0.756 = 1.41; composite 1.412 x 1.865 = 2.63
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<1>().setDrive(1.0f);
+        chain.stage<0>().setOutputGain(1.865f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(0.466f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Tanh>> chain;
+        const float d1 = static_cast<float>(1.19 / shape::Overdrive::kSmallSignalGain);
+        chain.stage<0>().setDrive(d1);
+        chain.stage<1>().setDrive(static_cast<float>(1.411 / shape::Overdrive::peak(static_cast<double>(d1))));
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(1.41f);
+        chain.stage<0>().setOutputGain(1.59f);
+        chain.stage<1>().setOutputGain(1.59f);
+        chain.stage<2>().setOutputGain(1.59f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        // Four tanh at 1.0897 each: composite 1.0897^4 = 1.410 (+2.98 dB) stays Live; 1.0905 each
+        // reaches 1.414 (+3.01 dB).
+        chain.stage<0>().setOutputGain(1.0f);
+        chain.stage<1>().setOutputGain(1.0f);
+        chain.stage<2>().setOutputGain(1.0f);
+        chain.stage<0>().setDrive(1.0897f);
+        chain.stage<1>().setDrive(1.0897f);
+        chain.stage<2>().setDrive(1.0897f);
+        chain.stage<3>().setDrive(1.0897f);
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        chain.stage<3>().setDrive(1.0905f);
+        chain.stage<2>().setDrive(1.0905f);
+        chain.stage<1>().setDrive(1.0905f);
+        chain.stage<0>().setDrive(1.0905f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>, ShaperStage<shape::Overdrive>,
+                       ShaperStage<shape::Overdrive>>
+            chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<1>().setDrive(0.25f);
+        chain.stage<2>().setDrive(0.25f);
+        chain.stage<3>().setDrive(0.25f);
+        chain.stage<0>().setOutputGain(1.86f);
+        chain.stage<1>().setOutputGain(1.86f);
+        chain.stage<2>().setOutputGain(1.86f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::Overdrive>, ShaperStage<shape::SineFold>, ShaperStage<shape::Cubic>,
+                       ShaperStage<shape::Tanh>>
+            chain;
+        chain.stage<0>().setDrive(0.353f);
+        chain.stage<0>().setOutputGain(1.86f);
+        chain.stage<1>().setOutputGain(1.43f);
+        chain.stage<2>().setDrive(0.667f);
+        chain.stage<2>().setOutputGain(1.41f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        // Two tanh: composite d0 x d1 against +3 dB, and it scales with the input peak.
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(1.18f);
+        chain.stage<1>().setDrive(1.19f); // 1.404
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        CHECK(chain.liveQuality(1.005) == RenderQuality::Live);   // 1.411
+        CHECK(chain.liveQuality(1.01) == RenderQuality::LiveHq);  // 1.418
+        chain.stage<0>().setDrive(1.19f);                          // 1.416
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        CHECK(chain.liveQuality(0.99) == RenderQuality::Live); // 1.402
+        chain.stage<0>().setDrive(-1.19f);                       // by magnitude
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        // A hard clipper below level 1 passes its input unchanged and adds no saturation credit:
+        // the composite gain through it counts for the tanh after it.
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(1.2f);
+        chain.stage<2>().setDrive(1.2f); // peak level 0.834 x 1.2 = 1.0; composite 1.44
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<2>().setDrive(1.17f); // composite 1.404
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        // The hard clipper obeys the composite rule at +3 dB too, and keeps its own level-1 switch.
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> clip;
+        clip.stage<0>().setDrive(1.4f);
+        CHECK(clip.liveQuality() == RenderQuality::Live); // composite 1.4, peak 0.885
+        clip.stage<0>().setOutputGain(1.02f);
+        CHECK(clip.liveQuality() == RenderQuality::LiveHq); // composite 1.428
+        clip.stage<0>().setDrive(0.5f);
+        clip.stage<0>().setOutputGain(2.2f);
+        CHECK(clip.liveQuality() == RenderQuality::LiveHq); // composite 1.1, but peak 2.2 x 0.462 = 1.017 clips
+    }
+    {
+        // A linear stage without smallSignalGain() counts with its peakGain() (an upper bound on
+        // its gain at every frequency).
+        NonlinearStage<ShaperStage<shape::Tanh>, RecordingGain, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setDrive(1.2f);
+        chain.stage<1>().gain = 1.2f; // peak level 1.2 x 0.834 = 1.0; composite 1.44
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<1>().gain = 1.1f; // composite 1.32
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+    }
+}
+
+TEST_CASE("DcBlocker small-signal gain is its largest gain over frequency", "[nonlinear-stage][quality-rule]") {
+    // H(z) = (1 - z^-1) / (1 - r z^-1) peaks at Nyquist: 2 / (1 + r). liveQuality() multiplies the
+    // composite small-signal gain by it (D-089 amendment); the peak level still uses peakGain() = 2.
+    for (double sr : {44100.0, 48000.0, 192000.0, 768000.0}) {
+        DcBlocker dc;
+        dc.prepare(sr, 64);
+        const double r = std::exp(-2.0 * std::numbers::pi * 7.0 / sr);
+        INFO("sample rate " << sr);
+        CHECK(dc.smallSignalGain() == Approx(2.0 / (1.0 + r)).epsilon(1e-6));
+        CHECK(dc.smallSignalGain() >= 1.0);
+        CHECK(dc.smallSignalGain() < 1.001);
+        // |H| on a frequency grid (double precision) never exceeds the bound and meets it at Nyquist.
+        double maxMag = 0.0;
+        for (int k = 0; k <= 4096; ++k) {
+            const double w = std::numbers::pi * k / 4096.0;
+            const double nr = 1.0 - std::cos(w), ni = std::sin(w);         // 1 - e^{-jw}
+            const double dr = 1.0 - r * std::cos(w), di = r * std::sin(w); // 1 - r e^{-jw}
+            maxMag = std::max(maxMag, std::sqrt((nr * nr + ni * ni) / (dr * dr + di * di)));
+        }
+        CHECK(maxMag == Approx(2.0 / (1.0 + r)).epsilon(1e-12));
+        CHECK(maxMag <= dc.smallSignalGain() + 1e-6);
+        // The float recursion at Nyquist (alternating +-1) settles within float rounding of the
+        // bound: per-step rounding of about 6e-8 adds up over 1 / (1 - r) samples (up to 1.2e-4 at
+        // 192 kHz), far below what the +3 dB switch resolves.
+        std::vector<float> x(400000);
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] = (i % 2 == 0) ? 1.0f : -1.0f;
+        dc.process(x.data(), x.size());
+        CHECK(std::abs(std::abs(static_cast<double>(x.back())) - dc.smallSignalGain()) < 2e-4);
+    }
 }
 
 TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear-stage][quality-rule]") {
