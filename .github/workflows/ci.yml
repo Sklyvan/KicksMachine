@@ -62,10 +62,15 @@ jobs:
             key: windows
             cmake_extra: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
           - name: macOS build
-            os: macos-latest
+            os: macos-15
             key: macos
-            cmake_extra: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            cmake_extra: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            osx_archs: arm64;x86_64
     steps:
+      - name: Enable git long paths (JUCE checkout, Windows only)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -86,13 +91,16 @@ jobs:
         shell: bash
         env:
           CMAKE_EXTRA: ${{ matrix.cmake_extra }}
-        # CMAKE_EXTRA is expanded by bash (word split, no shell parsing), so the
-        # ';' in -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 reaches cmake as one argument.
-        run: >
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR"
-          $CMAKE_EXTRA
+          OSX_ARCHS: ${{ matrix.osx_archs }}
+        # Arguments are collected in a bash array and the ';' list value is
+        # always double quoted, so it reaches cmake as one argument.
+        run: |
+          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+            "-DFETCHCONTENT_BASE_DIR=$FETCHCONTENT_BASE_DIR")
+          [ -z "$OSX_ARCHS" ] || args+=("-DCMAKE_OSX_ARCHITECTURES=$OSX_ARCHS")
+          # shellcheck disable=SC2086
+          cmake "${args[@]}" $CMAKE_EXTRA
       - name: Build
         run: cmake --build build --parallel
       - name: Tests (unit, golden, tolerance, aliasing)

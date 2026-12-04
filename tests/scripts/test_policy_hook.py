@@ -111,8 +111,14 @@ def test_workflow_edit_reserved() -> None:
 
 
 def _feature_list_with(passes: bool) -> str:
+    """Return feature_list.json with one feature whose current value differs set to `passes`.
+
+    Picks the first feature that does not already hold `passes`, so the edit is a real flip
+    even after the evaluator has passed some features.
+    """
     data = json.loads((REPO / "feature_list.json").read_text(encoding="utf-8"))
-    data["features"][0]["passes"] = passes
+    target = next(f for f in data["features"] if f["passes"] != passes)
+    target["passes"] = passes
     return json.dumps(data)
 
 
