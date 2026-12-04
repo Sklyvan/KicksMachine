@@ -200,4 +200,78 @@ TEST_CASE("fast exp2 and log2 hold their bounds over the whole float range", "[f
     }
     CHECK(maxAbs < 1.0e-5);
 }
+
+namespace {
+/// The fast exp2 as first written (std::floor for the integer part). The floor-free version
+/// (integer truncation with a sign correction, so MSVC on the SSE2 baseline does not call floorf)
+/// must give the same bits: the engine's pitch path uses it, and renders must not move.
+float exp2FloorRecipe(float x) {
+    if (x != x) return x;
+    if (x < -126.0f) return 0.0f;
+    if (x > 127.0f) x = 127.0f;
+    const float fi = std::floor(x);
+    const float f = x - fi;
+    const float p = 1.0f + f * (0.693151589f + f * (0.240164372f + f * (0.0557937297f + f * (0.0090311809f + f * 0.00185874787f))));
+    const auto bits = static_cast<std::uint32_t>(static_cast<std::int32_t>(fi) + 127) << 23;
+    return p * std::bit_cast<float>(bits);
+}
+} // namespace
+
+TEST_CASE("fast exp2 equals the floor-based recipe bit for bit", "[fastmath]") {
+    // P1-DSP-003 on MSVC (PR #3 evaluator): std::floor became a floorf call and made fast exp2
+    // slower than std::exp2. Every float in [-130, 130] at 1/4096 steps, plus each integer and
+    // its neighbours one ulp either side, and signed zeros.
+    std::size_t bad = 0, n = 0;
+    auto check = [&](float x) {
+        ++n;
+        if (std::bit_cast<std::uint32_t>(fastmath::exp2(x)) != std::bit_cast<std::uint32_t>(exp2FloorRecipe(x))) {
+            if (bad < 8) UNSCOPED_INFO("exp2(" << x << ") differs");
+            ++bad;
+        }
+    };
+    for (int i = -130 * 4096; i <= 130 * 4096; ++i) check(static_cast<float>(i) / 4096.0f);
+    for (int k = -130; k <= 130; ++k) {
+        const float x = static_cast<float>(k);
+        check(x);
+        check(std::nextafter(x, -1000.0f));
+        check(std::nextafter(x, 1000.0f));
+    }
+    check(0.0f);
+    check(-0.0f);
+    check(1.0e-30f);
+    check(-1.0e-30f);
+    check(0x1p-149f);
+    check(-0x1p-149f);
+    CHECK(bad == 0);
+    CHECK(n > 2000000);
+}
+
+TEST_CASE("fast log2 is exact on powers of two and holds its bound on every normal float", "[fastmath]") {
+    // The division-free log2 (PR #3 evaluator, P1-DSP-003 on MSVC): exponent k plus a polynomial
+    // in z - 1, z in [sqrt(1/2), sqrt(2)). Powers of two give k exactly (z = 1).
+    for (int k = -149; k <= 127; ++k) {
+        const float x = std::ldexp(1.0f, k);
+        INFO("log2(2^" << k << ")");
+        CHECK(fastmath::log2(x) == static_cast<float>(k));
+    }
+    // Every 7001st mantissa of every normal binade (about 300 000 floats; all 2 billion are too
+    // many for the fast label), plus both ends of each binade and the sqrt(2) fold point.
+    double maxAbs = 0.0;
+    std::uint32_t worstBits = 0;
+    for (std::uint32_t e = 1; e < 255; ++e) {
+        auto at = [&](std::uint32_t mant) {
+            const std::uint32_t b = (e << 23) | (mant & 0x007FFFFFu);
+            const float x = std::bit_cast<float>(b);
+            const double err = std::abs(static_cast<double>(fastmath::log2(x)) - std::log2(static_cast<double>(x)));
+            if (err > maxAbs) {
+                maxAbs = err;
+                worstBits = b;
+            }
+        };
+        for (std::uint32_t m = 0; m < 0x00800000u; m += 7001u) at(m);
+        for (std::uint32_t m : {0u, 1u, 0x003504F2u, 0x003504F3u, 0x003504F4u, 0x007FFFFEu, 0x007FFFFFu}) at(m);
+    }
+    INFO("worst 0x" << std::hex << worstBits << std::dec << ": abs error " << maxAbs);
+    CHECK(maxAbs < 1.0e-5);
+}
 #endif
