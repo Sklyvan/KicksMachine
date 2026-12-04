@@ -438,3 +438,131 @@ TEST_CASE("every P3 shaper declares its 8x switch level (D-089)", "[nonlinear-st
     CHECK(g.liveQuality() == RenderQuality::Live); // atan at 1.05
     CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.05).factor == 4);
 }
+
+TEST_CASE("a drawn curve with zero slope at the origin switches on its argument (D-123)", "[nonlinear-stage][quality-rule]") {
+    // The slope at the origin is no proxy for how hard a flat-centred curve is driven. Two rules
+    // cover it: the argument (level x |drive|) reaching the end corner at +-1 runs 8x, and the
+    // composite small-signal gain counts the steepest slope over the argument range the level can
+    // reach, so a flat centre does not zero it for the stage itself or for later stages.
+    // Dead zone: flat on |x| <= 0.5, then slope 0.2 to (+-1, +-0.1). Slope 0 at the origin.
+    DrawnCurve deadGentle;
+    const std::array<CurvePoint, 4> gentlePts{
+        {{-1.0f, -0.1f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 0.1f, 0.0f}}};
+    REQUIRE(deadGentle.setPoints(gentlePts));
+    // Dead zone: flat on |x| <= 0.5, then slope 2 to (+-1, +-1).
+    DrawnCurve deadSteep;
+    const std::array<CurvePoint, 4> steepPts{
+        {{-1.0f, -1.0f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}}};
+    REQUIRE(deadSteep.setPoints(steepPts));
+    // Smooth, slope about 4.5e-4 at the origin (exponential segments flat at 0, steepest at +-1).
+    DrawnCurve smoothFlat;
+    const std::array<CurvePoint, 3> smoothPts{{{-1.0f, -1.0f, 1.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 0.0f}}};
+    REQUIRE(smoothFlat.setPoints(smoothPts));
+
+    CHECK(deadGentle.acquire().slopeAtOrigin() == 0.0);
+    CHECK(deadSteep.acquire().slopeAtOrigin() == 0.0);
+    CHECK(smoothFlat.acquire().slopeAtOrigin() < 1e-3);
+    // Steepest slope over |x| <= a: zero inside the dead zone, the whole table from +-1 on.
+    const CurveTable& steep = deadSteep.acquire();
+    CHECK(steep.maxSlopeWithin(0.25) == 0.0);
+    CHECK(steep.maxSlopeWithin(0.7) == Approx(2.0).epsilon(1e-9));
+    CHECK(steep.maxSlopeWithin(1.0) == steep.maxSlopeWithin(7.0));
+    CHECK(steep.maxSlopeWithin(std::numeric_limits<double>::quiet_NaN()) == steep.maxSlopeWithin(1.0));
+    const CurveTable& smooth = smoothFlat.acquire();
+    CHECK(smooth.maxSlopeWithin(0.8) == Approx(10.0 * std::exp(8.0) / std::expm1(10.0)).epsilon(1e-2));
+    CHECK(shape::LutCurve{}.maxSlopeWithin(3.0) == 1.0); // identity
+
+    // One stage: the argument past the end corner runs 8x however flat the centre is. The gentle
+    // dead zone's slope (0.2) keeps the composite gain low, so only the argument rule decides.
+    {
+        NonlinearStage<DrawnShaperStage> g;
+        g.stage<0>().setSource(&deadGentle);
+        g.stage<0>().setDrive(0.99f);
+        CHECK(g.liveQuality() == RenderQuality::Live);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 0.99).factor == 4);
+        g.stage<0>().setDrive(1.01f);
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.01).factor == 8);
+        g.stage<0>().setDrive(1.0f);
+        CHECK(g.liveQuality(0.99) == RenderQuality::Live);
+        CHECK(g.liveQuality(1.01) == RenderQuality::LiveHq);
+        CHECK(g.liveQuality(std::numeric_limits<double>::quiet_NaN()) == RenderQuality::LiveHq);
+        g.stage<0>().setSource(nullptr); // a curve has one consumer at a time
+    }
+    // The smooth flat-centred curve: Live while its argument stays in the flat part, 8x past the
+    // corner (and already from about drive 0.82, where |drive| x the slope it reaches passes +3 dB).
+    {
+        NonlinearStage<DrawnShaperStage> g;
+        g.stage<0>().setSource(&smoothFlat);
+        g.stage<0>().setDrive(0.5f); // slope reached 10 e^5 / (e^10 - 1) = 0.067
+        CHECK(g.liveQuality() == RenderQuality::Live);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 0.5).factor == 4);
+        g.stage<0>().setDrive(1.01f);
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.01).factor == 8);
+        g.stage<0>().setSource(nullptr);
+    }
+
+    // The review case: tanh at output gain 3 into a dead-zone curve. The level reaching the curve is
+    // 3 tanh(1) = 2.28, past the corner; the gentle curve's slope (0.2) keeps the composite gain at
+    // 0.6, so only the argument rule sees it. The rule was Live / factor 4 before D-123.
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, DrawnShaperStage> g;
+        g.stage<0>().setOutputGain(3.0f);
+        g.stage<1>().setSource(&deadGentle);
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8);
+        // At output gain 1 the curve sees tanh(1) = 0.76: no corner, gentle slope, Live.
+        g.stage<0>().setOutputGain(1.0f);
+        CHECK(g.liveQuality() == RenderQuality::Live);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 4);
+        g.stage<1>().setSource(&smoothFlat);
+        g.stage<0>().setOutputGain(3.0f);
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8);
+        g.stage<1>().setSource(nullptr);
+    }
+
+    // The stage's own composite check counts the steepest slope it can reach: the steep dead zone at
+    // drive 0.75 reaches slope 2 (composite 1.5, above +3 dB) though its slope at the origin is 0.
+    {
+        NonlinearStage<DrawnShaperStage> g;
+        g.stage<0>().setSource(&deadSteep);
+        g.stage<0>().setDrive(0.4f); // inside the dead zone: nothing reaches the slope
+        CHECK(g.liveQuality() == RenderQuality::Live);
+        g.stage<0>().setDrive(0.75f);
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 0.75).factor == 8);
+        g.stage<0>().setSource(nullptr);
+    }
+
+    // A flat centre does not zero the composite gain for a later stage. Steep dead zone at drive
+    // 0.7 (composite there 1.4, level 0.7: Live on its own), output gain 1.1, into an atan at
+    // drive 1: the atan's composite is 0.7 x 2 x 1.1 = 1.54, above +3 dB; its level is only
+    // 2 x 1.1 x 0.4 = 0.88. With the slope at the origin the composite was 0 and the group Live.
+    {
+        NonlinearStage<DrawnShaperStage, ShaperStage<shape::Atan>> g;
+        g.stage<0>().setSource(&deadSteep);
+        g.stage<0>().setDrive(0.7f);
+        g.stage<0>().setOutputGain(1.1f);
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        g.stage<0>().setOutputGain(0.9f); // 1.26: Live
+        CHECK(g.liveQuality() == RenderQuality::Live);
+        g.stage<0>().setSource(&smoothFlat);
+        g.stage<0>().setDrive(0.8f); // slope 10 e^8 / (e^10 - 1) = 1.35 reached: composite 1.08 here
+        g.stage<0>().setOutputGain(1.5f); // 1.62 at the atan; its level 2 x 1.5 x 0.135 = 0.41
+        CHECK(g.liveQuality() == RenderQuality::LiveHq);
+        g.stage<0>().setSource(nullptr);
+    }
+    {
+        // qualitySettingsFor walks the same rule with every shaper at maxDrive: at 0.7 the atan sees
+        // a composite of 1.4 x gain x 0.7, above +3 dB from gain 1.44 on (level 0.56 x gain).
+        NonlinearStage<DrawnShaperStage, ShaperStage<shape::Atan>> g;
+        g.stage<0>().setSource(&deadSteep);
+        g.stage<0>().setOutputGain(1.5f);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 0.7).factor == 8);
+        g.stage<0>().setOutputGain(1.4f);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, 0.7).factor == 4);
+        g.stage<0>().setSource(nullptr);
+    }
+}
