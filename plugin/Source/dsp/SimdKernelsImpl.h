@@ -21,7 +21,7 @@ namespace km::dsp::simd::impl {
 /// first section to the last (kCascadeChunk at a time, on the stack) and are rounded to float
 /// once, as in the scalar reference. Each output is flushed in double before that rounding: the
 /// double states settle on a limit cycle near 1e-36 (D-051 flush in double), which would round
-/// to a float subnormal (D-159).
+/// to a float subnormal (D-175).
 template <class A>
 inline void cascadeChunk(AllpassCascade& c, double* buf, std::size_t n) noexcept {
     using B = xsimd::batch<double, A>;

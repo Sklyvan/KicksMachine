@@ -97,7 +97,7 @@ void AllpassDisperser::applySettings() noexcept {
     const double k = 2.0 * (1.0 - r * r) / (pMinus * g);
     const double a1 = 1.0 / (1.0 + g * (g + k));
 
-    // Exactly allpass for the coefficients actually used (DECISIONS D-159). Whatever a1, a2 and
+    // Exactly allpass for the coefficients actually used (DECISIONS D-175). Whatever a1, a2 and
     // a3 are, the section's band-pass v1 has the numerator a2 (1 - z^-2) over the denominator
     // D(z) = 1 - (2 a1 - 2 a3) z^-1 + det z^-2, det = (2 a1 - 1)(1 - 2 a3) + 4 a2^2, so
     // y = x - k2 v1 is allpass exactly when k2 a2 = 1 - det. Rounding a1, a2, a3 and 2 k to

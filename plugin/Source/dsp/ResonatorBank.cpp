@@ -296,7 +296,7 @@ void ResonatorBank::apply(const ResonatorDesign& d) noexcept {
     dirty_ = false;
 }
 
-// Audio thread (D-165): a published design for exactly the current settings and sample rate if
+// Audio thread (D-176): a published design for exactly the current settings and sample rate if
 // there is one, else the plain tuning when the settings changed. Never the solve.
 void ResonatorBank::applyPending() noexcept {
     const bool fresh = published_.fetch();

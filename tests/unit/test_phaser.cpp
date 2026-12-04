@@ -99,7 +99,7 @@ TEST_CASE("Phaser: notches within 3% from a 20 Hz break, resonance up to the max
 
 TEST_CASE("Phaser: registry ranges, 2 to 16 stages; resonance 0.99 clamps to 0.98", "[phaser]") {
     // Registry (PR #5, frozen schema v1): phaser.stages 2 to 16, phaser.resonance 0 to 0.99. The
-    // block takes every stage count; resonance clamps at kMaxResonance 0.98 (D-166: at 0.99 the
+    // block takes every stage count; resonance clamps at kMaxResonance 0.98 (D-177: at 0.99 the
     // tail of the P3-DSP-027 silence check is still at -93 dBFS after 10 s).
     CHECK(Phaser::kMaxStages >= 16);
     CHECK(Phaser::kMaxResonance == 0.98f);

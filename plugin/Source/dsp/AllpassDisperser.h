@@ -4,7 +4,7 @@
 // Up to 32 stages in the live renderer and 128 in the reference render (renderer policy).
 // SIMD over the sections (4 lanes baseline, 8 with AVX2), bit-exact against the scalar path on x64.
 // Each section is exactly allpass for its float coefficients (k2 from the rounded a1, a2, a3,
-// D-159), so the cascade stays flat within 0.01 dB at low frequency, high pinch and 128 stages.
+// D-175), so the cascade stays flat within 0.01 dB at low frequency, high pinch and 128 stages.
 // Settings are note-on only (D-058): the setters store pending values and reset() (note-on) or
 // prepare() applies them; process() never changes the coefficients, so a mid-note change cannot
 // step them (a per-sample ramp through the pole solve would be costly). Non-finite values are
@@ -33,9 +33,9 @@ public:
     void setStages(int stages) noexcept;      // 0 (bypass) to kMaxStages
     void setFrequency(float hz) noexcept;     // group-delay peak, clamped to [10 Hz, 0.45 fs]
     void setPinch(float q) noexcept;          // Q of each section, kMinPinch to kMaxPinch
-    void setSpread(float spread) noexcept;    // setPinch(pinchForSpread(spread)) (D-166)
+    void setSpread(float spread) noexcept;    // setPinch(pinchForSpread(spread)) (D-177)
     /// Registry spread (bump width, kMinSpread to kMaxSpread, clamped) to pinch: a power law
-    /// through (kMinSpread, kMaxPinch) and (kMaxSpread, kMinPinch); spread 1 gives 4.58 (D-166).
+    /// through (kMinSpread, kMaxPinch) and (kMaxSpread, kMinPinch); spread 1 gives 4.58 (D-177).
     static float pinchForSpread(float spread) noexcept;
     void setSimdPath(simd::Path p) noexcept;  // default simd::best(); unavailable paths resolve
     simd::Path simdPath() const noexcept { return path_; }

@@ -27,7 +27,7 @@ std::unique_ptr<ResonatorBank> make(double sr, double f0, int count, float decay
     b->setDecay(decay);
     b->setMix(1.0f);
     b->setSimdPath(p);
-    // The whole-bank solve runs off the audio path (D-165): an engine calls updateCoefficients()
+    // The whole-bank solve runs off the audio path (D-176): an engine calls updateCoefficients()
     // (or publishes a design) from a non-real-time thread; reset() and process() never solve.
     b->updateCoefficients();
     b->reset();
@@ -181,7 +181,7 @@ std::unique_ptr<ResonatorBank> makeTuned(double sr, double f0, ResonatorTuning t
     auto b = make(sr, f0, 32, t60);
     b->setTuning(tuning);
     b->setScale(scale);
-    b->updateCoefficients(); // non-real-time solve (D-165)
+    b->updateCoefficients(); // non-real-time solve (D-176)
     b->reset();
     return b;
 }
@@ -296,7 +296,7 @@ double worstPeakCentsFast(ResonatorBank& b, double sr, std::size_t len) {
 
 TEST_CASE("Resonator bank: whole-bank peaks within 1 cent whenever neighbours are at least 0.75 bandwidths apart",
           "[resonator][tuning]") {
-    // Acceptance as reworded in the P3-DSP-010 contract (D-165, BLOCKERS NOTE P3-DSP-010): the
+    // Acceptance as reworded in the P3-DSP-010 contract (D-176, BLOCKERS NOTE P3-DSP-010): the
     // impulse-response peaks of the whole bank sit within 1 cent of the tuned frequencies
     // whenever neighbouring resonators are at least 0.75 bandwidths apart (bandwidth
     // ln(1000) / (pi T60) Hz). Measured on the impulse response, every tuning, F1 to C3.
@@ -334,7 +334,7 @@ TEST_CASE("Resonator bank: no tuning solve on the audio path", "[resonator][rt]"
     // The whole-bank solve took up to 132 us inside process() (evaluator, PR #6). Now setters,
     // reset() and process() only apply the plain tuning (bounded: one tan, pow and exp2 per
     // resonator) or a design that a non-real-time thread published; the solve itself runs in
-    // updateCoefficients() or ResonatorBank::design() (D-165).
+    // updateCoefficients() or ResonatorBank::design() (D-176).
     auto b = make(48000.0, midiHz(29), 32, 1.0f);
     CHECK(b->compensated());
     const auto solves = b->solveCount();

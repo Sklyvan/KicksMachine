@@ -172,7 +172,7 @@ TEST_CASE("Feedback tails: no subnormals with FTZ/DAZ off, silent by the thresho
 }
 
 TEST_CASE("Feedback tails: disperser output never subnormal at 192 kHz and high pinch", "[numerics][tails]") {
-    // D-159 runs the cascade in double, where the D-051 flush keeps states above about 7.5e-37
+    // D-175 runs the cascade in double, where the D-051 flush keeps states above about 7.5e-37
     // instead of 1e-27, so a limit cycle near 1e-36 can round to a float subnormal at the output
     // (found with FTZ/DAZ off at 192 kHz, 1 kHz, pinch 30: thousands per 30 s tail on every path).
     // Every path, 8 and 32 stages, a 0.1 s burst then a long decay.

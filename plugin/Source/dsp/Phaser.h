@@ -28,8 +28,8 @@ namespace km::dsp {
 
 class Phaser {
 public:
-    static constexpr int kMaxStages = 16;         // registry phaser.stages 2 to 16 (D-166)
-    // Registry phaser.resonance goes to 0.99; the block clamps at 0.98 (D-166): stable at 0.99,
+    static constexpr int kMaxStages = 16;         // registry phaser.stages 2 to 16 (D-177)
+    // Registry phaser.resonance goes to 0.99; the block clamps at 0.98 (D-177): stable at 0.99,
     // but its tail at 300 Hz and 12 stages is still at -93 dBFS 10 s after a burst (-168 at 0.98),
     // so the D-051 silence check of P3-DSP-027 fails there.
     static constexpr float kMaxResonance = 0.98f;

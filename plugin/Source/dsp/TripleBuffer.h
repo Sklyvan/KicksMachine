@@ -1,6 +1,6 @@
 #pragma once
 // TripleBuffer: wait-free hand-off of the latest value from one producer thread to one consumer
-// thread (BRIEF 9b: no locks on the audio thread). DECISIONS D-165. Used by: ResonatorBank
+// thread (BRIEF 9b: no locks on the audio thread). DECISIONS D-176. Used by: ResonatorBank
 // (designs solved off the audio thread).
 //
 // Three slots: the producer owns one (back), the consumer owns one (front), the third (middle)

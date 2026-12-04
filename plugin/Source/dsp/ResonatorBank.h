@@ -10,7 +10,7 @@
 // ln(1000) / (pi T60) Hz); closer than about 0.64 bandwidths they merge, and peaksResolved()
 // says so. Non-finite parameter values are ignored (D-058).
 //
-// Threads (D-165): the solve never runs on the audio thread. design() and updateCoefficients()
+// Threads (D-176): the solve never runs on the audio thread. design() and updateCoefficients()
 // are the non-real-time path (prepare() calls the latter). On the audio thread, the setters only
 // record the settings, and reset() and process() apply either a design that matches the current
 // settings and sample rate, published by one non-real-time thread with publishDesign() (wait-free
@@ -65,7 +65,7 @@ public:
     void prepare(double sampleRate, int maxBlock) noexcept; // non-real-time: runs the solve
     void reset() noexcept;                                  // real-time: no solve
 
-    // Real-time: record the setting; reset() or process() applies it (D-165).
+    // Real-time: record the setting; reset() or process() applies it (D-176).
     void setNoteHz(float f0) noexcept;
     void setCount(int n) noexcept; // 1 to kMaxResonators
     void setTuning(ResonatorTuning t) noexcept;
@@ -95,7 +95,7 @@ public:
     /// Number of compensated designs computed so far in this process (all instances).
     static std::uint64_t solveCount() noexcept;
 
-    /// Non-real-time: solve for the current settings and apply the result now (D-165).
+    /// Non-real-time: solve for the current settings and apply the result now (D-176).
     void updateCoefficients() noexcept;
     /// One non-real-time producer thread: hands a design to the audio thread (wait-free). It is
     /// applied at the next reset() or process() if its settings and sample rate are current.

@@ -351,7 +351,7 @@ BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 3)->Unit(benchmark::kMicrosecon
 
 // Audio-thread cost of the resonator bank per 128-sample block at 48 kHz, 32 resonators, as BRIEF
 // 9b measures it: thread CPU time per block, p99 (not the mean), against an explicit budget.
-// Budget (P3-DSP-010 contract, D-165): p99 <= 13.3 us per block on the baseline path, 0.5% of one
+// Budget (P3-DSP-010 contract, D-176): p99 <= 13.3 us per block on the baseline path, 0.5% of one
 // core, a tenth of the live renderer's 5%. Arg 0 (mode): 0 steady, 1 a settings change in every
 // block (the plain tuning is applied on the audio thread, no solve), 2 a published design picked
 // up in every block (the solve ran off the audio thread, untimed). Arg 1: path.

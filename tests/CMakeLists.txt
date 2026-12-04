@@ -22,7 +22,7 @@ add_executable(km_tests
     unit/test_fp_determinism.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-# std::thread in the resonator bank hand-off tests (D-165).
+# std::thread in the resonator bank hand-off tests (D-176).
 find_package(Threads REQUIRED)
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
 # What the fast-math selection test expects in this binary (set here, independent of FastMath.h).
@@ -39,7 +39,7 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 # Aliasing sweeps carry the Catch tag [sweep] and the ctest label "aliasing" (CI runs every label).
 # Wall-clock comparisons carry the Catch tag [perf] and the ctest label "perf": they can be noisy on a
 # loaded runner, so they stay out of "fast" and run on their own, serially (D-058).
-# Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-159): too slow for an
+# Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-175): too slow for an
 # unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
     TEST_SPEC "~[sweep]~[perf]~[slow]"
