@@ -99,15 +99,13 @@ public:
     void setKernel(const SincKernel* kernel) noexcept { kernel_ = kernel; }
     /// Restart at base sample 0 with a new ratio (clamped to [kMinRepitchRatio, kMaxRepitchRatio]).
     void start(double ratio) noexcept {
-        // Only the accumulator slots the previous run scattered into and has not read yet can be
-        // non-zero (process() clears each slot it reads): outputs count_ up to the last scattered
-        // base sample's reach. Clearing just those keeps a note-on cheap with the larger ring.
-        if (scatter_ && scattered_ > 0) {
-            const auto reach = static_cast<std::int64_t>(std::floor(static_cast<double>(scattered_ - 1) * inv_)) +
-                               static_cast<std::int64_t>(kMaxTaps / 2);
-            const std::int64_t hi = std::min(reach, count_ + static_cast<std::int64_t>(kAcc) - 1);
-            for (std::int64_t c = count_; c <= hi; ++c) acc_[static_cast<std::size_t>(c) & (kAcc - 1)] = 0.0f;
-        }
+        // A scatter run leaves non-zero slots ahead of count_ (scattered, not read yet) and, through
+        // the padding lanes of the aligned scatter (addTaps), behind it: a vector may start up to
+        // batch width - 1 slots before a base sample's first tap, so slots already read (and zeroed
+        // by process()) receive 0 * v again, and so may any slot of the ring over a long run. With
+        // finite base samples that is +0; with an infinite one it is NaN, which a partial clear
+        // would carry into the next note. Clear the whole ring (kAcc floats, 2 KB).
+        if (scatter_ && scattered_ > 0) acc_.fill(0.0f);
         ratio_ = std::fmin(std::fmax(ratio, kMinRepitchRatio), kMaxRepitchRatio);
         inv_ = 1.0 / ratio_;
         identity_ = ratio_ == 1.0;
