@@ -3,6 +3,7 @@
 // Include ONLY from Simd.cpp (baseline) and SimdAvx2.cpp (AVX2). Everything here is a template on
 // the xsimd arch, so each translation unit emits distinct symbols for its own instruction set.
 
+#include "dsp/Denormals.h"
 #include "dsp/SimdKernels.h"
 
 #include <xsimd/xsimd.hpp>
@@ -74,11 +75,16 @@ inline void cascadeChunk(AllpassCascade& c, double* buf, std::size_t n) noexcept
 template <class A>
 inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
     alignas(64) double buf[kCascadeChunk];
+    // The output flush is written out here, not as flushDenormal<double>: a scalar template
+    // instantiated in the AVX2 unit is a COMDAT symbol shared with the baseline objects, and the
+    // linker may keep the AVX2 copy for them (ODR, D-050; avx2_symbol_isolation catches it in
+    // Debug and MSVC builds). Same operations as flushDenormal, so the bits match the scalar path.
+    const double flush = static_cast<double>(kAntiDenormal);
     while (n > 0) {
         const std::size_t m = n < kCascadeChunk ? n : kCascadeChunk;
         for (std::size_t i = 0; i < m; ++i) buf[i] = static_cast<double>(x[i]);
         cascadeChunk<A>(c, buf, m);
-        for (std::size_t i = 0; i < m; ++i) x[i] = static_cast<float>(flushDenormal(buf[i]));
+        for (std::size_t i = 0; i < m; ++i) x[i] = static_cast<float>((buf[i] + flush) - flush);
         x += m;
         n -= m;
     }

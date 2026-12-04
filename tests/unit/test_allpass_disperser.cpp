@@ -73,7 +73,9 @@ std::vector<float> decayedImpulse(AllpassDisperser& d, std::size_t minLen, std::
 
 } // namespace
 
-TEST_CASE("Disperser: magnitude flat within 0.01 dB from 20 to 100 Hz at pinch 8 to 30", "[disperser][flatness]") {
+// Tag [slow]: ctest label "slow", outside "fast" (about 22 s in Release, over the 600 s limit in an
+// unoptimised Debug build). CI runs it in every job without a label filter (D-159).
+TEST_CASE("Disperser: magnitude flat within 0.01 dB from 20 to 100 Hz at pinch 8 to 30", "[disperser][flatness][slow]") {
     // The evaluator found 112 of 325 configurations above 0.01 dB at low frequency and high pinch
     // (worst 0.53 dB at 96 kHz, 128 stages, 20 Hz, pinch 8; the live 48 kHz, 32 stages, 20 Hz,
     // pinch 30 read 0.18 dB): each section's float coefficients were rounded separately, so its

@@ -39,9 +39,15 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 # Aliasing sweeps carry the Catch tag [sweep] and the ctest label "aliasing" (CI runs every label).
 # Wall-clock comparisons carry the Catch tag [perf] and the ctest label "perf": they can be noisy on a
 # loaded runner, so they stay out of "fast" and run on their own, serially (D-058).
+# Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-159): too slow for an
+# unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]~[perf]"
+    TEST_SPEC "~[sweep]~[perf]~[slow]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[sweep]"
