@@ -14,22 +14,25 @@ namespace km::dsp::simd::impl {
 
 /// Allpass cascade as a wavefront over L sections at a time: at step t lane k processes sample
 /// t - k of section g + k, its input being lane k - 1's output from step t - 1 (lane 0 takes
-/// x[t]). Steps run from 0 to n + L - 2; a lane only commits its state while 0 <= t - k < n,
+/// buf[t]). Steps run from 0 to n + L - 2; a lane only commits its state while 0 <= t - k < n,
 /// so the fill and drain steps add no latency and every section sees exactly the samples (and
-/// performs exactly the operations) of the scalar reference.
+/// performs exactly the operations) of the scalar reference. The samples stay double from the
+/// first section to the last (kCascadeChunk at a time, on the stack) and are rounded to float
+/// once, as in the scalar reference. Each output is flushed in double before that rounding: the
+/// double states settle on a limit cycle near 1e-36 (D-051 flush in double), which would round
+/// to a float subnormal (D-159).
 template <class A>
-inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
-    using B = xsimd::batch<float, A>;
+inline void cascadeChunk(AllpassCascade& c, double* buf, std::size_t n) noexcept {
+    using B = xsimd::batch<double, A>;
     constexpr std::size_t L = B::size;
     static_assert(kGroup % L == 0, "group must be a whole number of vectors");
-    if (n == 0) return;
 
-    alignas(64) float idx[L];
-    for (std::size_t j = 0; j < L; ++j) idx[j] = static_cast<float>(j);
+    alignas(64) double idx[L];
+    for (std::size_t j = 0; j < L; ++j) idx[j] = static_cast<double>(j);
     const B lane = B::load_aligned(idx);
-    const auto lane0 = lane == B(0.0f);
-    const B two(2.0f);
-    const B nf(static_cast<float>(n));
+    const auto lane0 = lane == B(0.0);
+    const B two(2.0);
+    const B nf(static_cast<double>(n));
     const std::size_t steps = n + L - 1;
 
     for (std::size_t g = 0; g < c.padded; g += L) {
@@ -39,12 +42,12 @@ inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
         const B k2 = B::load_aligned(c.k2 + g);
         B ic1 = B::load_aligned(c.ic1 + g);
         B ic2 = B::load_aligned(c.ic2 + g);
-        B prev(0.0f);
+        B prev(0.0);
         for (std::size_t t = 0; t < steps; ++t) {
             // Lanes move up by one: lane k takes lane k - 1's previous output.
-            const B shifted =
-                xsimd::bitwise_cast<float>(xsimd::slide_left<sizeof(float)>(xsimd::bitwise_cast<std::int32_t>(prev)));
-            const B in = xsimd::select(lane0, B(t < n ? x[t] : 0.0f), shifted);
+            const B shifted = xsimd::bitwise_cast<double>(
+                xsimd::slide_left<sizeof(double)>(xsimd::bitwise_cast<std::int64_t>(prev)));
+            const B in = xsimd::select(lane0, B(t < n ? buf[t] : 0.0), shifted);
             const B v3 = in - ic2;
             const B v1 = a1 * ic1 + a2 * v3;
             const B v2 = (ic2 + a2 * ic1) + a3 * v3;
@@ -55,16 +58,29 @@ inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
                 ic1 = n1;
                 ic2 = n2;
             } else {
-                const B tf(static_cast<float>(t));
+                const B tf(static_cast<double>(t));
                 const auto active = (lane <= tf) & (lane > tf - nf); // 0 <= t - k < n
                 ic1 = xsimd::select(active, n1, ic1);
                 ic2 = xsimd::select(active, n2, ic2);
             }
             prev = y;
-            if (t + 1 >= L) x[t + 1 - L] = y.get(L - 1);
+            if (t + 1 >= L) buf[t + 1 - L] = y.get(L - 1);
         }
         ic1.store_aligned(c.ic1 + g);
         ic2.store_aligned(c.ic2 + g);
+    }
+}
+
+template <class A>
+inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
+    alignas(64) double buf[kCascadeChunk];
+    while (n > 0) {
+        const std::size_t m = n < kCascadeChunk ? n : kCascadeChunk;
+        for (std::size_t i = 0; i < m; ++i) buf[i] = static_cast<double>(x[i]);
+        cascadeChunk<A>(c, buf, m);
+        for (std::size_t i = 0; i < m; ++i) x[i] = static_cast<float>(flushDenormal(buf[i]));
+        x += m;
+        n -= m;
     }
 }
 

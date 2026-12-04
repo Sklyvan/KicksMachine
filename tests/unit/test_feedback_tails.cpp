@@ -8,6 +8,7 @@
 #include "dsp/Phaser.h"
 #include "dsp/ResonatorBank.h"
 #include "dsp/RingModulator.h"
+#include "dsp/Simd.h"
 #include "dsp/Silence.h"
 #include "ResponseUtils.h"
 
@@ -168,6 +169,35 @@ TEST_CASE("Feedback tails: no subnormals with FTZ/DAZ off, silent by the thresho
     checkTailNumerics("disperser", makeDisperser);
     checkTailNumerics("resonator bank", makeBank);
     checkTailNumerics("ring modulator", makeRing);
+}
+
+TEST_CASE("Feedback tails: disperser output never subnormal at 192 kHz and high pinch", "[numerics][tails]") {
+    // D-159 runs the cascade in double, where the D-051 flush keeps states above about 7.5e-37
+    // instead of 1e-27, so a limit cycle near 1e-36 can round to a float subnormal at the output
+    // (found with FTZ/DAZ off at 192 kHz, 1 kHz, pinch 30: thousands per 30 s tail on every path).
+    // Every path, 8 and 32 stages, a 0.1 s burst then a long decay.
+    ScopedDenormalsOn denormalsOn;
+    constexpr double sr = 192000.0;
+    const auto len = static_cast<std::size_t>(30.0 * sr);
+    for (int stages : {8, 32}) {
+        for (auto p : simd::kAllPaths) {
+            if (!simd::isAvailable(p)) continue;
+            AllpassDisperser d;
+            d.prepare(sr, 256);
+            d.setSimdPath(p);
+            d.setStages(stages);
+            d.setFrequency(1000.0f);
+            d.setPinch(30.0f);
+            d.reset();
+            auto x = noise(len, 1.0f, 7u);
+            std::fill(x.begin() + static_cast<std::ptrdiff_t>(sr / 10), x.end(), 0.0f);
+            for (std::size_t i = 0; i < len; i += 256) d.process(x.data() + i, std::min<std::size_t>(256, len - i));
+            INFO("path " << simd::name(p) << " stages " << stages);
+            CHECK_FALSE(anySubnormal(x));
+            CHECK(allFinite(x));
+            CHECK(isSilent(x.data() + len - 4800, 4800));
+        }
+    }
 }
 
 // Wall clock: own tag and ctest label "perf" (run serially, not in "fast"), same 1.5x bound.

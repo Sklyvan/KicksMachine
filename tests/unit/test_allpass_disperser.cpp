@@ -51,6 +51,110 @@ TEST_CASE("Disperser: magnitude flat within 0.01 dB", "[disperser]") {
     }
 }
 
+namespace {
+
+/// Impulse response of d, run until two consecutive 4096-sample blocks peak below 1e-9 and at
+/// least minLen samples have passed. Empty if that needs more than cap samples.
+std::vector<float> decayedImpulse(AllpassDisperser& d, std::size_t minLen, std::size_t cap) {
+    std::vector<float> h;
+    h.reserve(cap);
+    std::vector<float> blk(4096);
+    std::size_t quiet = 0;
+    while (h.size() < cap) {
+        std::fill(blk.begin(), blk.end(), 0.0f);
+        if (h.empty()) blk[0] = 1.0f;
+        d.process(blk.data(), blk.size());
+        quiet = peakAbs(blk) < 1e-9f ? quiet + 1 : 0;
+        h.insert(h.end(), blk.begin(), blk.end());
+        if (quiet >= 2 && h.size() >= minLen) return h;
+    }
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("Disperser: magnitude flat within 0.01 dB from 20 to 100 Hz at pinch 8 to 30", "[disperser][flatness]") {
+    // The evaluator found 112 of 325 configurations above 0.01 dB at low frequency and high pinch
+    // (worst 0.53 dB at 96 kHz, 128 stages, 20 Hz, pinch 8; the live 48 kHz, 32 stages, 20 Hz,
+    // pinch 30 read 0.18 dB): each section's float coefficients were rounded separately, so its
+    // zeros no longer mirrored its poles. Measured by impulse FFT, only once the tail is below
+    // 1e-9, so the DFT is the frequency response. Cells whose estimated tail, with a 1.5x margin,
+    // needs more than 2^22 samples (about 22 s at 192 kHz) are skipped and counted (30 of 144:
+    // 128 stages at 20 to 40 Hz and the high-pinch 20 Hz cells at 96 and 192 kHz); the offline
+    // probe in the P3-DSP-008 contract measures them. The two named cells must be measured (cap
+    // 2^23 for them).
+    constexpr std::size_t kCap = std::size_t(1) << 22;
+    int measured = 0, skipped = 0;
+    bool liveCell = false, worstCell = false;
+    for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (int stages : {8, 32, 128}) {
+            for (float hz : {20.0f, 40.0f, 60.0f, 100.0f}) {
+                for (float pinch : {8.0f, 15.0f, 30.0f}) {
+                    const bool isLive = sr == 48000.0 && stages == 32 && hz == 20.0f && pinch == 30.0f;
+                    const bool isWorst = sr == 96000.0 && stages == 128 && hz == 20.0f && pinch == 8.0f;
+                    const std::size_t cap = isLive || isWorst ? 2 * kCap : kCap;
+                    auto d = make(sr, stages, hz, pinch);
+                    const double tau = 1.0 / (1.0 - d->poleRadius()); // pole time constant, samples
+                    const double n = static_cast<double>(stages);
+                    const auto minLen = static_cast<std::size_t>((n + 10.0 * std::sqrt(n) + 30.0) * tau);
+                    if (3 * minLen / 2 > cap) {
+                        ++skipped;
+                        continue;
+                    }
+                    const auto h = decayedImpulse(*d, minLen, cap);
+                    INFO("sr " << sr << " stages " << stages << " hz " << hz << " pinch " << pinch);
+                    REQUIRE_FALSE(h.empty()); // decayed below 1e-9 within the cap
+                    std::size_t nfft = 1;
+                    while (nfft < h.size()) nfft <<= 1;
+                    const auto m = magnitude(h, nfft);
+                    double worst = 0.0, at = 0.0;
+                    for (std::size_t k = 1; k < m.size(); ++k) {
+                        const double f = static_cast<double>(k) * sr / static_cast<double>(nfft);
+                        if (f < 20.0 || f > 20000.0) continue;
+                        if (std::abs(toDb(m[k])) > worst) {
+                            worst = std::abs(toDb(m[k]));
+                            at = f;
+                        }
+                    }
+                    INFO("length " << h.size() << " worst " << worst << " dB at " << at << " Hz");
+                    CHECK(worst <= 0.01);
+                    ++measured;
+                    liveCell = liveCell || isLive;
+                    worstCell = worstCell || isWorst;
+                }
+            }
+        }
+    }
+    INFO("measured " << measured << ", skipped " << skipped);
+    CHECK(liveCell);
+    CHECK(worstCell);
+    CHECK(measured >= 114);
+}
+
+TEST_CASE("Disperser: spread maps onto pinch over the registry range", "[disperser]") {
+    // Registry (PR #5, frozen schema v1): disperser.spread 0.1 to 10, log, default 1. Spread is
+    // the bump width, so pinch falls as spread grows; the map is a power law through the two
+    // corners, (0.1, kMaxPinch) and (10, kMinPinch), so the whole block range is reachable.
+    CHECK(std::abs(AllpassDisperser::pinchForSpread(AllpassDisperser::kMinSpread) - AllpassDisperser::kMaxPinch) < 1e-4f);
+    CHECK(std::abs(AllpassDisperser::pinchForSpread(AllpassDisperser::kMaxSpread) - AllpassDisperser::kMinPinch) < 1e-5f);
+    CHECK(AllpassDisperser::kMinSpread == 0.1f);
+    CHECK(AllpassDisperser::kMaxSpread == 10.0f);
+    float prev = 1e9f;
+    for (float s = 0.05f; s < 20.0f; s *= 1.1f) {
+        const float q = AllpassDisperser::pinchForSpread(s);
+        CHECK(q <= prev);
+        CHECK(q >= AllpassDisperser::kMinPinch);
+        CHECK(q <= AllpassDisperser::kMaxPinch);
+        prev = q;
+    }
+    auto a = make(48000.0, 32, 300.0f, AllpassDisperser::pinchForSpread(2.5f));
+    auto b = make(48000.0, 32, 300.0f, 1.0f);
+    b->setSpread(2.5f);
+    b->reset();
+    CHECK(a->poleRadius() == b->poleRadius());
+    CHECK(a->poleAngle() == b->poleAngle());
+}
+
 TEST_CASE("Disperser: group-delay bump at the configured frequency within 5%", "[disperser]") {
     for (double sr : {44100.0, 48000.0, 96000.0}) {
         for (float hz : {60.0f, 150.0f, 400.0f, 1000.0f, 3000.0f, 8000.0f}) {

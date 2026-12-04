@@ -3,6 +3,8 @@
 // frequency (the "laser" / dispersion colour). BRIEF 6.1, DECISIONS D-052. Used by: color base, laser.
 // Up to 32 stages in the live renderer and 128 in the reference render (renderer policy).
 // SIMD over the sections (4 lanes baseline, 8 with AVX2), bit-exact against the scalar path on x64.
+// Each section is exactly allpass for its float coefficients (k2 from the rounded a1, a2, a3,
+// D-159), so the cascade stays flat within 0.01 dB at low frequency, high pinch and 128 stages.
 // Settings are note-on only (D-058): the setters store pending values and reset() (note-on) or
 // prepare() applies them; process() never changes the coefficients, so a mid-note change cannot
 // step them (a per-sample ramp through the pole solve would be costly). Non-finite values are
@@ -20,6 +22,9 @@ public:
     static constexpr int kMaxLiveStages = 32;
     static constexpr float kMinPinch = 0.7f; // below about 0.6 a section has no bump at all
     static constexpr float kMaxPinch = 30.0f;
+    // Registry range of disperser.spread (PR #5 schema v1, log, default 1); see pinchForSpread.
+    static constexpr float kMinSpread = 0.1f;
+    static constexpr float kMaxSpread = 10.0f;
 
     void prepare(double sampleRate, int maxBlock) noexcept;
     void reset() noexcept;
@@ -28,6 +33,10 @@ public:
     void setStages(int stages) noexcept;      // 0 (bypass) to kMaxStages
     void setFrequency(float hz) noexcept;     // group-delay peak, clamped to [10 Hz, 0.45 fs]
     void setPinch(float q) noexcept;          // Q of each section, kMinPinch to kMaxPinch
+    void setSpread(float spread) noexcept;    // setPinch(pinchForSpread(spread)) (D-166)
+    /// Registry spread (bump width, kMinSpread to kMaxSpread, clamped) to pinch: a power law
+    /// through (kMinSpread, kMaxPinch) and (kMaxSpread, kMinPinch); spread 1 gives 4.58 (D-166).
+    static float pinchForSpread(float spread) noexcept;
     void setSimdPath(simd::Path p) noexcept;  // default simd::best(); unavailable paths resolve
     simd::Path simdPath() const noexcept { return path_; }
 

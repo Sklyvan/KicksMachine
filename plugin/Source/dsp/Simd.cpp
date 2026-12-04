@@ -26,20 +26,31 @@ namespace detail {
 bool avx2TranslationUnitHasAvx2() noexcept; // SimdAvx2.cpp
 
 void cascadeScalar(AllpassCascade& c, float* x, std::size_t n) noexcept {
-    for (std::size_t s = 0; s < c.active; ++s) {
-        const float a1 = c.a1[s], a2 = c.a2[s], a3 = c.a3[s], k2 = c.k2[s];
-        float ic1 = c.ic1[s], ic2 = c.ic2[s];
-        for (std::size_t i = 0; i < n; ++i) {
-            const float in = x[i];
-            const float v3 = in - ic2;
-            const float v1 = a1 * ic1 + a2 * v3;
-            const float v2 = (ic2 + a2 * ic1) + a3 * v3;
-            ic1 = flushDenormal(2.0f * v1 - ic1);
-            ic2 = flushDenormal(2.0f * v2 - ic2);
-            x[i] = in - k2 * v1;
+    // Same operations and order as impl::cascade: double samples through every section, one
+    // float rounding at the end (after a flush in double, so no output is a float subnormal),
+    // kCascadeChunk samples at a time.
+    double buf[kCascadeChunk];
+    while (n > 0) {
+        const std::size_t m = n < kCascadeChunk ? n : kCascadeChunk;
+        for (std::size_t i = 0; i < m; ++i) buf[i] = static_cast<double>(x[i]);
+        for (std::size_t s = 0; s < c.active; ++s) {
+            const double a1 = c.a1[s], a2 = c.a2[s], a3 = c.a3[s], k2 = c.k2[s];
+            double ic1 = c.ic1[s], ic2 = c.ic2[s];
+            for (std::size_t i = 0; i < m; ++i) {
+                const double in = buf[i];
+                const double v3 = in - ic2;
+                const double v1 = a1 * ic1 + a2 * v3;
+                const double v2 = (ic2 + a2 * ic1) + a3 * v3;
+                ic1 = flushDenormal(2.0 * v1 - ic1);
+                ic2 = flushDenormal(2.0 * v2 - ic2);
+                buf[i] = in - k2 * v1;
+            }
+            c.ic1[s] = ic1;
+            c.ic2[s] = ic2;
         }
-        c.ic1[s] = ic1;
-        c.ic2[s] = ic2;
+        for (std::size_t i = 0; i < m; ++i) x[i] = static_cast<float>(flushDenormal(buf[i]));
+        x += m;
+        n -= m;
     }
 }
 
