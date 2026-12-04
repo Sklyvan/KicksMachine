@@ -14,10 +14,12 @@
 //   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
 // and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
 // Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F),
-// kSmallSignalGain, its slope at the origin, and peak(a), the largest |f(x)| for |x| <= a. The live
-// renderer counts the slope as drive when it picks the oversampling factor and carries peak()
+// kSmallSignalGain, its slope at the origin, peak(a), the largest |f(x)| for |x| <= a, and
+// kLiveHqSwitchLevel, the effective level (input level x drive x slope) above which the live
+// renderer runs the shape at 8x. The live renderer counts the slope as drive and carries peak()
 // through a group to find the level each stage sees (D-018, D-089). The concept Shape requires all
-// five. The slope is a proxy for how hard a curve is driven: it fails for curves with zero slope
+// six. Switch levels are set from the D-017 sweep at live IIR 4x: +3 dB (kLiveHqGainThreshold) for
+// the smooth curves, 1.0 for HardClip, whose corner aliases above -60 dBFS as soon as it clips. The slope is a proxy for how hard a curve is driven: it fails for curves with zero slope
 // at the origin (x^3) or a jump there; such a shape needs its own drive rule before it is added.
 
 #include <algorithm>
@@ -28,10 +30,14 @@
 
 namespace km::dsp {
 
+/// D-018: +3 dB, 10^(3/20). The default 8x switch level of a shape (D-089).
+inline constexpr double kLiveHqGainThreshold = 1.4125375446227544;
+
 namespace shape {
 
 struct HardClip {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr double kLiveHqSwitchLevel = 1.0; // any clipping runs at 8x (D-089 round 5)
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
     static double peak(double a) noexcept { return std::min(std::abs(a), 1.0); }
     static double F(double x) noexcept {
@@ -49,6 +55,7 @@ struct HardClip {
 
 struct Tanh {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept { return std::tanh(x); }
     static double peak(double a) noexcept { return std::tanh(std::abs(a)); }
     /// log(cosh(x)), stable for large |x|.
@@ -103,6 +110,7 @@ struct Tanh {
 /// Cubic soft clip: 1.5x - 0.5x^3 on [-1, 1], saturates at +-1.
 struct Cubic {
     static constexpr double kSmallSignalGain = 1.5; // +3.5 dB
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept {
         if (x >= 1.0) return 1.0;
         if (x <= -1.0) return -1.0;
@@ -131,6 +139,7 @@ struct Cubic {
 /// Sine fold: sin(x). Antiderivatives -cos(x) and -sin(x).
 struct SineFold {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept { return std::sin(x); }
     static double peak(double a) noexcept {
         const double m = std::abs(a);
@@ -150,6 +159,7 @@ struct SineFold {
 /// at unity drive aliases like tanh at drive 4 (D-089; the live renderer runs it at 8x).
 struct Overdrive {
     static constexpr double kSmallSignalGain = 4.0; // +12.04 dB
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept {
         const double g = -std::expm1(-4.0 * std::abs(x));
         return x < 0.0 ? -g : g;
@@ -197,7 +207,8 @@ struct Overdrive {
 } // namespace shape
 
 /// A memoryless shape usable in ShaperStage: f, its antiderivatives F and F2, the slope at the
-/// origin kSmallSignalGain and the output peak bound peak(a) (see the header comment).
+/// origin kSmallSignalGain, the output peak bound peak(a) and the 8x switch level
+/// kLiveHqSwitchLevel (see the header comment).
 template <typename Fn>
 concept Shape = requires(double x) {
     { Fn::f(x) } -> std::convertible_to<double>;
@@ -205,6 +216,7 @@ concept Shape = requires(double x) {
     { Fn::F2(x) } -> std::convertible_to<double>;
     { Fn::peak(x) } -> std::convertible_to<double>;
     { Fn::kSmallSignalGain } -> std::convertible_to<double>;
+    { Fn::kLiveHqSwitchLevel } -> std::convertible_to<double>;
 };
 
 /// Relative epsilon for the ADAA ill-conditioning fallback.

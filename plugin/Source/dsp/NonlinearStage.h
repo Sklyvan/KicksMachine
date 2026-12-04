@@ -51,9 +51,10 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
     return {4, OversamplingFilter::LiveIir, AdaaOrder::First};
 }
 
-/// D-018: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when it is driven
-/// above +3 dB, i.e. when its effective small-signal gain exceeds 10^(3/20).
-inline constexpr double kLiveHqGainThreshold = 1.4125375446227544;
+// D-018, D-089: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when a
+// shaper's effective level (input level x |drive| x slope) exceeds that shape's
+// kLiveHqSwitchLevel: +3 dB (kLiveHqGainThreshold, Shapers.h) for the smooth curves, 1.0 for
+// HardClip. Parameters are clamped upstream; a NaN level or gain still picks LiveHq (fail safe).
 
 /// Slope of shape Fn at the origin (Fn::kSmallSignalGain, required by the Shape concept).
 template <Shape Fn>
@@ -61,18 +62,18 @@ constexpr double smallSignalGain() noexcept {
     return Fn::kSmallSignalGain;
 }
 
-/// Live quality for an effective small-signal gain: input level times |drive| times the shape's
-/// slope (D-089).
-constexpr RenderQuality liveQualityForGain(double effectiveGain) noexcept {
-    return effectiveGain > kLiveHqGainThreshold ? RenderQuality::LiveHq : RenderQuality::Live;
+/// Live quality for an effective level (input level x |drive| x slope) against a switch level
+/// (D-089). Live only when level <= switchLevel; NaN gives LiveHq.
+constexpr RenderQuality liveQualityForGain(double effectiveGain, double switchLevel = kLiveHqGainThreshold) noexcept {
+    return effectiveGain <= switchLevel ? RenderQuality::Live : RenderQuality::LiveHq;
 }
 
-/// Live quality for one shaper Fn at pre-gain `drive` (D-018 counting the shape's slope, D-089):
-/// HardClip at unity runs at 4x, Overdrive at unity (+12 dB) at 8x.
-template <typename Fn>
+/// Live quality for one shaper Fn at pre-gain `drive` on a full-scale input (D-018, D-089):
+/// HardClip at unity runs at 4x and at any higher drive at 8x; Overdrive at unity (+12 dB) at 8x.
+template <Shape Fn>
 constexpr RenderQuality liveQualityFor(float drive) noexcept {
     const double d = static_cast<double>(drive);
-    return liveQualityForGain((d < 0.0 ? -d : d) * smallSignalGain<Fn>());
+    return liveQualityForGain((d < 0.0 ? -d : d) * smallSignalGain<Fn>(), Fn::kLiveHqSwitchLevel);
 }
 
 /// One memoryless shaper with drive (pre-gain), output gain and a selectable ADAA order.
@@ -98,6 +99,8 @@ public:
     float outputGain() const noexcept { return gain_; }
     /// |drive| times the shape's slope at the origin, for a full-scale input (D-018, D-089).
     double smallSignalGain() const noexcept { return magnitude(drive_) * Fn::kSmallSignalGain; }
+    /// The shape's 8x switch level (D-089): LiveHq when input level x smallSignalGain() exceeds it.
+    static constexpr double liveHqSwitchLevel() noexcept { return Fn::kLiveHqSwitchLevel; }
     /// Peak of the output for inputs of peak `inputPeak`: |output gain| x peak of f over
     /// |x| <= inputPeak |drive|.
     double outputPeak(double inputPeak) const noexcept {
@@ -195,16 +198,17 @@ public:
         forEach([](auto& s) { s.reset(); });
     }
 
-    /// Live quality for this group (D-018, D-089): carries the input level (peak 1, 0 dBFS)
-    /// through the stages in order. Each shaper sees eff = level x |drive| x slope; the largest eff
-    /// decides (LiveHq above +3 dB), then level = shaper.outputPeak(level). A linear stage
-    /// multiplies the level by its peakGain(), or declares kPeakGainAtMostUnity. Pass the result
-    /// to prepare(); allocation-free.
-    RenderQuality liveQuality() const noexcept {
-        double level = 1.0;
-        double worst = 0.0;
-        std::apply([&level, &worst](const Stages&... s) { (visitLevel(s, level, worst), ...); }, stages_);
-        return liveQualityForGain(worst);
+    /// Live quality for this group (D-018, D-089): carries the input level (inputPeak, default 1 =
+    /// 0 dBFS) through the stages in order. Each shaper sees eff = level x |drive| x slope and asks
+    /// for LiveHq when eff exceeds its shape's kLiveHqSwitchLevel; then level =
+    /// shaper.outputPeak(level). A linear stage multiplies the level by its peakGain(), or declares
+    /// kPeakGainAtMostUnity. A NaN anywhere gives LiveHq (parameters are clamped upstream; this is
+    /// the fail-safe). Pass the result to prepare(); allocation-free.
+    RenderQuality liveQuality(double inputPeak = 1.0) const noexcept {
+        double level = inputPeak < 0.0 ? -inputPeak : inputPeak;
+        bool hq = !(level == level); // NaN input: fail safe
+        std::apply([&level, &hq](const Stages&... s) { (visitLevel(s, level, hq), ...); }, stages_);
+        return hq ? RenderQuality::LiveHq : RenderQuality::Live;
     }
 
     /// In place, any n (chunked internally by maxBlock).
@@ -233,12 +237,14 @@ private:
     /// One step of liveQuality(): shapers record level x small-signal gain and pass their output
     /// peak on; linear stages scale the level by their peak gain.
     template <typename S>
-    static void visitLevel(const S& s, double& level, double& worst) noexcept {
+    static void visitLevel(const S& s, double& level, bool& hq) noexcept {
         if constexpr (requires(const S& t) {
                           t.smallSignalGain();
                           t.outputPeak(1.0);
+                          t.liveHqSwitchLevel();
                       }) {
-            worst = std::max(worst, level * s.smallSignalGain());
+            if (liveQualityForGain(level * s.smallSignalGain(), s.liveHqSwitchLevel()) == RenderQuality::LiveHq)
+                hq = true;
             level = s.outputPeak(level);
         } else if constexpr (requires(const S& t) { t.peakGain(); }) {
             level *= s.peakGain();
