@@ -60,6 +60,17 @@ TEST_CASE("an over-share reading is re-measured before it counts", "[bench-gate]
     CHECK(confirmedBest(130.0, 120.0, 0, [&] { return 1.0; }) == 130.0);
 }
 
+// D-127: the confirming re-measure only decides a gate. With KM_BENCH_REPORT_ONLY=1 (shared CI
+// runners, where every reference case reads over the share) nothing is decided, so it is skipped
+// and the job stays inside its time limit; on the reference machine every round still runs.
+TEST_CASE("the confirming re-measure runs only when the gate decides", "[bench-gate]") {
+    using km::bench::confirmRounds;
+    CHECK(confirmRounds(2, false) == 2);
+    CHECK(confirmRounds(0, false) == 0);
+    CHECK(confirmRounds(2, true) == 0);
+    CHECK(confirmRounds(5, true) == 0);
+}
+
 TEST_CASE("thread CPU time counts running time, not sleeping", "[bench-gate]") {
     using km::bench::threadCpuMs;
     using clock = std::chrono::steady_clock;
