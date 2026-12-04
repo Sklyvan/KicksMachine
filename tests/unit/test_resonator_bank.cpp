@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <atomic>
 #include <memory>
 #include <numbers>
+#include <thread>
 #include <vector>
 
 using namespace km::dsp;
@@ -25,6 +27,9 @@ std::unique_ptr<ResonatorBank> make(double sr, double f0, int count, float decay
     b->setDecay(decay);
     b->setMix(1.0f);
     b->setSimdPath(p);
+    // The whole-bank solve runs off the audio path (D-165): an engine calls updateCoefficients()
+    // (or publishes a design) from a non-real-time thread; reset() and process() never solve.
+    b->updateCoefficients();
     b->reset();
     return b;
 }
@@ -176,6 +181,7 @@ std::unique_ptr<ResonatorBank> makeTuned(double sr, double f0, ResonatorTuning t
     auto b = make(sr, f0, 32, t60);
     b->setTuning(tuning);
     b->setScale(scale);
+    b->updateCoefficients(); // non-real-time solve (D-165)
     b->reset();
     return b;
 }
@@ -269,4 +275,170 @@ TEST_CASE("Resonator bank: mix 0 passes the input", "[resonator]") {
     b->reset();
     const auto in = noise(4096, 1.0f, 3u);
     CHECK(maxAbsDiff(in, processChunked(*b, in, 64)) == 0.0f);
+}
+
+namespace {
+
+/// worstPeakCents with a shorter golden search (24 steps over 2%: about 0.002 cents).
+double worstPeakCentsFast(ResonatorBank& b, double sr, std::size_t len) {
+    const auto h = impulseResponse(b, len, 256);
+    double worst = 0.0;
+    for (int i = 0; i < b.count(); ++i) {
+        const double f = b.resonatorHz(i);
+        if (f >= 0.45 * sr) continue;
+        const double pk = goldenMin([&](double hz) { return -dtftMag(h, hz, sr); }, f * 0.99, f * 1.01, 24);
+        worst = std::max(worst, std::abs(cents(pk, f)));
+    }
+    return worst;
+}
+
+} // namespace
+
+TEST_CASE("Resonator bank: whole-bank peaks within 1 cent whenever neighbours are at least 0.75 bandwidths apart",
+          "[resonator][tuning]") {
+    // Acceptance as reworded in the P3-DSP-010 contract (D-165, BLOCKERS NOTE P3-DSP-010): the
+    // impulse-response peaks of the whole bank sit within 1 cent of the tuned frequencies
+    // whenever neighbouring resonators are at least 0.75 bandwidths apart (bandwidth
+    // ln(1000) / (pi T60) Hz). Measured on the impulse response, every tuning, F1 to C3.
+    const ResonatorScale scales[] = {ResonatorScale::Chromatic, ResonatorScale::Major, ResonatorScale::NaturalMinor,
+                                     ResonatorScale::HarmonicMinor, ResonatorScale::Phrygian, ResonatorScale::MinorPentatonic,
+                                     ResonatorScale::MajorPentatonic, ResonatorScale::WholeTone};
+    int checked = 0, below = 0;
+    double worstAll = 0.0;
+    for (int note : {29, 40, 48}) {
+        for (float t60 : {0.1f, 0.2f, 0.3f, 0.5f, 1.0f}) {
+            auto check = [&](ResonatorTuning tuning, ResonatorScale scale) {
+                auto b = makeTuned(48000.0, midiHz(note), tuning, scale, t60);
+                const double ratio = spacingOverBandwidth(*b, 48000.0, t60);
+                if (ratio < 0.75) {
+                    ++below;
+                    return;
+                }
+                const auto len = static_cast<std::size_t>(std::max(2.5 * t60, 0.3) * 48000.0);
+                const double worst = worstPeakCentsFast(*b, 48000.0, len);
+                worstAll = std::max(worstAll, worst);
+                INFO("note " << note << " T60 " << t60 << " tuning " << static_cast<int>(tuning) << " scale "
+                             << static_cast<int>(scale) << " spacing / bandwidth " << ratio << " worst " << worst << " cents");
+                CHECK(worst <= 1.0);
+                ++checked;
+            };
+            check(ResonatorTuning::Harmonic, ResonatorScale::Chromatic);
+            for (auto s : scales) check(ResonatorTuning::Scale, s);
+        }
+    }
+    INFO("checked " << checked << ", below the boundary " << below << ", worst " << worstAll << " cents");
+    CHECK(checked >= 60);
+}
+
+TEST_CASE("Resonator bank: no tuning solve on the audio path", "[resonator][rt]") {
+    // The whole-bank solve took up to 132 us inside process() (evaluator, PR #6). Now setters,
+    // reset() and process() only apply the plain tuning (bounded: one tan, pow and exp2 per
+    // resonator) or a design that a non-real-time thread published; the solve itself runs in
+    // updateCoefficients() or ResonatorBank::design() (D-165).
+    auto b = make(48000.0, midiHz(29), 32, 1.0f);
+    CHECK(b->compensated());
+    const auto solves = b->solveCount();
+    b->setNoteHz(static_cast<float>(midiHz(33)));
+    b->setDecay(0.5f);
+    b->setTuning(ResonatorTuning::Scale);
+    b->setScale(ResonatorScale::NaturalMinor);
+    b->setTilt(-3.0f);
+    b->reset();
+    const auto y = processChunked(*b, noise(4096, 0.5f, 5u), 64);
+    CHECK(allFinite(y));
+    CHECK(b->solveCount() == solves);
+    CHECK_FALSE(b->compensated()); // plain tuning until a design for these settings arrives
+
+    // The plain tuning puts every resonator, on its own, on its tuned frequency.
+    auto single = make(48000.0, 440.0, 1, 0.5f);
+    single->setNoteHz(523.25f);
+    single->reset();
+    const auto h = impulseResponse(*single, 48000, 256);
+    CHECK(std::abs(cents(refinePeakHz(h, 48000.0, 523.25 * 0.98, 523.25 * 1.02), 523.25)) <= 1.0);
+}
+
+TEST_CASE("Resonator bank: a published design is picked up at the next block, equal to the synchronous solve",
+          "[resonator][rt]") {
+    const auto in = noise(8192, 0.5f, 23u);
+    auto sync = make(48000.0, 55.0, 32, 0.4f);
+    sync->setTuning(ResonatorTuning::Scale);
+    sync->setScale(ResonatorScale::Chromatic);
+    sync->updateCoefficients();
+    sync->reset();
+    const auto ys = processChunked(*sync, in, 64);
+
+    auto bank = make(48000.0, 55.0, 32, 0.4f);
+    bank->setTuning(ResonatorTuning::Scale);
+    bank->setScale(ResonatorScale::Chromatic);
+    const ResonatorSettings wanted = bank->settings();
+    // The engine's non-real-time thread computes and publishes the design (single producer).
+    std::thread producer([&] {
+        auto d = std::make_unique<ResonatorDesign>();
+        ResonatorBank::design(wanted, 48000.0, *d);
+        bank->publishDesign(*d);
+    });
+    producer.join();
+    bank->reset(); // note-on: picks the published design up, no solve
+    CHECK(bank->compensated());
+    CHECK(maxAbsDiff(ys, processChunked(*bank, in, 64)) == 0.0f);
+    CHECK(bank->peaksResolved() == sync->peaksResolved());
+}
+
+TEST_CASE("Resonator bank: a stale design is never applied", "[resonator][rt]") {
+    // A design for other settings (or another sample rate) is ignored: the bank keeps the plain
+    // tuning for its current settings, exactly as with no design at all.
+    const auto in = noise(4096, 0.5f, 29u);
+    auto plain = make(48000.0, 55.0, 32, 0.4f);
+    plain->setNoteHz(60.0f);
+    plain->reset();
+    const auto yp = processChunked(*plain, in, 64);
+    REQUIRE_FALSE(plain->compensated());
+
+    for (bool wrongRate : {false, true}) {
+        auto b = make(48000.0, 55.0, 32, 0.4f);
+        ResonatorSettings s = b->settings(); // 55 Hz: other settings
+        if (wrongRate) s.noteHz = 60.0f;     // the right settings for another sample rate
+        auto d = std::make_unique<ResonatorDesign>();
+        ResonatorBank::design(s, wrongRate ? 96000.0 : 48000.0, *d);
+        b->setNoteHz(60.0f);
+        b->publishDesign(*d);
+        b->reset();
+        INFO((wrongRate ? "design for 96 kHz" : "design for 55 Hz"));
+        CHECK_FALSE(b->compensated());
+        CHECK(maxAbsDiff(yp, processChunked(*b, in, 64)) == 0.0f);
+    }
+}
+
+TEST_CASE("Resonator bank: designs published while the audio thread runs", "[resonator][rt]") {
+    // A producer thread publishes designs for two settings while the audio thread processes and
+    // switches between them. Wait-free on both sides (triple buffer); the output stays finite and,
+    // once the matching design is published, the bank is compensated.
+    auto b = make(48000.0, 55.0, 32, 0.4f);
+    const ResonatorSettings s1 = b->settings();
+    ResonatorSettings s2 = s1;
+    s2.noteHz = 61.74f;
+    std::atomic<bool> stop{false};
+    std::thread producer([&] {
+        auto d = std::make_unique<ResonatorDesign>();
+        for (int i = 0; i < 40 && !stop.load(); ++i) {
+            ResonatorBank::design(i % 2 == 0 ? s1 : s2, 48000.0, *d);
+            b->publishDesign(*d);
+        }
+    });
+    std::vector<float> blk(64);
+    bool finite = true;
+    for (int i = 0; i < 2000; ++i) {
+        if (i % 50 == 0) b->setNoteHz((i / 50) % 2 == 0 ? s2.noteHz : s1.noteHz);
+        for (std::size_t j = 0; j < blk.size(); ++j) blk[j] = (j == 0 && i % 100 == 0) ? 1.0f : 0.0f;
+        b->process(blk.data(), blk.size());
+        finite = finite && allFinite(blk);
+    }
+    stop.store(true);
+    producer.join();
+    CHECK(finite);
+    auto d = std::make_unique<ResonatorDesign>();
+    ResonatorBank::design(b->settings(), 48000.0, *d);
+    b->publishDesign(*d);
+    b->process(blk.data(), blk.size());
+    CHECK(b->compensated());
 }

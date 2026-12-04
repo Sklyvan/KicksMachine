@@ -191,6 +191,21 @@ BENCHMARK(BM_RenderKick2s)->Unit(benchmark::kMillisecond);
 #include "dsp/RingModulator.h"
 #include "dsp/Simd.h"
 
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h> // QueryThreadCycleTime: per-block thread time (BRIEF 9b)
+#else
+#include <time.h> // clock_gettime(CLOCK_THREAD_CPUTIME_ID)
+#endif
+
 namespace {
 bool selectPath(benchmark::State& state, km::dsp::simd::Path p) {
     if (km::dsp::simd::isAvailable(p)) return true;
@@ -286,7 +301,7 @@ static void BM_Phaser(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_Phaser)->Arg(6)->Arg(12);
+BENCHMARK(BM_Phaser)->Arg(6)->Arg(12)->Arg(16);
 
 // Args: resonators, path.
 static void BM_ResonatorBank(benchmark::State& state) {
@@ -333,3 +348,85 @@ static void BM_ResonatorBankRetune(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 3)->Unit(benchmark::kMicrosecond);
+
+// Audio-thread cost of the resonator bank per 128-sample block at 48 kHz, 32 resonators, as BRIEF
+// 9b measures it: thread CPU time per block, p99 (not the mean), against an explicit budget.
+// Budget (P3-DSP-010 contract, D-165): p99 <= 13.3 us per block on the baseline path, 0.5% of one
+// core, a tenth of the live renderer's 5%. Arg 0 (mode): 0 steady, 1 a settings change in every
+// block (the plain tuning is applied on the audio thread, no solve), 2 a published design picked
+// up in every block (the solve ran off the audio thread, untimed). Arg 1: path.
+namespace {
+#if defined(_WIN32)
+double threadTimeNs() {
+    // QueryThreadCycleTime counts reference cycles; calibrated once against steady_clock.
+    static const double nsPerCycle = [] {
+        ULONG64 c0 = 0, c1 = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        QueryThreadCycleTime(GetCurrentThread(), &c0);
+        volatile double sink = 0.0;
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(50)) sink = sink + 1.0;
+        QueryThreadCycleTime(GetCurrentThread(), &c1);
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+        return ns / static_cast<double>(c1 - c0);
+    }();
+    ULONG64 c = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &c);
+    return static_cast<double>(c) * nsPerCycle;
+}
+#else
+double threadTimeNs() {
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<double>(ts.tv_sec) * 1e9 + static_cast<double>(ts.tv_nsec);
+}
+#endif
+} // namespace
+
+static void BM_ResonatorBankAudioPath(benchmark::State& state) {
+    constexpr double kBudgetUs = 13.3; // 0.5% of one core at 48 kHz / 128
+    constexpr int kBlocks = 4000;
+    const int mode = static_cast<int>(state.range(0));
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
+    if (!selectPath(state, path)) return;
+    km::dsp::ResonatorBank b;
+    b.prepare(48000.0, 128);
+    b.setCount(32);
+    b.setDecay(1.0f);
+    b.setMix(1.0f);
+    b.setSimdPath(path);
+    b.setNoteHz(43.65f);
+    b.updateCoefficients();
+    b.reset();
+    // Designs for the two notes the modes alternate between, solved once, off the timed region.
+    auto designs = std::make_unique<km::dsp::ResonatorDesign[]>(2);
+    km::dsp::ResonatorSettings s = b.settings();
+    for (int k = 0; k < 2; ++k) {
+        s.noteHz = k == 0 ? 43.65f : 43.66f;
+        km::dsp::ResonatorBank::design(s, 48000.0, designs[k]);
+    }
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    std::vector<double> times;
+    times.reserve(static_cast<std::size_t>(kBlocks) * 8);
+    for (auto _ : state) {
+        for (int i = 0; i < kBlocks; ++i) {
+            const int k = i & 1;
+            if (mode == 2) b.publishDesign(designs[k]); // the producer's side, untimed
+            buf = in;
+            const double t0 = threadTimeNs();
+            if (mode != 0) b.setNoteHz(k == 0 ? 43.65f : 43.66f);
+            b.process(buf.data(), buf.size());
+            times.push_back(threadTimeNs() - t0);
+            benchmark::DoNotOptimize(buf.data());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const auto at = [&](double q) { return times[static_cast<std::size_t>(q * static_cast<double>(times.size() - 1))] / 1000.0; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = times.back() / 1000.0;
+    state.counters["budget_us"] = kBudgetUs;
+    state.counters["within_budget"] = at(0.99) <= kBudgetUs ? 1.0 : 0.0;
+    state.SetItemsProcessed(static_cast<int64_t>(times.size()) * 128);
+}
+BENCHMARK(BM_ResonatorBankAudioPath)->ArgsProduct({{0, 1, 2}, {1, 2}})->Iterations(2)->Unit(benchmark::kMillisecond);

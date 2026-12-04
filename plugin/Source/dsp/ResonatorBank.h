@@ -4,16 +4,25 @@
 // Damping is a ring time (T60) shared by all resonators, so Q grows with frequency; each band-pass
 // has unity gain at its centre, then a tilt in dB per octave. The SIMD paths match the scalar
 // reference bit for bit on x64.
-// Whole-bank tuning (D-059): on every settings change the centres are pre-compensated so the
-// peaks of the whole bank's response sit on the tuned frequencies (bounded solve, at most 6
-// rounds). It resolves every peak when neighbours are at least 0.75 bandwidths apart (bandwidth
+// Whole-bank tuning (D-059): the centres are pre-compensated so the peaks of the whole bank's
+// response sit on the tuned frequencies (bounded solve, at most 6 rounds, up to about 130 us). It
+// resolves every peak when neighbours are at least 0.75 bandwidths apart (bandwidth
 // ln(1000) / (pi T60) Hz); closer than about 0.64 bandwidths they merge, and peaksResolved()
 // says so. Non-finite parameter values are ignored (D-058).
+//
+// Threads (D-165): the solve never runs on the audio thread. design() and updateCoefficients()
+// are the non-real-time path (prepare() calls the latter). On the audio thread, the setters only
+// record the settings, and reset() and process() apply either a design that matches the current
+// settings and sample rate, published by one non-real-time thread with publishDesign() (wait-free
+// triple buffer), or else the plain tuning (each centre on its target, no compensation: one tan,
+// pow and exp2 per resonator). A stale design (other settings or sample rate) is never applied.
 
 #include "dsp/ParamRamp.h"
 #include "dsp/SimdKernels.h"
+#include "dsp/TripleBuffer.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace km::dsp {
@@ -23,6 +32,29 @@ enum class ResonatorTuning { Harmonic, Scale };
 /// Scales for ResonatorTuning::Scale: resonator i sits on degree i mod size, octave i / size.
 enum class ResonatorScale { Chromatic, Major, NaturalMinor, HarmonicMinor, Phrygian, MinorPentatonic, MajorPentatonic, WholeTone };
 
+/// Everything the coefficients depend on, apart from the sample rate.
+struct ResonatorSettings {
+    float noteHz = 55.0f;
+    float decay = 0.5f; // T60, seconds
+    float tilt = 0.0f;  // dB per octave
+    int count = 16;
+    ResonatorTuning tuning = ResonatorTuning::Harmonic;
+    ResonatorScale scale = ResonatorScale::NaturalMinor;
+    friend bool operator==(const ResonatorSettings&, const ResonatorSettings&) = default;
+};
+
+/// Coefficients for one setting at one sample rate (plain data, trivially copyable).
+struct ResonatorDesign {
+    static constexpr std::size_t kMax = simd::SvfBank::kMax;
+    ResonatorSettings settings{};
+    double sampleRate = 0.0;     // 0: empty
+    bool compensated = false;    // the whole-bank solve ran
+    bool resolved = true;        // every whole-bank peak within 1 cent (known only when compensated)
+    double peakErrorCents = 0.0; // worst whole-bank peak error predicted by the solve
+    std::size_t padded = 0;
+    float a1[kMax]{}, a2[kMax]{}, a3[kMax]{}, gain[kMax]{};
+};
+
 class ResonatorBank {
 public:
     static constexpr int kMaxResonators = 32;
@@ -30,9 +62,10 @@ public:
     static constexpr float kMaxDecay = 20.0f;
     static constexpr float kMaxTilt = 24.0f; // dB per octave, either way
 
-    void prepare(double sampleRate, int maxBlock) noexcept;
-    void reset() noexcept;
+    void prepare(double sampleRate, int maxBlock) noexcept; // non-real-time: runs the solve
+    void reset() noexcept;                                  // real-time: no solve
 
+    // Real-time: record the setting; reset() or process() applies it (D-165).
     void setNoteHz(float f0) noexcept;
     void setCount(int n) noexcept; // 1 to kMaxResonators
     void setTuning(ResonatorTuning t) noexcept;
@@ -43,33 +76,51 @@ public:
     void setSimdPath(simd::Path p) noexcept;
     simd::Path simdPath() const noexcept { return path_; }
 
-    int count() const noexcept { return count_; }
+    const ResonatorSettings& settings() const noexcept { return settings_; }
+    int count() const noexcept { return settings_.count; }
     /// Tuned frequency of resonator i (before the 0.45 fs mute), from the current settings.
     double resonatorHz(int i) const noexcept;
     /// True when every peak of the whole bank sits within 1 cent of its tuned frequency, for the
-    /// settings last applied (by updateCoefficients(), reset() or process()).
+    /// design last applied (false for the plain tuning of more than one resonator: not checked).
     bool peaksResolved() const noexcept { return resolved_; }
-    /// Worst whole-bank peak error in cents predicted by the solve (infinite if peaks merged).
+    /// Worst whole-bank peak error in cents predicted by the solve (infinite if peaks merged or
+    /// if the plain tuning is applied).
     double peakErrorCents() const noexcept { return peakErrorCents_; }
-    void updateCoefficients() noexcept; // applies changed settings (reset() and process() call it)
+    /// True when the applied coefficients come from the whole-bank solve for the current settings.
+    bool compensated() const noexcept { return compensated_; }
+
+    /// Non-real-time: coefficients for `s` at `sampleRate`, with the whole-bank solve when
+    /// `compensate` (up to about 130 us for 32 resonators), else the plain tuning. No allocation.
+    static void design(const ResonatorSettings& s, double sampleRate, ResonatorDesign& out, bool compensate = true) noexcept;
+    /// Number of compensated designs computed so far in this process (all instances).
+    static std::uint64_t solveCount() noexcept;
+
+    /// Non-real-time: solve for the current settings and apply the result now (D-165).
+    void updateCoefficients() noexcept;
+    /// One non-real-time producer thread: hands a design to the audio thread (wait-free). It is
+    /// applied at the next reset() or process() if its settings and sample rate are current.
+    void publishDesign(const ResonatorDesign& d) noexcept;
 
     void process(float* data, std::size_t n) noexcept; // in place, any n
 
 private:
+    void applyPending() noexcept;
+    void apply(const ResonatorDesign& d) noexcept;
+
     double sr_ = 48000.0;
     std::size_t maxBlock_ = 0;
-    float f0_ = 55.0f, decay_ = 0.5f, tilt_ = 0.0f;
-    int count_ = 16;
-    ResonatorTuning tuning_ = ResonatorTuning::Harmonic;
-    ResonatorScale scale_ = ResonatorScale::NaturalMinor;
-    bool dirty_ = true;
+    ResonatorSettings settings_{};
+    bool dirty_ = true; // settings changed since the applied design
     bool resolved_ = true;
+    bool compensated_ = false;
     double peakErrorCents_ = 0.0;
     bool pathSet_ = false;
     simd::Path path_ = simd::Path::Scalar;
     ParamRamp mix_{1.0f};
     simd::SvfBank bank_{};
-    std::vector<float> acc_; // maxBlock * 8 partial sums, allocated in prepare
+    ResonatorDesign scratch_{};                // plain designs on the audio thread, solves in updateCoefficients()
+    TripleBuffer<ResonatorDesign> published_{}; // designs from the non-real-time thread
+    std::vector<float> acc_;                    // maxBlock * 8 partial sums, allocated in prepare
 };
 
 } // namespace km::dsp

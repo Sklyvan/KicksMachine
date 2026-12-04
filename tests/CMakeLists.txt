@@ -22,7 +22,9 @@ add_executable(km_tests
     unit/test_fp_determinism.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
+# std::thread in the resonator bank hand-off tests (D-165).
+find_package(Threads REQUIRED)
+target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
 # What the fast-math selection test expects in this binary (set here, independent of FastMath.h).
 target_compile_definitions(km_tests PRIVATE KM_TEST_EXPECT_REFERENCE_MATH=$<IF:$<BOOL:${KM_FASTMATH_REFERENCE}>,1,0>)
 
