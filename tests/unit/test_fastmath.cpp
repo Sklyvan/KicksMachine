@@ -206,6 +206,9 @@ namespace {
 /// truncation with a correction and must give the same bits: the engine's pitch path uses it,
 /// and renders must not move.
 float exp2FloorRecipe(float x) {
+#if defined(__clang__)
+#pragma clang fp contract(off) // as in FastMath.h: no FMA, same bits on every target
+#endif
     if (x != x) return x;
     if (x < -126.0f) return 0.0f;
     if (x > 127.0f) x = 127.0f;

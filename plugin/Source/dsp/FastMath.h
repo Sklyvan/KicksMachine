@@ -36,6 +36,16 @@
 #include <cstddef>
 #include <cstdint>
 
+// No floating-point contraction in the fast functions: arm64 clang would fuse a * b + c into one
+// FMA (-ffp-contract=on), giving different bits from x86-64 and from the xsimd block forms, whose
+// multiply and add stay separate. With it off the results are the same bits on every target.
+// MSVC does not contract without /fp:contract; GCC would need -ffp-contract=off (not used here).
+#if defined(__clang__)
+#define KM_FASTMATH_NO_CONTRACT _Pragma("clang fp contract(off)")
+#else
+#define KM_FASTMATH_NO_CONTRACT
+#endif
+
 #if defined(KM_FASTMATH_REFERENCE) && KM_FASTMATH_REFERENCE
 #define KM_FASTMATH_USE_REFERENCE 1
 #else
@@ -99,6 +109,7 @@ inline float tanh(float x) noexcept {
 /// returned unchanged (guarded: converting NaN to an integer is undefined behaviour).
 /// In loops use the block form below: with MSVC this scalar form stays scalar and std::exp2 wins.
 inline float exp2(float x) noexcept {
+    KM_FASTMATH_NO_CONTRACT
     if (x != x) return x; // NaN
     if (x < -126.0f) return 0.0f;
     if (x > 127.0f) x = 127.0f;
@@ -115,6 +126,7 @@ inline float exp2(float x) noexcept {
 /// error < 1e-5 for every positive finite float; 0, negatives and NaN give -126.
 /// In loops use the block form below (see exp2).
 inline float log2(float x) noexcept {
+    KM_FASTMATH_NO_CONTRACT
     if (!(x > 0.0f)) return -126.0f;
     auto bits = std::bit_cast<std::uint32_t>(x);
     float bias = 127.0f;
@@ -139,6 +151,7 @@ inline float log2(float x) noexcept {
 // does not vectorise the scalar loops (bit casts and branches) but does vectorise std::exp2 and
 // std::log2, so per sample the fast functions lost to std:: there (PR #3 evaluator, P1-DSP-003).
 inline void exp2(const float* in, float* out, std::size_t n) noexcept {
+    KM_FASTMATH_NO_CONTRACT
     using B = xsimd::batch<float>;
     using I = xsimd::batch<std::int32_t>;
     constexpr std::size_t kLanes = B::size;
@@ -165,6 +178,7 @@ inline void exp2(const float* in, float* out, std::size_t n) noexcept {
 }
 
 inline void log2(const float* in, float* out, std::size_t n) noexcept {
+    KM_FASTMATH_NO_CONTRACT
     using B = xsimd::batch<float>;
     using I = xsimd::batch<std::int32_t>;
     constexpr std::size_t kLanes = B::size;
@@ -202,3 +216,4 @@ inline double midiToHz(double note) noexcept { return 440.0 * std::exp2((note - 
 } // namespace km::dsp::fastmath
 
 #undef KM_FASTMATH_USE_REFERENCE
+#undef KM_FASTMATH_NO_CONTRACT
