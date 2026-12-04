@@ -38,9 +38,15 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 
 # Every unit test is labelled "fast"; slow suites (golden, aliasing, equivalence, fuzz) get their own labels.
 # Aliasing sweeps carry the Catch tag [sweep] and the ctest label "aliasing" (CI runs every label).
+# The thread clock test ([thread-clock], D-128) compares thread CPU time with wall time, so it runs
+# alone: under ctest -j next to the sweeps the scheduler can hold its thread off the core.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]"
+    TEST_SPEC "~[sweep]~[thread-clock]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_tests
+    TEST_SPEC "[thread-clock]"
+    PROPERTIES LABELS "fast" RUN_SERIAL TRUE
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[sweep]"
