@@ -298,7 +298,8 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // D-089, D-122 and D-121, so the tanh family runs reference FIR 8x above drive 16), on a kick-like
 // 400 Hz to 50 Hz sweep in 128-sample blocks; the mixed chain of BM_ShaperChainKick2s is one more
 // case, and three multi-shaper groups (diode 0.5, tanh or waveshaper atan at the case's drive into
-// a unity hard clip, in one oversampling pair) three more (PR #7 review round 4). Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
+// a unity hard clip, in one oversampling pair) three more (PR #7 review round 4; the atan group
+// carries the D-126 group opt-in, as the engine would set it for that covered layout). Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
 // above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
 // fast-path switch at 20). Arg 2: input, 0 full scale with the groups in series (each fed the
 // previous one's output, so saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with
@@ -479,8 +480,11 @@ double runShaper(benchmark::State& state, Configure configure, double drive, Ren
 }
 
 /// A shaper at `drive` into a unity hard clip, both in one oversampling pair (one group).
+/// `groupFir8x`: the D-126 group opt-in, set only for layouts the kick-band gate and the 8x ratchet
+/// cover (test_aliasing_kick_band.cpp), as the engine would.
 template <typename Fn, typename Configure>
-double runIntoClip(benchmark::State& state, Configure configure, double drive, RenderQuality q, int input, double confirm) {
+double runIntoClip(benchmark::State& state, Configure configure, double drive, RenderQuality q, int input, double confirm,
+                   bool groupFir8x = false) {
     return runFour<NonlinearStage<ShaperStage<Fn>, ShaperStage<shape::HardClip>>>(
         state,
         [&](auto& s) {
@@ -489,6 +493,7 @@ double runIntoClip(benchmark::State& state, Configure configure, double drive, R
             s.template stage<0>().setShaper(fn);
             s.template stage<0>().setDrive(static_cast<float>(drive));
             s.template stage<1>().setDrive(1.0f);
+            s.setReferenceFir8xAtHighDrive(groupFir8x);
         },
         q, input, confirm);
 }
@@ -549,7 +554,7 @@ double runCase(benchmark::State& state, int c, double drive, RenderQuality q, in
     case kTanhClip: return runIntoClip<shape::Tanh>(state, [](shape::Tanh&) {}, drive, q, input, confirm);
     case kWsAtanClip:
         return runIntoClip<shape::Waveshaper>(state, [](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
-                                              confirm);
+                                              confirm, true); // D-126
     default: {
         // The mixed chain of BM_ShaperChainKick2s: tanh, diode, wavefolder, inflator into hard clip.
         NonlinearStage<ShaperStage<shape::Tanh>> g1;
