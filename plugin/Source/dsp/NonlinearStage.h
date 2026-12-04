@@ -9,7 +9,8 @@
 // delayHalfSamples() (its delay in half samples at the high rate, so the reference FIR round trip
 // stays a whole number of samples). Configure the ADAA order before prepare(): it sets the
 // declared inner delay. For liveQuality() a non-shaper stage declares its peak gain with
-// peakGain() or `static constexpr bool kPeakGainAtMostUnity = true`.
+// peakGain() or `static constexpr bool kPeakGainAtMostUnity = true`, and optionally its
+// small-signal gain (largest |H| over frequency) with smallSignalGain().
 //
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): set that stage to
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <tuple>
 
@@ -51,10 +53,15 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
     return {4, OversamplingFilter::LiveIir, AdaaOrder::First};
 }
 
-// D-018, D-089: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when a
-// shaper's effective level (input level x |drive| x slope) exceeds that shape's
-// kLiveHqSwitchLevel: +3 dB (kLiveHqGainThreshold, Shapers.h) for the smooth curves, 1.0 for
-// HardClip. Parameters are clamped upstream; a NaN level or gain still picks LiveHq (fail safe).
+// D-018, D-089: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when, at
+// any shaper, either
+//  - the effective level (peak level reaching it x |drive| x slope) exceeds that shape's
+//    kLiveHqSwitchLevel: +3 dB (kLiveHqGainThreshold, Shapers.h) for the smooth curves, 1.0 for
+//    HardClip; or
+//  - the composite small-signal gain reaching its argument (input peak x the product of
+//    |drive| x slope x |output gain| of every earlier shaper and the small-signal gain of every
+//    linear stage, x its own |drive| x slope; no saturation credit) exceeds +3 dB.
+// Parameters are clamped upstream; a NaN level or gain still picks LiveHq (fail safe).
 
 /// Slope of shape Fn at the origin (Fn::kSmallSignalGain, required by the Shape concept).
 template <Shape Fn>
@@ -198,17 +205,39 @@ public:
         forEach([](auto& s) { s.reset(); });
     }
 
-    /// Live quality for this group (D-018, D-089): carries the input level (inputPeak, default 1 =
-    /// 0 dBFS) through the stages in order. Each shaper sees eff = level x |drive| x slope and asks
-    /// for LiveHq when eff exceeds its shape's kLiveHqSwitchLevel; then level =
-    /// shaper.outputPeak(level). A linear stage multiplies the level by its peakGain(), or declares
-    /// kPeakGainAtMostUnity. A NaN anywhere gives LiveHq (parameters are clamped upstream; this is
-    /// the fail-safe). Pass the result to prepare(); allocation-free.
+    /// Live quality for this group (D-018, D-089), carried through the stages in order from the
+    /// input peak (inputPeak, default 1 = 0 dBFS). Two quantities travel along the chain:
+    ///  - level, the peak level: each shaper sees level x |drive| x slope and asks for LiveHq above
+    ///    its shape's kLiveHqSwitchLevel (HardClip: 1, where it starts clipping); then level =
+    ///    shaper.outputPeak(level), which credits saturation. A linear stage multiplies it by its
+    ///    peakGain() (or declares kPeakGainAtMostUnity).
+    ///  - composite, the small-signal gain with no saturation credit: each shaper sees
+    ///    composite x |drive| x slope and asks for LiveHq above +3 dB (kLiveHqGainThreshold, for
+    ///    every shape, HardClip included); then composite x= |drive| x slope x |output gain|. A
+    ///    linear stage multiplies it by its smallSignalGain() (largest |H| over frequency; the
+    ///    DcBlocker gives 2 / (1 + r)) or, without one, by its peakGain(), an upper bound on it.
+    /// Smooth shapers chained each just under +3 dB in peak level read -53 to -59 dBFS at IIR 4x
+    /// (PR #3 review round 6); the composite gain catches them.
+    ///
+    /// inputPeak is the peak at the oversampled rate, where the shapers run: the live IIR
+    /// upsampler overshoots a full-scale input (1.161 for the 4x IIR at a 0 dBFS sine onset), so a
+    /// caller that knows its base-rate peak passes that peak times the overshoot. The default 1
+    /// matches the D-017 sweep, which gates the overshoot as measured.
+    ///
+    /// A NaN or infinite level or gain anywhere, the last stage's output gain included, gives
+    /// LiveHq (parameters are clamped upstream; this is the fail-safe). Pass the result to
+    /// prepare(); allocation-free. Switching quality re-prepares the group, which allocates:
+    /// hysteresis, the off-thread re-prepare and a constant reported latency across the switch
+    /// belong to P3-ENG-AA01.
     RenderQuality liveQuality(double inputPeak = 1.0) const noexcept {
-        double level = inputPeak < 0.0 ? -inputPeak : inputPeak;
-        bool hq = !(level == level); // NaN input: fail safe
-        std::apply([&level, &hq](const Stages&... s) { (visitLevel(s, level, hq), ...); }, stages_);
-        return hq ? RenderQuality::LiveHq : RenderQuality::Live;
+        const double in = inputPeak < 0.0 ? -inputPeak : inputPeak;
+        ChainLevel c{in, in, false};
+        std::apply([&c](const Stages&... s) { (visitLevel(s, c), ...); }, stages_);
+        // NaN fails every comparison; +inf fails the upper bound. This also covers a gain on the
+        // last stage, which no later shaper compares.
+        constexpr double kMax = std::numeric_limits<double>::max();
+        if (!(c.level <= kMax) || !(c.composite <= kMax)) c.hq = true;
+        return c.hq ? RenderQuality::LiveHq : RenderQuality::Live;
     }
 
     /// In place, any n (chunked internally by maxBlock).
@@ -234,24 +263,44 @@ public:
     const Oversampler& oversampler() const noexcept { return os_; }
 
 private:
-    /// One step of liveQuality(): shapers record level x small-signal gain and pass their output
-    /// peak on; linear stages scale the level by their peak gain.
+    /// What liveQuality() carries from stage to stage.
+    struct ChainLevel {
+        double level;     // peak level, saturation credited
+        double composite; // small-signal gain from the input, no saturation credit
+        bool hq;
+    };
+
+    static double magnitude(double v) noexcept { return v < 0.0 ? -v : v; }
+
+    /// One step of liveQuality(): a shaper checks both its peak-level switch and the composite
+    /// switch, then passes its output peak and composite gain on; a linear stage scales the level
+    /// by its peak gain and the composite by its small-signal gain.
     template <typename S>
-    static void visitLevel(const S& s, double& level, bool& hq) noexcept {
+    static void visitLevel(const S& s, ChainLevel& c) noexcept {
         if constexpr (requires(const S& t) {
                           t.smallSignalGain();
+                          t.outputGain();
                           t.outputPeak(1.0);
                           t.liveHqSwitchLevel();
                       }) {
-            if (liveQualityForGain(level * s.smallSignalGain(), s.liveHqSwitchLevel()) == RenderQuality::LiveHq)
-                hq = true;
-            level = s.outputPeak(level);
-        } else if constexpr (requires(const S& t) { t.peakGain(); }) {
-            level *= s.peakGain();
+            const double g = s.smallSignalGain(); // |drive| x slope
+            if (liveQualityForGain(c.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) c.hq = true;
+            if (liveQualityForGain(c.composite * g, kLiveHqGainThreshold) == RenderQuality::LiveHq) c.hq = true;
+            c.level = s.outputPeak(c.level);
+            c.composite *= g * magnitude(static_cast<double>(s.outputGain()));
         } else {
-            static_assert(requires { requires S::kPeakGainAtMostUnity; },
-                          "liveQuality(): a non-shaper stage needs peakGain() or "
-                          "static constexpr bool kPeakGainAtMostUnity = true");
+            if constexpr (requires(const S& t) { t.peakGain(); }) {
+                c.level *= s.peakGain();
+            } else {
+                static_assert(requires { requires S::kPeakGainAtMostUnity; },
+                              "liveQuality(): a non-shaper stage needs peakGain() or "
+                              "static constexpr bool kPeakGainAtMostUnity = true");
+            }
+            if constexpr (requires(const S& t) { t.smallSignalGain(); }) {
+                c.composite *= s.smallSignalGain();
+            } else if constexpr (requires(const S& t) { t.peakGain(); }) {
+                c.composite *= s.peakGain();
+            }
         }
     }
 
