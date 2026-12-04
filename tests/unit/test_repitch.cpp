@@ -8,7 +8,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -210,4 +213,68 @@ TEST_CASE("the ratio is limited to two octaves either way", "[repitch]") {
     CHECK(r.ratio() == kMinRepitchRatio);
     CHECK(kMaxRepitchRatio == 4.0);
     CHECK(kMinRepitchRatio == 0.25);
+}
+
+TEST_CASE("pitching up adds every base sample's taps in base-sample order, bit for bit", "[repitch]") {
+    // The scatter may batch base samples (D-112), but every accumulator slot must receive its
+    // contributions one by one in increasing base-sample order, each tap rounded as
+    // w = b * v (on the branch grid) or (b + g * d) * v: the result is then the same bits whatever
+    // the mix of process() and prefetch() calls.
+    auto signal = [](std::int64_t j) {
+        const auto t = static_cast<double>(j);
+        return static_cast<float>(0.5 * std::sin(0.021 * t) + 0.25 * std::sin(1.3 * t + 0.5));
+    };
+    constexpr std::size_t kOut = 5000;
+    for (const SincKernel* k : {&SincKernel::live(), &SincKernel::reference()}) {
+        for (double ratio : {std::exp2(1.0 / 12.0), 1.5, 1.9999, 2.0, std::exp2(19.0 / 12.0), 4.0}) {
+            const int taps = k->taps();
+            const auto half = static_cast<std::int64_t>(taps / 2);
+            const double inv = 1.0 / ratio;
+            std::vector<float> ref(kOut + static_cast<std::size_t>(taps) + 1, 0.0f);
+            const auto jEnd = static_cast<std::int64_t>(static_cast<double>(kOut + static_cast<std::size_t>(half) + 2) * ratio);
+            for (std::int64_t j = 0; j < jEnd; ++j) {
+                const float v = signal(j) * static_cast<float>(inv);
+                const double u = static_cast<double>(j) * inv;
+                const double fl = static_cast<double>(static_cast<std::int64_t>(u));
+                const double fp = (u - fl) * static_cast<double>(k->phases());
+                const int p = static_cast<int>(fp);
+                const auto g = static_cast<float>(fp - static_cast<double>(p));
+                const std::int64_t first = static_cast<std::int64_t>(fl) - half + 1;
+                const float* b = k->branch(p);
+                const float* d = g == 0.0f ? nullptr : k->delta(p);
+                for (int m = 0; m < taps; ++m) {
+                    const std::int64_t c = first + m;
+                    if (c < 0 || c >= static_cast<std::int64_t>(ref.size())) continue;
+                    const float w = d == nullptr ? b[m] * v : (b[m] + g * d[m]) * v;
+                    ref[static_cast<std::size_t>(c)] += w;
+                }
+            }
+            for (int seed : {0, 3, 17}) {
+                Repitcher r;
+                r.setKernel(k);
+                r.start(ratio);
+                std::int64_t pos = 0;
+                auto src = [&](float* dst, std::size_t m) {
+                    for (std::size_t i = 0; i < m; ++i) dst[i] = signal(pos++);
+                };
+                std::vector<float> y(kOut);
+                std::mt19937 rng(static_cast<unsigned>(seed));
+                for (std::size_t q = 0; q < kOut;) {
+                    const std::size_t c = seed == 0 ? std::min<std::size_t>(kOut - q, 32)
+                                                    : std::min<std::size_t>(kOut - q, 1 + rng() % 70);
+                    r.process(src, y.data() + q, c);
+                    q += c;
+                    if (seed != 0) r.prefetch(src, static_cast<std::int64_t>(rng() % 200));
+                }
+                std::size_t mismatches = 0, firstBad = kOut;
+                for (std::size_t i = 0; i < kOut; ++i) {
+                    if (std::bit_cast<std::uint32_t>(y[i]) != std::bit_cast<std::uint32_t>(ref[i])) {
+                        if (mismatches++ == 0) firstBad = i;
+                    }
+                }
+                INFO(taps << " taps, ratio " << ratio << ", seed " << seed << ": first mismatch at " << firstBad);
+                CHECK(mismatches == 0);
+            }
+        }
+    }
 }

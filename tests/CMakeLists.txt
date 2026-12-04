@@ -2,6 +2,7 @@ include(Catch)
 
 add_executable(km_tests
     unit/test_fastmath.cpp
+    unit/test_fastmath_block.cpp
     unit/test_oscillator.cpp
     unit/test_envelope.cpp
     unit/test_shapers.cpp
