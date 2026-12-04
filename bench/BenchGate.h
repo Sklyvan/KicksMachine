@@ -16,4 +16,17 @@ constexpr int exitCode(int overBudget, bool reportOnlyMode) noexcept {
     return overBudget > 0 && !reportOnlyMode ? 1 : 0;
 }
 
+/// Confirming re-measure (D-125): a reading `first` above `share` (or NaN) is re-measured with
+/// `measure()` up to `rounds` times, stopping at the first reading at or under the share. Returns
+/// the best (lowest) reading, so a case counts as over only when every round reads over.
+template <typename Measure>
+double confirmedBest(double first, double share, int rounds, Measure&& measure) {
+    double best = first;
+    for (int i = 0; i < rounds && !(best <= share); ++i) {
+        const double r = measure();
+        if (r < best || best != best) best = r; // also replaces a NaN first reading
+    }
+    return best;
+}
+
 } // namespace km::bench
