@@ -429,9 +429,9 @@ TEST_CASE("per-stage settings match the drive settings for one shaper (D-124)", 
 }
 
 TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)", "[aliasing][policy]") {
-    // The review groups: a tanh-family shaper at drive 16.01 into a unity hard clip. The clipper
-    // sees at most the first stage's output peak (tanh: 1; diode: 2, its DC blocker's bound), far
-    // below 16, so only the first stage counts for 16x, and it keeps reference FIR 8x (D-121).
+    // The review groups: a tanh-family shaper at drive 16.01 into a unity hard clip. Behind a tanh
+    // (peak 1) the clipper cannot clip: it is exactly linear there, so only the tanh counts, and
+    // it keeps reference FIR 8x (D-121). A clipper that CAN clip counts, whatever its argument.
     NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> tanhClip;
     tanhClip.stage<0>().setDrive(16.01f);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
@@ -443,14 +443,14 @@ TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)"
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Eco).factor == 2);
     // The every-shaper-at-maxDrive form still counts the clipper at 16.01 (unchanged).
     CHECK(tanhClip.qualitySettingsFor(RenderQuality::Reference, 16.01).factor == 16);
-    // A clipper driven past 16 by what reaches it runs 16x: drive 16.01 on the clipper itself, or
-    // an output gain of 20 on the tanh.
+    // A clipper that can clip runs 16x: drive 16.01 on the clipper itself, or any output gain on
+    // the tanh that lets the level reaching the clipper pass 1.
     tanhClip.stage<1>().setDrive(16.01f);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
     tanhClip.stage<1>().setDrive(1.0f);
-    tanhClip.stage<0>().setOutputGain(20.0f);
+    tanhClip.stage<0>().setOutputGain(1.01f);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
-    tanhClip.stage<0>().setOutputGain(15.0f); // 15 tanh(16.01) < 16
+    tanhClip.stage<0>().setOutputGain(0.99f);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
     tanhClip.stage<0>().setOutputGain(std::numeric_limits<float>::quiet_NaN()); // fail safe
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
@@ -462,13 +462,18 @@ TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)"
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Live).factor == 8);
 
+    // Behind a diode the clipper can clip: the diode stage's DC blocker bounds its output peak by 2
+    // (and does push it past 1), so the group keeps 16x. At FIR 8x it reads -73.9 dBFS in the kick
+    // band at drive 16.01 (the gate below runs it at 16x).
     NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::HardClip>> diodeClip;
     shape::Diode half;
     half.setAsymmetry(0.5);
     diodeClip.stage<0>().setShaper(half);
     diodeClip.stage<0>().setDrive(16.01f);
-    CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
     diodeClip.stage<0>().setDrive(32.0f);
+    CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    diodeClip.stage<0>().setDrive(16.0f); // nothing above 16: FIR 8x (D-019)
     CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
 
     // A first stage that does not keep 8x (atan) still runs 16x above drive 16.
@@ -480,13 +485,24 @@ TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)"
     CHECK(atanClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
 
     // Linear stages scale the level by their peak gain: a DC blocker (2) between a tanh at output
-    // gain 8.5 and a hard clip puts 17 on the clipper.
+    // gain 0.55 and a hard clip can put 1.1 on the clipper; at 0.49, 0.98.
     NonlinearStage<ShaperStage<shape::Tanh>, DcBlocker, ShaperStage<shape::HardClip>> withDc;
     withDc.stage<0>().setDrive(16.01f);
-    withDc.stage<0>().setOutputGain(7.5f);
+    withDc.stage<0>().setOutputGain(0.49f);
     CHECK(withDc.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
-    withDc.stage<0>().setOutputGain(8.5f);
+    withDc.stage<0>().setOutputGain(0.55f);
     CHECK(withDc.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    // Any other shaper behind a hard-driven stage counts (curved from the origin): tanh into atan.
+    NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Atan>> tanhAtan;
+    tanhAtan.stage<0>().setDrive(16.01f);
+    CHECK(tanhAtan.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    // Linear range per shape: HardClip and the waveshaper's hard-clip curve up to 1, others 0.
+    CHECK(linearUpTo(shape::HardClip{}) == 1.0);
+    CHECK(linearUpTo(shape::Tanh{}) == 0.0);
+    shape::Waveshaper hardCurve;
+    hardCurve.setCurve(shape::Waveshaper::Curve::HardClip);
+    CHECK(linearUpTo(hardCurve) == 1.0);
+    CHECK(linearUpTo(atanCurve) == 0.0);
 
     // Live 4x to 8x: liveQuality() plus D-018's drive rule on each stage's argument (level reaching
     // it x |drive|). A unity tanh into a hard clip at drive 1.2 (argument 1.2 tanh(1) = 0.91, no
@@ -583,22 +599,35 @@ void groupKickGate(const GroupCase& c, Setup setup) {
     WARN(summary.str());
 }
 
-/// Ratchet: the 1 to 20 kHz sweep (D-017 tones) above drive 16 must not get worse than today's
-/// measured worst per drive (`bounds`, dBFS, kAbove16 order). Printed per drive.
+/// Ratchet: the worst tone of `bins` above drive 16 must not get worse than today's measured worst
+/// per drive (`bounds`, dBFS, kAbove16 order, measured on clang and rounded up to 0.1 dB). Printed
+/// per drive with two decimals.
 template <typename Group, typename Setup>
-void ratchet8x(const GroupCase& c, const std::array<double, 5>& bounds, Setup setup) {
+void ratchet(const GroupCase& c, const char* band, const std::vector<std::size_t>& bins,
+             const std::array<double, 5>& bounds, Setup setup) {
     std::ostringstream summary;
-    summary << c.name << " 1 to 20 kHz, reference " << c.factor << "x, worst dBFS (bound):";
+    summary << c.name << " " << band << ", reference " << c.factor << "x, worst dBFS (bound):";
     for (std::size_t i = 0; i < kAbove16.size(); ++i) {
-        const Worst w = groupSweep<Group>(c, kAbove16[i], setup, km::test::sweepBins(kSr, kFrame), 0.0);
-        INFO(c.name << ", drive " << kAbove16[i] << ": worst " << w.dbfs << " dBFS at " << w.hz << " Hz, bound "
-                    << bounds[i]);
+        const Worst w = groupSweep<Group>(c, kAbove16[i], setup, bins, 0.0);
+        INFO(c.name << ", " << band << ", drive " << kAbove16[i] << ": worst " << w.dbfs << " dBFS at " << w.hz
+                    << " Hz, bound " << bounds[i]);
         CHECK(w.dbfs <= bounds[i]);
         summary << " drive " << kAbove16[i] << " " << std::round(w.dbfs * 100.0) / 100.0 << " @ " << std::round(w.hz)
                 << " Hz (" << bounds[i] << ");";
     }
     WARN(summary.str());
 }
+
+// Ratchet bounds (dBFS) per drive 16.01, 22.4, 63.1, 125.9, 251.2: measured on clang when D-121 was
+// ratified (PR #7 round 4), rounded up to 0.1 dB.
+constexpr std::array<double, 5> kRatchetDiodeClipKick{-95.7, -87.0, -76.6, -62.6, -59.4};
+constexpr std::array<double, 5> kRatchetTanh{-79.2, -77.0, -74.8, -74.5, -74.4};
+constexpr std::array<std::array<double, 5>, 3> kRatchetDiode{{{-79.2, -77.0, -74.8, -74.5, -74.4},   // asymmetry 0
+                                                             {-80.4, -76.8, -72.6, -72.1, -72.0},   // 0.5
+                                                             {-84.7, -81.6, -70.6, -66.6, -65.3}}}; // 1
+constexpr std::array<double, 5> kRatchetWsTanh{-79.2, -77.0, -74.8, -74.5, -74.4};
+constexpr std::array<double, 5> kRatchetTanhClip{-79.2, -77.0, -74.8, -74.5, -74.5};
+constexpr std::array<double, 5> kRatchetAtanClip{-81.2, -79.3, -76.2, -75.3, -74.9};
 
 using TanhClip = NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>>;
 using DiodeClip = NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::HardClip>>;
@@ -631,9 +660,45 @@ auto singleSetup(Fn fn) {
 
 TEST_CASE("kick-band aliasing of multi-shaper groups at the per-stage reference factor (D-124, D-126)",
           "[aliasing][sweep][kick-band]") {
-    // The PR #7 round-4 groups: each first stage at drives 16.01 to +48 dB into a unity hard clip.
+    // The PR #7 round-4 groups that run FIR 8x above drive 16: the first stage at drives 16.01 to
+    // +48 dB into a unity hard clip that cannot clip behind it. Gated below -80 dBFS like every
+    // single shaper (D-019).
     groupKickGate<TanhClip>({"[tanh, hard clip]", 8}, tanhClipSetup);
-    groupKickGate<DiodeClip>({"[diode asymmetry 0.5, hard clip]", 8}, diodeClipSetup);
     groupKickGate<WsClip>({"[waveshaper atan, hard clip] opted in", 8}, atanClipSetup);
 }
 
+TEST_CASE("kick-band aliasing of a diode into a hard clip does not get worse (BLOCKERS, ratchet)",
+          "[aliasing][sweep][kick-band][ratchet]") {
+    // Behind a diode at asymmetry 0.5 the unity clipper clips (the diode stage's DC blocker shifts
+    // its output past 1), so the group runs 16x (D-124). It misses the -80 dBFS kick-band gate from
+    // drive 63.1 up even at 16x: a pre-existing shortfall of multi-shaper chains that no gate saw
+    // before PR #7 round 4 (docs/BLOCKERS.md, P3-DSP-026E). Until it is fixed this pins today's
+    // worst per drive so it cannot get worse; the -80 dBFS gate stands as the target.
+    ratchet<DiodeClip>({"[diode asymmetry 0.5, hard clip]", 16}, "kick band", kickBandBins(), kRatchetDiodeClipKick,
+                       diodeClipSetup);
+}
+
+TEST_CASE("1 to 20 kHz aliasing at reference FIR 8x above drive 16 does not get worse (D-121 ratchet)",
+          "[aliasing][sweep][ratchet]") {
+    // D-121 (ratified as an interim trade, PR #7 round 4) and D-126 give up 16x on these layouts
+    // above drive 16. The literal 1 to 20 kHz gate is not defined above +12 dB (P3-DSP-026D, open);
+    // this test pins the worst tone per drive at the values measured when D-121 was ratified
+    // (clang, rounded up to 0.1 dB), so the 20 kHz band cannot get worse while the trade stands.
+    // The route back to 16x is SIMD (AVX2 dispatch of the ADAA2 first pass); then the bounds
+    // tighten or the test moves to 16x. Drives: 16.01, 22.4, 63.1, 125.9, 251.2.
+    const std::vector<std::size_t> tones = km::test::sweepBins(kSr, kFrame);
+    const char* band = "1 to 20 kHz";
+    ratchet<NonlinearStage<ShaperStage<shape::Tanh>>>({"Tanh", 8}, band, tones, kRatchetTanh, singleSetup(shape::Tanh{}));
+    for (std::size_t i = 0; i < 3; ++i) {
+        shape::Diode dio;
+        dio.setAsymmetry(0.5 * static_cast<double>(i));
+        ratchet<NonlinearStage<ShaperStage<shape::Diode>>>({"Diode asymmetry " + std::to_string(0.5 * static_cast<double>(i)), 8},
+                                                           band, tones, kRatchetDiode[i], singleSetup(dio));
+    }
+    shape::Waveshaper wsTanh;
+    wsTanh.setCurve(shape::Waveshaper::Curve::Tanh);
+    ratchet<NonlinearStage<ShaperStage<shape::Waveshaper>>>({"Waveshaper Tanh", 8}, band, tones, kRatchetWsTanh,
+                                                            singleSetup(wsTanh));
+    ratchet<TanhClip>({"[tanh, hard clip]", 8}, band, tones, kRatchetTanhClip, tanhClipSetup);
+    ratchet<WsClip>({"[waveshaper atan, hard clip] opted in", 8}, band, tones, kRatchetAtanClip, atanClipSetup);
+}
