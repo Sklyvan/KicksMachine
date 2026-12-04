@@ -43,9 +43,11 @@
 // No floating-point contraction in the fast functions: arm64 clang would fuse a * b + c into one
 // FMA (-ffp-contract=on), giving different bits from x86-64 and from the xsimd block forms, whose
 // multiply and add stay separate. With it off the results are the same bits on every target.
-// MSVC does not contract without /fp:contract; GCC and clang also get -ffp-contract=off from
-// cmake/CompilerOptions.cmake. -ffast-math implies -ffp-contract=fast, which overrides the pragma
-// below and changes the bits (PR #3 review round 7), so it is rejected outright.
+// MSVC does not contract without /fp:contract. GCC and clang rely on the pragma below; the build
+// does not set -ffp-contract=off globally yet (D-148: held back, it changes other DSP output where
+// FMA exists). -ffast-math implies -ffp-contract=fast, which overrides the pragma and changes the
+// bits (PR #3 review round 7), so it is rejected outright; a bare -ffp-contract=fast has no macro
+// and is not caught here.
 #if defined(__FAST_MATH__)
 #error "FastMath.h: -ffast-math (or -ffp-contract=fast through it) breaks the bit-exact fast functions; build with -fno-fast-math"
 #endif
