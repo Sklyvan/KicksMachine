@@ -2,6 +2,8 @@
 // its slope at the origin (for a parameterised shaper the largest over its parameter range), and a
 // parameterised shaper reports the slope for its current parameters through smallSignalGain().
 // ShaperStage, DrawnShaperStage and NonlinearStage count that slope in the live 4x to 8x switch.
+// Every shaper also declares peak(a), the exact largest |f(x)| for |x| <= a (Shape concept), which
+// carries the level through a group.
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
@@ -9,8 +11,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <memory>
 #include <numbers>
 
 using namespace km::dsp;
@@ -189,4 +194,152 @@ TEST_CASE("the slope-aware drive settings count the steepest shaper slope for li
     CHECK(hs.qualitySettingsFor(RenderQuality::LiveHq, 1.0).factor == 8);
     CHECK(hs.qualitySettingsFor(RenderQuality::Reference, 1.0).order == AdaaOrder::Second);
     CHECK(hs.qualitySettingsFor(RenderQuality::Live, 1.0).order == AdaaOrder::First);
+}
+
+namespace {
+
+/// Checks peak(a) against a 40001-point grid on [-a, a] (endpoints included). `lipschitz` bounds
+/// |f'| (or is 0 for the staircase, whose maximum sits at the endpoint, which the grid holds).
+/// The lower bound allows 4 ulp: monotone curves can lose monotonicity by an ulp near a flat knee.
+template <typename Fn>
+void checkPeak(const Fn& fn, double lipschitz, const char* name) {
+    STATIC_REQUIRE(Shape<Fn>);
+    for (double a : {0.0, 0.05, 0.25, 0.5, 0.7, 0.9, 1.0, 1.2, 1.5707963267948966, 2.0, 2.7, 4.0, 9.0, 100.0}) {
+        double gridMax = 0.0;
+        for (int i = -20000; i <= 20000; ++i) gridMax = std::max(gridMax, std::abs(fn.f(a * i / 20000.0)));
+        const double p = fn.peak(a);
+        INFO(name << ", a = " << a << ": peak " << p << ", grid max " << gridMax);
+        CHECK(p >= gridMax * (1.0 - 4.0 * std::numeric_limits<double>::epsilon()));
+        CHECK(p <= gridMax + lipschitz * a / 20000.0 + 1e-15);
+        CHECK(fn.peak(-a) == p); // a magnitude
+    }
+}
+
+} // namespace
+
+TEST_CASE("every P3 shaper declares an exact output peak", "[nonlinear-stage][quality-rule]") {
+    // NonlinearStage::liveQuality() carries the input level through the group with peak(a), the
+    // largest |f(x)| for |x| <= a (Shape concept). Parameterised shapers give it for their current
+    // parameters.
+    checkPeak(shape::Atan{}, 1.0, "Atan");
+    checkPeak(shape::Algebraic{}, 1.0, "Algebraic");
+    checkPeak(shape::HalfSine{}, 0.5 * std::numbers::pi, "HalfSine");
+    using C = shape::Waveshaper::Curve;
+    for (C c : {C::Tanh, C::Atan, C::Algebraic, C::Cubic, C::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(c);
+        INFO("waveshaper curve " << static_cast<int>(c));
+        checkPeak(w, 1.5, "Waveshaper");
+    }
+    for (double asym : {0.0, 0.5, 1.0}) {
+        shape::Diode d;
+        d.setAsymmetry(asym);
+        INFO("diode asymmetry " << asym);
+        checkPeak(d, 1.0, "Diode");
+    }
+    // Asymmetric: the softer negative half sets the peak beyond its knee (-1/a at full asymmetry).
+    shape::Diode full;
+    full.setAsymmetry(1.0);
+    CHECK(full.peak(100.0) == Approx(5.0).epsilon(1e-12));
+    for (double curve : {-0.5, -0.2, 0.0, 0.3, 0.5}) {
+        for (double effect : {0.0, 0.4, 1.0}) {
+            shape::Inflator inf;
+            inf.setCurve(curve);
+            inf.setEffect(effect);
+            INFO("inflator curve " << curve << ", effect " << effect);
+            checkPeak(inf, 2.0, "Inflator");
+        }
+    }
+    // The folder is not monotone: its peak 1 - h/2 sits at x = 1 and holds for every larger a.
+    for (double soft : {0.25, 0.5, 1.0}) {
+        shape::Wavefolder w;
+        w.setSoftness(soft);
+        INFO("wavefolder softness " << soft);
+        checkPeak(w, 1.0, "Wavefolder");
+        CHECK(w.peak(1.0) == Approx(1.0 - 0.5 * soft).epsilon(1e-15));
+        CHECK(w.peak(37.3) == w.peak(1.0));
+    }
+    for (double bits : {8.0, 10.4, 16.0}) {
+        shape::Bitcrusher b;
+        b.setBits(bits);
+        INFO("bitcrusher bits " << bits);
+        checkPeak(b, 0.0, "Bitcrusher");
+    }
+    checkPeak(shape::LutCurve{}, 1.0, "LutCurve identity");
+}
+
+TEST_CASE("a drawn curve's peak is exact against its table nodes", "[nonlinear-stage][quality-rule]") {
+    // The table is piecewise linear, so max |f| over [-a, a] is attained at a node inside or at
+    // +-a; the reference scans every node. A non-monotone, asymmetric curve with interior peaks.
+    const std::array<CurvePoint, 5> pts{{{-1.0f, 0.3f, 0.0f},
+                                         {-0.4f, -2.5f, 0.4f},
+                                         {0.0f, 0.0f, -0.3f},
+                                         {0.25f, 1.7f, 0.0f},
+                                         {1.0f, 0.2f, 0.0f}}};
+    auto table = std::make_unique<CurveTable>();
+    table->build(pts);
+    const shape::LutCurve lut{table.get()};
+    for (double a : {0.0, 1e-4, 0.1, 0.2499, 0.25, 0.3, 0.399, 0.4, 0.41, 0.77, 1.0, 1.5, 40.0}) {
+        double ref = std::max(std::abs(lut.f(a)), std::abs(lut.f(-a)));
+        for (std::size_t i = 0; i <= CurveTable::kIntervals; ++i) {
+            const double x = -1.0 + static_cast<double>(i) * CurveTable::kStep;
+            if (std::abs(x) <= a) ref = std::max(ref, std::abs(lut.f(x)));
+        }
+        INFO("a = " << a);
+        CHECK(lut.peak(a) == ref);
+        CHECK(table->peak(a) == ref);
+    }
+    CHECK(lut.peak(1.0) == Approx(2.5).epsilon(1e-6));
+    checkPeak(lut, 25.0, "LutCurve drawn"); // steepest segment: below 2.5 / 0.4 x 4 (tension)
+}
+
+TEST_CASE("P3 stages carry the level through the group (D-089)", "[nonlinear-stage][quality-rule]") {
+    // A stage's output peak is |output gain| x peak(|input peak x effective drive|); an asymmetric
+    // shaper's own DC blocker can pass a step of 2, so its stage doubles the bound.
+    ShaperStage<shape::Inflator> inf;
+    inf.setDrive(2.0f);
+    inf.setOutputGain(3.0f);
+    CHECK(inf.outputPeak(0.25) == Approx(3.0 * shape::Inflator{}.peak(0.5)).epsilon(1e-12));
+    ShaperStage<shape::Diode> diode;
+    diode.setDrive(0.5f);
+    diode.setOutputGain(-1.5f);
+    CHECK(diode.outputPeak(1.0) == Approx(2.0 * 1.5 * shape::Diode{}.peak(0.5)).epsilon(1e-12));
+    ShaperStage<shape::Wavefolder> fold;
+    fold.setDrive(251.0f); // folds with the bounded effective drive (D-019)
+    CHECK(fold.outputPeak(1.0) == Approx(shape::Wavefolder{}.peak(boundedFoldDrive(251.0))).epsilon(1e-12));
+
+    // The level reaching a later stage counts: the inflator at x4 output drives the atan by +12 dB.
+    NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::Atan>> chain;
+    shape::Inflator gentle;
+    gentle.setCurve(-0.5); // slope 1 at the origin, peak 1
+    chain.stage<0>().setShaper(gentle);
+    CHECK(chain.liveQuality() == RenderQuality::Live);
+    chain.stage<0>().setOutputGain(4.0f);
+    CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    chain.stage<0>().setOutputGain(1.4f);
+    CHECK(chain.liveQuality() == RenderQuality::Live);
+
+    // A drawn-curve stage forwards the peak of its current table and the preset lock rule.
+    DrawnCurve smooth;
+    const std::array<CurvePoint, 3> pts{{{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}}};
+    REQUIRE(smooth.setPoints(pts));
+    NonlinearStage<DrawnShaperStage, ShaperStage<shape::HardClip>> drawn;
+    drawn.stage<0>().setSource(&smooth);
+    drawn.stage<0>().setOutputGain(0.5f);
+    const shape::LutCurve lut{&smooth.acquire(&drawn.stage<0>())};
+    CHECK(drawn.stage<0>().outputPeak(1.0) == Approx(2.0 * 0.5 * lut.peak(1.0)).epsilon(1e-12));
+    CHECK(drawn.stage<0>().outputGain() == 0.5f);
+    CHECK(drawn.liveQuality() == RenderQuality::LiveHq); // the drawn curve itself: slope about 2.08
+    drawn.stage<0>().setDrive(0.5f); // about 1.04
+    const double level = 2.0 * 0.5 * lut.peak(0.5); // what reaches the clipper
+    drawn.stage<1>().setDrive(static_cast<float>(1.40 / level));
+    CHECK(drawn.liveQuality() == RenderQuality::Live);
+    drawn.stage<1>().setDrive(static_cast<float>(1.43 / level));
+    CHECK(drawn.liveQuality() == RenderQuality::LiveHq);
+    drawn.stage<0>().setOrder(AdaaOrder::None);
+    CHECK(drawn.stage<0>().presetsKeepOrder());
+    CHECK(!drawn.stage<0>().orderLocked());
+    drawn.prepare(kSr, 64, RenderQuality::Reference);
+    CHECK(drawn.stage<0>().order() == AdaaOrder::None);
+    CHECK(drawn.stage<1>().order() == AdaaOrder::Second);
 }

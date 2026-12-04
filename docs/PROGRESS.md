@@ -4,6 +4,7 @@
 - **Phase:** P0 wrapping up (harness PR #1), then P1 reference renderer core in parallel with P2 analysis toolchain.
 
 ## Done
+- Evaluator (fresh context, d6def2f): P0-BLD-001, P0-BLD-002, P0-BLD-006 PASS (clean-clone configure with the C++20 status line, DSP-only build without a JUCE download, pinned requirements installing on Windows and Ubuntu in CI; each new pytest check mutation-tested). First features flipped to `passes: true`.
 - Local MSVC (Build Tools 2022, cl 19.44): `scripts\build.ps1 -Config Release` builds the VST3 locally and the fast suite passes (D-002).
 - Library path confirmed (read-only). Brief in `docs/BRIEF.md`, AGPLv3 licence, README and repo hygiene.
 - Privacy guard: `scripts/privacy_scan.py` (tracked, staged, stdin modes), private library root and denylist in git-ignored `data/private/`.
@@ -13,6 +14,7 @@
 - PR #3 review round 1: `NonlinearStage::process` holds FTZ/DAZ and the `Oversampler` states (and debug-asserts on x86) that its caller must; decaying tails now flush to exact zero (D-015 note). Three aliasing shortfalls no contract covered are logged in `docs/BLOCKERS.md` (P3-DSP-026B to 026D; 026B added to `feature_list.json`), and D-017 is qualified.
 - Foundation gaps closed on PR #3, tests first (D-026 contracts, D-027): block interface concept with negative cases (`test_block_interface.cpp`), `Oversampler::process(data, n, callable)` and two-argument `prepare` on every block (P1-DSP-001); `KM_FASTMATH_REFERENCE` std:: path in inline namespaces with a second test binary `km_tests_refmath`, exp2 NaN guard, subnormal log2, bounds in the header (P1-DSP-003); `shape::Overdrive`, DC equality through `process()` for every shaper, ADAA1-vs-naive live sweep (P1-DSP-011, gated at IIR 4x per D-088); layout, no-JUCE, pinned-requirements and hot-path pytest checks, `CMAKE_CXX_STANDARD` status line, README placeholders in the four empty layout directories (P0-BLD-001, 002, 006); ADAA1 1e-9 ramp (P1-DSP-012) and off-block-edge causality (P1-DSP-016B) tests.
 - PR #3 review round 2 (D-088, D-089): Joan's D-088 gates the ADAA1 20 dB sweep at the live default IIR 4x (BLOCKERS entry resolved). Overdrive joins the aliasing gate, the ADAA2 comparison and the near-equal test; each shape declares its small-signal gain and the D-018 8x switch counts it (`liveQualityFor`, `NonlinearStage::liveQuality`). A stage at `AdaaOrder::None` or locked keeps its order under quality presets. `Oversampler::process` holds FTZ/DAZ and carries `KM_REALTIME`. Exact midpoint checks beside the 1e-6 ramp assertions; fastmath edge values pinned and log2 checked on every subnormal (worst 9.34e-6); configure fails with `KM_FASTMATH_REFERENCE` and `KM_BUILD_PLUGIN` both ON.
+- PR #3 review round 4 (D-089 amended): `NonlinearStage::liveQuality()` carries the signal level through the group (output gains, linear `peakGain()`, each shape's exact `peak()`), so HardClip x4 into Overdrive 0.35 and into Tanh 1 now run at 8x: -75.9 and -84.5 dBFS (were -53.7 and -61.0 at 4x). `Shape` concept required by `ShaperStage`. Presets alone skip `AdaaOrder::None` stages; the explicit group `setAdaaOrder()` skips only `lockOrder()` stages.
 - PR #7 review round 3: merged `feat/dsp-oversampling` (one `Realtime.h` with `KM_REALTIME` and `KM_NOINLINE`, one FTZ/DAZ guard in `NonlinearStage::process`); the allocation counter self-test keeps its allocations observable on macOS, where Apple clang elided them (D-048); the reference shaper gate covers flat tops under a noise floor and fails there (D-022 Remainder, not fixed after four measured attempts); the waveshaper reference checks F by quadrature of f.
 - PR #7 review round 4: merged `feat/dsp-oversampling` at d6def2f (D-088, D-089, ADAA order locks, `Oversampler::process` under FTZ/DAZ, fastmath guard). Tests with both branches: 146 ctest cases (124 fast, 22 aliasing), all passing on local clang and MSVC; 99 pytest in `tests/scripts`.
 - CI: first Windows MSVC build green end to end (build, ctest, pluginval strictness 10, VST3 artifact). Workflows registered; SHA-256 repository works with checkout.
@@ -23,6 +25,9 @@
 2. `privacy.yml`: commit-message scan must handle a head commit without a parent (failed on the first push and on the gh-pages branch).
 3. Exclude the `gh-pages` branch from push-triggered workflows.
 4. Branch ruleset on `main` once all required checks are green.
+
+## Queued for bench code owners (DSP PRs)
+- `bench/bench_dsp.cpp` `main()`: honour `KM_BENCH_REPORT_ONLY=1` (set by `bench.yml`, D-140): print the budget verdicts but exit 0. Without the variable keep exiting 1 when a gated benchmark is over budget (reference machine, local runs).
 
 ## Open issues
 - Dependabot pip update failed once with a GitHub-side image error; recheck next week.

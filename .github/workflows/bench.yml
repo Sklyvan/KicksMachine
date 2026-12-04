@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: ["plugin/Source/**", "bench/**", "cmake/**", "CMakeLists.txt"]
+  pull_request:
+    paths: ["plugin/Source/**", "bench/**", "cmake/**", "CMakeLists.txt", ".github/workflows/bench.yml"]
   schedule:
     - cron: "41 4 * * 0"
   workflow_dispatch:
@@ -32,15 +34,31 @@ jobs:
           python -m pip install -r tools/requirements-build.txt
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKM_BUILD_PLUGIN=OFF -DKM_BUILD_TESTS=OFF -DKM_BUILD_BENCH=ON
           cmake --build build --parallel
-      - name: Run benchmarks
-        run: build/bench/km_bench --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_out=bench.json --benchmark_out_format=json
+      - name: Run benchmarks (report only on shared runners, not the reference machine)
+        shell: bash
+        env:
+          # Honoured by km_bench once the DSP PRs land their main(); until then the
+          # exit code is tolerated below. Budget gates only mean something on the
+          # reference machine (i5-12400F), see docs/BRIEF.md 9b.
+          KM_BENCH_REPORT_ONLY: "1"
+        run: |
+          rc=0
+          build/bench/km_bench --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_out=bench.json --benchmark_out_format=json || rc=$?
+          [ -s bench.json ] || { echo "::error::km_bench produced no bench.json (exit $rc)"; exit 1; }
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::km_bench exited $rc (budget gate over on a shared runner, report only)"
+          fi
       - name: Store history on gh-pages
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
         with:
           tool: googlecpp
           output-file-path: bench.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          # Pull requests only compare against dev/bench/ on gh-pages and never write to it.
           auto-push: ${{ github.event_name != 'pull_request' }}
+          save-data-file: ${{ github.event_name != 'pull_request' }}
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: dev/bench
           alert-threshold: "120%"
           fail-on-alert: false
           comment-on-alert: false

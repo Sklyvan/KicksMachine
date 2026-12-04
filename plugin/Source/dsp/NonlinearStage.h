@@ -8,7 +8,8 @@
 // with the oversampled rate and block), setOrder(AdaaOrder) with orderLocked() and
 // delayHalfSamples() (its delay in half samples at the high rate, so the reference FIR round trip
 // stays a whole number of samples). Configure the ADAA order before prepare(): it sets the
-// declared inner delay.
+// declared inner delay. For liveQuality() a non-shaper stage declares its peak gain with
+// peakGain() or `static constexpr bool kPeakGainAtMostUnity = true`.
 //
 // A stage may declare `static constexpr bool kAsymmetric = true` (ShaperStage does for asymmetric
 // shapers): that stage runs its own DC blocker at the high rate directly after the shaper, so DC
@@ -25,9 +26,9 @@
 // NonlinearStage::qualitySettingsFor(quality, maxDrive), which prepare(sampleRate, maxBlock,
 // settings) applies. prepare(sampleRate, maxBlock, quality, maxDrive) is the drive-only D-019 part.
 // Shapers inside feedback loops must not use this ADAA path (oversampling only): set that stage to
-// AdaaOrder::None. A stage at None, or one locked with lockOrder(), is locked: the group-wide
-// setAdaaOrder() and the quality presets of prepare() leave its order alone; only the stage's own
-// setOrder() changes it.
+// AdaaOrder::None. The quality presets of prepare() leave a stage at None alone; the explicit
+// group-wide setAdaaOrder() changes it. A stage locked with lockOrder() keeps its order under
+// both; only the stage's own setOrder() changes it.
 
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
@@ -79,23 +80,23 @@ inline constexpr double kLiveHqGainThreshold = 1.4125375446227544;
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
 
-/// Slope of shape Fn at the origin (Fn::kSmallSignalGain, 1 if a shape does not declare it). For a
+/// Slope of shape Fn at the origin (Fn::kSmallSignalGain, required by the Shape concept). For a
 /// parameterised shape the constant is the largest slope over its parameter range (D-122).
-template <typename Fn>
+template <Shape Fn>
 constexpr double smallSignalGain() noexcept {
-    if constexpr (requires { Fn::kSmallSignalGain; }) return Fn::kSmallSignalGain;
-    else return 1.0;
+    return Fn::kSmallSignalGain;
 }
 
 /// Slope at the origin of one shaper instance: its smallSignalGain() member (the slope for the
 /// current parameters) when it has one, else the type's constant (D-122).
-template <typename Fn>
+template <Shape Fn>
 double smallSignalGain(const Fn& fn) noexcept {
     if constexpr (requires(const Fn& f) { f.smallSignalGain(); }) return fn.smallSignalGain();
     else return smallSignalGain<Fn>();
 }
 
-/// Live quality for an effective small-signal gain (|drive| times the shaper's own gain, D-089).
+/// Live quality for an effective small-signal gain: input level times |drive| times the shape's
+/// slope (D-089).
 constexpr RenderQuality liveQualityForGain(double effectiveGain) noexcept {
     return effectiveGain > kLiveHqGainThreshold ? RenderQuality::LiveHq : RenderQuality::Live;
 }
@@ -131,6 +132,9 @@ public:
         reset();
     }
     void reset() noexcept { x1_ = 0.0; y1_ = 0.0; }
+    /// Peak (L-infinity) gain bound: the L1 norm of the impulse response, 2 for any cutoff (as
+    /// DcBlocker::peakGain()). Used by NonlinearStage::liveQuality() (D-089).
+    static constexpr double peakGain() noexcept { return 2.0; }
     void process(float* data, std::size_t n) noexcept KM_REALTIME {
         double x1 = x1_, y1 = y1_;
         for (std::size_t i = 0; i < n; ++i) {
@@ -154,6 +158,9 @@ private:
 /// active once prepare() has given it that rate (NonlinearStage does).
 template <typename Fn>
 class ShaperStage {
+    static_assert(Shape<Fn>, "a ShaperStage shape needs f, F, F2, kSmallSignalGain (slope at the origin) and "
+                             "peak(a); see Shapers.h");
+
 public:
     static constexpr bool kAsymmetric = shaperIsAsymmetric<Fn>();
 
@@ -184,10 +191,13 @@ public:
     /// Explicit per-stage order; always applies, even to a locked stage.
     void setOrder(AdaaOrder order) noexcept { order_ = order; }
     AdaaOrder order() const noexcept { return order_; }
-    /// Keeps the current order under group-wide orders and quality presets (until unlocked).
+    /// Keeps the current order under the group-wide setAdaaOrder() and the quality presets.
     void lockOrder(bool locked = true) noexcept { locked_ = locked; }
-    /// True when locked explicitly or set to AdaaOrder::None (a shaper inside a feedback loop).
-    bool orderLocked() const noexcept { return locked_ || order_ == AdaaOrder::None; }
+    /// True when locked with lockOrder().
+    bool orderLocked() const noexcept { return locked_; }
+    /// True when the quality presets leave the order alone: locked, or at AdaaOrder::None (a
+    /// shaper inside a feedback loop).
+    bool presetsKeepOrder() const noexcept { return locked_ || order_ == AdaaOrder::None; }
     /// Nominal drive (linear pre-gain). Folding shapers map it to a bounded effective drive
     /// (effectiveDrive<Fn>, D-019); every other shaper uses it as is. The mapping happens in the
     /// processing functions (Adaa1/Adaa2::process, processNaiveWith), so a shaper driven directly
@@ -195,13 +205,19 @@ public:
     void setDrive(float drive) noexcept { drive_ = drive; }
     float drive() const noexcept { return static_cast<float>(effectiveDrive<Fn>(drive_)); } ///< effective drive
     void setOutputGain(float gain) noexcept { gain_ = gain; }
+    float outputGain() const noexcept { return gain_; }
     /// Slope of the current shaper at the origin (its current parameters, D-122).
     double shaperSlope() const noexcept { return km::dsp::smallSignalGain(fn_); }
-    /// |effective drive| times the shape's slope at the origin: the gain D-018 compares with +3 dB
-    /// (D-089). Folding shapers count their bounded effective drive (D-019).
-    double smallSignalGain() const noexcept {
-        const double d = effectiveDrive<Fn>(static_cast<double>(drive_));
-        return (d < 0.0 ? -d : d) * shaperSlope();
+    /// |effective drive| times the shape's slope at the origin, for a full-scale input: the gain
+    /// D-018 compares with +3 dB (D-089). Folding shapers count their bounded effective drive (D-019).
+    double smallSignalGain() const noexcept { return magnitude(effectiveDrive<Fn>(drive_)) * shaperSlope(); }
+    /// Peak of the output for inputs of peak `inputPeak`: |output gain| x peak of f over
+    /// |x| <= inputPeak |effective drive|, times the DC blocker's peak gain (2) for an asymmetric
+    /// shaper, whose blocker runs inside the stage.
+    double outputPeak(double inputPeak) const noexcept {
+        const double p = magnitude(gain_) * fn_.peak(inputPeak * magnitude(effectiveDrive<Fn>(drive_)));
+        if constexpr (kAsymmetric) return p * HighRateDcBlocker::peakGain();
+        else return p;
     }
 
     void reset() noexcept {
@@ -225,6 +241,8 @@ public:
     }
 
 private:
+    static double magnitude(double v) noexcept { return v < 0.0 ? -v : v; }
+
     struct NoDcBlocker {};
     using DcType = std::conditional_t<kAsymmetric, HighRateDcBlocker, NoDcBlocker>;
 
@@ -253,14 +271,14 @@ public:
     /// True when any stage is asymmetric (each such stage blocks its own DC at the high rate).
     static constexpr bool kHasDcBlocker = (stageIsAsymmetric<Stages>() || ...);
 
-    /// Sets the ADAA order of every stage that has one, except locked stages (orderLocked(): set
-    /// to AdaaOrder::None or locked explicitly). Call before prepare().
+    /// Sets the ADAA order of every stage that has one, except stages locked with lockOrder().
+    /// Explicit: it also moves stages at AdaaOrder::None. Call before prepare().
     void setAdaaOrder(AdaaOrder order) noexcept {
         forEach([order](auto& s) {
             if constexpr (requires { s.setOrder(order); }) {
-                bool locked = false;
-                if constexpr (requires { s.orderLocked(); }) locked = s.orderLocked();
-                if (!locked) s.setOrder(order);
+                bool keep = false;
+                if constexpr (requires { s.orderLocked(); }) keep = s.orderLocked();
+                if (!keep) s.setOrder(order);
             }
         });
     }
@@ -282,8 +300,8 @@ public:
         reset();
     }
 
-    /// Applies a renderer quality: ADAA order on every unlocked shaper (a stage at AdaaOrder::None
-    /// or locked keeps its order, see setAdaaOrder()), then factor and filter family.
+    /// Applies a renderer quality: the preset's ADAA order on every shaper except those at
+    /// AdaaOrder::None or locked (presetsKeepOrder()), then factor and filter family.
     /// prepare(sampleRate, maxBlock) alone selects RenderQuality::Live, the BRIEF 6.2 default
     /// (D-026): reference renderers must pass RenderQuality::Reference explicitly.
     void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live) {
@@ -308,7 +326,8 @@ public:
         apply(sampleRate, maxBlock, qualitySettings(quality, maxDrive));
     }
 
-    /// Applies explicit settings: ADAA order on every unlocked shaper, then factor and filter.
+    /// Applies explicit settings: the ADAA order on every shaper except those at AdaaOrder::None or
+    /// locked (presetsKeepOrder(), as for the quality presets), then factor and filter.
     void prepare(double sampleRate, int maxBlock, const QualitySettings& settings) {
         apply(sampleRate, maxBlock, settings);
     }
@@ -331,12 +350,16 @@ public:
         forEach([](auto& s) { s.reset(); });
     }
 
-    /// Live quality for this group (D-018, D-089): LiveHq when any stage's small-signal gain
-    /// (drive times the shape's slope at the origin) is above +3 dB, else Live. Linear stages and
-    /// stages without smallSignalGain() do not count. Pass it to prepare(); allocation-free.
+    /// Live quality for this group (D-018, D-089): carries the input level (peak 1, 0 dBFS)
+    /// through the stages in order. Each shaper sees eff = level x |drive| x slope; the largest eff
+    /// decides (LiveHq above +3 dB), then level = shaper.outputPeak(level). A linear stage
+    /// multiplies the level by its peakGain(), or declares kPeakGainAtMostUnity. Pass the result
+    /// to prepare(); allocation-free.
     RenderQuality liveQuality() const noexcept {
-        const double g = std::apply([](const Stages&... s) { return std::max({0.0, stageGain(s)...}); }, stages_);
-        return liveQualityForGain(g);
+        double level = 1.0;
+        double worst = 0.0;
+        std::apply([&level, &worst](const Stages&... s) { (visitLevel(s, level, worst), ...); }, stages_);
+        return liveQualityForGain(worst);
     }
 
     /// In place, any n (chunked internally by maxBlock).
@@ -362,11 +385,23 @@ public:
     const Oversampler& oversampler() const noexcept { return os_; }
 
 private:
-    /// A stage's small-signal gain, or 0 for stages without one (linear blocks).
+    /// One step of liveQuality(): shapers record level x small-signal gain and pass their output
+    /// peak on; linear stages scale the level by their peak gain.
     template <typename S>
-    static double stageGain(const S& s) noexcept {
-        if constexpr (requires(const S& t) { t.smallSignalGain(); }) return s.smallSignalGain();
-        else return 0.0;
+    static void visitLevel(const S& s, double& level, double& worst) noexcept {
+        if constexpr (requires(const S& t) {
+                          t.smallSignalGain();
+                          t.outputPeak(1.0);
+                      }) {
+            worst = std::max(worst, level * s.smallSignalGain());
+            level = s.outputPeak(level);
+        } else if constexpr (requires(const S& t) { t.peakGain(); }) {
+            level *= s.peakGain();
+        } else {
+            static_assert(requires { requires S::kPeakGainAtMostUnity; },
+                          "liveQuality(): a non-shaper stage needs peakGain() or "
+                          "static constexpr bool kPeakGainAtMostUnity = true");
+        }
     }
     /// A stage's shaper slope at the origin, or 0 for stages without one (linear blocks).
     template <typename S>
@@ -380,8 +415,16 @@ private:
         return m > 0.0 ? m : 1.0;
     }
 
+    /// Quality presets and explicit settings: the order goes to every shaper except those at
+    /// AdaaOrder::None or locked (presetsKeepOrder()), then factor and filter.
     void apply(double sampleRate, int maxBlock, const QualitySettings& q) {
-        setAdaaOrder(q.order);
+        forEach([order = q.order](auto& s) {
+            if constexpr (requires { s.setOrder(order); }) {
+                bool keep = false;
+                if constexpr (requires { s.presetsKeepOrder(); }) keep = s.presetsKeepOrder();
+                if (!keep) s.setOrder(order);
+            }
+        });
         prepare(sampleRate, maxBlock, q.factor, q.filter);
     }
 

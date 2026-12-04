@@ -13,11 +13,17 @@
 // When x[n] and x[n-2] are ill-conditioned the limit form is used:
 //   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
 // and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
-// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F), and
-// kSmallSignalGain, its slope at the origin: the live renderer counts it as drive when it picks
-// the oversampling factor (D-018, D-089).
+// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F),
+// kSmallSignalGain, its slope at the origin, and peak(a), the largest |f(x)| for |x| <= a. The live
+// renderer counts the slope as drive when it picks the oversampling factor and carries peak()
+// through a group to find the level each stage sees (D-018, D-089). The concept Shape requires all
+// five. The slope is a proxy for how hard a curve is driven: it fails for curves with zero slope
+// at the origin (x^3) or a jump there; such a shape needs its own drive rule before it is added.
 // Shapers are small value types: parameterless ones use static members, parameterised ones
 // (Waveshapers.h, DrawnCurve.h) const members; Adaa1/Adaa2 hold an instance and call through it.
+// For a parameterised shaper kSmallSignalGain is the steepest slope over its parameter range, and
+// an optional member smallSignalGain() gives the slope for the current parameters (D-122); its
+// peak(a) is exact for the current parameters.
 // Optional `static constexpr bool kAsymmetric = true` marks shapers that are not odd, so
 // ShaperStage runs a DC blocker right after them (BRIEF 6.3).
 
@@ -27,6 +33,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -39,6 +46,7 @@ namespace shape {
 struct HardClip {
     static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
+    static double peak(double a) noexcept { return std::min(std::abs(a), 1.0); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         return a <= 1.0 ? 0.5 * x * x : a - 0.5;
@@ -58,6 +66,7 @@ struct Tanh {
     /// 2.2e-8 of the exact ADAA2 output wherever it applies.
     static constexpr bool kAdaa2NearFallback = true;
     static double f(double x) noexcept { return std::tanh(x); }
+    static double peak(double a) noexcept { return std::tanh(std::abs(a)); }
     /// Evaluation paths by |x| (D-019; the reference renderer calls F2 once per oversampled sample,
     /// so this is the hot loop of a 16x ADAA2 render):
     /// |x| > 20: log1p(exp(-2|x|)) < 4.3e-18 is below half an ulp of the other terms of F and F2,
@@ -163,6 +172,8 @@ struct Cubic {
         if (x <= -1.0) return -1.0;
         return 1.5 * x - 0.5 * x * x * x;
     }
+    /// f rises monotonically on [0, 1] (slope 1.5 (1 - x^2)) and is 1 beyond.
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         if (a >= 1.0) return a - 0.375; // continuity at |x| = 1: 0.75 - 0.125 = 0.625 = 1 - 0.375
@@ -186,6 +197,10 @@ struct SineFold {
     static constexpr bool kBoundedDrive = true; // folds grow without bound with drive (D-019)
     static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return std::sin(x); }
+    static double peak(double a) noexcept {
+        const double m = std::abs(a);
+        return m >= 0.5 * std::numbers::pi ? 1.0 : std::sin(m);
+    }
     static double F(double x) noexcept { return -std::cos(x); }
     static double F2(double x) noexcept { return -std::sin(x); }
 };
@@ -204,6 +219,7 @@ struct Overdrive {
         const double g = -std::expm1(-4.0 * std::abs(x));
         return x < 0.0 ? -g : g;
     }
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         return a + 0.25 * std::expm1(-4.0 * a);
@@ -308,6 +324,19 @@ constexpr bool shaperIsAsymmetric() noexcept {
     if constexpr (requires { Fn::kAsymmetric; }) return Fn::kAsymmetric;
     else return false;
 }
+
+/// A memoryless shape usable in ShaperStage: f, its antiderivatives F and F2, the slope at the
+/// origin kSmallSignalGain and the output peak bound peak(a) (see the header comment). The
+/// functions are called through an instance, so static members (parameterless shapes) and const
+/// members (parameterised shapes, whose peak() is exact for their current parameters) both qualify.
+template <typename Fn>
+concept Shape = requires(const Fn& fn, double x) {
+    { fn.f(x) } -> std::convertible_to<double>;
+    { fn.F(x) } -> std::convertible_to<double>;
+    { fn.F2(x) } -> std::convertible_to<double>;
+    { fn.peak(x) } -> std::convertible_to<double>;
+    { Fn::kSmallSignalGain } -> std::convertible_to<double>;
+};
 
 /// Relative epsilon for the ADAA ill-conditioning fallback.
 inline constexpr double kAdaaRelEps = 1.0e-5;

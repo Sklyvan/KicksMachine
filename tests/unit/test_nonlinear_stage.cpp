@@ -1,6 +1,7 @@
 // NonlinearStage: a chain of memoryless shapers (and linear blocks) inside ONE up/down pair.
 // BRIEF 6.2 grouping rule. A bare Oversampler needs the caller's FTZ/DAZ (ScopedNoDenormals);
 // NonlinearStage sets them itself.
+#include "dsp/DcBlocker.h"
 #include "dsp/Denormals.h"
 #include "dsp/NonlinearStage.h"
 #include "TestUtils.h"
@@ -33,6 +34,29 @@ struct RecordingGain {
     void process(float* d, std::size_t n) noexcept {
         for (std::size_t i = 0; i < n; ++i) d[i] *= gain;
     }
+    /// Peak (L-infinity) gain, for NonlinearStage::liveQuality() (D-089).
+    double peakGain() const noexcept { return std::abs(static_cast<double>(gain)); }
+};
+
+/// Shapes missing one member of km::dsp::Shape (negative cases).
+struct NoSlope {
+    static double f(double x) noexcept { return x; }
+    static double F(double x) noexcept { return 0.5 * x * x; }
+    static double F2(double x) noexcept { return x * x * x / 6.0; }
+    static double peak(double a) noexcept { return a; }
+};
+struct NoPeak {
+    [[maybe_unused]] static constexpr double kSmallSignalGain = 1.0;
+    static double f(double x) noexcept { return x; }
+    static double F(double x) noexcept { return 0.5 * x * x; }
+    static double F2(double x) noexcept { return x * x * x / 6.0; }
+};
+
+/// A linear stage that declares itself at most unity peak gain instead of a peakGain() hook.
+struct UnityProbe {
+    static constexpr bool kPeakGainAtMostUnity = true;
+    void reset() noexcept {}
+    void process(float*, std::size_t) noexcept {}
 };
 
 std::vector<float> testSignal(std::size_t n) {
@@ -343,11 +367,13 @@ TEST_CASE("two-argument prepare uses the BRIEF 6.2 defaults and resets every blo
 
 TEST_CASE("a stage set to AdaaOrder::None keeps it under every render quality", "[nonlinear-stage][adaa-lock]") {
     // Shapers inside feedback loops must not use ADAA (BRIEF 6.2): a quality preset must never turn
-    // it back on. Two-argument prepare() applies RenderQuality::Live.
+    // it back on. Two-argument prepare() applies RenderQuality::Live. An explicit group-wide
+    // setAdaaOrder() still applies to every stage that is not locked with lockOrder().
     {
         NonlinearStage<ShaperStage<shape::Tanh>> fb;
         fb.setAdaaOrder(AdaaOrder::None);
-        CHECK(fb.stage<0>().orderLocked());
+        CHECK(fb.stage<0>().presetsKeepOrder());
+        CHECK_FALSE(fb.stage<0>().orderLocked());
         fb.prepare(kSr, 64);
         CHECK(fb.stage<0>().order() == AdaaOrder::None);
         for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
@@ -385,18 +411,36 @@ TEST_CASE("a stage set to AdaaOrder::None keeps it under every render quality", 
         group.prepare(kSr, 64, RenderQuality::Reference);
         CHECK(group.stage<0>().order() == AdaaOrder::First);
         CHECK(group.stage<1>().order() == AdaaOrder::Second);
-        group.setAdaaOrder(AdaaOrder::None); // a group-wide explicit order skips locked stages too
+        group.setAdaaOrder(AdaaOrder::None); // a group-wide explicit order skips locked stages
         CHECK(group.stage<0>().order() == AdaaOrder::First);
         CHECK(group.stage<1>().order() == AdaaOrder::None);
         group.stage<0>().lockOrder(false);
         group.prepare(kSr, 64, RenderQuality::Reference);
         CHECK(group.stage<0>().order() == AdaaOrder::Second);
-        CHECK(group.stage<1>().order() == AdaaOrder::None); // still None: set by the group, so locked
-        // Only the stage itself moves a None stage back to ADAA.
-        group.stage<1>().setOrder(AdaaOrder::First);
-        CHECK_FALSE(group.stage<1>().orderLocked());
+        CHECK(group.stage<1>().order() == AdaaOrder::None); // presets keep a None stage at None
+        // An explicit group-wide order moves a None stage that is not locked.
+        group.setAdaaOrder(AdaaOrder::First);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::First);
+        CHECK_FALSE(group.stage<1>().presetsKeepOrder());
         group.prepare(kSr, 64, RenderQuality::Reference);
         CHECK(group.stage<1>().order() == AdaaOrder::Second);
+    }
+    // setAdaaOrder(None) then setAdaaOrder(First) gives First; a lockOrder()'d None stage stays None.
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> group;
+        group.setAdaaOrder(AdaaOrder::None);
+        group.setAdaaOrder(AdaaOrder::First);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::First);
+        group.stage<1>().setOrder(AdaaOrder::None);
+        group.stage<1>().lockOrder();
+        group.setAdaaOrder(AdaaOrder::Second);
+        CHECK(group.stage<0>().order() == AdaaOrder::Second);
+        CHECK(group.stage<1>().order() == AdaaOrder::None);
+        group.prepare(kSr, 64);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::None);
     }
 }
 
@@ -432,13 +476,18 @@ TEST_CASE("live quality counts each shaper's small-signal gain toward the D-018 
     CHECK(liveQualityFor<shape::Cubic>(1.0f) == RenderQuality::LiveHq); // +3.52 dB
     CHECK(liveQualityFor<shape::Cubic>(0.94f) == RenderQuality::Live);
 
-    // A group runs at the quality its most driven stage needs; linear stages do not count.
+    // A group runs at the quality its most driven stage needs, at the level that reaches it: the
+    // input peak (0 dBFS) carried through every stage (D-089, amended in PR #3 review round 4).
+    // Here the RecordingGain halves the level before the overdrive.
     NonlinearStage<ShaperStage<shape::HardClip>, RecordingGain, ShaperStage<shape::Overdrive>> group;
     group.stage<0>().setDrive(1.0f);
-    group.stage<2>().setDrive(0.3f); // 1.2, +1.6 dB
+    group.stage<2>().setDrive(0.3f); // alone 1.2 (+1.6 dB); in the group 0.5 x 1.2 = 0.6
     CHECK(group.stage<2>().smallSignalGain() == Approx(1.2).epsilon(1e-6));
     CHECK(group.liveQuality() == RenderQuality::Live);
-    group.stage<2>().setDrive(1.0f);
+    group.stage<2>().setDrive(0.7f); // alone 2.8 (LiveHq); in the group 1.4 (+2.92 dB)
+    CHECK(liveQualityFor<shape::Overdrive>(0.7f) == RenderQuality::LiveHq);
+    CHECK(group.liveQuality() == RenderQuality::Live);
+    group.stage<2>().setDrive(1.0f); // in the group 2.0 (+6 dB)
     CHECK(group.liveQuality() == RenderQuality::LiveHq);
     group.prepare(kSr, 64, group.liveQuality());
     CHECK(group.oversampler().factor() == 8);
@@ -446,4 +495,96 @@ TEST_CASE("live quality counts each shaper's small-signal gain toward the D-018 
     group.stage<0>().setDrive(2.0f);
     group.stage<2>().setDrive(0.25f);
     CHECK(group.liveQuality() == RenderQuality::LiveHq); // the hard clip at +6 dB
+}
+
+TEST_CASE("live quality carries the signal level through the chain", "[nonlinear-stage][quality-rule]") {
+    // PR #3 review round 4: the per-stage maximum ignored gain between stages. Both cascades below
+    // returned Live and measured -53.7 and -61.0 dBFS on the D-017 sweep at IIR 4x.
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Overdrive>> chain;
+        chain.stage<0>().setOutputGain(4.0f);
+        chain.stage<1>().setDrive(0.35f); // alone +2.92 dB; after the x4 clipper 5.6 (+15 dB)
+        CHECK(chain.stage<0>().outputGain() == 4.0f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> chain;
+        chain.stage<0>().setOutputGain(4.0f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq); // tanh sees 4 (+12 dB)
+        chain.stage<0>().setOutputGain(-4.0f);
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq); // output gain counts by magnitude
+        chain.stage<0>().setOutputGain(0.25f);
+        chain.stage<1>().setDrive(4.0f); // alone +12 dB, after the 0.25 output 1.0
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        chain.stage<0>().setDrive(0.5f);   // the clipper passes 0.5 x 0.25 = 0.125
+        chain.stage<1>().setDrive(11.0f);  // 1.375, +2.77 dB
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        chain.stage<1>().setDrive(11.4f);  // 1.425
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+    // Saturation bounds the level: a tanh driven to 100 outputs at most 1 times its output gain.
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
+        chain.stage<0>().setDrive(0.01f);
+        chain.stage<0>().setOutputGain(141.0f); // passes 141 x tanh(0.01) = 1.40995
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        chain.stage<0>().setOutputGain(142.0f); // 1.41995
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        CHECK(chain.stage<0>().outputPeak(1.0) == Approx(142.0 * std::tanh(0.01)).epsilon(1e-6));
+        chain.stage<0>().setDrive(100.0f);
+        chain.stage<0>().setOutputGain(1.4f);
+        CHECK(chain.stage<0>().outputPeak(1.0) == Approx(1.4).epsilon(1e-6));
+    }
+    // Linear stages count through peakGain() or declare at most unity peak gain.
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, RecordingGain, UnityProbe, ShaperStage<shape::Tanh>> chain;
+        chain.stage<1>().gain = 3.0f;
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+        chain.stage<1>().gain = 1.4f;
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+    }
+    {
+        // DcBlocker: the L1 norm of its impulse response is exactly 2 (a step of 2 passes whole).
+        DcBlocker dc;
+        CHECK(dc.peakGain() == 2.0);
+        dc.prepare(kSr * 4, 4096);
+        std::vector<float> h(200000, 0.0f);
+        h[0] = 1.0f;
+        dc.process(h.data(), h.size());
+        double l1 = 0.0;
+        for (float v : h) l1 += std::abs(static_cast<double>(v));
+        CHECK(l1 <= 2.0 + 1e-4);
+        CHECK(l1 > 1.9);
+        NonlinearStage<ShaperStage<shape::HardClip>, DcBlocker, ShaperStage<shape::Tanh>> chain;
+        chain.stage<2>().setDrive(0.7f); // 2 x 0.7 = 1.4
+        CHECK(chain.liveQuality() == RenderQuality::Live);
+        chain.stage<2>().setDrive(0.75f); // 1.5
+        CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    }
+}
+
+TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear-stage][quality-rule]") {
+    // ShaperStage requires km::dsp::Shape: f, F, F2, kSmallSignalGain and peak(a), the largest
+    // |f(x)| for |x| <= a, which NonlinearStage::liveQuality() uses to carry the level.
+    static_assert(Shape<shape::HardClip> && Shape<shape::Tanh> && Shape<shape::Cubic> && Shape<shape::SineFold> &&
+                  Shape<shape::Overdrive>);
+    static_assert(!Shape<NoSlope>);
+    static_assert(!Shape<NoPeak>);
+
+    auto check = [](auto shaper, const char* name) {
+        using Fn = decltype(shaper);
+        for (double a : {0.0, 0.05, 0.25, 0.5, 1.0, 1.2, 1.5707963267948966, 2.0, 4.0, 100.0}) {
+            double gridMax = 0.0;
+            for (int i = -20000; i <= 20000; ++i) gridMax = std::max(gridMax, std::abs(Fn::f(a * i / 20000.0)));
+            INFO(name << ", a = " << a << ": peak " << Fn::peak(a) << ", grid max " << gridMax);
+            CHECK(Fn::peak(a) >= gridMax);
+            // The grid misses the true maximum by at most the slope bound times the spacing.
+            CHECK(Fn::peak(a) <= gridMax + Fn::kSmallSignalGain * a / 20000.0 + 1e-15);
+        }
+    };
+    check(shape::HardClip{}, "HardClip");
+    check(shape::Tanh{}, "Tanh");
+    check(shape::Cubic{}, "Cubic");
+    check(shape::SineFold{}, "SineFold");
+    check(shape::Overdrive{}, "Overdrive");
 }

@@ -12,7 +12,8 @@
 // Only `Diode` is asymmetric (kAsymmetric): NonlinearStage adds a DC blocker after it.
 // Every shaper declares kSmallSignalGain, its slope at the origin (D-089); a parameterised one
 // declares the largest slope over its parameter range and reports the slope of its current
-// parameters through smallSignalGain() (D-122).
+// parameters through smallSignalGain() (D-122). Every shaper also gives peak(a), the exact largest
+// |f(x)| for |x| <= a for its current parameters (Shape concept, NonlinearStage::liveQuality()).
 // DECISIONS D-040 (curve definitions) and D-041 (bitcrusher scope).
 
 #include "dsp/Shapers.h"
@@ -110,6 +111,8 @@ struct Atan {
         return 0.5 * (u * u - 1.0) * std::atan(u) + 0.5 * u - 0.5 * u * std::log1p(u * u);
     }
     static double f(double x) noexcept { return std::atan(c * x) / c; }
+    /// Odd and increasing: the value at |a|.
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     /// Closed forms, used for |x| >= 1024 (they cancel near 0, where the series takes over).
     static double FClosed(double x) noexcept { return A(c * x) / (c * c); }
     static double F2Closed(double x) noexcept { return A2(c * x) / (c * c * c); }
@@ -126,6 +129,8 @@ struct Atan {
 struct Algebraic {
     static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return x / std::sqrt(1.0 + x * x); }
+    /// Odd and increasing: the value at |a|.
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     /// sqrt(1 + x^2) - 1, written without cancellation near 0.
     static double FClosed(double x) noexcept {
         const double r = std::sqrt(1.0 + x * x);
@@ -185,6 +190,17 @@ struct Waveshaper {
         }
         return x * x * x / 6.0;
     }
+    /// Every curve is odd and non-decreasing: the curve's own peak.
+    double peak(double a) const noexcept {
+        switch (curve) {
+        case Curve::Tanh: return Tanh::peak(a);
+        case Curve::Atan: return Atan::peak(a);
+        case Curve::Algebraic: return Algebraic::peak(a);
+        case Curve::Cubic: return Cubic::peak(a);
+        case Curve::HardClip: return HardClip::peak(a);
+        }
+        return std::abs(a);
+    }
 
     Curve curve = Curve::Tanh;
 };
@@ -205,6 +221,11 @@ struct Diode {
     double f(double x) const noexcept { return x >= 0.0 ? std::tanh(x) : std::tanh(a * x) / a; }
     double F(double x) const noexcept { return x >= 0.0 ? Tanh::F(x) : Tanh::F(a * x) / (a * a); }
     double F2(double x) const noexcept { return x >= 0.0 ? Tanh::F2(x) : Tanh::F2(a * x) / (a * a * a); }
+    /// Increasing: the larger of the two ends, |f(-m)| = tanh(a m) / a >= tanh(m) for a <= 1.
+    double peak(double x) const noexcept {
+        const double m = std::abs(x);
+        return std::max(std::tanh(m), std::tanh(a * m) / a);
+    }
 
     double a = 0.6;
 };
@@ -217,6 +238,8 @@ struct HalfSine {
     static constexpr double kSmallSignalGain = c; // +3.92 dB
 
     static double f(double x) noexcept { return std::abs(x) <= 1.0 ? std::sin(c * x) : detail::sgn(x); }
+    /// Odd and non-decreasing: the value at |a| (1 from the knee on).
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     /// (1 - cos(c s)) / c = 2 sin^2(c s / 2) / c for s = |x| <= 1; 1/c + (s - 1) beyond (even).
     static double F(double x) noexcept {
         const double s = std::abs(x);
@@ -265,6 +288,9 @@ struct Inflator {
         const double wet = s < 1.0 ? s * (k1_ + s * (k2_ + s * (k3_ + s * k4_))) : 1.0;
         return (1.0 - e_) * HardClip::f(x) + e_ * detail::sgn(x) * wet;
     }
+    /// Odd and non-decreasing for every curve and effect (g' >= 0 on [0, 1], zero at the knee):
+    /// the value at |a|.
+    double peak(double a) const noexcept { return f(std::abs(a)); }
     double F(double x) const noexcept { return (1.0 - e_) * HardClip::F(x) + e_ * G(std::abs(x)); }
     double F2(double x) const noexcept {
         const double g = G2(std::abs(x));
@@ -344,6 +370,14 @@ struct Wavefolder {
             F = s.Phi1(w);
         }
         Gp_ = G; // integral of F over one period: F2 drifts by Gp per period
+        peak_ = f(1.0);
+    }
+
+    /// Odd; rises from 0 to its peak 1 - h/2 at x = 1 (rising edge, then the rounded corner), and
+    /// every later fold stays within that peak: the value at |a| up to 1, the peak beyond.
+    double peak(double a) const noexcept {
+        const double m = std::abs(a);
+        return m < 1.0 ? f(m) : peak_;
     }
 
     double f(double x) const noexcept {
@@ -382,6 +416,7 @@ private:
 
     Seg seg_[kSegs]{};
     double Gp_ = 0.0;
+    double peak_ = 1.0;
 };
 
 /// Bitcrusher pre-quantiser: f = Q(clamp(x, -1, 1)), Q(v) = round(v L) / L, L = 2^(bits - 1)
@@ -417,6 +452,8 @@ struct Bitcrusher {
     }
 
     double f(double x) const noexcept { return quant(std::clamp(x, -1.0, 1.0)); }
+    /// Odd (rounding half away from zero) and non-decreasing: the value at |a|.
+    double peak(double a) const noexcept { return f(std::abs(a)); }
     double F(double x) const noexcept {
         const double s = std::abs(x);
         if (s <= 1.0) {

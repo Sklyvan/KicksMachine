@@ -80,6 +80,17 @@ public:
         return std::max(l < 0.0 ? -l : l, r < 0.0 ? -r : r);
     }
 
+    /// Exact largest |f(x)| for |x| <= a: the table is piecewise linear between nodes, so the
+    /// maximum sits at a node inside [-a, a] (peakWithin_, a running maximum outwards from the
+    /// origin) or at +-a. Beyond +-1 the end values hold, so a >= 1 reads the whole table.
+    double peak(double a) const noexcept {
+        const double m = a < 0.0 ? -a : a;
+        if (!(m < 1.0)) return peakWithin_.back();
+        const auto k = static_cast<std::size_t>(m / kStep); // exact: kStep is a power of two
+        const double l = f(-m), r = f(m);
+        return std::max({peakWithin_[k], l < 0.0 ? -l : l, r < 0.0 ? -r : r});
+    }
+
     double f(double x) const noexcept {
         if (x > -1.0 && x < 1.0) {
             const Node& n = node(x);
@@ -123,6 +134,8 @@ private:
     void integrate() noexcept;
 
     std::array<Node, kIntervals + 1> n_{};
+    /// peakWithin_[k]: largest |f| over the nodes within k intervals of the origin.
+    std::array<double, kIntervals / 2 + 1> peakWithin_{};
     double maxBreak_ = 0.0;
 };
 
@@ -206,6 +219,8 @@ struct LutCurve {
 
     double f(double x) const noexcept { return table ? table->f(x) : x; }
     double F(double x) const noexcept { return table ? table->F(x) : 0.5 * x * x; }
+    /// Exact largest |f(x)| for |x| <= a over the current table (identity: |a|).
+    double peak(double a) const noexcept { return table ? table->peak(a) : (a < 0.0 ? -a : a); }
     double F2(double x) const noexcept { return table ? table->F2(x) : x * x * x / 6.0; }
 };
 
@@ -244,12 +259,17 @@ public:
     AdaaOrder order() const noexcept { return stage_.order(); }
     void lockOrder(bool locked = true) noexcept { stage_.lockOrder(locked); }
     bool orderLocked() const noexcept { return stage_.orderLocked(); }
+    bool presetsKeepOrder() const noexcept { return stage_.presetsKeepOrder(); }
     void setDrive(float drive) noexcept { stage_.setDrive(drive); }
     /// Slope at the origin of the current table, and that times the drive (D-089, D-122). The live
     /// renderer still runs groups with kinked drawn curves in LiveHq (D-044, maxSlopeBreak()).
     double shaperSlope() const noexcept { return stage_.shaperSlope(); }
     double smallSignalGain() const noexcept { return stage_.smallSignalGain(); }
     void setOutputGain(float gain) noexcept { stage_.setOutputGain(gain); }
+    float outputGain() const noexcept { return stage_.outputGain(); }
+    /// Output peak bound for inputs of peak `inputPeak` over the table the stage holds (the newest
+    /// one it acquired; setSource() and every process() call refresh it), DC blocker included.
+    double outputPeak(double inputPeak) const noexcept { return stage_.outputPeak(inputPeak); }
     int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
     /// Rate the stage runs at: prepares the DC blocker that follows the (asymmetric) curve.
     void prepare(double rate, int maxBlock) noexcept { stage_.prepare(rate, maxBlock); }
