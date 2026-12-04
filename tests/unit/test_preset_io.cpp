@@ -199,7 +199,10 @@ TEST_CASE("presets never carry paths, file names or audio", "[presets][privacy]"
 
 TEST_CASE("JSON parser handles escapes, numbers and nesting strictly", "[presets][json]") {
     json::Value v;
-    REQUIRE(json::parse(R"({"s": "a\"b\\c\n\u00e9\ud83d\ude00", "n": [-0.5, 1e3, 0, 12345678901]})", v).ok);
+    // Hoisted out of REQUIRE: MSVC's traditional preprocessor mis-tokenises a raw string inside a
+    // stringizing macro argument (C2017). Same bytes as before.
+    const char* const text = R"({"s": "a\"b\\c\n\u00e9\ud83d\ude00", "n": [-0.5, 1e3, 0, 12345678901]})";
+    REQUIRE(json::parse(text, v).ok);
     CHECK(v.get("s")->asString() == "a\"b\\c\n\xC3\xA9\xF0\x9F\x98\x80");
     CHECK(v.get("n")->at(0).asNumber() == -0.5);
     CHECK(v.get("n")->at(1).asNumber() == 1000.0);
