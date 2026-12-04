@@ -672,8 +672,8 @@ TEST_CASE("kick-band aliasing of a diode into a hard clip does not get worse (BL
     // Behind a diode at asymmetry 0.5 the unity clipper clips (the diode stage's DC blocker shifts
     // its output past 1), so the group runs 16x (D-124). It misses the -80 dBFS kick-band gate from
     // drive 63.1 up even at 16x: a pre-existing shortfall of multi-shaper chains that no gate saw
-    // before PR #7 round 4 (docs/BLOCKERS.md, P3-DSP-026E). Until it is fixed this pins today's
-    // worst per drive so it cannot get worse; the -80 dBFS gate stands as the target.
+    // before PR #7 round 4 (docs/BLOCKERS.md, NOTE multi-shaper chains). Until it is fixed this
+    // pins today's worst per drive so it cannot get worse; the -80 dBFS gate stands as the target.
     ratchet<DiodeClip>({"[diode asymmetry 0.5, hard clip]", 16}, "kick band", kickBandBins(), kRatchetDiodeClipKick,
                        diodeClipSetup);
 }

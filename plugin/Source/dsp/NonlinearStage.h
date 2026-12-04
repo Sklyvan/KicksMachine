@@ -75,8 +75,10 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// (drive 16.01): BM_WorstCaseKick2s runs four reference groups of every shaper type and fails
 /// above a 120 ms shaper share of the 150 ms budget per 2 s kick (D-022). The tanh family's
 /// noisy flat tops broke it at 16x (up to 138 ms), so the shape-aware qualitySettingsFor keeps the
-/// reference at FIR 8x for groups of only that family (D-121; 71 ms at worst). Worst measured
-/// since: 111 ms, best of 11, four waveshaper atan groups each fed flat tops under noise.
+/// reference at FIR 8x for groups of only that family (D-121; 71 ms at worst). The per-stage
+/// qualitySettingsForStages (D-124) also exempts shapers that stay linear (a clipper behind a
+/// tanh), and a group can opt in (D-126). Gate method (D-125): thread CPU time, best of 11,
+/// re-measured before a case counts as over. Still over: [diode 0.5, hard clip] at 16x (BLOCKERS).
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
 
