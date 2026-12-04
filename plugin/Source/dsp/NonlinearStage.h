@@ -226,6 +226,8 @@ public:
     /// The current shape's 8x switch level (D-089): LiveHq when input level x smallSignalGain()
     /// exceeds it.
     double liveHqSwitchLevel() const noexcept { return km::dsp::liveHqSwitchLevel(fn_); }
+    /// The current shape keeps reference FIR 8x above drive 16 (D-121).
+    bool referenceFir8xAtHighDrive() const noexcept { return km::dsp::referenceFir8xAtHighDrive(fn_); }
     /// Peak of the output for inputs of peak `inputPeak`: |output gain| x peak of f over
     /// |x| <= inputPeak |effective drive|, times the DC blocker's peak gain (2) for an asymmetric
     /// shaper, whose blocker runs inside the stage.
@@ -358,11 +360,13 @@ public:
     /// when the level carried through the group as in liveQuality(), with every shaper at maxDrive
     /// (current parameters and output gains), drives any shaper above its switch level. The 16x
     /// threshold stays on the drive itself (D-019). Pass the result to prepare(sampleRate,
-    /// maxBlock, settings).
+    /// maxBlock, settings). Reference: FIR 8x instead of 16x above drive 16 when every shaper of the
+    /// group opts in (the tanh family, D-121); linear stages do not count.
     QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
         QualitySettings s = qualitySettings(quality, maxDrive);
         const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
         if (quality == RenderQuality::Live && s.factor == 4 && (anyStageOverAt(d) || carriedHqAt(d))) s.factor = 8;
+        if (quality == RenderQuality::Reference && s.factor == 16 && everyShaperKeepsReference8x()) s.factor = 8;
         return s;
     }
 
@@ -449,6 +453,20 @@ private:
         } else {
             visitLevel(s, level, hq);
         }
+    }
+    /// True when the group has a shaper and every shaper keeps reference FIR 8x above drive 16
+    /// (D-121). A shaper stage without referenceFir8xAtHighDrive() does not.
+    bool everyShaperKeepsReference8x() const noexcept {
+        bool any = false, all = true;
+        forEachConst([&any, &all](const auto& s) {
+            if constexpr (requires { s.smallSignalGain(); }) {
+                any = true;
+                bool ok = false;
+                if constexpr (requires { s.referenceFir8xAtHighDrive(); }) ok = s.referenceFir8xAtHighDrive();
+                all = all && ok;
+            }
+        });
+        return any && all;
     }
     /// True when any shaper on its own (full-scale input) at nominal drive `drive` is above its
     /// switch level: the per-stage slope rule (D-089, D-122). Linear stages do not count.

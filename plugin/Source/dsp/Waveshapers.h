@@ -163,6 +163,8 @@ struct Waveshaper {
     void setCurve(Curve c) noexcept { curve = c; }
     /// ADAA2 near-region fallback (D-120) for the tanh curve only; the other curves keep the eager form.
     bool adaa2NearFallback() const noexcept { return curve == Curve::Tanh; }
+    /// Reference FIR 8x above drive 16 (D-121) for the tanh curve only.
+    bool referenceFir8xAtHighDrive() const noexcept { return curve == Curve::Tanh; }
     /// Slope at the origin of the current curve.
     double smallSignalGain() const noexcept {
         return curve == Curve::Cubic ? Cubic::kSmallSignalGain : 1.0; // tanh, atan, algebraic, hard clip: 1
@@ -227,6 +229,8 @@ struct Diode {
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold; // C2
     /// ADAA2 near-region fallback (D-120): sup|f''| * max(1, x^2) = 0.7698 / a, at most 3.85.
     static constexpr bool kAdaa2NearFallback = true;
+    /// Reference FIR 8x above drive 16 (D-121): both halves are tanh curves, measured at every asymmetry.
+    static constexpr bool kReferenceFir8xAtHighDrive = true;
 
     /// asymmetry in [0, 1]: 0 is a symmetric tanh, 1 lets the negative half reach -5.
     void setAsymmetry(double asymmetry) noexcept { a = 1.0 - 0.8 * std::clamp(asymmetry, 0.0, 1.0); }

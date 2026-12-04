@@ -74,6 +74,8 @@ struct Tanh {
     /// ADAA2 uses the near-region fallback (D-120): |f''| <= 0.7698, so f at the centroid is within
     /// 2.2e-8 of the exact ADAA2 output wherever it applies.
     static constexpr bool kAdaa2NearFallback = true;
+    /// The reference renderer keeps FIR 8x above drive 16 (D-121, measured kick-band margin).
+    static constexpr bool kReferenceFir8xAtHighDrive = true;
     static double f(double x) noexcept { return std::tanh(x); }
     static double peak(double a) noexcept { return std::tanh(std::abs(a)); }
     /// Evaluation paths by |x| (D-019; the reference renderer calls F2 once per oversampled sample,
@@ -372,6 +374,18 @@ template <typename Fn>
 bool adaa2NearFallback(const Fn& fn) noexcept {
     if constexpr (requires(const Fn& f) { f.adaa2NearFallback(); }) return fn.adaa2NearFallback();
     else return adaa2MayUseNear<Fn>();
+}
+
+/// Whether the reference renderer may keep FIR 8x above drive 16 for this shaper (DECISIONS D-121):
+/// a shaper opts in with `static constexpr bool kReferenceFir8xAtHighDrive = true` or, when it
+/// depends on its parameters, with a member `bool referenceFir8xAtHighDrive() const`. Only curves
+/// whose kick-band aliasing at FIR 8x is measured below -80 dBFS up to +48 dB qualify (the tanh
+/// family, test_aliasing_kick_band.cpp); every other shaper keeps D-019's 16x.
+template <typename Fn>
+bool referenceFir8xAtHighDrive(const Fn& fn) noexcept {
+    if constexpr (requires(const Fn& f) { f.referenceFir8xAtHighDrive(); }) return fn.referenceFir8xAtHighDrive();
+    else if constexpr (requires { Fn::kReferenceFir8xAtHighDrive; }) return Fn::kReferenceFir8xAtHighDrive;
+    else return false;
 }
 
 /// True when a and b are too close for a divided difference (relative epsilon rule).

@@ -267,8 +267,10 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 
 // ---- Reference budget gate for the shaper groups of one 2 s kick (BRIEF 9b; DECISIONS D-022).
 // Every shaper type (each waveshaper curve separately, the diode at asymmetry 0.5 and 1, the drawn
-// curve) runs as FOUR identical reference groups, each in its own oversampling pair with the
-// drive-aware policy, on a kick-like 400 Hz to 50 Hz sweep in 128-sample blocks; the mixed chain
+// curve) runs as FOUR identical reference groups, each in its own oversampling pair prepared with
+// the shape-aware settings the renderers apply (NonlinearStage::qualitySettingsFor: D-019 with
+// D-089, D-122 and D-121, so the tanh family runs reference FIR 8x above drive 16), on a kick-like
+// 400 Hz to 50 Hz sweep in 128-sample blocks; the mixed chain
 // of BM_ShaperChainKick2s is one more case. Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
 // above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
 // fast-path switch at 20). Arg 2: input, 0 full scale with the groups in series (each fed the
@@ -371,7 +373,7 @@ double runFour(benchmark::State& state, Setup setup, double drive, RenderQuality
     std::array<Group, 4> g;
     for (auto& s : g) {
         setup(s);
-        s.prepare(48000.0, 128, q, drive);
+        s.prepare(48000.0, 128, s.qualitySettingsFor(q, drive)); // the renderers' shape-aware settings
     }
     const std::vector<float> kick = gateInput(input);
     std::vector<float> buf(kick.size());
@@ -468,10 +470,10 @@ double runCase(benchmark::State& state, int c, double drive, RenderQuality q, in
         g2.stage<0>().setDrive(static_cast<float>(drive));
         g3.stage<0>().setDrive(static_cast<float>(drive));
         g4.stage<0>().setDrive(static_cast<float>(drive));
-        g1.prepare(48000.0, 128, q, drive);
-        g2.prepare(48000.0, 128, q, drive);
-        g3.prepare(48000.0, 128, q, drive);
-        g4.prepare(48000.0, 128, q, drive);
+        g1.prepare(48000.0, 128, g1.qualitySettingsFor(q, drive));
+        g2.prepare(48000.0, 128, g2.qualitySettingsFor(q, drive));
+        g3.prepare(48000.0, 128, g3.qualitySettingsFor(q, drive));
+        g4.prepare(48000.0, 128, g4.qualitySettingsFor(q, drive));
         const std::vector<float> kick = gateInput(input);
         std::vector<float> buf(kick.size());
         const auto run = [&buf](auto& group) {
