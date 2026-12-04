@@ -325,7 +325,7 @@ std::vector<float> kickInput(double amp) {
 
 // Flat-topped inputs: inputs 3 to 12. (input - 3) / 5 picks the top level (0: 1.0, 1: 0.2) and
 // (input - 3) % 5 the noise floor (-100, -90, -80, -70, -60 dBFS peak). The sweep is driven 4x into
-// a hard clip at the top level (flat for about 84% of each period), plus seeded white noise,
+// a hard clip at the top level (flat for about 84% of each period), plus seeded noise,
 // uniform in [-a, a] with a the noise floor.
 constexpr int kFirstFlatInput = 3;
 constexpr int kFlatInputCount = 10;

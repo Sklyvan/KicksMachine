@@ -71,9 +71,10 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// 16x (D-019): the kick-band gate needs it for live, and it buys the reference renderer about
 /// 20 dB of margin in the 20 kHz band at extreme drive. The cost sits just above the threshold
 /// (drive 16.01): BM_WorstCaseKick2s runs four reference groups of every shaper type and fails
-/// above a 120 ms shaper share of the 150 ms budget per 2 s kick (D-022). Worst measured: 109 ms,
-/// best of 11, four diode groups each fed a full-scale input (169 ms for four waveshaper tanh
-/// groups in series before D-022).
+/// above a 120 ms shaper share of the 150 ms budget per 2 s kick (D-022). The tanh family's
+/// noisy flat tops broke it at 16x (up to 138 ms), so the shape-aware qualitySettingsFor keeps the
+/// reference at FIR 8x for groups of only that family (D-121; 71 ms at worst). Worst measured
+/// since: 111 ms, best of 11, four waveshaper atan groups each fed flat tops under noise.
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
 
