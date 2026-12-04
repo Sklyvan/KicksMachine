@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -274,6 +275,75 @@ TEST_CASE("pitching up adds every base sample's taps in base-sample order, bit f
                 }
                 INFO(taps << " taps, ratio " << ratio << ", seed " << seed << ": first mismatch at " << firstBad);
                 CHECK(mismatches == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("a non-finite base sample does not survive a restart", "[repitch]") {
+    // The aligned scatter (D-112) also writes the padding lanes around a base sample's taps, up to
+    // batch width - 1 slots before the first tap and after the last. They add 0 * v, which is NaN
+    // when v is infinite. start() must clear every slot the previous run can have touched, so a
+    // restarted repitcher plays exactly what a fresh one plays (BRIEF 6.3 determinism).
+    auto signal = [](std::int64_t j) {
+        const auto t = static_cast<double>(j);
+        return static_cast<float>(0.5 * std::sin(0.021 * t) + 0.25 * std::sin(1.3 * t + 0.5));
+    };
+    constexpr std::size_t kOut = 1500;
+    const float inf = std::numeric_limits<float>::infinity();
+    for (const SincKernel* k : {&SincKernel::live(), &SincKernel::reference()}) {
+        for (double ratio : {1.5, 2.0, 2.9, 4.0}) {
+            std::vector<float> fresh(kOut);
+            {
+                Repitcher r;
+                r.setKernel(k);
+                r.start(ratio);
+                std::int64_t pos = 0;
+                auto src = [&](float* dst, std::size_t m) {
+                    for (std::size_t i = 0; i < m; ++i) dst[i] = signal(pos++);
+                };
+                r.process(src, fresh.data(), kOut);
+            }
+            REQUIRE(std::all_of(fresh.begin(), fresh.end(), [](float x) { return std::isfinite(x); }));
+            const auto half = static_cast<double>(k->taps() / 2);
+            // The first run turns infinite from base sample J on, so the last base samples it
+            // scattered are infinite. It stops at several points around J's taps, with and without
+            // work ahead (prefetch), and restarts on a finite source.
+            for (std::int64_t J : {301, 302, 303, 304, 517}) {
+                const double u = static_cast<double>(J) / ratio;
+                for (double stopAt : {u - 0.5 * half, u + 5.0, u + 40.0}) {
+                    for (bool ahead : {false, true}) {
+                        Repitcher r;
+                        r.setKernel(k);
+                        r.start(ratio);
+                        std::int64_t pos = 0;
+                        auto bad = [&](float* dst, std::size_t m) {
+                            for (std::size_t i = 0; i < m; ++i, ++pos) dst[i] = pos >= J ? inf : signal(pos);
+                        };
+                        std::vector<float> y(static_cast<std::size_t>(stopAt));
+                        r.process(bad, y.data(), y.size());
+                        if (ahead) r.prefetch(bad, 300);
+                        r.start(ratio);
+                        pos = 0;
+                        auto good = [&](float* dst, std::size_t m) {
+                            for (std::size_t i = 0; i < m; ++i) dst[i] = signal(pos++);
+                        };
+                        std::vector<float> z(kOut);
+                        r.process(good, z.data(), kOut);
+                        std::size_t mismatches = 0, nonFinite = 0, firstBad = kOut;
+                        for (std::size_t i = 0; i < kOut; ++i) {
+                            if (!std::isfinite(z[i])) ++nonFinite;
+                            if (std::bit_cast<std::uint32_t>(z[i]) != std::bit_cast<std::uint32_t>(fresh[i])) {
+                                if (mismatches++ == 0) firstBad = i;
+                            }
+                        }
+                        INFO(k->taps() << " taps, ratio " << ratio << ", infinite from base sample " << J
+                                       << ", restart after " << y.size() << " outputs" << (ahead ? " and a prefetch" : "")
+                                       << ": first mismatch at " << firstBad);
+                        CHECK(nonFinite == 0);
+                        CHECK(mismatches == 0);
+                    }
+                }
             }
         }
     }
