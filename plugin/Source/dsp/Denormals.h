@@ -24,13 +24,10 @@
 #define KM_HAS_ARM64_FPCR 1
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
-#ifndef ARM64_SYSREG // encoding used by _ReadStatusReg / _WriteStatusReg (winnt.h, arm64intr.h)
-#define ARM64_SYSREG(op0, op1, crn, crm, op2)                                                       \
-    ((((op0) & 1) << 14) | (((op1) & 7) << 11) | (((crn) & 15) << 7) | (((crm) & 15) << 3) | ((op2) & 7))
-#endif
-#ifndef ARM64_FPCR
-#define ARM64_FPCR ARM64_SYSREG(3, 3, 4, 4, 0) // FPCR is S3_3_C4_C4_0
-#endif
+// FPCR (S3_3_C4_C4_0) in the _ReadStatusReg / _WriteStatusReg encoding: the SDK's
+// ARM64_SYSREG(3, 3, 4, 4, 0) is 0x5A20. A private name, so winnt.h or arm64intr.h defining
+// ARM64_SYSREG / ARM64_FPCR before or after this header cannot collide with it (MSVC C4005).
+#define KM_ARM64_FPCR 0x5A20
 #endif
 #else
 #define KM_HAS_ARM64_FPCR 0
@@ -52,8 +49,8 @@ using Word = std::uint64_t;
 inline constexpr bool kAvailable = true;
 inline constexpr Word kFlushBits = Word{1} << 24; // FZ
 #if defined(_MSC_VER) && !defined(__clang__)
-inline Word read() noexcept { return static_cast<Word>(_ReadStatusReg(ARM64_FPCR)); }
-inline void write(Word w) noexcept { _WriteStatusReg(ARM64_FPCR, static_cast<__int64>(w)); }
+inline Word read() noexcept { return static_cast<Word>(_ReadStatusReg(KM_ARM64_FPCR)); }
+inline void write(Word w) noexcept { _WriteStatusReg(KM_ARM64_FPCR, static_cast<__int64>(w)); }
 #else
 inline Word read() noexcept {
     Word w = 0;
