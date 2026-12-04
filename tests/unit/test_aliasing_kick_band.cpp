@@ -498,3 +498,142 @@ TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)"
     mild.stage<1>().setDrive(2.0f);
     CHECK(mild.qualitySettingsForStages(RenderQuality::Live).factor == 8);
 }
+
+TEST_CASE("a group opted in keeps reference FIR 8x above drive 16 (D-126)", "[aliasing][policy]") {
+    // D-121 extended to one group layout only (orchestrator decision, PR #7 round 4): the engine
+    // opts a group in when its layout is in the kick-band gate and the 8x ratchet below. Today:
+    // [waveshaper atan, unity hard clip]. Off by default; live and the NaN fail-safe unchanged.
+    NonlinearStage<ShaperStage<shape::Waveshaper>, ShaperStage<shape::HardClip>> g;
+    shape::Waveshaper atanCurve;
+    atanCurve.setCurve(shape::Waveshaper::Curve::Atan);
+    g.stage<0>().setShaper(atanCurve);
+    g.stage<0>().setDrive(16.01f);
+    CHECK_FALSE(g.referenceFir8xAtHighDrive());
+    CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    CHECK(g.qualitySettingsFor(RenderQuality::Reference, 16.01).factor == 16);
+    g.setReferenceFir8xAtHighDrive(true);
+    CHECK(g.referenceFir8xAtHighDrive());
+    for (float d : {16.01f, 63.1f, 251.2f}) {
+        g.stage<0>().setDrive(d);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Reference).filter == OversamplingFilter::ReferenceFir);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Reference).order == AdaaOrder::Second);
+        CHECK(g.qualitySettingsFor(RenderQuality::Reference, d).factor == 8);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Live).factor == 16);
+        CHECK(g.qualitySettingsForStages(RenderQuality::LiveHq).factor == 16);
+        CHECK(g.qualitySettingsFor(RenderQuality::Live, d).factor == 16);
+    }
+    g.stage<0>().setOutputGain(std::numeric_limits<float>::quiet_NaN()); // fail safe wins
+    CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    g.stage<0>().setOutputGain(1.0f);
+    g.setReferenceFir8xAtHighDrive(false);
+    CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    // The drive-only policy is unchanged.
+    CHECK(qualitySettings(RenderQuality::Reference, 63.1).factor == 16);
+}
+
+// ---- Multi-shaper groups at the per-stage reference factor, and the 8x ratchet (D-121, D-124) ----
+
+namespace {
+
+struct GroupCase {
+    std::string name;
+    int factor; // expected reference factor above drive 16
+};
+
+/// Sweeps `bins` through a group set up by `setup(group, drive)` and prepared with
+/// qualitySettingsForStages(Reference); checks the factor, CHECKs every tone below `limit` (when
+/// finite) and returns the worst tone.
+template <typename Group, typename Setup>
+Worst groupSweep(const GroupCase& c, double drive, Setup& setup, const std::vector<std::size_t>& bins, double limit) {
+    Group g;
+    setup(g, drive);
+    const QualitySettings s = g.qualitySettingsForStages(RenderQuality::Reference);
+    REQUIRE(s.factor == c.factor);
+    g.prepare(kSr, static_cast<int>(kBlock), s);
+    REQUIRE(g.oversampler().factor() == c.factor);
+    REQUIRE(g.oversampler().filter() == OversamplingFilter::ReferenceFir);
+
+    Worst w;
+    std::vector<float> x(kSettle + kFrame);
+    for (std::size_t bin : bins) {
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
+                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
+        g.reset();
+        for (std::size_t i = 0; i < x.size(); i += kBlock) g.process(x.data() + i, std::min(kBlock, x.size() - i));
+        const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+        const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
+        INFO(c.name << ", reference " << c.factor << "x (per stage), drive " << drive << ", tone " << hz << " Hz: " << a
+                    << " dBFS aliased");
+        if (limit < 0.0) CHECK(a < limit);
+        if (a > w.dbfs) w = {a, hz};
+    }
+    return w;
+}
+
+template <typename Group, typename Setup>
+void groupKickGate(const GroupCase& c, Setup setup) {
+    std::ostringstream summary;
+    summary << c.name << " kick band, reference " << c.factor << "x (per stage), worst dBFS:";
+    for (double d : kAbove16) {
+        const Worst w = groupSweep<Group>(c, d, setup, kickBandBins(), kReferenceLimit);
+        summary << " drive " << d << " " << std::round(w.dbfs * 10.0) / 10.0 << " @ " << std::round(w.hz) << " Hz;";
+    }
+    WARN(summary.str());
+}
+
+/// Ratchet: the 1 to 20 kHz sweep (D-017 tones) above drive 16 must not get worse than today's
+/// measured worst per drive (`bounds`, dBFS, kAbove16 order). Printed per drive.
+template <typename Group, typename Setup>
+void ratchet8x(const GroupCase& c, const std::array<double, 5>& bounds, Setup setup) {
+    std::ostringstream summary;
+    summary << c.name << " 1 to 20 kHz, reference " << c.factor << "x, worst dBFS (bound):";
+    for (std::size_t i = 0; i < kAbove16.size(); ++i) {
+        const Worst w = groupSweep<Group>(c, kAbove16[i], setup, km::test::sweepBins(kSr, kFrame), 0.0);
+        INFO(c.name << ", drive " << kAbove16[i] << ": worst " << w.dbfs << " dBFS at " << w.hz << " Hz, bound "
+                    << bounds[i]);
+        CHECK(w.dbfs <= bounds[i]);
+        summary << " drive " << kAbove16[i] << " " << std::round(w.dbfs * 100.0) / 100.0 << " @ " << std::round(w.hz)
+                << " Hz (" << bounds[i] << ");";
+    }
+    WARN(summary.str());
+}
+
+using TanhClip = NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>>;
+using DiodeClip = NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::HardClip>>;
+using WsClip = NonlinearStage<ShaperStage<shape::Waveshaper>, ShaperStage<shape::HardClip>>;
+
+auto tanhClipSetup = [](TanhClip& g, double d) { g.stage<0>().setDrive(static_cast<float>(d)); };
+auto diodeClipSetup = [](DiodeClip& g, double d) {
+    shape::Diode half;
+    half.setAsymmetry(0.5);
+    g.stage<0>().setShaper(half);
+    g.stage<0>().setDrive(static_cast<float>(d));
+};
+auto atanClipSetup = [](WsClip& g, double d) {
+    shape::Waveshaper w;
+    w.setCurve(shape::Waveshaper::Curve::Atan);
+    g.stage<0>().setShaper(w);
+    g.stage<0>().setDrive(static_cast<float>(d));
+    g.setReferenceFir8xAtHighDrive(true); // D-126
+};
+
+template <typename Fn>
+auto singleSetup(Fn fn) {
+    return [fn](NonlinearStage<ShaperStage<Fn>>& g, double d) {
+        g.template stage<0>().setShaper(fn);
+        g.template stage<0>().setDrive(static_cast<float>(d));
+    };
+}
+
+} // namespace
+
+TEST_CASE("kick-band aliasing of multi-shaper groups at the per-stage reference factor (D-124, D-126)",
+          "[aliasing][sweep][kick-band]") {
+    // The PR #7 round-4 groups: each first stage at drives 16.01 to +48 dB into a unity hard clip.
+    groupKickGate<TanhClip>({"[tanh, hard clip]", 8}, tanhClipSetup);
+    groupKickGate<DiodeClip>({"[diode asymmetry 0.5, hard clip]", 8}, diodeClipSetup);
+    groupKickGate<WsClip>({"[waveshaper atan, hard clip] opted in", 8}, atanClipSetup);
+}
+
