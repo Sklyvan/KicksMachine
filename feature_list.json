@@ -858,7 +858,7 @@
         "Reference-quality sweep aliasing improves by at least 6 dB over ADAA1 for each shaper",
         "Selecting live quality never instantiates the ADAA2 path (unit test on quality enum)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-014",
@@ -952,7 +952,7 @@
         "ctest -L aliasing passes for hard, soft and overdrive shapers in both quality modes",
         "CI job runs the same test and fails the PR on regression"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-020",
