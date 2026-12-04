@@ -12,6 +12,8 @@ add_executable(km_tests
     unit/test_aliasing.cpp
     unit/test_block_interface.cpp
     unit/test_fp_determinism.cpp
+    unit/test_denormals.cpp
+    unit/test_dc_blocker.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)

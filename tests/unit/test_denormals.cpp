@@ -1,0 +1,247 @@
+// P1-DSP-002: scoped FTZ/DAZ guard (dsp/Denormals.h, BRIEF 6.3, D-154).
+//
+// 1. A decaying 1e-38 feedback tail processed under the guard costs at most 10x a run on a normal
+//    signal. Timing is the median of several interleaved runs over a generous sample count, and
+//    each run is far longer than the clock resolution, so the gate does not flake on CI.
+// 2. The guard restores the previous MXCSR (x86) or FPCR (arm64) state on scope exit, from a
+//    clean state, from an FTZ-only state and with nested guards.
+// 3. Every block process() call holds the guard itself (D-154): a subnormal input never reaches a
+//    block's feedback state, even when the caller holds no guard.
+
+#include "dsp/DcBlocker.h"
+#include "dsp/Denormals.h"
+#include "dsp/Envelope.h"
+#include "dsp/Shapers.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+using namespace km::dsp;
+
+namespace {
+
+// A bank of one-pole feedback lines y = a * y + x with no input after the seed: the generic
+// "decaying feedback tail". Eight independent lines keep the loop long enough to time and give
+// the compiler no reason to treat the two cases differently.
+constexpr std::size_t kLines = 8;
+constexpr float kPole = 0.9999f; // 1e-38 stays subnormal for about 159k samples at this decay
+
+float runFeedbackTail(float seed, std::size_t samples) {
+    std::array<float, kLines> y{};
+    for (std::size_t k = 0; k < kLines; ++k) y[k] = seed * (1.0f + 0.01f * static_cast<float>(k));
+    for (std::size_t i = 0; i < samples; ++i)
+        for (std::size_t k = 0; k < kLines; ++k) y[k] = kPole * y[k];
+    float sum = 0.0f;
+    for (const float v : y) sum += v;
+    return sum;
+}
+
+template <typename Fn>
+double medianSeconds(Fn&& fn, int runs) {
+    std::vector<double> t;
+    for (int r = 0; r < runs; ++r) {
+        const auto start = std::chrono::steady_clock::now();
+        fn();
+        const auto stop = std::chrono::steady_clock::now();
+        t.push_back(std::chrono::duration<double>(stop - start).count());
+    }
+    std::sort(t.begin(), t.end());
+    return t[t.size() / 2];
+}
+
+volatile float gSink = 0.0f; // keeps every timed result observable
+
+/// Median time of `tail` over median time of `normal`, runs interleaved so drift hits both.
+template <typename Tail, typename Normal>
+double medianRatio(Tail&& tail, Normal&& normal, int runs) {
+    std::vector<double> ratios;
+    for (int r = 0; r < runs; ++r) {
+        const double tn = medianSeconds(normal, 3);
+        const double tt = medianSeconds(tail, 3);
+        ratios.push_back(tt / std::max(tn, 1e-9));
+    }
+    std::sort(ratios.begin(), ratios.end());
+    return ratios[ratios.size() / 2];
+}
+
+} // namespace
+
+TEST_CASE("denormal guard: a 1e-38 feedback tail costs at most 10x a normal signal", "[denormals][perf]") {
+    constexpr std::size_t kSamples = std::size_t{1} << 17; // x 8 lines: about 1M multiplies per run
+    REQUIRE(std::fpclassify(1.0e-38f) == FP_SUBNORMAL);   // the seed is a denormal, not a normal tiny
+
+    double guarded = 0.0;
+    {
+        const ScopedNoDenormals noDenormals;
+        guarded = medianRatio([] { gSink = runFeedbackTail(1.0e-38f, kSamples); },
+                              [] { gSink = runFeedbackTail(1.0f, kSamples); }, 5);
+    }
+    // For the log only: the same pair without the guard (no assertion: arm64 cores handle
+    // subnormals at full speed, so the unguarded slowdown is platform dependent).
+    const double unguarded = medianRatio([] { gSink = runFeedbackTail(1.0e-38f, kSamples); },
+                                         [] { gSink = runFeedbackTail(1.0f, kSamples); }, 3);
+    INFO("guarded tail / normal = " << guarded << ", unguarded tail / normal = " << unguarded);
+    CHECK(guarded <= 10.0);
+}
+
+TEST_CASE("denormal guard: DcBlocker tail costs at most 10x a normal signal without a caller guard",
+          "[denormals][perf][dc]") {
+    // The block holds the guard itself (D-154), so no ScopedNoDenormals here. The tail: one
+    // 1e-38 sample then silence, which the feedback y = x - x1 + r y1 would carry as a subnormal
+    // for about 100k samples at 48 kHz without FTZ/DAZ.
+    constexpr std::size_t kSamples = std::size_t{1} << 16;
+    std::vector<float> tailIn(kSamples, 0.0f), normalIn(kSamples), buf(kSamples);
+    tailIn[0] = 1.0e-38f;
+    std::uint32_t s = 1u;
+    for (float& v : normalIn) {
+        s = s * 1664525u + 1013904223u;
+        v = static_cast<float>(static_cast<double>(s >> 8) / 16777216.0 - 0.5);
+    }
+    DcBlocker dc;
+    dc.prepare(48000.0, 128);
+    auto run = [&](const std::vector<float>& in) {
+        dc.reset();
+        std::copy(in.begin(), in.end(), buf.begin());
+        for (std::size_t i = 0; i < kSamples; i += 128) dc.process(buf.data() + i, 128);
+        gSink = buf.back();
+    };
+    const double ratio = medianRatio([&] { run(tailIn); }, [&] { run(normalIn); }, 5);
+    INFO("DcBlocker tail / normal = " << ratio);
+    CHECK(ratio <= 10.0);
+}
+
+TEST_CASE("denormal guard sets the flush bits and restores the previous state", "[denormals][fpenv]") {
+    if (!fpenv::kAvailable) SKIP("no FTZ/DAZ control register on this target");
+    const fpenv::Word original = fpenv::read();
+
+    SECTION("from a state with no flush bits") {
+        const fpenv::Word clean = original & ~fpenv::kFlushBits;
+        fpenv::write(clean);
+        {
+            const ScopedNoDenormals guard;
+            CHECK((fpenv::read() & fpenv::kFlushBits) == fpenv::kFlushBits);
+            CHECK(denormalsFlushed());
+            volatile float tiny = 1.0e-38f;
+            volatile float r = tiny * 0.5f; // inexact and subnormal: may raise sticky x86 flags
+            CHECK(r == 0.0f);               // DAZ / FZ: the subnormal operand reads as zero
+        }
+        CHECK(fpenv::read() == clean); // the whole word, sticky flags raised inside included
+        CHECK_FALSE(denormalsFlushed());
+    }
+
+#if KM_HAS_SSE_CSR
+    SECTION("from an FTZ-only state (DAZ clear)") {
+        const fpenv::Word ftzOnly = (original & ~fpenv::kFlushBits) | 0x8000u;
+        fpenv::write(ftzOnly);
+        {
+            const ScopedNoDenormals guard;
+            CHECK((fpenv::read() & 0x8040u) == 0x8040u);
+        }
+        CHECK(fpenv::read() == ftzOnly);
+    }
+    SECTION("from a DAZ-only state (FTZ clear)") {
+        const fpenv::Word dazOnly = (original & ~fpenv::kFlushBits) | 0x0040u;
+        fpenv::write(dazOnly);
+        {
+            const ScopedNoDenormals guard;
+            CHECK((fpenv::read() & 0x8040u) == 0x8040u);
+        }
+        CHECK(fpenv::read() == dazOnly);
+    }
+    SECTION("other control bits survive (rounding mode toward zero)") {
+        const fpenv::Word rz = (original & ~fpenv::kFlushBits) | 0x6000u; // RC = 11
+        fpenv::write(rz);
+        {
+            const ScopedNoDenormals guard;
+            CHECK((fpenv::read() & 0x6000u) == 0x6000u);
+        }
+        CHECK(fpenv::read() == rz);
+    }
+#endif
+
+    SECTION("from an already flushed state") {
+        const fpenv::Word flushed = original | fpenv::kFlushBits;
+        fpenv::write(flushed);
+        {
+            const ScopedNoDenormals guard;
+            CHECK(fpenv::read() == flushed);
+        }
+        CHECK(fpenv::read() == flushed);
+    }
+
+    SECTION("nested guards restore in order") {
+        const fpenv::Word clean = original & ~fpenv::kFlushBits;
+        fpenv::write(clean);
+        {
+            const ScopedNoDenormals outer;
+            const fpenv::Word insideOuter = fpenv::read();
+            CHECK((insideOuter & fpenv::kFlushBits) == fpenv::kFlushBits);
+            {
+                const ScopedNoDenormals inner;
+                CHECK((fpenv::read() & fpenv::kFlushBits) == fpenv::kFlushBits);
+            }
+            CHECK(fpenv::read() == insideOuter); // the inner guard does not clear the outer's bits
+            CHECK(denormalsFlushed());
+        }
+        CHECK(fpenv::read() == clean);
+    }
+
+    fpenv::write(original);
+}
+
+TEST_CASE("every block process() holds the guard itself", "[denormals][blocks]") {
+    // D-154: the caller holds no guard here. With the block's own guard a subnormal input reads as
+    // zero (DAZ), so the output is exactly zero instead of a decaying subnormal. Checked on x86
+    // only, where the test can clear the caller's mode; elsewhere the guard is covered above.
+    // Oscillator::process holds the guard too, but has no feedback state in which a subnormal
+    // could be observed (its phase is a double near 0.25 to 1), so it is not probed here.
+#if KM_HAS_SSE_CSR
+    const fpenv::Word original = fpenv::read();
+    fpenv::write(original & ~fpenv::kFlushBits);
+    REQUIRE_FALSE(denormalsFlushed());
+
+    SECTION("DcBlocker") {
+        DcBlocker dc;
+        dc.prepare(48000.0, 64);
+        std::vector<float> x(64, 0.0f);
+        x[0] = 1.0e-38f;
+        dc.process(x.data(), x.size());
+        for (const float v : x) CHECK(v == 0.0f);
+    }
+    SECTION("Adaa1 and Adaa2") {
+        Adaa1<shape::Tanh> a1;
+        a1.reset();
+        Adaa2<shape::Cubic> a2;
+        a2.reset();
+        std::vector<float> x(8, 1.0e-38f), y(8, 1.0e-38f);
+        a1.process(x.data(), x.size());
+        a2.process(y.data(), y.size());
+        for (const float v : x) CHECK(std::fpclassify(v) != FP_SUBNORMAL);
+        for (const float v : y) CHECK(std::fpclassify(v) != FP_SUBNORMAL);
+    }
+    SECTION("Envelope landing on a subnormal target outputs zero") {
+        Envelope e;
+        e.prepare(48000.0, 64);
+        e.setStart(1.0e-38f);
+        const EnvSegment segs[] = {{0.001, 1.0e-38f, 0.5f}};
+        e.setSegments(segs, 1);
+        e.noteOn();
+        std::vector<float> out(64);
+        e.process(out.data(), out.size());
+        for (const float v : out) CHECK(std::fpclassify(v) != FP_SUBNORMAL);
+    }
+    // The block restored the caller's mode on return.
+    CHECK_FALSE(denormalsFlushed());
+    fpenv::write(original);
+#else
+    SKIP("x86 only");
+#endif
+}

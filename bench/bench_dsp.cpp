@@ -1,4 +1,7 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
+#include "dsp/DcBlocker.h"
+#include "dsp/Denormals.h"
+#include "dsp/Envelope.h"
 #include "dsp/FastMath.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
@@ -10,6 +13,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 static void BM_OscillatorSaw(benchmark::State& state) {
@@ -165,6 +169,80 @@ BENCHMARK(BM_FastLog2);
 BENCHMARK(BM_StdLog2);
 BENCHMARK(BM_FastExp2Block);
 BENCHMARK(BM_FastLog2Block);
+
+// P1-DSP-002: a decaying feedback tail, 8 one-pole lines (pole 0.9999) for 4096 samples per
+// iteration. Arg 0: normal signal (seed 1.0). Arg 1: 1e-38 tail (subnormal) under
+// ScopedNoDenormals. Arg 2: the same tail without the guard (the cost the guard removes on x86).
+static void BM_DenormalTail(benchmark::State& state) {
+    const int mode = static_cast<int>(state.range(0));
+    const float seed = mode == 0 ? 1.0f : 1.0e-38f;
+    auto run = [&] {
+        for (auto _ : state) {
+            float y[8];
+            for (int k = 0; k < 8; ++k) y[k] = seed * (1.0f + 0.01f * static_cast<float>(k));
+            benchmark::DoNotOptimize(y);
+            for (int i = 0; i < 4096; ++i)
+                for (int k = 0; k < 8; ++k) y[k] = 0.9999f * y[k];
+            benchmark::DoNotOptimize(y);
+        }
+    };
+    if (mode == 2) {
+        run();
+    } else {
+        const km::dsp::ScopedNoDenormals noDenormals;
+        run();
+    }
+    state.SetItemsProcessed(state.iterations() * 4096 * 8);
+}
+BENCHMARK(BM_DenormalTail)->Arg(0)->Arg(1)->Arg(2);
+
+// DcBlocker, 128 samples per call, no guard in the caller (the block holds it, D-154).
+// Arg 0: LCG noise. Arg 1: one 1e-38 sample after reset, then silence (a subnormal tail).
+static void BM_DcBlockerTail(benchmark::State& state) {
+    km::dsp::DcBlocker dc;
+    dc.prepare(48000.0, 128);
+    std::vector<float> src(128, 0.0f), buf(128);
+    std::uint32_t s = 1u;
+    if (state.range(0) == 0) {
+        for (float& v : src) {
+            s = s * 1664525u + 1013904223u;
+            v = static_cast<float>(static_cast<double>(s >> 8) / 16777216.0 - 0.5);
+        }
+    }
+    std::size_t calls = 0;
+    for (auto _ : state) {
+        if (calls++ % 512 == 0) { // restart the tail every 64k samples, as a kick tail would
+            dc.reset();
+            if (state.range(0) == 1) src[0] = 1.0e-38f;
+        } else if (state.range(0) == 1) {
+            src[0] = 0.0f;
+        }
+        buf = src;
+        dc.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_DcBlockerTail)->Arg(0)->Arg(1);
+
+// Envelope, one curved segment (tension 0.8) at 48 kHz, 128 samples per call.
+static void BM_EnvelopeCurved(benchmark::State& state) {
+    km::dsp::Envelope e;
+    e.prepare(48000.0, 128);
+    e.setStart(36.0f);
+    const km::dsp::EnvSegment seg{2.0, 0.0f, 0.8f};
+    e.setSegments(&seg, 1);
+    e.noteOn();
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        if (e.finished()) e.noteOn(); // time the curved recursion, not the constant hold
+        e.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_EnvelopeCurved);
 
 // One 2 s kick at 48 kHz rendered offline (background render budget: < 60 ms standard).
 static void BM_RenderKick2s(benchmark::State& state) {
