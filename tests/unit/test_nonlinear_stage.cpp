@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 using namespace km::dsp;
@@ -45,7 +46,15 @@ struct NoSlope {
     static double F2(double x) noexcept { return x * x * x / 6.0; }
     static double peak(double a) noexcept { return a; }
 };
+struct NoSwitchLevel {
+    [[maybe_unused]] static constexpr double kSmallSignalGain = 1.0;
+    static double f(double x) noexcept { return x; }
+    static double F(double x) noexcept { return 0.5 * x * x; }
+    static double F2(double x) noexcept { return x * x * x / 6.0; }
+    static double peak(double a) noexcept { return a; }
+};
 struct NoPeak {
+    [[maybe_unused]] static constexpr double kLiveHqSwitchLevel = 1.0;
     [[maybe_unused]] static constexpr double kSmallSignalGain = 1.0;
     static double f(double x) noexcept { return x; }
     static double F(double x) noexcept { return 0.5 * x * x; }
@@ -465,9 +474,19 @@ TEST_CASE("live quality counts each shaper's small-signal gain toward the D-018 
     CHECK(slope(shape::Cubic{}) == Approx(smallSignalGain<shape::Cubic>()).epsilon(1e-6));
     CHECK(slope(shape::Overdrive{}) == Approx(smallSignalGain<shape::Overdrive>()).epsilon(1e-6));
 
+    // Switch levels (D-089, amended in round 5): HardClip at level 1, where it starts clipping
+    // (clipping by 0 to +3 dB read -56.7 to -59.3 dBFS at 4x); every other shape at +3 dB.
+    CHECK(shape::HardClip::kLiveHqSwitchLevel == 1.0);
+    CHECK(shape::Tanh::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::Cubic::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::SineFold::kLiveHqSwitchLevel == kLiveHqGainThreshold);
+    CHECK(shape::Overdrive::kLiveHqSwitchLevel == kLiveHqGainThreshold);
     CHECK(liveQualityFor<shape::HardClip>(1.0f) == RenderQuality::Live);
-    CHECK(liveQualityFor<shape::HardClip>(1.41f) == RenderQuality::Live);   // +2.98 dB
-    CHECK(liveQualityFor<shape::HardClip>(1.42f) == RenderQuality::LiveHq); // +3.05 dB
+    CHECK(liveQualityFor<shape::HardClip>(std::nextafter(1.0f, 2.0f)) == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::HardClip>(1.1f) == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::HardClip>(1.41f) == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::Tanh>(1.41f) == RenderQuality::Live);   // +2.98 dB
+    CHECK(liveQualityFor<shape::Tanh>(1.42f) == RenderQuality::LiveHq); // +3.05 dB
     CHECK(liveQualityFor<shape::Tanh>(4.0f) == RenderQuality::LiveHq);
     CHECK(liveQualityFor<shape::Tanh>(-4.0f) == RenderQuality::LiveHq); // an inverting drive counts by magnitude
     CHECK(liveQualityFor<shape::Overdrive>(1.0f) == RenderQuality::LiveHq); // +12.04 dB
@@ -523,14 +542,15 @@ TEST_CASE("live quality carries the signal level through the chain", "[nonlinear
         CHECK(chain.liveQuality() == RenderQuality::LiveHq);
     }
     // Saturation bounds the level: a tanh driven to 100 outputs at most 1 times its output gain.
+    // The hard clipper after it switches at level 1 (round 5).
     {
         NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
         chain.stage<0>().setDrive(0.01f);
-        chain.stage<0>().setOutputGain(141.0f); // passes 141 x tanh(0.01) = 1.40995
+        chain.stage<0>().setOutputGain(100.0f); // passes 100 x tanh(0.01) = 0.99997
         CHECK(chain.liveQuality() == RenderQuality::Live);
-        chain.stage<0>().setOutputGain(142.0f); // 1.41995
+        chain.stage<0>().setOutputGain(101.0f); // 1.00997
         CHECK(chain.liveQuality() == RenderQuality::LiveHq);
-        CHECK(chain.stage<0>().outputPeak(1.0) == Approx(142.0 * std::tanh(0.01)).epsilon(1e-6));
+        CHECK(chain.stage<0>().outputPeak(1.0) == Approx(101.0 * std::tanh(0.01)).epsilon(1e-6));
         chain.stage<0>().setDrive(100.0f);
         chain.stage<0>().setOutputGain(1.4f);
         CHECK(chain.stage<0>().outputPeak(1.0) == Approx(1.4).epsilon(1e-6));
@@ -563,6 +583,28 @@ TEST_CASE("live quality carries the signal level through the chain", "[nonlinear
     }
 }
 
+TEST_CASE("live quality takes the input peak and fails safe on NaN", "[nonlinear-stage][quality-rule]") {
+    NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> chain;
+    CHECK(chain.liveQuality() == RenderQuality::Live);    // input peak 1: the hard clipper sees 0.76
+    CHECK(chain.liveQuality(1.0) == RenderQuality::Live);
+    CHECK(chain.liveQuality(1.4) == RenderQuality::Live);  // tanh 1.4 (+2.92 dB), clipper 0.885
+    CHECK(chain.liveQuality(1.42) == RenderQuality::LiveHq); // tanh above +3 dB
+    chain.stage<0>().setOutputGain(1.2f);
+    CHECK(chain.liveQuality(1.0) == RenderQuality::Live);    // clipper 0.914
+    CHECK(chain.liveQuality(1.2) == RenderQuality::LiveHq);  // clipper 1.2 tanh(1.2) = 1.0004
+    CHECK(chain.liveQuality(0.5) == RenderQuality::Live);
+    // Parameters are clamped upstream; a NaN that slips through picks the safe quality (8x).
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(chain.liveQuality(std::numeric_limits<double>::quiet_NaN()) == RenderQuality::LiveHq);
+    chain.stage<1>().setDrive(nan);
+    CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    chain.stage<1>().setDrive(1.0f);
+    chain.stage<0>().setOutputGain(nan);
+    CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::Tanh>(nan) == RenderQuality::LiveHq);
+    CHECK(liveQualityFor<shape::HardClip>(nan) == RenderQuality::LiveHq);
+}
+
 TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear-stage][quality-rule]") {
     // ShaperStage requires km::dsp::Shape: f, F, F2, kSmallSignalGain and peak(a), the largest
     // |f(x)| for |x| <= a, which NonlinearStage::liveQuality() uses to carry the level.
@@ -570,6 +612,7 @@ TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear
                   Shape<shape::Overdrive>);
     static_assert(!Shape<NoSlope>);
     static_assert(!Shape<NoPeak>);
+    static_assert(!Shape<NoSwitchLevel>);
 
     auto check = [](auto shaper, const char* name) {
         using Fn = decltype(shaper);
