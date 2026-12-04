@@ -13,19 +13,36 @@
 // When x[n] and x[n-2] are ill-conditioned the limit form is used:
 //   y = 2 / d * (F(xb) + (F2(x[n-1]) - F2(xb)) / d), xb = (x[n] + x[n-2]) / 2, d = xb - x[n-1],
 // and when d is ill-conditioned too, y = f((xb + x[n-1]) / 2). ADAA2 adds one sample of delay.
-// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F).
+// Each shaper provides f, F (first antiderivative) and F2 (second antiderivative, F2' = F),
+// kSmallSignalGain, its slope at the origin, peak(a), the largest |f(x)| for |x| <= a, and
+// kLiveHqSwitchLevel, the effective level (input level x drive x slope) above which the live
+// renderer runs the shape at 8x. The live renderer counts the slope as drive and carries peak()
+// through a group to find the level each stage sees (D-018, D-089). The concept Shape requires all
+// six. Switch levels are set from the D-017 sweep at live IIR 4x: +3 dB (kLiveHqGainThreshold) for
+// the smooth curves, 1.0 for HardClip, whose corner aliases above -60 dBFS as soon as it clips.
+// Those levels hold for one shaper; a chain also carries the composite small-signal gain
+// (NonlinearStage::liveQuality(), D-089). The slope is a proxy for how hard a curve is driven: it
+// fails for curves with zero slope at the origin (x^3) or a jump there; such a shape needs its
+// own drive rule before it is added.
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <numbers>
 
 namespace km::dsp {
 
+/// D-018: +3 dB, 10^(3/20). The default 8x switch level of a shape (D-089).
+inline constexpr double kLiveHqGainThreshold = 1.4125375446227544;
+
 namespace shape {
 
 struct HardClip {
+    static constexpr double kSmallSignalGain = 1.0;
+    static constexpr double kLiveHqSwitchLevel = 1.0; // any clipping runs at 8x (D-089 round 5)
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
+    static double peak(double a) noexcept { return std::min(std::abs(a), 1.0); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         return a <= 1.0 ? 0.5 * x * x : a - 0.5;
@@ -40,7 +57,10 @@ struct HardClip {
 };
 
 struct Tanh {
+    static constexpr double kSmallSignalGain = 1.0;
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept { return std::tanh(x); }
+    static double peak(double a) noexcept { return std::tanh(std::abs(a)); }
     /// log(cosh(x)), stable for large |x|.
     static double F(double x) noexcept {
         const double a = std::abs(x);
@@ -92,11 +112,15 @@ struct Tanh {
 
 /// Cubic soft clip: 1.5x - 0.5x^3 on [-1, 1], saturates at +-1.
 struct Cubic {
+    static constexpr double kSmallSignalGain = 1.5; // +3.5 dB
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept {
         if (x >= 1.0) return 1.0;
         if (x <= -1.0) return -1.0;
         return 1.5 * x - 0.5 * x * x * x;
     }
+    /// f rises monotonically on [0, 1] (slope 1.5 (1 - x^2)) and is 1 beyond.
+    static double peak(double a) noexcept { return f(std::abs(a)); }
     static double F(double x) noexcept {
         const double a = std::abs(x);
         if (a >= 1.0) return a - 0.375; // continuity at |x| = 1: 0.75 - 0.125 = 0.625 = 1 - 0.375
@@ -117,12 +141,86 @@ struct Cubic {
 
 /// Sine fold: sin(x). Antiderivatives -cos(x) and -sin(x).
 struct SineFold {
+    static constexpr double kSmallSignalGain = 1.0;
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept { return std::sin(x); }
+    static double peak(double a) noexcept {
+        const double m = std::abs(a);
+        return m >= 0.5 * std::numbers::pi ? 1.0 : std::sin(m);
+    }
     static double F(double x) noexcept { return -std::cos(x); }
     static double F2(double x) noexcept { return -std::sin(x); }
 };
 
+/// Square-ish overdrive (P1-DSP-011, D-026): f(x) = sign(x) (1 - exp(-4 |x|)). Odd (no DC blocker
+/// needed), bounded by 1, monotone, slope 4 at the origin; flatter tops than tanh (a 0 dBFS sine
+/// at unity drive reads about 0.84 mean/peak against 0.69 for tanh).
+/// F(x) = |x| + (exp(-4 |x|) - 1) / 4, F2(x) = sign(x) (x^2 / 2 - |x| / 4 + (1 - exp(-4 |x|)) / 16).
+/// expm1 keeps f and F accurate near 0; F2 cancels there (its x and x^2 terms vanish), so below
+/// kF2SeriesLimit it uses its Taylor series.
+/// For aliasing, unity drive is +12 dB: the slope 4 at the origin acts as drive, so a 0 dBFS sine
+/// at unity drive aliases like tanh at drive 4 (D-089; the live renderer runs it at 8x).
+struct Overdrive {
+    static constexpr double kSmallSignalGain = 4.0; // +12.04 dB
+    static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
+    static double f(double x) noexcept {
+        const double g = -std::expm1(-4.0 * std::abs(x));
+        return x < 0.0 ? -g : g;
+    }
+    static double peak(double a) noexcept { return f(std::abs(a)); }
+    static double F(double x) noexcept {
+        const double a = std::abs(x);
+        return a + 0.25 * std::expm1(-4.0 * a);
+    }
+
+    /// Below this |x| F2 uses its Taylor series; the closed form cancels near 0.
+    static constexpr double kF2SeriesLimit = 0.125;
+
+    /// |x| < 0.125: sum_{k=3..16} (-1)^(k+1) 4^(k-2) |x|^k / k! (truncation below 1e-18 relative).
+    /// Above: the closed form; its terms are at most a few times the result for |x| >= 0.125, so
+    /// the error is a few ulp of 0.03, under 1e-17 absolute near the switch.
+    static double F2(double x) noexcept {
+        const double a = std::abs(x);
+        double g;
+        if (a < kF2SeriesLimit) {
+            // c_k = (-1)^(k+1) 4^(k-2) / k!, k = 3..16, Horner in a.
+            constexpr double c3 = 4.0 / 6.0;
+            constexpr double c4 = -16.0 / 24.0;
+            constexpr double c5 = 64.0 / 120.0;
+            constexpr double c6 = -256.0 / 720.0;
+            constexpr double c7 = 1024.0 / 5040.0;
+            constexpr double c8 = -4096.0 / 40320.0;
+            constexpr double c9 = 16384.0 / 362880.0;
+            constexpr double c10 = -65536.0 / 3628800.0;
+            constexpr double c11 = 262144.0 / 39916800.0;
+            constexpr double c12 = -1048576.0 / 479001600.0;
+            constexpr double c13 = 4194304.0 / 6227020800.0;
+            constexpr double c14 = -16777216.0 / 87178291200.0;
+            constexpr double c15 = 67108864.0 / 1307674368000.0;
+            constexpr double c16 = -268435456.0 / 20922789888000.0;
+            g = a * a * a *
+                (c3 + a * (c4 + a * (c5 + a * (c6 + a * (c7 + a * (c8 + a * (c9 + a * (c10 + a * (c11 + a * (c12 + a * (c13 + a * (c14 + a * (c15 + a * c16)))))))))))));
+        } else {
+            g = (0.5 * a * a - 0.25 * a) - 0.0625 * std::expm1(-4.0 * a);
+        }
+        return x < 0.0 ? -g : g;
+    }
+};
+
 } // namespace shape
+
+/// A memoryless shape usable in ShaperStage: f, its antiderivatives F and F2, the slope at the
+/// origin kSmallSignalGain, the output peak bound peak(a) and the 8x switch level
+/// kLiveHqSwitchLevel (see the header comment).
+template <typename Fn>
+concept Shape = requires(double x) {
+    { Fn::f(x) } -> std::convertible_to<double>;
+    { Fn::F(x) } -> std::convertible_to<double>;
+    { Fn::F2(x) } -> std::convertible_to<double>;
+    { Fn::peak(x) } -> std::convertible_to<double>;
+    { Fn::kSmallSignalGain } -> std::convertible_to<double>;
+    { Fn::kLiveHqSwitchLevel } -> std::convertible_to<double>;
+};
 
 /// Relative epsilon for the ADAA ill-conditioning fallback.
 inline constexpr double kAdaaRelEps = 1.0e-5;
@@ -135,6 +233,10 @@ inline bool adaaIllConditioned(double a, double b) noexcept {
 template <typename Fn>
 class Adaa1 {
 public:
+    /// Block interface (P1-DSP-001): memoryless apart from one sample of state, so prepare() only
+    /// resets. The rate and block size do not change the maths.
+    void prepare(double /*sampleRate*/, int /*maxBlock*/) noexcept { reset(); }
+
     void reset() noexcept {
         x1_ = 0.0;
         F1_ = Fn::F(0.0);
@@ -173,6 +275,9 @@ private:
 template <typename Fn>
 class Adaa2 {
 public:
+    /// Block interface (P1-DSP-001): prepare() only resets (two samples of state, no buffers).
+    void prepare(double /*sampleRate*/, int /*maxBlock*/) noexcept { reset(); }
+
     void reset() noexcept {
         x1_ = 0.0;
         x2_ = 0.0;

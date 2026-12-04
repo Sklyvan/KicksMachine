@@ -5,12 +5,22 @@
 //
 // Stages are processed in order at the oversampled rate. A stage needs reset() and
 // process(float*, std::size_t); optionally prepare(double highRate, int highMaxBlock) (called
-// with the oversampled rate and block), setOrder(AdaaOrder) and delayHalfSamples() (its delay in
-// half samples at the high rate, so the reference FIR round trip stays a whole number of samples).
-// Configure the ADAA order before prepare(): it sets the declared inner delay.
+// with the oversampled rate and block), setOrder(AdaaOrder) with orderLocked() and
+// delayHalfSamples() (its delay in half samples at the high rate, so the reference FIR round trip
+// stays a whole number of samples). Configure the ADAA order before prepare(): it sets the
+// declared inner delay. For liveQuality() a non-shaper stage declares its peak gain with
+// peakGain() or `static constexpr bool kPeakGainAtMostUnity = true`, and optionally its
+// small-signal gain (largest |H| over frequency) with smallSignalGain().
 //
 // Renderer settings (BRIEF 6.4): live = IIR 4x + ADAA1 (HQ: IIR 8x + ADAA1), reference = FIR 8x + ADAA2.
-// Shapers inside feedback loops must not use this ADAA path (oversampling only): use AdaaOrder::None.
+// Shapers inside feedback loops must not use this ADAA path (oversampling only): set that stage to
+// AdaaOrder::None. The quality presets of prepare() leave a stage at None alone; the explicit
+// group-wide setAdaaOrder() changes it. A stage locked with lockOrder() keeps its order under
+// both; only the stage's own setOrder() changes it.
+// ADAA2 never runs on a live path (BRIEF 6.2, P1-DSP-013, D-089 lock semantics): every prepare()
+// with the live IIR filter (Eco, Live, LiveHq, or the four-argument form) caps each stage at
+// AdaaOrder::First, locked or not. The cap only lowers: a lock keeps a lower order (None, First)
+// and never upgrades a stage; a stage locked at Second runs Second again in a reference group.
 
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
@@ -18,8 +28,12 @@
 #include "dsp/Shapers.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
+#include <limits>
+#include <span>
 #include <tuple>
 
 namespace km::dsp {
@@ -45,14 +59,88 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
     return {4, OversamplingFilter::LiveIir, AdaaOrder::First};
 }
 
+// D-018, D-089: the live renderer runs a shaper group in RenderQuality::LiveHq (IIR 8x) when, at
+// any shaper, either
+//  - the effective level (peak level reaching it x |drive| x slope) exceeds that shape's
+//    kLiveHqSwitchLevel: +3 dB (kLiveHqGainThreshold, Shapers.h) for the smooth curves, 1.0 for
+//    HardClip; or
+//  - the composite small-signal gain reaching its argument (input peak x the product of
+//    |drive| x slope x |output gain| of every earlier shaper and the small-signal gain of every
+//    linear stage, x its own |drive| x slope; no saturation credit) exceeds +3 dB.
+// Parameters are clamped upstream; a NaN level or gain still picks LiveHq (fail safe).
+
+/// Slope of shape Fn at the origin (Fn::kSmallSignalGain, required by the Shape concept).
+template <Shape Fn>
+constexpr double smallSignalGain() noexcept {
+    return Fn::kSmallSignalGain;
+}
+
+/// Live quality for an effective level (input level x |drive| x slope) against a switch level
+/// (D-089). Live only when level <= switchLevel; NaN gives LiveHq.
+constexpr RenderQuality liveQualityForGain(double effectiveGain, double switchLevel = kLiveHqGainThreshold) noexcept {
+    return effectiveGain <= switchLevel ? RenderQuality::Live : RenderQuality::LiveHq;
+}
+
+/// Live quality for one shaper Fn at pre-gain `drive` on a full-scale input (D-018, D-089):
+/// HardClip at unity runs at 4x and at any higher drive at 8x; Overdrive at unity (+12 dB) at 8x.
+template <Shape Fn>
+constexpr RenderQuality liveQualityFor(float drive) noexcept {
+    const double d = static_cast<double>(drive);
+    return liveQualityForGain((d < 0.0 ? -d : d) * smallSignalGain<Fn>(), Fn::kLiveHqSwitchLevel);
+}
+
 /// One memoryless shaper with drive (pre-gain), output gain and a selectable ADAA order.
 template <typename Fn>
 class ShaperStage {
+    static_assert(Shape<Fn>, "a ShaperStage shape needs f, F, F2, kSmallSignalGain (slope at the origin) and "
+                             "peak(a); see Shapers.h");
+
 public:
-    void setOrder(AdaaOrder order) noexcept { order_ = order; }
+    /// Explicit per-stage order; always applies, even to a locked stage, within the cap of the
+    /// group's last prepare() (limitOrder()): asked for Second in a live IIR group, it runs First.
+    void setOrder(AdaaOrder order) noexcept {
+        requested_ = order;
+        order_ = capped(requested_, highest_);
+    }
+    /// The order process() runs: the requested order, capped by limitOrder().
     AdaaOrder order() const noexcept { return order_; }
+    /// Highest order the stage may run. NonlinearStage::prepare() sets it from the filter family:
+    /// First for the live IIR (Eco, Live, LiveHq), Second for the reference FIR. It only lowers
+    /// the order and keeps the requested one, so a stage locked at Second runs Second again once
+    /// its group is prepared for the reference.
+    void limitOrder(AdaaOrder highest) noexcept {
+        highest_ = highest;
+        order_ = capped(requested_, highest_);
+    }
+    /// Keeps the requested order under the group-wide setAdaaOrder() and the quality presets.
+    /// The lock keeps a lower order than the preset's (None for a shaper inside a feedback loop,
+    /// First in a reference group); it never upgrades a stage and never puts ADAA2 into a live
+    /// path, where limitOrder() still caps a locked Second at First (P1-DSP-013, D-089).
+    void lockOrder(bool locked = true) noexcept { locked_ = locked; }
+    /// True when locked with lockOrder().
+    bool orderLocked() const noexcept { return locked_; }
+    /// True when the quality presets leave the order alone: locked, or at AdaaOrder::None (a
+    /// shaper inside a feedback loop).
+    bool presetsKeepOrder() const noexcept { return locked_ || requested_ == AdaaOrder::None; }
     void setDrive(float drive) noexcept { drive_ = drive; }
     void setOutputGain(float gain) noexcept { gain_ = gain; }
+    float drive() const noexcept { return drive_; }
+    float outputGain() const noexcept { return gain_; }
+    /// |drive| times the shape's slope at the origin, for a full-scale input (D-018, D-089).
+    double smallSignalGain() const noexcept { return magnitude(drive_) * Fn::kSmallSignalGain; }
+    /// The shape's 8x switch level (D-089): LiveHq when input level x smallSignalGain() exceeds it.
+    static constexpr double liveHqSwitchLevel() noexcept { return Fn::kLiveHqSwitchLevel; }
+    /// Peak of the output for inputs of peak `inputPeak`: |output gain| x peak of f over
+    /// |x| <= inputPeak |drive|.
+    double outputPeak(double inputPeak) const noexcept {
+        return magnitude(gain_) * Fn::peak(inputPeak * magnitude(drive_));
+    }
+
+    /// Block interface (P1-DSP-001): no buffers, so prepare() only resets.
+    void prepare(double sampleRate, int maxBlock) noexcept {
+        adaa1_.prepare(sampleRate, maxBlock);
+        adaa2_.prepare(sampleRate, maxBlock);
+    }
 
     void reset() noexcept {
         adaa1_.reset();
@@ -71,9 +159,20 @@ public:
     }
 
 private:
+    static double magnitude(float v) noexcept {
+        const double d = static_cast<double>(v);
+        return d < 0.0 ? -d : d;
+    }
+    static constexpr AdaaOrder capped(AdaaOrder order, AdaaOrder highest) noexcept {
+        return order < highest ? order : highest;
+    }
+
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
-    AdaaOrder order_ = AdaaOrder::First;
+    AdaaOrder requested_ = AdaaOrder::First; // set by setOrder(), the presets and setAdaaOrder()
+    AdaaOrder highest_ = AdaaOrder::Second;  // set by limitOrder() from the group's filter family
+    AdaaOrder order_ = AdaaOrder::First;     // what process() runs: requested_ capped by highest_
+    bool locked_ = false;
     float drive_ = 1.0f;
     float gain_ = 1.0f;
 };
@@ -83,15 +182,39 @@ class NonlinearStage {
     static_assert(sizeof...(Stages) > 0, "NonlinearStage needs at least one stage");
 
 public:
-    /// Sets the ADAA order of every stage that has one (call before prepare()).
+    /// Sets the ADAA order of every stage that has one, except stages locked with lockOrder().
+    /// Explicit: it also moves stages at AdaaOrder::None. Call before prepare().
     void setAdaaOrder(AdaaOrder order) noexcept {
         forEach([order](auto& s) {
-            if constexpr (requires { s.setOrder(order); }) s.setOrder(order);
+            if constexpr (requires { s.setOrder(order); }) {
+                bool keep = false;
+                if constexpr (requires { s.orderLocked(); }) keep = s.orderLocked();
+                if (!keep) s.setOrder(order);
+            }
         });
     }
 
-    /// Allocates; call off the audio thread.
+    /// Allocates; call off the audio thread. With the live IIR filter every stage runs at most
+    /// AdaaOrder::First, locked or not (BRIEF 6.2: ADAA2 only in the reference): a stage with
+    /// limitOrder() keeps its requested order for a later reference prepare, any other stage at
+    /// Second is set to First. The reference FIR allows Second.
     void prepare(double sampleRate, int maxBlock, int factor, OversamplingFilter filter) {
+        const AdaaOrder highest = filter == OversamplingFilter::ReferenceFir ? AdaaOrder::Second : AdaaOrder::First;
+        forEach([highest](auto& s) {
+            if constexpr (requires { s.limitOrder(highest); }) {
+                s.limitOrder(highest);
+            } else if constexpr (requires {
+                                     { s.order() } -> std::same_as<AdaaOrder>;
+                                     s.setOrder(highest);
+                                 }) {
+                if (s.order() > highest) s.setOrder(highest);
+            }
+            if constexpr (requires {
+                              { s.order() } -> std::same_as<AdaaOrder>;
+                          }) {
+                assert(s.order() <= highest && "NonlinearStage: ADAA2 on a live IIR path (P1-DSP-013)");
+            }
+        });
         int halves = 0;
         forEach([&halves](auto& s) {
             if constexpr (requires { s.delayHalfSamples(); }) halves += s.delayHalfSamples();
@@ -107,10 +230,23 @@ public:
         reset();
     }
 
-    /// Applies a renderer quality: ADAA order on every shaper, then factor and filter family.
-    void prepare(double sampleRate, int maxBlock, RenderQuality quality) {
+    /// Applies a renderer quality: the preset's ADAA order on every shaper except those at
+    /// AdaaOrder::None or locked (presetsKeepOrder()), then factor and filter family. Every
+    /// quality but Reference uses the live IIR, so a stage locked at Second runs First there
+    /// (see the four-argument prepare()); a lock never upgrades a stage.
+    /// prepare(sampleRate, maxBlock) alone selects RenderQuality::Live, the BRIEF 6.2 default
+    /// (D-026): reference renderers must pass RenderQuality::Reference explicitly.
+    void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live) {
         const QualitySettings q = qualitySettings(quality);
-        setAdaaOrder(q.order);
+        assert((quality == RenderQuality::Reference) == (q.filter == OversamplingFilter::ReferenceFir) &&
+               "NonlinearStage: only Reference may use the reference FIR and ADAA2");
+        forEach([order = q.order](auto& s) {
+            if constexpr (requires { s.setOrder(order); }) {
+                bool keep = false;
+                if constexpr (requires { s.presetsKeepOrder(); }) keep = s.presetsKeepOrder();
+                if (!keep) s.setOrder(order);
+            }
+        });
         prepare(sampleRate, maxBlock, q.factor, q.filter);
     }
 
@@ -119,17 +255,47 @@ public:
         forEach([](auto& s) { s.reset(); });
     }
 
+    /// Live quality for this group (D-018, D-089), carried through the stages in order from the
+    /// input peak (inputPeak, default 1 = 0 dBFS). Two quantities travel along the chain:
+    ///  - level, the peak level: each shaper sees level x |drive| x slope and asks for LiveHq above
+    ///    its shape's kLiveHqSwitchLevel (HardClip: 1, where it starts clipping); then level =
+    ///    shaper.outputPeak(level), which credits saturation. A linear stage multiplies it by its
+    ///    peakGain() (or declares kPeakGainAtMostUnity).
+    ///  - composite, the small-signal gain with no saturation credit: each shaper sees
+    ///    composite x |drive| x slope and asks for LiveHq above +3 dB (kLiveHqGainThreshold, for
+    ///    every shape, HardClip included); then composite x= |drive| x slope x |output gain|. A
+    ///    linear stage multiplies it by its smallSignalGain() (largest |H| over frequency; the
+    ///    DcBlocker gives 2 / (1 + r)) or, without one, by its peakGain(), an upper bound on it.
+    /// Smooth shapers chained each just under +3 dB in peak level read -53 to -59 dBFS at IIR 4x
+    /// (PR #3 review round 6); the composite gain catches them.
+    ///
+    /// inputPeak is the peak at the oversampled rate, where the shapers run: the live IIR
+    /// upsampler overshoots a full-scale input (1.161 for the 4x IIR at a 0 dBFS sine onset), so a
+    /// caller that knows its base-rate peak passes that peak times the overshoot. The default 1
+    /// matches the D-017 sweep, which gates the overshoot as measured.
+    ///
+    /// A NaN or infinite level or gain anywhere, the last stage's output gain included, gives
+    /// LiveHq (parameters are clamped upstream; this is the fail-safe). Pass the result to
+    /// prepare(); allocation-free. Switching quality re-prepares the group, which allocates:
+    /// hysteresis, the off-thread re-prepare and a constant reported latency across the switch
+    /// belong to P3-ENG-AA01.
+    RenderQuality liveQuality(double inputPeak = 1.0) const noexcept {
+        const double in = inputPeak < 0.0 ? -inputPeak : inputPeak;
+        ChainLevel c{in, in, false};
+        std::apply([&c](const Stages&... s) { (visitLevel(s, c), ...); }, stages_);
+        // NaN fails every comparison; +inf fails the upper bound. This also covers a gain on the
+        // last stage, which no later shaper compares.
+        constexpr double kMax = std::numeric_limits<double>::max();
+        if (!(c.level <= kMax) || !(c.composite <= kMax)) c.hq = true;
+        return c.hq ? RenderQuality::LiveHq : RenderQuality::Live;
+    }
+
     /// In place, any n (chunked internally by maxBlock).
     void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals;
-        while (n > 0) {
-            const std::size_t m = std::min(n, maxBlock_);
-            auto hi = os_.upsample(data, m);
+        os_.process(data, n, [this](std::span<float> hi) noexcept {
             forEach([hi](auto& s) { s.process(hi.data(), hi.size()); });
-            os_.downsample(data, m);
-            data += m;
-            n -= m;
-        }
+        });
     }
 
     template <std::size_t I>
@@ -147,6 +313,47 @@ public:
     const Oversampler& oversampler() const noexcept { return os_; }
 
 private:
+    /// What liveQuality() carries from stage to stage.
+    struct ChainLevel {
+        double level;     // peak level, saturation credited
+        double composite; // small-signal gain from the input, no saturation credit
+        bool hq;
+    };
+
+    static double magnitude(double v) noexcept { return v < 0.0 ? -v : v; }
+
+    /// One step of liveQuality(): a shaper checks both its peak-level switch and the composite
+    /// switch, then passes its output peak and composite gain on; a linear stage scales the level
+    /// by its peak gain and the composite by its small-signal gain.
+    template <typename S>
+    static void visitLevel(const S& s, ChainLevel& c) noexcept {
+        if constexpr (requires(const S& t) {
+                          t.smallSignalGain();
+                          t.outputGain();
+                          t.outputPeak(1.0);
+                          t.liveHqSwitchLevel();
+                      }) {
+            const double g = s.smallSignalGain(); // |drive| x slope
+            if (liveQualityForGain(c.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) c.hq = true;
+            if (liveQualityForGain(c.composite * g, kLiveHqGainThreshold) == RenderQuality::LiveHq) c.hq = true;
+            c.level = s.outputPeak(c.level);
+            c.composite *= g * magnitude(static_cast<double>(s.outputGain()));
+        } else {
+            if constexpr (requires(const S& t) { t.peakGain(); }) {
+                c.level *= s.peakGain();
+            } else {
+                static_assert(requires { requires S::kPeakGainAtMostUnity; },
+                              "liveQuality(): a non-shaper stage needs peakGain() or "
+                              "static constexpr bool kPeakGainAtMostUnity = true");
+            }
+            if constexpr (requires(const S& t) { t.smallSignalGain(); }) {
+                c.composite *= s.smallSignalGain();
+            } else if constexpr (requires(const S& t) { t.peakGain(); }) {
+                c.composite *= s.peakGain();
+            }
+        }
+    }
+
     template <typename F>
     void forEach(F&& f) {
         std::apply([&f](auto&... s) { (f(s), ...); }, stages_);

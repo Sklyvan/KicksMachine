@@ -12,7 +12,7 @@
         "cmake -S . -B build configures with zero errors and CMAKE_CXX_STANDARD 20 reported",
         "tests/scripts/test_layout.py asserts every directory listed in BRIEF section 2 exists"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-002",
@@ -27,7 +27,7 @@
         "Building with -DspOnly succeeds on a clean checkout with no JUCE download",
         "tests/scripts/test_dsp_no_juce.py finds zero juce includes under plugin/Source/dsp"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-003",
@@ -342,7 +342,7 @@
         "pip install -r tools/requirements.txt succeeds on Windows and Ubuntu",
         "tests/scripts/test_requirements_pinned.py asserts every line has an exact == pin"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-001",
@@ -676,7 +676,7 @@
         "tests/unit/test_block_interface.cpp static_asserts the interface for every block via a concept",
         "grep for std::function and virtual in plugin/Source/dsp hot paths returns none (script check)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-002",
@@ -706,7 +706,7 @@
         "tests/unit/test_fastmath.cpp asserts max abs error of tanh below 1e-4 on [-5, 5] and documented bounds for exp2/log2",
         "Reference path build flag produces std:: results bit-for-bit in test"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-004",
@@ -827,7 +827,7 @@
         "tests/unit/test_shapers.cpp: ADAA1 output equals direct evaluation within 1e-6 for DC input",
         "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB below non-ADAA output"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-012",
@@ -842,7 +842,7 @@
         "Unit test feeds a constant and a 1e-9-step ramp: output finite and equals f(midpoint) within 1e-6",
         "No NaN or Inf across 1e6 random near-equal input pairs"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-013",
@@ -858,7 +858,7 @@
         "Reference-quality sweep aliasing improves by at least 6 dB over ADAA1 for each shaper",
         "Selecting live quality never instantiates the ADAA2 path (unit test on quality enum)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-014",
@@ -888,7 +888,7 @@
         "Measured stopband attenuation at least 100 dB for each factor",
         "Round-trip of a 1 kHz sine shows delay trimmed to exactly 0 samples (cross-correlation peak at lag 0)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-016",
@@ -903,7 +903,7 @@
         "Reported latency between 1 and 3 samples at 4x",
         "Impulse test shows no pre-ringing before the main peak (energy before peak below -80 dB)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-017",
@@ -920,7 +920,7 @@
         "Unit test counts up/down conversions for a 3-stage chain and asserts exactly one pair",
         "Output matches a per-stage oversampled chain within -80 dB RMS difference"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-018",
@@ -936,7 +936,7 @@
         "tests/unit/test_aliasing.cpp measures a known-aliasing naive clipper above -40 dBFS and an ADAA+4x clipper below -80 dBFS in reference mode",
         "Harness labelled 'aliasing' in ctest"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-019",
@@ -952,7 +952,7 @@
         "ctest -L aliasing passes for hard, soft and overdrive shapers in both quality modes",
         "CI job runs the same test and fails the PR on regression"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-020",
@@ -2960,6 +2960,26 @@
       "passes": false
     },
     {
+      "id": "P5-EXP-001",
+      "phase": "P5",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004",
+        "P5-PLG-002",
+        "P5-PLG-004"
+      ],
+      "description": "Export render for drag and drop (Joan's request, D-029): render the current state at a chosen MIDI note, velocity and tempo with the reference renderer on the background render pool, never on the audio thread, into a WAV file in a temporary export folder.",
+      "acceptance_tests": [
+        "Exported WAV equals render_cli for the same preset, note, velocity, BPM, sample rate and quality reference (sample-exact, hash compared)",
+        "WAV at the host sample rate, 24-bit PCM, channel count of the voice; length runs until the tail falls below -120 dBFS plus at most 10 ms, capped at 4 s",
+        "Tempo-synced automation lanes use the chosen BPM (defaults to the host tempo); a cache hit on the exact key is reused instead of re-rendering",
+        "File name <preset>_<note>_<bpm>bpm.wav, sanitised for Windows and macOS; written only under the OS temp export folder, never inside the library root, and old exports are cleaned up when the instance closes",
+        "20 exports while the host simulator plays at 64 samples cause no dropouts and no audio-thread allocation, lock or I/O (P5-PLG-009 checks)"
+      ],
+      "passes": false
+    },
+    {
       "id": "P6-FIT-001",
       "phase": "P6",
       "area": "fitting",
@@ -4165,6 +4185,23 @@
       "passes": false
     },
     {
+      "id": "P7-UI-021",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-005",
+        "P5-EXP-001"
+      ],
+      "description": "Drag the kick out of the plugin (Joan's request, D-029): a drag handle on the centre waveform display, with a note selector (defaults to the last played MIDI note) and the tempo shown, starts an external file drag of the exported WAV into the host or the file manager.",
+      "acceptance_tests": [
+        "Starting a drag requests P5-EXP-001 with the selected note and tempo and hands exactly that file to the external drag (JUCE performExternalDragDropOfFiles); unit test with a fake drag container",
+        "If the export is not ready the handle shows the render status and the drag starts when it completes; the message thread is never blocked for more than 16 ms",
+        "Manual, in docs/03_ableton_checklist.md: dropping onto an Ableton audio track and onto the desktop or Explorer and Finder gives a WAV that plays the selected note at the shown tempo"
+      ],
+      "passes": false
+    },
+    {
       "id": "P8-REL-001",
       "phase": "P8",
       "area": "release",
@@ -4368,7 +4405,7 @@
         "Impulse through the live IIR up/down pair at 2x, 4x and 8x: zero output before the input impulse, non-negative and monotonically rising samples before the peak, peak within 6 base-rate samples",
         "No oscillation (sign change) before the main peak"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-ENG-AA01",

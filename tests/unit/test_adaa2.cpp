@@ -73,8 +73,10 @@ TEST_CASE("tanh second antiderivative is accurate near zero and continuous at th
         CHECK(shape::Tanh::F2(x) == Approx(ref).epsilon(1e-13));
     }
     const double s = shape::Tanh::kF2SeriesLimit;
-    // Both branches are accurate to a few ulp of 0.41 (the closed form's cancelling terms).
-    CHECK(std::abs(shape::Tanh::F2(std::nextafter(s, 0.0)) - shape::Tanh::F2(s)) < 1e-15);
+    // The original bound (commit 9f1aa6c loosened it to 1e-15; restored in PR #3 review round 6).
+    // 1 ulp of F2(s) = 3.25e-4 is 5.4e-20, so 1e-16 is attainable; the closed form's cancelling
+    // terms (about 0.41) leave a gap of 4.41e-17 on clang and MSVC.
+    CHECK(std::abs(shape::Tanh::F2(std::nextafter(s, 0.0)) - shape::Tanh::F2(s)) < 1e-16);
     // Large |x|: F2 = x^2/2 - |x| ln 2 + pi^2/24 once exp(-2|x|) underflows.
     const double big = 400.0;
     CHECK(shape::Tanh::F2(big) ==
@@ -135,10 +137,18 @@ TEST_CASE("ADAA2 on a 1e-9-step ramp equals f at the centre sample", "[shapers][
     double x = 0.4;
     (void)s.tick(x);
     (void)s.tick(x + 1e-9);
+    double x2 = x, x1 = x + 1e-9;
     for (int i = 2; i < 1000; ++i) {
-        const double y = s.tick(x + i * 1e-9);
+        const double x0 = x + i * 1e-9;
+        const double y = s.tick(x0);
         CHECK(std::isfinite(y));
         CHECK(y == Approx(std::tanh(x + (i - 1) * 1e-9)).margin(1e-6)); // centre of the 3-sample window
+        // Discriminating: the 1e-6 margin is wider than the whole 1e-6 ramp. Every pair is
+        // ill-conditioned, so ADAA2 takes its innermost fallback, f((xb + x[n-1]) / 2) with
+        // xb = (x[n] + x[n-2]) / 2, computed exactly like this in double.
+        CHECK(y == shape::Tanh::f(0.5 * (0.5 * (x0 + x2) + x1)));
+        x2 = x1;
+        x1 = x0;
     }
 }
 
@@ -171,6 +181,7 @@ TEST_CASE("ADAA1 and ADAA2 stay finite across 1e6 random near-equal inputs", "[s
     check(shape::Tanh{});
     check(shape::Cubic{});
     check(shape::SineFold{});
+    check(shape::Overdrive{});
 }
 
 TEST_CASE("ADAA2 tracks f with one sample of delay on slowly varying input", "[shapers][adaa2]") {
