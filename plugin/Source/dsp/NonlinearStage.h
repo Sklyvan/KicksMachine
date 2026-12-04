@@ -30,6 +30,10 @@
 // AdaaOrder::None. The quality presets of prepare() leave a stage at None alone; the explicit
 // group-wide setAdaaOrder() changes it. A stage locked with lockOrder() keeps its order under
 // both; only the stage's own setOrder() changes it.
+// ADAA2 never runs on a live path (BRIEF 6.2, P1-DSP-013, D-089 lock semantics): every prepare()
+// with the live IIR filter (Eco, Live, LiveHq, or the four-argument form) caps each stage at
+// AdaaOrder::First, locked or not. The cap only lowers: a lock keeps a lower order (None, First)
+// and never upgrades a stage; a stage locked at Second runs Second again in a reference group.
 
 #include "dsp/Denormals.h"
 #include "dsp/Oversampler.h"
@@ -37,7 +41,9 @@
 #include "dsp/Shapers.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <limits>
 #include <numbers>
@@ -218,16 +224,32 @@ public:
     }
     const Fn& shaper() const noexcept { return fn_; }
 
-    /// Explicit per-stage order; always applies, even to a locked stage.
-    void setOrder(AdaaOrder order) noexcept { order_ = order; }
+    /// Explicit per-stage order; always applies, even to a locked stage, within the cap of the
+    /// group's last prepare() (limitOrder()): asked for Second in a live IIR group, it runs First.
+    void setOrder(AdaaOrder order) noexcept {
+        requested_ = order;
+        order_ = capped(requested_, highest_);
+    }
+    /// The order process() runs: the requested order, capped by limitOrder().
     AdaaOrder order() const noexcept { return order_; }
-    /// Keeps the current order under the group-wide setAdaaOrder() and the quality presets.
+    /// Highest order the stage may run. NonlinearStage::prepare() sets it from the filter family:
+    /// First for the live IIR (Eco, Live, LiveHq), Second for the reference FIR. It only lowers
+    /// the order and keeps the requested one, so a stage locked at Second runs Second again once
+    /// its group is prepared for the reference.
+    void limitOrder(AdaaOrder highest) noexcept {
+        highest_ = highest;
+        order_ = capped(requested_, highest_);
+    }
+    /// Keeps the requested order under the group-wide setAdaaOrder() and the quality presets.
+    /// The lock keeps a lower order than the preset's (None for a shaper inside a feedback loop,
+    /// First in a reference group); it never upgrades a stage and never puts ADAA2 into a live
+    /// path, where limitOrder() still caps a locked Second at First (P1-DSP-013, D-089).
     void lockOrder(bool locked = true) noexcept { locked_ = locked; }
     /// True when locked with lockOrder().
     bool orderLocked() const noexcept { return locked_; }
     /// True when the quality presets leave the order alone: locked, or at AdaaOrder::None (a
     /// shaper inside a feedback loop).
-    bool presetsKeepOrder() const noexcept { return locked_ || order_ == AdaaOrder::None; }
+    bool presetsKeepOrder() const noexcept { return locked_ || requested_ == AdaaOrder::None; }
     /// Nominal drive (linear pre-gain). Folding shapers map it to a bounded effective drive
     /// (effectiveDrive<Fn>, D-019); every other shaper uses it as is. The mapping happens in the
     /// processing functions (Adaa1/Adaa2::process, processNaiveWith), so a shaper driven directly
@@ -314,6 +336,9 @@ public:
 
 private:
     static double magnitude(double v) noexcept { return v < 0.0 ? -v : v; }
+    static constexpr AdaaOrder capped(AdaaOrder order, AdaaOrder highest) noexcept {
+        return order < highest ? order : highest;
+    }
 
     struct NoDcBlocker {};
     using DcType = std::conditional_t<kAsymmetric, HighRateDcBlocker, NoDcBlocker>;
@@ -323,7 +348,9 @@ private:
     bool dcActive_ = false;
     Adaa1<Fn> adaa1_;
     Adaa2<Fn> adaa2_;
-    AdaaOrder order_ = AdaaOrder::First;
+    AdaaOrder requested_ = AdaaOrder::First; // set by setOrder(), the presets and setAdaaOrder()
+    AdaaOrder highest_ = AdaaOrder::Second;  // set by limitOrder() from the group's filter family
+    AdaaOrder order_ = AdaaOrder::First;     // what process() runs: requested_ capped by highest_
     bool locked_ = false;
     float drive_ = 1.0f; ///< nominal
     float gain_ = 1.0f;
@@ -355,8 +382,27 @@ public:
         });
     }
 
-    /// Allocates; call off the audio thread.
+    /// Allocates; call off the audio thread. With the live IIR filter every stage runs at most
+    /// AdaaOrder::First, locked or not (BRIEF 6.2: ADAA2 only in the reference): a stage with
+    /// limitOrder() keeps its requested order for a later reference prepare, any other stage at
+    /// Second is set to First. The reference FIR allows Second.
     void prepare(double sampleRate, int maxBlock, int factor, OversamplingFilter filter) {
+        const AdaaOrder highest = filter == OversamplingFilter::ReferenceFir ? AdaaOrder::Second : AdaaOrder::First;
+        forEach([highest](auto& s) {
+            if constexpr (requires { s.limitOrder(highest); }) {
+                s.limitOrder(highest);
+            } else if constexpr (requires {
+                                     { s.order() } -> std::same_as<AdaaOrder>;
+                                     s.setOrder(highest);
+                                 }) {
+                if (s.order() > highest) s.setOrder(highest);
+            }
+            if constexpr (requires {
+                              { s.order() } -> std::same_as<AdaaOrder>;
+                          }) {
+                assert(s.order() <= highest && "NonlinearStage: ADAA2 on a live IIR path (P1-DSP-013)");
+            }
+        });
         int halves = 0;
         forEach([&halves](auto& s) {
             if constexpr (requires { s.delayHalfSamples(); }) halves += s.delayHalfSamples();
@@ -373,10 +419,14 @@ public:
     }
 
     /// Applies a renderer quality: the preset's ADAA order on every shaper except those at
-    /// AdaaOrder::None or locked (presetsKeepOrder()), then factor and filter family.
+    /// AdaaOrder::None or locked (presetsKeepOrder()), then factor and filter family. Every
+    /// quality but Reference uses the live IIR, so a stage locked at Second runs First there
+    /// (see the four-argument prepare()); a lock never upgrades a stage.
     /// prepare(sampleRate, maxBlock) alone selects RenderQuality::Live, the BRIEF 6.2 default
     /// (D-026): reference renderers must pass RenderQuality::Reference explicitly.
     void prepare(double sampleRate, int maxBlock, RenderQuality quality = RenderQuality::Live) {
+        assert((quality == RenderQuality::Reference) == (qualitySettings(quality).filter == OversamplingFilter::ReferenceFir) &&
+               "NonlinearStage: only Reference may use the reference FIR and ADAA2");
         apply(sampleRate, maxBlock, qualitySettings(quality));
     }
 
@@ -395,6 +445,8 @@ public:
     /// again across drive 16; a swap must re-align (or report) latency. The reference FIR is
     /// latency-matched across 8x and 16x (49 samples).
     void prepare(double sampleRate, int maxBlock, RenderQuality quality, double maxDrive) {
+        assert((quality == RenderQuality::Reference) == (qualitySettings(quality).filter == OversamplingFilter::ReferenceFir) &&
+               "NonlinearStage: only Reference may use the reference FIR and ADAA2");
         apply(sampleRate, maxBlock, qualitySettings(quality, maxDrive));
     }
 

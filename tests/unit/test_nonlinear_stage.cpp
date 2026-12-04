@@ -118,18 +118,23 @@ TEST_CASE("NonlinearStage runs the whole chain inside one up/down pair", "[nonli
         chain.prepare(kSr, 256, 4, filter);
         CHECK(chain.stage<1>().preparedRate == kSr * 4);
         CHECK(chain.stage<1>().preparedBlock == 256 * 4);
+        // ADAA2 only with the reference FIR; the live IIR caps both shapers at ADAA1 (P1-DSP-013).
+        const AdaaOrder runs = filter == OversamplingFilter::ReferenceFir ? AdaaOrder::Second : AdaaOrder::First;
+        CHECK(chain.stage<0>().order() == runs);
+        CHECK(chain.stage<2>().order() == runs);
 
         // Same thing by hand: one oversampler, three blocks at the high rate.
         Oversampler os;
-        os.prepare(kSr, 256, 4, filter, 2); // two ADAA2 stages: two top-rate samples of delay
+        // Two ADAA2 stages: two top-rate samples of delay; two ADAA1 stages: one.
+        os.prepare(kSr, 256, 4, filter, static_cast<int>(runs));
         ShaperStage<shape::Tanh> a;
         a.setDrive(3.0f);
-        a.setOrder(AdaaOrder::Second);
+        a.setOrder(runs);
         RecordingGain g;
         ShaperStage<shape::HardClip> b;
         b.setDrive(2.0f);
         b.setOutputGain(0.9f);
-        b.setOrder(AdaaOrder::Second);
+        b.setOrder(runs);
         a.reset();
         b.reset();
 
@@ -584,6 +589,133 @@ TEST_CASE("a stage set to AdaaOrder::None keeps it under every render quality", 
         group.prepare(kSr, 64);
         CHECK(group.stage<0>().order() == AdaaOrder::First);
         CHECK(group.stage<1>().order() == AdaaOrder::None);
+    }
+}
+
+namespace {
+
+/// A stage with setOrder() and order() but no limitOrder() hook: NonlinearStage must still keep
+/// ADAA2 out of a live IIR path for it.
+struct PlainOrderStage {
+    ShaperStage<shape::Tanh> inner;
+    void setOrder(AdaaOrder o) noexcept { inner.setOrder(o); }
+    AdaaOrder order() const noexcept { return inner.order(); }
+    int delayHalfSamples() const noexcept { return inner.delayHalfSamples(); }
+    void prepare(double sr, int maxBlock) noexcept { inner.prepare(sr, maxBlock); }
+    void reset() noexcept { inner.reset(); }
+    void process(float* d, std::size_t n) noexcept { inner.process(d, n); }
+};
+
+} // namespace
+
+TEST_CASE("a stage locked at AdaaOrder::Second runs ADAA1 under Eco, Live and LiveHq", "[nonlinear-stage][adaa-lock]") {
+    // P1-DSP-013 AT2: selecting a live quality never runs the ADAA2 path. A lock keeps a preset's
+    // lower order (None, First); it never puts ADAA2 into a live path and never upgrades a stage
+    // (D-089, lock semantics). The same holds for the four-argument prepare() with the live IIR.
+    const auto x = testSignal(777);
+    constexpr float kDrive = 3.0f;
+    // The group must run, and report, exactly what an unlocked ADAA1 stage at the same factor does.
+    auto expectAdaa1 = [&](auto& group, int factor, const char* what) {
+        INFO(what << ", IIR " << factor << "x");
+        CHECK(group.template stage<0>().order() == AdaaOrder::First);
+        NonlinearStage<ShaperStage<shape::Tanh>> first;
+        first.stage<0>().setDrive(kDrive);
+        first.stage<0>().setOrder(AdaaOrder::First);
+        first.prepare(kSr, 64, factor, OversamplingFilter::LiveIir);
+        CHECK(runBlocks(group, x, 64) == runBlocks(first, x, 64));
+        // Latency: the IIR round trip plus ADAA1's half top-rate sample, not ADAA2's whole one.
+        Oversampler bare;
+        bare.prepare(kSr, 64, factor, OversamplingFilter::LiveIir);
+        const double f = static_cast<double>(factor);
+        CHECK(group.latencyExact() == first.latencyExact());
+        CHECK(group.latencySamples() == first.latencySamples());
+        CHECK(group.latencyExact() == Approx(bare.latencyExact() + 0.5 / f).epsilon(1e-12));
+        CHECK(group.latencyExact() != Approx(bare.latencyExact() + 1.0 / f).epsilon(1e-12));
+    };
+
+    // The evaluator's case: a locked ADAA2 stage, then a live quality.
+    for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq}) {
+        NonlinearStage<ShaperStage<shape::Tanh>> group;
+        group.stage<0>().setDrive(kDrive);
+        group.stage<0>().setOrder(AdaaOrder::Second);
+        group.stage<0>().lockOrder();
+        group.prepare(kSr, 64, q);
+        CHECK(group.stage<0>().orderLocked()); // the lock survives; only the live cap applies
+        expectAdaa1(group, qualitySettings(q).factor, "locked Second, quality preset");
+    }
+    // Four-argument prepare() with the live IIR filter: Second runs First, locked or not.
+    for (int factor : {2, 4, 8}) {
+        for (bool locked : {false, true}) {
+            NonlinearStage<ShaperStage<shape::Tanh>> group;
+            group.stage<0>().setDrive(kDrive);
+            group.setAdaaOrder(AdaaOrder::Second);
+            group.stage<0>().lockOrder(locked);
+            group.prepare(kSr, 64, factor, OversamplingFilter::LiveIir);
+            expectAdaa1(group, factor, locked ? "locked Second, 4-arg IIR" : "Second, 4-arg IIR");
+        }
+    }
+    // A stage without the limitOrder() hook is held to the same rule.
+    {
+        NonlinearStage<PlainOrderStage> group;
+        group.stage<0>().inner.setDrive(kDrive);
+        group.setAdaaOrder(AdaaOrder::Second);
+        group.prepare(kSr, 64, RenderQuality::Live);
+        expectAdaa1(group, 4, "plain stage, Live");
+    }
+    // The reference keeps ADAA2: a locked Second stage runs Second again once the group is
+    // prepared for Reference or with the reference FIR.
+    {
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> group;
+        group.stage<0>().setOrder(AdaaOrder::Second);
+        group.stage<0>().lockOrder();
+        group.prepare(kSr, 64, RenderQuality::Live);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        CHECK(group.stage<1>().order() == AdaaOrder::First);
+        group.prepare(kSr, 64, RenderQuality::Reference);
+        CHECK(group.stage<0>().order() == AdaaOrder::Second);
+        CHECK(group.stage<1>().order() == AdaaOrder::Second);
+        CHECK(group.latencyExact() == static_cast<double>(group.latencySamples()));
+        group.prepare(kSr, 64, RenderQuality::LiveHq);
+        CHECK(group.stage<0>().order() == AdaaOrder::First);
+        group.prepare(kSr, 64, 8, OversamplingFilter::ReferenceFir);
+        CHECK(group.stage<0>().order() == AdaaOrder::Second);
+        CHECK(group.stage<1>().order() == AdaaOrder::First); // the 4-arg form applies no preset
+        // An order set after a live prepare is capped too, so the declared latency stays true.
+        group.prepare(kSr, 64, RenderQuality::Live);
+        group.stage<1>().setOrder(AdaaOrder::Second);
+        CHECK(group.stage<1>().order() == AdaaOrder::First);
+    }
+    // A lock never upgrades: None stays None and First stays First under every quality.
+    for (auto lockedOrder : {AdaaOrder::None, AdaaOrder::First}) {
+        for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+            NonlinearStage<ShaperStage<shape::Tanh>> group;
+            group.stage<0>().setOrder(lockedOrder);
+            group.stage<0>().lockOrder();
+            group.prepare(kSr, 64, q);
+            CHECK(group.stage<0>().order() == lockedOrder);
+        }
+    }
+}
+
+TEST_CASE("the live policy selects Live or LiveHq and never Eco", "[nonlinear-stage][quality-rule]") {
+    // D-151: eco (IIR 2x) is only ever the user's explicit choice; the -60 dBFS live gate covers
+    // the qualities the policy returns.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    for (double g : {0.0, 1e-30, 0.5, 1.0, kLiveHqGainThreshold, 1.5, 4.0, 1e6, inf, nan}) {
+        for (double level : {1.0, kLiveHqGainThreshold}) {
+            const RenderQuality q = liveQualityForGain(g, level);
+            CHECK((q == RenderQuality::Live || q == RenderQuality::LiveHq));
+        }
+    }
+    NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Overdrive>> group;
+    for (float drive : {0.0f, 0.1f, 0.353f, 1.0f, 4.0f, 16.0f}) {
+        group.stage<0>().setDrive(drive);
+        group.stage<1>().setDrive(drive);
+        for (double peak : {0.0, 0.5, 1.0, 1.161, 4.0, nan}) {
+            const RenderQuality q = group.liveQuality(peak);
+            CHECK((q == RenderQuality::Live || q == RenderQuality::LiveHq));
+        }
     }
 }
 

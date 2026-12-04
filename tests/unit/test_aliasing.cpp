@@ -3,6 +3,8 @@
 // (non-harmonic) energy in the audio band must stay below -80 dBFS with the reference settings
 // (FIR 8x + ADAA2) and below -60 dBFS with the live settings (IIR 4x + ADAA1, IIR 8x where the
 // D-018 rule selects live HQ; D-089 counts each shaper's small-signal gain toward that rule).
+// Eco (IIR 2x + ADAA1, the user's CPU-for-quality choice) is outside the -60 dBFS gate and is
+// printed and ratcheted at its measured values instead (D-151).
 //
 // Method (DECISIONS D-017): stepped sweep, 27 sixth-octave tones, each on an odd bin of a
 // 16384-point frame (coherent sampling, rectangular window, no leakage), analysed after 8192
@@ -595,4 +597,63 @@ TEST_CASE("ADAA2 improves the reference sweep over ADAA1", "[aliasing][sweep][ad
     INFO("SineFold: ADAA1 " << f1 << " dBFS, ADAA2 " << f2 << " dBFS");
     CHECK(f2 <= f1 + 1.0);
     CHECK(f2 < -100.0);
+}
+
+namespace {
+
+/// Highest drive the D-089 rule keeps at Live for one shaper Fn: just below its own switch level
+/// (the same search as the live gate above).
+template <typename Fn>
+float topOfLiveDrive() {
+    float d = std::nextafter(static_cast<float>(Fn::kLiveHqSwitchLevel / Fn::kSmallSignalGain), 0.0f);
+    for (int step = 0; step < 64 && liveQualityFor<Fn>(d) != RenderQuality::Live; ++step) d = std::nextafter(d, 0.0f);
+    return d;
+}
+
+} // namespace
+
+TEST_CASE("aliasing sweep: eco quality is printed and ratcheted", "[aliasing][sweep][eco]") {
+    // D-151: eco (IIR 2x + ADAA1) is the user's explicit CPU-for-quality trade (BRIEF: default 4x,
+    // eco 2x, HQ 8x) and sits outside the -60 dBFS live gate, which covers the modes the live
+    // policy selects (Live, LiveHq; liveQuality() never returns Eco). It is not ungated: every base
+    // shaper runs the D-017 sweep at the drives the live gate uses (unity, drive 4, and the top of
+    // its 4x range), and each worst tone is ratcheted at the value measured when D-151 was taken
+    // plus at most 0.5 dB, so eco cannot get worse. Tighten a bound when eco improves.
+    const Settings eco{"eco IIR 2x + ADAA1", 2, OversamplingFilter::LiveIir, AdaaOrder::First};
+    const QualitySettings q = qualitySettings(RenderQuality::Eco);
+    REQUIRE(q.factor == eco.factor);
+    REQUIRE(q.filter == eco.filter);
+    REQUIRE(q.order == eco.order);
+
+    struct Bounds {
+        double unity, driven, top; // worst-tone ratchets in dBFS
+    };
+    auto ratchet = [&](auto shaper, const char* name, Bounds b) {
+        using Fn = decltype(shaper);
+        const float top = topOfLiveDrive<Fn>();
+        REQUIRE(liveQualityFor<Fn>(top) == RenderQuality::Live);
+        const double unity = sweep<Fn>(name, eco, 1.0f);
+        const double driven = sweep<Fn>(name, eco, 4.0f);
+        const double atTop = sweep<Fn>(name, eco, top);
+        std::printf("%s, %s: drive 1 %.3f dBFS (ratchet %.1f), drive 4 %.3f (ratchet %.1f), drive %.6f %.3f "
+                    "(ratchet %.1f)\n",
+                    name, eco.name, unity, b.unity, driven, b.driven, static_cast<double>(top), atTop, b.top);
+        INFO(name << ", " << eco.name << ": drive 1 " << unity << ", drive 4 " << driven << ", top of 4x range "
+                  << atTop << " dBFS");
+        CHECK(unity < b.unity);
+        CHECK(driven < b.driven);
+        CHECK(atTop < b.top);
+    };
+    // Measured (D-151, identical on clang and MSVC), drive 1 / drive 4 / top of the 4x range, worst tone in dBFS:
+    // HardClip -144.507 / -30.359 / -144.690 (drive just under 1: no clipping)
+    // Tanh     -61.181 / -32.568 / -50.411
+    // Cubic    -93.792 / -28.404 / -95.358
+    // SineFold -80.278 / -25.820 / -65.650
+    // Overdrive -35.616 / -27.202 / -48.814
+    // Each bound is that value plus 0.5 dB, rounded down to 0.1 dB.
+    ratchet(shape::HardClip{}, "HardClip", {-144.1, -29.9, -144.2});
+    ratchet(shape::Tanh{}, "Tanh", {-60.7, -32.1, -50.0});
+    ratchet(shape::Cubic{}, "Cubic", {-93.3, -28.0, -94.9});
+    ratchet(shape::SineFold{}, "SineFold", {-79.8, -25.4, -65.2});
+    ratchet(shape::Overdrive{}, "Overdrive", {-35.2, -26.8, -48.4});
 }
