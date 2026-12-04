@@ -24,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -357,4 +358,143 @@ TEST_CASE("kick-band aliasing of the tanh family at reference FIR 8x above drive
     shape::Waveshaper w;
     w.setCurve(shape::Waveshaper::Curve::Tanh);
     tanhFamilyGate8x<ShaperStage<shape::Waveshaper>>("Waveshaper Tanh", with(w));
+}
+
+// ---- D-124: per-stage settings, 16x from the level each stage sees ----
+
+namespace {
+
+constexpr std::array<double, 13> kPolicyDrives{0.0, 0.5, 1.0, 1.2, 1.5, 2.0, 4.0, 16.0, 16.01, 32.0, 63.1, 251.2, -251.2};
+
+/// A single-stage group gives the same settings from qualitySettingsForStages(q) (its current
+/// drive) as from qualitySettingsFor(q, drive), for every quality and drive.
+template <typename Stage, typename Setup>
+void checkSingleStageEquivalence(const std::string& name, Setup setup) {
+    for (double d : kPolicyDrives) {
+        NonlinearStage<Stage> g;
+        setup(g.template stage<0>());
+        g.template stage<0>().setDrive(static_cast<float>(d));
+        for (RenderQuality q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+            const QualitySettings a = g.qualitySettingsForStages(q);
+            const QualitySettings b = g.qualitySettingsFor(q, static_cast<double>(static_cast<float>(d)));
+            INFO(name << ", drive " << d << ", quality " << static_cast<int>(q));
+            CHECK(a.factor == b.factor);
+            CHECK(a.filter == b.filter);
+            CHECK(a.order == b.order);
+        }
+        if constexpr (requires { g.template stage<0>().setSource(nullptr); }) g.template stage<0>().setSource(nullptr);
+    }
+}
+
+} // namespace
+
+TEST_CASE("per-stage settings match the drive settings for one shaper (D-124)", "[aliasing][policy]") {
+    checkSingleStageEquivalence<ShaperStage<shape::HardClip>>("HardClip", with(shape::HardClip{}));
+    checkSingleStageEquivalence<ShaperStage<shape::Tanh>>("Tanh", with(shape::Tanh{}));
+    checkSingleStageEquivalence<ShaperStage<shape::Cubic>>("Cubic", with(shape::Cubic{}));
+    checkSingleStageEquivalence<ShaperStage<shape::SineFold>>("SineFold", with(shape::SineFold{}));
+    checkSingleStageEquivalence<ShaperStage<shape::Overdrive>>("Overdrive", with(shape::Overdrive{}));
+    checkSingleStageEquivalence<ShaperStage<shape::Atan>>("Atan", with(shape::Atan{}));
+    checkSingleStageEquivalence<ShaperStage<shape::HalfSine>>("HalfSine", with(shape::HalfSine{}));
+    checkSingleStageEquivalence<ShaperStage<shape::Wavefolder>>("Wavefolder", with(shape::Wavefolder{}));
+    for (double asym : {0.0, 0.5, 1.0}) {
+        shape::Diode dio;
+        dio.setAsymmetry(asym);
+        checkSingleStageEquivalence<ShaperStage<shape::Diode>>("Diode " + std::to_string(asym), with(dio));
+    }
+    for (double curve : {-0.5, 0.0, 0.5}) {
+        shape::Inflator inf;
+        inf.setCurve(curve);
+        checkSingleStageEquivalence<ShaperStage<shape::Inflator>>("Inflator " + std::to_string(curve), with(inf));
+    }
+    shape::Bitcrusher b;
+    b.setCharacter(0.0);
+    checkSingleStageEquivalence<ShaperStage<shape::Bitcrusher>>("Bitcrusher", with(b));
+    using C = shape::Waveshaper::Curve;
+    for (C c : {C::Tanh, C::Atan, C::Algebraic, C::Cubic, C::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(c);
+        checkSingleStageEquivalence<ShaperStage<shape::Waveshaper>>("Waveshaper " + std::to_string(static_cast<int>(c)),
+                                                                   with(w));
+    }
+    static DrawnCurve smooth;
+    const std::array<CurvePoint, 3> smoothPts{{{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}}};
+    REQUIRE(smooth.setPoints(smoothPts));
+    checkSingleStageEquivalence<DrawnShaperStage>("Drawn smooth", [](DrawnShaperStage& st) { st.setSource(&smooth); });
+    static DrawnCurve dead;
+    const std::array<CurvePoint, 4> deadPts{
+        {{-1.0f, -0.1f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 0.1f, 0.0f}}};
+    REQUIRE(dead.setPoints(deadPts));
+    checkSingleStageEquivalence<DrawnShaperStage>("Drawn dead zone", [](DrawnShaperStage& st) { st.setSource(&dead); });
+}
+
+TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)", "[aliasing][policy]") {
+    // The review groups: a tanh-family shaper at drive 16.01 into a unity hard clip. The clipper
+    // sees at most the first stage's output peak (tanh: 1; diode: 2, its DC blocker's bound), far
+    // below 16, so only the first stage counts for 16x, and it keeps reference FIR 8x (D-121).
+    NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> tanhClip;
+    tanhClip.stage<0>().setDrive(16.01f);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).filter == OversamplingFilter::ReferenceFir);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).order == AdaaOrder::Second);
+    // Live keeps D-019: the tanh's drive is above 16.
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Live).factor == 16);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::LiveHq).factor == 16);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Eco).factor == 2);
+    // The every-shaper-at-maxDrive form still counts the clipper at 16.01 (unchanged).
+    CHECK(tanhClip.qualitySettingsFor(RenderQuality::Reference, 16.01).factor == 16);
+    // A clipper driven past 16 by what reaches it runs 16x: drive 16.01 on the clipper itself, or
+    // an output gain of 20 on the tanh.
+    tanhClip.stage<1>().setDrive(16.01f);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    tanhClip.stage<1>().setDrive(1.0f);
+    tanhClip.stage<0>().setOutputGain(20.0f);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    tanhClip.stage<0>().setOutputGain(15.0f); // 15 tanh(16.01) < 16
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    tanhClip.stage<0>().setOutputGain(std::numeric_limits<float>::quiet_NaN()); // fail safe
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Live).factor == 16);
+    tanhClip.stage<0>().setOutputGain(1.0f);
+    // Below 16 everywhere, reference is FIR 8x whatever the shapes (D-019).
+    tanhClip.stage<0>().setDrive(4.0f);
+    tanhClip.stage<1>().setDrive(12.0f);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Live).factor == 8);
+
+    NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::HardClip>> diodeClip;
+    shape::Diode half;
+    half.setAsymmetry(0.5);
+    diodeClip.stage<0>().setShaper(half);
+    diodeClip.stage<0>().setDrive(16.01f);
+    CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    diodeClip.stage<0>().setDrive(32.0f);
+    CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+
+    // A first stage that does not keep 8x (atan) still runs 16x above drive 16.
+    NonlinearStage<ShaperStage<shape::Waveshaper>, ShaperStage<shape::HardClip>> atanClip;
+    shape::Waveshaper atanCurve;
+    atanCurve.setCurve(shape::Waveshaper::Curve::Atan);
+    atanClip.stage<0>().setShaper(atanCurve);
+    atanClip.stage<0>().setDrive(16.01f);
+    CHECK(atanClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+
+    // Linear stages scale the level by their peak gain: a DC blocker (2) between a tanh at output
+    // gain 8.5 and a hard clip puts 17 on the clipper.
+    NonlinearStage<ShaperStage<shape::Tanh>, DcBlocker, ShaperStage<shape::HardClip>> withDc;
+    withDc.stage<0>().setDrive(16.01f);
+    withDc.stage<0>().setOutputGain(7.5f);
+    CHECK(withDc.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    withDc.stage<0>().setOutputGain(8.5f);
+    CHECK(withDc.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+
+    // Live 4x to 8x: liveQuality() plus D-018's drive rule on each stage's argument (level reaching
+    // it x |drive|). A unity tanh into a hard clip at drive 1.2 (argument 1.2 tanh(1) = 0.91, no
+    // clipping, below +3 dB) stays at 4x; at drive 2 (argument 1.52) the clipper clips: 8x.
+    NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> mild;
+    mild.stage<1>().setDrive(1.2f);
+    CHECK(mild.liveQuality() == RenderQuality::Live);
+    CHECK(mild.qualitySettingsForStages(RenderQuality::Live).factor == 4);
+    mild.stage<1>().setDrive(2.0f);
+    CHECK(mild.qualitySettingsForStages(RenderQuality::Live).factor == 8);
 }
