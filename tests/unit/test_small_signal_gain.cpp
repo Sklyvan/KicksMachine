@@ -4,6 +4,7 @@
 // ShaperStage, DrawnShaperStage and NonlinearStage count that slope in the live 4x to 8x switch.
 // Every shaper also declares peak(a), the exact largest |f(x)| for |x| <= a (Shape concept), which
 // carries the level through a group.
+#include "dsp/DcBlocker.h"
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
@@ -342,4 +343,36 @@ TEST_CASE("P3 stages carry the level through the group (D-089)", "[nonlinear-sta
     drawn.prepare(kSr, 64, RenderQuality::Reference);
     CHECK(drawn.stage<0>().order() == AdaaOrder::None);
     CHECK(drawn.stage<1>().order() == AdaaOrder::Second);
+}
+
+TEST_CASE("the slope-aware drive settings carry the level through the group (D-089, D-122)", "[nonlinear-stage][quality-rule]") {
+    // qualitySettingsFor(Live, maxDrive) also carries the input level through the group with every
+    // shaper at maxDrive (output gains, linear peak gains, exact peaks), on top of the steepest-slope
+    // rule: the larger of the two decides. Here the inflator's x4 output drives the atan.
+    NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::Atan>> chain;
+    shape::Inflator gentle;
+    gentle.setCurve(-0.5); // slope 1 at the origin, peak 1
+    chain.stage<0>().setShaper(gentle);
+    chain.stage<0>().setOutputGain(1.4f);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 4); // the atan sees 1.4
+    chain.stage<0>().setOutputGain(4.0f);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8); // the atan sees 4
+    REQUIRE(0.25 * 4.0 * gentle.peak(0.25) < kLiveHqGainThreshold);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 0.25).factor == 4);
+    REQUIRE(0.8 * 4.0 * gentle.peak(0.8) > kLiveHqGainThreshold);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 0.8).factor == 8);
+    // Only maxDrive counts, not the current drives: an idle drive of 0 does not lower it.
+    chain.stage<1>().setDrive(0.0f);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 0.8).factor == 8);
+    // A linear stage between shapers scales the carried level by its peak gain (DcBlocker: 2).
+    // The atan sees 2 x min(d, 1) x d: 1.28 at d = 0.8, 1.445 at d = 0.85.
+    NonlinearStage<ShaperStage<shape::HardClip>, DcBlocker, ShaperStage<shape::Atan>> dc;
+    CHECK(dc.qualitySettingsFor(RenderQuality::Live, 0.8).factor == 4);
+    CHECK(dc.qualitySettingsFor(RenderQuality::Live, 0.85).factor == 8);
+    // Without it the same drives stay at 4x (0.72).
+    NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Atan>> plain;
+    CHECK(plain.qualitySettingsFor(RenderQuality::Live, 0.85).factor == 4);
+    // Other qualities keep their D-019 settings.
+    CHECK(dc.qualitySettingsFor(RenderQuality::Reference, 0.85).factor == 8);
+    CHECK(dc.qualitySettingsFor(RenderQuality::Eco, 0.85).factor == 2);
 }
