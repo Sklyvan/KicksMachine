@@ -19,6 +19,7 @@ add_executable(km_tests
     unit/test_resonator_bank.cpp
     unit/test_feedback_tails.cpp
     unit/test_block_interface.cpp
+    unit/test_fp_determinism.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)

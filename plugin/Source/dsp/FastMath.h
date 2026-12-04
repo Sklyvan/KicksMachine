@@ -43,13 +43,16 @@
 // No floating-point contraction in the fast functions: arm64 clang would fuse a * b + c into one
 // FMA (-ffp-contract=on), giving different bits from x86-64 and from the xsimd block forms, whose
 // multiply and add stay separate. With it off the results are the same bits on every target.
-// MSVC does not contract without /fp:contract. GCC and clang also get -ffp-contract=off from
-// km::options (D-057); the pragma below keeps this header exact in a unit built without it.
-// -ffast-math implies -ffp-contract=fast, which overrides the pragma and changes the
-// bits (PR #3 review round 7), so it is rejected outright; a bare -ffp-contract=fast has no macro
-// and is not caught here.
+// MSVC does not contract without /fp:contract. For GCC and clang the build sets -ffp-contract=off
+// on every target (cmake/CompilerOptions.cmake, D-152), and configure fails when the global flags
+// carry -ffp-contract=fast, -ffast-math, -Ofast or another unsafe-math flag. The clang pragma below
+// stays as defence in depth for a unit compiled outside that build (GCC has no equivalent pragma
+// and relies on the flag; its C++ default is -ffp-contract=fast). -ffast-math implies
+// -ffp-contract=fast, which overrides the pragma and changes the bits (PR #3 review round 7), so a
+// unit that sees it stops here too; a bare -ffp-contract=fast has no macro and is caught only by
+// the configure check.
 #if defined(__FAST_MATH__)
-#error "FastMath.h: -ffast-math (or -ffp-contract=fast through it) breaks the bit-exact fast functions; build with -fno-fast-math"
+#error "FastMath.h: -ffast-math breaks the bit-exact fast functions (it implies -ffp-contract=fast). The KicksMachine build sets -fno-fast-math and -ffp-contract=off and rejects these flags at configure (D-152); remove -ffast-math or -Ofast from the flags of this unit."
 #endif
 #if defined(__clang__)
 #define KM_FASTMATH_NO_CONTRACT _Pragma("clang fp contract(off)")
