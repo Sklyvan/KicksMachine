@@ -1,5 +1,8 @@
 // Wall-time benchmarks for DSP blocks and renderers. Budgets: BRIEF 9b.
-// Own main(): exits nonzero when a gated benchmark (BM_WorstCaseKick2s) is over its budget.
+// Own main(): exits nonzero when a gated benchmark (BM_WorstCaseKick2s) is over its budget, unless
+// KM_BENCH_REPORT_ONLY=1 (shared CI runners, D-140): then over-budget runs are printed and recorded
+// with their timings, and the exit code is 0 (BenchGate.h).
+#include "BenchGate.h"
 #include "dsp/AutomationLane.h"
 #include "dsp/DrawnCurve.h"
 #include "dsp/FastMath.h"
@@ -21,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <vector>
 
@@ -275,12 +279,14 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // Arg 3: 1 reference (gated), 0 live (reported only).
 // GATE: a reference case whose fastest iteration (best_ms; the fastest, so other load on the machine
 // does not count) exceeds kShaperShareMs fails with SkipWithError and makes km_bench exit nonzero.
-// Measure on an idle machine.
+// With KM_BENCH_REPORT_ONLY=1 the case keeps its timing, is labelled OVER BUDGET and printed, and
+// km_bench exits 0. Measure on an idle machine.
 namespace worst {
 
 constexpr double kKickBudgetMs = 150.0; // BRIEF 9b: background render of a 2 s kick, reference
 constexpr double kShaperShareMs = 120.0; // share of it for four shaper groups (DECISIONS D-022)
 std::atomic<int> overBudget{0};
+const bool kReportOnly = km::bench::reportOnly(std::getenv("KM_BENCH_REPORT_ONLY"));
 
 using namespace km::dsp;
 
@@ -505,8 +511,14 @@ static void BM_WorstCaseKick2s(benchmark::State& state) {
                       "OVER BUDGET: %s: best %.1f ms > %.0f ms shaper share of the %.0f ms reference budget per 2 s "
                       "kick (BRIEF 9b, D-022)",
                       label, best, worst::kShaperShareMs, worst::kKickBudgetMs);
-        std::fprintf(stderr, "%s\n", msg);
+        std::fprintf(stderr, "%s%s\n", msg, worst::kReportOnly ? " [report only]" : "");
         worst::overBudget.fetch_add(1);
+        if (worst::kReportOnly) {
+            char over[200];
+            std::snprintf(over, sizeof over, "OVER BUDGET: %s", label);
+            state.SetLabel(over);
+            return;
+        }
         state.SkipWithError(msg);
         return;
     }
@@ -624,10 +636,10 @@ int main(int argc, char** argv) {
     if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
     benchmark::RunSpecifiedBenchmarks();
     benchmark::Shutdown();
-    if (const int n = worst::overBudget.load(); n > 0) {
-        std::fprintf(stderr, "km_bench: %d reference case(s) over the %.0f ms shaper share (D-022)\n", n,
-                     worst::kShaperShareMs);
-        return 1;
+    const int n = worst::overBudget.load();
+    if (n > 0) {
+        std::fprintf(stderr, "km_bench: %d reference case(s) over the %.0f ms shaper share (D-022)%s\n", n,
+                     worst::kShaperShareMs, worst::kReportOnly ? ", report only (KM_BENCH_REPORT_ONLY=1)" : "");
     }
-    return 0;
+    return km::bench::exitCode(n, worst::kReportOnly);
 }
