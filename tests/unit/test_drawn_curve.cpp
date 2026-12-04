@@ -341,3 +341,35 @@ TEST_CASE("drawn curve source swap keeps ADAA consistent and output finite", "[d
         CHECK(std::abs(km::test::mean(x, 24000)) < 1e-3); // DC blocker after the (possibly asymmetric) curve
     }
 }
+
+TEST_CASE("a drawn stage locked at AdaaOrder::Second runs ADAA1 live and ADAA2 again for the reference", "[drawn-curve][p3][adaa-lock]") {
+    // P1-DSP-013 AT2 (main ac4a260) for the drawn stage: the live IIR caps it at First, locked or
+    // not, and limitOrder() keeps the requested order, so a stage locked at Second runs Second
+    // again once its group is prepared for the reference (D-129).
+    DrawnCurve c;
+    const std::array<CurvePoint, 3> soft{{{-1.0f, -0.8f, 0.4f}, {0.0f, 0.0f, -0.4f}, {1.0f, 0.8f, 0.0f}}};
+    REQUIRE(c.setPoints(soft));
+    NonlinearStage<DrawnShaperStage> group;
+    auto& s = group.stage<0>();
+    s.setSource(&c);
+    s.setDrive(3.0f);
+    s.setOrder(AdaaOrder::Second);
+    s.lockOrder();
+    for (auto q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq}) {
+        group.prepare(48000.0, 64, q);
+        CHECK(s.order() == AdaaOrder::First);
+        CHECK(s.orderLocked());
+    }
+    group.prepare(48000.0, 64, RenderQuality::Reference);
+    CHECK(s.order() == AdaaOrder::Second);
+    // The four-argument form with the live IIR, then the reference FIR.
+    group.prepare(48000.0, 64, 8, OversamplingFilter::LiveIir);
+    CHECK(s.order() == AdaaOrder::First);
+    group.prepare(48000.0, 64, 8, OversamplingFilter::ReferenceFir);
+    CHECK(s.order() == AdaaOrder::Second);
+    // limitOrder() directly: it only lowers, and keeps the request.
+    s.limitOrder(AdaaOrder::None);
+    CHECK(s.order() == AdaaOrder::None);
+    s.limitOrder(AdaaOrder::Second);
+    CHECK(s.order() == AdaaOrder::Second);
+}
