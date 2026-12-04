@@ -54,6 +54,9 @@ struct HardClip {
 
 struct Tanh {
     static constexpr double kSmallSignalGain = 1.0;
+    /// ADAA2 uses the near-region fallback (D-120): |f''| <= 0.7698, so f at the centroid is within
+    /// 2.2e-8 of the exact ADAA2 output wherever it applies.
+    static constexpr bool kAdaa2NearFallback = true;
     static double f(double x) noexcept { return std::tanh(x); }
     /// Evaluation paths by |x| (D-019; the reference renderer calls F2 once per oversampled sample,
     /// so this is the hot loop of a 16x ADAA2 render):
@@ -309,6 +312,25 @@ constexpr bool shaperIsAsymmetric() noexcept {
 /// Relative epsilon for the ADAA ill-conditioning fallback.
 inline constexpr double kAdaaRelEps = 1.0e-5;
 
+/// Width of the ADAA2 near region (DECISIONS D-120), relative to max(1, |x[n]|, |x[n-1]|, |x[n-2]|).
+inline constexpr double kAdaa2NearRel = 1.0e-3;
+
+/// Whether ADAA2 runs the near-region fallback for this shaper (D-120): a shaper opts in with
+/// `static constexpr bool kAdaa2NearFallback = true` or, when it depends on its parameters, with a
+/// member `bool adaa2NearFallback() const`. Only curves with a small bounded curvature qualify
+/// (the error bound is sup|f''| * max(1, x^2) * kAdaa2NearRel^2 / 36).
+template <typename Fn>
+constexpr bool adaa2MayUseNear() noexcept {
+    if constexpr (requires(const Fn& f) { f.adaa2NearFallback(); }) return true;
+    else if constexpr (requires { Fn::kAdaa2NearFallback; }) return Fn::kAdaa2NearFallback;
+    else return false;
+}
+template <typename Fn>
+bool adaa2NearFallback(const Fn& fn) noexcept {
+    if constexpr (requires(const Fn& f) { f.adaa2NearFallback(); }) return fn.adaa2NearFallback();
+    else return adaa2MayUseNear<Fn>();
+}
+
 /// True when a and b are too close for a divided difference (relative epsilon rule).
 inline bool adaaIllConditioned(double a, double b) noexcept {
     return !(std::abs(a - b) > kAdaaRelEps * std::max(1.0, std::max(std::abs(a), std::abs(b))));
@@ -392,10 +414,25 @@ inline bool sameBits(double a, double b) noexcept {
 /// one-entry memo keyed on the argument's bits (an exactly constant input costs a compare). Every
 /// other branch is the eager form unchanged. A pure function of the same bits gives the same bits,
 /// so the output is identical to the eager form (tested bit for bit).
+///
+/// Near region (DECISIONS D-120, shapers that opt in: the tanh family). On flat tops under a noise
+/// floor the steps sit at the 1e-5 threshold, the flat and ill-conditioning tests become coin
+/// tosses and the mispredictions cost more than the evaluations. For these shapers every sample
+/// whose three inputs lie within kAdaa2NearRel = 1e-3 of max(1, |x[n]|, |x[n-1]|, |x[n-2]|) takes one
+/// predictable path: f at the triangle's centroid, or, where the flat test holds, the eager
+/// innermost fallback (so flat runs keep their bits). The choice between the two is a select, not
+/// a branch. ADAA2 is the mean of f over the triangle, so the centroid is within
+/// sup|f''| * span^2 / 36 of it: 2.2e-8 for tanh, 1.1e-7 for the diode at asymmetry 1, far below the
+/// eager form's own error there (up to 1.1e-5 measured; tests/unit/test_adaa2_near.cpp against
+/// mpmath). Every sample outside the near region, and every sample of any other shaper, is the
+/// eager form bit for bit. F2 and D stay pending in the near region as in a flat run.
 template <typename Fn>
 class Adaa2 {
 public:
-    Adaa2() noexcept { reset(); } // every cached value is consistent from construction on
+    Adaa2() noexcept { // every cached value is consistent from construction on
+        near_ = adaa2NearFallback(fn_);
+        reset();
+    }
 
     /// Sets the shaper parameters and recomputes the cached F2(x[n-1]) and D(x[n-1], x[n-2]) with
     /// the new curve (and empties the f memo), so a parameter change never produces a spike or a
@@ -403,6 +440,7 @@ public:
     /// Threading: audio thread only, between process() calls; the engine smooths parameter steps.
     void setShaper(const Fn& fn) noexcept {
         fn_ = fn;
+        near_ = adaa2NearFallback(fn_);
         materialize();
         forgetMemo();
     }
@@ -421,6 +459,12 @@ public:
     }
 
     double tick(double x) noexcept {
+        if constexpr (kMayNear) {
+            if (near_) {
+                if (isNear(x, x1_, x2_)) return nearCommit(x, nearValue(x, x1_, x2_));
+                return regularTick(x, fn_.F2(x)); // never flat: the flat test implies the near one
+            }
+        }
         if (isFlat(x, x1_, x2_)) [[unlikely]] return flatTick(x);
         return regularTick(x, fn_.F2(x));
     }
@@ -433,9 +477,16 @@ public:
     /// Two passes per chunk of kChunk samples, same results as tick() per sample (tested): the first
     /// computes the inputs and F2 of every sample that is not flat (the ill-conditioning tests read
     /// only inputs, so they are known in advance), with no dependency between samples, so the
-    /// evaluations overlap in the CPU; the second runs the recursion.
+    /// evaluations overlap in the CPU; the second runs the recursion. With the near region (D-120)
+    /// the first pass also computes the output of every near sample, which reads only inputs.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
         const float g = drive_(drive);
+        if constexpr (kMayNear) {
+            if (near_) {
+                processNear(data, n, g, outGain);
+                return;
+            }
+        }
         double xs[kChunk], F2s[kChunk];
         bool flat[kChunk];
         for (std::size_t i0 = 0; i0 < n; i0 += kChunk) {
@@ -458,10 +509,58 @@ public:
 
 private:
     static constexpr std::size_t kChunk = 64;
+    static constexpr bool kMayNear = adaa2MayUseNear<Fn>();
 
     /// x[n] close to x[n-2] and their midpoint close to x[n-1]: the output is f at the midpoint.
     static bool isFlat(double x, double x1, double x2) noexcept {
         return adaaIllConditioned(x, x2) && adaaIllConditioned(0.5 * (x + x2), x1);
+    }
+    /// All three inputs within kAdaa2NearRel of the largest magnitude (at least 1); NaN counts as near.
+    static bool isNear(double x, double x1, double x2) noexcept {
+        const double lo = std::min(x, std::min(x1, x2));
+        const double hi = std::max(x, std::max(x1, x2));
+        const double s = std::max(std::max(1.0, std::abs(x)), std::max(std::abs(x1), std::abs(x2)));
+        return !(hi - lo > kAdaa2NearRel * s);
+    }
+    /// Output of a near sample (D-120), from the inputs only: f at the centroid, or the eager flat
+    /// fallback f((xb + x[n-1]) / 2) when the flat test holds, picked by a select.
+    double nearValue(double x, double x1, double x2) const noexcept {
+        const double xb = 0.5 * (x + x2);
+        const double cFlat = 0.5 * (xb + x1);
+        const double cMean = x1 + ((x - x1) + (x2 - x1)) / 3.0;
+        // Both tests evaluated (no short circuit), so the choice compiles to a select.
+        const int flat = static_cast<int>(adaaIllConditioned(x, x2)) & static_cast<int>(adaaIllConditioned(xb, x1));
+        return fn_.f(flat != 0 ? cFlat : cMean);
+    }
+    /// Advances the state past a near sample: F2(x) and D(x, x[n-1]) stay pending.
+    double nearCommit(double x, double y) noexcept {
+        x2_ = x1_;
+        x1_ = x;
+        pending_ = true;
+        return y;
+    }
+    /// process() with the near region on: pass 1 classifies every sample and evaluates either its
+    /// near output or its F2 (both read only inputs, no dependency between samples); pass 2 runs the
+    /// recursion for the others. In the near region the choice is predictable over long stretches.
+    void processNear(float* data, std::size_t n, float g, float outGain) noexcept KM_REALTIME {
+        double xs[kChunk], vs[kChunk];
+        bool nr[kChunk];
+        for (std::size_t i0 = 0; i0 < n; i0 += kChunk) {
+            const std::size_t m = std::min(kChunk, n - i0);
+            double p1 = x1_, p2 = x2_;
+            for (std::size_t j = 0; j < m; ++j) {
+                const double x = static_cast<double>(data[i0 + j]) * g;
+                xs[j] = x;
+                nr[j] = isNear(x, p1, p2);
+                vs[j] = nr[j] ? nearValue(x, p1, p2) : fn_.F2(x);
+                p2 = p1;
+                p1 = x;
+            }
+            for (std::size_t j = 0; j < m; ++j) {
+                const double y = nr[j] ? nearCommit(xs[j], vs[j]) : regularTick(xs[j], vs[j]);
+                data[i0 + j] = static_cast<float>(y * outGain);
+            }
+        }
     }
     /// Every sample that is not flat: the eager form, given F2(x).
     double regularTick(double x, double F2x) noexcept {
@@ -514,6 +613,7 @@ private:
     double F2x1_ = 0.0; ///< F2(x1_) unless pending_
     double d12_ = 0.0;  ///< D(x1_, x2_) unless pending_
     bool pending_ = false;
+    bool near_ = false; ///< near-region fallback on (D-120), from the shaper
     double fArg_ = 0.0, fVal_ = 0.0; ///< fVal_ == f(fArg_)
 };
 
