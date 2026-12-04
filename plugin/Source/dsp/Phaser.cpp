@@ -98,8 +98,12 @@ void Phaser::process(float* data, std::size_t n) noexcept {
         // TPT one-pole high-pass state update with the chain output.
         const float hv = (v - hs) * hpG;
         hs = flushDenormal(hv + hs + hv);
+        // Dry tap (D-164): x + 2 m (u - x), the chain input with the feedback faded in towards
+        // mix 0.5. At mix 0.5 the output is (u + A u) / 2 = (1 + A) u / 2, a true zero wherever
+        // the chain phase is an odd multiple of -pi, whatever the resonance and the loop
+        // high-pass do to u. Mix 0 is the input untouched, mix 1 the chain output.
         const float m = mix_.next();
-        data[i] = (1.0f - m) * x + m * v;
+        data[i] = (1.0f - m) * (x + 2.0f * m * (u - x)) + m * v;
     }
     hpS_ = hs;
 }

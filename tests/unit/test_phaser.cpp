@@ -57,6 +57,70 @@ TEST_CASE("Phaser: notches of a 6-stage chain at predicted positions within 3%",
     }
 }
 
+TEST_CASE("Phaser: notches within 3% from a 20 Hz break, resonance up to the maximum", "[phaser][notch]") {
+    // The evaluator found low notches off by more than 3% at resonance 0.5 to 0.98 (break 80 Hz:
+    // notch 0 at -3.9% for r 0.9 and -5.3% for r 0.98; break 20 Hz up to -18%): the 1 Hz
+    // high-pass in the feedback loop (D-058) shifts the minimum of the classic mix. Covered here:
+    // the registry's whole break range (20 Hz to 5 kHz) at every resonance up to kMaxResonance,
+    // 44.1 to 192 kHz, against the independent prediction. The depth check shows the notches
+    // are real nulls, not shallow dips. The impulse runs until two 4096-sample blocks peak below
+    // 1e-6: the loop rings for about chain delay / (1 - r), 4.8 s at a 20 Hz break and r 0.98,
+    // and a shorter, truncated response moves the measured minimum by up to 12%.
+    int checked = 0;
+    for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
+        for (float fb : {20.0f, 30.0f, 50.0f, 80.0f, 150.0f, 600.0f, 2000.0f, 5000.0f}) {
+            for (float res : {0.0f, 0.5f, 0.9f, 0.95f, Phaser::kMaxResonance}) {
+                auto p = make(sr, 6, fb, res);
+                std::vector<float> h, blk(4096);
+                for (int quiet = 0; quiet < 2 && h.size() < (std::size_t(1) << 25);) {
+                    std::fill(blk.begin(), blk.end(), 0.0f);
+                    if (h.empty()) blk[0] = 1.0f;
+                    p->process(blk.data(), blk.size());
+                    quiet = peakAbs(blk) < 1e-6f ? quiet + 1 : 0;
+                    h.insert(h.end(), blk.begin(), blk.end());
+                }
+                INFO("sr " << sr << " fb " << fb << " res " << res << " impulse length " << h.size());
+                REQUIRE(peakAbs(std::vector<float>(h.end() - 8192, h.end())) < 1e-6f);
+                for (int m = 0; m < 3; ++m) {
+                    const double f = predictedNotch(sr, fb, 6, m);
+                    if (f >= 0.45 * sr) continue;
+                    const double got = goldenMin([&](double hz) { return dtftMag(h, hz, sr); }, 0.8 * f, 1.25 * f, 20);
+                    INFO("sr " << sr << " fb " << fb << " res " << res << " notch " << m << " predicted " << f << " got " << got
+                               << " depth " << toDb(dtftMag(h, got, sr)) << " dB");
+                    CHECK(std::abs(got / f - 1.0) <= 0.03);
+                    CHECK(toDb(dtftMag(h, got, sr)) < -40.0);
+                    ++checked;
+                }
+            }
+        }
+    }
+    CHECK(checked >= 400);
+}
+
+TEST_CASE("Phaser: registry ranges, 2 to 16 stages; resonance 0.99 clamps to 0.98", "[phaser]") {
+    // Registry (PR #5, frozen schema v1): phaser.stages 2 to 16, phaser.resonance 0 to 0.99. The
+    // block takes every stage count; resonance clamps at kMaxResonance 0.98 (D-166: at 0.99 the
+    // tail of the P3-DSP-027 silence check is still at -93 dBFS after 10 s).
+    CHECK(Phaser::kMaxStages >= 16);
+    CHECK(Phaser::kMaxResonance == 0.98f);
+    for (int stages : {2, 16}) {
+        auto p = make(48000.0, stages, 1000.0f, 0.99f);
+        CHECK(p->stages() == stages);
+        CHECK(p->resonance() == Phaser::kMaxResonance);
+        const int notches = stages / 2; // chain phase reaches -(2m + 1) pi below Nyquist
+        CHECK(p->notchHz(notches - 1) > 0.0);
+        CHECK(p->notchHz(notches) < 0.0);
+        const auto h = impulseResponse(*p, 96000, 4096);
+        for (int m = 0; m < notches; ++m) {
+            const double f = predictedNotch(48000.0, 1000.0, stages, m);
+            if (f >= 0.45 * 48000.0) continue;
+            const double got = goldenMin([&](double hz) { return dtftMag(h, hz, 48000.0); }, 0.9 * f, 1.1 * f, 24);
+            INFO("stages " << stages << " notch " << m << " predicted " << f << " got " << got);
+            CHECK(std::abs(got / f - 1.0) <= 0.03);
+        }
+    }
+}
+
 TEST_CASE("Phaser: stable for resonance at the maximum setting", "[phaser]") {
     for (double sr : {44100.0, 48000.0, 192000.0}) {
         for (int stages : {1, 2, 6, Phaser::kMaxStages}) {
