@@ -12,6 +12,7 @@
 // Settling is 32768 samples (not 8192): asymmetric shapers start with a DC step that their 7 Hz
 // blocker removes with a 23 ms time constant, and the residue of that decay must be far below
 // -80 dBFS before the analysis frame starts.
+#include "dsp/DcBlocker.h"
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
@@ -244,4 +245,116 @@ TEST_CASE("kick-band aliasing across the drive range: drawn curves", "[aliasing]
         {{-1.0f, -1.0f, 0.0f}, {-0.4f, -0.45f, 0.0f}, {0.0f, 0.0f, -0.3f}, {0.3f, 0.5f, 0.0f}, {1.0f, 0.8f, 0.6f}}};
     REQUIRE(kinked.setPoints(kinkedPts));
     kickGate<DrawnShaperStage>("Drawn curve kinked", [](DrawnShaperStage& st) { st.setSource(&kinked); });
+}
+
+// ---- D-121: reference FIR 8x above drive 16 for the tanh family ----
+
+namespace {
+
+/// Reference sweep of a group prepared with the shape-aware settings qualitySettingsFor(Reference,
+/// drive) (D-121); returns the worst case and checks the factor it ran at.
+template <typename Stage, typename Setup>
+Worst kickSweepShapeAware(const std::string& name, double drive, int expectFactor, Setup& setup) {
+    NonlinearStage<Stage> chain;
+    setup(chain.template stage<0>());
+    chain.template stage<0>().setDrive(static_cast<float>(drive));
+    const QualitySettings s = chain.qualitySettingsFor(RenderQuality::Reference, drive);
+    REQUIRE(s.factor == expectFactor);
+    chain.prepare(kSr, static_cast<int>(kBlock), s);
+    REQUIRE(chain.oversampler().factor() == expectFactor);
+    REQUIRE(chain.oversampler().filter() == OversamplingFilter::ReferenceFir);
+    REQUIRE(chain.template stage<0>().order() == AdaaOrder::Second);
+
+    Worst w;
+    std::vector<float> x(kSettle + kFrame);
+    for (std::size_t bin : kickBandBins()) {
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
+                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
+        chain.reset();
+        for (std::size_t i = 0; i < x.size(); i += kBlock) chain.process(x.data() + i, std::min(kBlock, x.size() - i));
+        const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+        const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
+        INFO(name << ", reference " << expectFactor << "x (shape-aware), drive " << drive << ", tone " << hz << " Hz: "
+                  << a << " dBFS aliased");
+        CHECK(a < kReferenceLimit);
+        if (a > w.dbfs) w = {a, hz};
+    }
+    return w;
+}
+
+/// Drives above 16 (+24.08 dB) up to the registry's +48 dB.
+constexpr std::array<double, 5> kAbove16{16.01, 22.4, 63.1, 125.9, 251.2};
+
+template <typename Stage, typename Setup>
+void tanhFamilyGate8x(const std::string& name, Setup setup) {
+    std::ostringstream summary;
+    summary << name << " kick band, reference FIR 8x above drive 16 (D-121), worst dBFS:";
+    for (double d : kAbove16) {
+        const Worst w = kickSweepShapeAware<Stage>(name, d, 8, setup);
+        summary << " drive " << d << " " << std::round(w.dbfs * 10.0) / 10.0 << " @ " << std::round(w.hz) << " Hz;";
+    }
+    WARN(summary.str());
+}
+
+} // namespace
+
+TEST_CASE("the shape-aware reference settings run the tanh family at FIR 8x above drive 16 (D-121)", "[aliasing][policy]") {
+    // Only groups whose every shaper opts in (tanh, the diode at any asymmetry, the waveshaper's
+    // tanh curve) drop to 8x; every other group and every live quality keep D-019.
+    NonlinearStage<ShaperStage<shape::Tanh>> tanh;
+    for (double d : {16.01, 63.1, 251.2, -251.2}) {
+        const QualitySettings s = tanh.qualitySettingsFor(RenderQuality::Reference, d);
+        CHECK(s.factor == 8);
+        CHECK(s.filter == OversamplingFilter::ReferenceFir);
+        CHECK(s.order == AdaaOrder::Second);
+        CHECK(tanh.qualitySettingsFor(RenderQuality::Live, d).factor == 16);
+        CHECK(tanh.qualitySettingsFor(RenderQuality::LiveHq, d).factor == 16);
+    }
+    CHECK(tanh.qualitySettingsFor(RenderQuality::Reference, 16.0).factor == 8);
+    // The drive-only policy is unchanged (D-019, pinned above).
+    CHECK(qualitySettings(RenderQuality::Reference, 63.1).factor == 16);
+
+    NonlinearStage<ShaperStage<shape::Diode>> diode;
+    for (double asym : {0.0, 0.5, 1.0}) {
+        shape::Diode d;
+        d.setAsymmetry(asym);
+        diode.stage<0>().setShaper(d);
+        CHECK(diode.qualitySettingsFor(RenderQuality::Reference, 63.1).factor == 8);
+    }
+    NonlinearStage<ShaperStage<shape::Waveshaper>> ws;
+    using C = shape::Waveshaper::Curve;
+    for (C c : {C::Tanh, C::Atan, C::Algebraic, C::Cubic, C::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(c);
+        ws.stage<0>().setShaper(w);
+        INFO("curve " << static_cast<int>(c));
+        CHECK(ws.qualitySettingsFor(RenderQuality::Reference, 63.1).factor == (c == C::Tanh ? 8 : 16));
+    }
+    // Every other shaper, and any group that mixes in one, keeps 16x.
+    CHECK(NonlinearStage<ShaperStage<shape::HardClip>>{}.qualitySettingsFor(RenderQuality::Reference, 63.1).factor == 16);
+    CHECK(NonlinearStage<ShaperStage<shape::Atan>>{}.qualitySettingsFor(RenderQuality::Reference, 63.1).factor == 16);
+    CHECK(NonlinearStage<ShaperStage<shape::Inflator>>{}.qualitySettingsFor(RenderQuality::Reference, 63.1).factor == 16);
+    CHECK(NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>>{}
+              .qualitySettingsFor(RenderQuality::Reference, 63.1)
+              .factor == 16);
+    CHECK(NonlinearStage<DrawnShaperStage>{}.qualitySettingsFor(RenderQuality::Reference, 63.1).factor == 16);
+    // Linear stages do not count.
+    CHECK(NonlinearStage<ShaperStage<shape::Tanh>, DcBlocker, ShaperStage<shape::Diode>>{}
+              .qualitySettingsFor(RenderQuality::Reference, 63.1)
+              .factor == 8);
+}
+
+TEST_CASE("kick-band aliasing of the tanh family at reference FIR 8x above drive 16 (D-121)", "[aliasing][sweep][kick-band]") {
+    // D-121 trades D-019's 16x for 8x on these curves only where this gate measures the margin:
+    // below -80 dBFS on every kick-band tone at every drive from 16.01 to +48 dB.
+    tanhFamilyGate8x<ShaperStage<shape::Tanh>>("Tanh", with(shape::Tanh{}));
+    for (double asym : {0.0, 0.5, 1.0}) {
+        shape::Diode d;
+        d.setAsymmetry(asym);
+        tanhFamilyGate8x<ShaperStage<shape::Diode>>("Diode asymmetry " + std::to_string(asym), with(d));
+    }
+    shape::Waveshaper w;
+    w.setCurve(shape::Waveshaper::Curve::Tanh);
+    tanhFamilyGate8x<ShaperStage<shape::Waveshaper>>("Waveshaper Tanh", with(w));
 }
