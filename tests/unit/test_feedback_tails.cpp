@@ -86,20 +86,25 @@ void checkTailTiming(const char* label, Make make) {
     // Baseline: the same amount of processing on steady noise (never near the denormal range).
     const auto noiseIn = noise(kTail, 0.5f, 6u);
 
-    auto timeIt = [&](const std::vector<float>& in) {
-        double best = 1e30;
-        for (int rep = 0; rep < 5; ++rep) {
-            auto b = make();
-            auto x = in;
-            const auto t0 = std::chrono::steady_clock::now();
-            for (std::size_t i = 0; i < x.size(); i += kBlock) b->process(x.data() + i, kBlock);
-            const auto t1 = std::chrono::steady_clock::now();
-            best = std::min(best, std::chrono::duration<double>(t1 - t0).count());
-        }
-        return best;
+    auto timeOnce = [&](const std::vector<float>& in) {
+        auto b = make();
+        auto x = in;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < x.size(); i += kBlock) b->process(x.data() + i, kBlock);
+        const auto t1 = std::chrono::steady_clock::now();
+        return std::chrono::duration<double>(t1 - t0).count();
     };
-    const double tTail = timeIt(tailIn);
-    const double tNoise = timeIt(noiseIn);
+    // One untimed pass of each, then tail and noise alternate (best of 5 each), so neither side
+    // pays for a cold start: the first block timed read 1.54x (macOS arm64, where FTZ is not even
+    // toggled) and 1.73x (Linux asan) on CI when its tail ran first and its noise second.
+    (void)timeOnce(tailIn);
+    (void)timeOnce(noiseIn);
+    double tTail = 1e30;
+    double tNoise = 1e30;
+    for (int rep = 0; rep < 5; ++rep) {
+        tTail = std::min(tTail, timeOnce(tailIn));
+        tNoise = std::min(tNoise, timeOnce(noiseIn));
+    }
     INFO(label << ": tail " << tTail * 1e3 << " ms, noise " << tNoise * 1e3 << " ms, ratio " << tTail / tNoise);
     CHECK(tTail <= 1.5 * tNoise);
 }
