@@ -2,6 +2,7 @@
 
 #include "dsp/Denormals.h"
 #include "dsp/FastMath.h"
+#include "dsp/FastMathBlock.h"
 #include "engine/KeyTracking.h"
 #include "engine/TempoTime.h"
 #include "engine/Velocity.h"
@@ -338,11 +339,12 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
 
 void KickVoice::renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept {
     L.pitch.process(pitchBuf_.data(), n);
-    const auto base = static_cast<float>(L.synthHz);
-    for (std::size_t i = 0; i < n; ++i) freqBuf_[i] = base * dsp::fastmath::semitonesToRatio(pitchBuf_[i]);
+    // Block forms of base * semitonesToRatio(pitch) and osc * amp * gain: the same bits, vectorised
+    // on every compiler (D-112).
+    dsp::fastmath::semitonesToRatioTimes(pitchBuf_.data(), static_cast<float>(L.synthHz), freqBuf_.data(), n);
     L.osc.process(freqBuf_.data(), oscBuf_.data(), n);
     L.amp.process(ampBuf_.data(), n);
-    for (std::size_t i = 0; i < n; ++i) dst[i] = oscBuf_[i] * ampBuf_[i] * L.gain;
+    dsp::fastmath::multiply3(oscBuf_.data(), ampBuf_.data(), L.gain, dst, n);
     L.baseRendered += static_cast<std::int64_t>(n);
     if (L.baseEnd < 0 && L.amp.finished()) L.baseEnd = L.baseRendered;
 }

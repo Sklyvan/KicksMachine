@@ -19,6 +19,8 @@
 // pitching down gathers `taps` base samples per output (two dot products); pitching up uses the
 // transposed form, each base sample scattering `taps` weighted copies into an output accumulator, so
 // the stretched kernel costs ratio x taps multiply-adds per output without stretching the table.
+// Two consecutive base samples whose taps cover the same outputs are scattered together: one
+// read-modify-write per accumulator slot for both, the same sums in the same order (D-112).
 
 #include <algorithm>
 #include <array>
@@ -26,6 +28,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include <xsimd/xsimd.hpp>
 
 namespace km::dsp {
 
@@ -54,24 +58,30 @@ public:
         return table_[i] + f * (table_[i + 1] - table_[i]);
     }
 
+    /// Zeros stored before and after every branch and every difference: branch(p)[-kTapPad] to
+    /// branch(p)[taps + kTapPad - 1] may be read, the taps outside 0..taps-1 are 0 (D-112).
+    static constexpr std::size_t kTapPad = 8;
+
     /// Polyphase branch p (0..phases): K(k - taps/2 + 1 - p / phases) for k = 0..taps-1, contiguous.
     /// Branches p and p + 1 interpolated linearly give the kernel at any fractional offset.
     [[nodiscard]] const float* branch(int p) const noexcept {
-        return bank_.data() + static_cast<std::size_t>(p) * static_cast<std::size_t>(taps_);
+        return bank_.data() + static_cast<std::size_t>(p) * stride() + kTapPad;
     }
-    /// branch(p + 1) - branch(p), tap by tap (p in 0..phases-1).
+    /// branch(p + 1) - branch(p), tap by tap (p in 0..phases-1), with the same zero padding.
     [[nodiscard]] const float* delta(int p) const noexcept {
-        return delta_.data() + static_cast<std::size_t>(p) * static_cast<std::size_t>(taps_);
+        return delta_.data() + static_cast<std::size_t>(p) * stride() + kTapPad;
     }
 
 private:
+    [[nodiscard]] std::size_t stride() const noexcept { return static_cast<std::size_t>(taps_) + 2 * kTapPad; }
+
     int taps_;
     int phases_;
     double beta_;
     double cutoff_;
     std::vector<float> table_; ///< K(j / phases), j = 0 .. taps/2 * phases, plus a zero guard
-    std::vector<float> bank_;  ///< (phases + 1) branches of taps coefficients
-    std::vector<float> delta_; ///< phases branch differences of taps coefficients
+    std::vector<float> bank_;  ///< (phases + 1) zero-padded branches of taps coefficients
+    std::vector<float> delta_; ///< phases zero-padded branch differences
 };
 
 class Repitcher {
@@ -129,7 +139,7 @@ public:
             const double room = static_cast<double>(kAhead) - ahead;
             if (room <= 0.0) return 0;
             const double limit = from + std::min(room, static_cast<double>(budget));
-            while (static_cast<double>(scattered_) * inv_ < limit) scatterOne(src, taps, half);
+            scatterUntil(src, taps, half, limit);
             return static_cast<std::int64_t>(static_cast<double>(scattered_) * inv_ - from);
         }
         const auto need = static_cast<std::int64_t>(std::floor(position())) + half + 1;
@@ -153,7 +163,7 @@ public:
             for (std::size_t i = 0; i < n; ++i) {
                 // Output c is complete once every base sample j with j / r < c + taps/2 is scattered.
                 const double limit = static_cast<double>(count_) + limitOffset;
-                while (static_cast<double>(scattered_) * inv_ < limit) scatterOne(src, taps, half);
+                scatterUntil(src, taps, half, limit);
                 float& slot = acc_[static_cast<std::size_t>(count_) & (kAcc - 1)];
                 out[i] = slot;
                 slot = 0.0f;
@@ -196,6 +206,36 @@ private:
         written_ += static_cast<std::int64_t>(kChunk);
     }
 
+    /// Scatters base samples while scattered / r < limit, two at a time when both are needed.
+    template <typename Source>
+    void scatterUntil(Source& src, int taps, std::int64_t half, double limit) noexcept {
+        while (static_cast<double>(scattered_) * inv_ < limit) {
+            if (static_cast<double>(scattered_ + 1) * inv_ < limit) {
+                scatterPair(src, taps, half);
+            } else {
+                scatterOne(src, taps, half);
+            }
+        }
+    }
+
+    /// Where base sample j's taps go: output time u = j / r, branch p and weight g on the branch
+    /// grid of frac(u), first output floor(u) - taps/2 + 1, value x[j] / r.
+    struct Tap {
+        int p;
+        float g;
+        std::int64_t first;
+        float v;
+    };
+    [[nodiscard]] Tap tapOf(std::int64_t j, std::int64_t half) const noexcept {
+        const double u = static_cast<double>(j) * inv_;
+        const double fl = floorNonNegative(u);
+        const double fp = (u - fl) * static_cast<double>(kernel_->phases());
+        const int p = static_cast<int>(fp);
+        const float v =
+            ring_[static_cast<std::size_t>(j + static_cast<std::int64_t>(kPad)) & kMask] * static_cast<float>(inv_);
+        return {p, static_cast<float>(fp - static_cast<double>(p)), static_cast<std::int64_t>(fl) - half + 1, v};
+    }
+
     /// Scatter (r > 1, the transposed form of the stretched kernel): base sample j sits at output
     /// time u = j / r and adds x[j] / r * K(c - u) to outputs c = floor(u) - taps/2 + 1 .. floor(u)
     /// + taps/2, i.e. the unstretched kernel on the branch grid of frac(u). Same filter as
@@ -204,47 +244,85 @@ private:
     void scatterOne(Source& src, int taps, std::int64_t half) noexcept {
         const std::int64_t j = scattered_++;
         while (written_ <= j) pull(src);
-        const float v =
-            ring_[static_cast<std::size_t>(j + static_cast<std::int64_t>(kPad)) & kMask] * static_cast<float>(inv_);
-        const double u = static_cast<double>(j) * inv_;
-        const double fl = floorNonNegative(u);
-        const double fp = (u - fl) * static_cast<double>(kernel_->phases());
-        const int p = static_cast<int>(fp);
-        const auto g = static_cast<float>(fp - static_cast<double>(p));
-        std::int64_t first = static_cast<std::int64_t>(fl) - half + 1;
-        int k0 = 0;
-        if (first < 0) { // outputs before the start do not exist
-            k0 = static_cast<int>(-first);
-            if (k0 >= taps) return;
-            first = 0;
+        const Tap t = tapOf(j, half);
+        if (t.g == 0.0f) {
+            addTaps<1, true, true>(taps, t, t);
+        } else {
+            addTaps<1, false, false>(taps, t, t);
         }
-        const auto s = static_cast<std::size_t>(first) & (kAcc - 1);
-        const auto n = static_cast<std::size_t>(taps - k0);
-        const std::size_t n1 = std::min(n, kAcc - s);
-        float* __restrict a = acc_.data();
-        const float* __restrict b = kernel_->branch(p) + k0;
-        if (g == 0.0f) {
-            // On the branch grid (every base sample of an exact octave up): the tap is b0 * v, as
-            // (b0 + 0 * d) * v is. The tap is its own statement so a compiler that contracts
-            // a * b + c (arm64) cannot fuse it into the accumulation: the rounding stays per tap.
-            for (std::size_t m = 0; m < n1; ++m) {
-                const float w = b[m] * v;
-                a[s + m] += w;
-            }
-            for (std::size_t m = n1; m < n; ++m) {
-                const float w = b[m] * v;
-                a[m - n1] += w;
-            }
+    }
+
+    /// Base samples j and j + 1. When their taps start on the same output (every pair of an exact
+    /// octave up, most pairs between one and two octaves), one read-modify-write per accumulator
+    /// slot adds j's tap and then j + 1's: the same sums in the same order as two scatterOne() calls.
+    template <typename Source>
+    void scatterPair(Source& src, int taps, std::int64_t half) noexcept {
+        const std::int64_t j = scattered_;
+        while (written_ <= j + 1) pull(src);
+        const Tap t0 = tapOf(j, half);
+        const Tap t1 = tapOf(j + 1, half);
+        if (t1.first != t0.first) {
+            scatterOne(src, taps, half);
+            scatterOne(src, taps, half);
             return;
         }
-        const float* __restrict d = kernel_->delta(p) + k0;
-        for (std::size_t m = 0; m < n1; ++m) {
-            const float w = (b[m] + g * d[m]) * v;
-            a[s + m] += w;
+        scattered_ += 2;
+        const bool z0 = t0.g == 0.0f, z1 = t1.g == 0.0f;
+        if (z0 && z1) {
+            addTaps<2, true, true>(taps, t0, t1);
+        } else if (z0) {
+            addTaps<2, true, false>(taps, t0, t1);
+        } else if (z1) {
+            addTaps<2, false, true>(taps, t0, t1);
+        } else {
+            addTaps<2, false, false>(taps, t0, t1);
         }
-        for (std::size_t m = n1; m < n; ++m) {
-            const float w = (b[m] + g * d[m]) * v;
-            a[m - n1] += w;
+    }
+
+    /// Adds K base samples' taps (K = 1: t0; K = 2: t0 then t1, same first output) into the
+    /// accumulator, SIMD over outputs (D-112). The vectors are aligned on the output index, so
+    /// consecutive calls read back exactly what the previous call stored (no partial overlaps).
+    /// Each lane computes its tap as the scalar form does, b * v on the branch grid (Z) and
+    /// (b + g * d) * v off it, with tap index c - first; lanes outside 0..taps-1 read the kernel's
+    /// zero padding and add +0 or -0, which leaves the slot unchanged: a slot starts at +0 and a
+    /// round-to-nearest sum is -0 only when both terms are, so a slot is never -0. Outputs before
+    /// the start (c < 0) do not exist and are skipped.
+    template <int K, bool Z0, bool Z1>
+    void addTaps(int taps, const Tap& t0, const Tap& t1) noexcept {
+        using B = xsimd::batch<float>;
+        constexpr auto kW = static_cast<std::int64_t>(B::size);
+        static_assert(B::size <= SincKernel::kTapPad + 1 && kAcc % B::size == 0);
+        const std::int64_t first = t0.first;
+        const std::int64_t end = first + taps; // one past the last output touched
+        if (end <= 0) return;
+        std::int64_t c = first >= 0 ? first - first % kW : 0;
+        const float* b0 = kernel_->branch(t0.p);
+        const float* d0 = Z0 ? b0 : kernel_->delta(t0.p);
+        const float* b1 = kernel_->branch(t1.p);
+        const float* d1 = Z1 ? b1 : kernel_->delta(t1.p);
+        const B v0(t0.v), g0(t0.g), v1(t1.v), g1(t1.g);
+        float* acc = acc_.data();
+        for (; c < end; c += kW) {
+            const std::ptrdiff_t k = c - first; // tap index of lane 0, -(kW - 1) .. taps - 1
+            float* slot = acc + (static_cast<std::size_t>(c) & (kAcc - 1));
+            B a = B::load_aligned(slot);
+            B w0;
+            if constexpr (Z0) {
+                w0 = B::load_unaligned(b0 + k) * v0;
+            } else {
+                w0 = (B::load_unaligned(b0 + k) + g0 * B::load_unaligned(d0 + k)) * v0;
+            }
+            a = a + w0;
+            if constexpr (K == 2) {
+                B w1;
+                if constexpr (Z1) {
+                    w1 = B::load_unaligned(b1 + k) * v1;
+                } else {
+                    w1 = (B::load_unaligned(b1 + k) + g1 * B::load_unaligned(d1 + k)) * v1;
+                }
+                a = a + w1;
+            }
+            a.store_aligned(slot);
         }
     }
 
@@ -259,9 +337,10 @@ private:
         return ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]));
     }
 
+    /// scatter: pending output c at c & (kAcc - 1); aligned for the SIMD scatter
+    alignas(xsimd::batch<float>::arch_type::alignment()) std::array<float, kAcc> acc_{};
     const SincKernel* kernel_ = nullptr;
     std::array<float, 2 * kRing> ring_{}; ///< base sample j at (j + kPad) & kMask, mirrored once
-    std::array<float, kAcc> acc_{};       ///< scatter: pending output c at c & (kAcc - 1)
     double ratio_ = 1.0;
     double inv_ = 1.0;
     bool identity_ = true;

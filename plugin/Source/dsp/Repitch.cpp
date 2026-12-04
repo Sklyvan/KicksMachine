@@ -35,17 +35,20 @@ SincKernel::SincKernel(int taps, int phases, double beta, double cutoff)
         table_[j] = static_cast<float>(cutoff * sinc * window);
     }
     // Polyphase bank: branch p, tap k holds K(k - half + 1 - p / phases), read from the grid above.
-    bank_.assign(static_cast<std::size_t>(phases + 1) * static_cast<std::size_t>(taps), 0.0f);
+    // Every branch (and every difference below) sits between kTapPad zeros on each side, so SIMD
+    // code may read a few taps past either end of a branch and get zeros (D-112).
+    const std::size_t st = stride();
+    bank_.assign(static_cast<std::size_t>(phases + 1) * st, 0.0f);
     for (int p = 0; p <= phases; ++p)
         for (int k = 0; k < taps; ++k) {
             const int grid = (k - half + 1) * phases - p; // offset in table steps, |grid| <= half * phases
-            bank_[static_cast<std::size_t>(p) * static_cast<std::size_t>(taps) + static_cast<std::size_t>(k)] =
+            bank_[static_cast<std::size_t>(p) * st + kTapPad + static_cast<std::size_t>(k)] =
                 table_[static_cast<std::size_t>(grid < 0 ? -grid : grid)];
         }
     // Branch differences (branch p + 1 minus branch p, in float), so the interpolated tap is
     // b + g * d with the same rounding as b0 + g * (b1 - b0).
-    delta_.assign(static_cast<std::size_t>(phases) * static_cast<std::size_t>(taps), 0.0f);
-    for (std::size_t i = 0; i < delta_.size(); ++i) delta_[i] = bank_[i + static_cast<std::size_t>(taps)] - bank_[i];
+    delta_.assign(static_cast<std::size_t>(phases) * st, 0.0f);
+    for (std::size_t i = 0; i < delta_.size(); ++i) delta_[i] = bank_[i + st] - bank_[i];
 }
 
 const SincKernel& SincKernel::live() {
