@@ -210,12 +210,17 @@ public:
     double shaperSlope() const noexcept { return km::dsp::smallSignalGain(fn_); }
     /// |effective drive| times the shape's slope at the origin, for a full-scale input: the gain
     /// D-018 compares with +3 dB (D-089). Folding shapers count their bounded effective drive (D-019).
-    double smallSignalGain() const noexcept { return magnitude(effectiveDrive<Fn>(drive_)) * shaperSlope(); }
+    double smallSignalGain() const noexcept { return smallSignalGainAt(drive_); }
     /// Peak of the output for inputs of peak `inputPeak`: |output gain| x peak of f over
     /// |x| <= inputPeak |effective drive|, times the DC blocker's peak gain (2) for an asymmetric
     /// shaper, whose blocker runs inside the stage.
-    double outputPeak(double inputPeak) const noexcept {
-        const double p = magnitude(gain_) * fn_.peak(inputPeak * magnitude(effectiveDrive<Fn>(drive_)));
+    double outputPeak(double inputPeak) const noexcept { return outputPeakAt(inputPeak, drive_); }
+    /// The same two at a given nominal drive instead of the current one (qualitySettingsFor()).
+    double smallSignalGainAt(double drive) const noexcept {
+        return magnitude(effectiveDrive<Fn>(drive)) * shaperSlope();
+    }
+    double outputPeakAt(double inputPeak, double drive) const noexcept {
+        const double p = magnitude(gain_) * fn_.peak(inputPeak * magnitude(effectiveDrive<Fn>(drive)));
         if constexpr (kAsymmetric) return p * HighRateDcBlocker::peakGain();
         else return p;
     }
@@ -334,13 +339,15 @@ public:
 
     /// Drive-aware settings that count the shapers' slopes (D-089, D-122), allocation-free: those of
     /// qualitySettings(quality, maxDrive), except that Live runs 8x when |maxDrive| times the
-    /// steepest shaper slope at the origin (current parameters) is above +3 dB. The 16x threshold
-    /// stays on the drive itself (D-019). Pass the result to prepare(sampleRate, maxBlock, settings).
+    /// steepest shaper slope at the origin (current parameters) is above +3 dB, or when the level
+    /// carried through the group as in liveQuality(), with every shaper at maxDrive (current
+    /// parameters and output gains), drives any shaper above +3 dB. The 16x threshold stays on the
+    /// drive itself (D-019). Pass the result to prepare(sampleRate, maxBlock, settings).
     QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
         QualitySettings s = qualitySettings(quality, maxDrive);
         const double d = maxDrive < 0.0 ? -maxDrive : maxDrive;
         if (quality == RenderQuality::Live && s.factor == 4 &&
-            liveQualityForGain(d * maxShaperSlope()) == RenderQuality::LiveHq)
+            liveQualityForGain(std::max(d * maxShaperSlope(), carriedGainAt(d))) == RenderQuality::LiveHq)
             s.factor = 8;
         return s;
     }
@@ -401,6 +408,27 @@ private:
             static_assert(requires { requires S::kPeakGainAtMostUnity; },
                           "liveQuality(): a non-shaper stage needs peakGain() or "
                           "static constexpr bool kPeakGainAtMostUnity = true");
+        }
+    }
+    /// liveQuality()'s level walk with every shaper at nominal drive `drive`: the largest effective
+    /// small-signal gain any shaper sees. Shapers without the *At() members count their current drive.
+    double carriedGainAt(double drive) const noexcept {
+        double level = 1.0;
+        double worst = 0.0;
+        std::apply([&level, &worst, drive](const Stages&... s) { (visitLevelAt(s, drive, level, worst), ...); },
+                   stages_);
+        return worst;
+    }
+    template <typename S>
+    static void visitLevelAt(const S& s, double drive, double& level, double& worst) noexcept {
+        if constexpr (requires(const S& t) {
+                          t.smallSignalGainAt(1.0);
+                          t.outputPeakAt(1.0, 1.0);
+                      }) {
+            worst = std::max(worst, level * s.smallSignalGainAt(drive));
+            level = s.outputPeakAt(level, drive);
+        } else {
+            visitLevel(s, level, worst);
         }
     }
     /// A stage's shaper slope at the origin, or 0 for stages without one (linear blocks).

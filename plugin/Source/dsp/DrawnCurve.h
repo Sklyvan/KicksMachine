@@ -270,6 +270,8 @@ public:
     /// Output peak bound for inputs of peak `inputPeak` over the table the stage holds (the newest
     /// one it acquired; setSource() and every process() call refresh it), DC blocker included.
     double outputPeak(double inputPeak) const noexcept { return stage_.outputPeak(inputPeak); }
+    double smallSignalGainAt(double drive) const noexcept { return stage_.smallSignalGainAt(drive); }
+    double outputPeakAt(double inputPeak, double drive) const noexcept { return stage_.outputPeakAt(inputPeak, drive); }
     int delayHalfSamples() const noexcept { return stage_.delayHalfSamples(); }
     /// Rate the stage runs at: prepares the DC blocker that follows the (asymmetric) curve.
     void prepare(double rate, int maxBlock) noexcept { stage_.prepare(rate, maxBlock); }
