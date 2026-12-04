@@ -7,6 +7,16 @@ $script:BuildDir = Join-Path $RepoRoot 'build'
 
 function Write-Step([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 
+# Runs a native command and fails only on a non-zero exit code. Windows PowerShell 5.1 turns any
+# stderr line of a native command into a terminating error under ErrorActionPreference 'Stop',
+# even when the tool only printed a warning.
+function Invoke-Native([string]$What, [scriptblock]$Command) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Command 2>&1 | ForEach-Object { "$_" } | Out-Host } finally { $ErrorActionPreference = $saved }
+    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
+}
+
 function Initialize-Venv {
     if (-not (Test-Path -LiteralPath $VenvPython)) {
         Write-Step 'Creating Python 3.12 venv in tools\.venv'
@@ -18,9 +28,9 @@ function Initialize-Venv {
     $hash = ($reqs | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ''
     if (-not (Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $hash) {
         Write-Step 'Installing pinned Python requirements'
-        & $VenvPython -m pip install --quiet --upgrade pip
-        foreach ($r in $reqs) { & $VenvPython -m pip install --quiet -r $r; if ($LASTEXITCODE -ne 0) { throw "pip install -r $r failed" } }
-        & $VenvPython -m pip install --quiet -e (Join-Path $RepoRoot 'tools')
+        Invoke-Native 'pip upgrade' { & $VenvPython -m pip install --quiet --upgrade pip }
+        foreach ($r in $reqs) { Invoke-Native "pip install -r $r" { & $VenvPython -m pip install --quiet -r $r } }
+        Invoke-Native 'pip install -e tools' { & $VenvPython -m pip install --quiet -e (Join-Path $RepoRoot 'tools') }
         Set-Content -LiteralPath $stamp -Value $hash -Encoding ascii
     }
     $env:Path = (Join-Path $VenvDir 'Scripts') + ';' + $env:Path
@@ -34,7 +44,10 @@ function Import-MsvcEnv {
     $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if (-not $vs) { return $false }
     $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
-    $envDump = & cmd.exe /c "`"$vcvars`" >nul && set"
+    # vcvars prints harmless messages on stderr (for example when vswhere is not on PATH).
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $envDump = & cmd.exe /c "`"$vcvars`" >nul 2>nul && set" } finally { $ErrorActionPreference = $saved }
     foreach ($line in $envDump) {
         if ($line -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] }
     }

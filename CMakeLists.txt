@@ -8,6 +8,7 @@ project(KicksMachine
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+message(STATUS "KicksMachine: CMAKE_CXX_STANDARD=${CMAKE_CXX_STANDARD} (required, no extensions)")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -23,6 +24,7 @@ option(KM_BUILD_TESTS "Build Catch2 tests" ON)
 option(KM_BUILD_BENCH "Build Google Benchmark suite" OFF)
 option(KM_BUILD_PYTHON "Build the pybind11 reference renderer module" OFF)
 option(KM_ALLOC_GUARD "Assert on audio-thread allocations (debug builds)" OFF)
+option(KM_FASTMATH_REFERENCE "Forward fastmath tanh/exp2/log2 to std:: (tests and comparisons only)" OFF)
 set(KM_SANITIZE "" CACHE STRING "Sanitizer: '', asan, tsan, rtsan")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")

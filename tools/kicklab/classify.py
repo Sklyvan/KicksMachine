@@ -13,7 +13,15 @@ import yaml
 
 from kicklab.anon import assign_ids
 from kicklab.config import CONFIG_DIR
-from kicklab.names import keyword_regex, normalise, parse_bpm, parse_key, strip_key_and_bpm
+from kicklab.names import (
+    key_identity,
+    keyword_regex,
+    normalise,
+    parse_bare_letter,
+    parse_bpm,
+    parse_key,
+    strip_key_and_bpm,
+)
 
 LOG = logging.getLogger("kicklab.classify")
 
@@ -197,10 +205,45 @@ def _primary_style(rules: Rules, styles: list[str], stem_styles: set[str], folde
 _SIGNATURE_JUNK = re.compile(r"\s+")
 
 
-def group_signature(relpath: str) -> str:
-    """Signature of a path with key and BPM tokens removed (equal for pitched copies)."""
+def group_signature(relpath: str, strip_bare_letter: bool = False) -> str:
+    """Signature of a path with key and BPM tokens removed (equal for pitched copies).
+
+    With ``strip_bare_letter`` a lone ``A`` to ``G`` label in the file name is removed as well.
+    """
+    parts = relpath.split("/")
+    last = len(parts) - 1
     return "/".join(
-        _SIGNATURE_JUNK.sub(" ", strip_key_and_bpm(p.rsplit(".", 1)[0])) for p in relpath.split("/")
+        _SIGNATURE_JUNK.sub(" ", strip_key_and_bpm(p.rsplit(".", 1)[0], strip_bare_letter and i == last))
+        for i, p in enumerate(parts)
+    )
+
+
+def _grouping_keys(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Return ``(signature, key)`` for the kicks that can join a pitched-copy group.
+
+    Parsed keys come from ``frame["key"]``. A kick without one, whose file name holds a single bare
+    ``A`` to ``G`` token, counts as that key only when siblings with the same signature have parsed
+    keys (``Kick 01 C`` next to ``Kick 01 C#``). Without such a sibling the letter stays a label.
+    ``parse_key`` itself never guesses, so the ``key`` column is left untouched.
+    """
+    kicks = frame["state"].eq("kick")
+    keyed = kicks & frame["key"].notna()
+    sigs = frame.loc[keyed, "relpath"].map(group_signature)
+    keys = frame.loc[keyed, "key"]
+    keyed_sigs = set(sigs)
+    bare_sigs: dict[int, str] = {}
+    bare_keys: dict[int, str] = {}
+    for idx, rel in frame.loc[kicks & frame["key"].isna(), "relpath"].items():
+        letter = parse_bare_letter(rel.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+        if letter is None:
+            continue
+        sig = group_signature(rel, strip_bare_letter=True)
+        if sig in keyed_sigs:
+            bare_sigs[idx] = sig
+            bare_keys[idx] = letter
+    return (
+        pd.concat([sigs, pd.Series(bare_sigs, dtype=object)]),
+        pd.concat([keys, pd.Series(bare_keys, dtype=object)]),
     )
 
 
@@ -210,11 +253,10 @@ def assign_groups(frame: pd.DataFrame) -> pd.DataFrame:
     frame["group_id"] = ""
     frame["group_size"] = 1
     frame["is_group_rep"] = True
-    mask = frame["state"].eq("kick") & frame["key"].notna()
-    sig = frame.loc[mask, "relpath"].map(group_signature)
+    sig, keys = _grouping_keys(frame)
     for _, idx in sig.groupby(sig).groups.items():
         members = frame.loc[idx]
-        if members["key"].nunique() < 2:
+        if keys.loc[idx].map(key_identity).nunique() < 2:  # C# and Db at one octave are one pitch
             continue
         rep = members["relpath"].idxmin()
         frame.loc[idx, "group_id"] = "grp_" + frame.loc[rep, "id"][4:]
@@ -242,8 +284,37 @@ def assign_duplicates(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
+_NEW_TEXT_COLUMNS = (
+    "state",
+    "category",
+    "styles",
+    "primary_style",
+    "flags",
+    "id",
+    "pack",
+    "group_id",
+    "dup_of",
+)
+
+
+def _empty_classified(scan: pd.DataFrame) -> pd.DataFrame:
+    """Classified table of an empty scan: every column present with a usable dtype."""
+    frame = scan.iloc[0:0].copy()
+    for col in _NEW_TEXT_COLUMNS:
+        frame[col] = pd.Series([], dtype=object)
+    frame["key"] = pd.Series([], dtype=object)
+    frame["bpm"] = pd.Series([], dtype=object)
+    frame["group_size"] = pd.Series([], dtype="int64")
+    frame["is_group_rep"] = pd.Series([], dtype=bool)
+    frame["weight"] = pd.Series([], dtype="float64")
+    frame["is_kick"] = pd.Series([], dtype=bool)
+    return frame
+
+
 def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFrame:
     """Classify every scanned file and attach ids, pitched-copy groups, duplicates and weights."""
+    if scan.empty:
+        return _empty_classified(scan)
     rows = [
         classify_name(rules, rel, dur) for rel, dur in zip(scan["relpath"], scan["duration"], strict=True)
     ]

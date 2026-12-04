@@ -23,4 +23,4 @@ Ill-conditioning: when |x[n] - x[n-1]| < 1e-5 * max(1, |x[n]|, |x[n-1]|), evalua
 
 Tests (CI gate): sine sweep 1 kHz to 20 kHz at 0 dBFS through each nonlinear block; aliased (non-harmonic) energy below -80 dBFS in the reference renderer and below -60 dBFS live. Use `km::test::aliasingDb` from tests/TestUtils.h for single tones; sweeps compare against the known harmonic trajectory.
 
-Implemented so far: `Adaa1<Fn>` in `dsp/Shapers.h` with HardClip, Tanh, Cubic, SineFold.
+Implemented so far: `Adaa1<Fn>` and `Adaa2<Fn>` in `dsp/Shapers.h` with HardClip, Tanh, Cubic, SineFold (each has f, F, F2); `Oversampler` in `dsp/Oversampler.h` (coefficients from `tools/dsp_design/design_halfbands.py`, DECISIONS D-015); `NonlinearStage<...>` and `RenderQuality` in `dsp/NonlinearStage.h` for the grouping rule. Sweep gate: `tests/unit/test_aliasing.cpp` (method in D-017). Live 4x at high drive misses -60 dBFS (BLOCKERS); `RenderQuality::LiveHq` passes.

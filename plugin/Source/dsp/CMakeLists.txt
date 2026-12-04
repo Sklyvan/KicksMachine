@@ -2,6 +2,7 @@
 add_library(km_dsp STATIC
     Envelope.cpp
     Oscillator.cpp
+    Oversampler.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

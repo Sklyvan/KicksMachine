@@ -1,99 +1,142 @@
-"""Tests for report helpers, clustering metrics and embedding clips (synthetic data only)."""
+"""P2-ANA-010 and P2-ANA-003: the private library report (synthetic names only)."""
 
 from __future__ import annotations
 
-from pathlib import Path
+import re
 
-import numpy as np
 import pandas as pd
 import pytest
 
-from kicklab import analysis_report as rep
-from kicklab.clusters import nearest_centroid_accuracy
-from kicklab.embed import CLIP_S, PANN_SR, clip_for_embedding
-from kicklab.tests.synth import SR, KickSpec, make_kick
+from kicklab.classify import classify_library, load_rules
+from kicklab.report import SAMPLE_LINES, build_report, unclassified_rate
+
+NAMES = [
+    "P1/Kick Zaag 01.wav",  # kick, full, zaag
+    "P1/Kick Tail 02.wav",  # kick part
+    "P1/Kick Loop 03.wav",  # kick loop
+    "P1/Kick Screech 04.wav",  # kick fx, screech style
+    "P1/Kick Snare Layer.wav",  # mixed
+    "P1/Snare 01.wav",  # excluded
+    "P1/Zaag 05.wav",  # weak candidate
+    "P1/Misc Thing 07.wav",  # other
+    "P2/Kick Zaag 01.wav",  # content duplicate of the first file
+    "P2/Broken.wav",  # unreadable
+]
 
 
-def test_note_names() -> None:
-    assert rep.note_name(29.0) == "F1"
-    assert rep.note_name(36.4) == "C2"
-    assert rep.note_name(float("nan")) == "n/a"
-
-
-def test_write_report_keeps_hand_written_text(tmp_path: Path) -> None:
-    path = tmp_path / "r.md"
-    path.write_text(f"# Title\n\nfindings\n\n{rep.BEGIN}\nold\n{rep.END}\n\nclosing\n", encoding="utf-8")
-    rep.write_report(f"{rep.BEGIN}\nnew\n{rep.END}\n", path)
-    text = path.read_text(encoding="utf-8")
-    assert "findings" in text and "closing" in text and "new" in text and "old" not in text
-
-
-def test_fitted_envelopes_drop_bad_fits() -> None:
-    frame = pd.DataFrame(
+def _scan(names: list[str], hashes: dict[str, str] | None = None, bad: tuple[str, ...] = ()) -> pd.DataFrame:
+    hashes = hashes or {}
+    n = len(names)
+    return pd.DataFrame(
         {
-            "pitch_drop_st": [30.0, 20.0],
-            "pitch_tau_ms": [40.0, 50.0],
-            "pitch_curvature": [1.0, 1.0],
-            "pitch_fit_rmse_cents": [10.0, 400.0],
+            "relpath": names,
+            "size": [1000] * n,
+            "mtime_ns": [1] * n,
+            "ext": [".wav"] * n,
+            "samplerate": [0 if x in bad else 44100 for x in names],
+            "bit_depth": [0 if x in bad else 16 for x in names],
+            "channels": [1] * n,
+            "frames": [100] * n,
+            "duration": [0.5] * n,
+            "hash": ["" if x in bad else hashes.get(x, f"h{i}") for i, x in enumerate(names)],
+            "hash_kind": ["edge"] * n,
+            "error": ["decode: LibsndfileError" if x in bad else "" for x in names],
         }
     )
-    env = rep.fitted_envelopes(frame, np.arange(0, 100, 5.0))
-    assert env.shape == (1, 20) and env[0, 0] == pytest.approx(30.0)
 
 
-def test_nearest_centroid_accuracy_on_separated_blobs() -> None:
-    rng = np.random.default_rng(0)
-    x = np.vstack([rng.normal(0, 0.3, (50, 3)), rng.normal(3, 0.3, (50, 3))])
-    labels = np.array(["a"] * 50 + ["b"] * 50)
-    labels[0] = "b"  # one mislabelled point
-    acc, margin = nearest_centroid_accuracy(x, labels, np.ones(100))
-    assert acc == pytest.approx(0.99)
-    assert int(np.argmax(margin)) == 0
+@pytest.fixture(scope="module")
+def frame() -> pd.DataFrame:
+    scan = _scan(NAMES, hashes={"P2/Kick Zaag 01.wav": "h0"}, bad=("P2/Broken.wav",))
+    return classify_library(scan, load_rules(), "salt")
 
 
-def test_embedding_clip_is_onset_aligned() -> None:
-    x = make_kick(KickSpec(lead_ms=200))
-    clip = clip_for_embedding(x[:, None], SR)
-    assert clip.shape == (int(CLIP_S * PANN_SR),)
-    assert np.abs(clip[:32]).max() > 0.01  # the leading silence was removed
+@pytest.fixture(scope="module")
+def report(frame: pd.DataFrame) -> str:
+    rules = load_rules()
+    return build_report(frame, {".txt": 4, ".mid": 2}, sorted(rules.specificity))
 
 
-def test_measured_curves_and_first_frame_above_tail() -> None:
-    from kicklab.targets import first_above_tail
-
-    arr = [np.nan, np.nan, 40.0, 35.0, 31.0, 31.0, 31.0]
-    frame = pd.DataFrame({"pitch_midi_arr": [arr, None], "pitch_tail_midi": [31.0, np.nan]})
-    curves = rep.measured_curves(frame, np.arange(0, 50, 5.0))
-    assert curves.shape == (1, 10) and curves[0, 2] == pytest.approx(9.0) and np.isnan(curves[0, 0])
-    above = first_above_tail(frame)
-    assert above[0] == pytest.approx(9.0) and np.isnan(above[1])
+def _section(report: str, title: str) -> str:
+    parts = re.split(r"^## ", report, flags=re.MULTILINE)
+    match = [p for p in parts if p.startswith(title)]
+    assert match, f"section {title!r} missing"
+    return match[0]
 
 
-def test_mix_and_derived_tables() -> None:
-    stat = {"median": 30.0, "iqr": [29.0, 31.0], "p05_p95": [28.0, 32.0], "n": 3, "weighted_n": 1.5}
-    mix = {
-        "tracks": 2,
-        "drops": 3,
-        "estimates": 3,
-        "hits_averaged": 60,
-        "average_residual_db": stat,
-        "bpm": stat,
-    }
-    targets = {
-        "alpha": {"source": "mix_extracted", "mix": mix, "features": {"pitch_tail_midi": stat}},
-        "beta": {"source": "mix_extracted", "mix": mix, "data_from": "alpha"},
-        "gamma": {
-            "source": "derived",
-            "derived_from": "delta",
-            "bpm_range": [280.0, 320.0],
-            "tempo_scale": 0.5,
-        },
-        "delta": {"source": "library"},
-    }
-    order = list(targets)
-    lines = rep.mix_table(targets, order)
-    rows = [line for line in lines if line.startswith("| alpha") or line.startswith("| beta")]
-    assert len(rows) == 1 and "| 60 |" in rows[0] and "F#1" in rows[0]  # aliases are not repeated
-    derived = rep.derived_table(targets, order)
-    assert "| gamma | delta | 280 to 320 | 0.500 |" in derived
-    assert rep.mix_table({"delta": targets["delta"]}, ["delta"]) == []
+def test_report_has_every_section(report: str) -> None:
+    for title in (
+        "Totals",
+        "Categories",
+        "Styles",
+        "Unclassified kick candidates",
+        "Mixed or ambiguous",
+        "Pitched-copy groups",
+        "Duplicates",
+        "Flags",
+        "Unreadable files",
+        "Kicks per pack",
+        "Other files",
+    ):
+        _section(report, title)
+    assert "styles with fewer than" in report  # the few-or-no-samples line (BRIEF 3 item 5)
+    assert "non-audio files by extension" in report
+
+
+def test_report_numbers_match_fixture(frame: pd.DataFrame, report: str) -> None:
+    totals = _section(report, "Totals")
+    assert "audio files: 10" in totals
+    assert "readable: 9, with errors: 1" in totals
+    assert "kick files by name: 5 (4 unique contents)" in totals
+    assert "'.txt': 4" in totals and "'.mid': 2" in totals
+    cats = _section(report, "Categories")
+    for row in ("| full_kick | 2 |", "| kick_part:tail | 1 |", "| kick_loop | 1 |", "| kick_fx | 1 |"):
+        assert row in cats
+    assert "| zaag | 1 | 1 | 1.0 |" in _section(report, "Styles")
+    assert "1 of 6 candidates (16.7 %)" in _section(report, "Unclassified kick candidates")
+    assert "- 1 files" in _section(report, "Mixed or ambiguous")
+    assert "- 1 files duplicate another file" in _section(report, "Duplicates")
+    unreadable = _section(report, "Unreadable files")
+    assert "- 1 files" in unreadable and "| decode: LibsndfileError | 1 |" in unreadable
+    assert unclassified_rate(frame) == (1, 6)
+
+
+def test_report_counts_duplicates(frame: pd.DataFrame, report: str) -> None:
+    assert int(frame["dup_of"].ne("").sum()) == 2 - 1
+    assert "- 1 files duplicate another file" in _section(report, "Duplicates")
+
+
+def test_category_counts_split_parts_from_full(frame: pd.DataFrame, report: str) -> None:
+    counts = frame.loc[frame["is_kick"], "category"].value_counts().to_dict()
+    assert counts == {"full_kick": 2, "kick_part:tail": 1, "kick_loop": 1, "kick_fx": 1}
+    cats = _section(report, "Categories")
+    assert "full_kick | 2 |" in cats and "full_kick | 5 |" not in cats
+
+
+def test_report_samples_other_files(frame: pd.DataFrame, report: str) -> None:
+    other = _section(report, "Other files")
+    assert "- 2 files" in other  # the misc name and the unreadable file (no name words at all)
+    assert "P1/Misc Thing 07.wav" in other
+    assert frame.loc[frame["relpath"] == "P1/Misc Thing 07.wav", "id"].iloc[0] in other
+    assert "P1/Snare 01.wav" not in other  # excluded files are not "other"
+
+
+def test_other_sample_is_capped_and_reproducible() -> None:
+    names = [f"P/Item {i:03d}.wav" for i in range(SAMPLE_LINES * 3)]
+    frame = classify_library(_scan(names), load_rules(), "salt")
+    first = build_report(frame, {}, [])
+    assert first == build_report(frame, {}, [])
+    section = _section(first, "Other files")
+    assert section.count("- `P/Item") == SAMPLE_LINES
+
+
+def test_report_on_empty_and_all_error_frames() -> None:
+    rules = load_rules()
+    empty = classify_library(_scan([]), rules, "salt")
+    text = build_report(empty, {}, sorted(rules.specificity))
+    assert "audio files: 0" in text and "0 of 0 candidates (0.0 %)" in text
+    names = ["A/Kick 1.wav", "A/Kick 2.wav"]
+    bad = classify_library(_scan(names, bad=tuple(names)), rules, "salt")
+    text = build_report(bad, {}, sorted(rules.specificity))
+    assert "readable: 0, with errors: 2" in text and "- 2 files" in _section(text, "Unreadable files")
+    assert "0.0 %" in text

@@ -8,6 +8,9 @@ contains any of the following:
 * an absolute drive path (``C:\\...``, ``D:/...``) or a user home path,
 * a pack, folder or file name from the private library scan
   (``data/private/privacy_denylist.txt``, written by ``kicklab scan``),
+* a full relative path from the private id map (``data/private/id_map.parquet``,
+  written by ``kicklab scan``; only paths with at least one folder and 12 or more
+  characters, so synthetic test names do not trigger it),
 * an audio file outside ``tests/fixtures/``,
 * the em dash character (U+2014),
 * AI attribution lines (co-author trailers naming an AI, "generated with" lines).
@@ -15,6 +18,12 @@ contains any of the following:
 The library root is read from the ``KICKLAB_LIBRARY_ROOT`` environment
 variable or from ``data/private/library_root.txt``. Both are private; in CI
 neither exists and only the generic checks run.
+
+The id map check fails closed: when ``id_map.parquet`` exists but cannot be read
+(for example ``pyarrow`` is not installed) the scan exits with code 1 and says so,
+instead of silently passing with weaker checks. When the file does not exist
+(CI, fresh clones) the check is skipped. Binary files are not searched for id map
+paths (the denylist and library root checks still cover them).
 
 Usage
 -----
@@ -41,6 +50,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PRIVATE_DIR = REPO_ROOT / "data" / "private"
 DENYLIST_FILE = PRIVATE_DIR / "privacy_denylist.txt"
 LIBRARY_ROOT_FILE = PRIVATE_DIR / "library_root.txt"
+IDMAP_FILE = PRIVATE_DIR / "id_map.parquet"
+
+# Id map paths shorter than this (normalised) are too generic to be a safe needle.
+IDMAP_MIN_LEN = 12
+# Paths are looked up by their first IDMAP_PREFIX characters, then compared in full.
+IDMAP_PREFIX = 10
 
 AUDIO_EXTENSIONS = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".aac"}
 FIXTURE_PREFIX = "tests/fixtures/"
@@ -124,6 +139,68 @@ def load_denylist() -> list[str]:
     return names
 
 
+class IdMapUnavailableError(RuntimeError):
+    """``id_map.parquet`` exists but cannot be read, so the scan cannot be trusted."""
+
+
+class RelpathIndex:
+    """Set of normalised library paths with a fast "does this text contain any of them" test.
+
+    Looking up 60 000 paths one by one in every file would be quadratic, so paths are bucketed by
+    their first ``IDMAP_PREFIX`` characters and the text is probed once per position.
+    """
+
+    def __init__(self, relpaths: list[str]) -> None:
+        self._buckets: dict[str, list[str]] = {}
+        for rel in set(relpaths):
+            self._buckets.setdefault(rel[:IDMAP_PREFIX], []).append(rel)
+
+    def __len__(self) -> int:
+        return sum(len(v) for v in self._buckets.values())
+
+    def occurs_in(self, norm_text: str) -> bool:
+        """Return True if any indexed path occurs in already-normalised text."""
+        buckets = self._buckets
+        width = IDMAP_PREFIX
+        for i in range(len(norm_text) - width + 1):
+            candidates = buckets.get(norm_text[i : i + width])
+            if candidates and any(norm_text.startswith(c, i) for c in candidates):
+                return True
+        return False
+
+
+def _read_idmap_relpaths(path: Path) -> list[str]:
+    import pyarrow.parquet as pq
+
+    return pq.read_table(path, columns=["relpath"]).column("relpath").to_pylist()
+
+
+def load_relpath_index() -> RelpathIndex | None:
+    """Return an index of the id map paths, or ``None`` when no id map exists (CI, fresh clone).
+
+    Raises
+    ------
+    IdMapUnavailableError
+        If the file exists but cannot be read (missing ``pyarrow``, corrupt file): fail closed.
+    """
+    if not IDMAP_FILE.is_file():
+        return None
+    try:
+        raw = _read_idmap_relpaths(IDMAP_FILE)
+    except (ImportError, OSError, ValueError, KeyError) as exc:
+        raise IdMapUnavailableError(
+            f"{IDMAP_FILE.name} exists but cannot be read ({type(exc).__name__}); "
+            "install the kicklab requirements (pyarrow) or remove the file"
+        ) from exc
+    paths = []
+    for rel in raw:
+        norm = _normalise(rel or "")
+        if "/" in norm.strip("/") and len(norm) >= IDMAP_MIN_LEN:
+            paths.append(norm)
+    LOG.debug("id map index: %d paths", len(paths))
+    return RelpathIndex(paths)
+
+
 def _is_allowed_path(match: str) -> bool:
     return any(match.lower().startswith(p.lower()) for p in ALLOWED_PATH_PREFIXES)
 
@@ -134,6 +211,7 @@ def scan_text(
     library_root: str | None,
     denylist: list[str],
     check_rules: bool = True,
+    relpaths: RelpathIndex | None = None,
 ) -> list[Finding]:
     """Scan one text blob and return every violation found."""
     findings: list[Finding] = []
@@ -172,6 +250,16 @@ def scan_text(
             )
             break
 
+    if relpaths is not None and relpaths.occurs_in(norm):
+        # Never echo the path itself.
+        findings.append(
+            Finding(
+                location,
+                "id-map-path",
+                "contains a full relative path from the private id map",
+            )
+        )
+
     if check_rules:
         if EM_DASH in text:
             line_no = text[: text.index(EM_DASH)].count("\n") + 1
@@ -193,7 +281,11 @@ def _is_binary(data: bytes) -> bool:
 
 
 def scan_file(
-    rel_path: str, data: bytes, library_root: str | None, denylist: list[str]
+    rel_path: str,
+    data: bytes,
+    library_root: str | None,
+    denylist: list[str],
+    relpaths: RelpathIndex | None = None,
 ) -> list[Finding]:
     """Scan one file's bytes, identified by its repo-relative POSIX path."""
     findings: list[Finding] = []
@@ -212,9 +304,14 @@ def scan_file(
     findings.extend(
         f
         for f in scan_text(
-            rel_path, rel_path, library_root, denylist, check_rules=False
+            rel_path,
+            rel_path,
+            library_root,
+            denylist,
+            check_rules=False,
+            relpaths=relpaths,
         )
-        if f.rule in {"library-root", "private-name"}
+        if f.rule in {"library-root", "private-name", "id-map-path"}
     )
 
     if _is_binary(data):
@@ -239,14 +336,21 @@ def scan_file(
     text = data.decode("utf-8", errors="replace")
     check_rules = rel_path not in RULE_FILES
     findings.extend(
-        scan_text(text, rel_path, library_root, denylist, check_rules=check_rules)
+        scan_text(
+            text,
+            rel_path,
+            library_root,
+            denylist,
+            check_rules=check_rules,
+            relpaths=relpaths,
+        )
     )
     if rel_path in RULE_FILES:
         # Rule files may quote patterns but never the private data itself.
         findings = [
             f
             for f in findings
-            if f.rule in {"library-root", "private-name", "audio-file"}
+            if f.rule in {"library-root", "private-name", "id-map-path", "audio-file"}
         ]
     return findings
 
@@ -274,6 +378,7 @@ def staged_blob(rel_path: str) -> bytes:
 def run(files: list[str], from_index: bool) -> list[Finding]:
     library_root = load_library_root()
     denylist = load_denylist()
+    relpaths = load_relpath_index()
     findings: list[Finding] = []
     for rel in files:
         rel_posix = rel.replace("\\", "/")
@@ -286,7 +391,7 @@ def run(files: list[str], from_index: bool) -> list[Finding]:
         except (OSError, subprocess.CalledProcessError) as exc:
             LOG.warning("cannot read %s: %s", rel_posix, exc)
             continue
-        findings.extend(scan_file(rel_posix, data, library_root, denylist))
+        findings.extend(scan_file(rel_posix, data, library_root, denylist, relpaths))
     return findings
 
 
@@ -308,15 +413,25 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    if args.stdin:
-        text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
-        findings = scan_text(text, "<stdin>", load_library_root(), load_denylist())
-    elif args.all:
-        findings = run(tracked_files(), from_index=False)
-    elif args.staged:
-        findings = run(staged_files(), from_index=True)
-    else:
-        findings = run(args.files, from_index=False)
+    try:
+        if args.stdin:
+            text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+            findings = scan_text(
+                text,
+                "<stdin>",
+                load_library_root(),
+                load_denylist(),
+                relpaths=load_relpath_index(),
+            )
+        elif args.all:
+            findings = run(tracked_files(), from_index=False)
+        elif args.staged:
+            findings = run(staged_files(), from_index=True)
+        else:
+            findings = run(args.files, from_index=False)
+    except IdMapUnavailableError as exc:
+        LOG.error("privacy scan FAILED (fail closed): %s", exc)
+        return 1
 
     if findings:
         for finding in findings:

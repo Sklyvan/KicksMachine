@@ -225,3 +225,61 @@ def test_pitch_refit_follows_a_changed_curve(tmp_path: Path) -> None:
     changed = targets.refit_pitch(feats(12.0), tmp_path)  # re-analysed file: new curve, new fit
     assert changed["pitch_drop_st"].iloc[0] == pytest.approx(12, abs=1)
     assert len(pd.read_parquet(tmp_path / "pitch_refit.parquet")) == 1
+
+
+TWELVE_KEYS = ["C1", "C#1", "D1", "Eb1", "E1", "F1", "F#1", "G1", "Ab1", "A1", "Bb1", "B1"]
+
+
+def test_targets_use_group_weights_end_to_end(tmp_path: Path) -> None:
+    """P2-ANA-009 targets line: 12 pitched copies and 3 singles give statistics over 4 samples.
+
+    Runs the real chain on synthetic names: classify (grouping and weights), select_jobs (one
+    representative per group, carrying the group weight), join with a feature table, write_targets.
+    """
+    from kicklab.analyze import select_jobs
+    from kicklab.classify import classify_library, load_rules
+
+    paths = [f"Pack/Kicks/Kick Zaag 01 {k}.wav" for k in TWELVE_KEYS]
+    paths += [f"Pack/Singles/Zaag Kick {n}.wav" for n in ("Alpha", "Bravo", "Charlie")]
+    scan = pd.DataFrame(
+        {
+            "relpath": paths,
+            "size": 1,
+            "duration": 0.5,
+            "hash": [f"h{i}" for i in range(len(paths))],
+            "error": "",
+        }
+    )
+    classified = classify_library(scan, load_rules(), "salt")
+    assert classified["primary_style"].eq("zaag").all()
+    selected = select_jobs(classified)
+    # one representative for the group, each single on its own, every one weighted 1
+    assert len(selected) == 4 and selected["analysis_weight"].tolist() == [1.0] * 4
+    in_group = selected["group_id"].ne("")
+    assert int(in_group.sum()) == 1 and selected.loc[in_group, "group_size"].iloc[0] == 12
+
+    # the group's representative measures 1000, the singles 10, 20 and 30
+    singles = iter([10.0, 20.0, 30.0])
+    rows = []
+    for row in selected.itertuples(index=False):
+        rows.append(
+            {
+                "id": row.id,
+                "category": row.category,
+                "primary_style": row.primary_style,
+                "analysis_weight": row.analysis_weight,
+                "seg_useful_ms": 1000.0 if row.group_id else next(singles),
+            }
+        )
+    frame = pd.DataFrame(rows)
+    assert set(frame["category"]) == {"full_kick"}
+    targets.write_targets(frame, tmp_path)
+    zaag = json.loads((tmp_path / "zaag.json").read_text(encoding="utf-8"))
+    assert zaag["samples"] == pytest.approx(4.0) and zaag["files"] == 4
+    stat = zaag["features"]["seg_useful_ms"]
+    assert stat["n"] == 4 and stat["weighted_n"] == pytest.approx(4.0)
+    # four equal weights: the median is the mid-point of the two middle samples (counting the 12
+    # copies would give 1000)
+    assert stat["median"] == pytest.approx(25.0)
+    assert stat["iqr"][0] < stat["median"] < stat["iqr"][1]
+    assert stat["p05_p95"][1] <= 1000.0

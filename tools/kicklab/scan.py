@@ -20,6 +20,8 @@ from typing import Any
 import pandas as pd
 import soundfile as sf
 
+from kicklab.config import ensure_writable
+
 LOG = logging.getLogger("kicklab.scan")
 
 AUDIO_EXTENSIONS = frozenset({".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg"})
@@ -142,11 +144,13 @@ def inspect_file(root: Path, relpath: str, size: int, mtime_ns: int, ext: str) -
         row["hash"], row["hash_kind"] = edge_hash(path, size), "edge"
     except OSError as exc:
         row["error"] = f"open: {type(exc).__name__}"
+        LOG.warning("unreadable file (%s)", row["error"])
         return row
     try:
         row.update(read_audio_info(path))
     except (sf.LibsndfileError, RuntimeError, ValueError, OSError) as exc:
         row["error"] = f"decode: {type(exc).__name__}"
+        LOG.warning("unreadable file (%s)", row["error"])
     return row
 
 
@@ -162,7 +166,9 @@ def _load_cache(path: Path) -> dict[str, dict[str, Any]]:
 
 
 def _save(rows: list[dict[str, Any]], path: Path) -> None:
-    frame = pd.DataFrame(rows, columns=COLUMNS)
+    """Write the cache sorted by relpath (so read-back is independent of run history), atomically."""
+    ensure_writable(path)
+    frame = pd.DataFrame(rows, columns=COLUMNS).sort_values("relpath", ignore_index=True)
     tmp = path.with_suffix(".tmp")
     frame.to_parquet(tmp, index=False)
     os.replace(tmp, path)
@@ -200,6 +206,7 @@ def _upgrade_hashes(root: Path, rows: dict[str, dict[str, Any]], workers: int, c
         for rel, digest in done:
             if digest.startswith("!"):
                 rows[rel]["error"] = rows[rel]["error"] or f"hash: {digest[1:]}"
+                LOG.warning("unreadable file (hash: %s)", digest[1:])
             else:
                 rows[rel]["hash"], rows[rel]["hash_kind"] = digest, "full"
         checkpoint()

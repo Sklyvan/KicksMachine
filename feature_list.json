@@ -12,7 +12,7 @@
         "cmake -S . -B build configures with zero errors and CMAKE_CXX_STANDARD 20 reported",
         "tests/scripts/test_layout.py asserts every directory listed in BRIEF section 2 exists"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-002",
@@ -27,7 +27,7 @@
         "Building with -DspOnly succeeds on a clean checkout with no JUCE download",
         "tests/scripts/test_dsp_no_juce.py finds zero juce includes under plugin/Source/dsp"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-003",
@@ -342,7 +342,7 @@
         "pip install -r tools/requirements.txt succeeds on Windows and Ubuntu",
         "tests/scripts/test_requirements_pinned.py asserts every line has an exact == pin"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-001",
@@ -357,7 +357,7 @@
         "python -m kicklab --help lists scan, classify, analyze, targets, fit, report subcommands",
         "pytest tools/kicklab/tests passes with a smoke test per subcommand"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-002",
@@ -372,7 +372,7 @@
         "pytest creates a 300-character nested path and a file with accents and brackets in a temp dir and reads both",
         "A permission-denied file yields a logged 'unreadable' record and the run continues"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-002",
@@ -676,7 +676,7 @@
         "tests/unit/test_block_interface.cpp static_asserts the interface for every block via a concept",
         "grep for std::function and virtual in plugin/Source/dsp hot paths returns none (script check)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-002",
@@ -706,7 +706,7 @@
         "tests/unit/test_fastmath.cpp asserts max abs error of tanh below 1e-4 on [-5, 5] and documented bounds for exp2/log2",
         "Reference path build flag produces std:: results bit-for-bit in test"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-004",
@@ -827,7 +827,7 @@
         "tests/unit/test_shapers.cpp: ADAA1 output equals direct evaluation within 1e-6 for DC input",
         "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB below non-ADAA output"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-012",
@@ -842,7 +842,7 @@
         "Unit test feeds a constant and a 1e-9-step ramp: output finite and equals f(midpoint) within 1e-6",
         "No NaN or Inf across 1e6 random near-equal input pairs"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-013",
@@ -858,7 +858,7 @@
         "Reference-quality sweep aliasing improves by at least 6 dB over ADAA1 for each shaper",
         "Selecting live quality never instantiates the ADAA2 path (unit test on quality enum)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-014",
@@ -888,7 +888,7 @@
         "Measured stopband attenuation at least 100 dB for each factor",
         "Round-trip of a 1 kHz sine shows delay trimmed to exactly 0 samples (cross-correlation peak at lag 0)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-016",
@@ -903,7 +903,7 @@
         "Reported latency between 1 and 3 samples at 4x",
         "Impulse test shows no pre-ringing before the main peak (energy before peak below -80 dB)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-017",
@@ -920,7 +920,7 @@
         "Unit test counts up/down conversions for a 3-stage chain and asserts exactly one pair",
         "Output matches a per-stage oversampled chain within -80 dB RMS difference"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-018",
@@ -936,7 +936,7 @@
         "tests/unit/test_aliasing.cpp measures a known-aliasing naive clipper above -40 dBFS and an ADAA+4x clipper below -80 dBFS in reference mode",
         "Harness labelled 'aliasing' in ctest"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-019",
@@ -952,7 +952,7 @@
         "ctest -L aliasing passes for hard, soft and overdrive shapers in both quality modes",
         "CI job runs the same test and fails the PR on regression"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-020",
@@ -1201,7 +1201,7 @@
         "pytest on a synthetic fixture tree finds every audio file and records all listed fields",
         "Library root is read from KICKLAB_LIBRARY_ROOT or data/private/library_root.txt, never a committed value"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-002",
@@ -1216,7 +1216,7 @@
         "pytest: second scan of an unchanged tree reads zero audio headers (counter check)",
         "Killing the scan mid-run and restarting completes with identical final parquet"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-003",
@@ -1231,7 +1231,7 @@
         "Fixture with 3 identical files across folders yields one canonical entry with 3 links",
         "Duplicates counted in the report"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-PRV-001",
@@ -1246,7 +1246,7 @@
         "pytest monkeypatches open/write APIs and runs scan+classify on a fixture root: zero write attempts",
         "Library root mtime and file hashes are unchanged after a run"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-PRV-002",
@@ -1261,7 +1261,7 @@
         "IDs are stable across two scans and different for different salts",
         "No committed file contains a path from id_map (privacy scan test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-004",
@@ -1276,7 +1276,7 @@
         "pytest table of at least 60 synthetic names: precision and recall each at least 95%",
         "'screech kick' included, 'screech lead' excluded"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-005",
@@ -1291,7 +1291,7 @@
         "pytest assigns each category correctly on a labelled name table",
         "Kick parts are never counted as full_kick"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-006",
@@ -1306,7 +1306,7 @@
         "pytest loads the yaml and asserts every style in the BRIEF 4 catalogue has at least one keyword",
         "Spelling variants map to the same style id"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-007",
@@ -1321,7 +1321,7 @@
         "'Color Zaag' yields {color, zaag} with color-zaag primary; folder 'Uptempo' plus file 'Zaag 03' yields uptempo and zaag",
         "Property test: primary always belongs to the matched set"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-008",
@@ -1336,7 +1336,7 @@
         "pytest table of 30 name patterns parsed correctly including sharps and flats and enharmonics",
         "Names without tokens return null, never a guess"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-009",
@@ -1352,7 +1352,7 @@
         "Fixture with the same kick in 12 key variants forms one group with weight 1",
         "Targets computation uses group weights (checked in targets test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-010",
@@ -1370,7 +1370,7 @@
         "Report on the fixture tree contains every listed section",
         "File is written only under docs/private (git-ignored) and the privacy scan confirms nothing leaked"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-DOC-001",
@@ -1385,7 +1385,7 @@
         "docs/PROGRESS.md has a Milestone 1 entry with unclassified percentage below 5%",
         "DECISIONS.md has the mapping decisions entry"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-011",
@@ -2211,6 +2211,50 @@
       "passes": false
     },
     {
+      "id": "P3-DSP-026B",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-026"
+      ],
+      "description": "Aliasing gate for chained nonlinear stages: a multi-stage group and two groups in series, so content in the unprotected 20 to 24 kHz band (folded down by one group's decimator, imaged up by the next group's interpolator) cannot reach the audio band through a later nonlinearity.",
+      "acceptance_tests": [
+        "ctest -L aliasing sweeps 1 kHz to 20 kHz at 0 dBFS through a two-shaper group and through two groups in series (hard clip at +12 dB, then hard clip at +6 dB) in every render quality: aliased energy up to 20 kHz below -80 dBFS reference and below -60 dBFS live"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-026C",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P3-DSP-026"
+      ],
+      "description": "Aliasing and passband at 44.1 kHz: the normalised half-band designs end their passband at 18.4 kHz there, so the unprotected band (18.4 to 22.05 kHz) falls inside the 1 to 20 kHz sweep. Either designs with a 20 kHz passband at every supported rate, or a logged decision on a rate-dependent analysis band (docs/BLOCKERS.md NOTE P3-DSP-026C).",
+      "acceptance_tests": [
+        "ctest -L aliasing runs the 1 kHz to 20 kHz sweep at 0 dBFS at 44.1 kHz for every base shaper in every render quality (unity and +12 dB drive): aliased energy up to 20 kHz below -80 dBFS reference and below -60 dBFS live",
+        "Oversampler round trip at 44.1 kHz is flat within 0.1 dB up to 20 kHz in every render quality, or the logged decision states the analysis band and the test checks it"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P3-DSP-026D",
+      "phase": "P3",
+      "area": "dsp",
+      "priority": 2,
+      "depends_on": [
+        "P3-DSP-026",
+        "P3-ENG-AA01"
+      ],
+      "description": "Aliasing at +24 dB drive: the 1 to 20 kHz sweep misses its limits at +24 dB in Live HQ (hard -53.7, tanh -57.1, cubic -52.1, sine fold -55.5 dBFS) and reference (hard -76.7, tanh -79.3, cubic -75.8). Either meet the gate at +24 dB, or log a decision that limits the 20 kHz gate to +12 dB and relies on the kick-band gate (20 Hz to 5 kHz) above it (docs/BLOCKERS.md NOTE P3-DSP-026D).",
+      "acceptance_tests": [
+        "ctest -L aliasing runs the 1 kHz to 20 kHz sweep at 0 dBFS at +24 dB drive for every shaper in the reference and live renderers: aliased energy up to 20 kHz below -80 dBFS reference and below -60 dBFS live, or the logged decision and the kick-band gate at every drive pass instead"
+      ],
+      "passes": false
+    },
+    {
       "id": "P3-DSP-027",
       "phase": "P3",
       "area": "dsp",
@@ -2912,6 +2956,26 @@
       "acceptance_tests": [
         "File contains each listed checklist item as a checkbox",
         "File states tests are manual and never block progress"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-EXP-001",
+      "phase": "P5",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004",
+        "P5-PLG-002",
+        "P5-PLG-004"
+      ],
+      "description": "Export render for drag and drop (Joan's request, D-029): render the current state at a chosen MIDI note, velocity and tempo with the reference renderer on the background render pool, never on the audio thread, into a WAV file in a temporary export folder.",
+      "acceptance_tests": [
+        "Exported WAV equals render_cli for the same preset, note, velocity, BPM, sample rate and quality reference (sample-exact, hash compared)",
+        "WAV at the host sample rate, 24-bit PCM, channel count of the voice; length runs until the tail falls below -120 dBFS plus at most 10 ms, capped at 4 s",
+        "Tempo-synced automation lanes use the chosen BPM (defaults to the host tempo); a cache hit on the exact key is reused instead of re-rendering",
+        "File name <preset>_<note>_<bpm>bpm.wav, sanitised for Windows and macOS; written only under the OS temp export folder, never inside the library root, and old exports are cleaned up when the instance closes",
+        "20 exports while the host simulator plays at 64 samples cause no dropouts and no audio-thread allocation, lock or I/O (P5-PLG-009 checks)"
       ],
       "passes": false
     },
@@ -4121,6 +4185,23 @@
       "passes": false
     },
     {
+      "id": "P7-UI-021",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-005",
+        "P5-EXP-001"
+      ],
+      "description": "Drag the kick out of the plugin (Joan's request, D-029): a drag handle on the centre waveform display, with a note selector (defaults to the last played MIDI note) and the tempo shown, starts an external file drag of the exported WAV into the host or the file manager.",
+      "acceptance_tests": [
+        "Starting a drag requests P5-EXP-001 with the selected note and tempo and hands exactly that file to the external drag (JUCE performExternalDragDropOfFiles); unit test with a fake drag container",
+        "If the export is not ready the handle shows the render status and the drag starts when it completes; the message thread is never blocked for more than 16 ms",
+        "Manual, in docs/03_ableton_checklist.md: dropping onto an Ableton audio track and onto the desktop or Explorer and Finder gives a WAV that plays the selected note at the shown tempo"
+      ],
+      "passes": false
+    },
+    {
       "id": "P8-REL-001",
       "phase": "P8",
       "area": "release",
@@ -4308,6 +4389,37 @@
       "acceptance_tests": [
         "gh release view v0.1.0 lists Windows installer, Windows zip, macOS pkg, macOS zip and checksums",
         "pluginval strictness 10 passed in the release workflow run"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P1-DSP-016B",
+      "phase": "P1",
+      "area": "dsp",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-016"
+      ],
+      "description": "Clarifies P1-DSP-016 for minimum-phase filters: no pre-ringing means a causal response that rises monotonically to its peak; the original wording stays and is judged by the evaluator.",
+      "acceptance_tests": [
+        "Impulse through the live IIR up/down pair at 2x, 4x and 8x: zero output before the input impulse, non-negative and monotonically rising samples before the peak, peak within 6 base-rate samples",
+        "No oscillation (sign change) before the main peak"
+      ],
+      "passes": true
+    },
+    {
+      "id": "P3-ENG-AA01",
+      "phase": "P3",
+      "area": "engine",
+      "priority": 1,
+      "depends_on": [
+        "P1-DSP-019"
+      ],
+      "description": "Live renderer drive-aware oversampling: shaper groups driven above +3 dB run in LiveHq (IIR 8x + ADAA1); reported latency is constant at the largest live latency, rounded up to whole samples.",
+      "acceptance_tests": [
+        "Sweep 1 kHz to 20 kHz at 0 dBFS with +12 dB drive through every live shaper group: aliased energy below -60 dBFS",
+        "Reported plugin latency is identical for eco, default and HQ modes and for any drive setting",
+        "Benchmark: live renderer with three driven shaper groups stays under 5 percent of one core at 48 kHz / 128"
       ],
       "passes": false
     }

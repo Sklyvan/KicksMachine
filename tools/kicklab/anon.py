@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from kicklab.config import ensure_writable
 from kicklab.names import normalise
 
 LOG = logging.getLogger("kicklab.anon")
@@ -34,6 +35,7 @@ def load_or_create_salt(private: Path) -> str:
     path = private / "id_salt.txt"
     if path.is_file():
         return path.read_text(encoding="utf-8").strip()
+    ensure_writable(path)
     salt = secrets.token_hex(16)
     path.write_text(salt, encoding="utf-8")
     return salt
@@ -46,18 +48,23 @@ def make_id(relpath: str, salt: str, length: int = ID_HEX_LEN) -> str:
 
 
 def assign_ids(relpaths: Iterable[str], salt: str) -> list[str]:
-    """Return one id per path, lengthening on the (unlikely) collision."""
+    """Return one id per path, lengthening on the (unlikely) collision.
+
+    Collisions are resolved in sorted path order, so a path gets the same id whatever order the
+    caller passes the paths in (the id map and the classified table must always agree).
+    """
+    rels = list(relpaths)
     seen: dict[str, str] = {}
-    out: list[str] = []
-    for rel in relpaths:
+    chosen: dict[str, str] = {}
+    for rel in sorted(set(rels)):
         length = ID_HEX_LEN
         ident = make_id(rel, salt, length)
         while seen.get(ident, rel) != rel:
             length += 2
             ident = make_id(rel, salt, length)
         seen[ident] = rel
-        out.append(ident)
-    return out
+        chosen[rel] = ident
+    return [chosen[rel] for rel in rels]
 
 
 def id_map(relpaths: Iterable[str], salt: str) -> pd.DataFrame:
@@ -104,4 +111,5 @@ def write_denylist(names: list[str], path: Path) -> None:
         kept = {n.strip() for n in extra.read_text(encoding="utf-8").splitlines() if n.strip()}
         names = sorted(set(names) | kept, key=str.lower)
     header = "# private, git-ignored; names made only of generic words are excluded\n"
+    ensure_writable(path)
     path.write_text(header + "\n".join(names) + "\n", encoding="utf-8")
