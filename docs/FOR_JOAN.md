@@ -44,3 +44,7 @@ You review by ear after the build is done. Start with `docs/LISTENING_TODO.md` (
 ## 5. Mascot artwork
 
 The pineapple-banana mascot is a vector placeholder in `plugin/Resources/mascot.svg`. Replace that one file with the real artwork (SVG preferred, same name).
+
+## 6. Quiet machine for a reference benchmark run (optional, when asked)
+
+The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict (no other process above about 2% of a core). During the round-5 measurements a background desktop utility held about one core. Before a reference benchmark run, close background applications that use CPU (check Task Manager, sorted by CPU) and restart them afterwards. Agents never stop your processes themselves.

@@ -31,7 +31,10 @@ inline float tanh(float x) noexcept {
 inline float exp2(float x) noexcept {
     if (x < -126.0f) return 0.0f;
     if (x > 127.0f) x = 127.0f;
-    const float fi = std::floor(x);
+    // floor(x) without a libm call on the SSE2 baseline (no roundss): truncate, then step down for
+    // negative non-integers. The same value as std::floor on [-126, 127].
+    const auto ti = static_cast<std::int32_t>(x);
+    const float fi = static_cast<float>(ti) > x ? static_cast<float>(ti - 1) : static_cast<float>(ti);
     const float f = x - fi;
     // Weighted least-squares polynomial for 2^f on [0, 1) with p(0) = 1, rel error < 2e-7 (double).
     const float p = 1.0f + f * (0.693151589f + f * (0.240164372f + f * (0.0557937297f + f * (0.0090311809f + f * 0.00185874787f))));

@@ -42,10 +42,21 @@ void Envelope::noteOn() noexcept {
     beginSegment();
 }
 
+std::size_t Envelope::segmentLength(std::size_t i) const noexcept {
+    return static_cast<std::size_t>(std::llround(std::max(0.0, segs_[i].seconds) * sampleRate_));
+}
+
+std::size_t Envelope::samplesToFinish() const noexcept {
+    if (segIndex_ >= count_) return 0;
+    std::size_t n = remaining_;
+    for (std::size_t i = segIndex_ + 1; i < count_; ++i) n += segmentLength(i);
+    return n;
+}
+
 void Envelope::beginSegment() noexcept {
     while (segIndex_ < count_) {
         const EnvSegment& s = segs_[segIndex_];
-        const auto len = static_cast<std::size_t>(std::llround(std::max(0.0, s.seconds) * sampleRate_));
+        const std::size_t len = segmentLength(segIndex_);
         if (len == 0) {
             current_ = s.target;
             ++segIndex_;

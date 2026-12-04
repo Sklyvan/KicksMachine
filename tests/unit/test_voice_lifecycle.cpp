@@ -117,6 +117,97 @@ TEST_CASE("retrigger mid-voice crossfades over the declick time without a click"
     for (std::size_t i = fadeEnd; i < 4800; i += 37) CHECK(y[i] == f[i]);
 }
 
+TEST_CASE("a note-on during a running crossfade does not click", "[voice][declick]") {
+    // PR #9 review: a third note-on inside the crossfade reused the fading core and restarted the
+    // fade of the other one from full weight, so the fading kick vanished and the other jumped.
+    // With two cores one kick must still go: the louder-weighted one is kept and faded from its
+    // current weight, so near either end of the fade nothing audible is dropped; mid-fade at most
+    // half of one kick is (bounded more loosely, documented in D-069).
+    ParamValues v;
+    for (auto l : {Layer::Punch, Layer::Tail}) {
+        v.set(pid::layer(l, LayerSlot::StartPhase), 0.0f);
+        v.set(pid::layer(l, LayerSlot::AmpAttack), 3.0f);
+    }
+    v.set(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling), -6.0f);
+    v.set(pid::kDeclickMs, 3.0f); // 144 samples
+    const std::size_t second = 6000;
+    for (std::size_t third : {4u, 24u, 60u, 72u, 90u, 120u, 140u}) {
+        auto voice = makeVoice(v);
+        voice->noteOn(41, 127);
+        auto x = pull(*voice, second);
+        voice->noteOn(36, 127);
+        const auto y = pull(*voice, third);
+        voice->noteOn(46, 127);
+        const auto z = pull(*voice, 2400);
+        x.insert(x.end(), y.begin(), y.end());
+        x.insert(x.end(), z.begin(), z.end());
+        const std::size_t at = second + third;
+        INFO("third note-on " << third << " samples into the crossfade: step " << maxStep(x, at - 4, at + 4));
+        CHECK(km::test::allFinite(x));
+        const bool mid = third > 48 && third < 100;
+        CHECK(maxStep(x, at - 64, at + 400) < (mid ? 0.2f : 0.1f));
+    }
+}
+
+TEST_CASE("a kick dropped by a third note-on fades out instead of stepping", "[voice][declick]") {
+    // PR #9 review (residual fade): the kick a third note-on drops (at most half weight mid-fade) is
+    // not cut. Its last output value ramps to zero over the declick time, so at every position in
+    // the crossfade the step across the note-on stays at the size of the waveform's own sample steps
+    // (below 0.03, at most 0.02 here; without the residual fade it reached 0.13, and 0.23 after a
+    // fourth note-on) and the whole window keeps the
+    // plain retrigger bound (0.1, the clipped new kick itself steps up to about 0.09). Also when a
+    // fourth note-on lands while the residual still ramps, and at any host block size.
+    ParamValues v;
+    for (auto l : {Layer::Punch, Layer::Tail}) {
+        v.set(pid::layer(l, LayerSlot::StartPhase), 0.0f);
+        v.set(pid::layer(l, LayerSlot::AmpAttack), 3.0f);
+    }
+    v.set(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling), -6.0f);
+    v.set(pid::kDeclickMs, 3.0f); // 144 samples
+    const std::size_t second = 6000;
+    auto run = [&](std::size_t third, std::size_t fourth, std::size_t block) {
+        auto voice = makeVoice(v);
+        std::vector<float> x;
+        auto take = [&](std::size_t n) {
+            std::vector<float> y(n);
+            for (std::size_t i = 0; i < n; i += block) voice->process(y.data() + i, std::min(block, n - i));
+            x.insert(x.end(), y.begin(), y.end());
+        };
+        voice->noteOn(41, 127);
+        take(second);
+        voice->noteOn(36, 127);
+        take(third);
+        voice->noteOn(46, 127);
+        if (fourth > 0) {
+            take(fourth);
+            voice->noteOn(39, 127);
+        }
+        take(2400);
+        return x;
+    };
+    for (std::size_t third : {0u, 1u, 4u, 24u, 60u, 72u, 90u, 120u, 140u, 143u}) {
+        const auto x = run(third, 0, 128);
+        const std::size_t at = second + third;
+        INFO("third note-on " << third << " samples into the crossfade: step " << maxStep(x, at - 4, at + 4));
+        CHECK(km::test::allFinite(x));
+        CHECK(maxStep(x, at - 1, at + 2) < 0.03f);
+        CHECK(maxStep(x, at - 64, at + 400) < 0.1f);
+    }
+    for (std::size_t fourth : {1u, 30u, 72u, 130u}) {
+        const auto x = run(72, fourth, 128);
+        const std::size_t at = second + 72;
+        INFO("fourth note-on " << fourth << " samples after a mid-fade third: step "
+                                << maxStep(x, at + fourth - 1, at + fourth + 2));
+        CHECK(km::test::allFinite(x));
+        CHECK(maxStep(x, at - 1, at + 2) < 0.03f);
+        CHECK(maxStep(x, at + fourth - 1, at + fourth + 2) < 0.03f);
+        CHECK(maxStep(x, at - 64, at + fourth + 400) < 0.1f);
+    }
+    // Host block size does not change the output.
+    const auto ref = run(72, 30, 128);
+    for (std::size_t block : {1u, 17u, 64u}) CHECK(run(72, 30, block) == ref);
+}
+
 TEST_CASE("playback output never exceeds the fixed safety ceiling", "[voice][ceiling]") {
     ParamValues v;
     v.set(pid::fx(pid::Fx::BusClip, pid::kFxEnabled), 0.0f);
