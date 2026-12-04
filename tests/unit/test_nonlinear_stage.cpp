@@ -1120,7 +1120,11 @@ TEST_CASE("DcBlocker small-signal gain is its largest gain over frequency", "[no
         dc.prepare(sr, 64);
         const double r = std::exp(-2.0 * std::numbers::pi * 7.0 / sr);
         INFO("sample rate " << sr);
-        CHECK(dc.smallSignalGain() == Approx(2.0 / (1.0 + r)).epsilon(1e-6));
+        // nyquistGain() is the exact 2 / (1 + r) of the prepared state; smallSignalGain() is the
+        // constant bound liveQuality() uses (PR #3 review round 7), never below it.
+        CHECK(dc.nyquistGain() == Approx(2.0 / (1.0 + r)).epsilon(1e-6));
+        CHECK(dc.nyquistGain() >= 1.0);
+        CHECK(dc.smallSignalGain() >= dc.nyquistGain());
         CHECK(dc.smallSignalGain() >= 1.0);
         CHECK(dc.smallSignalGain() < 1.001);
         // |H| on a frequency grid (double precision) never exceeds the bound and meets it at Nyquist.
@@ -1133,14 +1137,45 @@ TEST_CASE("DcBlocker small-signal gain is its largest gain over frequency", "[no
         }
         CHECK(maxMag == Approx(2.0 / (1.0 + r)).epsilon(1e-12));
         CHECK(maxMag <= dc.smallSignalGain() + 1e-6);
+        CHECK(maxMag <= dc.nyquistGain() + 1e-6);
         // The float recursion at Nyquist (alternating +-1) settles within float rounding of the
-        // bound: per-step rounding of about 6e-8 adds up over 1 / (1 - r) samples (up to 1.2e-4 at
-        // 192 kHz), far below what the +3 dB switch resolves.
+        // exact gain: per-step rounding of about 6e-8 adds up over 1 / (1 - r) samples (up to
+        // 1.2e-4 at 192 kHz), far below what the +3 dB switch resolves.
         std::vector<float> x(400000);
         for (std::size_t i = 0; i < x.size(); ++i) x[i] = (i % 2 == 0) ? 1.0f : -1.0f;
         dc.process(x.data(), x.size());
-        CHECK(std::abs(std::abs(static_cast<double>(x.back())) - dc.smallSignalGain()) < 2e-4);
+        CHECK(std::abs(std::abs(static_cast<double>(x.back())) - dc.nyquistGain()) < 2e-4);
+        CHECK(std::abs(static_cast<double>(x.back())) <= dc.smallSignalGain() + 2e-4);
     }
+}
+
+TEST_CASE("DcBlocker small-signal gain bound does not depend on prepare state", "[nonlinear-stage][quality-rule]") {
+    // PR #3 review round 7: liveQuality() read 1.0005 unprepared, 1.00011 at 4x and 1.00006 at 8x,
+    // so a group's quality depended on the rate its blocker was last prepared at. The bound is now
+    // one constant, at least 2 / (1 + r) for every supported rate (>= kMinSampleRate) and cutoff
+    // (<= kMaxCutoffHz), with r rounded to float as prepare() stores it, and the unprepared state.
+    DcBlocker unprepared;
+    const double bound = unprepared.smallSignalGain();
+    CHECK(bound == DcBlocker::kSmallSignalGainBound);
+    CHECK(bound >= unprepared.nyquistGain());
+    CHECK(bound < 1.001);
+    double worst = unprepared.nyquistGain();
+    for (double sr : {DcBlocker::kMinSampleRate, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0, 384000.0, 768000.0,
+                      1536000.0, 3072000.0}) {
+        for (double cutoff : {1.0, 5.0, 7.0, DcBlocker::kMaxCutoffHz}) {
+            DcBlocker dc;
+            dc.prepare(sr, 64, cutoff);
+            INFO("sample rate " << sr << ", cutoff " << cutoff);
+            CHECK(dc.smallSignalGain() == bound); // the same constant in every state
+            const float r = static_cast<float>(std::exp(-2.0 * std::numbers::pi * cutoff / sr));
+            const double exact = 2.0 / (1.0 + static_cast<double>(r));
+            CHECK(dc.nyquistGain() == exact);
+            CHECK(bound >= exact);
+            worst = std::max(worst, exact);
+        }
+    }
+    // The bound is tight to within 1e-4 of the worst supported case (10 Hz at 44.1 kHz).
+    CHECK(bound - worst < 1e-4);
 }
 
 TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear-stage][quality-rule]") {

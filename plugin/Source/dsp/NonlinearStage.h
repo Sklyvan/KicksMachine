@@ -298,8 +298,9 @@ public:
     ///  - composite, the small-signal gain with no saturation credit: each shaper sees
     ///    composite x |drive| x slope and asks for LiveHq above +3 dB (kLiveHqGainThreshold, for
     ///    every shape, HardClip included); then composite x= |drive| x slope x |output gain|. A
-    ///    linear stage multiplies it by its smallSignalGain() (largest |H| over frequency; the
-    ///    DcBlocker gives 2 / (1 + r)) or, without one, by its peakGain(), an upper bound on it.
+    ///    linear stage multiplies it by its smallSignalGain() (a bound on the largest |H| over
+    ///    frequency; the DcBlocker gives the constant 1.0008, at least 2 / (1 + r) at every
+    ///    supported rate) or, without one, by its peakGain(), an upper bound on it.
     /// Smooth shapers chained each just under +3 dB in peak level read -53 to -59 dBFS at IIR 4x
     /// (PR #3 review round 6); the composite gain catches them.
     ///
