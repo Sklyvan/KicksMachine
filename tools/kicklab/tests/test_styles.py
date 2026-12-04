@@ -26,7 +26,7 @@ euphoric reverse_bass mid_intro laser hardpsy screech early_hardstyle
 raw gated industrial kloenk_pvc zaag color color_zaag tonal klaplong barrel
 gabber millennium mainstream frenchcore uptempo uptempo_bounce uptempo_zaag piep helicopter krach
 microwave downtempo terrorcore speedcore crossbreed industrial_hardcore
-hard_techno schranz hardtek hardtekk jumpstyle
+hard_techno reverse_bass_techno schranz hardtek hardtekk jumpstyle
 """.split()
 
 
@@ -51,6 +51,27 @@ def test_color_zaag_primary(rules) -> None:
         res = classify_name(rules, name)
         assert {"color", "zaag", "color_zaag"} <= set(res["styles"].split("|")), name
         assert res["primary_style"] == "color_zaag", name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Pack/Reverse Bass Techno Kick 01.wav",
+        "Pack/Reverse Bass Kick Techno 02.wav",
+        "Pack/Reverse Bass/Techno Pack/Kick 1.wav",
+    ],
+)
+def test_reverse_bass_techno_resolves(rules, name: str) -> None:
+    """P2-ANA-006: a name carrying both reverse bass and techno reaches the adjacent style."""
+    res = classify_name(rules, name)
+    styles = set(res["styles"].split("|"))
+    assert {"reverse_bass", "hard_techno", "reverse_bass_techno"} <= styles, name
+    assert res["primary_style"] == "reverse_bass_techno", name
+
+
+def test_reverse_bass_techno_family(yaml_config: dict) -> None:
+    assert yaml_config["styles"]["reverse_bass_techno"]["family"] == "adjacent"
+    assert {"all": ["reverse_bass", "hard_techno"], "add": "reverse_bass_techno"} in yaml_config["combos"]
 
 
 # Every spelling named in BRIEF 3 item 4, mapped to the style id it must reach.
@@ -103,7 +124,7 @@ def test_yaml_schema(yaml_config: dict) -> None:
 
 def test_style_count_matches_progress_note(yaml_config: dict) -> None:
     """PROGRESS quotes the number of style ids; keep both in step (see docs/PROGRESS.md)."""
-    assert len(yaml_config["styles"]) == 40
+    assert len(yaml_config["styles"]) == 41
 
 
 @pytest.mark.parametrize(

@@ -76,6 +76,7 @@ styles:
   industrial_hardcore: {family: hardcore, specificity: 5, keywords: [industrial hardcore, industrial gabber]}
   # Adjacent
   hard_techno: {family: adjacent, specificity: 2, keywords: [hard techno, hardtechno, techno, hypertechno, hyper techno, neorave, neo rave]}
+  reverse_bass_techno: {family: adjacent, specificity: 4, keywords: [reverse bass techno, reversebass techno, rev bass techno]}
   schranz: {family: adjacent, specificity: 3, keywords: [schranz, hard groove, hardgroove]}
   hardtek: {family: adjacent, specificity: 3, keywords: [hardtek, tekno, acidcore]}
   hardtekk: {family: adjacent, specificity: 3, keywords: [hardtekk, tribecore]}
@@ -88,3 +89,4 @@ combos:
   - {all: [zaag, hardcore], add: uptempo_zaag}
   - {all: [industrial, hardcore], add: industrial_hardcore}
   - {all: [industrial, gabber], add: industrial_hardcore}
+  - {all: [reverse_bass, hard_techno], add: reverse_bass_techno}
