@@ -288,6 +288,7 @@ public:
     bool orderLocked() const noexcept { return stage_.orderLocked(); }
     bool presetsKeepOrder() const noexcept { return stage_.presetsKeepOrder(); }
     void setDrive(float drive) noexcept { stage_.setDrive(drive); }
+    float nominalDrive() const noexcept { return stage_.nominalDrive(); }
     /// Slope at the origin of the current table, and that times the drive (D-089, D-122). The live
     /// renderer still runs groups with kinked drawn curves in LiveHq (D-044, maxSlopeBreak()).
     double shaperSlope() const noexcept { return stage_.shaperSlope(); }

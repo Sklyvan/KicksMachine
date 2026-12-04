@@ -223,6 +223,7 @@ public:
     /// gets the same effective drive as one inside a stage; this stage forwards the nominal value.
     void setDrive(float drive) noexcept { drive_ = drive; }
     float drive() const noexcept { return static_cast<float>(effectiveDrive<Fn>(drive_)); } ///< effective drive
+    float nominalDrive() const noexcept { return drive_; } ///< as set (the D-019 thresholds read it)
     void setOutputGain(float gain) noexcept { gain_ = gain; }
     float outputGain() const noexcept { return gain_; }
     /// Slope of the current shaper at the origin (its current parameters, D-122).
@@ -402,6 +403,38 @@ public:
         return s;
     }
 
+    /// Per-stage settings (D-124), allocation-free: each shaper at its CURRENT drive, which the
+    /// caller sets to the top of that stage's own range before calling. The level is carried
+    /// through the group as in liveQuality() (exact peak(), output gains, linear peak gains), and
+    /// each shaper's argument is the level reaching it x |nominal drive|. Then:
+    ///  - 16x where some shaper's argument is above 16 (D-019 per stage; a clipper that the level
+    ///    reaching it cannot drive past 16 does not count). Reference: only such shapers that do
+    ///    not keep FIR 8x (D-121) count; otherwise FIR 8x.
+    ///  - Live below that: 8x when liveQuality() picks LiveHq or some shaper's argument is above
+    ///    +3 dB (D-018 per stage), else 4x. Eco: 2x.
+    /// A NaN or infinite level, gain or argument picks 16x (fail safe). For a single shaper this is
+    /// exactly qualitySettingsFor(quality, its drive) (tested).
+    QualitySettings qualitySettingsForStages(RenderQuality quality) const noexcept {
+        QualitySettings s = qualitySettings(quality);
+        if (quality == RenderQuality::Eco) return s;
+        StageWalk w{{1.0, 1.0, false}, false, false, false};
+        std::apply([&w](const Stages&... st) { (visitStage(st, w), ...); }, stages_);
+        constexpr double kMax = std::numeric_limits<double>::max();
+        if (!(w.c.level <= kMax) || !(w.c.composite <= kMax)) {
+            w.c.hq = true;
+            w.over16 = true;
+            w.over16Strict = true;
+        }
+        if (quality == RenderQuality::Reference) {
+            s.factor = w.over16Strict ? 16 : 8;
+        } else if (w.over16) {
+            s.factor = 16;
+        } else if (quality == RenderQuality::Live) {
+            s.factor = (w.c.hq || w.overDrive3dB) ? 8 : 4;
+        }
+        return s;
+    }
+
     void reset() noexcept {
         os_.reset();
         forEach([](auto& s) { s.reset(); });
@@ -550,6 +583,31 @@ private:
             visitLevel(s, c);
         }
     }
+    /// What qualitySettingsForStages() carries: the liveQuality() walk plus the per-stage D-019 and
+    /// D-018 drive checks on each shaper's argument.
+    struct StageWalk {
+        ChainLevel c;
+        bool over16;       // some shaper's argument above 16
+        bool over16Strict; // ... and that shaper does not keep reference FIR 8x (D-121)
+        bool overDrive3dB; // some shaper's argument above +3 dB (D-018)
+    };
+    template <typename S>
+    static void visitStage(const S& s, StageWalk& w) noexcept {
+        if constexpr (isShaperStage<S>()) {
+            double drive = s.smallSignalGain(); // fallback: |effective drive| x slope
+            if constexpr (requires(const S& t) { t.nominalDrive(); }) drive = magnitude(static_cast<double>(s.nominalDrive()));
+            const double arg = w.c.level * drive;
+            if (!(arg <= kSixteenXAboveDrive)) {
+                w.over16 = true;
+                bool keeps8x = false;
+                if constexpr (requires(const S& t) { t.referenceFir8xAtHighDrive(); }) keeps8x = s.referenceFir8xAtHighDrive();
+                if (!keeps8x) w.over16Strict = true;
+            }
+            if (!(arg <= kLiveHqAboveDrive)) w.overDrive3dB = true;
+        }
+        visitLevel(s, w.c);
+    }
+
     /// True when the group has a shaper and every shaper keeps reference FIR 8x above drive 16
     /// (D-121). A shaper stage without referenceFir8xAtHighDrive() does not.
     bool everyShaperKeepsReference8x() const noexcept {
