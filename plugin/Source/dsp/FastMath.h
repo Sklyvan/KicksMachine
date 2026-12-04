@@ -125,7 +125,8 @@ inline float exp2(float x) noexcept {
 /// error < 1e-5 for every positive finite float; 0, negatives and NaN give -126.
 /// Classification and subnormal renormalisation use integer operations only, so no floating-point
 /// operation sees a subnormal operand: the result does not depend on flush-to-zero or
-/// denormals-are-zero modes, and scalar and vector units agree (on arm64 they did not, PR #3).
+/// denormals-are-zero modes (under DAZ, which BRIEF 6.3 asks of the audio thread, a float scale
+/// by 2^23 would read a subnormal as 0).
 /// A subnormal x is bits * 2^-149, so it is read through float(bits), exact as bits < 2^23.
 /// In loops use the block form below (see exp2).
 inline float log2(float x) noexcept {
@@ -154,6 +155,20 @@ inline float log2(float x) noexcept {
 // which equals std::floor exactly), so the results do not depend on the lane count. Why: MSVC
 // does not vectorise the scalar loops (bit casts and branches) but does vectorise std::exp2 and
 // std::log2, so per sample the fast functions lost to std:: there (PR #3 evaluator, P1-DSP-003).
+namespace detail {
+/// Correctly rounded a / b, as the scalar `/`. xsimd's NEON float division (also taken on arm64)
+/// is a reciprocal estimate with two Newton steps, not correctly rounded: the arm64 block log2
+/// read 1 ulp off the scalar form in about 0.5% of inputs (PR #3 macOS CI). vdivq_f32 is IEEE.
+inline xsimd::batch<float> divide(const xsimd::batch<float>& a, const xsimd::batch<float>& b) noexcept {
+#if XSIMD_WITH_NEON64
+    return xsimd::batch<float>(vdivq_f32(a, b));
+#else
+    static_assert(!XSIMD_WITH_NEON, "32-bit NEON has no IEEE vector division: add a path before using it");
+    return a / b; // x86: divps, IEEE
+#endif
+}
+} // namespace detail
+
 inline void exp2(const float* in, float* out, std::size_t n) noexcept {
     KM_FASTMATH_NO_CONTRACT
     using B = xsimd::batch<float>;
@@ -196,7 +211,7 @@ inline void log2(const float* in, float* out, std::size_t n) noexcept {
         const B bias = xsimd::select(xsimd::batch_bool_cast<float>(sub), B(276.0f), B(127.0f));
         const B e = xsimd::to_float((bits >> 23) & I(0xFF)) - bias;
         const B m = xsimd::bitwise_cast<float>((bits & I(0x007FFFFF)) | I(0x3F800000));
-        const B t = (m - B(1.0f)) / (m + B(1.0f));
+        const B t = detail::divide(m - B(1.0f), m + B(1.0f));
         const B t2 = t * t;
         const B s = t * (B(1.0f) +
                          t2 * (B(1.0f / 3.0f) + t2 * (B(1.0f / 5.0f) + t2 * (B(1.0f / 7.0f) + t2 * B(1.0f / 9.0f)))));
