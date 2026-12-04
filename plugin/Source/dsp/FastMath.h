@@ -23,7 +23,7 @@
 //         [1e-6, 1e6], on 2^-149 to 2^128 and on a stride through every binade); exact on
 //         powers of two. log2 of 0, of a negative number and of NaN is
 //         -126 (finite: callers use it for levels, never for signs); log2(+inf) is 128.
-//         Under DAZ a subnormal input reads as 0 and gives -126.
+//         Integer classification: FTZ and DAZ modes do not change any result.
 //   Block forms exp2(in, out, n) and log2(in, out, n): bit for bit the scalar results (tested),
 //         vectorised with xsimd; use them in loops.
 // With the reference path the edges follow std::: log2(0) = -inf, log2(-1) = NaN, exp2 overflows
@@ -121,18 +121,23 @@ inline float exp2(float x) noexcept {
     return p * std::bit_cast<float>(bits);
 }
 
-/// log2(x) for x > 0: exponent bits plus an atanh series on the mantissa in [1, 2). Subnormal
-/// inputs are scaled by 2^23 first, so their exponent and mantissa are read correctly. Absolute
+/// log2(x) for x > 0: exponent bits plus an atanh series on the mantissa in [1, 2). Absolute
 /// error < 1e-5 for every positive finite float; 0, negatives and NaN give -126.
+/// Classification and subnormal renormalisation use integer operations only, so no floating-point
+/// operation sees a subnormal operand: the result does not depend on flush-to-zero or
+/// denormals-are-zero modes (under DAZ, which BRIEF 6.3 asks of the audio thread, a float scale
+/// by 2^23 would read a subnormal as 0).
+/// A subnormal x is bits * 2^-149, so it is read through float(bits), exact as bits < 2^23.
 /// In loops use the block form below (see exp2).
 inline float log2(float x) noexcept {
     KM_FASTMATH_NO_CONTRACT
-    if (!(x > 0.0f)) return -126.0f;
     auto bits = std::bit_cast<std::uint32_t>(x);
+    const auto si = static_cast<std::int32_t>(bits);
+    if (!(si > 0 && si <= 0x7F800000)) return -126.0f; // +0, sign bit set (incl. -0), NaN
     float bias = 127.0f;
-    if ((bits & 0x7F800000u) == 0u) { // subnormal: renormalise (exact, a power-of-two scale)
-        bits = std::bit_cast<std::uint32_t>(x * 8388608.0f); // 2^23
-        bias = 150.0f;                                        // 127 + 23
+    if (bits < 0x00800000u) { // subnormal: x = bits * 2^-149, renormalise exactly
+        bits = std::bit_cast<std::uint32_t>(static_cast<float>(si)); // exact: si < 2^23
+        bias = 276.0f; // 127 + 149
     }
     const float e = static_cast<float>((bits >> 23) & 0xFFu) - bias;
     const float m = std::bit_cast<float>((bits & 0x007FFFFFu) | 0x3F800000u); // [1, 2)
@@ -150,6 +155,20 @@ inline float log2(float x) noexcept {
 // which equals std::floor exactly), so the results do not depend on the lane count. Why: MSVC
 // does not vectorise the scalar loops (bit casts and branches) but does vectorise std::exp2 and
 // std::log2, so per sample the fast functions lost to std:: there (PR #3 evaluator, P1-DSP-003).
+namespace detail {
+/// Correctly rounded a / b, as the scalar `/`. xsimd's NEON float division (also taken on arm64)
+/// is a reciprocal estimate with two Newton steps, not correctly rounded: the arm64 block log2
+/// read 1 ulp off the scalar form in about 0.5% of inputs (PR #3 macOS CI). vdivq_f32 is IEEE.
+inline xsimd::batch<float> divide(const xsimd::batch<float>& a, const xsimd::batch<float>& b) noexcept {
+#if XSIMD_WITH_NEON64
+    return xsimd::batch<float>(vdivq_f32(a, b));
+#else
+    static_assert(!XSIMD_WITH_NEON, "32-bit NEON has no IEEE vector division: add a path before using it");
+    return a / b; // x86: divps, IEEE
+#endif
+}
+} // namespace detail
+
 inline void exp2(const float* in, float* out, std::size_t n) noexcept {
     KM_FASTMATH_NO_CONTRACT
     using B = xsimd::batch<float>;
@@ -184,20 +203,20 @@ inline void log2(const float* in, float* out, std::size_t n) noexcept {
     constexpr std::size_t kLanes = B::size;
     std::size_t i = 0;
     for (; i + kLanes <= n; i += kLanes) {
-        const B x = B::load_unaligned(in + i);
-        const I raw = xsimd::bitwise_cast<std::int32_t>(x);
-        const I scaled = xsimd::bitwise_cast<std::int32_t>(x * B(8388608.0f)); // 2^23
-        const auto sub = (raw & I(0x7F800000)) == I(0);
-        const I bits = xsimd::select(sub, scaled, raw);
-        const B bias = xsimd::select(xsimd::batch_bool_cast<float>(sub), B(150.0f), B(127.0f));
+        const I raw = xsimd::bitwise_cast<std::int32_t>(B::load_unaligned(in + i));
+        const auto valid = (raw > I(0)) && (raw <= I(0x7F800000));
+        const I renorm = xsimd::bitwise_cast<std::int32_t>(xsimd::to_float(raw)); // used on subnormals
+        const auto sub = raw < I(0x00800000);
+        const I bits = xsimd::select(sub, renorm, raw);
+        const B bias = xsimd::select(xsimd::batch_bool_cast<float>(sub), B(276.0f), B(127.0f));
         const B e = xsimd::to_float((bits >> 23) & I(0xFF)) - bias;
         const B m = xsimd::bitwise_cast<float>((bits & I(0x007FFFFF)) | I(0x3F800000));
-        const B t = (m - B(1.0f)) / (m + B(1.0f));
+        const B t = detail::divide(m - B(1.0f), m + B(1.0f));
         const B t2 = t * t;
         const B s = t * (B(1.0f) +
                          t2 * (B(1.0f / 3.0f) + t2 * (B(1.0f / 5.0f) + t2 * (B(1.0f / 7.0f) + t2 * B(1.0f / 9.0f)))));
         const B y = e + B(2.8853900817779268f) * s;
-        xsimd::select(x > B(0.0f), y, B(-126.0f)).store_unaligned(out + i);
+        xsimd::select(xsimd::batch_bool_cast<float>(valid), y, B(-126.0f)).store_unaligned(out + i);
     }
     for (; i < n; ++i) out[i] = log2(in[i]);
 }

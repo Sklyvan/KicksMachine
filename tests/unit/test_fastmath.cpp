@@ -11,6 +11,10 @@
 #include <limits>
 #include <vector>
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE2__)
+#include <xmmintrin.h> // _mm_getcsr, _mm_setcsr
+#endif
+
 using namespace km::dsp;
 
 TEST_CASE("fast tanh error < 1e-4 on [-5, 5] and bounded", "[fastmath]") {
@@ -162,7 +166,7 @@ TEST_CASE("fastmath edge values are exactly the documented ones", "[fastmath]") 
 
 TEST_CASE("fast log2 holds its bound on every positive subnormal", "[fastmath]") {
     // Exhaustive over the 2^23 - 1 positive subnormal floats (D-027 renormalises them by 2^23).
-    // Needs DAZ off: under DAZ a subnormal reads as 0 and gives -126 (documented).
+    // Integer classification, so DAZ and FTZ do not change this (tested below).
     volatile float smallest = 0x1p-149f;
     REQUIRE(smallest > 0.0f);
     double maxAbs = 0.0;
@@ -290,6 +294,61 @@ TEST_CASE("fast log2 block form equals the scalar form bit for bit", "[fastmath]
             CHECK(std::bit_cast<std::uint32_t>(v[i]) == std::bit_cast<std::uint32_t>(want));
         }
     }
+}
+
+namespace {
+/// Turns flush-to-zero and denormals-are-zero on for its lifetime (the mode a host may run the
+/// audio thread in), restoring the previous mode after. available is false on targets where the
+/// test cannot set the mode.
+struct FlushDenormals {
+#if defined(_M_X64) || defined(__x86_64__) || defined(__SSE2__)
+    static constexpr bool available = true;
+    unsigned saved = _mm_getcsr();
+    FlushDenormals() { _mm_setcsr(saved | 0x8040u); } // FTZ (bit 15) and DAZ (bit 6)
+    ~FlushDenormals() { _mm_setcsr(saved); }
+#elif defined(__aarch64__) && defined(__clang__)
+    static constexpr bool available = true;
+    std::uint64_t saved = __builtin_arm_rsr64("fpcr");
+    FlushDenormals() { __builtin_arm_wsr64("fpcr", saved | (1ull << 24)); } // FZ: inputs and outputs
+    ~FlushDenormals() { __builtin_arm_wsr64("fpcr", saved); }
+#else
+    static constexpr bool available = false;
+#endif
+};
+} // namespace
+
+TEST_CASE("fast log2 gives the same bits with flush-to-zero and denormals-are-zero on", "[fastmath]") {
+    // PR #3 macOS CI: on arm64 the scalar and NEON paths treated subnormal operands differently.
+    // log2 now classifies and renormalises with integer operations, so the floating-point mode
+    // cannot change a result: every subnormal at stride 31, a stride through the normals, edges.
+    const float inf = std::numeric_limits<float>::infinity();
+    std::vector<float> xs;
+    for (std::uint32_t b = 1; b < 0x00800000u; b += 31u) xs.push_back(std::bit_cast<float>(b));
+    for (std::uint32_t e = 1; e < 255; ++e)
+        for (std::uint32_t m = 0; m < 0x00800000u; m += 700001u) xs.push_back(std::bit_cast<float>((e << 23) | m));
+    xs.insert(xs.end(), {0.0f, -0.0f, -1.0e-40f, 0x1p-149f, 0x1.fffffcp-127f, 0x1p-126f, inf, -inf});
+    std::vector<float> plain(xs.size()), scalarFlushed(xs.size()), blockFlushed(xs.size());
+    for (std::size_t i = 0; i < xs.size(); ++i) plain[i] = fastmath::log2(xs[i]);
+    {
+        const FlushDenormals mode;
+        volatile float tiny = 0x1p-149f;
+        volatile float flushed = tiny * 1.0f;
+        if (FlushDenormals::available) REQUIRE(flushed == 0.0f); // the mode is really on
+        for (std::size_t i = 0; i < xs.size(); ++i) scalarFlushed[i] = fastmath::log2(xs[i]);
+        fastmath::log2(xs.data(), blockFlushed.data(), xs.size());
+    }
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        const auto want = std::bit_cast<std::uint32_t>(plain[i]);
+        if (std::bit_cast<std::uint32_t>(scalarFlushed[i]) != want ||
+            std::bit_cast<std::uint32_t>(blockFlushed[i]) != want) {
+            if (bad < 8) UNSCOPED_INFO("log2(" << xs[i] << "): " << plain[i] << " plain, " << scalarFlushed[i]
+                                               << " scalar flushed, " << blockFlushed[i] << " block flushed");
+            ++bad;
+        }
+    }
+    CHECK(bad == 0);
+    CHECK(fastmath::log2(0x1p-149f) == -149.0f);
 }
 
 TEST_CASE("fast log2 is exact on powers of two and holds its bound on every normal float", "[fastmath]") {
