@@ -299,7 +299,12 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // 400 Hz to 50 Hz sweep in 128-sample blocks; the mixed chain of BM_ShaperChainKick2s is one more
 // case, and three multi-shaper groups (diode 0.5, tanh or waveshaper atan at the case's drive into
 // a unity hard clip, in one oversampling pair) three more (PR #7 review round 4; the atan group
-// carries the D-126 group opt-in, as the engine would set it for that covered layout). Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
+// carries the D-126 group opt-in, as the engine would set it for that covered layout), and three
+// more pairs from PR #7 round 5: [diode 0.5 at the case's drive, unity tanh], two diodes 0.5 and
+// two tanh, both at the case's drive. D-139 rejects four of these layouts above drive 16 (two
+// shapers outside their linear range: [diode 0.5, hard clip] and the three pairs); their cases
+// stay here on the known-over list (bench/BenchGate.h, kKnownOver): printed as KNOWN OVER, failing
+// only above their bound. Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
 // above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
 // fast-path switch at 20). Arg 2: input, 0 full scale with the groups in series (each fed the
 // previous one's output, so saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with
@@ -312,8 +317,10 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // the wall time, reported only). A reading over kShaperShareMs is re-measured, up to
 // kConfirmRounds more rounds of kIterations, and counts as over only when every round reads over
 // (confirm_rounds counts them). Then the case fails with SkipWithError and km_bench exits nonzero.
-// With KM_BENCH_REPORT_ONLY=1 the case skips the re-measure (D-127: nothing is decided there),
-// keeps its timing, is labelled OVER BUDGET and printed, and km_bench exits 0. The gate registers
+// A case on the known-over list (D-139) is re-measured above its bound instead, and fails only
+// above it (bound_ms). With KM_BENCH_REPORT_ONLY=1 the case skips the re-measure (D-127: nothing
+// is decided there), keeps its timing, is labelled "OVER BUDGET (unconfirmed, report only)" (or
+// KNOWN OVER, likewise unconfirmed) and printed, and km_bench exits 0. The gate registers
 // Repetitions(1), so --benchmark_repetitions (bench.yml: 5) does not multiply it; it is already a
 // best of kIterations. Measure on an idle machine.
 namespace worst {
@@ -337,7 +344,7 @@ using namespace km::dsp;
 enum Case : int {
     kHardClip, kTanh, kCubic, kSineFold, kDiodeHalf, kDiodeFull, kHalfSine, kInflator, kWavefolder,
     kBitcrusher, kWsTanh, kWsAtan, kWsAlgebraic, kWsCubic, kWsHardClip, kDrawn, kDiodeHalfClip, kTanhClip,
-    kWsAtanClip, kMixed, kCaseCount
+    kWsAtanClip, kDiodeHalfTanh, kDiodeHalfDiodeHalf, kTanhTanh, kMixed, kCaseCount
 };
 
 const char* caseName(int c) {
@@ -345,7 +352,8 @@ const char* caseName(int c) {
         "hard clip", "tanh", "cubic", "sine fold", "diode asym 0.5", "diode asym 1", "half-sine", "inflator",
         "wavefolder", "bitcrusher 8 bit", "waveshaper tanh", "waveshaper atan", "waveshaper algebraic",
         "waveshaper cubic", "waveshaper hard clip", "drawn curve", "[diode asym 0.5, hard clip]",
-        "[tanh, hard clip]", "[waveshaper atan, hard clip]", "mixed chain"};
+        "[tanh, hard clip]", "[waveshaper atan, hard clip]", "[diode asym 0.5, tanh unity]",
+        "[diode asym 0.5, diode asym 0.5]", "[tanh, tanh]", "mixed chain"};
     return c >= 0 && c < kCaseCount ? names[c] : "?";
 }
 
@@ -500,6 +508,27 @@ double runIntoClip(benchmark::State& state, Configure configure, double drive, R
         q, input, confirm);
 }
 
+/// Two shapers in one oversampling pair (one group), the first at `drive`, the second at `drive2`
+/// (PR #7 round 5: layouts that D-139 rejects above drive 16, kept in the gate on its known-over
+/// list).
+template <typename Fn1, typename Fn2, typename Configure1, typename Configure2>
+double runPair(benchmark::State& state, Configure1 configure1, double drive, Configure2 configure2, double drive2,
+               RenderQuality q, int input, double confirm) {
+    return runFour<NonlinearStage<ShaperStage<Fn1>, ShaperStage<Fn2>>>(
+        state,
+        [&](auto& s) {
+            Fn1 a;
+            configure1(a);
+            Fn2 b;
+            configure2(b);
+            s.template stage<0>().setShaper(a);
+            s.template stage<1>().setShaper(b);
+            s.template stage<0>().setDrive(static_cast<float>(drive));
+            s.template stage<1>().setDrive(static_cast<float>(drive2));
+        },
+        q, input, confirm);
+}
+
 template <typename Fn>
 double runPlain(benchmark::State& state, double drive, RenderQuality q, int input, double confirm) {
     return runShaper<Fn>(state, [](Fn&) {}, drive, q, input, confirm);
@@ -557,6 +586,16 @@ double runCase(benchmark::State& state, int c, double drive, RenderQuality q, in
     case kWsAtanClip:
         return runIntoClip<shape::Waveshaper>(state, [](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
                                               confirm, true); // D-126
+    case kDiodeHalfTanh:
+        return runPair<shape::Diode, shape::Tanh>(
+            state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, [](shape::Tanh&) {}, 1.0, q, input, confirm);
+    case kDiodeHalfDiodeHalf:
+        return runPair<shape::Diode, shape::Diode>(
+            state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive,
+            q, input, confirm);
+    case kTanhTanh:
+        return runPair<shape::Tanh, shape::Tanh>(state, [](shape::Tanh&) {}, drive, [](shape::Tanh&) {}, drive, q, input,
+                                                 confirm);
     default: {
         // The mixed chain of BM_ShaperChainKick2s: tanh, diode, wavefolder, inflator into hard clip.
         NonlinearStage<ShaperStage<shape::Tanh>> g1;
@@ -602,24 +641,52 @@ static void BM_WorstCaseKick2s(benchmark::State& state) {
     const int input = static_cast<int>(state.range(2));
     const bool ref = state.range(3) == 1;
     const auto q = ref ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
-    const double confirm = ref ? worst::kShaperShareMs : std::numeric_limits<double>::infinity();
+    // D-139: a case of a rejected layout is on the known-over list; it is re-measured only above its
+    // bound, and fails only above it.
+    const km::bench::KnownOver* known = ref ? km::bench::findKnownOver(worst::caseName(c)) : nullptr;
+    const double confirm =
+        ref ? km::bench::confirmThreshold(worst::kShaperShareMs, known) : std::numeric_limits<double>::infinity();
     const double best = worst::runCase(state, c, drive, q, input, confirm);
     char label[160];
     std::snprintf(label, sizeof label, "%s x4, drive %.2f, %s, %s", worst::caseName(c), drive, worst::inputName(input),
                   ref ? "reference" : "live");
     state.counters["best_ms"] = best;
     state.counters["share_ms"] = ref ? worst::kShaperShareMs : 0.0;
-    if (ref && best > worst::kShaperShareMs) {
-        char msg[320];
-        std::snprintf(msg, sizeof msg,
-                      "OVER BUDGET: %s: best %.1f ms > %.0f ms shaper share of the %.0f ms reference budget per 2 s "
-                      "kick (BRIEF 9b, D-022)",
-                      label, best, worst::kShaperShareMs, worst::kKickBudgetMs);
-        std::fprintf(stderr, "%s%s\n", msg, worst::kReportOnly ? " [report only]" : "");
+    state.counters["bound_ms"] = known != nullptr ? known->boundMs() : 0.0;
+    const km::bench::CaseVerdict v =
+        ref ? km::bench::caseVerdict(best, worst::kShaperShareMs, known) : km::bench::CaseVerdict::Under;
+    const bool reportOnly = worst::kReportOnly;
+    if (v == km::bench::CaseVerdict::KnownOver) {
+        // Printed every run; does not fail (D-139).
+        const std::string_view tag = km::bench::knownOverLabel(reportOnly);
+        std::fprintf(stderr, "%.*s: %s: best %.1f ms > %.0f ms share, bound %.1f ms (%.*s)\n",
+                     static_cast<int>(tag.size()), tag.data(), label, best, worst::kShaperShareMs, known->boundMs(),
+                     static_cast<int>(known->blockers.size()), known->blockers.data());
+        char over[220];
+        std::snprintf(over, sizeof over, "%.*s: %s", static_cast<int>(tag.size()), tag.data(), label);
+        state.SetLabel(over);
+        return;
+    }
+    if (km::bench::failsGate(v)) {
+        const std::string_view tag = km::bench::overLabel(reportOnly);
+        char msg[400];
+        if (v == km::bench::CaseVerdict::OverBound) {
+            std::snprintf(msg, sizeof msg,
+                          "%.*s: %s: best %.1f ms > %.1f ms bound of its known-over entry (D-139, %.*s)",
+                          static_cast<int>(tag.size()), tag.data(), label, best, known->boundMs(),
+                          static_cast<int>(known->blockers.size()), known->blockers.data());
+        } else {
+            std::snprintf(msg, sizeof msg,
+                          "%.*s: %s: best %.1f ms > %.0f ms shaper share of the %.0f ms reference budget per 2 s "
+                          "kick (BRIEF 9b, D-022)",
+                          static_cast<int>(tag.size()), tag.data(), label, best, worst::kShaperShareMs,
+                          worst::kKickBudgetMs);
+        }
+        std::fprintf(stderr, "%s\n", msg);
         worst::overBudget.fetch_add(1);
-        if (worst::kReportOnly) {
-            char over[200];
-            std::snprintf(over, sizeof over, "OVER BUDGET: %s", label);
+        if (reportOnly) {
+            char over[220];
+            std::snprintf(over, sizeof over, "%.*s: %s", static_cast<int>(tag.size()), tag.data(), label);
             state.SetLabel(over);
             return;
         }
