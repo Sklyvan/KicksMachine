@@ -69,3 +69,43 @@ def test_duplicate_inside_group_keeps_weight_one(rules) -> None:
     assert len(dup) == 1 and dup["weight"].iloc[0] == 0.0
     assert frame["weight"].sum() == pytest.approx(1.0)
     assert list(frame.loc[frame["dup_of"] == "", "weight"]) == pytest.approx([1 / 3] * 3)
+
+
+CHROMATIC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def test_bare_naturals_join_their_sharps_in_one_group(rules) -> None:
+    """Naturals written as bare letters count as keys when sibling sharps have parsed keys."""
+    paths = [f"Pack/Kicks/Kick Zaag 01 {k}.wav" for k in CHROMATIC]
+    paths.append("Pack/Kicks/Kick Other.wav")
+    frame = classify_library(_scan(paths), rules, "salt")
+    grouped = frame[frame["group_id"] != ""]
+    assert len(grouped) == 12 and grouped["group_id"].nunique() == 1
+    assert (grouped["group_size"] == 12).all() and grouped["is_group_rep"].sum() == 1
+    assert grouped["weight"].sum() == pytest.approx(1.0)
+    assert frame.loc[frame["group_id"] == "", "weight"].iloc[0] == 1.0
+
+
+def test_bare_letter_is_not_a_parsed_key(rules) -> None:
+    """parse_key stays strict (P2-ANA-008 never guesses): only grouping treats the letter as a key."""
+    paths = [f"Pack/Kicks/Kick Zaag 01 {k}.wav" for k in CHROMATIC]
+    frame = classify_library(_scan(paths), rules, "salt")
+    bare = frame[~frame["relpath"].str.contains("#")]
+    assert len(bare) == 7 and bare["key"].isna().all() and (bare["group_id"] != "").all()
+
+
+def test_bare_letters_alone_do_not_group(rules) -> None:
+    cases = {
+        "no keyed sibling": [f"Pack/Kick Zaag 01 {k}.wav" for k in ("C", "D", "E")],
+        "keyed sibling with another name": ["Pack/Kick Zaag 01 C.wav", "Pack/Kick Other 01 C#.wav"],
+        "variant labels stay labels": [
+            "Pack/Kick Zaag 01 C#.wav",
+            "Pack/Kick Zaag 01 Take A.wav",
+            "Pack/Kick Zaag 01 Take B.wav",
+        ],
+        "two bare letters in one name": ["Pack/Kick Zaag 01 C#.wav", "Pack/Kick Zaag A B 01.wav"],
+    }
+    for label, paths in cases.items():
+        frame = classify_library(_scan(paths), rules, "salt")
+        assert (frame["group_id"] == "").all(), label
+        assert (frame["weight"] == 1.0).all(), label

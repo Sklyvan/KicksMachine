@@ -111,9 +111,35 @@ def parse_key(text: str) -> str | None:
     return None
 
 
-def strip_key_and_bpm(text: str) -> str:
-    """Remove key and BPM tokens from raw text and normalise the rest (for pitched-copy grouping)."""
+def _is_bare_letter(match: re.Match[str]) -> bool:
+    """True for a lone ``A`` to ``G`` token that ``_is_key`` rejected and no label word precedes."""
+    return not _is_key(match) and not _LABEL_BEFORE.search(match.string[: match.start()])
+
+
+def parse_bare_letter(text: str) -> str | None:
+    """Return the single bare ``A`` to ``G`` token in raw text, or ``None``.
+
+    ``parse_key`` never accepts these (a lone letter is usually a label, D-024). Pitched-copy grouping
+    may still read one as a key when sibling files with the same signature carry parsed keys. Two or
+    more bare letters, or one after a label word (``take A``), give ``None``.
+    """
     cleaned = text.replace("_", " ")
-    cleaned = _KEY_RE.sub(lambda m: m.group(0) if not _is_key(m) else " ", cleaned)
+    letters = [m.group(1) for m in _KEY_RE.finditer(cleaned) if _is_bare_letter(m)]
+    return letters[0] if len(letters) == 1 else None
+
+
+def strip_key_and_bpm(text: str, strip_bare_letter: bool = False) -> str:
+    """Remove key and BPM tokens from raw text and normalise the rest (for pitched-copy grouping).
+
+    With ``strip_bare_letter`` a lone ``A`` to ``G`` label is removed too.
+    """
+    cleaned = text.replace("_", " ")
+
+    def _drop(m: re.Match[str]) -> str:
+        if _is_key(m) or (strip_bare_letter and _is_bare_letter(m)):
+            return " "
+        return m.group(0)
+
+    cleaned = _KEY_RE.sub(_drop, cleaned)
     cleaned = _BPM_RE.sub(" ", cleaned)
     return normalise(cleaned)
