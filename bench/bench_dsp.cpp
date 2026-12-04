@@ -232,8 +232,9 @@ BENCHMARK(BM_KickVoiceBlock64)
 // 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,
 // every layer held, so up to 13 repitched instances overlap, plus a second core during the 5 ms
 // crossfade after each note-on. Args: sample rate, quality, host block size, note-on interval in
-// ms, retrigger offset in 1/32 beats, amp hold in ms (every layer), tempo in 1/10 BPM, punch amp
-// decay in ms (0: the default).
+// ms, retrigger offset in 1/32 beats, amp hold in ms (every layer), tempo in 1/10 BPM, amp decay
+// in ms (every layer; 0: the defaults), and the minimum peak load the configuration must reach in
+// repitch base samples per output sample (0: no check; see below).
 // - Offset 1 (1/32 beat, 12.5 ms), hold 2000 ms: the hits share one render (D-084). Interval 53 ms
 //   is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding); 300 ms lets
 //   all 8 hits sound for the last 200 ms of each interval (full overlap).
@@ -243,9 +244,12 @@ BENCHMARK(BM_KickVoiceBlock64)
 //   (before D-110 every hit did). Offset 32 (1 beat, 400 ms), interval 3600 ms: hits 2 to 4 replay
 //   the first, hits 5 to 8 render themselves, all overlapping (10 rendered instances).
 // - No hit can share: offset 32 (1 beat) at 43.9 BPM puts hit 2 at 65604 samples after hit 1 at
-//   48 kHz, past the 65504-sample limit, so all 8 hits render themselves. Hold 4000 ms and punch
-//   decay 8000 ms (the maxima) keep all 13 repitched streams sounding together; interval 12000 ms
-//   (PR #9 re-review, D-110).
+//   48 kHz, past the 65504-sample limit, so all 8 hits render themselves. Hold 4000 ms and decay
+//   8000 ms (the maxima) on every layer keep the 5 layers sounding until hit 8 has started (9.6 s
+//   after the note), so all 13 repitched streams render together, each pulling 2 base samples per
+//   output sample (+12 st): 26 at the peak. Interval 12000 ms (PR #9 re-review, D-110, D-112).
+//   The setup checks that peak (base samples pulled per output over 4096-sample windows of the
+//   warm-up) and fails the run if the configuration is lighter, so the gate cannot lose load.
 // Metric (BRIEF 9b): thread time per host block (note-on included), p99, as a share of the block
 // period. Counters: p50_pct, p99_pct, max_pct, p99_us, period_us. Manual time is the per-block
 // thread time. A fixed 20000 blocks per run (no short probe runs, so the gates see full runs).
@@ -256,6 +260,7 @@ BENCHMARK(BM_KickVoiceBlock64)
 // KM_BENCH_REPORT_ONLY=1 (bench.yml off the reference machine, D-140): then it reports and exits 0.
 namespace worst {
 std::atomic<int> overBudget{0};
+std::atomic<int> configErrors{0}; ///< a gated configuration lost its load: always fails
 
 /// KM_BENCH_REPORT_ONLY=1: report over-budget runs but exit 0 (D-140).
 bool reportOnly() {
@@ -281,7 +286,8 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     const auto offsetBeats = static_cast<float>(state.range(4)) / 32.0f;
     const auto holdMs = static_cast<float>(state.range(5));
     const double bpm = 0.1 * static_cast<double>(state.range(6));
-    const auto punchDecayMs = static_cast<float>(state.range(7));
+    const auto decayMs = static_cast<float>(state.range(7));
+    const double minPeakLoad = static_cast<double>(state.range(8));
     const auto blocksPerNote = std::max<std::size_t>(1, (interval + block / 2) / block);
     ParamValues p;
     for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
@@ -296,17 +302,46 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     p.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
     p.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
     p.set(pid::retrig(pid::RetrigSlot::OffsetBeats), offsetBeats);
-    if (punchDecayMs > 0.0f) p.set(pid::layer(pid::Layer::Punch, pid::LayerSlot::AmpDecay), punchDecayMs);
+    if (decayMs > 0.0f) {
+        for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
+                       pid::Layer::Noise})
+            p.set(pid::layer(l, pid::LayerSlot::AmpDecay), decayMs);
+    }
     p.set(pid::kDeclickMs, 5.0f);
     auto voice = std::make_unique<KickVoice>();
     voice->prepare(sr, 512, quality);
     voice->setParams(p);
     voice->setTempo(bpm);
     std::vector<float> buf(block);
-    // Two note intervals of warm-up so the measured blocks start in the repeating pattern.
+    // Two note intervals of warm-up so the measured blocks start in the repeating pattern. Also the
+    // peak load: repitch base samples pulled per output sample over 4096-sample windows (a window
+    // restarts at each note-on, where the counter moves to the other core).
+    double peakLoad = 0.0;
+    std::int64_t windowBase = 0;
+    std::size_t windowLen = 0;
     for (std::size_t b = 0; b < 2 * blocksPerNote; ++b) {
-        if (b % blocksPerNote == 0) voice->noteOn(65, 100);
+        if (b % blocksPerNote == 0) {
+            voice->noteOn(65, 100);
+            windowBase = voice->repitchBaseSamplesRendered();
+            windowLen = 0;
+        }
         voice->process(buf.data(), block);
+        windowLen += block;
+        if (windowLen >= 4096) {
+            const std::int64_t base = voice->repitchBaseSamplesRendered();
+            peakLoad = std::max(peakLoad, static_cast<double>(base - windowBase) / static_cast<double>(windowLen));
+            windowBase = base;
+            windowLen = 0;
+        }
+    }
+    state.counters["peak_base_per_out"] = peakLoad;
+    if (minPeakLoad > 0.0 && peakLoad < minPeakLoad - 0.05) {
+        char msg[160];
+        std::snprintf(msg, sizeof msg, "configuration lighter than intended: peak %.2f base samples per output, expected %.0f",
+                      peakLoad, minPeakLoad);
+        state.SkipWithError(msg);
+        worst::configErrors.fetch_add(1);
+        return;
     }
     const double periodUs = static_cast<double>(block) / sr * 1e6;
     std::vector<double> us;
@@ -344,14 +379,15 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_KickVoiceWorstCase)
-    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}, {1}, {2000}, {1500}, {0}})
-    ->Args({48000, 3, 64, 300, 1, 2000, 1500, 0})->Args({192000, 3, 64, 300, 1, 2000, 1500, 0})
+    ->ArgsProduct({{48000, 192000}, {1}, {64, 128}, {53, 300}, {1}, {2000}, {1500}, {0}, {0}})
+    ->Args({48000, 3, 64, 300, 1, 2000, 1500, 0, 0})->Args({192000, 3, 64, 300, 1, 2000, 1500, 0, 0})
     // Hits beyond the shared-hit history render themselves (D-110): 1/2 beat and 1 beat apart.
-    ->ArgsProduct({{48000}, {1}, {64, 128}, {2400}, {16}, {4000}, {1500}, {0}})
-    ->ArgsProduct({{48000}, {1}, {64, 128}, {3600}, {32}, {4000}, {1500}, {0}})
-    ->Args({192000, 1, 64, 2400, 16, 4000, 1500, 0})->Args({192000, 1, 64, 3600, 32, 4000, 1500, 0})
-    // No hit can share: 1 beat at 43.9 BPM, maximum hold and decay (D-110).
-    ->ArgsProduct({{48000}, {1}, {64, 128}, {12000}, {32}, {4000}, {439}, {8000}})
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {2400}, {16}, {4000}, {1500}, {0}, {0}})
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {3600}, {32}, {4000}, {1500}, {0}, {0}})
+    ->Args({192000, 1, 64, 2400, 16, 4000, 1500, 0, 0})->Args({192000, 1, 64, 3600, 32, 4000, 1500, 0, 0})
+    // No hit can share: 1 beat at 43.9 BPM, maximum hold and decay on every layer, 13 streams
+    // (26 base samples per output) at the peak (D-110, D-112).
+    ->ArgsProduct({{48000}, {1}, {64, 128}, {12000}, {32}, {4000}, {439}, {8000}, {26}})
     ->Iterations(20000)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 int main(int argc, char** argv) {
@@ -359,6 +395,10 @@ int main(int argc, char** argv) {
     if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
     benchmark::RunSpecifiedBenchmarks();
     benchmark::Shutdown();
+    if (const int n = worst::configErrors.load(); n > 0) {
+        std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase configuration(s) lighter than intended\n", n);
+        return 1; // a broken gate, not a budget verdict: fails also with KM_BENCH_REPORT_ONLY=1
+    }
     if (const int n = worst::overBudget.load(); n > 0) {
         // Off the reference machine (i5-12400F) the gates are report only (bench.yml, D-140).
         const bool report = worst::reportOnly();
