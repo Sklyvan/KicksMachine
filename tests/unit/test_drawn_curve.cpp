@@ -367,9 +367,17 @@ TEST_CASE("a drawn stage locked at AdaaOrder::Second runs ADAA1 live and ADAA2 a
     CHECK(s.order() == AdaaOrder::First);
     group.prepare(48000.0, 64, 8, OversamplingFilter::ReferenceFir);
     CHECK(s.order() == AdaaOrder::Second);
-    // limitOrder() directly: it only lowers, and keeps the request.
-    s.limitOrder(AdaaOrder::None);
+    // The cap only lowers, and keeps the request, reached through prepare(): only NonlinearStage
+    // can make the OrderCapKey limitOrder() takes (PR #15). Under the live IIR the stage runs First
+    // and still reports the Second it asked for; a request of None stays None under the reference
+    // cap; the request of Second runs Second again under the reference FIR.
+    group.prepare(48000.0, 64, RenderQuality::Live);
+    CHECK(s.order() == AdaaOrder::First);
+    CHECK(s.requestedOrder() == AdaaOrder::Second);
+    s.setOrder(AdaaOrder::None);
+    group.prepare(48000.0, 64, RenderQuality::Reference);
     CHECK(s.order() == AdaaOrder::None);
-    s.limitOrder(AdaaOrder::Second);
+    s.setOrder(AdaaOrder::Second);
+    group.prepare(48000.0, 64, RenderQuality::Reference);
     CHECK(s.order() == AdaaOrder::Second);
 }
