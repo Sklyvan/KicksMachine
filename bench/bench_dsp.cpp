@@ -201,6 +201,10 @@ std::unique_ptr<km::engine::KickVoice> busyVoice(const benchmark::State& state) 
 }
 } // namespace
 
+// Quality arguments by name: RenderQuality's numeric values are not a stable interface (PR #15).
+constexpr int kQLive = static_cast<int>(km::dsp::RenderQuality::Live);
+constexpr int kQRef = static_cast<int>(km::dsp::RenderQuality::Reference);
+
 // Note-on over a sounding voice, then the 64-sample block that follows it (old and new core both
 // render during the crossfade). Every iteration retriggers, so this is the worst block.
 static void BM_KickVoiceRetriggerBlock64(benchmark::State& state) {
@@ -215,7 +219,7 @@ static void BM_KickVoiceRetriggerBlock64(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_KickVoiceRetriggerBlock64)
-    ->Args({48000, 1})->Args({48000, 3})->Args({192000, 1})->Args({192000, 3})->Unit(benchmark::kMicrosecond);
+    ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);
 
 // A steady 64-sample block of a sounding voice (no note-on), for comparison.
 static void BM_KickVoiceBlock64(benchmark::State& state) {
@@ -238,4 +242,4 @@ static void BM_KickVoiceBlock64(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_KickVoiceBlock64)
-    ->Args({48000, 1})->Args({48000, 3})->Args({192000, 1})->Args({192000, 3})->Unit(benchmark::kMicrosecond);
+    ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);

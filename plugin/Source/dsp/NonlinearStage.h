@@ -5,10 +5,13 @@
 //
 // Stages are processed in order at the oversampled rate. A stage needs reset() and
 // process(float*, std::size_t); optionally prepare(double highRate, int highMaxBlock) (called
-// with the oversampled rate and block), setOrder(AdaaOrder) with orderLocked() and
-// delayHalfSamples() (its delay in half samples at the high rate, so the reference FIR round trip
-// stays a whole number of samples). Configure the ADAA order before prepare(): it sets the
-// declared inner delay. For liveQuality() a non-shaper stage declares its peak gain with
+// with the oversampled rate and block) and delayHalfSamples() (its delay in half samples at the
+// high rate, so the reference FIR round trip stays a whole number of samples). A stage with an
+// ADAA order has setOrder(AdaaOrder) and must also have order() (the order it runs) and
+// limitOrder(const OrderCapKey&, AdaaOrder) (the group's cap); optionally orderLocked() and
+// presetsKeepOrder(). NonlinearStage static_asserts this (StageOrderProtocol). Configure the
+// ADAA order before prepare(): it sets the declared inner delay. For liveQuality() a non-shaper
+// stage declares its peak gain with
 // peakGain() or `static constexpr bool kPeakGainAtMostUnity = true`, and optionally its
 // small-signal gain (largest |H| over frequency) with smallSignalGain().
 //
@@ -35,13 +38,16 @@
 #include <limits>
 #include <span>
 #include <tuple>
+#include <type_traits>
 
 namespace km::dsp {
 
 enum class AdaaOrder { None = 0, First = 1, Second = 2 };
 
 /// Anti-aliasing quality per renderer (BRIEF 6.2 and 6.4). ADAA2 appears only in Reference.
-enum class RenderQuality { Eco, Live, LiveHq, Reference };
+/// Live is the zero value, so a value-initialised or defaulted quality is never Eco (D-151).
+enum class RenderQuality { Live = 0, Eco = 1, LiveHq = 2, Reference = 3 };
+static_assert(RenderQuality{} == RenderQuality::Live, "a defaulted RenderQuality must be Live");
 
 struct QualitySettings {
     int factor;
@@ -89,6 +95,35 @@ constexpr RenderQuality liveQualityFor(float drive) noexcept {
     return liveQualityForGain((d < 0.0 ? -d : d) * smallSignalGain<Fn>(), Fn::kLiveHqSwitchLevel);
 }
 
+template <typename... Stages>
+class NonlinearStage;
+
+/// Passkey for limitOrder(): only NonlinearStage can make one, so only a group sets a stage's
+/// order cap and nothing else can raise it (PR #3 review round 8). Not copyable or movable; a
+/// wrapper stage forwards the reference it is given.
+class OrderCapKey {
+    template <typename... Stages>
+    friend class NonlinearStage;
+    constexpr OrderCapKey() noexcept = default;
+
+public:
+    OrderCapKey(const OrderCapKey&) = delete;
+    OrderCapKey& operator=(const OrderCapKey&) = delete;
+};
+
+/// A stage has an ADAA order when it has setOrder(AdaaOrder).
+template <typename S>
+concept HasAdaaOrder = requires(S& s, AdaaOrder o) { s.setOrder(o); };
+
+/// The ADAA order protocol (D-089): a stage with an ADAA order also reports the order it runs
+/// (order()) and takes the group's cap (limitOrder()). Stages without an order pass trivially.
+/// NonlinearStage static_asserts it for every stage, so the live cap covers every ordered stage.
+template <typename S>
+concept StageOrderProtocol = !HasAdaaOrder<S> || requires(S& s, const S& c, const OrderCapKey& k, AdaaOrder o) {
+    s.limitOrder(k, o);
+    { c.order() } -> std::same_as<AdaaOrder>;
+};
+
 /// One memoryless shaper with drive (pre-gain), output gain and a selectable ADAA order.
 template <typename Fn>
 class ShaperStage {
@@ -104,11 +139,14 @@ public:
     }
     /// The order process() runs: the requested order, capped by limitOrder().
     AdaaOrder order() const noexcept { return order_; }
+    /// The order asked for (setOrder(), the quality presets or setAdaaOrder()), before the cap.
+    /// Persist this, not order(): a stage locked at Second reports Second here under Live.
+    AdaaOrder requestedOrder() const noexcept { return requested_; }
     /// Highest order the stage may run. NonlinearStage::prepare() sets it from the filter family:
     /// First for the live IIR (Eco, Live, LiveHq), Second for the reference FIR. It only lowers
     /// the order and keeps the requested one, so a stage locked at Second runs Second again once
-    /// its group is prepared for the reference.
-    void limitOrder(AdaaOrder highest) noexcept {
+    /// its group is prepared for the reference. Only a NonlinearStage can make the key.
+    void limitOrder(const OrderCapKey&, AdaaOrder highest) noexcept {
         highest_ = highest;
         order_ = capped(requested_, highest_);
     }
@@ -180,6 +218,9 @@ private:
 template <typename... Stages>
 class NonlinearStage {
     static_assert(sizeof...(Stages) > 0, "NonlinearStage needs at least one stage");
+    static_assert((StageOrderProtocol<Stages> && ...),
+                  "a stage with setOrder(AdaaOrder) also needs order() and "
+                  "limitOrder(const OrderCapKey&, AdaaOrder), so the live cap reaches it (D-089)");
 
 public:
     /// Sets the ADAA order of every stage that has one, except stages locked with lockOrder().
@@ -194,24 +235,17 @@ public:
         });
     }
 
-    /// Allocates; call off the audio thread. With the live IIR filter every stage runs at most
-    /// AdaaOrder::First, locked or not (BRIEF 6.2: ADAA2 only in the reference): a stage with
-    /// limitOrder() keeps its requested order for a later reference prepare, any other stage at
-    /// Second is set to First. The reference FIR allows Second.
+    /// Allocates; call off the audio thread. With the live IIR filter every stage with an ADAA
+    /// order runs at most AdaaOrder::First, locked or not (BRIEF 6.2: ADAA2 only in the
+    /// reference); the reference FIR allows Second. Every such stage takes the cap through
+    /// limitOrder() (StageOrderProtocol, checked at compile time) and keeps its requested order
+    /// for a later reference prepare.
     void prepare(double sampleRate, int maxBlock, int factor, OversamplingFilter filter) {
         const AdaaOrder highest = filter == OversamplingFilter::ReferenceFir ? AdaaOrder::Second : AdaaOrder::First;
-        forEach([highest](auto& s) {
-            if constexpr (requires { s.limitOrder(highest); }) {
-                s.limitOrder(highest);
-            } else if constexpr (requires {
-                                     { s.order() } -> std::same_as<AdaaOrder>;
-                                     s.setOrder(highest);
-                                 }) {
-                if (s.order() > highest) s.setOrder(highest);
-            }
-            if constexpr (requires {
-                              { s.order() } -> std::same_as<AdaaOrder>;
-                          }) {
+        const OrderCapKey key{};
+        forEach([&key, highest](auto& s) {
+            if constexpr (HasAdaaOrder<std::remove_cvref_t<decltype(s)>>) {
+                s.limitOrder(key, highest);
                 assert(s.order() <= highest && "NonlinearStage: ADAA2 on a live IIR path (P1-DSP-013)");
             }
         });
@@ -264,8 +298,9 @@ public:
     ///  - composite, the small-signal gain with no saturation credit: each shaper sees
     ///    composite x |drive| x slope and asks for LiveHq above +3 dB (kLiveHqGainThreshold, for
     ///    every shape, HardClip included); then composite x= |drive| x slope x |output gain|. A
-    ///    linear stage multiplies it by its smallSignalGain() (largest |H| over frequency; the
-    ///    DcBlocker gives 2 / (1 + r)) or, without one, by its peakGain(), an upper bound on it.
+    ///    linear stage multiplies it by its smallSignalGain() (a bound on the largest |H| over
+    ///    frequency; the DcBlocker gives the constant 1.0008, at least 2 / (1 + r) at every
+    ///    supported rate) or, without one, by its peakGain(), an upper bound on it.
     /// Smooth shapers chained each just under +3 dB in peak level read -53 to -59 dBFS at IIR 4x
     /// (PR #3 review round 6); the composite gain catches them.
     ///
