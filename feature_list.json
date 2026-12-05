@@ -722,7 +722,7 @@
         "tests/unit/test_oscillator.cpp: saw at 5 kHz sampled at 48 kHz has aliased energy below -60 dBFS",
         "Two note-ons produce bit-identical first 4096 samples (no phase randomness)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-005",
