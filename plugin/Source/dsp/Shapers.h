@@ -25,6 +25,8 @@
 // fails for curves with zero slope at the origin (x^3) or a jump there; such a shape needs its
 // own drive rule before it is added.
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -258,6 +260,7 @@ public:
 
     /// In-place block processing with pre-gain (drive) and post-gain.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+        const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
         for (std::size_t i = 0; i < n; ++i) {
             data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
         }
@@ -306,6 +309,7 @@ public:
 
     /// In-place block processing with pre-gain (drive) and post-gain.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept {
+        const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
         for (std::size_t i = 0; i < n; ++i) {
             data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * drive) * outGain);
         }
