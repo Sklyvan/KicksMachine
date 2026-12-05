@@ -26,8 +26,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <numbers>
+#include <string>
+#include <thread>
 #include <vector>
 
 static void BM_OscillatorSaw(benchmark::State& state) {
@@ -301,28 +305,38 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // a unity hard clip, in one oversampling pair) three more (PR #7 review round 4; the atan group
 // carries the D-126 group opt-in, as the engine would set it for that covered layout), and three
 // more pairs from PR #7 round 5: [diode 0.5 at the case's drive, unity tanh], two diodes 0.5 and
-// two tanh, both at the case's drive. D-139 rejects four of these layouts above drive 16 (two
+// two tanh, both at the case's drive. D-139 rejects these four layouts above drive 16 (two
 // shapers outside their linear range: [diode 0.5, hard clip] and the three pairs); their cases
 // stay here on the known-over list (bench/BenchGate.h, kKnownOver): printed as KNOWN OVER, failing
-// only above their bound. Arg 0: case (kWorstCases). Arg 1: drive, 0 = 16.01 (just
+// only above their bound. Arg 0: case (kWorstCases). Arg 1: drive (gateDrive()), 0 = 16.01 (just
 // above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
-// fast-path switch at 20). Arg 2: input, 0 full scale with the groups in series (each fed the
-// previous one's output, so saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with
-// every group fed the input, 3 to 12 flat tops with a noise floor, every group fed the input
-// (flatTopInput: the clipped output of an earlier group, plus a click or noise tail under it; the
-// oversampled steps then sit near the 1e-5 relative ill-conditioning threshold of ADAA2).
+// fast-path switch at 20). The multi-shaper cases (D-165: a group with two shapers outside their
+// linear range runs reference 16x from kMultiShaper16xAboveArgument and is rejected above
+// kMultiShaperRejectAboveArgument) also run at 2 = just above the first and 3 = at the second,
+// with two more layouts there, [waveshaper atan d, hard clip 2.0] and [waveshaper atan d, hard
+// clip d]; accepted cases there over the share are on kKnownOverAccepted16x per name and drive.
+// Arg 2: input, 0 full scale with the groups in series (each fed the previous one's output, so
+// saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with every group fed the
+// input, 3 to 12 flat tops with a noise floor, every group fed the input (flatTopInput: the
+// clipped output of an earlier group, plus a click or noise tail under it; the oversampled steps
+// then sit near the 1e-5 relative ill-conditioning threshold of ADAA2).
 // Arg 3: 1 reference (gated), 0 live (reported only).
-// GATE (D-125): a reference case reads the thread CPU time of its fastest iteration (best_ms,
-// ThreadCpuTime.h; time the thread spends preempted by other load does not count; best_wall_ms is
-// the wall time, reported only). A reading over kShaperShareMs is re-measured, up to
-// kConfirmRounds more rounds of kIterations, and counts as over only when every round reads over
-// (confirm_rounds counts them). Then the case fails with SkipWithError and km_bench exits nonzero.
-// A case on the known-over list (D-139) is re-measured above its bound instead, and fails only
-// above it (bound_ms). With KM_BENCH_REPORT_ONLY=1 the case skips the re-measure (D-127: nothing
-// is decided there), keeps its timing, is labelled "OVER BUDGET (unconfirmed, report only)" (or
-// KNOWN OVER, likewise unconfirmed) and printed, and km_bench exits 0. The gate registers
-// Repetitions(1), so --benchmark_repetitions (bench.yml: 5) does not multiply it; it is already a
-// best of kIterations. Measure on an idle machine.
+// SETUP CHECK (D-168): before the pass km_bench checks that every case whose layout
+// checkLayout() rejects is on kKnownOver, that every kKnownOver name has such a case and every
+// accepted-16x entry an accepted one; a rejected case is decided only by kKnownOver, an accepted
+// one never.
+// GATE (D-125, D-166): a reference case reads the thread CPU time of its fastest iteration
+// (best_ms, ThreadCpuTime.h; time the thread spends preempted by other load does not count;
+// best_wall_ms is the wall time, reported only). A reading over kShaperShareMs (or a listed
+// case's bound) is re-measured straight away, up to kConfirmRounds more rounds of kIterations. A
+// case still over is PENDING: after the whole pass it is re-measured in up to
+// kDeferredConfirmRounds rounds separated by a growing back-off (10, 30, 90 s), and it fails,
+// making km_bench exit nonzero, only when every one of those reads over too, so a load burst of
+// several seconds cannot fail it. With KM_BENCH_REPORT_ONLY=1 nothing is re-measured (D-127:
+// nothing is decided there); the case keeps its timing, is labelled "OVER BUDGET (unconfirmed,
+// report only)" (or KNOWN OVER, likewise unconfirmed) and printed, and km_bench exits 0. The gate
+// registers Repetitions(1), so --benchmark_repetitions (bench.yml: 5) does not multiply it; it is
+// already a best of kIterations. Measure on an idle machine.
 namespace worst {
 
 constexpr double kKickBudgetMs = 150.0; // BRIEF 9b: background render of a 2 s kick, reference
@@ -344,7 +358,9 @@ using namespace km::dsp;
 enum Case : int {
     kHardClip, kTanh, kCubic, kSineFold, kDiodeHalf, kDiodeFull, kHalfSine, kInflator, kWavefolder,
     kBitcrusher, kWsTanh, kWsAtan, kWsAlgebraic, kWsCubic, kWsHardClip, kDrawn, kDiodeHalfClip, kTanhClip,
-    kWsAtanClip, kDiodeHalfTanh, kDiodeHalfDiodeHalf, kTanhTanh, kMixed, kCaseCount
+    kWsAtanClip, kDiodeHalfTanh, kDiodeHalfDiodeHalf, kTanhTanh, kMixed,
+    // D-165: only at the two multi-shaper drives (gateDriveArgs()).
+    kWsAtanClip2, kWsAtanClipD, kCaseCount
 };
 
 const char* caseName(int c) {
@@ -353,7 +369,8 @@ const char* caseName(int c) {
         "wavefolder", "bitcrusher 8 bit", "waveshaper tanh", "waveshaper atan", "waveshaper algebraic",
         "waveshaper cubic", "waveshaper hard clip", "drawn curve", "[diode asym 0.5, hard clip]",
         "[tanh, hard clip]", "[waveshaper atan, hard clip]", "[diode asym 0.5, tanh unity]",
-        "[diode asym 0.5, diode asym 0.5]", "[tanh, tanh]", "mixed chain"};
+        "[diode asym 0.5, diode asym 0.5]", "[tanh, tanh]", "mixed chain", "[waveshaper atan, hard clip 2.0]",
+        "[waveshaper atan, hard clip at drive]"};
     return c >= 0 && c < kCaseCount ? names[c] : "?";
 }
 
@@ -428,94 +445,84 @@ struct Timing {
     }
 };
 
-/// Runs the Google Benchmark loop (kIterations), then the confirming re-measure (D-125) when the
-/// best reading is over `confirmAbove`; records the counters and returns the confirmed best.
-template <typename Body>
-double timeGate(benchmark::State& state, double confirmAbove, Body&& body) {
-    Timing t;
-    for (auto _ : state) t.once(body);
-    int rounds = 0;
-    const int maxRounds = km::bench::confirmRounds(kConfirmRounds, kReportOnly); // D-127
-    const double best = km::bench::confirmedBest(t.best, confirmAbove, maxRounds, [&] {
-        ++rounds;
-        double round = 1e30;
-        for (int i = 0; i < kIterations; ++i) round = std::min(round, t.once(body));
-        return round;
-    });
-    state.counters["best_wall_ms"] = t.bestWall;
-    state.counters["confirm_rounds"] = rounds;
-    return best;
-}
+/// One prepared gate case: its groups and input, owned; run() is one timed iteration. The
+/// end-of-pass confirmation (D-166) prepares a pending case again and times run() again.
+/// `supported`: checkLayout() of every group of the case (D-139, D-165; D-168 setup check).
+struct Prepared {
+    std::function<void()> run;
+    int factor = 0;
+    bool supported = true;
+};
 
 /// Four groups; `setup(group)` configures the stages of one group before its prepare.
 template <typename Group, typename Setup>
-double runFour(benchmark::State& state, Setup setup, RenderQuality q, int input, double confirmAbove) {
-    std::array<Group, 4> g;
-    for (auto& s : g) {
+Prepared prepareFour(Setup setup, RenderQuality q, int input) {
+    auto g = std::make_shared<std::array<Group, 4>>();
+    Prepared p;
+    for (auto& s : *g) {
         setup(s);
+        p.supported = p.supported && s.checkLayout().supported();
         s.prepare(48000.0, 128, s.qualitySettingsForStages(q)); // the renderers' per-stage settings
     }
-    const std::vector<float> kick = gateInput(input);
-    std::vector<float> buf(kick.size());
-    const auto run = [&buf](Group& group) {
-        for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
-    };
-    const double best = timeGate(state, confirmAbove, [&] {
+    auto kick = std::make_shared<const std::vector<float>>(gateInput(input));
+    auto buf = std::make_shared<std::vector<float>>(kick->size());
+    p.factor = (*g)[0].oversampler().factor();
+    p.run = [g, kick, buf, input] {
+        std::vector<float>& b = *buf;
+        const auto run = [&b](Group& group) {
+            for (std::size_t i = 0; i < b.size(); i += 128) group.process(b.data() + i, 128);
+        };
         if (eachFed(input)) {
-            for (auto& s : g) {
-                std::copy(kick.begin(), kick.end(), buf.begin());
+            for (auto& s : *g) {
+                std::copy(kick->begin(), kick->end(), b.begin());
                 run(s);
             }
         } else {
-            std::copy(kick.begin(), kick.end(), buf.begin());
-            for (auto& s : g) run(s);
+            std::copy(kick->begin(), kick->end(), b.begin());
+            for (auto& s : *g) run(s);
         }
-        benchmark::DoNotOptimize(buf.data());
-    });
-    state.counters["factor"] = g[0].oversampler().factor();
-    return best;
+        benchmark::DoNotOptimize(b.data());
+    };
+    return p;
 }
 
 template <typename Fn, typename Configure>
-double runShaper(benchmark::State& state, Configure configure, double drive, RenderQuality q, int input, double confirm) {
-    return runFour<NonlinearStage<ShaperStage<Fn>>>(
-        state,
+Prepared prepareShaper(Configure configure, double drive, RenderQuality q, int input) {
+    return prepareFour<NonlinearStage<ShaperStage<Fn>>>(
         [&](auto& s) {
             Fn fn;
             configure(fn);
             s.template stage<0>().setShaper(fn);
             s.template stage<0>().setDrive(static_cast<float>(drive));
         },
-        q, input, confirm);
+        q, input);
 }
 
-/// A shaper at `drive` into a unity hard clip, both in one oversampling pair (one group).
-/// `groupFir8x`: the D-126 group opt-in, set only for layouts the kick-band gate and the 8x ratchet
-/// cover (test_aliasing_kick_band.cpp), as the engine would.
+/// A shaper at `drive` into a hard clip at `clipDrive` (unity by default), both in one
+/// oversampling pair (one group). `groupFir8x`: the D-126 group opt-in, set only for layouts the
+/// kick-band gate and the 8x ratchet cover (test_aliasing_kick_band.cpp), as the engine would.
 template <typename Fn, typename Configure>
-double runIntoClip(benchmark::State& state, Configure configure, double drive, RenderQuality q, int input, double confirm,
-                   bool groupFir8x = false) {
-    return runFour<NonlinearStage<ShaperStage<Fn>, ShaperStage<shape::HardClip>>>(
-        state,
+Prepared prepareIntoClip(Configure configure, double drive, RenderQuality q, int input, bool groupFir8x = false,
+                         double clipDrive = 1.0) {
+    return prepareFour<NonlinearStage<ShaperStage<Fn>, ShaperStage<shape::HardClip>>>(
         [&](auto& s) {
             Fn fn;
             configure(fn);
             s.template stage<0>().setShaper(fn);
             s.template stage<0>().setDrive(static_cast<float>(drive));
-            s.template stage<1>().setDrive(1.0f);
+            s.template stage<1>().setDrive(static_cast<float>(clipDrive));
             s.setReferenceFir8xAtHighDrive(groupFir8x);
         },
-        q, input, confirm);
+        q, input);
 }
 
 /// Two shapers in one oversampling pair (one group), the first at `drive`, the second at `drive2`
 /// (PR #7 round 5: layouts that D-139 rejects above drive 16, kept in the gate on its known-over
-/// list).
+/// list; PR #7 round 6: the same layouts at reference 16x below 16, D-165).
 template <typename Fn1, typename Fn2, typename Configure1, typename Configure2>
-double runPair(benchmark::State& state, Configure1 configure1, double drive, Configure2 configure2, double drive2,
-               RenderQuality q, int input, double confirm) {
-    return runFour<NonlinearStage<ShaperStage<Fn1>, ShaperStage<Fn2>>>(
-        state,
+Prepared preparePair(Configure1 configure1, double drive, Configure2 configure2, double drive2, RenderQuality q,
+                     int input) {
+    return prepareFour<NonlinearStage<ShaperStage<Fn1>, ShaperStage<Fn2>>>(
         [&](auto& s) {
             Fn1 a;
             configure1(a);
@@ -526,42 +533,79 @@ double runPair(benchmark::State& state, Configure1 configure1, double drive, Con
             s.template stage<0>().setDrive(static_cast<float>(drive));
             s.template stage<1>().setDrive(static_cast<float>(drive2));
         },
-        q, input, confirm);
+        q, input);
 }
 
 template <typename Fn>
-double runPlain(benchmark::State& state, double drive, RenderQuality q, int input, double confirm) {
-    return runShaper<Fn>(state, [](Fn&) {}, drive, q, input, confirm);
+Prepared preparePlain(double drive, RenderQuality q, int input) {
+    return prepareShaper<Fn>([](Fn&) {}, drive, q, input);
 }
 
-double runWaveshaper(benchmark::State& state, shape::Waveshaper::Curve curve, double drive, RenderQuality q, int input,
-                     double confirm) {
-    return runShaper<shape::Waveshaper>(state, [curve](shape::Waveshaper& w) { w.setCurve(curve); }, drive, q, input,
-                                        confirm);
+Prepared prepareWaveshaper(shape::Waveshaper::Curve curve, double drive, RenderQuality q, int input) {
+    return prepareShaper<shape::Waveshaper>([curve](shape::Waveshaper& w) { w.setCurve(curve); }, drive, q, input);
 }
 
-/// `confirm`: the share above which a reading is re-measured (D-125); infinity for live cases.
-double runCase(benchmark::State& state, int c, double drive, RenderQuality q, int input, double confirm) {
+/// The mixed chain of BM_ShaperChainKick2s: tanh, diode, wavefolder, inflator into hard clip.
+Prepared prepareMixed(double drive, RenderQuality q, int input) {
+    struct Groups {
+        NonlinearStage<ShaperStage<shape::Tanh>> g1;
+        NonlinearStage<ShaperStage<shape::Diode>> g2;
+        NonlinearStage<ShaperStage<shape::Wavefolder>> g3;
+        NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> g4;
+    };
+    auto g = std::make_shared<Groups>();
+    g->g1.stage<0>().setDrive(static_cast<float>(drive));
+    g->g2.stage<0>().setDrive(static_cast<float>(drive));
+    g->g3.stage<0>().setDrive(static_cast<float>(drive));
+    g->g4.stage<0>().setDrive(static_cast<float>(drive));
+    Prepared p;
+    p.supported = g->g1.checkLayout().supported() && g->g2.checkLayout().supported() &&
+                  g->g3.checkLayout().supported() && g->g4.checkLayout().supported();
+    g->g1.prepare(48000.0, 128, g->g1.qualitySettingsForStages(q));
+    g->g2.prepare(48000.0, 128, g->g2.qualitySettingsForStages(q));
+    g->g3.prepare(48000.0, 128, g->g3.qualitySettingsForStages(q));
+    g->g4.prepare(48000.0, 128, g->g4.qualitySettingsForStages(q));
+    p.factor = g->g1.oversampler().factor();
+    auto kick = std::make_shared<const std::vector<float>>(gateInput(input));
+    auto buf = std::make_shared<std::vector<float>>(kick->size());
+    p.run = [g, kick, buf, input] {
+        std::vector<float>& b = *buf;
+        const auto run = [&b](auto& group) {
+            for (std::size_t i = 0; i < b.size(); i += 128) group.process(b.data() + i, 128);
+        };
+        const auto fresh = [&] { std::copy(kick->begin(), kick->end(), b.begin()); };
+        fresh();
+        run(g->g1);
+        if (eachFed(input)) fresh();
+        run(g->g2);
+        if (eachFed(input)) fresh();
+        run(g->g3);
+        if (eachFed(input)) fresh();
+        run(g->g4);
+        benchmark::DoNotOptimize(b.data());
+    };
+    return p;
+}
+
+Prepared prepareCase(int c, double drive, RenderQuality q, int input) {
     using C = shape::Waveshaper::Curve;
     switch (c) {
-    case kHardClip: return runPlain<shape::HardClip>(state, drive, q, input, confirm);
-    case kTanh: return runPlain<shape::Tanh>(state, drive, q, input, confirm);
-    case kCubic: return runPlain<shape::Cubic>(state, drive, q, input, confirm);
-    case kSineFold: return runPlain<shape::SineFold>(state, drive, q, input, confirm);
-    case kDiodeHalf:
-        return runShaper<shape::Diode>(state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, q, input, confirm);
-    case kDiodeFull:
-        return runShaper<shape::Diode>(state, [](shape::Diode& d) { d.setAsymmetry(1.0); }, drive, q, input, confirm);
-    case kHalfSine: return runPlain<shape::HalfSine>(state, drive, q, input, confirm);
-    case kInflator: return runPlain<shape::Inflator>(state, drive, q, input, confirm);
-    case kWavefolder: return runPlain<shape::Wavefolder>(state, drive, q, input, confirm);
+    case kHardClip: return preparePlain<shape::HardClip>(drive, q, input);
+    case kTanh: return preparePlain<shape::Tanh>(drive, q, input);
+    case kCubic: return preparePlain<shape::Cubic>(drive, q, input);
+    case kSineFold: return preparePlain<shape::SineFold>(drive, q, input);
+    case kDiodeHalf: return prepareShaper<shape::Diode>([](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, q, input);
+    case kDiodeFull: return prepareShaper<shape::Diode>([](shape::Diode& d) { d.setAsymmetry(1.0); }, drive, q, input);
+    case kHalfSine: return preparePlain<shape::HalfSine>(drive, q, input);
+    case kInflator: return preparePlain<shape::Inflator>(drive, q, input);
+    case kWavefolder: return preparePlain<shape::Wavefolder>(drive, q, input);
     case kBitcrusher:
-        return runShaper<shape::Bitcrusher>(state, [](shape::Bitcrusher& b) { b.setCharacter(0.0); }, drive, q, input, confirm);
-    case kWsTanh: return runWaveshaper(state, C::Tanh, drive, q, input, confirm);
-    case kWsAtan: return runWaveshaper(state, C::Atan, drive, q, input, confirm);
-    case kWsAlgebraic: return runWaveshaper(state, C::Algebraic, drive, q, input, confirm);
-    case kWsCubic: return runWaveshaper(state, C::Cubic, drive, q, input, confirm);
-    case kWsHardClip: return runWaveshaper(state, C::HardClip, drive, q, input, confirm);
+        return prepareShaper<shape::Bitcrusher>([](shape::Bitcrusher& b) { b.setCharacter(0.0); }, drive, q, input);
+    case kWsTanh: return prepareWaveshaper(C::Tanh, drive, q, input);
+    case kWsAtan: return prepareWaveshaper(C::Atan, drive, q, input);
+    case kWsAlgebraic: return prepareWaveshaper(C::Algebraic, drive, q, input);
+    case kWsCubic: return prepareWaveshaper(C::Cubic, drive, q, input);
+    case kWsHardClip: return prepareWaveshaper(C::HardClip, drive, q, input);
     case kDrawn: {
         // One curve per group: a DrawnCurve has a single consumer.
         static std::array<DrawnCurve, 4> curves;
@@ -572,133 +616,222 @@ double runCase(benchmark::State& state, int c, double drive, RenderQuality q, in
             ready = true;
         }
         std::size_t next = 0;
-        return runFour<NonlinearStage<DrawnShaperStage>>(
-            state,
+        return prepareFour<NonlinearStage<DrawnShaperStage>>(
             [&](auto& s) {
                 s.template stage<0>().setSource(&curves[next++ % curves.size()]);
                 s.template stage<0>().setDrive(static_cast<float>(drive));
             },
-            q, input, confirm);
+            q, input);
     }
     case kDiodeHalfClip:
-        return runIntoClip<shape::Diode>(state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, q, input, confirm);
-    case kTanhClip: return runIntoClip<shape::Tanh>(state, [](shape::Tanh&) {}, drive, q, input, confirm);
+        return prepareIntoClip<shape::Diode>([](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, q, input);
+    case kTanhClip: return prepareIntoClip<shape::Tanh>([](shape::Tanh&) {}, drive, q, input);
     case kWsAtanClip:
-        return runIntoClip<shape::Waveshaper>(state, [](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
-                                              confirm, true); // D-126
+        return prepareIntoClip<shape::Waveshaper>([](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
+                                                  true); // D-126
     case kDiodeHalfTanh:
-        return runPair<shape::Diode, shape::Tanh>(
-            state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, [](shape::Tanh&) {}, 1.0, q, input, confirm);
+        return preparePair<shape::Diode, shape::Tanh>([](shape::Diode& d) { d.setAsymmetry(0.5); }, drive,
+                                                      [](shape::Tanh&) {}, 1.0, q, input);
     case kDiodeHalfDiodeHalf:
-        return runPair<shape::Diode, shape::Diode>(
-            state, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive,
-            q, input, confirm);
+        return preparePair<shape::Diode, shape::Diode>([](shape::Diode& d) { d.setAsymmetry(0.5); }, drive,
+                                                       [](shape::Diode& d) { d.setAsymmetry(0.5); }, drive, q, input);
     case kTanhTanh:
-        return runPair<shape::Tanh, shape::Tanh>(state, [](shape::Tanh&) {}, drive, [](shape::Tanh&) {}, drive, q, input,
-                                                 confirm);
-    default: {
-        // The mixed chain of BM_ShaperChainKick2s: tanh, diode, wavefolder, inflator into hard clip.
-        NonlinearStage<ShaperStage<shape::Tanh>> g1;
-        NonlinearStage<ShaperStage<shape::Diode>> g2;
-        NonlinearStage<ShaperStage<shape::Wavefolder>> g3;
-        NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> g4;
-        g1.stage<0>().setDrive(static_cast<float>(drive));
-        g2.stage<0>().setDrive(static_cast<float>(drive));
-        g3.stage<0>().setDrive(static_cast<float>(drive));
-        g4.stage<0>().setDrive(static_cast<float>(drive));
-        g1.prepare(48000.0, 128, g1.qualitySettingsForStages(q));
-        g2.prepare(48000.0, 128, g2.qualitySettingsForStages(q));
-        g3.prepare(48000.0, 128, g3.qualitySettingsForStages(q));
-        g4.prepare(48000.0, 128, g4.qualitySettingsForStages(q));
-        const std::vector<float> kick = gateInput(input);
-        std::vector<float> buf(kick.size());
-        const auto run = [&buf](auto& group) {
-            for (std::size_t i = 0; i < buf.size(); i += 128) group.process(buf.data() + i, 128);
-        };
-        const auto fresh = [&] { std::copy(kick.begin(), kick.end(), buf.begin()); };
-        const double best = timeGate(state, confirm, [&] {
-            fresh();
-            run(g1);
-            if (eachFed(input)) fresh();
-            run(g2);
-            if (eachFed(input)) fresh();
-            run(g3);
-            if (eachFed(input)) fresh();
-            run(g4);
-            benchmark::DoNotOptimize(buf.data());
-        });
-        state.counters["factor"] = g1.oversampler().factor();
-        return best;
+        return preparePair<shape::Tanh, shape::Tanh>([](shape::Tanh&) {}, drive, [](shape::Tanh&) {}, drive, q, input);
+    case kWsAtanClip2:
+        return prepareIntoClip<shape::Waveshaper>([](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
+                                                  false, 2.0);
+    case kWsAtanClipD:
+        return prepareIntoClip<shape::Waveshaper>([](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
+                                                  false, drive);
+    default: return prepareMixed(drive, q, input);
     }
+}
+
+/// Drive of BM_WorstCaseKick2s Arg 1: 0 = 16.01 (just above the 16x threshold), 1 = 32, and for
+/// the multi-shaper cases (D-165) 2 = just above kMultiShaper16xAboveArgument (the first drive at
+/// reference 16x for a group whose largest argument is its drive) and 3 =
+/// kMultiShaperRejectAboveArgument (the last accepted drive for such a group).
+double gateDrive(int driveArg) {
+    switch (driveArg) {
+    case 0: return 16.01;
+    case 1: return 32.0;
+    case 2: return kMultiShaper16xAboveArgument + 0.01;
+    default: return kMultiShaperRejectAboveArgument;
     }
+}
+
+/// Cases that also run at drives 2 and 3 (D-165): every group with two shapers outside their
+/// linear range at those drives.
+bool multiShaperCase(int c) {
+    return c == kDiodeHalfClip || c == kDiodeHalfTanh || c == kDiodeHalfDiodeHalf || c == kTanhTanh ||
+           c == kWsAtanClip2 || c == kWsAtanClipD;
+}
+
+/// Drive indices registered for a reference case.
+std::vector<int> gateDriveArgs(int c) {
+    std::vector<int> d;
+    if (c <= kMixed) d = {0, 1};
+    if (multiShaperCase(c)) {
+        d.push_back(2);
+        d.push_back(3);
+    }
+    return d;
+}
+
+/// A reference case still over its threshold after the immediate rounds (D-166).
+struct Pending {
+    int c;
+    int driveArg;
+    int input;
+    const km::bench::KnownOver* known;
+    std::string label;
+};
+std::vector<Pending> pending;           // filled by BM_WorstCaseKick2s, read by main()
+std::vector<km::bench::PendingCase> pendingReadings;
+
+/// Failure message of a confirmed over case.
+std::string overMessage(const std::string& label, double best, const km::bench::KnownOver* known, bool reportOnly) {
+    const std::string_view tag = km::bench::overLabel(reportOnly);
+    char msg[400];
+    if (known != nullptr) {
+        std::snprintf(msg, sizeof msg, "%.*s: %s: best %.1f ms > %.1f ms bound of its known-over entry (%.*s)",
+                      static_cast<int>(tag.size()), tag.data(), label.c_str(), best, known->boundMs(),
+                      static_cast<int>(known->blockers.size()), known->blockers.data());
+    } else {
+        std::snprintf(msg, sizeof msg,
+                      "%.*s: %s: best %.1f ms > %.0f ms shaper share of the %.0f ms reference budget per 2 s kick "
+                      "(BRIEF 9b, D-022)",
+                      static_cast<int>(tag.size()), tag.data(), label.c_str(), best, kShaperShareMs, kKickBudgetMs);
+    }
+    return msg;
+}
+
+/// Bench setup check (D-168), before the pass: for every registered reference case, a layout
+/// that checkLayout() rejects must be on kKnownOver and have no accepted-16x entry; every
+/// kKnownOver name must have a rejected case and every accepted-16x entry an accepted one.
+/// Prints each inconsistency; returns their count.
+int setupCheck() {
+    int errors = 0;
+    std::vector<bool> rejectedSeen(std::size(km::bench::kKnownOver), false);
+    for (int c = 0; c < kCaseCount; ++c) {
+        for (int d : gateDriveArgs(c)) {
+            const bool supported = prepareCase(c, gateDrive(d), RenderQuality::Reference, 0).supported;
+            if (!km::bench::listingConsistent(caseName(c), d, supported)) {
+                std::fprintf(stderr, "km_bench setup check (D-168): %s at drive %.2f: checkLayout() rejects it, but it "
+                             "is not on kKnownOver (or has an accepted-16x entry)\n", caseName(c), gateDrive(d));
+                ++errors;
+            }
+            if (!supported) {
+                for (std::size_t k = 0; k < std::size(km::bench::kKnownOver); ++k)
+                    if (km::bench::kKnownOver[k].caseName == caseName(c)) rejectedSeen[k] = true;
+            }
+        }
+    }
+    for (std::size_t k = 0; k < std::size(km::bench::kKnownOver); ++k) {
+        if (!rejectedSeen[k]) {
+            const auto& e = km::bench::kKnownOver[k];
+            std::fprintf(stderr, "km_bench setup check (D-168): kKnownOver lists %.*s, but checkLayout() accepts it at "
+                         "every registered drive\n", static_cast<int>(e.caseName.size()), e.caseName.data());
+            ++errors;
+        }
+    }
+    for (const auto& e : km::bench::kKnownOverAccepted16x) {
+        int c = 0;
+        while (c < kCaseCount && caseName(c) != e.caseName) ++c;
+        const bool registered = c < kCaseCount && multiShaperCase(c) && (e.driveArg == 2 || e.driveArg == 3);
+        if (!registered || !prepareCase(c, gateDrive(e.driveArg), RenderQuality::Reference, 0).supported) {
+            std::fprintf(stderr, "km_bench setup check (D-168): accepted-16x entry %.*s at drive index %d is not an "
+                         "accepted registered case\n", static_cast<int>(e.caseName.size()), e.caseName.data(), e.driveArg);
+            ++errors;
+        }
+    }
+    return errors;
 }
 
 } // namespace worst
 
 static void BM_WorstCaseKick2s(benchmark::State& state) {
     const int c = static_cast<int>(state.range(0));
-    const double drive = state.range(1) == 0 ? 16.01 : 32.0;
+    const int driveArg = static_cast<int>(state.range(1));
+    const double drive = worst::gateDrive(driveArg);
     const int input = static_cast<int>(state.range(2));
     const bool ref = state.range(3) == 1;
     const auto q = ref ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
-    // D-139: a case of a rejected layout is on the known-over list; it is re-measured only above its
-    // bound, and fails only above it.
-    const km::bench::KnownOver* known = ref ? km::bench::findKnownOver(worst::caseName(c)) : nullptr;
+    worst::Prepared p = worst::prepareCase(c, drive, q, input);
+    // D-139, D-165, D-168: a case of a rejected layout is decided by its kKnownOver entry, an
+    // accepted case at 16x by its accepted-16x entry at this drive if it has one; each is
+    // re-measured only above its bound and fails only above it.
+    const km::bench::KnownOver* known = ref ? km::bench::knownOverFor(worst::caseName(c), driveArg, p.supported) : nullptr;
     const double confirm =
         ref ? km::bench::confirmThreshold(worst::kShaperShareMs, known) : std::numeric_limits<double>::infinity();
-    const double best = worst::runCase(state, c, drive, q, input, confirm);
-    char label[160];
+    worst::Timing t;
+    for (auto _ : state) t.once(p.run);
+    int rounds = 0;
+    const int maxRounds = km::bench::confirmRounds(worst::kConfirmRounds, worst::kReportOnly); // D-127
+    const double best = km::bench::confirmedBest(t.best, confirm, maxRounds, [&] {
+        ++rounds;
+        double round = 1e30;
+        for (int i = 0; i < worst::kIterations; ++i) round = std::min(round, t.once(p.run));
+        return round;
+    });
+    char label[180];
     std::snprintf(label, sizeof label, "%s x4, drive %.2f, %s, %s", worst::caseName(c), drive, worst::inputName(input),
                   ref ? "reference" : "live");
     state.counters["best_ms"] = best;
+    state.counters["best_wall_ms"] = t.bestWall;
+    state.counters["confirm_rounds"] = rounds;
+    state.counters["factor"] = p.factor;
+    state.counters["layout_supported"] = p.supported ? 1.0 : 0.0;
     state.counters["share_ms"] = ref ? worst::kShaperShareMs : 0.0;
     state.counters["bound_ms"] = known != nullptr ? known->boundMs() : 0.0;
     const km::bench::CaseVerdict v =
         ref ? km::bench::caseVerdict(best, worst::kShaperShareMs, known) : km::bench::CaseVerdict::Under;
     const bool reportOnly = worst::kReportOnly;
     if (v == km::bench::CaseVerdict::KnownOver) {
-        // Printed every run; does not fail (D-139).
+        // Printed every run; does not fail (D-139, D-165).
         const std::string_view tag = km::bench::knownOverLabel(reportOnly);
         std::fprintf(stderr, "%.*s: %s: best %.1f ms > %.0f ms share, bound %.1f ms (%.*s)\n",
                      static_cast<int>(tag.size()), tag.data(), label, best, worst::kShaperShareMs, known->boundMs(),
                      static_cast<int>(known->blockers.size()), known->blockers.data());
-        char over[220];
+        char over[240];
         std::snprintf(over, sizeof over, "%.*s: %s", static_cast<int>(tag.size()), tag.data(), label);
         state.SetLabel(over);
         return;
     }
     if (km::bench::failsGate(v)) {
-        const std::string_view tag = km::bench::overLabel(reportOnly);
-        char msg[400];
-        if (v == km::bench::CaseVerdict::OverBound) {
-            std::snprintf(msg, sizeof msg,
-                          "%.*s: %s: best %.1f ms > %.1f ms bound of its known-over entry (D-139, %.*s)",
-                          static_cast<int>(tag.size()), tag.data(), label, best, known->boundMs(),
-                          static_cast<int>(known->blockers.size()), known->blockers.data());
-        } else {
-            std::snprintf(msg, sizeof msg,
-                          "%.*s: %s: best %.1f ms > %.0f ms shaper share of the %.0f ms reference budget per 2 s "
-                          "kick (BRIEF 9b, D-022)",
-                          static_cast<int>(tag.size()), tag.data(), label, best, worst::kShaperShareMs,
-                          worst::kKickBudgetMs);
-        }
-        std::fprintf(stderr, "%s\n", msg);
-        worst::overBudget.fetch_add(1);
-        if (reportOnly) {
-            char over[220];
-            std::snprintf(over, sizeof over, "%.*s: %s", static_cast<int>(tag.size()), tag.data(), label);
+        const int deferred = km::bench::confirmRounds(km::bench::kDeferredConfirmRounds, reportOnly);
+        if (deferred > 0) {
+            // D-166: not failed yet; confirmed again, time-separated, at the end of the pass.
+            worst::pending.push_back({c, driveArg, input, known, label});
+            worst::pendingReadings.push_back({best, confirm, true});
+            char over[240];
+            std::snprintf(over, sizeof over, "PENDING (time-separated confirmation, D-166): %s", label);
             state.SetLabel(over);
             return;
         }
-        state.SkipWithError(msg);
+        // Report only: nothing is decided (D-127, D-140); printed and labelled unconfirmed.
+        const std::string msg = worst::overMessage(label, best, known, reportOnly);
+        std::fprintf(stderr, "%s\n", msg.c_str());
+        worst::overBudget.fetch_add(1);
+        const std::string_view tag = km::bench::overLabel(reportOnly);
+        char over[240];
+        std::snprintf(over, sizeof over, "%.*s: %s", static_cast<int>(tag.size()), tag.data(), label);
+        state.SetLabel(over);
         return;
     }
     state.SetLabel(label);
 }
+
+/// Registers the gate cases: every reference case at drives 16.01 and 32 on every input, the
+/// multi-shaper cases also at the two D-165 drives, and three live cases (reported only).
+static void registerGateArgs(benchmark::Benchmark* b) {
+    for (int c = 0; c < worst::kCaseCount; ++c)
+        for (int d : worst::gateDriveArgs(c))
+            for (int input = 0; input < worst::kFirstFlatInput + worst::kFlatInputCount; ++input) b->Args({c, d, input, 1});
+    b->Args({worst::kDiodeHalf, 0, 2, 0})->Args({worst::kMixed, 0, 0, 0})->Args({worst::kTanh, 0, 2, 0});
+}
 BENCHMARK(BM_WorstCaseKick2s)
-    ->ArgsProduct({benchmark::CreateDenseRange(0, worst::kCaseCount - 1, 1), {0, 1},
-                   benchmark::CreateDenseRange(0, worst::kFirstFlatInput + worst::kFlatInputCount - 1, 1), {1}})
-    ->Args({worst::kDiodeHalf, 0, 2, 0})->Args({worst::kMixed, 0, 0, 0})->Args({worst::kTanh, 0, 2, 0})
+    ->Apply(registerGateArgs)
     ->Iterations(worst::kIterations)
     ->Repetitions(1) // overrides --benchmark_repetitions (D-125); best of kIterations already
     ->Unit(benchmark::kMillisecond);
@@ -806,8 +939,47 @@ BENCHMARK(BM_ParametricEq)->Arg(0)->Arg(1)->Arg(2);
 int main(int argc, char** argv) {
     benchmark::Initialize(&argc, argv);
     if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
+    // D-168: the known-over lists must match checkLayout() before any case is decided. A mismatch
+    // is a code error, so it fails in report-only mode too.
+    if (const int setupErrors = worst::setupCheck(); setupErrors > 0) {
+        std::fprintf(stderr, "km_bench: %d setup check error(s) (D-168)\n", setupErrors);
+        return 1;
+    }
     benchmark::RunSpecifiedBenchmarks();
     benchmark::Shutdown();
+    // D-166: time-separated confirmation of the cases still over after their immediate rounds.
+    if (!worst::pending.empty()) {
+        std::fprintf(stderr, "km_bench: %zu case(s) over after the pass; time-separated confirmation (D-166), up to %d "
+                     "rounds after %.0f, %.0f and %.0f s\n", worst::pending.size(), km::bench::kDeferredConfirmRounds,
+                     km::bench::deferredBackoffSeconds(1), km::bench::deferredBackoffSeconds(2),
+                     km::bench::deferredBackoffSeconds(3));
+        const auto wait = [](double seconds) {
+            std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+        };
+        const auto measure = [](std::size_t i) {
+            const worst::Pending& pc = worst::pending[i];
+            worst::Prepared p = worst::prepareCase(pc.c, worst::gateDrive(pc.driveArg), km::dsp::RenderQuality::Reference,
+                                                   pc.input);
+            worst::Timing t;
+            for (int k = 0; k < worst::kIterations; ++k) t.once(p.run);
+            std::fprintf(stderr, "  re-measured %s: %.1f ms\n", pc.label.c_str(), t.best);
+            return t.best;
+        };
+        km::bench::confirmDeferred(worst::pendingReadings.data(), worst::pendingReadings.size(),
+                                   km::bench::kDeferredConfirmRounds, wait, measure);
+        for (std::size_t i = 0; i < worst::pending.size(); ++i) {
+            const worst::Pending& pc = worst::pending[i];
+            const km::bench::PendingCase& r = worst::pendingReadings[i];
+            if (r.over) {
+                std::fprintf(stderr, "%s (confirmed after time-separated rounds, D-166)\n",
+                             worst::overMessage(pc.label, r.bestMs, pc.known, false).c_str());
+                worst::overBudget.fetch_add(1);
+            } else {
+                std::fprintf(stderr, "cleared by the time-separated confirmation (D-166): %s: best %.1f ms <= %.1f ms\n",
+                             pc.label.c_str(), r.bestMs, r.thresholdMs);
+            }
+        }
+    }
     const int n = worst::overBudget.load();
     if (n > 0) {
         std::fprintf(stderr, "km_bench: %d reference case(s) over the %.0f ms shaper share (D-022)%s\n", n,

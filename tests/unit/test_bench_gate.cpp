@@ -8,6 +8,7 @@
 #include <chrono>
 #include <limits>
 #include <thread>
+#include <vector>
 
 using km::bench::exitCode;
 using km::bench::reportOnly;
@@ -165,6 +166,115 @@ TEST_CASE("a listed case fails the gate only above its bound; any other case abo
     failures += failsGate(caseVerdict(121.0, share, nullptr)) ? 1 : 0;
     CHECK(km::bench::exitCode(failures, false) == 1);
     CHECK(km::bench::exitCode(failures, true) == 0);
+}
+
+// D-166 (amends D-125, PR #7 round 6): a case still over after its immediate rounds is confirmed
+// again at the end of the pass, in rounds separated by a growing back-off, so a load burst of
+// several seconds cannot fail it.
+TEST_CASE("the end-of-pass confirmation is time-separated and fails only cases over in every round", "[bench-gate]") {
+    using km::bench::confirmDeferred;
+    using km::bench::deferredBackoffSeconds;
+    using km::bench::kDeferredConfirmRounds;
+    using km::bench::PendingCase;
+    STATIC_REQUIRE(kDeferredConfirmRounds == 3);
+    STATIC_REQUIRE(deferredBackoffSeconds(1) == 10.0);
+    STATIC_REQUIRE(deferredBackoffSeconds(2) == 30.0);
+    STATIC_REQUIRE(deferredBackoffSeconds(3) == 90.0);
+    // Three pending cases: a burst (under in round 2), a real regression (over in every round) and
+    // a listed case over its bound that clears in round 1. Waits happen before each round, and a
+    // case is measured once per round only while it is still over.
+    PendingCase cases[] = {{156.2, 120.0}, {130.0, 120.0}, {250.0, 245.5}};
+    const double reads[3][3] = {{140.0, 95.0, 0.0}, {128.0, 125.0, 131.0}, {240.0, 0.0, 0.0}};
+    int calls[3] = {0, 0, 0};
+    std::vector<double> waits;
+    std::vector<std::size_t> order;
+    const int over = confirmDeferred(
+        cases, 3, kDeferredConfirmRounds, [&](double s) { waits.push_back(s); },
+        [&](std::size_t i) {
+            order.push_back(i);
+            return reads[i][calls[i]++];
+        });
+    CHECK(over == 1);
+    CHECK_FALSE(cases[0].over);
+    CHECK(cases[0].bestMs == 95.0);
+    CHECK(cases[1].over);
+    CHECK(cases[1].bestMs == 125.0); // lowest reading kept
+    CHECK_FALSE(cases[2].over);
+    CHECK(cases[2].bestMs == 240.0);
+    CHECK(waits == std::vector<double>{10.0, 30.0, 90.0});
+    CHECK(order == std::vector<std::size_t>{0, 1, 2, 0, 1, 1}); // round-major, cleared cases skipped
+    CHECK(calls[0] == 2);
+    CHECK(calls[1] == 3);
+    CHECK(calls[2] == 1);
+    // Nothing pending, or every case already under: no wait and no measure.
+    PendingCase under[] = {{100.0, 120.0}};
+    int measured = 0;
+    waits.clear();
+    CHECK(confirmDeferred(under, 1, 3, [&](double s) { waits.push_back(s); }, [&](std::size_t) { ++measured; return 0.0; }) == 0);
+    CHECK(waits.empty());
+    CHECK(measured == 0);
+    // Report-only mode decides nothing (D-127): zero rounds, so a pending case stays over without
+    // a wait; km_bench never builds the pending list there.
+    PendingCase nan[] = {{std::numeric_limits<double>::quiet_NaN(), 120.0}};
+    CHECK(km::bench::confirmRounds(kDeferredConfirmRounds, true) == 0);
+    CHECK(confirmDeferred(nan, 1, km::bench::confirmRounds(kDeferredConfirmRounds, true), [&](double s) { waits.push_back(s); },
+                          [&](std::size_t) { return 0.0; }) == 1);
+    CHECK(waits.empty());
+    // NaN counts as over and is replaced by the first real reading.
+    CHECK(confirmDeferred(nan, 1, 1, [](double) {}, [](std::size_t) { return 99.0; }) == 0);
+    CHECK(nan[0].bestMs == 99.0);
+}
+
+// D-167 (PR #7 round 6): the pinned bounds stand; the worst reading on record is documented next
+// to them and lies inside each bound.
+TEST_CASE("known-over entries record the worst reading on record inside a bound that is not raised", "[bench-gate]") {
+    using km::bench::findKnownOver;
+    const auto* diodeClip = findKnownOver("[diode asym 0.5, hard clip]");
+    REQUIRE(diodeClip != nullptr);
+    CHECK(diodeClip->worstConfirmedMs == 161.3); // the bound's basis, pinned
+    CHECK(diodeClip->recordMs() == 169.5);
+    const auto* diodeTanh = findKnownOver("[diode asym 0.5, tanh unity]");
+    REQUIRE(diodeTanh != nullptr);
+    CHECK(diodeTanh->worstConfirmedMs == 223.2);
+    CHECK(diodeTanh->recordMs() == 229.6);
+    for (const auto& k : km::bench::kKnownOver) {
+        INFO(k.caseName);
+        CHECK(k.recordMs() >= k.worstConfirmedMs);
+        CHECK(k.recordMs() <= k.boundMs());
+        CHECK(k.driveArg == -1);
+    }
+}
+
+// D-165, D-168 (PR #7 round 6): accepted multi-shaper groups at reference 16x over the share are
+// listed per name and drive; a case is decided by kKnownOver only when checkLayout() rejects it.
+TEST_CASE("the list that decides a case follows checkLayout(), and accepted 16x entries are per drive", "[bench-gate]") {
+    using km::bench::findKnownOver;
+    using km::bench::findKnownOverAccepted;
+    using km::bench::knownOverFor;
+    using km::bench::listingConsistent;
+    for (const auto& k : km::bench::kKnownOverAccepted16x) {
+        INFO(k.caseName << " at drive index " << k.driveArg);
+        CHECK((k.driveArg == 2 || k.driveArg == 3));
+        CHECK(k.worstConfirmedMs > 120.0);
+        CHECK(k.boundMs() == k.worstConfirmedMs * km::bench::kKnownOverMargin);
+        CHECK(k.blockers.starts_with("docs/BLOCKERS.md"));
+        CHECK(findKnownOverAccepted(k.caseName, k.driveArg) == &k);
+        CHECK(knownOverFor(k.caseName, k.driveArg, true) == &k);
+        CHECK(listingConsistent(k.caseName, k.driveArg, true));
+        CHECK(findKnownOverAccepted(k.caseName, 0) == nullptr); // never above drive 16
+    }
+    // A rejected layout is decided by its kKnownOver entry; the same name accepted at a lower
+    // drive is not.
+    const auto* tanhTanh = findKnownOver("[tanh, tanh]");
+    REQUIRE(tanhTanh != nullptr);
+    CHECK(knownOverFor("[tanh, tanh]", 0, false) == tanhTanh);
+    CHECK(knownOverFor("[tanh, tanh]", 0, true) == nullptr);
+    CHECK(knownOverFor("[tanh, tanh]", 3, true) == findKnownOverAccepted("[tanh, tanh]", 3));
+    CHECK(knownOverFor("[tanh, tanh]", 3, true) != tanhTanh);
+    // Setup check: a rejected layout must be on kKnownOver.
+    CHECK(listingConsistent("[tanh, tanh]", 0, false));
+    CHECK_FALSE(listingConsistent("hard clip", 0, false));
+    CHECK(listingConsistent("hard clip", 0, true));
 }
 
 TEST_CASE("report-only over-share readings are labelled unconfirmed", "[bench-gate]") {
