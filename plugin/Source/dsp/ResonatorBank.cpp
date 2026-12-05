@@ -103,6 +103,27 @@ Slope slope(double W, const double* G, const double* k, const double* c, std::si
     return {2.0 * (s.hr * s.h1r + s.hi * s.h1i), 2.0 * (s.h1r * s.h1r + s.h1i * s.h1i + s.hr * s.h2r + s.hi * s.h2i)};
 }
 
+/// d|H|^2/dW alone, for the bracketing march, which needs no curvature: the H and H' sums of
+/// bankSums with the same expressions in the same order, so the value is bit-identical to
+/// slope().d1 at about half the cost (no third power of 1 / D, no second-derivative numerator).
+double slopeD1(double W, const double* G, const double* k, const double* c, std::size_t m) noexcept {
+    double hr = 0.0, hi = 0.0, h1r = 0.0, h1i = 0.0;
+    for (std::size_t j = 0; j < m; ++j) {
+        const double u = W / G[j];
+        const double dr = 1.0 - u * u, di = k[j] * u;
+        const double den = dr * dr + di * di;
+        const double ir = dr / den, ii = -di / den;
+        const double i2r = ir * ir - ii * ii, i2i = 2.0 * ir * ii;
+        const double ck = c[j] * k[j];
+        hr += -ck * u * ii;
+        hi += ck * u * ir;
+        const double a1 = ck * (1.0 + u * u) / G[j];
+        h1r += -a1 * i2i;
+        h1i += a1 * i2r;
+    }
+    return 2.0 * (hr * h1r + hi * h1i);
+}
+
 /// Peak of resonator i: the local maximum of |H|^2 in its window [lo, hi] (half-way to each
 /// neighbouring target) reached uphill from W0. Bracket: march uphill in steps of at most a
 /// quarter of the bandwidth bw until d|H|^2/dW changes sign; refine: Newton kept inside the
@@ -122,7 +143,7 @@ double peakIn(double W0, double lo, double hi, double bw, const double* G, const
     bool bracketed = false;
     for (int it = 0; it < kMaxMarchSteps; ++it) {
         b = std::clamp(a + dir * h, lo, hi);
-        if (slope(b, G, k, c, m).d1 * dir <= 0.0) {
+        if (slopeD1(b, G, k, c, m) * dir <= 0.0) {
             bracketed = true;
             break;
         }

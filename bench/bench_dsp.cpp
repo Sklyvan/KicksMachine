@@ -404,13 +404,19 @@ static void BM_ResonatorBank(benchmark::State& state) {
 }
 BENCHMARK(BM_ResonatorBank)->ArgsProduct({{16, 32}, {0, 1, 2}});
 
-// Whole-bank tuning solve on a settings change (D-059, D-176), 32 resonators at 48 kHz, off the
-// audio thread. Arg: 0 harmonics of F1 at T60 1 s, 1 chromatic from F1 at T60 1 s (dense),
+// Whole-bank tuning solve on a settings change (D-059, D-176), 32 resonators at 48 kHz (case 9 at
+// 192 kHz), off the audio thread. Arg: 0 harmonics of F1 at T60 1 s, 1 chromatic from F1 at T60
+// 1 s (dense),
 // 2 chromatic from F1 at T60 0.25 s (merged peaks: the solve gives up after 16 rounds without
 // gain), 3 chromatic from C3 at T60 0.212 s (spacing 0.75), 4 minor pentatonic from C1 at T60
 // 0.3 s (spacing 0.65, the evaluator's case), 5 harmonics of F1 at T60 0.05 s and +6 dB/oct
 // (lowest Q 0.99: not resolvable, runs until it gives up), 6 natural minor from F1 at T60 0.5 s
-// and -6 dB/oct (spacing 0.66 with tilt).
+// and -6 dB/oct (spacing 0.66 with tilt). The slowest resolvable settings found by a search of
+// the setting space (D-176 amended; slow convergence near spacing 0.45 to 0.55 bandwidths, 30 to
+// 75 rounds): 7 phrygian from 24.15 Hz at T60 0.829 s (spacing 0.54, the PR #6 review case),
+// 8 chromatic from 429.9 Hz at T60 0.0401 s and -0.29 dB/oct (spacing 0.47, the slowest found at
+// 48 kHz), 9 chromatic from 92.70 Hz at T60 0.175 s and +1.51 dB/oct at 192 kHz (spacing 0.44,
+// the slowest found at any rate).
 static void BM_ResonatorBankRetune(benchmark::State& state) {
     using km::dsp::ResonatorScale;
     using km::dsp::ResonatorTuning;
@@ -418,6 +424,7 @@ static void BM_ResonatorBankRetune(benchmark::State& state) {
         ResonatorTuning tuning;
         ResonatorScale scale;
         float decay, base, tilt;
+        double sampleRate = 48000.0;
     };
     const Case cases[] = {
         {ResonatorTuning::Harmonic, ResonatorScale::Chromatic, 1.0f, 43.65f, 0.0f},
@@ -427,10 +434,13 @@ static void BM_ResonatorBankRetune(benchmark::State& state) {
         {ResonatorTuning::Scale, ResonatorScale::MinorPentatonic, 0.3f, 32.70f, 0.0f},
         {ResonatorTuning::Harmonic, ResonatorScale::Chromatic, 0.05f, 43.65f, 6.0f},
         {ResonatorTuning::Scale, ResonatorScale::NaturalMinor, 0.5f, 43.65f, -6.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Phrygian, 0.829f, 24.15f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.040136f, 429.904f, -0.293f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.17533f, 92.6993f, 1.51f, 192000.0},
     };
     const Case& c = cases[state.range(0)];
     km::dsp::ResonatorBank b;
-    b.prepare(48000.0, 128);
+    b.prepare(c.sampleRate, 128);
     b.setCount(32);
     b.setTuning(c.tuning);
     b.setScale(c.scale);
@@ -444,7 +454,7 @@ static void BM_ResonatorBankRetune(benchmark::State& state) {
         benchmark::DoNotOptimize(b.peaksResolved());
     }
 }
-BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 6)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 9)->Unit(benchmark::kMicrosecond);
 
 // Audio-thread cost of the resonator bank per 128-sample block at 48 kHz, 32 resonators, as BRIEF
 // 9b measures it: thread CPU time per block, p99 (not the mean), against an explicit budget.
