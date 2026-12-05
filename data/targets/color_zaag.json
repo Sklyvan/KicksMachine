@@ -1,0 +1,10 @@
+{
+ "schema_version": 2,
+ "style": "color_zaag",
+ "family": "rawstyle",
+ "no_samples": true,
+ "reason": "brief_only",
+ "hypothesis_id": "color_zaag",
+ "hypothesis": "Color kick with a zaag tail: chord-like resonance (allpass hollowing, tuned resonator bank on a scale) over a saturated saw tail; see color and zaag.",
+ "source": "brief"
+}

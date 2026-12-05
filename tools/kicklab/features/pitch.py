@@ -1,0 +1,986 @@
+"""Pitch curve by three-way consensus (BRIEF 5.3; D-031 as amended by D-178).
+
+Frames
+    All trackers write to a common 5 ms grid that starts at the onset. No frame earlier than
+    ``TRACK_START_MS`` (30 ms) is ever tracked, output or fitted: those frames are NaN with
+    confidence 0 in every tracker, in the consensus and in the curve given to the envelope fit.
+    Analysis windows of frames from 30 ms on may reach back to the analysis start,
+    ``max(CONTEXT_MS, tok end)`` (15 ms at the earliest), never into the tok.
+
+Time warp (shared by the three trackers)
+    A falling kick pitch moves up to about 30 cents per millisecond at 30 ms, so any window long
+    enough for a 50 Hz tail (two periods, 40 ms) smears it by several semitones. The signal is
+    therefore time-warped along the phase of a smooth pitch model so the model pitch becomes a
+    constant ``f_ref`` (the lowest model pitch), and its level is normalised over two model
+    periods. Each tracker measures the warped copy, where the pitch is nearly stationary, and
+    its estimate is mapped back by the model ratio. The mapping is exact, so a wrong model only
+    costs resolution; it does not bias an estimate by itself.
+
+    The model is built offline and deterministically (:func:`estimate_warp`): a pYIN pass on the
+    unwarped signal seeds a stretched-exponential fit; then, until the model moves by less than half a
+    cent (at most ``WARP_IF_ITER`` times), the instantaneous frequency of the fundamental of the
+    warped copy (phase slope of a one-period sliding DFT) is mapped back and the model is refitted
+    on frames from 30 ms.
+
+Trackers (each on the warped copy)
+    1. pYIN (librosa) on a 1 kHz low-passed copy at 8 kHz, frame ``PYIN_PERIODS`` periods of
+       ``f_ref``. Each voiced frame is refined by parabolic interpolation of the fixed-window YIN
+       difference function around the decoded period (librosa reports 10 cent bins and sums its
+       difference function over a lag-dependent window). Confidence: the pYIN voiced
+       probability; *confident* means at least ``PYIN_CONFIDENT``.
+    2. Subharmonic summation (SHS) on a 16 kHz STFT (Hann window of 8 periods of ``f_ref``,
+       2048 to 4096 samples, zero padded; frames too early for a full window reuse the first
+       one), with an octave check and interpolated harmonic peaks. Confidence in 0 to 1 from the
+       harmonic contrast (:func:`shs_confidence`); voiced at 0.5.
+    3. PESTO (neural, CPU, weights shipped in the pinned ``pesto-pitch`` wheel). Its range
+       starts at 27.5 Hz, so the signal is presented at a virtual sample rate four times lower
+       (every pitch looks four times higher, the model hop is exactly 20 samples) and the result
+       is divided back. Its output sits on 1/3-semitone bins and reads the bin centre at or above
+       a tone, so ``f_ref`` is placed half a bin below a centre (:func:`snap_f_ref`) and readings
+       are lowered by ``PESTO_HALF_BIN_ST``; frames within ``PESTO_EDGE_PERIODS`` warped periods
+       of the analysis start abstain. Voiced and confident at ``PESTO_CONF``.
+
+Consensus and fit
+    A frame is accepted when at least two trackers are voiced and every voiced tracker agrees
+    within 50 cents (without PESTO: both classical trackers voiced and within 25 cents); frames
+    with two or more voiced trackers that disagree are *rejected* and their ratio is reported.
+    The envelope ``end + drop * exp(-(t / tau) ** curvature)`` (semitones) is fitted on the
+    accepted frames from 30 ms and extrapolated back to the onset.
+"""
+
+from __future__ import annotations
+
+import logging
+import warnings
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any
+
+import librosa
+import numpy as np
+import scipy.sparse as sp
+import soxr
+from scipy.interpolate import CubicSpline
+from scipy.ndimage import median_filter, uniform_filter1d
+from scipy.optimize import least_squares
+from scipy.signal import butter, sosfiltfilt
+
+LOG = logging.getLogger("kicklab.pitch")
+
+HOP_MS = 5.0
+TRACK_START_MS = 30.0  # D-178: no frame earlier than this is tracked, output or fitted
+CONTEXT_MS = 15.0  # D-178: earliest audio an analysis window may use (and never inside the tok)
+FADE_IN_MS = 2.0
+FMIN, FMAX = 30.0, 1000.0
+AGREE_CENTS = 50.0
+AGREE_CENTS_TWO_WAY = 25.0
+ENERGY_GATE_DB = -50.0
+SHORT_FMIN = 70.0
+SHORT_PREFER_HZ = 100.0
+PYIN_SR = 8000
+PYIN_FRAME = 1024
+PYIN_LOWPASS_HZ = 1000.0
+PYIN_VOICED_PROB = 0.05  # the HMM voicing decision does the work; consensus guards the rest
+PYIN_CONFIDENT = 0.5  # "confident" pYIN frame: voiced probability at least this
+PYIN_MIN_FRAME = int(np.ceil(PYIN_SR / FMIN / 2)) * 2 + 4  # librosa needs frame_length > sr / fmin
+PYIN_PERIODS = 8  # warped frame length in periods of f_ref (a steady tone then gives 0.69)
+YIN_REFINE_SPAN = 3
+SHS_SR = 16000
+SHS_WIN = 2048
+SHS_NFFT = 8192
+SHS_FMAX_HARM = 5000.0
+SHS_MAX_HARM = 20
+SHS_WEIGHT = 0.84
+SHS_CENTS_STEP = 5.0
+SHS_CONTRAST_DB = 12.0  # contrast that maps to confidence 0.5 (voiced)
+SHS_CONTRAST_SPAN_DB = 24.0  # contrast range mapped onto confidence 0 to 1
+SHS_CONTRAST_HARM = 10
+SHS_OCTAVE_DB = 30.0  # a subharmonic pick has (almost) no power at its odd harmonics
+PESTO_FACTOR = 4  # model hop is exactly 20 samples at 16 kHz (5 ms real)
+PESTO_MAX_HZ = 450.0
+PESTO_CONF = 0.5
+PESTO_MIN_SAMPLES = 4200  # the model reflect-pads 2048 samples on each side
+PESTO_EDGE_PERIODS = 2.5  # warped frames this close to the analysis start abstain (padding)
+PESTO_HALF_BIN_ST = 1.0 / 6.0  # PESTO reads the bin centre at or above a tone (see snap_f_ref)
+WARP_MIN_FRAMES = 4
+WARP_MAX_RATIO = 16.0
+WARP_NORM_PERIODS = 2
+WARP_IF_ITER = 12
+WARP_IF_DAMPING = 0.6
+WARP_IF_CONVERGED_CENTS = 0.5
+WARP_IF_GATE_DB = -30.0
+WARP_IF_MAX_ST = 6.0  # instantaneous-frequency frames further than this from the model are dropped
+WARP_IF_EDGE_PERIODS = 0.5  # no phase-slope frame within half a warped period of the analysis start
+WARP_IF_LEAD_PERIODS = 1.0
+WARP_MAX_RMSE_ST = 0.5  # beyond this the parametric warp model gives way to a smoothed curve
+FIT_MIN_FRAMES = 6
+FIT_MAX_TAU_MS = 1000.0
+FIT_SETTLE_SLACK_MS = 50.0
+FIT_CURV_GAIN = 0.75  # free curvature kept only if it cuts the RMS error to this fraction
+FIT_CURV_MIN_CENTS = 3.0  # ... and by at least this many cents
+SEMITONE_CENTS = 100.0
+SWEEP_MAX_STEP_ST = 2.5
+SWEEP_MAX_FALL_ST = 0.3
+SWEEP_ANCHOR_SEARCH = 10
+
+
+def hz_to_midi(f: np.ndarray | float) -> np.ndarray:
+    """Frequency to fractional MIDI note (A4 = 69 = 440 Hz); NaN for non-positive input."""
+    f = np.asarray(f, dtype=np.float64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(f > 0, 69.0 + 12.0 * np.log2(f / 440.0), np.nan)
+
+
+def midi_to_hz(m: np.ndarray | float) -> np.ndarray:
+    """Fractional MIDI note to frequency."""
+    return 440.0 * 2.0 ** ((np.asarray(m, dtype=np.float64) - 69.0) / 12.0)
+
+
+def grid(n_frames: int) -> np.ndarray:
+    """Frame times in ms after the onset."""
+    return np.arange(n_frames) * HOP_MS
+
+
+def context_start(skip_ms: float | None) -> float:
+    """Analysis start in ms: ``CONTEXT_MS`` or the tok end if later, at most ``TRACK_START_MS``."""
+    skip = float(skip_ms) if skip_ms is not None and np.isfinite(skip_ms) else 0.0
+    return float(np.clip(skip, CONTEXT_MS, TRACK_START_MS))
+
+
+def _fit_len(a: np.ndarray, n: int, fill: float = np.nan) -> np.ndarray:
+    a = np.asarray(a, dtype=np.float64)[:n]
+    return np.concatenate([a, np.full(n - len(a), fill)])
+
+
+def _analysis_part(x: np.ndarray, sr: int, start_ms: float) -> np.ndarray:
+    """The signal from ``start_ms`` after the onset, with a short fade-in; nothing earlier is used."""
+    y = np.asarray(x, dtype=np.float64)[round(start_ms * sr / 1000) :].copy()
+    y[~np.isfinite(y)] = 0.0
+    n_fade = min(len(y), int(FADE_IN_MS * sr / 1000))
+    if n_fade > 1:
+        y[:n_fade] *= 0.5 - 0.5 * np.cos(np.pi * np.arange(n_fade) / n_fade)
+    return y
+
+
+def _resample(y: np.ndarray, sr_in: float, sr_out: float) -> np.ndarray:
+    if len(y) == 0:
+        return y
+    return soxr.resample(y.astype(np.float32), sr_in, sr_out, quality="HQ").astype(np.float64)
+
+
+def _pyin_input(x: np.ndarray, sr: int, start_ms: float) -> np.ndarray:
+    """1 kHz low-passed analysis part at ``PYIN_SR``."""
+    y = _analysis_part(x, sr, start_ms)
+    if len(y) < 64:
+        return np.zeros(0)
+    sos = butter(8, PYIN_LOWPASS_HZ, btype="low", fs=sr, output="sos")
+    padlen = min(len(y) - 1, 3 * (2 * len(sos) + 1))
+    return _resample(sosfiltfilt(sos, y, padlen=padlen), sr, PYIN_SR)
+
+
+def _empty(n_frames: int) -> tuple[np.ndarray, np.ndarray]:
+    return np.full(n_frames, np.nan), np.zeros(n_frames)
+
+
+# --------------------------------------------------------------------------- time warp
+
+
+def _flat(f_ref: float) -> Callable[[np.ndarray], np.ndarray]:
+    return lambda t: np.full(np.shape(t), f_ref, dtype=np.float64)
+
+
+@dataclass
+class Warp:
+    """Time warp that makes a model pitch curve constant.
+
+    Attributes
+    ----------
+    model : callable
+        Model pitch in Hz at times in ms after the onset.
+    f_ref : float
+        Pitch of the warped copy (the lowest model pitch over the span), Hz.
+    start_ms : float
+        Analysis start (ms after the onset) of the signals this warp applies to.
+    """
+
+    model: Callable[[np.ndarray], np.ndarray] = field(default_factory=lambda: _flat(55.0))
+    f_ref: float = 55.0
+    start_ms: float = CONTEXT_MS
+
+    def ratio(self, t_ms: np.ndarray) -> np.ndarray:
+        """Model pitch over ``f_ref`` (at least 1, so the warp only ever lowers frequencies)."""
+        return np.clip(self.model(np.asarray(t_ms, dtype=np.float64)) / self.f_ref, 1.0, WARP_MAX_RATIO)
+
+    def apply(self, y: np.ndarray, fs: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Warp ``y`` (rate ``fs``, starting at ``start_ms``).
+
+        Returns the warped signal (same rate), the input sample times ``t`` (ms after the onset)
+        and their warped times ``u`` (ms after the start of the warped copy).
+        """
+        t = self.start_ms + np.arange(len(y)) / fs * 1000.0
+        if len(y) < 4:
+            return y.copy(), t, t - self.start_ms
+        r = self.ratio(t)
+        u = np.concatenate([[0.0], np.cumsum(0.5 * (r[1:] + r[:-1]))]) / fs * 1000.0
+        u_grid = np.arange(int(u[-1] * fs / 1000.0) + 1) / fs * 1000.0
+        return CubicSpline(t, y)(np.interp(u_grid, u, t)), t, u
+
+
+def fit_warp(t_ms: np.ndarray, f_hz: np.ndarray, span_ms: tuple[float, float], start_ms: float) -> Warp:
+    """Smooth pitch model through frames from ``TRACK_START_MS`` (flat if there are too few).
+
+    The stretched-exponential envelope is fitted with a robust loss; if that fails or leaves an
+    RMS error above ``WARP_MAX_RMSE_ST`` the frames are median filtered and interpolated (flat
+    beyond the ends).
+    """
+    sel = np.isfinite(f_hz) & (f_hz > 0) & (t_ms >= TRACK_START_MS)
+    if sel.sum() < WARP_MIN_FRAMES:
+        return Warp(start_ms=start_ms)
+    t, m = t_ms[sel], hz_to_midi(f_hz[sel])
+    fit = _fit_stretched(t, m, free_curvature=True, loss="soft_l1", min_drop=0.0)
+    if fit is not None and _robust_rms(envelope_model(t, *fit[0]) - m) <= WARP_MAX_RMSE_ST:
+        p = fit[0]
+
+        def model(tq: np.ndarray) -> np.ndarray:
+            return midi_to_hz(envelope_model(tq, *p))
+
+    else:
+        ms = median_filter(m, size=5, mode="nearest")
+
+        def model(tq: np.ndarray) -> np.ndarray:
+            return midi_to_hz(np.interp(tq, t, ms))
+
+    span = np.arange(start_ms, max(span_ms[1], start_ms + HOP_MS), 1.0)
+    return Warp(model=model, f_ref=snap_f_ref(float(np.min(model(span)))), start_ms=start_ms)
+
+
+def snap_f_ref(f_hz: float) -> float:
+    """Largest frequency at or below ``f_hz`` half-way between two PESTO bin centres.
+
+    PESTO's activations are one-hot on 1/3-semitone bins aligned to MIDI notes (also after the
+    ``PESTO_FACTOR`` shift of two octaves), and it reports the bin centre at or above a steady
+    tone (measured: 0, 8.3, 16.7 and 25 cents sharp for tones 0, 1/4, 1/2 and 3/4 of a bin
+    above a centre, and an unstable 0 or 33 cents on a centre). The warped copy may sit at any
+    pitch, so it sits half a bin below a centre and PESTO readings are lowered by half a bin
+    (``PESTO_HALF_BIN_ST``): a steady tone then reads exactly, a residual of up to half a bin
+    either way reads at most half a bin off.
+    """
+    m = float(hz_to_midi(np.clip(f_hz, FMIN, FMAX)))
+    mid = np.floor((m - PESTO_HALF_BIN_ST) * 3 + 1e-9) / 3 + PESTO_HALF_BIN_ST
+    return float(np.clip(midi_to_hz(mid), FMIN * 0.98, FMAX))
+
+
+def _robust_rms(r: np.ndarray) -> float:
+    """RMS of the residuals inside their central 90 percent (a few outliers do not count)."""
+    a = np.sort(np.abs(r[np.isfinite(r)]))
+    return float(np.sqrt(np.mean(a[: max(1, int(np.ceil(0.9 * len(a))))] ** 2))) if len(a) else np.inf
+
+
+def _normalise_level(y: np.ndarray, fs: float, f_ref: float) -> np.ndarray:
+    """Divide by the RMS over ``WARP_NORM_PERIODS`` periods of ``f_ref`` (floor at the energy gate)."""
+    if len(y) == 0:
+        return y
+    n = max(1, round(WARP_NORM_PERIODS * fs / f_ref))
+    env = np.sqrt(np.maximum(uniform_filter1d(y * y, n, mode="constant"), 0.0))
+    peak = float(env.max())
+    if peak <= 0:
+        return y
+    return y / np.maximum(env, peak * 10 ** (ENERGY_GATE_DB / 20))
+
+
+def _periodic_lead(yw: np.ndarray, fs: float, f_ref: float, n_periods: float) -> np.ndarray:
+    """``n_periods`` of the warped copy continued backwards with period ``1 / f_ref``.
+
+    Only a boundary condition for the one-period DFT of the first half period; it is cut off
+    again before any frame is read.
+    """
+    period = fs / f_ref
+    i0 = int(np.ceil(FADE_IN_MS * fs / 1000.0))
+    idx = np.arange(-int(np.ceil(n_periods * period)), 0, dtype=np.float64)
+    pos = idx + np.ceil((i0 - idx) / period) * period
+    return np.interp(pos, np.arange(len(yw)), yw)
+
+
+def _instantaneous_pitch(
+    y: np.ndarray, fs: float, warp: Warp, t_frames: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pitch from the phase slope of the warped fundamental, mapped back to the onset grid.
+
+    The fundamental of the warped copy is taken with a sliding DFT over exactly one period of
+    ``f_ref``: over one period every harmonic is orthogonal to the fundamental, so harmonics do
+    not leak whatever the waveform. Its phase advance over the next period gives the frequency
+    (support: two warped periods). Returns per-frame pitch (Hz) and fundamental amplitude (0 in
+    the first half period after the fade-in).
+    """
+    yw, t, u = warp.apply(y, fs)
+    n = len(t_frames)
+    length = max(4, round(fs / warp.f_ref))
+    if len(yw) < 4 * length:
+        return np.full(n, np.nan), np.zeros(n)
+    lead = _periodic_lead(yw, fs, warp.f_ref, WARP_IF_LEAD_PERIODS)
+    yy = np.concatenate([lead, yw])
+    omega = 2 * np.pi * warp.f_ref / fs
+    c = np.concatenate([[0.0], np.cumsum(yy * np.exp(-1j * omega * np.arange(len(yy))))])
+    fund = c[length:] - c[:-length]  # fund[j]: samples j .. j + length - 1
+    phase = np.unwrap(np.angle(fund))
+    inst = warp.f_ref + (phase[length:] - phase[:-length]) / length * fs / (2 * np.pi)
+    centre_inst = np.arange(len(inst)) + length - 0.5 - len(lead)  # sample index in yw
+    centre_amp = np.arange(len(fund)) + (length - 1) / 2 - len(lead)
+    uk = np.interp(t_frames, t, u, left=np.nan, right=np.nan) * fs / 1000.0
+    f = np.interp(uk, centre_inst, inst, left=np.nan, right=np.nan) * warp.ratio(t_frames)
+    amp = np.nan_to_num(np.interp(uk, centre_amp, np.abs(fund) / length, left=np.nan, right=np.nan))
+    amp[np.nan_to_num(uk, nan=-1.0) < (FADE_IN_MS / 1000.0 + WARP_IF_EDGE_PERIODS / warp.f_ref) * fs] = 0.0
+    return f, amp
+
+
+def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTEXT_MS) -> Warp:
+    """Shared warp for the trackers (see the module doc): pYIN seed, then instantaneous-frequency refits.
+
+    Parameters
+    ----------
+    x : numpy.ndarray
+        Mono signal starting at the onset.
+    sr : int
+        Sample rate.
+    n_frames : int
+        Number of 5 ms onset-grid frames.
+    start_ms : float
+        Analysis start (see :func:`context_start`).
+    """
+    y = _pyin_input(x, sr, start_ms)
+    t_frames = grid(n_frames)
+    if len(y) < int(0.02 * PYIN_SR):
+        return Warp(start_ms=start_ms)
+    n1 = max(1, int(len(y) / PYIN_SR * 1000 / HOP_MS))
+    f1, _ = _pyin_pass1(y, n1)
+    t1 = start_ms + grid(n1)
+    span = (start_ms, float(max(t_frames[-1], t1[-1])))
+    warp = fit_warp(t1, f1, span, start_ms)
+    for i in range(WARP_IF_ITER):
+        f_if, amp = _instantaneous_pitch(y, PYIN_SR, warp, t_frames)
+        if not np.any(amp > 0):
+            break
+        prev = hz_to_midi(warp.model(t_frames))
+        resid = hz_to_midi(f_if) - prev
+        ok = (t_frames >= TRACK_START_MS) & (np.abs(resid) <= WARP_IF_MAX_ST)
+        ok &= amp >= amp.max() * 10 ** (WARP_IF_GATE_DB / 20)
+        if ok.sum() < WARP_MIN_FRAMES:
+            break
+        step = 1.0 if i == 0 else WARP_IF_DAMPING  # damped after the first step: no two-cycle
+        target = midi_to_hz(prev + step * resid)
+        new = fit_warp(t_frames, np.where(ok, target, np.nan), span, start_ms)
+        track = t_frames >= TRACK_START_MS
+        change = np.nanmax(
+            np.abs(hz_to_midi(new.model(t_frames[track])) - hz_to_midi(warp.model(t_frames[track])))
+        )
+        warp = new
+        if change * SEMITONE_CENTS < WARP_IF_CONVERGED_CENTS:
+            break
+    return warp
+
+
+def _unwarp(
+    fw: np.ndarray,
+    cw: np.ndarray,
+    hop_ms: float,
+    warp: Warp,
+    t_frames: np.ndarray,
+    t: np.ndarray,
+    u: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Map warped-frame estimates (centred at ``j * hop_ms``) to onset-grid frames from 30 ms."""
+    f, c = _empty(len(t_frames))
+    ok = (t_frames >= TRACK_START_MS) & (t_frames <= t[-1])
+    if not ok.any() or len(fw) == 0:
+        return f, c
+    pos = np.interp(t_frames[ok], t, u) / hop_ms
+    j = np.clip(np.floor(pos).astype(int), 0, max(len(fw) - 2, 0))
+    a = np.clip(pos - j, 0.0, 1.0)
+    j1 = np.minimum(j + 1, len(fw) - 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lm = np.log2(np.where(fw > 0, fw, np.nan))
+    both = (1 - a) * lm[j] + a * lm[j1]
+    near = np.where(a < 0.5, lm[j], lm[j1])
+    v = np.where(np.isfinite(both), both, near)
+    f[ok] = 2.0**v * warp.ratio(t_frames[ok])
+    c[ok] = (1 - a) * np.nan_to_num(cw[j]) + a * np.nan_to_num(cw[j1])
+    f = np.where((f >= FMIN) & (f <= FMAX), f, np.nan)
+    return f, np.clip(c, 0.0, 1.0)
+
+
+# --------------------------------------------------------------------------- pYIN
+
+
+def _pyin_raw(y: np.ndarray, frame: int, fmin: float) -> tuple[np.ndarray, np.ndarray]:
+    """librosa pYIN at ``PYIN_SR`` with a 5 ms hop; frames centred at ``k * 5 ms``."""
+    hop = int(PYIN_SR * HOP_MS / 1000)
+    if len(y) < 2:
+        return np.full(1, np.nan), np.zeros(1)
+    fmin = max(fmin, 2.0 * PYIN_SR / frame * (1.0 + 1e-6) + 1e-3)  # two periods of fmin must fit the frame
+    f0, _, prob = librosa.pyin(
+        y,
+        fmin=fmin,
+        fmax=FMAX,
+        sr=PYIN_SR,
+        frame_length=frame,
+        hop_length=hop,
+        center=True,
+        fill_na=np.nan,
+    )
+    prob = np.clip(np.nan_to_num(np.asarray(prob, dtype=np.float64)), 0.0, 1.0)
+    return np.where(prob >= PYIN_VOICED_PROB, f0, np.nan), prob
+
+
+def _yin_refine(y: np.ndarray, f0: np.ndarray, frame: int) -> np.ndarray:
+    """Refine voiced pYIN frames by parabolic interpolation of the fixed-window difference function.
+
+    The window has the same length and centre for every lag around the decoded period, unlike
+    librosa's (which sums over ``frame - lag`` samples and pulls troughs to shorter periods).
+    """
+    hop = int(PYIN_SR * HOP_MS / 1000)
+    pad = np.concatenate([np.zeros(frame // 2), y, np.zeros(frame // 2 + frame)])
+    out = f0.copy()
+    for k in np.flatnonzero(np.isfinite(f0)):
+        tau0 = PYIN_SR / f0[k]
+        lags = np.arange(int(np.floor(tau0)) - YIN_REFINE_SPAN, int(np.ceil(tau0)) + YIN_REFINE_SPAN + 1)
+        win = frame - lags[-1]
+        if lags[0] < 2 or win < lags[-1]:
+            continue
+        s = pad[k * hop : k * hop + frame]
+        starts = (frame - win - lags) // 2  # every lag's window centred on the frame centre
+        d = np.array(
+            [
+                np.sum((s[a : a + win] - s[a + lag : a + lag + win]) ** 2)
+                for a, lag in zip(starts, lags, strict=True)
+            ]
+        )
+        i = int(np.argmin(d))
+        if i == 0 or i == len(d) - 1:
+            continue
+        den = d[i - 1] - 2 * d[i] + d[i + 1]
+        delta = 0.5 * (d[i - 1] - d[i + 1]) / den if den > 0 else 0.0
+        out[k] = PYIN_SR / (lags[i] + delta)
+    return out
+
+
+def _merge_passes(
+    long: tuple[np.ndarray, np.ndarray], short: tuple[np.ndarray, np.ndarray]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Prefer the short-window estimate where it is voiced and at least ``SHORT_PREFER_HZ``."""
+    use_short = np.isfinite(short[0]) & (np.nan_to_num(short[0]) >= SHORT_PREFER_HZ)
+    return np.where(use_short, short[0], long[0]), np.where(use_short, short[1], long[1])
+
+
+def _pyin_pass1(y: np.ndarray, n_frames: int) -> tuple[np.ndarray, np.ndarray]:
+    """Unwarped pYIN seed: 128 ms frames, plus 32 ms frames (pitch at least ``SHORT_FMIN``)."""
+    out = []
+    for frame, fmin in ((PYIN_FRAME, FMIN), (PYIN_FRAME // 4, SHORT_FMIN)):
+        f0, prob = _pyin_raw(y, frame, fmin)
+        out.append((_fit_len(f0, n_frames), _fit_len(prob, n_frames, 0.0)))
+    return _merge_passes(out[0], out[1])
+
+
+def track_pyin(
+    x: np.ndarray, sr: int, n_frames: int, warp: Warp | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """pYIN on a 1 kHz low-passed copy; ``(f0, voiced probability)`` per onset-grid frame.
+
+    ``x`` starts at the onset. Frames before ``TRACK_START_MS`` are NaN with probability 0. A
+    frame is *confident* when its probability is at least ``PYIN_CONFIDENT``. Without ``warp``
+    the shared warp is estimated from ``x`` (:func:`estimate_warp`).
+    """
+    warp = warp or estimate_warp(x, sr, n_frames)
+    y = _pyin_input(x, sr, warp.start_ms)
+    if len(y) < int(0.02 * PYIN_SR):
+        return _empty(n_frames)
+    yw, t, u = warp.apply(y, PYIN_SR)
+    yw = _normalise_level(yw, PYIN_SR, warp.f_ref)
+    frame = int(np.clip(round(PYIN_PERIODS * PYIN_SR / warp.f_ref / 2) * 2, PYIN_MIN_FRAME, 2048))
+    fw, pw = _pyin_raw(yw, frame, FMIN)
+    fw = _yin_refine(yw, fw, frame)
+    return _unwarp(fw, pw, HOP_MS, warp, grid(n_frames), t, u)
+
+
+# --------------------------------------------------------------------------- SHS
+
+
+@lru_cache(maxsize=2)
+def _shs_matrix() -> tuple[sp.csr_matrix, np.ndarray, int]:
+    """Sparse interpolation matrix mapping spectrum bins to SHS salience per candidate f0."""
+    n_cand = int(np.floor(1200 * np.log2(FMAX / FMIN) / SHS_CENTS_STEP)) + 1
+    cands = FMIN * 2.0 ** (np.arange(n_cand) * SHS_CENTS_STEP / 1200)
+    bin_hz = SHS_SR / SHS_NFFT
+    n_bins = int(SHS_FMAX_HARM / bin_hz) + 2
+    rows, cols, vals = [], [], []
+    for c, f0 in enumerate(cands):
+        harmonics = np.arange(1, min(SHS_MAX_HARM, int(SHS_FMAX_HARM // f0)) + 1)
+        pos = harmonics * f0 / bin_hz
+        lo = np.floor(pos).astype(int)
+        frac = pos - lo
+        w = SHS_WEIGHT ** (harmonics - 1)
+        rows += [*lo, *(lo + 1)]
+        cols += [c] * (2 * len(harmonics))
+        vals += [*(w * (1 - frac)), *(w * frac)]
+    mat = sp.csr_matrix((vals, (rows, cols)), shape=(n_bins, n_cand))
+    return mat, cands, n_bins
+
+
+def _stft_frames(
+    y: np.ndarray, hop: int, n_frames: int, win: int, nfft: int, clamp_start: bool = False
+) -> np.ndarray:
+    """Magnitude STFT with frames centred at ``k * hop``, shape ``(n_frames, bins)``.
+
+    Zero padded at both ends; with ``clamp_start`` a frame never reaches before the first sample
+    (frames within half a window of the start all use the first full window).
+    """
+    pad = np.concatenate(
+        [np.zeros(win // 2), y, np.zeros(win + n_frames * hop)]
+    )  # long enough for a clamped last frame
+    first = hop * np.arange(n_frames)
+    if clamp_start:
+        first = np.maximum(first, win // 2)
+    idx = np.arange(win)[None, :] + first[:, None]
+    return np.abs(np.fft.rfft(pad[idx] * np.hanning(win), n=nfft, axis=1))
+
+
+def shs_confidence(contrast_db: np.ndarray) -> np.ndarray:
+    """Harmonic contrast (dB) to a confidence in 0 to 1: 0.5 at ``SHS_CONTRAST_DB``, NaN gives 0."""
+    c = np.asarray(contrast_db, dtype=np.float64)
+    conf = (np.where(np.isnan(c), -np.inf, c) - SHS_CONTRAST_DB) / SHS_CONTRAST_SPAN_DB + 0.5
+    return np.clip(np.nan_to_num(conf, nan=0.0, neginf=0.0, posinf=1.0), 0.0, 1.0)
+
+
+def _shs_pass(
+    y: np.ndarray, hop: int, n_frames: int, win: int, fmin: float, clamp_start: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
+    """One SHS pass: ``(f0, harmonic contrast in dB)`` per frame (f0 NaN where silent)."""
+    mag = _stft_frames(y, hop, n_frames, win, SHS_NFFT, clamp_start)
+    mat, cands, n_bins = _shs_matrix()
+    mag = mag[:, :n_bins]
+    comp = np.sqrt(mag / (mag.max(axis=1, keepdims=True) + 1e-12))
+    comp -= comp.mean(axis=1, keepdims=True)
+    sal = np.asarray(comp @ mat)
+    sal[:, cands < fmin] = -np.inf
+    best = np.argmax(sal, axis=1)
+    f0 = np.full(n_frames, np.nan)
+    contrast = np.full(n_frames, -np.inf)
+    floor = mag.max() * 1e-4
+    bin_hz = SHS_SR / SHS_NFFT
+    for k in range(n_frames):
+        if mag[k].max() <= floor or not np.isfinite(sal[k, best[k]]):
+            continue
+        cand = _octave_check(mag[k] ** 2, cands[best[k]], bin_hz)
+        f0[k] = _refine(mag[k], cand)
+        contrast[k] = harmonic_contrast_db(mag[k] ** 2, f0[k], bin_hz)
+    return f0, contrast
+
+
+def _octave_check(power: np.ndarray, f0: float, bin_hz: float) -> float:
+    """Report the octave above when the odd harmonics of ``f0`` hold no power (a subharmonic pick)."""
+    if 2 * f0 > FMAX:
+        return f0
+    odd = _harm_power(power, f0, bin_hz, np.array([1, 3, 5]))
+    even = _harm_power(power, f0, bin_hz, np.array([2, 4, 6]))
+    if even > 0 and odd < even * 10 ** (-SHS_OCTAVE_DB / 10):
+        return 2 * f0
+    return f0
+
+
+def _harm_power(power: np.ndarray, f0: float, bin_hz: float, h: np.ndarray) -> float:
+    idx = np.round(h * f0 / bin_hz).astype(int)
+    idx = idx[(idx > 0) & (idx < len(power) - 1)]
+    if len(idx) == 0:
+        return 0.0
+    return float(np.maximum(np.maximum(power[idx - 1], power[idx]), power[idx + 1]).sum())
+
+
+def harmonic_contrast_db(
+    power: np.ndarray, f0: float, bin_hz: float, n_harm: int = SHS_CONTRAST_HARM
+) -> float:
+    """Power at harmonics ``h * f0`` over power at ``(h + 0.5) * f0`` in dB (noise gives about 0 dB)."""
+    if not np.isfinite(f0) or f0 <= 0:
+        return -np.inf
+    h = np.arange(1, n_harm + 1)
+    h = h[(h + 0.5) * f0 / bin_hz < len(power) - 2]
+    if len(h) == 0:
+        return -np.inf
+    on_idx = np.round(h * f0 / bin_hz).astype(int)
+    on = np.maximum(np.maximum(power[on_idx - 1], power[on_idx]), power[on_idx + 1]).sum()
+    off = np.interp((h + 0.5) * f0 / bin_hz, np.arange(len(power)), power).sum()
+    return float(10 * np.log10((on + 1e-30) / (off + 1e-30)))
+
+
+def _refine(spec: np.ndarray, f0: float, n_harm: int = 8) -> float:
+    """Refine an f0 estimate from quadratically interpolated harmonic peaks (weighted by h * amp)."""
+    bin_hz = SHS_SR / SHS_NFFT
+    logm = np.log(spec + 1e-12)
+    est, wsum = 0.0, 0.0
+    for h in range(1, n_harm + 1):
+        centre = h * f0 / bin_hz
+        span = max(2, int(centre * (2 ** (30 / 1200) - 1)))
+        lo, hi = int(centre) - span, int(centre) + span + 1
+        if lo < 1 or hi >= len(spec) - 1:
+            break
+        i = lo + int(np.argmax(spec[lo:hi]))
+        a, b, c = logm[i - 1], logm[i], logm[i + 1]
+        denom = a - 2 * b + c
+        delta = 0.5 * (a - c) / denom if denom < 0 else 0.0
+        w = h * spec[i]
+        est += w * (i + delta) * bin_hz / h
+        wsum += w
+    return est / wsum if wsum > 0 else f0
+
+
+def track_shs(
+    x: np.ndarray, sr: int, n_frames: int, warp: Warp | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Subharmonic summation on the warped copy; ``(f0, confidence)`` per onset-grid frame.
+
+    The confidence lies in 0 to 1 (:func:`shs_confidence` of the harmonic contrast) and a frame
+    is voiced when it is at least 0.5. Frames before ``TRACK_START_MS`` are NaN (confidence 0).
+    """
+    warp = warp or estimate_warp(x, sr, n_frames)
+    y = _resample(_analysis_part(x, sr, warp.start_ms), sr, SHS_SR)
+    if len(y) < int(0.02 * SHS_SR):
+        return _empty(n_frames)
+    yw, t, u = warp.apply(y, SHS_SR)
+    yw = _normalise_level(yw, SHS_SR, warp.f_ref)
+    hop = int(SHS_SR * HOP_MS / 1000)
+    win = int(np.clip(round(PYIN_PERIODS * SHS_SR / warp.f_ref / 2) * 2, SHS_WIN, 2 * SHS_WIN))
+    fw, contrast = _shs_pass(yw, hop, int(len(yw) / hop) + 2, win, FMIN, clamp_start=True)
+    f, c = _unwarp(fw, shs_confidence(contrast), HOP_MS, warp, grid(n_frames), t, u)
+    return np.where(c >= 0.5, f, np.nan), c
+
+
+# --------------------------------------------------------------------------- PESTO
+
+
+@lru_cache(maxsize=1)
+def _pesto_model() -> Any:
+    import pesto  # optional heavy dependency (torch); weights ship inside the pinned wheel
+    import torch
+
+    torch.set_num_threads(1)
+    model = pesto.load_model("mir-1k_g7", step_size=HOP_MS / PESTO_FACTOR, sampling_rate=16000)
+    if abs(model.hop_size - HOP_MS / PESTO_FACTOR) > 1e-6:
+        raise RuntimeError("PESTO hop is not an integer number of samples")
+    model.eval()
+    return model
+
+
+def pesto_available() -> bool:
+    """True if PESTO and torch import and the model loads."""
+    try:
+        _pesto_model()
+    except Exception as exc:
+        LOG.warning("PESTO unavailable: %s", type(exc).__name__)
+        return False
+    return True
+
+
+def _pesto_raw(y: np.ndarray, n_frames: int) -> tuple[np.ndarray, np.ndarray]:
+    """PESTO on ``y`` sampled at ``16000 / PESTO_FACTOR``; real Hz and confidence per 5 ms frame."""
+    import torch
+
+    model = _pesto_model()
+    virtual_sr = 16000 / PESTO_FACTOR
+    need = max(int(n_frames * HOP_MS / 1000 * virtual_sr) + 1, PESTO_MIN_SAMPLES)
+    y = np.concatenate([y.astype(np.float32), np.zeros(max(0, need - len(y)), dtype=np.float32)])
+    with torch.inference_mode():
+        out = model(torch.from_numpy(np.ascontiguousarray(y)), convert_to_freq=True, return_activations=False)
+    f0 = _fit_len(out[0].numpy() / PESTO_FACTOR, n_frames) * 2.0 ** (-PESTO_HALF_BIN_ST / 12)
+    conf = np.clip(np.nan_to_num(_fit_len(out[1].numpy(), n_frames, 0.0)), 0.0, 1.0)
+    return np.where((conf >= PESTO_CONF) & (f0 <= PESTO_MAX_HZ) & (f0 >= FMIN), f0, np.nan), conf
+
+
+def track_pesto(
+    x: np.ndarray, sr: int, n_frames: int, warp: Warp | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """PESTO on the warped copy at a virtual pitch shift of ``PESTO_FACTOR``; ``(f0, confidence)``.
+
+    Frames before ``TRACK_START_MS`` are NaN (confidence 0); a frame is voiced (and confident)
+    when its confidence is at least ``PESTO_CONF``.
+    """
+    warp = warp or estimate_warp(x, sr, n_frames)
+    virtual_sr = 16000 / PESTO_FACTOR
+    y = _resample(_analysis_part(x, sr, warp.start_ms), sr, virtual_sr)
+    if len(y) < int(0.02 * virtual_sr):
+        return _empty(n_frames)
+    yw, t, u = warp.apply(y, virtual_sr)
+    yw = _normalise_level(yw, virtual_sr, warp.f_ref)
+    fw, cw = _pesto_raw(yw, int(len(yw) / virtual_sr * 1000 / HOP_MS) + 2)
+    edge = grid(len(fw)) < FADE_IN_MS + PESTO_EDGE_PERIODS * 1000.0 / warp.f_ref  # padding dominates
+    fw, cw = np.where(edge, np.nan, fw), np.where(edge, 0.0, cw)
+    f, c = _unwarp(fw, cw, HOP_MS, warp, grid(n_frames), t, u)
+    return np.where(c >= PESTO_CONF, f, np.nan), c
+
+
+# --------------------------------------------------------------------------- consensus and fit
+
+
+@dataclass
+class PitchResult:
+    """Per-frame pitch (MIDI; NaN where rejected and before ``TRACK_START_MS``) and fitted envelope.
+
+    ``midi`` is the consensus curve, exactly the frames the envelope is fitted on;
+    ``confidence`` is the mean tracker confidence on accepted frames and 0 elsewhere;
+    ``rejected`` marks frames with at least two voiced trackers that disagree.
+    """
+
+    t_ms: np.ndarray
+    midi: np.ndarray
+    confidence: np.ndarray
+    raw: dict[str, np.ndarray]
+    features: dict[str, float]
+    rejected: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=bool))
+
+
+def consensus(
+    estimates: list[np.ndarray], strict_two: bool, precise: int | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Combine tracker f0 arrays (NaN = unvoiced).
+
+    Agreement decides whether a frame is accepted; the reported value is the estimate of the
+    ``precise`` tracker when it is voiced, else the median.
+
+    Returns
+    -------
+    tuple
+        Consensus MIDI (NaN if rejected), number of voiced trackers, and a boolean "all trackers
+        voiced and agreeing" mask.
+    """
+    m = np.vstack([hz_to_midi(e) for e in estimates])
+    voiced = np.isfinite(m)
+    n_voiced = voiced.sum(axis=0)
+    spread = np.nanmax(np.where(voiced, m, -np.inf), axis=0) - np.nanmin(np.where(voiced, m, np.inf), axis=0)
+    limit = (AGREE_CENTS_TWO_WAY if strict_two else AGREE_CENTS) / SEMITONE_CENTS
+    need = len(estimates) if strict_two else 2
+    ok = (n_voiced >= need) & (spread <= limit)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(np.where(voiced, m, np.nan), axis=0)
+    if precise is not None:
+        med = np.where(voiced[precise], m[precise], med)
+    all_agree = ok & (n_voiced == len(estimates))
+    return np.where(ok, med, np.nan), n_voiced, all_agree
+
+
+def envelope_model(t: np.ndarray, end: float, drop: float, tau: float, curv: float) -> np.ndarray:
+    """Stretched exponential pitch envelope in semitones: ``end + drop * exp(-(t / tau) ** curv)``."""
+    return end + drop * np.exp(-((np.maximum(t, 0.0) / tau) ** curv))
+
+
+def _fit_stretched(
+    t: np.ndarray, m: np.ndarray, free_curvature: bool, loss: str = "linear", min_drop: float = -12.0
+) -> tuple[np.ndarray, float] | None:
+    """Least-squares envelope in semitones (curvature fixed at 1 unless ``free_curvature``).
+
+    Several time-constant starts; each initial drop extrapolates the first frame back to the
+    onset. Returns ``(end, drop, tau, curvature)`` and the RMS error in semitones.
+    """
+    if len(t) < WARP_MIN_FRAMES:
+        return None
+    end0 = float(np.median(m[-max(3, len(m) // 5) :]))
+    lo_end = max(0.0, float(m.min()) - 2.0)
+    hi_end = min(127.0, float(m.max()) + 0.5)
+    end0 = float(np.clip(end0, lo_end + 1e-6, hi_end - 1e-6))
+    best: tuple[np.ndarray, float] | None = None
+    best_cost = np.inf
+    for tau0 in (8.0, 20.0, 40.0, 80.0, 200.0):
+        drop0 = float(np.clip((m[0] - end0) * np.exp(t[0] / tau0), 0.5, 60.0))
+        x0 = [end0, drop0, tau0] + ([1.0] if free_curvature else [])
+        lo = [lo_end, min_drop, 1.0] + ([0.3] if free_curvature else [])
+        hi = [hi_end, 72.0, FIT_MAX_TAU_MS] + ([3.0] if free_curvature else [])
+
+        def resid(p: np.ndarray) -> np.ndarray:
+            return envelope_model(t, p[0], p[1], p[2], p[3] if free_curvature else 1.0) - m
+
+        try:
+            res = least_squares(resid, x0=x0, bounds=(lo, hi), loss=loss, f_scale=0.3, x_scale="jac")
+        except ValueError:
+            continue
+        if res.cost < best_cost:
+            best_cost = float(res.cost)
+            best = (np.asarray(res.x, dtype=np.float64), float(np.sqrt(np.mean(resid(res.x) ** 2))))
+    if best is None:
+        return None
+    p = best[0] if free_curvature else np.r_[best[0], 1.0]
+    return p, best[1]
+
+
+def fit_envelope(t: np.ndarray, m: np.ndarray) -> dict[str, float]:
+    """Fit the pitch envelope on tracked frames from ``TRACK_START_MS``, extrapolated to the onset.
+
+    A pure exponential in semitones (curvature 1) is fitted first; the free curvature is kept
+    only when it cuts the RMS error to ``FIT_CURV_GAIN`` of it and by ``FIT_CURV_MIN_CENTS``.
+    Frames before ``TRACK_START_MS`` are ignored even if present (old cached curves).
+
+    Returns start/end (Hz and MIDI), drop (semitones), time constant (ms), curvature, the time
+    to settle within one semitone of the end, and the RMS fit error in cents. A fit is only kept
+    (``pitch_fit_ok``) when the envelope settles before the last tracked frame plus
+    ``FIT_SETTLE_SLACK_MS`` (the end note is then identified by the data).
+    """
+    t = np.asarray(t, dtype=np.float64)
+    m = np.asarray(m, dtype=np.float64)
+    sel = np.isfinite(m) & (t >= TRACK_START_MS)
+    t, m = t[sel], m[sel]
+    nan = float("nan")
+    out = {
+        "pitch_fit_ok": 0.0,
+        "pitch_start_midi": nan,
+        "pitch_end_midi": nan,
+        "pitch_start_hz": nan,
+        "pitch_end_hz": nan,
+        "pitch_drop_st": nan,
+        "pitch_tau_ms": nan,
+        "pitch_curvature": nan,
+        "pitch_settle_ms": nan,
+        "pitch_fit_rmse_cents": nan,
+        "pitch_fit_frames": float(len(t)),
+        "pitch_first_ms": float(t[0]) if len(t) else nan,
+    }
+    if len(t) < FIT_MIN_FRAMES:
+        return out
+    fixed = _fit_stretched(t, m, free_curvature=False)
+    free = _fit_stretched(t, m, free_curvature=True)
+    fit = fixed
+    if free is not None and (
+        fixed is None
+        or (
+            free[1] <= FIT_CURV_GAIN * fixed[1]
+            and (fixed[1] - free[1]) * SEMITONE_CENTS >= FIT_CURV_MIN_CENTS
+        )
+    ):
+        fit = free
+    if fit is None:
+        return out
+    end, drop, tau, curv = (float(v) for v in fit[0])
+    settle = tau * np.log(abs(drop)) ** (1.0 / curv) if abs(drop) > 1.0 else 0.0
+    if settle > t[-1] + FIT_SETTLE_SLACK_MS:
+        return out
+    out.update(
+        pitch_fit_ok=1.0,
+        pitch_start_midi=end + drop,
+        pitch_end_midi=end,
+        pitch_start_hz=float(midi_to_hz(end + drop)),
+        pitch_end_hz=float(midi_to_hz(end)),
+        pitch_drop_st=drop,
+        pitch_tau_ms=tau,
+        pitch_curvature=curv,
+        pitch_settle_ms=float(settle),
+        pitch_fit_rmse_cents=fit[1] * SEMITONE_CENTS,
+    )
+    return out
+
+
+def extend_sweep(midi: np.ndarray, zc_midi: np.ndarray, t: np.ndarray, skip_ms: float) -> np.ndarray:
+    """Legacy zero-crossing sweep extension (D-031). Not used by :func:`track_pitch` since D-178.
+
+    Kept only so the shared unit test of its stopping rule still imports; it never fills a frame
+    before ``TRACK_START_MS``.
+    """
+    out = np.full_like(midi, np.nan)
+    tol = AGREE_CENTS / SEMITONE_CENTS
+    anchors = [
+        k for k in np.flatnonzero(np.isfinite(midi))[:SWEEP_ANCHOR_SEARCH] if abs(zc_midi[k] - midi[k]) <= tol
+    ]
+    if not anchors:
+        return out
+    k0 = int(anchors[0])
+    prev = midi[k0]
+    for k in range(k0 - 1, -1, -1):
+        if t[k] < max(skip_ms, TRACK_START_MS):
+            break
+        if np.isfinite(midi[k]):
+            prev = midi[k]
+            continue
+        if not np.isfinite(zc_midi[k]):
+            break
+        step = zc_midi[k] - prev
+        if step > SWEEP_MAX_STEP_ST or step < -SWEEP_MAX_FALL_ST:
+            break
+        out[k] = zc_midi[k]
+        prev = zc_midi[k]
+    return out
+
+
+def track_pitch(
+    x: np.ndarray,
+    sr: int,
+    onset: int,
+    end: int,
+    skip_ms: float,
+    tail_start_ms: float,
+    use_pesto: bool = True,
+) -> PitchResult:
+    """Run the trackers between ``onset`` and ``end`` and build the consensus curve.
+
+    Parameters
+    ----------
+    x : numpy.ndarray
+        Mono signal at ``sr``.
+    sr : int
+        Sample rate (48 kHz).
+    onset, end : int
+        Analysis span in samples.
+    skip_ms : float
+        Tok length: analysis windows start at :func:`context_start` (15 to 30 ms, never inside
+        the tok); frames are tracked from ``TRACK_START_MS`` whatever the tok length.
+    tail_start_ms : float
+        Punch/tail boundary, used to report agreement on the tail.
+    use_pesto : bool
+        Include the neural tracker (otherwise two trackers and the stricter rule).
+    """
+    seg = np.asarray(x[onset:end], dtype=np.float64)
+    seg = np.where(np.isfinite(seg), seg, 0.0)
+    n_frames = max(1, int(len(seg) / sr * 1000 / HOP_MS))
+    t = grid(n_frames)
+    warp = estimate_warp(seg, sr, n_frames, context_start(skip_ms))
+    raw: dict[str, np.ndarray] = {}
+    conf: dict[str, np.ndarray] = {}
+    raw["pyin"], conf["pyin"] = track_pyin(seg, sr, n_frames, warp)
+    raw["shs"], conf["shs"] = track_shs(seg, sr, n_frames, warp)
+    if use_pesto:
+        raw["pesto"], conf["pesto"] = track_pesto(seg, sr, n_frames, warp)
+    hop = int(sr * HOP_MS / 1000)
+    centre = np.clip((np.arange(n_frames) * hop), 0, max(len(seg) - 1, 0))
+    env = 20 * np.log10(
+        np.array([np.sqrt(np.mean(seg[max(0, c - hop) : c + hop] ** 2)) if len(seg) else 0.0 for c in centre])
+        + 1e-12
+    )
+    gate = env >= env.max() + ENERGY_GATE_DB
+    active = gate & (t >= TRACK_START_MS)
+    for key in raw:
+        raw[key] = np.where(active, raw[key], np.nan)
+        conf[key] = np.where(active, np.nan_to_num(conf[key]), 0.0)
+    midi, n_voiced, all_agree = consensus(list(raw.values()), strict_two=not use_pesto, precise=0)
+    accepted = np.isfinite(midi)
+    candidates = active & (n_voiced >= 2)
+    rejected = candidates & ~accepted
+    tail = active & (t >= tail_start_ms)
+    two_plus = tail & (n_voiced >= 2)
+    confidence = np.where(accepted, np.mean(list(conf.values()), axis=0), 0.0)
+    feats = fit_envelope(t, midi)
+    tail_sel = accepted & (t >= max(tail_start_ms, feats.get("pitch_settle_ms") or 0.0))
+    if not tail_sel.any():
+        tail_sel = accepted & (t >= tail_start_ms)
+    tail_midi = float(np.median(midi[tail_sel])) if tail_sel.any() else float("nan")
+    feats.update(
+        pitch_tail_midi=tail_midi,
+        pitch_tail_hz=float(midi_to_hz(tail_midi)) if np.isfinite(tail_midi) else float("nan"),
+        pitch_tail_frames=float(tail.sum()),
+        pitch_accept_rate_tail=float(accepted[tail].mean()) if tail.any() else float("nan"),
+        pitch_agree_rate_tail=float(accepted[two_plus].mean()) if two_plus.any() else float("nan"),
+        pitch_all3_rate_tail=float(all_agree[tail].mean()) if tail.any() and use_pesto else float("nan"),
+        pitch_rejected_frames=float(rejected.sum()),
+        pitch_rejected_ratio=float(rejected[candidates].mean()) if candidates.any() else float("nan"),
+        pitch_trackers=float(len(raw)),
+        pitch_sweep_frames=0.0,  # D-178: no zero-crossing sweep extension; column kept for the report
+    )
+    for t_probe in (30, 50, 100, 200):
+        k = int(t_probe / HOP_MS)
+        feats[f"pitch_midi_{t_probe}ms"] = (
+            float(midi[k]) if k < n_frames and np.isfinite(midi[k]) else float("nan")
+        )
+    return PitchResult(t_ms=t, midi=midi, confidence=confidence, raw=raw, features=feats, rejected=rejected)

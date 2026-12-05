@@ -224,3 +224,98 @@ def test_id_map_index_is_fast_on_a_large_map(
     )
     assert "id-map-path" in rules(hit)
     assert time.perf_counter() - start < 10
+
+
+def _png(*chunks: tuple[bytes, bytes]) -> bytes:
+    """A 1x1 grey PNG with extra chunks (type, body) placed before the image data."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = zlib.crc32(kind + body) & 0xFFFFFFFF
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    image = zlib.compress(b"\x00\x80")
+    extra = b"".join(chunk(kind, body) for kind, body in chunks)
+    return (
+        ps.PNG_SIGNATURE
+        + chunk(b"IHDR", header)
+        + extra
+        + chunk(b"IDAT", image)
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_clean_png_passes() -> None:
+    assert ps.scan_file("docs/img/a.png", _png(), None, DENY) == []
+    assert ps.png_text_chunks(_png()) == []
+
+
+def test_png_text_chunk_with_a_pack_name_is_flagged_uncompressed() -> None:
+    blob = _png((b"tEXt", b"Comment\x00from Fake Pack Name Vol 3"))
+    assert [k for k, _ in ps.png_text_chunks(blob)] == ["tEXt"]
+    found = ps.scan_file("docs/img/a.png", blob, None, DENY)
+    assert found and all(
+        f.rule.startswith(("private-name", "png-text-private-name")) for f in found
+    )
+
+
+def test_png_text_chunk_with_a_pack_name_is_flagged_when_compressed() -> None:
+    """zTXt and iTXt text is deflate-compressed: a raw byte search cannot see it, the chunk parser can."""
+    import zlib
+
+    text = b"made from Fake Pack Name Vol 3 and C:\\Users\\someone\\kick.wav"
+    ztxt = _png((b"zTXt", b"Source\x00\x00" + zlib.compress(text)))
+    assert b"fake pack name" not in ztxt.lower()  # invisible to the byte search
+    itxt = _png((b"iTXt", b"Source\x00\x01\x00\x00\x00" + zlib.compress(text)))
+    itxt_plain = _png((b"iTXt", b"Source\x00\x00\x00en\x00Quelle\x00" + text))
+    for blob, kind in ((ztxt, "zTXt"), (itxt, "iTXt")):
+        assert [k for k, _ in ps.png_text_chunks(blob)] == [kind]
+        found = rules(ps.scan_file("docs/img/a.png", blob, None, DENY))
+        assert "png-text-private-name" in found, kind
+        assert "png-text-absolute-path" in found, kind
+    assert [k for k, _ in ps.png_text_chunks(itxt_plain)] == ["iTXt"]
+    assert rules(
+        ps.scan_file("docs/img/a.png", itxt_plain, None, DENY)
+    )  # the byte search already sees it
+
+
+def test_png_text_chunk_with_the_library_root_is_flagged() -> None:
+    import zlib
+
+    blob = _png((b"zTXt", b"Source\x00\x00" + zlib.compress(ROOT.encode("latin-1"))))
+    assert "png-text-library-root" in rules(
+        ps.scan_file("docs/img/a.png", blob, ROOT, [])
+    )
+
+
+def test_malformed_png_chunks_do_not_crash_the_scan() -> None:
+    bad = (
+        ps.PNG_SIGNATURE + b"\x00\x00\x00\x20zTXt" + b"Source\x00\x00not deflate"
+    )  # truncated, not zlib
+    assert ps.png_text_chunks(bad)[0][0] == "zTXt"
+    assert isinstance(ps.scan_file("docs/img/a.png", bad, None, DENY), list)
+    assert ps.png_text_chunks(ps.PNG_SIGNATURE) == []
+
+
+def test_windows_path_inside_a_json_string_is_flagged() -> None:
+    """json.dumps doubles the backslashes, which hid drive paths from the raw text check."""
+    import json
+
+    data = json.dumps({"notes": "see C:\\Users\\someone\\Packs\\Kick 01.wav"}).encode()
+    assert "absolute-path" in rules(ps.scan_file("data/targets/x.json", data, None, []))
+    assert (
+        ps.scan_file(
+            "data/targets/x.json",
+            json.dumps({"a": "side/mid 60-120"}).encode(),
+            None,
+            [],
+        )
+        == []
+    )
+    named = json.dumps({"k": "Fake Pack Name Vol 3"}).encode()
+    assert "private-name" in rules(
+        ps.scan_file("data/targets/x.json", named, None, DENY)
+    )
+    assert isinstance(ps.scan_file("data/targets/x.json", b"{not json", None, []), list)

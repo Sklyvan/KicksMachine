@@ -10,7 +10,7 @@ import pytest
 from kicklab.cli import build_parser, main
 
 SUBCOMMANDS = ["info", "scan", "classify", "analyze", "targets", "fit", "report"]
-STUBS = ["analyze", "targets", "fit", "report"]
+STUBS = ["fit"]  # the other P2 commands are implemented (milestone 2)
 
 
 def test_help_lists_all_subcommands(capsys: pytest.CaptureFixture[str]) -> None:
@@ -40,6 +40,26 @@ def test_stub_subcommands_exit_2_with_message(name: str, caplog: pytest.LogCaptu
     with caplog.at_level(logging.ERROR, logger="kicklab"):
         assert main([name]) == 2
     assert "not implemented" in caplog.text
+
+
+def test_analysis_commands_exit_2_without_their_inputs(
+    layout, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """analyze, targets and report need earlier steps; each fails cleanly and writes nothing."""
+    from kicklab import analysis_report
+
+    monkeypatch.setattr(analysis_report, "load_targets", lambda: {})
+    expected = {
+        "analyze": "run scan and classify first",
+        "targets": "run `kicklab analyze` first",
+        "report": "run `kicklab targets` first",
+    }
+    for name, message in expected.items():
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="kicklab"):
+            assert main([name]) == 2, name
+        assert message in caplog.text, name
+    assert not layout.private.exists()
 
 
 def test_parser_registers_every_subcommand() -> None:
