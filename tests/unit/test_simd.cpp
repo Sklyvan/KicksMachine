@@ -167,3 +167,148 @@ TEST_CASE("flushDenormal keeps normal values and flushes tiny ones", "[simd]") {
     CHECK(simd::flushDenormal(1.0e-40f) == 0.0f); // subnormal input
     CHECK(simd::flushDenormal(0.0f) == 0.0f);
 }
+
+namespace {
+
+/// Clears FTZ and DAZ for the scope (the opposite of ScopedNoDenormals), so a subnormal costs full
+/// price and stays visible. The kernels hold no guard (D-189): this is how a bare call runs.
+class ScopedFlushBitsCleared {
+public:
+    ScopedFlushBitsCleared() noexcept {
+        if constexpr (fpenv::kAvailable) {
+            previous_ = fpenv::read();
+            fpenv::write(previous_ & ~fpenv::kFlushBits);
+        }
+    }
+    ~ScopedFlushBitsCleared() noexcept {
+        if constexpr (fpenv::kAvailable) fpenv::write(previous_);
+    }
+    ScopedFlushBitsCleared(const ScopedFlushBitsCleared&) = delete;
+    ScopedFlushBitsCleared& operator=(const ScopedFlushBitsCleared&) = delete;
+
+private:
+    fpenv::Word previous_{};
+};
+
+/// Smallest magnitude a flushed state can hold apart from exact zero (D-051): (x + 1e-20) - 1e-20
+/// rounds to multiples of the ulp of 1e-20, about 8.1e-28 in float and 1.5e-36 in double. The
+/// thresholds sit an order of magnitude below; without the flush the states decay through them
+/// (mutation results in D-189).
+constexpr float kFloatStateFloor = 1.0e-28f;
+constexpr double kDoubleStateFloor = 1.0e-37;
+
+template <class T>
+bool belowFloor(T v, T floor) {
+    return v != T(0) && std::abs(v) < floor;
+}
+
+/// Noise burst of `burst` samples, then silence up to `len`: the tail decays on the states alone.
+std::vector<float> burstThenSilence(std::size_t len, std::size_t burst, unsigned seed) {
+    auto x = noise(len, 1.0f, seed);
+    std::fill(x.begin() + static_cast<std::ptrdiff_t>(burst), x.end(), 0.0f);
+    return x;
+}
+
+} // namespace
+
+TEST_CASE("Kernels: allpass cascade state flush holds with FTZ/DAZ off (bare kernel, every path)", "[simd][denormals]") {
+    // D-051 / D-189: processCascade holds no ScopedNoDenormals, so its add-subtract flush is the
+    // only thing keeping the double states (and the float output) off the subnormal range when it
+    // runs bare. A 0.1 s burst, then 5 s of decay; after every block, no state may be subnormal
+    // or below the flush floor, and no output may be subnormal or below the float floor (the
+    // D-175 output flush). Sections decay fast enough (slowest: 0.01 cycles per sample, Q 4) that
+    // an unflushed state crosses every threshold within the run.
+    ScopedFlushBitsCleared flushOff;
+    constexpr std::size_t kSections = 8, kBurst = 4800, kLen = kBurst + 240000, kBlk = 256;
+    simd::AllpassCascade proto;
+    proto.active = kSections;
+    proto.padded = simd::padToGroup(kSections);
+    for (std::size_t i = 0; i < kSections; ++i) {
+        const double f = 0.01 * std::pow(8.0, static_cast<double>(i) / (kSections - 1)); // 0.01 to 0.08
+        const double q = 0.7 + 3.3 * static_cast<double>(i % 4) / 3.0;                    // 0.7 to 4
+        const double g = std::tan(std::numbers::pi * f), k = 1.0 / q;
+        const double a1 = 1.0 / (1.0 + g * (g + k));
+        proto.a1[i] = a1;
+        proto.a2[i] = g * a1;
+        proto.a3[i] = g * g * a1;
+        proto.k2[i] = 2.0 * k;
+    }
+    for (auto p : simd::kAllPaths) {
+        if (!simd::isAvailable(p)) continue;
+        auto c = std::make_unique<simd::AllpassCascade>(proto);
+        auto x = burstThenSilence(kLen, kBurst, 41u);
+        std::size_t subOut = 0, lowOut = 0, subState = 0, lowState = 0, nonZeroOut = 0;
+        for (std::size_t i = 0; i < kLen; i += kBlk) {
+            const std::size_t n = std::min(kBlk, kLen - i);
+            simd::processCascade(p, *c, x.data() + i, n);
+            for (std::size_t j = i; j < i + n; ++j) {
+                subOut += std::fpclassify(x[j]) == FP_SUBNORMAL;
+                lowOut += belowFloor(x[j], kFloatStateFloor);
+                nonZeroOut += i >= kBurst && x[j] != 0.0f;
+            }
+            for (std::size_t s = 0; s < kSections; ++s) {
+                for (double v : {c->ic1[s], c->ic2[s]}) {
+                    subState += std::fpclassify(v) == FP_SUBNORMAL;
+                    lowState += belowFloor(v, kDoubleStateFloor);
+                }
+            }
+        }
+        INFO("path " << simd::name(p) << ": subnormal outputs " << subOut << ", outputs below the float floor " << lowOut
+                     << ", subnormal states " << subState << ", states below the double floor " << lowState);
+        CHECK(subOut == 0);
+        CHECK(lowOut == 0);
+        CHECK(subState == 0);
+        CHECK(lowState == 0);
+        CHECK(nonZeroOut > 0); // the decay was observed, not skipped
+    }
+}
+
+TEST_CASE("Kernels: SVF bank state flush holds with FTZ/DAZ off (bare kernel, every path)", "[simd][denormals]") {
+    // D-051 / D-189: processSvfBank holds no guard either. 16 band-passes (0.005 to 0.05 cycles per
+    // sample, Q 2 to 10), a 0.1 s burst, then 3 s of decay: after every block no float state may be
+    // subnormal or below the flush floor, and no partial sum may be subnormal.
+    ScopedFlushBitsCleared flushOff;
+    constexpr std::size_t kCount = 16, kBurst = 4800, kLen = kBurst + 144000, kBlk = 256;
+    simd::SvfBank proto;
+    proto.padded = simd::padToGroup(kCount);
+    for (std::size_t i = 0; i < kCount; ++i) {
+        const double f = 0.005 * std::pow(10.0, static_cast<double>(i) / (kCount - 1)); // 0.005 to 0.05
+        const double q = 2.0 + 8.0 * static_cast<double>(i % 5) / 4.0;                    // 2 to 10
+        const double g = std::tan(std::numbers::pi * f), k = 1.0 / q;
+        const double a1 = 1.0 / (1.0 + g * (g + k));
+        proto.a1[i] = static_cast<float>(a1);
+        proto.a2[i] = static_cast<float>(g * a1);
+        proto.a3[i] = static_cast<float>(g * g * a1);
+        proto.gain[i] = static_cast<float>(k);
+    }
+    const auto x = burstThenSilence(kLen, kBurst, 43u);
+    for (auto p : simd::kAllPaths) {
+        if (!simd::isAvailable(p)) continue;
+        auto b = std::make_unique<simd::SvfBank>(proto);
+        std::vector<float> acc(kBlk * simd::kGroup);
+        std::size_t subAcc = 0, subOut = 0, subState = 0, lowState = 0, nonZeroOut = 0;
+        for (std::size_t i = 0; i < kLen; i += kBlk) {
+            const std::size_t n = std::min(kBlk, kLen - i);
+            simd::processSvfBank(p, *b, x.data() + i, n, acc.data());
+            for (std::size_t j = 0; j < n * simd::kGroup; ++j) subAcc += std::fpclassify(acc[j]) == FP_SUBNORMAL;
+            for (std::size_t j = 0; j < n; ++j) {
+                const float y = simd::reduceGroup(&acc[j * simd::kGroup]);
+                subOut += std::fpclassify(y) == FP_SUBNORMAL;
+                nonZeroOut += i >= kBurst && y != 0.0f;
+            }
+            for (std::size_t r = 0; r < kCount; ++r) {
+                for (float v : {b->ic1[r], b->ic2[r]}) {
+                    subState += std::fpclassify(v) == FP_SUBNORMAL;
+                    lowState += belowFloor(v, kFloatStateFloor);
+                }
+            }
+        }
+        INFO("path " << simd::name(p) << ": subnormal partial sums " << subAcc << ", subnormal outputs " << subOut
+                     << ", subnormal states " << subState << ", states below the float floor " << lowState);
+        CHECK(subAcc == 0);
+        CHECK(subOut == 0);
+        CHECK(subState == 0);
+        CHECK(lowState == 0);
+        CHECK(nonZeroOut > 0);
+    }
+}

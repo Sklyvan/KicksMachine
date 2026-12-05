@@ -9,6 +9,7 @@
 #include "dsp/ResonatorBank.h"
 #include "dsp/RingModulator.h"
 #include "dsp/Simd.h"
+#include "dsp/SimdKernels.h"
 #include "dsp/Silence.h"
 #include "ResponseUtils.h"
 
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -274,6 +276,34 @@ TEST_CASE("Feedback tails: disperser tail reaches exact zero and leaves downstre
             const auto nonZero = std::count_if(last.begin(), last.end(), [](float v) { return v != 0.0f; });
             CHECK(nonZero == 0);
 
+            // The same last second through the bare SVF bank kernel (no ScopedNoDenormals, D-189),
+            // with 32-resonator coefficients: since ResonatorBank::process holds the guard, only
+            // this call still sees a residue the disperser leaves (D-175 downstream floor).
+            {
+                ResonatorSettings s;
+                s.noteHz = 55.0f;
+                s.count = ResonatorBank::kMaxResonators;
+                s.decay = 1.0f;
+                auto design = std::make_unique<ResonatorDesign>();
+                ResonatorBank::design(s, row.sr, *design, false);
+                auto kernel = std::make_unique<simd::SvfBank>();
+                kernel->padded = design->padded;
+                std::copy(std::begin(design->a1), std::end(design->a1), std::begin(kernel->a1));
+                std::copy(std::begin(design->a2), std::end(design->a2), std::begin(kernel->a2));
+                std::copy(std::begin(design->a3), std::end(design->a3), std::begin(kernel->a3));
+                std::copy(std::begin(design->gain), std::end(design->gain), std::begin(kernel->gain));
+                std::vector<float> acc(block * simd::kGroup);
+                std::size_t subnormalAcc = 0;
+                for (std::size_t i = 0; i < last.size(); i += block) {
+                    const std::size_t n = std::min(block, last.size() - i);
+                    simd::processSvfBank(p, *kernel, last.data() + i, n, acc.data());
+                    subnormalAcc += static_cast<std::size_t>(std::count_if(
+                        acc.begin(), acc.begin() + static_cast<std::ptrdiff_t>(n * simd::kGroup),
+                        [](float v) { return std::fpclassify(v) == FP_SUBNORMAL; }));
+                }
+                CHECK(subnormalAcc == 0);
+            }
+
             ResonatorBank bank;
             bank.prepare(row.sr, static_cast<int>(block));
             bank.setSimdPath(p);
@@ -318,4 +348,90 @@ TEST_CASE("Silence helper: threshold test, never exact zero (D-051 correction)",
     CHECK_FALSE(isSilent(x.data(), x.size(), 1.0f));
     x[20] = std::numeric_limits<float>::infinity();
     CHECK_FALSE(isSilent(x.data(), x.size(), 1.0f));
+}
+
+namespace {
+
+/// Tail floor of the D-051 flush, seen through the guarded process(): with FTZ/DAZ on (the guard
+/// of D-154 / D-189) the hardware only clears values below about 1.2e-38, so without the flush
+/// a tail decays through every value down there; with it, the states are multiples of about
+/// 8.1e-28 and the tail rests on a limit cycle or on zero. Validated by mutation (D-189): with
+/// the flushes, the smallest non-zero tail sample over the settings below is 2.0e-28 (comb) and
+/// 4.9e-29 (phaser); without them, thousands of samples fall below 1e-30 in every setting.
+constexpr float kTailFloor = 1.0e-30f;
+
+struct TailFloor {
+    std::size_t belowFloor = 0; // non-zero samples under kTailFloor
+    float smallest = std::numeric_limits<float>::infinity(); // smallest non-zero magnitude
+};
+
+TailFloor tailFloor(const std::vector<float>& y, std::size_t from) {
+    TailFloor t;
+    for (std::size_t i = from; i < y.size(); ++i) {
+        const float a = std::abs(y[i]);
+        if (a == 0.0f) continue;
+        t.smallest = std::min(t.smallest, a);
+        t.belowFloor += a < kTailFloor;
+    }
+    return t;
+}
+
+} // namespace
+
+TEST_CASE("Feedback tails: comb and phaser rest on the flush floor while the guard is held", "[numerics][tails]") {
+    // D-189 keeps the D-051 flush next to the guard. The guard alone hides subnormals, so the
+    // FTZ-off checks above pass without the flush; this one does not: a 0.1 s burst, 12 s of
+    // decay through process() (which holds the guard), and no non-zero tail sample under
+    // kTailFloor. The comb runs at a whole-sample delay (Thiran and Lagrange weights 0 and 1), so
+    // its output is an exact sum of flushed states and its floor is not blurred by interpolation.
+    constexpr std::size_t kBurst = 4800, kLen = 12 * 48000, kBlk = 256;
+    auto burst = [] {
+        auto x = noise(kLen, 1.0f, 5u);
+        std::fill(x.begin() + static_cast<std::ptrdiff_t>(kBurst), x.end(), 0.0f);
+        return x;
+    };
+    for (float fb : {0.5f, 0.8f, CombFilter::kMaxFeedback}) {
+        for (bool negative : {false, true}) {
+            for (bool modulated : {false, true}) {
+                CombFilter c;
+                c.prepare(kSr, static_cast<int>(kBlk));
+                c.setNoteHz(110.0f);
+                c.setDelaySamples(400.0);
+                c.setFeedback(fb);
+                c.setNegativePolarity(negative);
+                c.setMix(0.5f);
+                c.reset();
+                auto x = burst();
+                const std::vector<float> delay(kBlk, 400.0f);
+                for (std::size_t i = 0; i < kLen; i += kBlk) {
+                    if (modulated) c.processModulated(x.data() + i, delay.data(), kBlk);
+                    else c.process(x.data() + i, kBlk);
+                }
+                const auto t = tailFloor(x, kBurst);
+                INFO("comb feedback " << fb << (negative ? " negative" : " positive")
+                                      << (modulated ? " modulated" : " static") << ": " << t.belowFloor
+                                      << " tail samples below the floor, smallest " << t.smallest);
+                CHECK(t.belowFloor == 0);
+                CHECK(t.smallest < 1.0e-20f); // the decay reached the floor region
+            }
+        }
+    }
+    for (float r : {0.0f, 0.5f, 0.9f}) {
+        for (int stages : {2, 6, 12}) {
+            Phaser p;
+            p.prepare(kSr, static_cast<int>(kBlk));
+            p.setStages(stages);
+            p.setFrequency(300.0f);
+            p.setResonance(r);
+            p.setMix(0.5f);
+            p.reset();
+            auto x = burst();
+            for (std::size_t i = 0; i < kLen; i += kBlk) p.process(x.data() + i, kBlk);
+            const auto t = tailFloor(x, kBurst);
+            INFO("phaser resonance " << r << " stages " << stages << ": " << t.belowFloor
+                                     << " tail samples below the floor, smallest " << t.smallest);
+            CHECK(t.belowFloor == 0);
+            CHECK(t.smallest < 1.0e-20f);
+        }
+    }
 }
