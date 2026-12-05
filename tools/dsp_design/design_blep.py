@@ -96,7 +96,7 @@ def main() -> None:
     resp = np.abs(response(nus))
     stop48 = 20.0 * np.log10(resp[nus >= 28.0 / 48.0].max())
     stop441 = 20.0 * np.log10(resp[nus >= 24.1 / 44.1].max())
-    pass_txt = ", ".join(f"{hz / 1000:.0f} kHz {db:+.2f} dB" for hz, db in zip(pass_hz, pass_db))
+    pass_txt = ", ".join(f"{hz / 1000:.0f} kHz {db:+.2f} dB" for hz, db in zip(pass_hz, pass_db, strict=True))
     print(f"passband at 48 kHz: {pass_txt}")
     print(f"stopband: from 28 kHz at 48 kHz {stop48:.1f} dB, from 24.1 kHz at 44.1 kHz {stop441:.1f} dB")
     print(f"R(0) = {r[0]:.12f}, R(W) = {r[-1]:.3e}, Q(0) = {q[0]:.12f}, Q(W) = {q[-1]:.3e}")

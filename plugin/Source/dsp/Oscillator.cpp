@@ -34,19 +34,19 @@ inline double blepResidual(double x) noexcept {
 /// Band-limited ramp corner minus the ideal corner, per unit slope change (even in x).
 inline double blampResidual(double x) noexcept { return lookup(blep::kBlampResidual, std::abs(x)); }
 
-/// Phase increment dt (cycles per sample), its reciprocal and the residual reach W dt (cycles).
+/// Phase increment dt (cycles per sample) and the residual reach W dt (cycles).
 struct Increment {
     double dt;
-    double inv;
     double reach;
 };
 
-inline Increment makeIncrement(double dt) noexcept { return {dt, dt > 0.0 ? 1.0 / dt : 0.0, kHalfWidth * dt}; }
+inline Increment makeIncrement(double dt) noexcept { return {dt, kHalfWidth * dt}; }
 
 /// Sum of residual((s - j) / dt) over every integer j with |s - j| < W dt, where s is the phase
 /// minus the discontinuity's phase, in (-1, 1). Stateless: past and upcoming discontinuities are
 /// both placed from the current phase and increment, so the result is a smooth function of
-/// (phase, increment), needs no history and adds no latency (DECISIONS D-195).
+/// (phase, increment), needs no history and adds no latency (DECISIONS D-195). Below fs / 32
+/// (reach < 0.5) most samples have no discontinuity in reach and skip the division.
 template <double (*Residual)(double)>
 inline double residualSum(double s, const Increment& inc) noexcept {
     if (inc.reach < 0.5) {
@@ -54,12 +54,13 @@ inline double residualSum(double s, const Increment& inc) noexcept {
         // s - j is exact (Sterbenz), so its side agrees with the naive waveform's comparison.
         const double j = s >= 0.5 ? 1.0 : (s < -0.5 ? -1.0 : 0.0);
         const double d = s - j;
-        return std::abs(d) < inc.reach ? Residual(d * inc.inv) : 0.0;
+        return std::abs(d) < inc.reach ? Residual(d / inc.dt) : 0.0;
     }
+    const double inv = 1.0 / inc.dt; // dt >= 1/32 here
     double sum = 0.0;
     for (double j = std::ceil(s - inc.reach); j <= s + inc.reach; j += 1.0) {
         const double d = s - j;
-        if (std::abs(d) < inc.reach) sum += Residual(d * inc.inv);
+        if (std::abs(d) < inc.reach) sum += Residual(d * inv);
     }
     return sum;
 }
