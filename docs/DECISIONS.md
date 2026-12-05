@@ -52,6 +52,36 @@ Format: decision, alternatives, why, how to revert. Newest last.
 ## D-007 Attribution policy wins over tool defaults
 - **Decision:** no co-author trailers or "generated with" lines anywhere, as BRIEF rule 0.7 requires, even where the coding tool's defaults would add them. Enforced by `.claude/settings.json`, the commit hooks and `privacy_scan.py --stdin`.
 
+## D-010 Library scan: hashing, ids and cache
+- **Decision:** `kicklab scan` caches rows in `data/private/scan.parquet` keyed by (relative path, size, mtime) and re-reads only changed files. Content hash is blake2b: a cheap head+tail hash for every file, upgraded to a full-file hash for files whose size collides with another file, so identical copies across packs are detected without hashing every byte of unique files. Long paths use the extended-length prefix and files are opened as file objects, so unicode, brackets and 260+ character paths work. Anonymised ids are `ref_` plus 10 hex characters of a salted blake2b of the relative path; the salt lives in `data/private/id_salt.txt`.
+- **Alternatives:** xxhash (extra dependency, no gain here); sequential ids (unstable across rescans).
+- **Why:** BRIEF 3.1 and 2b.
+- **Revert:** n/a.
+
+## D-011 Name rules for kick detection
+- **Decision:** a file is a kick if its name has a strong kick word (kick, kik, bd, bass drum and compounds), or its deepest decisive parent folder has one. A deeper folder with an excluded word (snare, hat, lead, vocal, synth, riser and similar) wins over a shallower kick folder; a kick word in the file name wins over an excluded folder, except vocal-like folders. A kick word next to another instrument word in the same name (kick plus snare, clap, crash, bassline) is "mixed", not a kick. The words bass, sub and midi next to a kick word are ignored (reverse bass kicks, kick roll MIDI renders). FX words (fx, screech, noise, enhancer, resonator-style layers, percussion layers) next to kick context make a `kick_fx`, never an exclusion.
+- **Alternatives:** audio-based detection (out of scope for P2 names pass).
+- **Why:** BRIEF 3.2 and 3.3.
+- **Revert:** edit `tools/config/style_keywords.yaml`.
+
+## D-012 Category rules
+- **Decision:** roll or fill words give `kick_roll`; loop words give `kick_loop`; part words (tick, click, top; tok; punch; tail; crunch; rumble) give `kick_part:<x>` and only count with kick context, so "reverb tail" is not a kick. Folders named after a part inherit it for generic file names. Everything else is `full_kick`. Full kicks longer than 4 s are flagged `long_full_kick` for review. A style word in a short file name without kick context (and no FX or loop word) is a "weak" candidate, the only bucket counted as unclassified.
+- **Alternatives:** treat every style word as a kick signal (floods the candidates with leads and loops).
+- **Why:** keeps unclassified candidates measurable (MILESTONE 1: below 5 percent or clearly not kicks).
+- **Revert:** edit the YAML or `classify.py`.
+
+## D-013 Style mapping
+- **Decision:** styles come from `tools/config/style_keywords.yaml`, seeded with BRIEF section 4 and the BRIEF 3.4 spellings. Names and every parent folder contribute; all matches are kept; the primary style is the most specific (explicit specificity number), ties go to the deepest location. Combinations add a more specific label (zaag plus uptempo or hardcore gives uptempo zaag; industrial plus hardcore gives industrial hardcore). Generic or ambiguous words (classic, retro, saw, tube, french, jump, tribe) were left out of the keywords because they matched non-style names. Pitched copies (same signature after removing key and BPM tokens from every path component, at least two distinct keys) form one group with one representative; every member gets weight 1/N, duplicates by content get weight 0.
+- **Alternatives:** single-label styles (loses "color zaag" style overlaps).
+- **Why:** BRIEF 3.4.
+- **Revert:** edit the YAML.
+
+## D-014 Denylist generation
+- **Decision:** `kicklab scan` rewrites `data/private/privacy_denylist.txt` with pack and folder names and distinctive file stems (at least 16 characters for stems). Names made only of generic words (including every keyword of the style YAML) are excluded so common terms never block commits.
+- **Alternatives:** all names (false positives on ordinary words).
+- **Why:** `scripts/privacy_scan.py` matches entries as substrings of committed text.
+- **Revert:** n/a.
+
 ## D-015 Oversampling half-band designs (live IIR and reference FIR)
 - **Decision:** cascaded 2x stages for both families. Every stage has passband 20 kHz and stopband from (its low rate - 20 kHz) at fs = 48 kHz (28, 76, 172, 364 kHz for stages 1 to 4), so nothing folds into the audio band; specs scale with the sample rate. Coefficients are designed offline by `tools/dsp_design/design_halfbands.py` (scipy) into the generated `plugin/Source/dsp/HalfbandCoeffs.h`.
   - Reference FIR: equiripple half-bands via the Vaidyanathan-Nguyen trick on `scipy.signal.remez`, smallest length reaching 110 dB with float32 taps: 83 / 23 / 15 / 11 taps, measured stopband 113.0 / 124.6 / 134.8 / 139.4 dB, ripple below 4e-5 dB. Linear phase; a pad of under one base sample at the top rate makes the round trip a whole number of base samples, including one top-rate sample per ADAA2 shaper: 41 / 47 / 49 / 49 samples at 2x / 4x / 8x / 16x.
@@ -129,6 +159,32 @@ Format: decision, alternatives, why, how to revert. Newest last.
   - **Tried (all bit-identical, tests pass), none kept:** (1) one exp shared by F and F2 at the same midpoint for the tanh family, and a cached F2(x[n-2]) at re-entry: no measurable change (122.9 / 136.3 / 125.2 before, 123.2 / 136.2 / 125.5 after, tanh / diode 0.5 / waveshaper tanh at -80 dBFS); (2) every input-only argument precomputed in a branch-free pass and evaluated in tight loops: 20 to 30% slower on every input (the classification overhead exceeds the gain at about 65 cycles per sample); (3) a branch-free pass 1 packing the F2 and f arguments: tanh -5 to -8 ms at -80 dBFS, but the diode regressed on other inputs (full scale each fed 109 to 115 ms, tops 0.2 at -70 dBFS 112 to 124) and its worst case improved only 2 to 4 ms; (4) re-entry F2 queued in the same packed stream: no gain. A hysteresis on the flat test is not bit-identical to the eager form (the branch decides the output expression), so it was not tried.
   - **Resolved (PR #7 round 5):** D-120 (ADAA2 near-region fallback for the tanh family, more accurate than the eager form against mpmath) and D-121 (reference FIR 8x above drive 16 for the tanh family, kick-band margin measured). All 442 reference cases are under the 120 ms share (worst 110.8 ms, waveshaper atan, minimum of two full runs) and `km_bench` exits 0 on the reference machine. The share is unchanged. SIMD evaluation (SIMD feature) remains the route back to 16x for these shapers if the 20 kHz band above +24 dB is ever needed.
 - **Note:** the CI workflow `bench.yml` (ubuntu runner, pushes to main and weekly, not pull requests) runs `km_bench`, which now exits 1 when a reference case is over the share. The share is defined on the reference machine; a slower runner may trip it. Owner of the workflow (ci-release-engineer) to decide whether CI runs the gate or filters it out.
+
+## D-023 Retroactive contracts for PR #2 (kicklab scan and classify): how the acceptance text is read
+- **Decision:** the contracts for P0-ANA-001, P0-ANA-002, P2-ANA-001 to P2-ANA-010, P2-PRV-001, P2-PRV-002 and P2-DOC-001 in `docs/contracts/` were written after the code. They map each acceptance test to existing pytest names and list every gap; no `passes` flag changes because of them, and the missing tests are written before the evaluator runs. Readings fixed here:
+  1. "Identical final parquet" (P2-ANA-002): the read-back frames are equal including row order and dtypes, so the cache is saved sorted by relative path. Byte identity is not required.
+  2. "One canonical entry with 3 links" (P2-ANA-003): one row with an empty `dup_of` whose content has 3 members, itself plus two rows pointing to its id.
+  3. The property test of P2-ANA-007 is a seeded generator over names built from the YAML keywords, at least 500 cases, with no new dependency.
+  4. Every BRIEF 4 catalogue style gets at least one direct keyword; labels reached only through a combination rule (uptempo zaag, industrial hardcore) also get an explicit phrase keyword, and a `color_zaag` combination label is added.
+  5. P0-ANA-001: `analyze`, `targets`, `fit` and `report` are registered as subcommands that exit with code 2 and a "not implemented" message until their features land. The smoke test per subcommand is `<subcommand> --help` exiting 0, plus one fixture run for `scan` and `classify`.
+  6. An "unreadable" record (P0-ANA-002) is a scan row whose `error` starts with `open:` or `decode:`, plus one warning log line per file that names the exception type only.
+  7. Enharmonics (P2-ANA-008): both spellings parse to the token as written, and a pitch-class comparison (0 to 11) treats them as equal.
+- **Alternatives:** flip the features on the existing tests (weakens the acceptance text, BRIEF 0.8); add `hypothesis` for the property test (one more pinned dependency).
+- **Why:** CLAUDE.md "Picking up work" step 4 puts the contract and failing tests before the implementation. PR #2 skipped the contract, so the gaps are recorded instead of hidden.
+- **Revert:** delete the contracts and this entry; no code depends on them.
+
+## D-024 Closing the D-023 gaps in kicklab (scan, classify, report)
+- **Decision:**
+  1. Writes: `config.ensure_writable` raises `LibraryWriteError` for any path inside the library. It guards the scan cache, the salt, the denylist, the id map, the classified table and the private report, and `scan` and `classify` refuse to start (exit 2) when the private data or docs directory resolves inside the library. The message carries no path.
+  2. The saved scan cache is sorted by relative path at every checkpoint (D-023 item 1). Each unreadable file (`open:`, `decode:` or `hash:`) logs one warning with the exception type only (D-023 item 6).
+  3. `assign_ids` resolves collisions in sorted path order, so the id map and the classified table agree whatever order the paths arrive in.
+  4. Key parsing: a note letter with an octave digit (`C1`, `F#2`) is a key, because the contract table needs all 12 pitch classes with octaves and key-named folders are the main use. It is not a key right after a label word (`take A1`, `variant B2`, `alt C3`, `layer D1`, `set E2`, and similar). A bare letter still needs an accidental, mode, octave or the `key` prefix. Mode words are case-insensitive (`D Minor`). `names.pitch_class` and `names.key_identity` implement D-023 item 7; pitched-copy grouping counts distinct `key_identity` values, so `C#1` and `Db1` are one pitch while `C1` and `C2` stay two.
+  5. The private report gains an "Other files" section with a seeded sample, so kicks that no keyword matches can be reviewed (P2-DOC-001 gap 3). `classify` on an empty scan returns an empty typed table instead of raising.
+  6. Catalogue keywords: `uptempo_zaag` and `industrial_hardcore` have phrase keywords, `color_zaag` is a new style with its combination rule (specificity 5), so the YAML holds 40 style ids.
+  7. `analyze`, `targets`, `fit` and `report` are stub subcommands (D-023 item 5).
+- **Alternatives:** reject every bare letter plus digit as a key (breaks the 12-variant group and key-named folders); add a title-case word list instead of a label-word list (more brittle).
+- **Why:** closes the NOT MET and MISSING items of the retroactive contracts with tests written first, without weakening any existing test.
+- **Revert:** drop `ensure_writable` calls (loses the guard), restore `names._is_key` (variant labels read as keys again), remove the `color_zaag` entry and combination.
 
 ## D-025 Two P1 acceptance criteria read against physics (approved by Joan, 2026-12-03)
 - **Decision 1 (P1-DSP-016, acceptance test 2):** "energy before peak below -80 dB" cannot be met by any causal filter band-limited to 20 kHz: the main lobe's rising edge alone holds -4.7 to -13.2 dB of the energy at 2x to 16x (evaluator, PR #3), and even the linear-phase reference FIR reads -23 dB. The clause is judged by P1-DSP-016B, which states its intent: exact zeros before the input impulse, and a non-negative, monotone rise up to the peak (no pre-ringing). P1-DSP-016 passes on that clause when P1-DSP-016B passes.
@@ -428,6 +484,31 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **No `KM_DSP_VERSION` bump:** x86-64 and MSVC output is unchanged bit for bit; arm64 output changes, but no golden file, persisted cache or release exists yet (same reasoning as D-148, which changed arm64 fast-function bits without a bump).
 - **Alternatives:** keep the pragma in `FastMath.h` only (other DSP still fuses on arm64 and GCC, so arm64 renders differ from x86 and from the xsimd block forms); `-ffp-contract=on` everywhere with explicit `fma` in the x86 paths (x86-64 SSE2 has no FMA, so x86 could never match).
 - **Revert:** remove the `add_compile_options(-ffp-contract=off)` line and the flag check, delete `test_fp_determinism.cpp` and `test_fp_flags_guard.py`.
+
+## D-160 `reverse_bass_techno` style id (P2-ANA-006)
+- **Decision:** BRIEF 4 "Adjacent" lists "reverse bass techno kick" without an id. The YAML gains `reverse_bass_techno` (family adjacent, specificity 4, keywords `reverse bass techno`, `reversebass techno`, `rev bass techno`) and the combination `{reverse_bass, hard_techno}` adds it, so a name carrying both words (in any mix of file name and folders) resolves to it and it wins the primary label over `reverse_bass` (3) and `hard_techno` (2). The YAML now holds 41 style ids; `test_style_count_matches_progress_note`, the test catalogue and PROGRESS say 41.
+- **Audit:** every other style named in BRIEF 4 (hardstyle, rawstyle, hardcore/uptempo tables and the rest of the adjacent list) already has an id; "Raw (general)" is `raw`, "Color / rainbow" is `color`, "Hard techno main + rumble" is `hard_techno`, "Euphoric / climax" is `euphoric`. No other style was missing.
+- **Alternatives:** leave it to the two ids matching side by side (no single label for the style, as the evaluator found); a bare keyword `techno reverse` (too broad).
+- **Revert:** remove the YAML entry and combination and set the count back to 40.
+
+## D-161 Bare natural letters count as keys for pitched-copy grouping only (P2-ANA-009)
+- **Decision:** `assign_groups` treats a single bare `A` to `G` token in the file name (`Kick 01 C`) as a key when at least one sibling kick with the same signature (key and BPM tokens removed, plus the bare letter) has a parsed key (`Kick 01 C#`). Two or more bare letters in one name, a letter after a label word (`take A`) and a letter with no keyed sibling stay labels. `parse_key` is unchanged and still returns `None` for bare letters, so P2-ANA-008 never guesses; the `key` column is not modified. New helper `names.parse_bare_letter`.
+- **Why:** pitched sets write the sharps with `#` and the naturals as bare letters, so a 12-key set formed a group of the 5 sharps and left 7 singletons that were each weighted as a full sample (156 of 170 groups had exactly 5 members).
+- **Measured on the real library (Milestone 1 re-run):** 187 groups covering 2007 files (170 before); 143 groups have 12 members, 17 have 11, 3 have 14, 17 have 2, 4 have 3, 2 have 4 and 1 has 8. 4309 kicks with one bare letter and no keyed sibling stay ungrouped, as do 12 pairs of bare-letter names (two different letters, no sharp sibling): without a keyed sibling a letter is as likely a variant label as a key.
+- **Alternatives:** make `parse_key` accept bare letters (guesses; breaks D-024 item 4 and P2-ANA-008); group bare-letter names even with no keyed sibling (merges `Kick A` and `Kick B` takes).
+- **Revert:** `assign_groups` back to `key.notna()` only.
+
+## D-162 P2-ANA-009 and P2-ANA-028 are not circular: grouping is evaluated now, the targets line later
+- **Decision:** P2-ANA-009 lists "Targets computation uses group weights (checked in targets test)", and P2-ANA-028 (PR #4) builds targets and depends on 009. P2-ANA-009 is evaluated on its grouping criteria now (12 key variants form one group with weight 1; the weight column and its negative cases). Its targets line is checked when P2-ANA-028's test lands on PR #4, where the evaluator records it against 009's contract. Neither feature waits for the other to be flipped; only the targets line is deferred.
+- **Why:** the grouping code is complete and tested here; the line can only be proven by code that depends on it.
+- **Alternatives:** keep 009 failing until PR #4 merges (deadlock with 028's dependency); drop the targets line (weakens the acceptance text).
+- **Revert:** evaluate 009 only after PR #4 shows the weighted-targets test.
+
+## D-163 The privacy scan reads the id map (P2-PRV-002)
+- **Decision:** `scripts/privacy_scan.py` also loads `data/private/id_map.parquet` when it exists and reports `id-map-path` for any text, file content or file name that contains a full relative path from it (case-insensitive, `\` and `/` equal). Only paths with at least one folder and at least 12 characters count, so synthetic test names such as `Kick 01.wav` never trigger it. The finding never echoes the path. Paths are bucketed by their first 10 characters and each text is probed once per position: about 1.2 s extra for 60232 paths over the whole tracked tree (7.9 s to 9.1 s for `--all`). Binary files are not searched for id map paths (the denylist and root checks still cover them). Rule files may quote patterns but not id map paths.
+- **pyarrow absent:** if the file exists but cannot be read (no pyarrow, corrupt), the scan fails closed: it logs one clear error without a path and exits 1. If the file does not exist (CI, fresh clone) the check is skipped, as the denylist already is. Skipping silently on a machine that holds a private library would let a weaker scan pass; failing costs one `pip install`.
+- **Alternatives:** skip with a warning when pyarrow is missing (a leak could pass unnoticed); read the parquet with a hand-written reader (fragile); search every binary (slow for little gain).
+- **Revert:** remove `load_relpath_index` and the `relpaths` parameters.
 
 ## D-165 Multi-shaper groups: measured 16x and rejection limits on the largest shaper argument; every accepted layout passes the kick-band gate (amends D-139)
 - **Orchestrator decision (PR #7 round 6, review blocking item 1, logged by the dsp-engineer):** the audio gate wins. Every layout `checkLayout()` accepts must pass -80 dBFS in the kick band (D-017 coherent method, 48 tones 20 Hz to 5 kHz) at the factor the policy picks. The round-5 rule (at most one shaper outside its linear range above drive 16) accepted [diode 0.5 at 16, hard clip] and two tanh at 16, which ran at 8x and read -67.1 to -73.9 dBFS. Now a group with two or more shapers outside their exactly linear range switches to reference FIR 16x above a measured threshold (the highest point where 8x keeps at least 3 dB of margin under -80) and is rejected above the point where 16x keeps 3 dB. A drive cap is not a remedy by itself: an engine that caps drives calls `checkLayout()` again and keeps the cap only when that passes.

@@ -96,3 +96,131 @@ def test_private_file_name_in_path_blocked() -> None:
     assert "private-name" in rules(
         ps.scan_file("docs/zaag kick 07 f#.wav.md", b"ok", None, DENY)
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/private/01_library_report.md",
+        "data/private/classified.parquet",
+        "data/private/scan.parquet",
+        "data/private/id_map.parquet",
+        "data/private/id_salt.txt",
+        "data/private/privacy_denylist.txt",
+    ],
+)
+def test_private_report_path_is_git_ignored(path: str) -> None:
+    """Every file `kicklab scan` and `kicklab classify` write must be covered by .gitignore."""
+    import subprocess
+
+    result = subprocess.run(
+        ["git", "check-ignore", "--quiet", path],
+        cwd=SCRIPT.parents[1],
+        check=False,
+        capture_output=True,
+    )
+    assert result.returncode == 0, f"{path} is not git-ignored"
+
+
+# --- id_map relative paths (P2-PRV-002) ---------------------------------------------------------
+
+SYNTH_RELPATHS = [
+    "Alpha Pack/Sub Folder/Gamma Tone 12.wav",
+    "Delta Pack/Epsilon Hit 3.wav",
+    "loose file in root.wav",  # no folder: synthetic test names like this must not trigger
+    "a/b.wav",  # too short to be a meaningful needle
+]
+
+
+@pytest.fixture
+def idmap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import pandas as pd
+
+    path = tmp_path / "id_map.parquet"
+    ids = [f"ref_{i:06d}" for i in range(len(SYNTH_RELPATHS))]
+    pd.DataFrame({"id": ids, "relpath": SYNTH_RELPATHS}).to_parquet(path)
+    monkeypatch.setattr(ps, "IDMAP_FILE", path)
+    return path
+
+
+def test_id_map_relpath_in_text_is_blocked(idmap: Path) -> None:
+    index = ps.load_relpath_index()
+    assert index is not None
+    for text in (
+        "see Alpha Pack/Sub Folder/Gamma Tone 12.wav for details",
+        "ALPHA PACK\\SUB FOLDER\\GAMMA TONE 12.WAV",  # other separators and case
+        "x" * 5000
+        + "delta pack/epsilon hit 3.wav"
+        + "y" * 5000,  # deep inside a long text
+    ):
+        found = ps.scan_text(text, "x", None, [], relpaths=index)
+        assert "id-map-path" in rules(found), text
+        assert all(
+            "alpha pack" not in str(f).lower() for f in found
+        )  # the name is not echoed
+
+
+def test_id_map_ignores_names_without_folder_and_unrelated_text(idmap: Path) -> None:
+    index = ps.load_relpath_index()
+    for text in (
+        "loose file in root.wav",
+        "a/b.wav",
+        "Alpha Pack and Gamma Tone 12.wav separately",
+        "",
+    ):
+        assert ps.scan_text(text, "x", None, [], relpaths=index) == [], text
+
+
+def test_id_map_absent_file_means_no_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ps, "IDMAP_FILE", tmp_path / "missing.parquet")
+    assert ps.load_relpath_index() is None
+    assert ps.scan_text("Alpha Pack/Sub Folder/Gamma Tone 12.wav", "x", None, []) == []
+
+
+def test_id_map_without_pyarrow_fails_closed(
+    idmap: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_pyarrow(path: Path) -> list[str]:
+        raise ImportError("No module named 'pyarrow'")
+
+    monkeypatch.setattr(ps, "_read_idmap_relpaths", no_pyarrow)
+    with pytest.raises(ps.IdMapUnavailableError):
+        ps.load_relpath_index()
+    assert (
+        ps.main(["--files", "README.md"]) == 1
+    )  # exit 1 with a clear message, never a silent pass
+
+
+def test_id_map_path_in_file_content_and_file_name_blocked(idmap: Path) -> None:
+    index = ps.load_relpath_index()
+    data = b"copied from Delta Pack/Epsilon Hit 3.wav"
+    assert "id-map-path" in rules(
+        ps.scan_file("docs/note.md", data, None, [], relpaths=index)
+    )
+    name = "docs/Alpha Pack/Sub Folder/Gamma Tone 12.wav.md"
+    assert "id-map-path" in rules(ps.scan_file(name, b"ok", None, [], relpaths=index))
+
+
+def test_id_map_index_is_fast_on_a_large_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    import pandas as pd
+
+    rels = [f"Pack {i % 900}/Sub {i % 7}/Item number {i}.wav" for i in range(60000)]
+    path = tmp_path / "id_map.parquet"
+    ids = [f"ref_{i:06d}" for i in range(len(rels))]
+    pd.DataFrame({"id": ids, "relpath": rels}).to_parquet(path)
+    monkeypatch.setattr(ps, "IDMAP_FILE", path)
+    start = time.perf_counter()
+    index = ps.load_relpath_index()
+    text = "some ordinary documentation text with no paths. " * 20000  # about 1 MB
+    assert ps.scan_text(text, "x", None, [], relpaths=index) == []
+    hit = ps.scan_text(
+        text + "pack 5/sub 5/item number 5.wav", "x", None, [], relpaths=index
+    )
+    assert "id-map-path" in rules(hit)
+    assert time.perf_counter() - start < 10
