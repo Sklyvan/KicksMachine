@@ -691,7 +691,7 @@
         "Catch2: decaying 1e-38 feedback tail processed with the guard has no slowdown over 10x versus the flush-free case measured by bench",
         "Guard restores the previous MXCSR/FPCR state on scope exit (unit test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-003",
