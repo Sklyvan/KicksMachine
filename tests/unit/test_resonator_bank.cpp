@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
+#include <limits>
+#include <string>
 #include <cstddef>
 #include <atomic>
 #include <memory>
@@ -177,13 +180,29 @@ double spacingOverBandwidth(const ResonatorBank& b, double sr, double t60) {
     return smin / (std::log(1000.0) / (std::numbers::pi * t60));
 }
 
-std::unique_ptr<ResonatorBank> makeTuned(double sr, double f0, ResonatorTuning tuning, ResonatorScale scale, float t60) {
-    auto b = make(sr, f0, 32, t60);
+std::unique_ptr<ResonatorBank> makeTuned(double sr, double f0, ResonatorTuning tuning, ResonatorScale scale, float t60,
+                                         float tilt = 0.0f, int count = 32) {
+    auto b = make(sr, f0, count, t60);
     b->setTuning(tuning);
     b->setScale(scale);
+    b->setTilt(tilt);
     b->updateCoefficients(); // non-real-time solve (D-176)
     b->reset();
     return b;
+}
+
+/// Q of the lowest resonator, pi f T60 / ln(1000): the lowest Q of the bank (Q grows with f).
+double lowestQ(const ResonatorBank& b, double t60) { return std::numbers::pi * b.resonatorHz(0) * t60 / std::log(1000.0); }
+
+/// The resolvable region of the acceptance as amended (D-176, contract P3-DSP-010): neighbours at
+/// least 0.6 bandwidths apart, tilt within +-6 dB/oct and the lowest resonator's Q at least 1.4;
+/// or, without tilt, neighbours at least 0.75 bandwidths apart (any Q). Outside it a resonator's
+/// peak can lack a maximum of its own (merged into a neighbour's skirt), and an independent
+/// solver does not resolve it either (test "every unresolved setting is unresolvable for an
+/// independent solver").
+bool inResolvableRegion(double spacing, double tilt, double q0) {
+    if (tilt == 0.0 && spacing >= 0.75) return true;
+    return spacing >= 0.6 && std::abs(tilt) <= 6.0 && q0 >= 1.4;
 }
 
 } // namespace
@@ -210,9 +229,10 @@ TEST_CASE("Resonator bank: whole-bank peaks within 1 cent at the hard settings (
     }
 }
 
-TEST_CASE("Resonator bank: resolvable boundary, spacing at least 0.75 bandwidths", "[resonator][tuning]") {
-    // Every tuning, F1 to C3, T60 0.1 to 1 s: when neighbours are at least 0.75 bandwidths
-    // apart the compensation resolves every peak (D-059, BLOCKERS NOTE P3-DSP-010).
+TEST_CASE("Resonator bank: resolvable boundary, spacing at least 0.6 bandwidths", "[resonator][tuning]") {
+    // Every tuning, F1 to C3, T60 0.1 to 1 s: when neighbours are at least 0.6 bandwidths apart
+    // (the lowest Q is 2 or more here) the compensation resolves every peak (D-059, D-176
+    // amended; 0.75 before the bracketed peak search).
     const ResonatorScale scales[] = {ResonatorScale::Chromatic, ResonatorScale::Major, ResonatorScale::NaturalMinor,
                                      ResonatorScale::HarmonicMinor, ResonatorScale::Phrygian, ResonatorScale::MinorPentatonic,
                                      ResonatorScale::MajorPentatonic, ResonatorScale::WholeTone};
@@ -222,7 +242,7 @@ TEST_CASE("Resonator bank: resolvable boundary, spacing at least 0.75 bandwidths
             auto check = [&](ResonatorTuning tuning, ResonatorScale scale) {
                 auto b = makeTuned(48000.0, midiHz(note), tuning, scale, t60);
                 const double ratio = spacingOverBandwidth(*b, 48000.0, t60);
-                if (ratio < 0.75) return;
+                if (!inResolvableRegion(ratio, 0.0, lowestQ(*b, t60))) return;
                 ++checked;
                 INFO("note " << note << " T60 " << t60 << " scale " << static_cast<int>(scale) << " ratio " << ratio);
                 CHECK(b->peaksResolved());
@@ -294,12 +314,14 @@ double worstPeakCentsFast(ResonatorBank& b, double sr, std::size_t len) {
 
 } // namespace
 
-TEST_CASE("Resonator bank: whole-bank peaks within 1 cent whenever neighbours are at least 0.75 bandwidths apart",
+TEST_CASE("Resonator bank: whole-bank peaks within 1 cent whenever neighbours are at least 0.6 bandwidths apart",
           "[resonator][tuning]") {
-    // Acceptance as reworded in the P3-DSP-010 contract (D-176, BLOCKERS NOTE P3-DSP-010): the
-    // impulse-response peaks of the whole bank sit within 1 cent of the tuned frequencies
-    // whenever neighbouring resonators are at least 0.75 bandwidths apart (bandwidth
-    // ln(1000) / (pi T60) Hz). Measured on the impulse response, every tuning, F1 to C3.
+    // Acceptance as reworded in the P3-DSP-010 contract (D-176 amended, BLOCKERS NOTE P3-DSP-010):
+    // the impulse-response peaks of the whole bank sit within 1 cent of the tuned frequencies
+    // whenever neighbouring resonators are at least 0.6 bandwidths apart (bandwidth
+    // ln(1000) / (pi T60) Hz) and the lowest Q is at least 1.4 (2 or more on this grid). Measured
+    // on the impulse response, every tuning, F1 to C3, no tilt; the tilted grid is the [slow]
+    // case below. The boundary was 0.75 until the peak search bracketed each peak in its window.
     const ResonatorScale scales[] = {ResonatorScale::Chromatic, ResonatorScale::Major, ResonatorScale::NaturalMinor,
                                      ResonatorScale::HarmonicMinor, ResonatorScale::Phrygian, ResonatorScale::MinorPentatonic,
                                      ResonatorScale::MajorPentatonic, ResonatorScale::WholeTone};
@@ -310,7 +332,7 @@ TEST_CASE("Resonator bank: whole-bank peaks within 1 cent whenever neighbours ar
             auto check = [&](ResonatorTuning tuning, ResonatorScale scale) {
                 auto b = makeTuned(48000.0, midiHz(note), tuning, scale, t60);
                 const double ratio = spacingOverBandwidth(*b, 48000.0, t60);
-                if (ratio < 0.75) {
+                if (!inResolvableRegion(ratio, 0.0, lowestQ(*b, t60))) {
                     ++below;
                     return;
                 }
@@ -327,7 +349,7 @@ TEST_CASE("Resonator bank: whole-bank peaks within 1 cent whenever neighbours ar
         }
     }
     INFO("checked " << checked << ", below the boundary " << below << ", worst " << worstAll << " cents");
-    CHECK(checked >= 60);
+    CHECK(checked >= 90); // 83 settings at 0.75 and up before; 94 from 0.6
 }
 
 TEST_CASE("Resonator bank: no tuning solve on the audio path", "[resonator][rt]") {
@@ -441,4 +463,218 @@ TEST_CASE("Resonator bank: designs published while the audio thread runs", "[res
     b->publishDesign(*d);
     b->process(blk.data(), blk.size());
     CHECK(b->compensated());
+}
+
+TEST_CASE("Resonator bank: whole-bank peaks within 1 cent at the reviewed settings (spacing 0.6 to 1, tilt)",
+          "[resonator][tuning]") {
+    // PR #6 evaluator: below 0.75 bandwidths, and with tilt above it, the Newton peak search
+    // (from the target, gated on d2 < 0) lost peaks that an independent solver resolved, e.g.
+    // minor pentatonic from C1 at T60 0.3 s (spacing 0.650): 14.0 cents against 0.018; natural
+    // minor from F1 at T60 0.5 s (0.663): 17.2 against 0.011; harmonics of F1 at T60 0.05 s and
+    // -6 dB/oct (0.99): 8.3 against 0.012. The bracketed search and the damped rounds (D-176
+    // amended) resolve them; measured on the impulse response through the kernel.
+    struct Case {
+        const char* name;
+        int note;
+        ResonatorTuning tuning;
+        ResonatorScale scale;
+        float t60, tilt;
+        int count;
+    };
+    const auto H = ResonatorTuning::Harmonic, S = ResonatorTuning::Scale;
+    const Case cases[] = {
+        {"minor pentatonic from C1, T60 0.3 s", 24, S, ResonatorScale::MinorPentatonic, 0.3f, 0.0f, 32},
+        {"natural minor from F1, T60 0.5 s", 29, S, ResonatorScale::NaturalMinor, 0.5f, 0.0f, 32},
+        {"harmonics of F1, T60 0.05 s, -6 dB/oct", 29, H, ResonatorScale::Chromatic, 0.05f, -6.0f, 32},
+        {"minor pentatonic from C1, T60 0.3 s, +6 dB/oct", 24, S, ResonatorScale::MinorPentatonic, 0.3f, 6.0f, 32},
+        {"natural minor from F1, T60 0.5 s, -6 dB/oct", 29, S, ResonatorScale::NaturalMinor, 0.5f, -6.0f, 32},
+        {"whole tone from F1, 8 resonators, T60 0.5 s, -6 dB/oct", 29, S, ResonatorScale::WholeTone, 0.5f, -6.0f, 8},
+        {"phrygian from E2, T60 0.3 s, +6 dB/oct", 40, S, ResonatorScale::Phrygian, 0.3f, 6.0f, 32},
+        {"major from C2, T60 0.3 s, +6 dB/oct", 36, S, ResonatorScale::Major, 0.3f, 6.0f, 32},
+    };
+    for (const auto& c : cases) {
+        auto b = makeTuned(48000.0, midiHz(c.note), c.tuning, c.scale, c.t60, c.tilt, c.count);
+        const double ratio = spacingOverBandwidth(*b, 48000.0, c.t60);
+        const auto len = static_cast<std::size_t>(std::max(2.5 * c.t60, 0.3) * 48000.0);
+        const double worst = worstPeakCentsFast(*b, 48000.0, len);
+        INFO(c.name << ": spacing / bandwidth " << ratio << ", predicted " << b->peakErrorCents() << " cents, measured "
+                    << worst << " cents");
+        CHECK(ratio >= 0.6);
+        CHECK(b->peaksResolved());
+        CHECK(worst <= 1.0);
+    }
+}
+
+namespace {
+
+/// Independent whole-bank solver used as an oracle (D-176 amended). It shares no code with
+/// ResonatorBank::design: the response comes straight from the TPT band-pass transfer function of
+/// each resonator, H_j(z) = gain_j a2_j (1 - z^-2) / (1 - (2 a1_j - 2 a3_j) z^-1 + det_j z^-2) with
+/// det_j = (2 a1_j - 1)(1 - 2 a3_j) + 4 a2_j^2, evaluated on the unit circle in Hz; peaks are found
+/// by a 96-point scan of the window half-way to each neighbour plus a golden refinement (the
+/// window edge when there is no interior maximum); the centres follow a plain fixed point damped
+/// by 0.5 for up to 80 rounds. Returns the best worst-peak error in cents over the rounds in
+/// which every peak was interior (infinite if none).
+double independentSolveCents(const ResonatorSettings& s, double sr) {
+    std::vector<double> tgt, cen, k, c;
+    const double f0 = static_cast<double>(s.noteHz);
+    const double tiltExp = static_cast<double>(s.tilt) / (20.0 * std::log10(2.0));
+    ResonatorBank probe; // only for the tuned frequencies (resonatorHz)
+    probe.setNoteHz(s.noteHz);
+    probe.setCount(s.count);
+    probe.setTuning(s.tuning);
+    probe.setScale(s.scale);
+    for (int i = 0; i < s.count; ++i) {
+        const double f = probe.resonatorHz(i);
+        if (f >= 0.45 * sr) break;
+        tgt.push_back(f);
+        cen.push_back(f);
+        k.push_back(1.0 / std::max(0.5, std::numbers::pi * f * static_cast<double>(s.decay) / std::log(1000.0)));
+        c.push_back(std::pow(f / f0, tiltExp));
+    }
+    const std::size_t m = tgt.size();
+    if (m < 2) return 0.0;
+    struct Coef {
+        double a1, a2, a3, gain;
+    };
+    std::vector<Coef> cf(m);
+    auto mag = [&](double hz) {
+        const std::complex<double> z1 = std::polar(1.0, -2.0 * std::numbers::pi * hz / sr), z2 = z1 * z1;
+        std::complex<double> h = 0.0;
+        for (const auto& q : cf) {
+            const double det = (2.0 * q.a1 - 1.0) * (1.0 - 2.0 * q.a3) + 4.0 * q.a2 * q.a2;
+            h += q.gain * q.a2 * (1.0 - z2) / (1.0 - (2.0 * q.a1 - 2.0 * q.a3) * z1 + det * z2);
+        }
+        return std::abs(h);
+    };
+    auto peak = [&](std::size_t i, bool& interior) {
+        const double lo = i > 0 ? 0.5 * (tgt[i - 1] + tgt[i]) : 0.5 * tgt[i];
+        const double hi = i + 1 < m ? 0.5 * (tgt[i] + tgt[i + 1]) : 1.5 * tgt[i];
+        constexpr int kScan = 96;
+        std::vector<double> xs(kScan + 1), ys(kScan + 1);
+        for (int j = 0; j <= kScan; ++j) {
+            xs[j] = lo + (hi - lo) * j / kScan;
+            ys[j] = mag(xs[j]);
+        }
+        int bestJ = -1;
+        for (int j = 1; j < kScan; ++j)
+            if (ys[j] >= ys[j - 1] && ys[j] >= ys[j + 1] &&
+                (bestJ < 0 || std::abs(xs[j] - tgt[i]) < std::abs(xs[bestJ] - tgt[i])))
+                bestJ = j;
+        interior = bestJ >= 0;
+        if (!interior) return ys[0] > ys[kScan] ? lo : hi;
+        return goldenMin([&](double hz) { return -mag(hz); }, xs[bestJ - 1], xs[bestJ + 1], 70);
+    };
+    double best = std::numeric_limits<double>::infinity();
+    for (int round = 0; round < 80; ++round) {
+        for (std::size_t i = 0; i < m; ++i) {
+            const double g = std::tan(std::numbers::pi * cen[i] / sr);
+            const double a1 = 1.0 / (1.0 + g * (g + k[i]));
+            cf[i] = {a1, g * a1, g * g * a1, k[i] * c[i]};
+        }
+        double worst = 0.0;
+        bool all = true;
+        std::vector<double> pk(m);
+        for (std::size_t i = 0; i < m; ++i) {
+            bool interior = false;
+            pk[i] = peak(i, interior);
+            all = all && interior;
+            worst = std::max(worst, std::abs(1200.0 * std::log2(pk[i] / tgt[i])));
+        }
+        if (all) best = std::min(best, worst);
+        if (all && worst < 0.005) break;
+        for (std::size_t i = 0; i < m; ++i) cen[i] *= std::pow(tgt[i] / pk[i], 0.5);
+    }
+    return best;
+}
+
+} // namespace
+
+TEST_CASE("Resonator bank: the independent solver agrees at the reviewed settings", "[resonator][tuning]") {
+    // The oracle itself, checked on two of the evaluator's cases (both resolvable) and on a merged
+    // case (chromatic from F1 at T60 0.25 s, spacing 0.30: no solver resolves it).
+    ResonatorSettings s;
+    s.count = 32;
+    s.tuning = ResonatorTuning::Scale;
+    s.scale = ResonatorScale::MinorPentatonic;
+    s.noteHz = static_cast<float>(midiHz(24));
+    s.decay = 0.3f;
+    CHECK(independentSolveCents(s, 48000.0) <= 0.05);
+    s.tuning = ResonatorTuning::Harmonic;
+    s.noteHz = static_cast<float>(midiHz(29));
+    s.decay = 0.05f;
+    s.tilt = -6.0f;
+    CHECK(independentSolveCents(s, 48000.0) <= 0.05);
+    s.tuning = ResonatorTuning::Scale;
+    s.scale = ResonatorScale::Chromatic;
+    s.decay = 0.25f;
+    s.tilt = 0.0f;
+    CHECK(independentSolveCents(s, 48000.0) > 1.0);
+}
+
+TEST_CASE("Resonator bank: whole-bank peaks within 1 cent with tilt, inside the resolvable region",
+          "[resonator][tuning][slow]") {
+    // Tilt -6 to +6 dB/oct over F1, E2 and C3, T60 0.05 to 1 s, every tuning, spacing from 0.6
+    // bandwidths. Inside the resolvable region (inResolvableRegion) the bank must resolve and
+    // measure within 1 cent on the impulse response. Outside it, a resolved flag must still be
+    // honest (measured within 1 cent), and an unresolved setting must be unresolvable for the
+    // independent solver too, so the bank never gives up on a setting that can be tuned.
+    const ResonatorScale scales[] = {ResonatorScale::Chromatic, ResonatorScale::Major, ResonatorScale::NaturalMinor,
+                                     ResonatorScale::HarmonicMinor, ResonatorScale::Phrygian, ResonatorScale::MinorPentatonic,
+                                     ResonatorScale::MajorPentatonic, ResonatorScale::WholeTone};
+    const float tilts[] = {-6.0f, -3.0f, 0.0f, 3.0f, 6.0f};
+    constexpr const char* kBuckets[] = {"0.60-0.75", "0.75-1.00", "1.00-2.00", "2.00 up"};
+    struct Cell {
+        int n = 0;
+        double worst = 0.0;
+    };
+    Cell table[4][5];
+    int inRegion = 0, outResolved = 0, outUnresolved = 0, below = 0;
+    for (int note : {29, 40, 48}) {
+        for (float t60 : {0.05f, 0.15f, 0.3f, 0.6f}) {
+            for (int ti = 0; ti < 5; ++ti) {
+                const float tilt = tilts[ti];
+                auto check = [&](ResonatorTuning tuning, ResonatorScale scale) {
+                    auto b = makeTuned(48000.0, midiHz(note), tuning, scale, t60, tilt);
+                    const double ratio = spacingOverBandwidth(*b, 48000.0, t60);
+                    if (ratio < 0.6) {
+                        ++below;
+                        return;
+                    }
+                    const double q0 = lowestQ(*b, t60);
+                    const bool region = inResolvableRegion(ratio, tilt, q0);
+                    INFO("note " << note << " T60 " << t60 << " tilt " << tilt << " tuning " << static_cast<int>(tuning)
+                                 << " scale " << static_cast<int>(scale) << " spacing / bandwidth " << ratio
+                                 << " lowest Q " << q0);
+                    if (region) CHECK(b->peaksResolved());
+                    if (b->peaksResolved()) {
+                        const auto len = static_cast<std::size_t>(std::max(2.5 * t60, 0.3) * 48000.0);
+                        const double worst = worstPeakCentsFast(*b, 48000.0, len);
+                        INFO("measured " << worst << " cents");
+                        CHECK(worst <= 1.0);
+                        const int bucket = ratio < 0.75 ? 0 : ratio < 1.0 ? 1 : ratio < 2.0 ? 2 : 3;
+                        table[bucket][ti].n += 1;
+                        table[bucket][ti].worst = std::max(table[bucket][ti].worst, worst);
+                        (region ? inRegion : outResolved) += 1;
+                    } else {
+                        ++outUnresolved;
+                        const double oracle = independentSolveCents(b->settings(), 48000.0);
+                        INFO("independent solver " << oracle << " cents");
+                        CHECK(oracle > 1.0);
+                    }
+                };
+                check(ResonatorTuning::Harmonic, ResonatorScale::Chromatic);
+                for (auto s : scales) check(ResonatorTuning::Scale, s);
+            }
+        }
+    }
+    std::string summary = "measured worst cents (settings) by spacing / bandwidth x tilt -6, -3, 0, +3, +6:";
+    for (int bkt = 0; bkt < 4; ++bkt) {
+        summary += std::string("\n  ") + kBuckets[bkt] + ":";
+        for (int ti = 0; ti < 5; ++ti)
+            summary += " " + std::to_string(table[bkt][ti].worst).substr(0, 6) + " (" + std::to_string(table[bkt][ti].n) + ")";
+    }
+    INFO(summary << "\nin region " << inRegion << ", resolved outside " << outResolved << ", unresolved (oracle agrees) "
+                 << outUnresolved << ", below 0.6 " << below);
+    CHECK(inRegion >= 300);
 }
