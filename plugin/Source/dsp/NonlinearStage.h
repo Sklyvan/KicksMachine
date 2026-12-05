@@ -189,6 +189,7 @@ public:
     int delayHalfSamples() const noexcept { return static_cast<int>(order_); }
 
     void process(float* data, std::size_t n) noexcept {
+        const ScopedNoDenormals noDenormals; // D-154 (nested inside NonlinearStage: a register read)
         switch (order_) {
         case AdaaOrder::None: processNaive<Fn>(data, n, drive_, gain_); break;
         case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_); break;

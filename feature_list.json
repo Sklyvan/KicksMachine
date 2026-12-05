@@ -691,7 +691,7 @@
         "Catch2: decaying 1e-38 feedback tail processed with the guard has no slowdown over 10x versus the flush-free case measured by bench",
         "Guard restores the previous MXCSR/FPCR state on scope exit (unit test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-003",
@@ -767,7 +767,7 @@
         "tests/unit/test_envelope.cpp: stage durations within 1 sample at 44.1, 48, 96 and 192 kHz",
         "Tension 0 gives a linear segment, positive and negative tension are monotone and bounded by endpoints"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-008",
@@ -812,7 +812,7 @@
         "Unit test: DC offset input of 0.5 decays below 1e-3 within 1 s",
         "Cutoff within 10% of design at 48 kHz"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-011",
@@ -982,7 +982,7 @@
         "Unit test asserts sub-block size constant 32 and that host buffers of 1, 32, 64, 127, 128, 512, 1024 are chopped identically",
         "Odd sizes carry remainder state with no sample loss"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-002",

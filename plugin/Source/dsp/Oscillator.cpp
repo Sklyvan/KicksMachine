@@ -1,5 +1,7 @@
 #include "dsp/Oscillator.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -35,6 +37,12 @@ inline double polyBlamp(double t, double dt) noexcept {
 }
 
 inline double wrap(double p) noexcept { return p - std::floor(p); }
+
+/// Phase increment in cycles per sample, limited to [0, 0.5]. NaN and negative values give 0 (the
+/// phase holds): std::clamp passes NaN through, and one NaN increment left the phase NaN for good.
+inline double phaseIncrement(double cyclesPerSample) noexcept {
+    return cyclesPerSample >= 0.0 ? std::min(cyclesPerSample, 0.5) : 0.0;
+}
 
 } // namespace
 
@@ -82,15 +90,17 @@ float Oscillator::renderSample(double dt) noexcept {
 }
 
 void Oscillator::process(const float* freqHz, float* out, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     const double invSr = 1.0 / sampleRate_;
     for (std::size_t i = 0; i < n; ++i) {
-        const double dt = std::clamp(static_cast<double>(freqHz[i]) * invSr, 0.0, 0.5);
+        const double dt = phaseIncrement(static_cast<double>(freqHz[i]) * invSr);
         out[i] = renderSample(dt);
     }
 }
 
 void Oscillator::process(float freqHz, float* out, std::size_t n) noexcept {
-    const double dt = std::clamp(static_cast<double>(freqHz) / sampleRate_, 0.0, 0.5);
+    const ScopedNoDenormals noDenormals;
+    const double dt = phaseIncrement(static_cast<double>(freqHz) / sampleRate_);
     for (std::size_t i = 0; i < n; ++i) out[i] = renderSample(dt);
 }
 
