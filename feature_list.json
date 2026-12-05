@@ -1815,7 +1815,7 @@
         "Sine in at f0 with ratio 2 produces sidebands at f0 and 3 f0 only (spectrum test)",
         "Wet 0 is bit-identical to the input"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-008",
@@ -1830,7 +1830,7 @@
         "Magnitude response flat within 0.01 dB; group delay bump at configured frequency within 5%",
         "128-stage reference render stable (no NaN) at 192 kHz"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-009",
@@ -1845,7 +1845,7 @@
         "Notch frequencies at predicted positions within 3% for a 6-stage chain",
         "Stable for resonance at maximum setting"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-010",
