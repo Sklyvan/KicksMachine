@@ -44,12 +44,20 @@ constexpr double kLn1000 = 6.907755278982137; // T60: amplitude falls by 1000
 // the digital bank response at w equals the analog one at W = tan(w / 2):
 //   H(W) = sum_j c_j t(W / G_j),  t(u) = j k_j u / (1 - u^2 + j k_j u),  c_j = tilt gain,
 // with G_j the warped centre of resonator j. Its peaks are where d|H|^2/dW = 2 Re(conj(H) H') = 0
-// with 2 (|H'|^2 + Re(conj(H) H'')) < 0. Each peak is found by Newton from its target and the
-// centres move by the log error until every peak sits on its target.
-constexpr int kMaxSolveIterations = 6;
-constexpr int kMaxPeakSteps = 12;
+// with 2 (|H'|^2 + Re(conj(H) H'')) < 0. Resonator i's peak is the local maximum of |H|^2 inside
+// its own window, half-way to each neighbouring target, bracketed by a sign change of d|H|^2/dW
+// and refined by safeguarded Newton (D-176 amended). The centres then move by a damped share of
+// the log error, round after round, until every peak sits on its target.
+constexpr int kMaxSolveRounds = 80;      // damped rounds; resolvable settings need at most about 30
+constexpr int kGiveUpRounds = 16;        // stop once 16 rounds bring no 10% gain (or no full peak set)
+constexpr int kMaxMarchSteps = 64;       // bracketing steps of at most a quarter bandwidth
+constexpr int kMaxRefineSteps = 60;      // safeguarded Newton inside the bracket
 constexpr double kConvergedCents = 0.01; // 100 times inside the 1 cent criterion
 constexpr double kResolvedCents = 1.0;
+constexpr double kStepCap = 0.5;         // centre move per round: at most half a bandwidth (log, times k)
+constexpr double kEdgeStepCap = 0.1;     // ... a tenth while its peak is missing (rises to the window edge)
+constexpr double kMinStepScale = 0.125;  // per-resonator damping: halved on overshoot, down to 1/8
+constexpr double kStepGrowth = 1.2;      // ... and grown by 1.2 (up to 1) while the error keeps its sign
 
 struct BankSums {
     double hr = 0.0, hi = 0.0;   // H
@@ -86,21 +94,64 @@ BankSums bankSums(double W, const double* G, const double* k, const double* c, s
     return s;
 }
 
-/// Peak of |H| near W0 by Newton on d|H|^2/dW, steps limited to a quarter of the bandwidth bw.
-/// Returns a negative value when there is no maximum there (neighbouring peaks merged).
-double peakNear(double W0, double bw, const double* G, const double* k, const double* c, std::size_t m) noexcept {
-    double W = W0;
-    for (int it = 0; it < kMaxPeakSteps; ++it) {
-        const BankSums s = bankSums(W, G, k, c, m);
-        const double d1 = 2.0 * (s.hr * s.h1r + s.hi * s.h1i);
-        const double d2 = 2.0 * (s.h1r * s.h1r + s.h1i * s.h1i + s.hr * s.h2r + s.hi * s.h2i);
-        if (!(d2 < 0.0)) return -1.0; // not at a maximum
-        const double step = std::clamp(-d1 / d2, -0.25 * bw, 0.25 * bw);
-        W += step;
-        if (!(W > 0.0)) return -1.0;
-        if (std::abs(step) <= 1e-9 * W) break; // 2e-6 cents
+struct Slope {
+    double d1, d2; // d|H|^2/dW and d2|H|^2/dW2
+};
+
+Slope slope(double W, const double* G, const double* k, const double* c, std::size_t m) noexcept {
+    const BankSums s = bankSums(W, G, k, c, m);
+    return {2.0 * (s.hr * s.h1r + s.hi * s.h1i), 2.0 * (s.h1r * s.h1r + s.h1i * s.h1i + s.hr * s.h2r + s.hi * s.h2i)};
+}
+
+/// Peak of resonator i: the local maximum of |H|^2 in its window [lo, hi] (half-way to each
+/// neighbouring target) reached uphill from W0. Bracket: march uphill in steps of at most a
+/// quarter of the bandwidth bw until d|H|^2/dW changes sign; refine: Newton kept inside the
+/// bracket, bisection when Newton leaves it. When |H|^2 rises all the way to the window edge the
+/// resonator has no peak of its own (merged into a neighbour's): `interior` is false and the edge
+/// is returned, so the caller can still move the centre (by a capped step) towards a peak.
+double peakIn(double W0, double lo, double hi, double bw, const double* G, const double* k, const double* c,
+              std::size_t m, bool& interior) noexcept {
+    interior = true;
+    const double x0 = std::clamp(W0, lo, hi);
+    const Slope e = slope(x0, G, k, c, m);
+    if (e.d1 == 0.0 && e.d2 < 0.0) return x0;
+    const double dir = e.d1 >= 0.0 ? 1.0 : -1.0;
+    double h = e.d2 < 0.0 ? std::min(2.0 * std::abs(e.d1 / e.d2), 0.25 * bw) : 0.05 * bw;
+    h = std::max(h, 1e-9 * x0);
+    double a = x0, b = x0;
+    bool bracketed = false;
+    for (int it = 0; it < kMaxMarchSteps; ++it) {
+        b = std::clamp(a + dir * h, lo, hi);
+        if (slope(b, G, k, c, m).d1 * dir <= 0.0) {
+            bracketed = true;
+            break;
+        }
+        if (b == lo || b == hi) break;
+        a = b;
+        h = std::min(2.0 * h, 0.25 * bw);
     }
-    return W;
+    if (!bracketed) {
+        interior = false;
+        return b;
+    }
+    double left = std::min(a, b), right = std::max(a, b); // d1(left) > 0 >= d1(right)
+    double x = 0.5 * (left + right);
+    if (e.d2 < 0.0) {
+        const double newton = x0 - e.d1 / e.d2;
+        if (newton > left && newton < right) x = newton;
+    }
+    for (int it = 0; it < kMaxRefineSteps; ++it) {
+        const Slope f = slope(x, G, k, c, m);
+        if (f.d1 > 0.0) left = x;
+        else if (f.d1 < 0.0) right = x;
+        else return x;
+        double next = f.d2 < 0.0 ? x - f.d1 / f.d2 : 0.5 * (left + right);
+        if (!(next > left && next < right)) next = 0.5 * (left + right);
+        const double step = std::abs(next - x);
+        x = next;
+        if (step <= 1e-12 * x || right - left <= 1e-12 * x) break; // 2e-9 cents
+    }
+    return x;
 }
 
 /// Tuned frequency of resonator i for settings s.
@@ -129,7 +180,7 @@ void ResonatorBank::design(const ResonatorSettings& s, double sampleRate, Resona
 
     // Targets: warped centre, damping k (from the ring time at the target) and tilt gain c.
     constexpr std::size_t kMax = simd::SvfBank::kMax;
-    double target[kMax], k[kMax], c[kMax], centre[kMax], bestCentre[kMax], logErr[kMax];
+    double target[kMax], k[kMax], c[kMax], centre[kMax], bestCentre[kMax], logErr[kMax], lo[kMax], hi[kMax];
     std::size_t audible = 0; // the tunings ascend, so the audible resonators are a prefix
     for (std::size_t i = 0; i < kMax; ++i) {
         double f = i < n ? tunedHz(s, static_cast<int>(i)) : 0.1 * sr;
@@ -141,40 +192,58 @@ void ResonatorBank::design(const ResonatorSettings& s, double sampleRate, Resona
         c[i] = i < audible ? std::pow(f / fRef, tiltExp) : 0.0; // muted from 0.45 fs up
     }
 
-    // Whole-bank compensation (D-059): move the centres so the composite peaks land on the
-    // targets. Bounded: at most kMaxSolveIterations rounds of `audible` Newton peak searches.
-    // Each centre moves by its peak's log error divided by the sensitivity s_i = dlog(p_i) /
-    // dlog(G_i), estimated by a secant over the last two rounds (1 in the first round, clamped):
-    // near the merge boundary s_i falls well below 1 and the plain fixed point would crawl.
+    // Peak windows: half-way to each neighbouring target (the outer ones mirrored, and never below
+    // half the lowest target).
+    for (std::size_t i = 0; i < audible; ++i) {
+        const double below = i > 0 ? target[i] - target[i - 1] : (audible > 1 ? target[1] - target[0] : target[0]);
+        const double above = i + 1 < audible ? target[i + 1] - target[i] : below;
+        lo[i] = std::max(target[i] - 0.5 * below, 0.5 * target[i]);
+        hi[i] = target[i] + 0.5 * above;
+    }
+
+    // Whole-bank compensation (D-059, D-176 amended): move the centres so the composite peaks land
+    // on the targets. A damped fixed point: each round finds every peak in its window, then moves
+    // each centre by lambda_i times its log error, capped at kStepCap bandwidths (kEdgeStepCap
+    // while its peak is missing) and kept inside its window. lambda_i starts at 1, halves when the
+    // error changes sign (overshoot: neighbours pull back) and grows again while it does not.
+    // Bounded: at most kMaxSolveRounds rounds of `audible` bracketed searches, stopped early on
+    // convergence or after kGiveUpRounds rounds without a 10% gain. Non-real-time (D-176).
     double best = std::numeric_limits<double>::infinity();
     if (compensate) {
         gSolves.fetch_add(1, std::memory_order_relaxed);
-        double prevLogG[kMax], prevErr[kMax];
-        for (int it = 0; it < kMaxSolveIterations && audible > 1; ++it) {
+        double scale[kMax], prevErr[kMax];
+        for (std::size_t i = 0; i < kMax; ++i) {
+            scale[i] = 1.0;
+            prevErr[i] = 0.0;
+        }
+        int lastGain = 0;
+        for (int it = 0; it < kMaxSolveRounds && audible > 1; ++it) {
             double worst = 0.0;
-            bool found = true;
+            bool allFound = true;
+            bool found[kMax];
             for (std::size_t i = 0; i < audible; ++i) {
-                const double p = peakNear(target[i], target[i] * k[i], centre, k, c, audible);
-                if (p <= 0.0) {
-                    found = false;
-                    break;
-                }
+                const double p = peakIn(target[i], lo[i], hi[i], target[i] * k[i], centre, k, c, audible, found[i]);
+                allFound = allFound && found[i];
                 logErr[i] = std::log(p / target[i]);
                 worst = std::max(worst, std::abs(1200.0 * std::log2(std::atan(p) / std::atan(target[i]))));
             }
-            if (!found || !std::isfinite(worst)) break;
-            if (worst < best) {
+            if (!std::isfinite(worst)) break;
+            if (allFound && worst < best) {
+                if (worst < 0.9 * best) lastGain = it;
                 best = worst;
                 std::copy(centre, centre + audible, bestCentre);
             }
-            if (worst < kConvergedCents) break;
+            if (allFound && worst < kConvergedCents) break;
+            if (it - lastGain >= kGiveUpRounds) break;
             for (std::size_t i = 0; i < audible; ++i) {
-                const double logG = std::log(centre[i]);
-                double sens = 1.0;
-                if (it > 0 && logG != prevLogG[i]) sens = std::clamp((logErr[i] - prevErr[i]) / (logG - prevLogG[i]), 0.1, 2.0);
-                prevLogG[i] = logG;
+                if (it > 0) {
+                    if ((logErr[i] > 0.0) != (prevErr[i] > 0.0)) scale[i] = std::max(0.5 * scale[i], kMinStepScale);
+                    else scale[i] = std::min(1.0, kStepGrowth * scale[i]);
+                }
                 prevErr[i] = logErr[i];
-                centre[i] = std::exp(logG - logErr[i] / sens);
+                const double cap = (found[i] ? kStepCap : kEdgeStepCap) * k[i];
+                const double step = std::clamp(scale[i] * logErr[i], -cap, cap);
+                centre[i] = std::clamp(centre[i] * std::exp(-step), lo[i], hi[i]);
             }
         }
     }

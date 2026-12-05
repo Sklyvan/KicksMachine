@@ -404,28 +404,47 @@ static void BM_ResonatorBank(benchmark::State& state) {
 }
 BENCHMARK(BM_ResonatorBank)->ArgsProduct({{16, 32}, {0, 1, 2}});
 
-// Whole-bank tuning solve on a settings change (D-059), 32 resonators at 48 kHz. Arg: 0 harmonics
-// of F1 at T60 1 s, 1 chromatic from F1 at T60 1 s (dense), 2 chromatic from F1 at T60 0.25 s
-// (merged peaks: the solve gives up early), 3 chromatic from C3 at T60 0.212 s (just below the
-// boundary: every round runs, the worst case).
+// Whole-bank tuning solve on a settings change (D-059, D-176), 32 resonators at 48 kHz, off the
+// audio thread. Arg: 0 harmonics of F1 at T60 1 s, 1 chromatic from F1 at T60 1 s (dense),
+// 2 chromatic from F1 at T60 0.25 s (merged peaks: the solve gives up after 16 rounds without
+// gain), 3 chromatic from C3 at T60 0.212 s (spacing 0.75), 4 minor pentatonic from C1 at T60
+// 0.3 s (spacing 0.65, the evaluator's case), 5 harmonics of F1 at T60 0.05 s and +6 dB/oct
+// (lowest Q 0.99: not resolvable, runs until it gives up), 6 natural minor from F1 at T60 0.5 s
+// and -6 dB/oct (spacing 0.66 with tilt).
 static void BM_ResonatorBankRetune(benchmark::State& state) {
+    using km::dsp::ResonatorScale;
+    using km::dsp::ResonatorTuning;
+    struct Case {
+        ResonatorTuning tuning;
+        ResonatorScale scale;
+        float decay, base, tilt;
+    };
+    const Case cases[] = {
+        {ResonatorTuning::Harmonic, ResonatorScale::Chromatic, 1.0f, 43.65f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 1.0f, 43.65f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.25f, 43.65f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.212f, 130.81f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::MinorPentatonic, 0.3f, 32.70f, 0.0f},
+        {ResonatorTuning::Harmonic, ResonatorScale::Chromatic, 0.05f, 43.65f, 6.0f},
+        {ResonatorTuning::Scale, ResonatorScale::NaturalMinor, 0.5f, 43.65f, -6.0f},
+    };
+    const Case& c = cases[state.range(0)];
     km::dsp::ResonatorBank b;
     b.prepare(48000.0, 128);
     b.setCount(32);
-    b.setTuning(state.range(0) == 0 ? km::dsp::ResonatorTuning::Harmonic : km::dsp::ResonatorTuning::Scale);
-    b.setScale(km::dsp::ResonatorScale::Chromatic);
-    const float decays[] = {1.0f, 1.0f, 0.25f, 0.212f};
-    b.setDecay(decays[state.range(0)]);
-    const float base = state.range(0) == 3 ? 130.81f : 43.65f;
-    float note = base;
+    b.setTuning(c.tuning);
+    b.setScale(c.scale);
+    b.setDecay(c.decay);
+    b.setTilt(c.tilt);
+    float note = c.base;
     for (auto _ : state) {
-        note = note == base ? base + 0.01f : base; // a real change every time
+        note = note == c.base ? c.base + 0.01f : c.base; // a real change every time
         b.setNoteHz(note);
         b.updateCoefficients();
         benchmark::DoNotOptimize(b.peaksResolved());
     }
 }
-BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 3)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 6)->Unit(benchmark::kMicrosecond);
 
 // Audio-thread cost of the resonator bank per 128-sample block at 48 kHz, 32 resonators, as BRIEF
 // 9b measures it: thread CPU time per block, p99 (not the mean), against an explicit budget.

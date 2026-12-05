@@ -4,11 +4,14 @@
 // Damping is a ring time (T60) shared by all resonators, so Q grows with frequency; each band-pass
 // has unity gain at its centre, then a tilt in dB per octave. The SIMD paths match the scalar
 // reference bit for bit on x64.
-// Whole-bank tuning (D-059): the centres are pre-compensated so the peaks of the whole bank's
-// response sit on the tuned frequencies (bounded solve, at most 6 rounds, up to about 130 us). It
-// resolves every peak when neighbours are at least 0.75 bandwidths apart (bandwidth
-// ln(1000) / (pi T60) Hz); closer than about 0.64 bandwidths they merge, and peaksResolved()
-// says so. Non-finite parameter values are ignored (D-058).
+// Whole-bank tuning (D-059, D-176): the centres are pre-compensated so the peaks of the whole
+// bank's response sit on the tuned frequencies (bounded solve: each peak bracketed in its window
+// half-way to the neighbours, damped rounds, at most 80, about 0.07 to 0.8 ms for 32
+// resonators). It resolves every peak when neighbours are at least 0.6 bandwidths apart
+// (bandwidth ln(1000) / (pi T60) Hz), the tilt is within +-6 dB/oct and the lowest Q is at least
+// 1.4, or, without tilt, whenever neighbours are at least 0.75 bandwidths apart. Outside that a
+// peak can merge into a neighbour's, and peaksResolved() says so. Non-finite parameter values
+// are ignored (D-058).
 //
 // Threads (D-176): the solve never runs on the audio thread. design() and updateCoefficients()
 // are the non-real-time path (prepare() calls the latter). On the audio thread, the setters only
@@ -94,7 +97,7 @@ public:
     bool compensated() const noexcept { return compensated_; }
 
     /// Non-real-time: coefficients for `s` at `sampleRate`, with the whole-bank solve when
-    /// `compensate` (up to about 130 us for 32 resonators), else the plain tuning. No allocation.
+    /// `compensate` (about 0.07 to 0.8 ms for 32 resonators), else the plain tuning. No allocation.
     static void design(const ResonatorSettings& s, double sampleRate, ResonatorDesign& out, bool compensate = true) noexcept;
     /// Number of compensated designs computed so far in this process (all instances).
     static std::uint64_t solveCount() noexcept;
