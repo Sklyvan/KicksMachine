@@ -83,6 +83,7 @@ PYIN_FRAME = 1024
 PYIN_LOWPASS_HZ = 1000.0
 PYIN_VOICED_PROB = 0.05  # the HMM voicing decision does the work; consensus guards the rest
 PYIN_CONFIDENT = 0.5  # "confident" pYIN frame: voiced probability at least this
+PYIN_MIN_FRAME = int(np.ceil(PYIN_SR / FMIN / 2)) * 2 + 4  # librosa needs frame_length > sr / fmin
 PYIN_PERIODS = 8  # warped frame length in periods of f_ref (a steady tone then gives 0.69)
 YIN_REFINE_SPAN = 3
 SHS_SR = 16000
@@ -494,7 +495,7 @@ def track_pyin(
         return _empty(n_frames)
     yw, t, u = warp.apply(y, PYIN_SR)
     yw = _normalise_level(yw, PYIN_SR, warp.f_ref)
-    frame = int(np.clip(round(PYIN_PERIODS * PYIN_SR / warp.f_ref / 2) * 2, 256, 2048))
+    frame = int(np.clip(round(PYIN_PERIODS * PYIN_SR / warp.f_ref / 2) * 2, PYIN_MIN_FRAME, 2048))
     fw, pw = _pyin_raw(yw, frame, FMIN)
     fw = _yin_refine(yw, fw, frame)
     return _unwarp(fw, pw, HOP_MS, warp, grid(n_frames), t, u)
@@ -532,7 +533,9 @@ def _stft_frames(
     Zero padded at both ends; with ``clamp_start`` a frame never reaches before the first sample
     (frames within half a window of the start all use the first full window).
     """
-    pad = np.concatenate([np.zeros(win // 2), y, np.zeros(win // 2 + n_frames * hop)])
+    pad = np.concatenate(
+        [np.zeros(win // 2), y, np.zeros(win + n_frames * hop)]
+    )  # long enough for a clamped last frame
     first = hop * np.arange(n_frames)
     if clamp_start:
         first = np.maximum(first, win // 2)
