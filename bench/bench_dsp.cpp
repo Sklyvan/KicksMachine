@@ -5,9 +5,9 @@
 #include "BenchGate.h"
 #include "ThreadCpuTime.h"
 #include "dsp/AutomationLane.h"
-#include "dsp/DrawnCurve.h"
 #include "dsp/DcBlocker.h"
 #include "dsp/Denormals.h"
+#include "dsp/DrawnCurve.h"
 #include "dsp/Envelope.h"
 #include "dsp/FastMath.h"
 #include "dsp/NonlinearStage.h"
@@ -29,12 +29,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 static void BM_OscillatorSaw(benchmark::State& state) {
@@ -387,20 +391,23 @@ BENCHMARK(BM_DiodeChainKick2s)->Arg(12)->Arg(18)->Arg(24)->Arg(25)->Arg(30)->Arg
 // stay here on the known-over list (bench/BenchGate.h, kKnownOver): printed as KNOWN OVER, failing
 // only above their bound. Arg 0: case (kWorstCases). Arg 1: drive (gateDrive()), 0 = 16.01 (just
 // above the 16x threshold, most samples in the shapers' mid range), 1 = 32 (+30.1 dB, above every
-// fast-path switch at 20). The multi-shaper cases (D-165: a group with two shapers outside their
-// linear range runs reference 16x from kMultiShaper16xAboveArgument and is rejected above
-// kMultiShaperRejectAboveArgument) also run at 2 = just above the first and 3 = at the second,
-// with two more layouts there, [waveshaper atan d, hard clip 2.0] and [waveshaper atan d, hard
-// clip d]; accepted cases there over the share are on kKnownOverAccepted16x per name and drive.
+// fast-path switch at 20). The multi-shaper cases (D-190: a group with two shapers outside their
+// linear range runs reference FIR 8x up to kMultiShaperRejectAboveArgument on its largest
+// slope-weighted argument and is rejected above; there is no 16x tier) also run at 2 = the last
+// accepted float of that limit, 3 = just above it and 4 = drive 1.5, with two more layouts there,
+// [waveshaper atan d, hard clip 2.0] and [waveshaper atan d, hard clip d]. An accepted case there
+// must stay within the share (no list); a rejected one new at its drive is on
+// kKnownOverRejectedPerDrive per name and drive (D-191), else on kKnownOver by name.
 // Arg 2: input, 0 full scale with the groups in series (each fed the previous one's output, so
 // saturated flat tops repeat), 1 -20 dBFS in series, 2 full scale with every group fed the
 // input, 3 to 12 flat tops with a noise floor, every group fed the input (flatTopInput: the
 // clipped output of an earlier group, plus a click or noise tail under it; the oversampled steps
 // then sit near the 1e-5 relative ill-conditioning threshold of ADAA2).
 // Arg 3: 1 reference (gated), 0 live (reported only).
-// SETUP CHECK (D-168): before the pass km_bench checks that every case whose layout
-// checkLayout() rejects is on kKnownOver, that every kKnownOver name has such a case and every
-// accepted-16x entry an accepted one; a rejected case is decided only by kKnownOver, an accepted
+// SETUP CHECK (D-168, D-191): before the pass km_bench checks that every case whose layout
+// checkLayout() rejects is on kKnownOver or on kKnownOverRejectedPerDrive at its drive, that every
+// kKnownOver name and every per-drive entry has such a rejected case, and every accepted-16x entry
+// (none since D-190) an accepted one; a rejected case is decided only by those lists, an accepted
 // one never.
 // GATE (D-125, D-166): a reference case reads the thread CPU time of its fastest iteration
 // (best_ms, ThreadCpuTime.h; time the thread spends preempted by other load does not count;
@@ -436,7 +443,7 @@ enum Case : int {
     kHardClip, kTanh, kCubic, kSineFold, kDiodeHalf, kDiodeFull, kHalfSine, kInflator, kWavefolder,
     kBitcrusher, kWsTanh, kWsAtan, kWsAlgebraic, kWsCubic, kWsHardClip, kDrawn, kDiodeHalfClip, kTanhClip,
     kWsAtanClip, kDiodeHalfTanh, kDiodeHalfDiodeHalf, kTanhTanh, kMixed,
-    // D-165: only at the two multi-shaper drives (gateDriveArgs()).
+    // D-165, D-190: only at the multi-shaper drives (gateDriveArgs()).
     kWsAtanClip2, kWsAtanClipD, kCaseCount
 };
 
@@ -725,19 +732,22 @@ Prepared prepareCase(int c, double drive, RenderQuality q, int input) {
 }
 
 /// Drive of BM_WorstCaseKick2s Arg 1: 0 = 16.01 (just above the 16x threshold), 1 = 32, and for
-/// the multi-shaper cases (D-165) 2 = just above kMultiShaper16xAboveArgument (the first drive at
-/// reference 16x for a group whose largest argument is its drive) and 3 =
-/// kMultiShaperRejectAboveArgument (the last accepted drive for such a group).
+/// the multi-shaper cases (D-190) 2 = the last accepted float of the two-shaper limit
+/// (largestFloatAtMost(kMultiShaperRejectAboveArgument): the largest drive accepted at FIR 8x for
+/// a group whose largest argument is its first shaper's drive), 3 = just above it (rejected, the
+/// fail-safe 16x) and 4 = 1.5, a moderate drive where most multi-shaper layouts are accepted, so
+/// the cost of an accepted layout is gated at two drives.
 double gateDrive(int driveArg) {
     switch (driveArg) {
     case 0: return 16.01;
     case 1: return 32.0;
-    case 2: return kMultiShaper16xAboveArgument + 0.01;
-    default: return kMultiShaperRejectAboveArgument;
+    case 2: return static_cast<double>(largestFloatAtMost(kMultiShaperRejectAboveArgument));
+    case 3: return kMultiShaperRejectAboveArgument + 0.01;
+    default: return 1.5;
     }
 }
 
-/// Cases that also run at drives 2 and 3 (D-165): every group with two shapers outside their
+/// Cases that also run at drives 2, 3 and 4 (D-190): every group with two shapers outside their
 /// linear range at those drives.
 bool multiShaperCase(int c) {
     return c == kDiodeHalfClip || c == kDiodeHalfTanh || c == kDiodeHalfDiodeHalf || c == kTanhTanh ||
@@ -751,6 +761,7 @@ std::vector<int> gateDriveArgs(int c) {
     if (multiShaperCase(c)) {
         d.push_back(2);
         d.push_back(3);
+        d.push_back(4);
     }
     return d;
 }
@@ -783,9 +794,10 @@ std::string overMessage(const std::string& label, double best, const km::bench::
     return msg;
 }
 
-/// Bench setup check (D-168), before the pass: for every registered reference case, a layout
-/// that checkLayout() rejects must be on kKnownOver and have no accepted-16x entry; every
-/// kKnownOver name must have a rejected case and every accepted-16x entry an accepted one.
+/// Bench setup check (D-168, D-191), before the pass: for every registered reference case, a
+/// layout that checkLayout() rejects must be on kKnownOver or kKnownOverRejectedPerDrive and have
+/// no accepted-16x entry; every kKnownOver name and per-drive entry must have a rejected case and
+/// every accepted-16x entry an accepted one.
 /// Prints each inconsistency; returns their count.
 int setupCheck() {
     int errors = 0;
@@ -794,8 +806,10 @@ int setupCheck() {
         for (int d : gateDriveArgs(c)) {
             const bool supported = prepareCase(c, gateDrive(d), RenderQuality::Reference, 0).supported;
             if (!km::bench::listingConsistent(caseName(c), d, supported)) {
-                std::fprintf(stderr, "km_bench setup check (D-168): %s at drive %.2f: checkLayout() rejects it, but it "
-                             "is not on kKnownOver (or has an accepted-16x entry)\n", caseName(c), gateDrive(d));
+                std::fprintf(stderr, "km_bench setup check (D-168, D-191): %s at drive %.2f: checkLayout() %s it, but "
+                             "the known-over lists disagree (a rejected case needs a kKnownOver or per-drive entry "
+                             "and no accepted-16x entry; an accepted one no per-drive rejected entry)\n",
+                             caseName(c), gateDrive(d), supported ? "accepts" : "rejects");
                 ++errors;
             }
             if (!supported) {
@@ -812,13 +826,25 @@ int setupCheck() {
             ++errors;
         }
     }
+    const auto registeredMulti = [](const km::bench::KnownOver& e, int& c) {
+        c = 0;
+        while (c < kCaseCount && caseName(c) != e.caseName) ++c;
+        return c < kCaseCount && multiShaperCase(c) && (e.driveArg >= 2 && e.driveArg <= 4);
+    };
     for (const auto& e : km::bench::kKnownOverAccepted16x) {
         int c = 0;
-        while (c < kCaseCount && caseName(c) != e.caseName) ++c;
-        const bool registered = c < kCaseCount && multiShaperCase(c) && (e.driveArg == 2 || e.driveArg == 3);
-        if (!registered || !prepareCase(c, gateDrive(e.driveArg), RenderQuality::Reference, 0).supported) {
+        if (!registeredMulti(e, c) || !prepareCase(c, gateDrive(e.driveArg), RenderQuality::Reference, 0).supported) {
             std::fprintf(stderr, "km_bench setup check (D-168): accepted-16x entry %.*s at drive index %d is not an "
                          "accepted registered case\n", static_cast<int>(e.caseName.size()), e.caseName.data(), e.driveArg);
+            ++errors;
+        }
+    }
+    // D-191: every per-drive rejected entry names a registered case that checkLayout() rejects there.
+    for (const auto& e : km::bench::kKnownOverRejectedPerDrive) {
+        int c = 0;
+        if (!registeredMulti(e, c) || prepareCase(c, gateDrive(e.driveArg), RenderQuality::Reference, 0).supported) {
+            std::fprintf(stderr, "km_bench setup check (D-191): per-drive rejected entry %.*s at drive index %d is not "
+                         "a rejected registered case\n", static_cast<int>(e.caseName.size()), e.caseName.data(), e.driveArg);
             ++errors;
         }
     }
@@ -835,9 +861,9 @@ static void BM_WorstCaseKick2s(benchmark::State& state) {
     const bool ref = state.range(3) == 1;
     const auto q = ref ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
     worst::Prepared p = worst::prepareCase(c, drive, q, input);
-    // D-139, D-165, D-168: a case of a rejected layout is decided by its kKnownOver entry, an
-    // accepted case at 16x by its accepted-16x entry at this drive if it has one; each is
-    // re-measured only above its bound and fails only above it.
+    // D-139, D-165, D-168, D-191: a case of a rejected layout is decided by its per-drive entry or
+    // its kKnownOver entry, an accepted case only by the share (the accepted-16x list is empty
+    // since D-190); a listed case is re-measured only above its bound and fails only above it.
     const km::bench::KnownOver* known = ref ? km::bench::knownOverFor(worst::caseName(c), driveArg, p.supported) : nullptr;
     const double confirm =
         ref ? km::bench::confirmThreshold(worst::kShaperShareMs, known) : std::numeric_limits<double>::infinity();
@@ -1013,7 +1039,43 @@ static void BM_ParametricEq(benchmark::State& state) {
 }
 BENCHMARK(BM_ParametricEq)->Arg(0)->Arg(1)->Arg(2);
 
+namespace worst {
+
+/// Replaces each pending case's in-pass label in the --benchmark_out JSON with its final verdict
+/// (D-166: the JSON is written during the pass, before the time-separated confirmation). Labels
+/// hold no character that JSON escapes. Off the audio path: a file rewrite after the run.
+void recordVerdicts(const std::string& path, const std::vector<std::pair<std::string, std::string>>& verdicts) {
+    std::string text;
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return;
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        text = ss.str();
+    }
+    int replaced = 0;
+    for (const auto& [from, to] : verdicts) {
+        for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+            text.replace(at, from.size(), to);
+            ++replaced;
+        }
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << text;
+    std::fprintf(stderr, "km_bench: %d final verdict(s) recorded in %s (D-166)\n", replaced, path.c_str());
+}
+
+} // namespace worst
+
 int main(int argc, char** argv) {
+    // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
+    // the time-separated confirmation are written into that JSON after the pass.
+    std::string outPath;
+    for (int i = 1; i < argc; ++i) {
+        constexpr std::string_view kOut = "--benchmark_out=";
+        const std::string_view a = argv[i];
+        if (a.substr(0, kOut.size()) == kOut) outPath = std::string(a.substr(kOut.size()));
+    }
     benchmark::Initialize(&argc, argv);
     if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
     // D-168: the known-over lists must match checkLayout() before any case is decided. A mismatch
@@ -1044,18 +1106,26 @@ int main(int argc, char** argv) {
         };
         km::bench::confirmDeferred(worst::pendingReadings.data(), worst::pendingReadings.size(),
                                    km::bench::kDeferredConfirmRounds, wait, measure);
+        std::vector<std::pair<std::string, std::string>> verdicts;
         for (std::size_t i = 0; i < worst::pending.size(); ++i) {
             const worst::Pending& pc = worst::pending[i];
             const km::bench::PendingCase& r = worst::pendingReadings[i];
+            char verdict[320];
             if (r.over) {
                 std::fprintf(stderr, "%s (confirmed after time-separated rounds, D-166)\n",
                              worst::overMessage(pc.label, r.bestMs, pc.known, false).c_str());
                 worst::overBudget.fetch_add(1);
+                std::snprintf(verdict, sizeof verdict, "OVER BUDGET (confirmed after time-separated rounds, D-166, best "
+                              "%.1f ms > %.1f ms): %s", r.bestMs, r.thresholdMs, pc.label.c_str());
             } else {
                 std::fprintf(stderr, "cleared by the time-separated confirmation (D-166): %s: best %.1f ms <= %.1f ms\n",
                              pc.label.c_str(), r.bestMs, r.thresholdMs);
+                std::snprintf(verdict, sizeof verdict, "CLEARED by the time-separated confirmation (D-166, best %.1f ms "
+                              "<= %.1f ms): %s", r.bestMs, r.thresholdMs, pc.label.c_str());
             }
+            verdicts.emplace_back("PENDING (time-separated confirmation, D-166): " + pc.label, verdict);
         }
+        if (!outPath.empty()) worst::recordVerdicts(outPath, verdicts);
     }
     const int n = worst::overBudget.load();
     if (n > 0) {

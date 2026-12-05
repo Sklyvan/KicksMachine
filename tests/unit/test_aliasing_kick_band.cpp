@@ -468,13 +468,18 @@ TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)"
     tanhClip.stage<0>().setOutputGain(1.0f);
     // Below 16 everywhere: a clipper that clips behind the tanh makes two shapers outside their
     // linear range, so the largest argument decides (D-165, PR #7 round 6; this pin was 8 under
-    // D-019 alone): 12 is above 4.5, FIR 16x, and above 10.2, rejected. Live is unchanged (8x).
+    // D-019 alone): 12 is above the two-shaper limit, FIR 16x and rejected. Live is unchanged (8x).
     tanhClip.stage<0>().setDrive(4.0f);
     tanhClip.stage<1>().setDrive(12.0f);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
     CHECK_FALSE(tanhClip.checkLayout().supported());
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Live).factor == 8);
-    tanhClip.stage<1>().setDrive(4.0f); // largest argument 4: FIR 8x, supported
+    // Largest argument 4: D-165 accepted it at FIR 8x; D-190 (limit under 4) rejects it, 16x.
+    tanhClip.stage<1>().setDrive(4.0f);
+    CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    CHECK_FALSE(tanhClip.checkLayout().supported());
+    tanhClip.stage<0>().setDrive(2.0f); // largest argument 2: FIR 8x, supported
+    tanhClip.stage<1>().setDrive(2.0f);
     CHECK(tanhClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
     CHECK(tanhClip.checkLayout().supported());
 
@@ -493,7 +498,12 @@ TEST_CASE("per-stage settings decide 16x from the level each stage sees (D-124)"
     // (D-165; this pin was 8): largest argument 16, FIR 16x (and rejected by checkLayout()).
     diodeClip.stage<0>().setDrive(16.0f);
     CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
-    diodeClip.stage<0>().setDrive(4.0f); // largest argument at or under 4.5: FIR 8x
+    // Drive 4: D-165 read a largest argument of 4 (FIR 8x); D-190 weights it by the diode's slope,
+    // above the limit: FIR 16x and rejected. Drive 1: under the limit, FIR 8x.
+    diodeClip.stage<0>().setDrive(4.0f);
+    CHECK(diodeClip.checkLayout().maxArgument > kMultiShaper16xAboveArgument);
+    CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    diodeClip.stage<0>().setDrive(1.0f);
     CHECK(diodeClip.checkLayout().maxArgument <= kMultiShaper16xAboveArgument);
     CHECK(diodeClip.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
 
@@ -678,7 +688,8 @@ TEST_CASE("reference FIR 8x above drive 16 needs exactly one shaper outside its 
         CHECK(diodeTanh.qualitySettingsForStages(RenderQuality::LiveHq).factor == 16);
     }
     // Below drive 16 the largest argument decides (D-165, PR #7 round 6; this pin was 8): 16 is
-    // above 4.5, so FIR 16x; at 4.5 and under, FIR 8x.
+    // above the limit, so FIR 16x. D-190 (round 8): at 4.5 too (D-165 pinned 8 there); at the
+    // two-shaper limit and under, FIR 8x.
     NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>> mild;
     mild.stage<0>().setDrive(16.0f);
     mild.stage<1>().setDrive(4.0f);
@@ -686,11 +697,20 @@ TEST_CASE("reference FIR 8x above drive 16 needs exactly one shaper outside its 
     CHECK(mild.qualitySettingsFor(RenderQuality::Reference, 16.0).factor == 16);
     mild.stage<0>().setDrive(4.5f);
     mild.stage<1>().setDrive(4.5f);
-    CHECK(mild.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
-    CHECK(mild.qualitySettingsFor(RenderQuality::Reference, 4.5).factor == 8);
+    CHECK(mild.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    CHECK(mild.qualitySettingsFor(RenderQuality::Reference, 4.5).factor == 16);
     mild.stage<1>().setDrive(4.51f);
     CHECK(mild.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
     CHECK(mild.qualitySettingsFor(RenderQuality::Reference, 4.51).factor == 16);
+    const float edge = largestFloatAtMost(kMultiShaperRejectAboveArgument);
+    mild.stage<0>().setDrive(edge);
+    mild.stage<1>().setDrive(edge);
+    CHECK(mild.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    CHECK(mild.qualitySettingsFor(RenderQuality::Reference, edge).factor == 8);
+    // One float up on the first tanh (it sees the full-scale input; the second sees tanh's peak).
+    mild.stage<0>().setDrive(std::nextafter(edge, 100.0f));
+    CHECK(mild.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    CHECK(mild.qualitySettingsFor(RenderQuality::Reference, std::nextafter(edge, 100.0f)).factor == 16);
 }
 
 TEST_CASE("per-stage settings take the input peak, as liveQuality() does", "[aliasing][policy]") {
@@ -711,30 +731,30 @@ TEST_CASE("per-stage settings take the input peak, as liveQuality() does", "[ali
 
 // ---- D-139: at most one shaper per oversampling group outside its linear range above drive 16 ----
 
-TEST_CASE("the layout rule is a constexpr function of the stage walk (D-139, D-165)", "[aliasing][policy]") {
-    // D-165 (PR #7 round 6) replaced "above drive 16" by measured limits on the largest shaper
-    // argument, per count of shapers outside their linear range (the multi-shaper sweep below).
+TEST_CASE("the layout rule is a constexpr function of the stage walk (D-139, D-165, D-190)", "[aliasing][policy]") {
+    // D-165 (PR #7 round 6) set measured limits per count of shapers outside their linear range. D-190
+    // (round 8) keeps two, at FIR 8x up to one slope-weighted limit; the pins only moved to stricter.
     STATIC_REQUIRE(kMaxShapersOutsideLinearAbove16 == 1);
-    STATIC_REQUIRE(kMultiShaper16xAboveArgument == 4.5);
-    STATIC_REQUIRE(kMultiShaperRejectAboveArgument == 10.2);
-    STATIC_REQUIRE(kThreeShapers16xAboveArgument == 3.4);
-    STATIC_REQUIRE(kThreeShapersRejectAboveArgument == 4.65);
-    STATIC_REQUIRE(kFourShapers16xAboveArgument == 2.45);
-    STATIC_REQUIRE(kFourShapersRejectAboveArgument == 3.15);
-    STATIC_REQUIRE(kMaxShapersOutsideLinear == 4);
+    STATIC_REQUIRE(kMultiShaper16xAboveArgument == kMultiShaperRejectAboveArgument); // no 16x tier
+    STATIC_REQUIRE(kMultiShaperRejectAboveArgument == 3.25);
+    STATIC_REQUIRE(kMaxStaircasesOutsideLinear == 1);
+    STATIC_REQUIRE(multiShaperLimits(3).rejectAbove < 0.0);
+    STATIC_REQUIRE(multiShaperLimits(4).rejectAbove < 0.0);
+    STATIC_REQUIRE(multiShaperLimits(2).rejectAbove == kMultiShaperRejectAboveArgument);
+    STATIC_REQUIRE(kMaxShapersOutsideLinear == 2);
     // At most one shaper outside its linear range: supported at any argument.
     STATIC_REQUIRE(groupLayoutSupported(0.0, 0, false).supported());
     STATIC_REQUIRE(groupLayoutSupported(251.2, 0, false).supported());
     STATIC_REQUIRE(groupLayoutSupported(251.2, 1, false).supported());
     STATIC_REQUIRE(groupLayoutSupported(251.2, 1, false).reason == GroupLayoutReason::Supported);
-    // Two: up to 10.2. Three: up to 4.65. Four: up to 3.15. Five or more: never.
-    STATIC_REQUIRE(groupLayoutSupported(10.2, 2, false).supported());
+    // Two: up to the limit (D-165: 10.2). Three or more: never (D-165: up to 4.65 and 3.15).
+    STATIC_REQUIRE(groupLayoutSupported(kMultiShaperRejectAboveArgument, 2, false).supported());
     STATIC_REQUIRE_FALSE(groupLayoutSupported(10.21, 2, false).supported());
     STATIC_REQUIRE_FALSE(groupLayoutSupported(16.0, 2, false).supported()); // drive 16 is no longer a safe cap
     STATIC_REQUIRE(groupLayoutSupported(16.01, 2, false).reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
-    STATIC_REQUIRE(groupLayoutSupported(4.65, 3, false).supported());
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(4.65, 3, false).supported());
     STATIC_REQUIRE_FALSE(groupLayoutSupported(4.66, 3, false).supported());
-    STATIC_REQUIRE(groupLayoutSupported(3.15, 4, false).supported());
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(3.15, 4, false).supported());
     STATIC_REQUIRE_FALSE(groupLayoutSupported(3.16, 4, false).supported());
     STATIC_REQUIRE_FALSE(groupLayoutSupported(0.0, 5, false).supported());
     STATIC_REQUIRE(groupLayoutSupported(0.0, 5, false).reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
@@ -750,15 +770,78 @@ TEST_CASE("the layout rule is a constexpr function of the stage walk (D-139, D-1
                    GroupLayoutReason::NonFinite);
     STATIC_REQUIRE(noexcept(groupLayoutSupported(1.0, 1, false)));
     STATIC_REQUIRE(noexcept(NonlinearStage<ShaperStage<shape::Tanh>>{}.checkLayout()));
-    // The reference factor of such a group: FIR 8x up to the count's 16x limit, 16x above.
-    STATIC_REQUIRE(multiShaperReferenceFactor(2, 4.5) == 8);
+    // The reference factor of such a group: FIR 8x up to the two-shaper limit, 16x above (fail safe).
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, kMultiShaperRejectAboveArgument) == 8);
     STATIC_REQUIRE(multiShaperReferenceFactor(2, 4.51) == 16);
-    STATIC_REQUIRE(multiShaperReferenceFactor(3, 3.4) == 8);
+    STATIC_REQUIRE(multiShaperReferenceFactor(3, 3.4) == 16);
     STATIC_REQUIRE(multiShaperReferenceFactor(3, 3.41) == 16);
-    STATIC_REQUIRE(multiShaperReferenceFactor(4, 2.45) == 8);
+    STATIC_REQUIRE(multiShaperReferenceFactor(4, 2.45) == 16);
     STATIC_REQUIRE(multiShaperReferenceFactor(4, 2.46) == 16);
     STATIC_REQUIRE(multiShaperReferenceFactor(5, 0.0) == 16);
     STATIC_REQUIRE(multiShaperReferenceFactor(2, std::numeric_limits<double>::quiet_NaN()) == 16);
+}
+
+TEST_CASE("D-190 pins: no 16x tier, three or more rejected, one staircase per group", "[aliasing][policy]") {
+    // Pins of D-165 that moved to rejected (two at 10.2, three at 4.65, four at 3.15) or to 16x
+    // (two at 4.5): the sanctioned tightening of PR #7 round 8.
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(10.2, 2, false).supported());
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(kMultiShaperRejectAboveArgument + 0.01, 2, false).supported());
+    STATIC_REQUIRE(groupLayoutSupported(kMultiShaperRejectAboveArgument + 0.01, 2, false).reason ==
+                   GroupLayoutReason::SeveralNonlinearAboveLimit);
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(0.0, 3, false).supported());
+    STATIC_REQUIRE(groupLayoutSupported(0.0, 3, false).reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(0.0, 4, false).supported());
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, 4.5) == 16);
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, kMultiShaperRejectAboveArgument + 0.01) == 16);
+    STATIC_REQUIRE(multiShaperReferenceFactor(3, 0.0) == 16);
+    STATIC_REQUIRE(multiShaperReferenceFactor(4, 0.0) == 16);
+    // Two staircases outside their linear range: rejected at any argument; one is fine.
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(0.5, 2, false, 2).supported());
+    STATIC_REQUIRE(groupLayoutSupported(0.5, 2, false, 2).reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    STATIC_REQUIRE(groupLayoutSupported(0.5, 2, false, 1).supported());
+    STATIC_REQUIRE(groupLayoutSupported(251.2, 1, false, 1).supported()); // one bitcrusher alone
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, 0.5, 2) == 16);
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, 0.5, 1) == 8);
+    STATIC_REQUIRE(shaperIsStaircase<shape::Bitcrusher>());
+    STATIC_REQUIRE_FALSE(shaperIsStaircase<shape::HardClip>());
+    STATIC_REQUIRE_FALSE(shaperIsStaircase<shape::Tanh>());
+    STATIC_REQUIRE(groupLayoutSupported(std::numeric_limits<double>::quiet_NaN(), 1, false).reason ==
+                   GroupLayoutReason::NonFinite);
+    // The walk counts the staircases: [bitcrusher, bitcrusher] both driven past their first step.
+    NonlinearStage<ShaperStage<shape::Bitcrusher>, ShaperStage<shape::Bitcrusher>> crush;
+    crush.stage<0>().setDrive(1.5f);
+    crush.stage<1>().setDrive(1.5f);
+    CHECK_FALSE(crush.checkLayout().supported());
+    CHECK(crush.checkLayout().reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    NonlinearStage<ShaperStage<shape::Bitcrusher>, ShaperStage<shape::HardClip>> crushClip;
+    crushClip.stage<0>().setDrive(1.5f);
+    crushClip.stage<1>().setDrive(1.5f);
+    CHECK(crushClip.checkLayout().supported());
+}
+
+TEST_CASE("the last accepted float under a limit is found exactly (D-190)", "[aliasing][policy]") {
+    // A drive is a float; the cast of a double limit may round up past it (3.4f > 3.4), and then
+    // the largest accepted drive is the next float toward zero.
+    CHECK(static_cast<double>(3.4f) > 3.4); // the case that needs the step
+    CHECK(largestFloatAtMost(3.4) == std::nextafter(3.4f, 0.0f));
+    CHECK(largestFloatAtMost(2.5) == 2.5f); // exact: no step
+    for (double limit : {kMultiShaperRejectAboveArgument, 2.45, 3.15, 3.4, 4.65, 10.2, 4.5, 0.1}) {
+        INFO("limit " << limit);
+        const float f = largestFloatAtMost(limit);
+        CHECK(static_cast<double>(f) <= limit);
+        CHECK(static_cast<double>(std::nextafter(f, 100.0f)) > limit);
+    }
+    // At the two-shaper limit, [tanh d, tanh d] (largest argument d) is accepted at the last float
+    // and rejected one float up.
+    NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>> tt;
+    const float edge = largestFloatAtMost(kMultiShaperRejectAboveArgument);
+    tt.stage<0>().setDrive(edge);
+    tt.stage<1>().setDrive(edge);
+    CHECK(tt.checkLayout().supported());
+    CHECK(tt.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    tt.stage<0>().setDrive(std::nextafter(edge, 100.0f));
+    CHECK_FALSE(tt.checkLayout().supported());
+    CHECK(tt.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
 }
 
 TEST_CASE("groups above drive 16 with two shapers outside their linear range are rejected (D-139)", "[aliasing][policy]") {
@@ -828,7 +911,7 @@ TEST_CASE("groups above drive 16 with two shapers outside their linear range are
     withDc.stage<0>().setOutputGain(0.55f);
     CHECK_FALSE(withDc.checkLayout().supported());
     // D-165 (PR #7 round 6): nothing above drive 16 is no longer enough. [diode 0.5 at 16, diode
-    // 0.5 at 4] has no argument above 16 but its largest argument (16) is above 10.2: 16x and
+    // 0.5 at 4] has no argument above 16 but its largest argument (16) is above the limit: 16x and
     // rejected (it was 8x and supported under D-139 alone). The second diode sees the first diode
     // stage's output peak, bounded by its DC blocker, so its argument grows with that level.
     NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::Diode>> mild;
@@ -845,7 +928,7 @@ TEST_CASE("groups above drive 16 with two shapers outside their linear range are
     CHECK(m.maxArgument == 16.0);
     mild.stage<1>().setDrive(9.0f); // argument about 30: rejected
     CHECK_FALSE(mild.checkLayout().supported());
-    // Two diodes at drive 1: largest argument at or under 4.5, FIR 8x and supported.
+    // Two diodes at drive 1: largest argument at or under the limit, FIR 8x and supported.
     mild.stage<0>().setDrive(1.0f);
     mild.stage<1>().setDrive(1.0f);
     const GroupLayoutCheck low = mild.checkLayout();
@@ -859,16 +942,25 @@ TEST_CASE("groups above drive 16 with two shapers outside their linear range are
     CHECK_FALSE(lifted.checkLayout().above16);
     CHECK(lifted.checkLayout(2.0).above16);     // the tanh sees 20
     CHECK(lifted.checkLayout(2.0).supported()); // the clipper behind it stays linear
-    // Cap, then re-check (D-165): capping [diode 0.5, unity hard clip] at drive 16 is NOT a remedy
-    // (largest argument 16 > 10.2; at FIR 8x it read -73.9 dBFS, PR #7 round 6 review); capped at
-    // 10.2 the re-check passes, and the group runs FIR 16x.
+    // Cap, then re-check (D-165, D-190): capping [diode 0.5, unity hard clip] at drive 16 is NOT a
+    // remedy (largest argument 16 above the limit; at FIR 8x it read -73.9 dBFS, PR #7 round 6
+    // review). The engine caps at the largest float at or under the limit (largestFloatAtMost():
+    // a plain cast may round up past it), the re-check passes, and the group runs FIR 8x (D-190:
+    // no 16x tier). One float above the cap is rejected, so the example does not hang on rounding.
     NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::HardClip>> capped;
     capped.stage<0>().setShaper(half);
     capped.stage<0>().setDrive(16.0f);
     CHECK_FALSE(capped.checkLayout().supported());
-    capped.stage<0>().setDrive(static_cast<float>(kMultiShaperRejectAboveArgument));
+    const float cap = largestFloatAtMost(kMultiShaperRejectAboveArgument);
+    CHECK(static_cast<double>(cap) <= kMultiShaperRejectAboveArgument);
+    capped.stage<0>().setDrive(cap);
     CHECK(capped.checkLayout().supported());
+    CHECK(capped.checkLayout().maxArgument <= kMultiShaperRejectAboveArgument);
+    CHECK(capped.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    capped.stage<0>().setDrive(std::nextafter(cap, 100.0f));
+    CHECK_FALSE(capped.checkLayout().supported());
     CHECK(capped.qualitySettingsForStages(RenderQuality::Reference).factor == 16);
+    capped.stage<0>().setDrive(cap);
     // inputPeak is the peak at the oversampled rate: an overshoot of 1.0007 crosses the limit.
     CHECK_FALSE(capped.checkLayout(1.0007).supported());
     // Fail safe: a NaN or infinite gain is rejected.
@@ -1138,7 +1230,7 @@ TEST_CASE("1 to 20 kHz aliasing at reference FIR 8x above drive 16 does not get 
     ratchet<WsClip>({"[waveshaper atan, hard clip] opted in", 8}, band, tones, kRatchetAtanClip, atanClipSetup);
 }
 
-// ---- D-165: groups with several shapers outside their linear range, at the policy factor ----
+// ---- D-165, D-190: groups with several shapers outside their linear range, at the policy factor ----
 //
 // The sweep behind the D-165 limits (PR #7 round 6, orchestrator decision amending D-139). Each
 // family runs drives 1 to 16 (step at most 1 from 4 to 16, finer near every limit) through a
@@ -1153,23 +1245,36 @@ TEST_CASE("1 to 20 kHz aliasing at reference FIR 8x above drive 16 does not get 
 // single-knob form qualitySettingsFor() assumes ([tanh d, hard clip d], [waveshaper atan d, hard
 // clip d], [diode 0.5 d, hard clip d]); three shapers ([tanh d] x3, [diode 0.5 d, tanh d, hard
 // clip d], [waveshaper atan d, hard clip d, tanh d]) and four ([tanh d] x4).
+// D-190 (PR #7 round 8): the limit reads the slope-weighted argument, there is no 16x tier and
+// three or more are rejected, so a pair runs FIR 8x up to the limit and is rejected above, and the
+// three- and four-shaper families have no accepted point with three or more outside. The full
+// D-190 grid (every shape) is test_aliasing_multi_shaper_grid.cpp; these families stay as a
+// second, fixed-drive reading.
 
 namespace {
 
-constexpr std::array<double, 40> kSeveralDrives{
+constexpr std::array<double, 43> kSeveralDrives{
     1.0,  2.0,  2.45, 2.5,  3.0,  3.15, 3.2,  3.4,  3.45, 4.0,  4.5,  4.55, 4.65, 4.7,
     5.0,  6.0,  7.0,  8.0,  9.0,  10.0, 10.2, 10.25, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0,
-    1.5,  2.25, 2.75, 3.3,  3.6,  3.8,  4.25, 4.4,  5.5,  9.5,  9.75, 10.1};
+    1.5,  2.25, 2.75, 3.3,  3.6,  3.8,  4.25, 4.4,  5.5,  9.5,  9.75, 10.1,
+    3.25, 3.26, 0.5}; // D-190: the two-shaper limit, just above it, and a low drive
 
-/// Sweeps one family at the policy factor; returns the number of accepted points measured at 16x.
+/// Accepted points of one sweep with two or more shapers outside their linear range, by factor.
+struct SweepCount {
+    int multiAt8 = 0;
+    int multiAt16 = 0;
+    int rejectedThreeOrMore = 0; ///< rejected points with three or more outside (D-190)
+};
+
+/// Sweeps one family at the policy factor; returns the accepted multi-shaper points by factor.
 template <typename Group, typename Setup>
-int severalShaperSweep(const std::string& name, Setup setup) {
+SweepCount severalShaperSweep(const std::string& name, Setup setup) {
     std::array<double, kSeveralDrives.size()> drives = kSeveralDrives;
     std::sort(drives.begin(), drives.end());
     std::ostringstream summary;
     summary << name << ", kick band at the policy factor (D-165); drive: largest argument, shapers outside, factor, "
                        "worst dBFS:";
-    int at16 = 0;
+    SweepCount count;
     for (double d : drives) {
         Group g;
         setup(g, d);
@@ -1180,6 +1285,7 @@ int severalShaperSweep(const std::string& name, Setup setup) {
         summary << " " << d << ": " << std::round(lc.maxArgument * 100.0) / 100.0 << ", " << lc.shapersOutsideLinearRange;
         if (!lc.supported()) {
             CHECK(lc.reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+            if (lc.shapersOutsideLinearRange > kMaxShapersOutsideLinear) ++count.rejectedThreeOrMore;
             summary << ", rejected;";
             continue;
         }
@@ -1187,7 +1293,12 @@ int severalShaperSweep(const std::string& name, Setup setup) {
                                ? multiShaperReferenceFactor(lc.shapersOutsideLinearRange, lc.maxArgument)
                                : 8;
         CHECK(s.factor == expect);
-        if (s.factor == 16) ++at16;
+        CHECK(s.factor == 8); // D-190: an accepted layout never runs 16x
+        if (lc.shapersOutsideLinearRange > kMaxShapersOutsideLinearAbove16) {
+            CHECK(lc.shapersOutsideLinearRange <= kMaxShapersOutsideLinear);
+            CHECK(lc.maxArgument <= kMultiShaperRejectAboveArgument);
+            ++(s.factor == 16 ? count.multiAt16 : count.multiAt8);
+        }
         g.prepare(kSr, static_cast<int>(kBlock), s);
         REQUIRE(g.oversampler().factor() == s.factor);
         REQUIRE(g.oversampler().filter() == OversamplingFilter::ReferenceFir);
@@ -1208,7 +1319,21 @@ int severalShaperSweep(const std::string& name, Setup setup) {
         summary << ", " << s.factor << "x, " << std::round(w.dbfs * 10.0) / 10.0 << ";";
     }
     WARN(summary.str());
-    return at16;
+    return count;
+}
+
+/// A two-shaper family: accepted at FIR 8x somewhere under the limit, never at 16x (D-190).
+void checkPairSweep(const SweepCount& c) {
+    CHECK(c.multiAt8 > 0);
+    CHECK(c.multiAt16 == 0);
+}
+/// A family of three or more outside (D-190).
+/// At low drive such a family has two or fewer outside (accepted at 8x, gated like a pair); every
+/// point with three or more outside is rejected (the sweep CHECKs that each accepted point has at
+/// most two outside), and the sweep reaches such points.
+void checkRejectedSweep(const SweepCount& c) {
+    CHECK(c.rejectedThreeOrMore > 0);
+    CHECK(c.multiAt16 == 0);
 }
 
 shape::Diode halfDiode() {
@@ -1226,86 +1351,86 @@ shape::Waveshaper atanCurve() {
 
 TEST_CASE("several shapers outside their linear range at the policy factor: [tanh d, tanh d] (D-165)",
           "[aliasing][sweep][kick-band]") {
-    CHECK(severalShaperSweep<TanhTanh>("[tanh d, tanh d]", tanhTanhSetup) > 0);
+    checkPairSweep(severalShaperSweep<TanhTanh>("[tanh d, tanh d]", tanhTanhSetup));
 }
 
 TEST_CASE("several shapers outside their linear range at the policy factor: [waveshaper atan d, hard clip 2.0] (D-165)",
           "[aliasing][sweep][kick-band]") {
-    CHECK(severalShaperSweep<WsClip>("[waveshaper atan d, hard clip 2.0]", [](WsClip& g, double d) {
+    checkPairSweep(severalShaperSweep<WsClip>("[waveshaper atan d, hard clip 2.0]", [](WsClip& g, double d) {
               g.stage<0>().setShaper(atanCurve());
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(2.0f);
-          }) > 0);
+          }));
 }
 
 TEST_CASE("several shapers outside their linear range at the policy factor: [diode 0.5 d, unity hard clip] (D-165)",
           "[aliasing][sweep][kick-band]") {
-    CHECK(severalShaperSweep<DiodeClip>("[diode 0.5 d, unity hard clip]", diodeClipSetup) > 0);
+    checkPairSweep(severalShaperSweep<DiodeClip>("[diode 0.5 d, unity hard clip]", diodeClipSetup));
 }
 
 TEST_CASE("several shapers outside their linear range at the policy factor: [diode 0.5 d, unity tanh] (D-165)",
           "[aliasing][sweep][kick-band]") {
-    CHECK(severalShaperSweep<DiodeTanh>("[diode 0.5 d, unity tanh]", diodeTanhSetup) > 0);
+    checkPairSweep(severalShaperSweep<DiodeTanh>("[diode 0.5 d, unity tanh]", diodeTanhSetup));
 }
 
 TEST_CASE("several shapers outside their linear range at the policy factor: [diode 0.5 d, diode 0.5 d] (D-165)",
           "[aliasing][sweep][kick-band]") {
-    CHECK(severalShaperSweep<DiodeDiode>("[diode 0.5 d, diode 0.5 d]", diodeDiodeSetup) > 0);
+    checkPairSweep(severalShaperSweep<DiodeDiode>("[diode 0.5 d, diode 0.5 d]", diodeDiodeSetup));
 }
 
 TEST_CASE("several shapers outside their linear range at the policy factor: every shaper at d (D-165)",
           "[aliasing][sweep][kick-band]") {
-    CHECK(severalShaperSweep<TanhClip>("[tanh d, hard clip d]", [](TanhClip& g, double d) {
+    checkPairSweep(severalShaperSweep<TanhClip>("[tanh d, hard clip d]", [](TanhClip& g, double d) {
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
-          }) > 0);
-    CHECK(severalShaperSweep<WsClip>("[waveshaper atan d, hard clip d]", [](WsClip& g, double d) {
+          }));
+    checkPairSweep(severalShaperSweep<WsClip>("[waveshaper atan d, hard clip d]", [](WsClip& g, double d) {
               g.stage<0>().setShaper(atanCurve());
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
-          }) > 0);
-    CHECK(severalShaperSweep<DiodeClip>("[diode 0.5 d, hard clip d]", [](DiodeClip& g, double d) {
+          }));
+    checkPairSweep(severalShaperSweep<DiodeClip>("[diode 0.5 d, hard clip d]", [](DiodeClip& g, double d) {
               g.stage<0>().setShaper(halfDiode());
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
-          }) > 0);
+          }));
 }
 
-TEST_CASE("several shapers outside their linear range at the policy factor: three shapers (D-165)",
+TEST_CASE("several shapers outside their linear range at the policy factor: three shapers (D-165, D-190)",
           "[aliasing][sweep][kick-band]") {
     using T3 = NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>>;
     using DTC = NonlinearStage<ShaperStage<shape::Diode>, ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>>;
     using ACT = NonlinearStage<ShaperStage<shape::Waveshaper>, ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>>;
-    CHECK(severalShaperSweep<T3>("[tanh d] x3", [](T3& g, double d) {
+    checkRejectedSweep(severalShaperSweep<T3>("[tanh d] x3", [](T3& g, double d) {
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
               g.stage<2>().setDrive(static_cast<float>(d));
-          }) > 0);
-    CHECK(severalShaperSweep<DTC>("[diode 0.5 d, tanh d, hard clip d]", [](DTC& g, double d) {
+          }));
+    checkRejectedSweep(severalShaperSweep<DTC>("[diode 0.5 d, tanh d, hard clip d]", [](DTC& g, double d) {
               g.stage<0>().setShaper(halfDiode());
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
               g.stage<2>().setDrive(static_cast<float>(d));
-          }) > 0);
-    CHECK(severalShaperSweep<ACT>("[waveshaper atan d, hard clip d, tanh d]", [](ACT& g, double d) {
+          }));
+    checkRejectedSweep(severalShaperSweep<ACT>("[waveshaper atan d, hard clip d, tanh d]", [](ACT& g, double d) {
               g.stage<0>().setShaper(atanCurve());
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
               g.stage<2>().setDrive(static_cast<float>(d));
-          }) > 0);
+          }));
 }
 
-TEST_CASE("several shapers outside their linear range at the policy factor: four shapers (D-165)",
+TEST_CASE("several shapers outside their linear range at the policy factor: four shapers (D-165, D-190)",
           "[aliasing][sweep][kick-band]") {
     using T4 = NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>,
                               ShaperStage<shape::Tanh>>;
-    CHECK(severalShaperSweep<T4>("[tanh d] x4", [](T4& g, double d) {
+    checkRejectedSweep(severalShaperSweep<T4>("[tanh d] x4", [](T4& g, double d) {
               g.stage<0>().setDrive(static_cast<float>(d));
               g.stage<1>().setDrive(static_cast<float>(d));
               g.stage<2>().setDrive(static_cast<float>(d));
               g.stage<3>().setDrive(static_cast<float>(d));
-          }) > 0);
-    // Five or more outside their linear range are not measured: rejected at any argument.
+          }));
+    // Three or more outside their linear range are rejected at any argument (D-190): five too.
     using T5 = NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>,
                               ShaperStage<shape::Tanh>, ShaperStage<shape::Tanh>>;
     T5 five;

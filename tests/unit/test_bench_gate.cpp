@@ -277,6 +277,56 @@ TEST_CASE("the list that decides a case follows checkLayout(), and accepted 16x 
     CHECK(listingConsistent("hard clip", 0, true));
 }
 
+// D-190 (PR #7 round 8): no accepted layout runs 16x, so the accepted-16x list is empty. D-191:
+// rejected multi-shaper cases new at a D-190 drive are listed per name and drive, with a bound by
+// the D-139 formula (worst of at least two fresh runs + 10%).
+TEST_CASE("D-190 empties the accepted-16x list and D-191 lists rejected cases per drive", "[bench-gate]") {
+    using km::bench::findKnownOver;
+    using km::bench::findKnownOverAccepted;
+    using km::bench::findKnownOverRejected;
+    using km::bench::knownOverFor;
+    using km::bench::listingConsistent;
+    STATIC_REQUIRE(km::bench::kKnownOverAccepted16x.empty());
+    STATIC_REQUIRE(km::bench::kKnownOverRejectedPerDrive.size() == 4);
+    for (const auto& k : km::bench::kKnownOverRejectedPerDrive) {
+        INFO(k.caseName << " at drive index " << k.driveArg);
+        CHECK((k.driveArg == 2 || k.driveArg == 3 || k.driveArg == 4));
+        CHECK(k.worstConfirmedMs > 120.0);
+        CHECK(k.recordMs() >= k.worstConfirmedMs);
+        CHECK(k.recordMs() <= k.boundMs());
+        CHECK(k.boundMs() == k.worstConfirmedMs * km::bench::kKnownOverMargin);
+        CHECK(k.blockers.starts_with("docs/BLOCKERS.md"));
+        CHECK(findKnownOverRejected(k.caseName, k.driveArg) == &k);
+        // A rejected case at that drive is decided by this entry, before any by-name entry.
+        CHECK(knownOverFor(k.caseName, k.driveArg, false) == &k);
+        CHECK(listingConsistent(k.caseName, k.driveArg, false));
+        // An accepted case with a per-drive rejected entry is inconsistent (setup check fails).
+        CHECK_FALSE(listingConsistent(k.caseName, k.driveArg, true));
+        CHECK(knownOverFor(k.caseName, k.driveArg, true) == nullptr);
+        CHECK(findKnownOverRejected(k.caseName, 0) == nullptr); // never above drive 16
+        CHECK(findKnownOverAccepted(k.caseName, k.driveArg) == nullptr);
+    }
+    // The two D-191 entries of [diode asym 0.5, diode asym 0.5]; its pinned by-name bound (drives
+    // 16.01 and 32) is untouched.
+    const auto* dd2 = findKnownOverRejected("[diode asym 0.5, diode asym 0.5]", 2);
+    const auto* dd3 = findKnownOverRejected("[diode asym 0.5, diode asym 0.5]", 3);
+    REQUIRE(dd2 != nullptr);
+    REQUIRE(dd3 != nullptr);
+    CHECK(dd2->worstConfirmedMs == 217.3); // worst of two fresh runs (D-191), pinned
+    CHECK(dd3->worstConfirmedMs == 215.4);
+    CHECK(dd3->recordMs() == 226.6);
+    const auto* ddName = findKnownOver("[diode asym 0.5, diode asym 0.5]");
+    REQUIRE(ddName != nullptr);
+    CHECK(ddName->worstConfirmedMs == 222.8);
+    CHECK(ddName->recordMs() == 243.3);
+    CHECK(knownOverFor("[diode asym 0.5, diode asym 0.5]", 0, false) == ddName);
+    CHECK(knownOverFor("[diode asym 0.5, diode asym 0.5]", 2, false) == dd2);
+    // A rejected case with neither entry is inconsistent.
+    CHECK_FALSE(listingConsistent("[waveshaper atan, hard clip 2.0]", 0, false));
+    CHECK(listingConsistent("[waveshaper atan, hard clip 2.0]", 3, false));
+    CHECK(listingConsistent("[waveshaper atan, hard clip 2.0]", 2, true));
+}
+
 TEST_CASE("report-only over-share readings are labelled unconfirmed", "[bench-gate]") {
     using km::bench::knownOverLabel;
     using km::bench::overLabel;

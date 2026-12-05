@@ -142,34 +142,45 @@ constexpr const KnownOver* findKnownOver(std::string_view caseName) noexcept {
     return nullptr;
 }
 
-// ---- Accepted multi-shaper groups at reference 16x over the share (D-165) ----
-// Groups with two or more shapers outside their linear range run reference FIR 16x from
-// kMultiShaper16xAboveArgument (NonlinearStage.h) up to kMultiShaperRejectAboveArgument, where
-// checkLayout() still accepts them. Their cases run in BM_WorstCaseKick2s at two drives (Arg 1:
-// 2 just above the 16x switch, 3 at the rejection limit). Those over the 120 ms share are listed
-// here per case name AND drive, with a bound by the D-139 formula (worst of at least two fresh
-// runs + 10%).
+// ---- Rejected multi-shaper cases at the D-190 drives, per drive (D-191) ----
+// The multi-shaper cases also run at drive indices 2 (the last accepted float of the two-shaper
+// limit), 3 (just above it) and 4 (a moderate drive, where the ADAA2 cost of curved shapers
+// peaks); see gateDrive() in bench_dsp.cpp. A case whose layout checkLayout() rejects at one of
+// those drives and that is new there is listed here per case name AND drive, with a bound by the
+// D-139 formula (worst of at least two fresh runs + 10%). A rejected case with no entry here is
+// decided by its kKnownOver entry (by name; those bounds are pinned, D-167).
+
+inline constexpr std::string_view kRejectedPerDriveBlockers = kKnownOverBlockers;
+
+/// Readings: reference machine, PR #7 round 8 (D-191), each case's confirmed reading (lowest of
+/// the in-pass and the time-separated rounds, D-166), worst over the 13 inputs, worst of two fresh
+/// runs (run 1 / run 2: 217.3 / 216.2, 215.4 / 207.0, 145.1 / 151.9, 147.0 / 145.3 ms);
+/// worstOnRecordMs is the highest in-pass reading on record when it is above the bound's basis.
+/// The rejected layouts run the fail-safe 16x, hence the cost.
+inline constexpr std::array<KnownOver, 4> kKnownOverRejectedPerDrive{{
+    {"[diode asym 0.5, diode asym 0.5]", 217.3, kRejectedPerDriveBlockers, 0.0, 2},
+    {"[diode asym 0.5, diode asym 0.5]", 215.4, kRejectedPerDriveBlockers, 226.6, 3},
+    {"[waveshaper atan, hard clip 2.0]", 151.9, kRejectedPerDriveBlockers, 154.9, 3},
+    {"[waveshaper atan, hard clip at drive]", 147.0, kRejectedPerDriveBlockers, 152.4, 3},
+}};
+
+/// The per-drive rejected entry for `caseName` at drive index `driveArg`, or nullptr.
+constexpr const KnownOver* findKnownOverRejected(std::string_view caseName, int driveArg) noexcept {
+    for (const KnownOver& k : kKnownOverRejectedPerDrive)
+        if (k.caseName == caseName && k.driveArg == driveArg) return &k;
+    return nullptr;
+}
+
+// ---- Accepted multi-shaper groups at reference 16x over the share (D-165, emptied by D-190) ----
+// D-165 ran groups with two or more shapers outside their linear range at reference FIR 16x
+// between two limits and listed the cases over the 120 ms share here. D-190 drops that tier (its
+// cost is over the share: 148 to 209 ms), so no accepted layout runs 16x and the list is empty.
+// It stays as the place for such an entry, which would need a new decision.
 
 inline constexpr std::string_view kAccepted16xBlockers =
     "docs/BLOCKERS.md, NOTE D-165 accepted multi-shaper groups at reference 16x over the share";
 
-/// Readings: reference machine, PR #7 round 6, three fresh runs: two of the 156 multi-shaper cases
-/// at drive indices 2 and 3 and one full gate pass (757 cases), each case's confirmed reading
-/// (lowest of the in-pass and the time-separated rounds, D-166), worst over the 13 inputs; the
-/// entry is the worst of the three runs (the full pass, which ran hotter, in every entry; D-165). [diode asym 0.5, diode asym 0.5] is rejected at both drives (its
-/// largest argument is 15.0 at 4.51) and stays on kKnownOver.
-inline constexpr std::array<KnownOver, 10> kKnownOverAccepted16x{{
-    {"[diode asym 0.5, hard clip]", 157.6, kAccepted16xBlockers, 0.0, 2},
-    {"[diode asym 0.5, hard clip]", 164.4, kAccepted16xBlockers, 0.0, 3},
-    {"[diode asym 0.5, tanh unity]", 209.4, kAccepted16xBlockers, 0.0, 2},
-    {"[diode asym 0.5, tanh unity]", 204.5, kAccepted16xBlockers, 0.0, 3},
-    {"[tanh, tanh]", 191.2, kAccepted16xBlockers, 0.0, 2},
-    {"[tanh, tanh]", 195.9, kAccepted16xBlockers, 0.0, 3},
-    {"[waveshaper atan, hard clip 2.0]", 150.8, kAccepted16xBlockers, 0.0, 2},
-    {"[waveshaper atan, hard clip 2.0]", 149.4, kAccepted16xBlockers, 0.0, 3},
-    {"[waveshaper atan, hard clip at drive]", 158.8, kAccepted16xBlockers, 0.0, 2},
-    {"[waveshaper atan, hard clip at drive]", 148.0, kAccepted16xBlockers, 0.0, 3},
-}};
+inline constexpr std::array<KnownOver, 0> kKnownOverAccepted16x{};
 
 /// The accepted-16x entry for `caseName` at drive index `driveArg`, or nullptr.
 constexpr const KnownOver* findKnownOverAccepted(std::string_view caseName, int driveArg) noexcept {
@@ -178,20 +189,26 @@ constexpr const KnownOver* findKnownOverAccepted(std::string_view caseName, int 
     return nullptr;
 }
 
-/// The entry that decides a reference case (D-168), chosen by its layout: a case whose layout
-/// checkLayout() rejects is decided by kKnownOver (by name); an accepted case never is, only by
-/// kKnownOverAccepted16x at its drive (or by the share when it has no entry).
+/// The entry that decides a reference case (D-168, D-191), chosen by its layout: a case whose
+/// layout checkLayout() rejects is decided by its per-drive rejected entry when it has one, else
+/// by kKnownOver (by name); an accepted case never is, only by kKnownOverAccepted16x at its drive
+/// (or by the share when it has no entry).
 constexpr const KnownOver* knownOverFor(std::string_view caseName, int driveArg, bool layoutSupported) noexcept {
-    return layoutSupported ? findKnownOverAccepted(caseName, driveArg) : findKnownOver(caseName);
+    if (layoutSupported) return findKnownOverAccepted(caseName, driveArg);
+    if (const KnownOver* k = findKnownOverRejected(caseName, driveArg)) return k;
+    return findKnownOver(caseName);
 }
 
 /// Bench setup check (D-168), per registered reference case: a rejected layout must be on
-/// kKnownOver and must not have an accepted-16x entry. True when consistent. The converse (every
-/// kKnownOver name has a rejected case, every accepted-16x entry an accepted one) is checked over
-/// all registered cases by km_bench before the pass.
+/// kKnownOver or on kKnownOverRejectedPerDrive at its drive, and must not have an accepted-16x
+/// entry; an accepted one must not have a per-drive rejected entry. True when consistent. The
+/// converse (every kKnownOver name has a rejected case, every per-drive entry a rejected case at
+/// its drive, every accepted-16x entry an accepted one) is checked over all registered cases by
+/// km_bench before the pass.
 constexpr bool listingConsistent(std::string_view caseName, int driveArg, bool layoutSupported) noexcept {
-    if (layoutSupported) return true;
-    return findKnownOver(caseName) != nullptr && findKnownOverAccepted(caseName, driveArg) == nullptr;
+    if (layoutSupported) return findKnownOverRejected(caseName, driveArg) == nullptr;
+    return (findKnownOver(caseName) != nullptr || findKnownOverRejected(caseName, driveArg) != nullptr) &&
+           findKnownOverAccepted(caseName, driveArg) == nullptr;
 }
 
 enum class CaseVerdict {

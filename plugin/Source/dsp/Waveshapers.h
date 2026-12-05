@@ -456,6 +456,8 @@ private:
 ///   F2 = x^3/6 - Q(x) q^2/24 - u^3/6   (u^2/2 integrates to q^3/24 per step)
 /// and beyond the clip point both continue with the constant level Q1 = Q(1).
 struct Bitcrusher {
+    /// A staircase (D-190): at most one per oversampling group outside its linear range.
+    static constexpr bool kStaircase = true;
     /// The staircase is flat inside its first step; its gain is the chord slope over whole steps, 1.
     static constexpr double kSmallSignalGain = 1.0;
     /// The input clamp's corner at +-1 (slope 1): any clipping runs at 8x, as HardClip.

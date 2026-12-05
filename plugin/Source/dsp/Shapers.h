@@ -344,6 +344,16 @@ constexpr bool shaperIsAsymmetric() noexcept {
     else return false;
 }
 
+/// A staircase shaper (`static constexpr bool kStaircase = true`, the bitcrusher's quantiser): its
+/// output jumps between levels. Two of them outside their linear range in one oversampling group
+/// miss the kick-band gate at every measured drive (D-190), so NonlinearStage::checkLayout()
+/// rejects that layout.
+template <typename Fn>
+constexpr bool shaperIsStaircase() noexcept {
+    if constexpr (requires { Fn::kStaircase; }) return Fn::kStaircase;
+    else return false;
+}
+
 /// A memoryless shape usable in ShaperStage: f, its antiderivatives F and F2, the slope at the
 /// origin kSmallSignalGain, the output peak bound peak(a) and the 8x switch level
 /// kLiveHqSwitchLevel (see the header comment). The functions are called through an instance, so

@@ -89,11 +89,11 @@ constexpr QualitySettings qualitySettings(RenderQuality q) noexcept {
 /// reference at FIR 8x when a tanh-family shaper is the only shaper of its group outside its
 /// exactly linear range (D-121; 71 ms at worst). The per-stage qualitySettingsForStages (D-124)
 /// exempts shapers that stay linear (a clipper behind a tanh), and a group can opt in (D-126, for a
-/// shaper curved from the origin only). A group with two or more shapers outside their linear
-/// range runs reference 16x from a measured argument well below 16 and is rejected above a second
-/// one (D-139 amended by D-165: kMultiShaper16xAboveArgument, kMultiShaperRejectAboveArgument,
-/// NonlinearStage::checkLayout()); the rejected layouts stay in the gate on its known-over list
-/// (bench/BenchGate.h). Gate method (D-125, D-166): thread CPU time, best of 11, re-measured
+/// shaper curved from the origin only). A group with two shapers outside their linear range runs
+/// reference FIR 8x up to a measured slope-weighted argument well below 16 and is rejected above
+/// it; three or more are always rejected (D-139 amended by D-165 and D-190:
+/// kMultiShaperRejectAboveArgument, NonlinearStage::checkLayout()); the rejected layouts stay in
+/// the gate on its known-over lists (bench/BenchGate.h). Gate method (D-125, D-166): thread CPU time, best of 11, re-measured
 /// straight away and again, time-separated, at the end of the pass before a case counts as over.
 inline constexpr double kLiveHqAboveDrive = kLiveHqGainThreshold; // 10^(3/20), as drive of a slope-1 shaper
 inline constexpr double kSixteenXAboveDrive = 16.0;               // +24.08 dB
@@ -238,6 +238,7 @@ class ShaperStage {
 
 public:
     static constexpr bool kAsymmetric = shaperIsAsymmetric<Fn>();
+    static constexpr bool kStaircase = shaperIsStaircase<Fn>(); ///< D-190 layout rule
 
     /// Block interface (P1-DSP-001). `rate` is the rate the stage runs at (the oversampled rate
     /// inside NonlinearStage). No buffers: the ADAA members only reset, and an asymmetric shaper's
@@ -410,69 +411,97 @@ constexpr bool stageIsAsymmetric() noexcept {
     else return false;
 }
 
+/// A stage holding a staircase shaper (kStaircase, D-190).
+template <typename S>
+constexpr bool stageIsStaircase() noexcept {
+    if constexpr (requires { S::kStaircase; }) return S::kStaircase;
+    else return false;
+}
+
 /// D-139 (orchestrator decision, PR #7 round 5), amended by D-165 (round 6): a group with at most
 /// this many shapers outside their exactly linear range follows the single-shaper policy (D-019,
 /// D-121, D-124, D-126) at any drive. With more, the two thresholds below apply, so above drive 16
 /// such a group is always rejected (static_assert below).
 inline constexpr int kMaxShapersOutsideLinearAbove16 = 1;
 
-/// D-165 (orchestrator decision, PR #7 round 6; amends D-139): a group with two or more shapers
-/// outside their exactly linear range is read by its LARGEST SHAPER ARGUMENT, the stage walk's
-/// level reaching a shaper x |nominal drive| (the walk starts from inputPeak, the peak at the
-/// oversampled rate), against two limits that depend on how many shapers are outside
-/// (multiShaperLimits()):
-///  - up to the 16x limit the reference runs FIR 8x;
-///  - above it, FIR 16x (qualitySettingsForStages() and qualitySettingsFor());
-///  - above the reject limit checkLayout() rejects the layout.
-/// Every limit is measured in tree ("groups with several shapers outside their linear range at
-/// the policy factor", test_aliasing_kick_band.cpp): the highest argument at which FIR 8x, and
-/// then FIR 16x, keeps at least 3 dB of margin under the -80 dBFS kick-band gate for every family
-/// of that count in the sweep (clang, PR #7 round 6). Every point the layout check accepts passes
-/// the gate at the factor this policy picks; the sweep gates it. Two shapers outside their linear
-/// range at FIR 8x read -77.2 dBFS at drive 8 ([tanh, tanh], round-6 review) and at 16x -78.0 at
-/// drive 16, so drive 16 was neither a safe 16x switch nor a safe acceptance limit. Splitting such
-/// a group into two oversampling pairs is worse (about -40 dBFS) and is never an option.
-/// Two shapers: binding family [waveshaper atan d, hard clip d] (8x -83.2 dBFS at 4.5, -82.9 at
-/// 4.55; 16x -83.1 at 10.2, -82.9 at 10.25).
-inline constexpr double kMultiShaper16xAboveArgument = 4.5;
-inline constexpr double kMultiShaperRejectAboveArgument = 10.2;
-/// Three: [tanh d x3] binds 8x (-83.9 at 3.4, -82.9 at 3.45), [waveshaper atan d, hard clip d,
-/// tanh d] binds 16x (-83.4 at 4.65, -82.5 at 4.7).
-inline constexpr double kThreeShapers16xAboveArgument = 3.4;
-inline constexpr double kThreeShapersRejectAboveArgument = 4.65;
-/// Four: [tanh d x4], the only four-shaper family measured (8x -83.1 at 2.45, -81.4 at 2.5; 16x
-/// -84.0 at 3.15, -83.0 at 3.2).
-inline constexpr double kFourShapers16xAboveArgument = 2.45;
-inline constexpr double kFourShapersRejectAboveArgument = 3.15;
-/// Five or more shapers outside their linear range are not measured: rejected at any argument.
-inline constexpr int kMaxShapersOutsideLinear = 4;
-static_assert(kMultiShaper16xAboveArgument < kMultiShaperRejectAboveArgument);
+/// D-190 (orchestrator decision, PR #7 round 8; amends D-139 and D-165): both hard rules hold at
+/// once for a group with two or more shapers outside their exactly linear range. Every layout
+/// checkLayout() accepts passes the -80 dBFS kick-band gate with at least 3 dB of margin at the
+/// factor the policy picks (rule 8), AND its reference render stays within the 120 ms shaper share
+/// of BRIEF 9b (rule 6, BM_WorstCaseKick2s: four groups, thread CPU, best of 11).
+///  - The variable is the LARGEST SLOPE-WEIGHTED ARGUMENT of the stage walk: level reaching a
+///    shaper x its composite factor (|effective drive| x the steepest slope it can reach,
+///    ShaperStage::compositeGain(), D-123), so an overdrive (slope 4) at drive 2 counts 8 and a
+///    tanh at drive 2 counts 2. The walk starts from inputPeak, the peak at the oversampled rate.
+///    D-165 read the nominal drive and let [overdrive d, hard clip d] through at FIR 8x up to
+///    drive 4.5 (-71.1 dBFS there; the overdrive's slope is the drive the nominal reading missed).
+///  - Two shapers outside: FIR 8x up to kMultiShaperRejectAboveArgument, rejected above. The 16x
+///    tier of D-165 is dropped: at 16x every such layout measured is over the share (148 to 209 ms
+///    per 2 s kick on the four-group gate), so kMultiShaper16xAboveArgument equals the reject
+///    limit and an accepted layout never runs 16x. A rejected layout still gets the fail-safe 16x
+///    from the policy (multiShaperReferenceFactor()).
+///  - Three or more outside: rejected at any argument. At FIR 8x three such shapers are already
+///    over the share ([tanh d] x3 153 to 163 ms, [diode 0.5 d, tanh d, hard clip d] 162 ms), and
+///    four only more so.
+///  - At most one staircase shaper (kStaircase: the bitcrusher) outside its linear range per group:
+///    [bitcrusher 8 d, bitcrusher 8 d] misses the gate at FIR 8x from drive 0.125 (-69.0 dBFS at
+///    0.5) and at 16x, where every other pair passes with margin; its steps alias at any level.
+///    A bitcrusher next to any other shape keeps the margin (worst -84.9 dBFS).
+/// The limit is the highest argument at which every family of the committed grid keeps 3 dB of
+/// margin at FIR 8x (test_aliasing_multi_shaper_grid.cpp, label aliasing: every shape and the
+/// drawn curve into a hard clip, a tanh and itself, the reverse order, the parameter variants,
+/// the overdrive pairs and clipper-interleaved three- and four-shaper families). The grid finds
+/// each family's last accepted float drive by bisection and gates it, so the float cast of a limit
+/// cannot hide an ungated point. Binding families (FIR 8x, 1/64 steps): [wavefolder soft 0.25 d,
+/// wavefolder soft 0.25 d] leaves the 3 dB margin at 3.47 (-82.8 dBFS) and [hard clip d,
+/// wavefolder d] comes closest under it (-84.3 at 3.31); at 3.25 the worst family reads -85.5.
+/// Splitting such a group into two oversampling pairs is worse (about -40 dBFS) and is never an
+/// option.
+inline constexpr double kMultiShaperRejectAboveArgument = 3.25;
+inline constexpr double kMultiShaper16xAboveArgument = kMultiShaperRejectAboveArgument; // no 16x tier (D-190)
+/// Three or more shapers outside their linear range: rejected at any argument (D-190, cost).
+inline constexpr int kMaxShapersOutsideLinear = 2;
+/// D-190: at most this many staircase shapers (kStaircase) outside their linear range per group.
+inline constexpr int kMaxStaircasesOutsideLinear = 1;
+static_assert(kMultiShaper16xAboveArgument <= kMultiShaperRejectAboveArgument);
 static_assert(kMultiShaperRejectAboveArgument < kSixteenXAboveDrive,
               "above drive 16 a group keeps at most one shaper outside its linear range (D-139)");
 
-/// The D-165 limits for `outside` shapers outside their linear range (two or more).
+/// The largest float at or under `limit` (positive): the drive cap an engine sets with
+/// setDrive(float) before it calls checkLayout() again (D-190). A plain cast can round up past the
+/// double (3.4f > 3.4), so the result then steps one float toward zero. Control side.
+inline float largestFloatAtMost(double limit) noexcept {
+    float f = static_cast<float>(limit);
+    if (static_cast<double>(f) > limit) f = std::nextafter(f, 0.0f);
+    return f;
+}
+
+/// The limits for `outside` shapers outside their linear range (two or more; D-165, D-190).
 struct MultiShaperLimits {
     double sixteenXAbove; ///< FIR 16x above this largest argument, FIR 8x at or under it
     double rejectAbove;   ///< checkLayout() rejects above this largest argument
 };
 constexpr MultiShaperLimits multiShaperLimits(int outside) noexcept {
-    if (outside <= 2) return {kMultiShaper16xAboveArgument, kMultiShaperRejectAboveArgument};
-    if (outside == 3) return {kThreeShapers16xAboveArgument, kThreeShapersRejectAboveArgument};
-    if (outside == kMaxShapersOutsideLinear) return {kFourShapers16xAboveArgument, kFourShapersRejectAboveArgument};
-    return {-1.0, -1.0}; // not measured: 16x and rejected at any argument
+    if (outside <= kMaxShapersOutsideLinear) return {kMultiShaper16xAboveArgument, kMultiShaperRejectAboveArgument};
+    return {-1.0, -1.0}; // three or more: 16x (fail safe) and rejected at any argument
 }
 
 /// Reference factor of a group with `outside` (two or more) shapers outside their linear range
-/// (D-165) for its largest shaper argument: FIR 8x up to the count's 16x limit, else 16x (NaN: 16x).
-constexpr int multiShaperReferenceFactor(int outside, double maxArgument) noexcept {
+/// (D-165, D-190) for its largest slope-weighted argument: FIR 8x for a layout checkLayout()
+/// accepts, else the fail-safe 16x (three or more, two staircases, above the limit, NaN).
+constexpr int multiShaperReferenceFactor(int outside, double maxArgument, int staircases = 0) noexcept {
+    // Explicit NaN test (x != x, constexpr-safe): MSVC's constant evaluation does not give the
+    // IEEE false for an ordered comparison with NaN (PR #7 round 7, C2338 at the NaN pin).
+    if (maxArgument != maxArgument) return 16;
+    if (staircases > kMaxStaircasesOutsideLinear) return 16; // rejected (D-190): fail safe
     return maxArgument <= multiShaperLimits(outside).sixteenXAbove ? 8 : 16;
 }
 
 /// Why a group layout is or is not supported (D-139, D-165).
 enum class GroupLayoutReason {
     Supported,                  ///< at most one shaper outside its linear range, or every argument within the limit
-    SeveralNonlinearAboveLimit, ///< two or more shapers outside their linear range and the largest argument
-                                ///< above the count's reject limit (multiShaperLimits()); five or more: always
+    SeveralNonlinearAboveLimit, ///< two shapers outside their linear range and the largest argument above
+                                ///< the limit, or two staircases; three or more: always (D-190)
     NonFinite,                  ///< a NaN or infinite level, gain or argument (fail safe)
 };
 
@@ -480,28 +509,32 @@ enum class GroupLayoutReason {
 struct GroupLayoutCheck {
     GroupLayoutReason reason;
     int shapersOutsideLinearRange; ///< shapers whose argument can leave their exactly linear range
-    bool above16;                  ///< some shaper's argument (level reaching it x |drive|) above 16
-    double maxArgument;            ///< the largest shaper argument of the walk
+    bool above16;                  ///< some shaper's nominal argument (level reaching it x |drive|) above 16;
+                                   ///< groupLayoutSupported() alone reads it from maxArgument
+    double maxArgument;            ///< the largest slope-weighted shaper argument of the walk (D-190)
     constexpr bool supported() const noexcept { return reason == GroupLayoutReason::Supported; }
 };
 
-/// The layout rule (D-139, D-165) from the stage walk's results (NonlinearStage::checkLayout()
-/// computes them): rejected when two or more shapers are outside their linear range and the
-/// largest argument is above that count's reject limit (multiShaperLimits(): 10.2 for two, 4.65
-/// for three, 3.15 for four; five or more always), or when anything is not finite.
+/// The layout rule (D-139, D-165, D-190) from the stage walk's results (NonlinearStage::checkLayout()
+/// computes them): rejected when two shapers are outside their linear range and the largest
+/// slope-weighted argument is above kMultiShaperRejectAboveArgument, when two of them are
+/// staircases, when three or more are outside at any argument, or when anything is not finite.
 /// The engine (P3-ENG-AA01) must call checkLayout() for every group it builds, with every stage
 /// at the top of its drive range and the input peak at the oversampled rate. A layout that is not
 /// supported is rejected, or its drives are capped and checkLayout() is called again: the cap is
 /// a remedy only when that re-check passes (the argument depends on the level reaching each
 /// shaper, so no fixed drive cap is safe on its own). It never splits a group into two
 /// oversampling pairs.
-constexpr GroupLayoutCheck groupLayoutSupported(double maxArgument, int shapersOutsideLinearRange, bool nonFinite) noexcept {
+constexpr GroupLayoutCheck groupLayoutSupported(double maxArgument, int shapersOutsideLinearRange, bool nonFinite,
+                                                int staircasesOutsideLinearRange = 0) noexcept {
     const double m = maxArgument < 0.0 ? -maxArgument : maxArgument;
-    const bool bad = nonFinite || !(m <= std::numeric_limits<double>::max());
+    // m != m: explicit NaN test, also under MSVC constant evaluation (see multiShaperReferenceFactor()).
+    const bool bad = nonFinite || m != m || !(m <= std::numeric_limits<double>::max());
     GroupLayoutReason r = GroupLayoutReason::Supported;
     if (bad) r = GroupLayoutReason::NonFinite;
     else if (shapersOutsideLinearRange > kMaxShapersOutsideLinearAbove16 &&
-             m > multiShaperLimits(shapersOutsideLinearRange).rejectAbove)
+             (m > multiShaperLimits(shapersOutsideLinearRange).rejectAbove ||
+              staircasesOutsideLinearRange > kMaxStaircasesOutsideLinear))
         r = GroupLayoutReason::SeveralNonlinearAboveLimit;
     return {r, shapersOutsideLinearRange, bad || m > kSixteenXAboveDrive, m};
 }
@@ -607,8 +640,9 @@ public:
     /// exactly linear range (D-139) and that shaper keeps FIR 8x (the tanh family, D-121), or is
     /// curved from the origin in a group that is opted in (D-126). A clipper at maxDrive above 1
     /// leaves its linear range, so the opt-in never applies to a group with one. Reference with
-    /// two or more shapers outside their linear range: 16x when the largest argument of that walk
-    /// is above the count's 16x limit (multiShaperLimits(), D-165). Linear stages do not count.
+    /// two or more shapers outside their linear range: FIR 8x only for a layout the rule accepts
+    /// (two, largest slope-weighted argument at or under the limit, D-165, D-190), else the
+    /// fail-safe 16x. Linear stages do not count.
     /// This form chooses a factor only; it never validates a layout. With it, call checkLayout()
     /// on the same group with every shaper's drive set to maxDrive (see checkLayout()).
     QualitySettings qualitySettingsFor(RenderQuality quality, double maxDrive) const noexcept {
@@ -648,9 +682,10 @@ public:
     ///    ADAA2 and adds no aliasing): when some shaper's argument is above 16, FIR 8x only when
     ///    that shaper keeps FIR 8x (D-121), or is curved from the origin in a group that is opted
     ///    in (D-126); else 16x. Below that, FIR 8x.
-    ///  - Reference, two or more shapers outside their linear range (D-165): FIR 8x up to the
-    ///    count's 16x limit on the largest argument (multiShaperLimits(); two: 4.5), 16x above;
-    ///    above its reject limit (two: 10.2) checkLayout() rejects the layout. A clipper that CAN
+    ///  - Reference, two or more shapers outside their linear range (D-165, D-190): FIR 8x for two
+    ///    up to kMultiShaperRejectAboveArgument on the largest slope-weighted argument; above it,
+    ///    for three or more and for two staircases checkLayout() rejects the layout and this picks
+    ///    the fail-safe 16x (there is no accepted 16x tier). A clipper that CAN
     ///    clip counts: fed an already broadband signal it aliases (measured: [diode 0.5 at drive
     ///    16, unity hard clip] at FIR 8x reads -73.9 dBFS in the kick band).
     ///  - Live below that: 8x when liveQuality(inputPeak) picks LiveHq or some shaper's argument is
@@ -669,7 +704,8 @@ public:
         const StageWalk w = walkStages(inputPeak);
         if (quality == RenderQuality::Reference) {
             if (w.nonFinite) s.factor = 16;
-            else if (w.outside > kMaxShapersOutsideLinearAbove16) s.factor = multiShaperReferenceFactor(w.outside, w.maxArg);
+            else if (w.outside > kMaxShapersOutsideLinearAbove16)
+                s.factor = multiShaperReferenceFactor(w.outside, w.maxArg, w.staircases);
             else s.factor = (w.over16 && w.needs16) ? 16 : 8;
         } else if (w.over16) {
             s.factor = 16;
@@ -682,8 +718,9 @@ public:
     /// The layout rule for this group (D-139, D-165), allocation-free: the walk of
     /// qualitySettingsForStages() (every shaper at its CURRENT drive, set by the caller to the top
     /// of its range, from `inputPeak`, the peak at the oversampled rate) fed to
-    /// groupLayoutSupported(). With two or more shapers outside their linear range the largest
-    /// argument must stay at or under the count's reject limit (multiShaperLimits()); five or more are rejected.
+    /// groupLayoutSupported(). With two shapers outside their linear range the largest
+    /// slope-weighted argument must stay at or under kMultiShaperRejectAboveArgument and at most one
+    /// of them may be a staircase; three or more are rejected (D-190).
     ///
     /// Pairing (PR #7 round 6): checkLayout() and qualitySettingsForStages() read the SAME walk,
     /// so the engine calls them on the same configured group, in that order: validate, then take
@@ -698,7 +735,9 @@ public:
     /// group into two oversampling pairs.
     GroupLayoutCheck checkLayout(double inputPeak = 1.0) const noexcept {
         const StageWalk w = walkStages(inputPeak);
-        return groupLayoutSupported(w.maxArg, w.outside, w.nonFinite);
+        GroupLayoutCheck r = groupLayoutSupported(w.maxArg, w.outside, w.nonFinite, w.staircases);
+        r.above16 = w.over16 || w.nonFinite; // nominal, as D-139 defines it (the rule reads maxArg)
+        return r;
     }
 
     void reset() noexcept {
@@ -874,8 +913,8 @@ private:
     }
 
     /// What qualitySettingsForStages() and checkLayout() carry: the liveQuality() walk plus the
-    /// per-stage D-019 and D-018 drive checks on each shaper's argument, the D-139 count and the
-    /// largest argument (D-165).
+    /// per-stage D-019 and D-018 drive checks on each shaper's argument, the D-139 count, the
+    /// largest slope-weighted argument (D-165, D-190) and the staircase count (D-190).
     struct StageWalk {
         ChainLevel c;
         bool groupFir8x;   // the D-126 opt-in of the group
@@ -884,11 +923,12 @@ private:
         bool needs16;      // some shaper outside its linear range that does not keep FIR 8x
         bool overDrive3dB; // some shaper's argument above +3 dB (D-018)
         bool nonFinite;    // a NaN or infinite argument, level or gain: 16x whatever the opt-ins
-        double maxArg;     // the largest shaper argument (level reaching it x |nominal drive|)
+        double maxArg;     // the largest slope-weighted shaper argument (weightedArgument(), D-190)
+        int staircases;    // staircase shapers (kStaircase) outside their linear range (D-190)
     };
     StageWalk walkStages(double inputPeak) const noexcept {
         const double in = magnitude(inputPeak);
-        StageWalk w{{in, in, false}, groupFir8x_, false, 0, false, false, false, 0.0};
+        StageWalk w{{in, in, false}, groupFir8x_, false, 0, false, false, false, 0.0, 0};
         std::apply([&w](const Stages&... st) { (visitStage(st, w), ...); }, stages_);
         constexpr double kMax = std::numeric_limits<double>::max();
         if (!(in <= kMax) || !(w.c.level <= kMax) || !(w.c.composite <= kMax)) w.nonFinite = true;
@@ -903,35 +943,49 @@ private:
     static void noteArgument(double arg, double& maxArg) noexcept {
         if (!(arg <= maxArg)) maxArg = arg != arg ? std::numeric_limits<double>::infinity() : arg;
     }
+    /// Slope-weighted argument of a shaper for inputs of peak `level` (D-190): level x the stage's
+    /// composite factor, |effective drive| x the steepest slope the shape can reach over that
+    /// argument (compositeGain(), D-123; the slope at the origin for every shape without
+    /// maxSlopeWithin()). Overdrive (slope 4) at drive 2 counts 8, a tanh at drive 2 counts 2.
+    template <typename S>
+    static double weightedArgument(const S& s, double level) noexcept {
+        if constexpr (requires(const S& t) { t.compositeGain(1.0); }) return level * s.compositeGain(level);
+        else return level * s.smallSignalGain();
+    }
     template <typename S>
     static void visitStage(const S& s, StageWalk& w) noexcept {
         if constexpr (isShaperStage<S>()) {
             double drive = s.smallSignalGain(); // fallback: |effective drive| x slope
             if constexpr (requires(const S& t) { t.nominalDrive(); }) drive = magnitude(static_cast<double>(s.nominalDrive()));
-            const double arg = w.c.level * drive;
+            const double arg = w.c.level * drive; // nominal: the per-stage D-019 and D-018 checks
             if (!(arg <= std::numeric_limits<double>::max())) w.nonFinite = true;
             if (!(arg <= kSixteenXAboveDrive)) w.over16 = true;
-            noteArgument(arg, w.maxArg);
+            const double weighted = weightedArgument(s, w.c.level); // the D-190 layout rule
+            if (!(weighted <= std::numeric_limits<double>::max())) w.nonFinite = true;
+            noteArgument(weighted, w.maxArg);
             bool linear = false;
             if constexpr (requires(const S& t) { t.linearOver(1.0); }) linear = s.linearOver(w.c.level);
             bool argOver = false;
             if constexpr (requires(const S& t) { t.argumentOver(1.0); }) argOver = s.argumentOver(w.c.level);
             countOutsideLinear(s, linear, argOver, w.groupFir8x, w.outside, w.needs16);
+            if (!linear && stageIsStaircase<S>()) ++w.staircases;
             if (!(arg <= kLiveHqAboveDrive)) w.overDrive3dB = true;
         }
         visitLevel(s, w.c);
     }
 
     /// qualitySettingsFor()'s reference walk: every shaper at nominal drive `drive`, the level
-    /// carried as in carriedHqAt(), the D-139 count and the largest argument (D-165).
+    /// carried as in carriedHqAt(), the D-139 count, the largest slope-weighted argument and the
+    /// staircase count (D-165, D-190).
     struct DriveWalk {
         ChainLevel c;
         int outside;
         bool needs16;
-        double maxArg;
+        double maxArg; // slope-weighted (D-190)
+        int staircases;
     };
     DriveWalk driveWalkAt(double drive) const noexcept {
-        DriveWalk w{{1.0, 1.0, false}, 0, false, 0.0};
+        DriveWalk w{{1.0, 1.0, false}, 0, false, 0.0, 0};
         const bool groupFir8x = groupFir8x_;
         std::apply([&w, drive, groupFir8x](const Stages&... s) { (visitLinearAt(s, drive, groupFir8x, w), ...); },
                    stages_);
@@ -945,27 +999,30 @@ private:
     static bool referenceKeeps8x(const DriveWalk& w) noexcept {
         return walkFinite(w) && !w.needs16 && w.outside <= kMaxShapersOutsideLinearAbove16;
     }
-    /// D-165: two or more shapers outside their linear range and the largest argument above
-    /// the count's 16x limit (multiShaperLimits()), or not finite.
+    /// D-165, D-190: two or more shapers outside their linear range in a layout the rule rejects
+    /// (multiShaperReferenceFactor() 16), or not finite.
     static bool multiShaper16x(const DriveWalk& w) noexcept {
         if (!walkFinite(w)) return true;
-        return w.outside > kMaxShapersOutsideLinearAbove16 && multiShaperReferenceFactor(w.outside, w.maxArg) == 16;
+        return w.outside > kMaxShapersOutsideLinearAbove16 &&
+               multiShaperReferenceFactor(w.outside, w.maxArg, w.staircases) == 16;
     }
     template <typename S>
     static void visitLinearAt(const S& s, double drive, bool groupFir8x, DriveWalk& w) noexcept {
         if constexpr (isShaperStage<S>()) {
             bool linear = false;
-            double nominal = magnitude(drive);
             if constexpr (requires(const S& t) { t.linearOverAt(1.0, 1.0); }) linear = s.linearOverAt(w.c.level, drive);
             else if constexpr (requires(const S& t) { t.linearOver(1.0); }) linear = s.linearOver(w.c.level);
-            if constexpr (!requires(const S& t) { t.linearOverAt(1.0, 1.0); }) {
-                if constexpr (requires(const S& t) { t.nominalDrive(); }) nominal = magnitude(static_cast<double>(s.nominalDrive()));
-            }
-            noteArgument(w.c.level * nominal, w.maxArg);
+            // Slope-weighted argument at nominal drive `drive` (D-190); a stage without the *At()
+            // members counts its current drive, as the rest of this walk does.
+            double weighted = weightedArgument(s, w.c.level);
+            if constexpr (requires(const S& t) { t.compositeGainAt(1.0, 1.0); }) weighted = w.c.level * s.compositeGainAt(w.c.level, drive);
+            else if constexpr (requires(const S& t) { t.smallSignalGainAt(1.0); }) weighted = w.c.level * s.smallSignalGainAt(drive);
+            noteArgument(weighted, w.maxArg);
             bool argOver = false;
             if constexpr (requires(const S& t) { t.argumentOverAt(1.0, 1.0); }) argOver = s.argumentOverAt(w.c.level, drive);
             else if constexpr (requires(const S& t) { t.argumentOver(1.0); }) argOver = s.argumentOver(w.c.level);
             countOutsideLinear(s, linear, argOver, groupFir8x, w.outside, w.needs16);
+            if (!linear && stageIsStaircase<S>()) ++w.staircases;
         }
         visitLevelAt(s, drive, w.c);
     }

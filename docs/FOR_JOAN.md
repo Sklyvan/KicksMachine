@@ -44,3 +44,15 @@ You review by ear after the build is done. Start with `docs/LISTENING_TODO.md` (
 ## 5. Mascot artwork
 
 The pineapple-banana mascot is a vector placeholder in `plugin/Resources/mascot.svg`. Replace that one file with the real artwork (SVG preferred, same name).
+
+## 6. FYI, no action: stacked saturators have a lower maximum drive (D-190)
+
+When a sound chain puts two saturators (distortion stages) in one oversampled block, the engine now accepts that chain only up to a lower drive than before. In software terms: the validator `checkLayout()` got stricter, and a chain it rejects is either refused or has its drive knobs capped until it passes.
+
+- Two saturators: allowed up to an effective drive of 3.25 (about +10 dB), measured as input level x drive x the steepest slope of the curve. Before: up to 10.2 on the nominal drive. An overdrive curve (4 times steeper at zero) now reaches the limit at a drive knob of about 0.8.
+- Three or more saturators in one block: no longer allowed (before: up to 4.65 for three, 3.15 for four).
+- Two bitcrushers in one block: no longer allowed (their steps produce audible aliasing at any drive).
+
+Why: every accepted chain must pass two hard requirements at once. Quality: aliasing in the kick band at least 3 dB under the -80 dBFS limit (worst accepted chain now -85.5 dBFS). Speed: an offline 2 s kick render must fit the 120 ms share of the 150 ms budget (worst accepted chain now 112.3 ms, four groups). The old allowance for heavier chains needed 16x oversampling, which costs 148 to 217 ms per kick, over that budget.
+
+If you later decide the offline render budget can be larger (for example 250 ms instead of 150 ms per 2 s kick), heavier stacked chains could come back with 16x oversampling. That is a budget decision for you; nothing is needed now.
