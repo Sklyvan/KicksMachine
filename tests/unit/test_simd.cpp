@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -94,6 +95,10 @@ TEST_CASE("SIMD path availability and lanes", "[simd]") {
     CHECK(simd::isAvailable(simd::Path::Baseline));
     CHECK(simd::lanes(simd::Path::Baseline) == 4);
 #endif
+    // The allpass cascade runs in double (D-175): half the lanes of the float kernels.
+    CHECK(simd::cascadeLanes(simd::Path::Scalar) == 1);
+    CHECK(simd::cascadeLanes(simd::Path::Avx2) == 4);
+    for (auto p : simd::kAllPaths) CHECK(simd::cascadeLanes(p) == std::max(1, simd::lanes(p) / 2));
     if (!simd::avx2KernelsCompiled()) CHECK_FALSE(simd::isAvailable(simd::Path::Avx2));
     for (auto p : simd::kAllPaths) {
         CHECK(simd::isAvailable(simd::resolve(p)));

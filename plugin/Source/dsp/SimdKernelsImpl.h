@@ -21,7 +21,7 @@ namespace km::dsp::simd::impl {
 /// first section to the last (kCascadeChunk at a time, on the stack) and are rounded to float
 /// once, as in the scalar reference. Each output is flushed in double before that rounding: the
 /// double states settle on a limit cycle near 1e-36 (D-051 flush in double), which would round
-/// to a float subnormal (D-175).
+/// to a float subnormal (D-175). cascade() flushes it again in float after the rounding.
 template <class A>
 inline void cascadeChunk(AllpassCascade& c, double* buf, std::size_t n) noexcept {
     using B = xsimd::batch<double, A>;
@@ -75,16 +75,22 @@ inline void cascadeChunk(AllpassCascade& c, double* buf, std::size_t n) noexcept
 template <class A>
 inline void cascade(AllpassCascade& c, float* x, std::size_t n) noexcept {
     alignas(64) double buf[kCascadeChunk];
-    // The output flush is written out here, not as flushDenormal<double>: a scalar template
-    // instantiated in the AVX2 unit is a COMDAT symbol shared with the baseline objects, and the
-    // linker may keep the AVX2 copy for them (ODR, D-050; avx2_symbol_isolation catches it in
-    // Debug and MSVC builds). Same operations as flushDenormal, so the bits match the scalar path.
+    // The output flushes are written out here, not as flushDenormal<double> and <float>: a scalar
+    // template instantiated in the AVX2 unit is a COMDAT symbol shared with the baseline objects,
+    // and the linker may keep the AVX2 copy for them (ODR, D-050; avx2_symbol_isolation catches it
+    // in Debug and MSVC builds). Same operations as flushDenormal, so the bits match the scalar path.
+    // The second flush, in float after the rounding, is the downstream floor (D-175): the double
+    // states leave a residue of about 1e-36 to 5e-35, a normal float that any float block after
+    // this one turns subnormal when it scales it down; the float flush sends it to exact zero.
     const double flush = static_cast<double>(kAntiDenormal);
     while (n > 0) {
         const std::size_t m = n < kCascadeChunk ? n : kCascadeChunk;
         for (std::size_t i = 0; i < m; ++i) buf[i] = static_cast<double>(x[i]);
         cascadeChunk<A>(c, buf, m);
-        for (std::size_t i = 0; i < m; ++i) x[i] = static_cast<float>((buf[i] + flush) - flush);
+        for (std::size_t i = 0; i < m; ++i) {
+            const float f = static_cast<float>((buf[i] + flush) - flush);
+            x[i] = (f + kAntiDenormal) - kAntiDenormal;
+        }
         x += m;
         n -= m;
     }

@@ -27,8 +27,9 @@ bool avx2TranslationUnitHasAvx2() noexcept; // SimdAvx2.cpp
 
 void cascadeScalar(AllpassCascade& c, float* x, std::size_t n) noexcept {
     // Same operations and order as impl::cascade: double samples through every section, one
-    // float rounding at the end (after a flush in double, so no output is a float subnormal),
-    // kCascadeChunk samples at a time.
+    // float rounding at the end between two flushes (in double before it, so no output is a float
+    // subnormal; in float after it, so the double residue near 1e-36 becomes exact zero and no
+    // downstream float block can scale it into a subnormal, D-175), kCascadeChunk samples at a time.
     double buf[kCascadeChunk];
     while (n > 0) {
         const std::size_t m = n < kCascadeChunk ? n : kCascadeChunk;
@@ -48,7 +49,7 @@ void cascadeScalar(AllpassCascade& c, float* x, std::size_t n) noexcept {
             c.ic1[s] = ic1;
             c.ic2[s] = ic2;
         }
-        for (std::size_t i = 0; i < m; ++i) x[i] = static_cast<float>(flushDenormal(buf[i]));
+        for (std::size_t i = 0; i < m; ++i) x[i] = flushDenormal(static_cast<float>(flushDenormal(buf[i])));
         x += m;
         n -= m;
     }
@@ -138,6 +139,15 @@ int lanes(Path p) noexcept {
     case Path::Scalar: return 1;
     case Path::Baseline: return KM_SIMD_HAS_BASELINE ? 4 : 1;
     case Path::Avx2: return 8;
+    }
+    return 1;
+}
+
+int cascadeLanes(Path p) noexcept {
+    switch (p) {
+    case Path::Scalar: return 1;
+    case Path::Baseline: return KM_SIMD_HAS_BASELINE ? 2 : 1;
+    case Path::Avx2: return 4;
     }
     return 1;
 }

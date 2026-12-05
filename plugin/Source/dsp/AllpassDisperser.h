@@ -2,7 +2,10 @@
 // AllpassDisperser: cascade of identical 2nd-order allpasses with a group-delay bump at a set
 // frequency (the "laser" / dispersion colour). BRIEF 6.1, DECISIONS D-052. Used by: color base, laser.
 // Up to 32 stages in the live renderer and 128 in the reference render (renderer policy).
-// SIMD over the sections (4 lanes baseline, 8 with AVX2), bit-exact against the scalar path on x64.
+// SIMD over the sections in double (2 lanes on SSE2 and NEON, 4 with AVX2: simd::cascadeLanes,
+// D-175), bit-exact against the scalar path on x64. The output is flushed in double, rounded to
+// float and flushed again in float, so a rung-out tail is exact zero and never drives a
+// downstream float block into subnormals (D-175).
 // Each section is exactly allpass for its float coefficients (k2 from the rounded a1, a2, a3,
 // D-175), so the cascade stays flat within 0.01 dB at low frequency, high pinch and 128 stages.
 // Settings are note-on only (D-058): the setters store pending values and reset() (note-on) or
