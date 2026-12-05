@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -79,11 +80,11 @@ void checkTailNumerics(const char* label, Make make) {
     CHECK(isSilent(tailOut.data() + tailOut.size() - 4800, 4800));
 }
 
-/// Wall-clock part ([perf]): a decaying tail costs no more than 1.5x steady noise.
+/// Wall-clock part ([perf]): a decaying tail costs no more than 1.5x steady noise. `tailIn` is the
+/// tail-side input (default: the burst then silence).
 template <class Make>
-void checkTailTiming(const char* label, Make make) {
+void checkTailTiming(const char* label, Make make, const std::vector<float>& tailIn = tailInput()) {
     ScopedDenormalsOn denormalsOn;
-    const auto tailIn = tailInput();
     // Baseline: the same amount of processing on steady noise (never near the denormal range).
     const auto noiseIn = noise(kTail, 0.5f, 6u);
 
@@ -152,6 +153,30 @@ auto makeBank() {
     return b;
 }
 
+/// The disperser feeding a resonator bank in place, as one block for the tail runs.
+struct DisperserIntoBank {
+    std::unique_ptr<AllpassDisperser> disperser = makeDisperser();
+    std::unique_ptr<ResonatorBank> bank = makeBank();
+    void process(float* x, std::size_t n) noexcept {
+        disperser->process(x, n);
+        bank->process(x, n);
+    }
+};
+
+auto makeDisperserIntoBank() { return std::make_unique<DisperserIntoBank>(); }
+
+/// The same chain, but the disperser has already rung out (untimed: a 0.1 s burst and 2 s of
+/// decay) while the bank is fresh, so the bank sees only the disperser's residue. A bank excited
+/// by the burst itself sits on its own float limit cycle (D-051), which hides the residue; a fresh
+/// downstream float block (or a gain stage) does not (PR #6 review probe, D-175).
+auto makeDisperserTailIntoBank() {
+    auto c = std::make_unique<DisperserIntoBank>();
+    auto x = noise(static_cast<std::size_t>(2.1 * kSr), 1.0f, 5u);
+    std::fill(x.begin() + 4800, x.end(), 0.0f);
+    for (std::size_t i = 0; i + kBlock <= x.size(); i += kBlock) c->disperser->process(x.data() + i, kBlock);
+    return c;
+}
+
 auto makeRing() {
     auto r = std::make_unique<RingModulator>();
     r->prepare(kSr, kBlock);
@@ -167,6 +192,7 @@ TEST_CASE("Feedback tails: no subnormals with FTZ/DAZ off, silent by the thresho
     checkTailNumerics("comb", makeComb);
     checkTailNumerics("phaser", makePhaser);
     checkTailNumerics("disperser", makeDisperser);
+    checkTailNumerics("disperser into resonator bank", makeDisperserIntoBank);
     checkTailNumerics("resonator bank", makeBank);
     checkTailNumerics("ring modulator", makeRing);
 }
@@ -200,11 +226,79 @@ TEST_CASE("Feedback tails: disperser output never subnormal at 192 kHz and high 
     }
 }
 
+TEST_CASE("Feedback tails: disperser tail reaches exact zero and leaves downstream float blocks normal",
+          "[numerics][tails]") {
+    // The double cascade (D-175) settles near 1e-36 to 1e-35, far below the float blocks' floor of
+    // about 1e-27: any downstream float block scaling that by a small coefficient goes subnormal
+    // (PR #6 review: 10x to 15x slower ResonatorBank with FTZ/DAZ off, subnormal bank outputs on
+    // AVX2 and at 192 kHz). After a 0.1 s burst and 30 s of decay, on every path, the disperser
+    // output must be exactly zero, no output sample may turn subnormal when scaled by 1e-6, and a
+    // 32-resonator bank fed by the last second must produce no subnormal.
+    ScopedDenormalsOn denormalsOn;
+    struct Row {
+        double sr;
+        int stages;
+        float hz;
+        float pinch;
+    };
+    constexpr Row rows[] = {
+        {48000.0, 32, 60.0f, 30.0f},    {48000.0, 32, 380.0f, 4.58f}, {48000.0, 8, 380.0f, 4.58f},
+        {48000.0, 32, 1000.0f, 2.0f},   {96000.0, 32, 380.0f, 4.58f}, {192000.0, 8, 1000.0f, 30.0f},
+    };
+    constexpr std::size_t block = 256;
+    for (const auto& row : rows) {
+        const auto burst = static_cast<std::size_t>(row.sr / 10.0);
+        const auto second = static_cast<std::size_t>(row.sr);
+        const std::size_t len = burst + 30 * second;
+        for (auto p : simd::kAllPaths) {
+            if (!simd::isAvailable(p)) continue;
+            AllpassDisperser d;
+            d.prepare(row.sr, static_cast<int>(block));
+            d.setSimdPath(p);
+            d.setStages(row.stages);
+            d.setFrequency(row.hz);
+            d.setPinch(row.pinch);
+            d.reset();
+            auto x = noise(len, 1.0f, 11u);
+            std::fill(x.begin() + static_cast<std::ptrdiff_t>(burst), x.end(), 0.0f);
+            for (std::size_t i = 0; i < len; i += block) d.process(x.data() + i, std::min(block, len - i));
+
+            INFO("sr " << row.sr << " stages " << row.stages << " hz " << row.hz << " pinch " << row.pinch
+                       << " path " << simd::name(p));
+            CHECK(allFinite(x));
+            const auto scaledSubnormal = std::count_if(x.begin(), x.end(), [](float v) {
+                return std::fpclassify(v * 1.0e-6f) == FP_SUBNORMAL;
+            });
+            CHECK(scaledSubnormal == 0);
+            std::vector<float> last(x.end() - static_cast<std::ptrdiff_t>(second), x.end());
+            const auto nonZero = std::count_if(last.begin(), last.end(), [](float v) { return v != 0.0f; });
+            CHECK(nonZero == 0);
+
+            ResonatorBank bank;
+            bank.prepare(row.sr, static_cast<int>(block));
+            bank.setSimdPath(p);
+            bank.setNoteHz(55.0f);
+            bank.setCount(ResonatorBank::kMaxResonators);
+            bank.setDecay(1.0f);
+            bank.setMix(1.0f);
+            bank.reset();
+            for (std::size_t i = 0; i < last.size(); i += block)
+                bank.process(last.data() + i, std::min(block, last.size() - i));
+            CHECK_FALSE(anySubnormal(last));
+            CHECK(allFinite(last));
+        }
+    }
+}
+
 // Wall clock: own tag and ctest label "perf" (run serially, not in "fast"), same 1.5x bound.
 TEST_CASE("Feedback tails: no denormal slowdown with FTZ/DAZ off", "[numerics][tails][perf]") {
     checkTailTiming("comb", makeComb);
     checkTailTiming("phaser", makePhaser);
     checkTailTiming("disperser", makeDisperser);
+    // The disperser tail into a float block: the downstream floor (PR #6 review, D-175).
+    checkTailTiming("disperser into resonator bank", makeDisperserIntoBank);
+    checkTailTiming("rung-out disperser into fresh resonator bank", makeDisperserTailIntoBank,
+                    std::vector<float>(kTail, 0.0f));
     checkTailTiming("resonator bank", makeBank);
     checkTailTiming("ring modulator", makeRing);
 }
