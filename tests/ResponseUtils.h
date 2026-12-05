@@ -96,7 +96,7 @@ std::vector<float> impulseResponse(Block& b, std::size_t n, std::size_t block = 
     return h;
 }
 
-/// Deterministic white noise in [-amp, amp] (LCG, seeded).
+/// Deterministic uniform noise in [-amp, amp] (LCG, seeded).
 inline std::vector<float> noise(std::size_t n, float amp = 1.0f, unsigned seed = 12345u) {
     std::vector<float> x(n);
     unsigned s = seed;
