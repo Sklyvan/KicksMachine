@@ -6,12 +6,16 @@
 // reference bit for bit on x64.
 // Whole-bank tuning (D-059, D-176): the centres are pre-compensated so the peaks of the whole
 // bank's response sit on the tuned frequencies (bounded solve: each peak bracketed in its window
-// half-way to the neighbours, damped rounds, at most 80, about 0.07 to 0.8 ms for 32
-// resonators). It resolves every peak when neighbours are at least 0.6 bandwidths apart
-// (bandwidth ln(1000) / (pi T60) Hz), the tilt is within +-6 dB/oct and the lowest Q is at least
-// 1.4, or, without tilt, whenever neighbours are at least 0.75 bandwidths apart. Outside that a
-// peak can merge into a neighbour's, and peaksResolved() says so. Non-finite parameter values
-// are ignored (D-058).
+// half-way to the neighbours, damped rounds, at most 80). Cost for 32 resonators: 0.1 to 0.9 ms
+// for typical settings; the slowest settings found by a search of the setting space converge
+// slowly near spacing 0.45 to 0.55 bandwidths and take 3.3 ms at 48 kHz and 4.0 ms at 192 kHz
+// (D-176 amended, BM_ResonatorBankRetune cases 7 to 9); the construction bounds it at about 80
+// rounds of 32 bracketed searches. It resolves every peak when neighbours are at least 0.6
+// bandwidths apart (bandwidth ln(1000) / (pi T60) Hz), the tilt is within +-6 dB/oct and the
+// lowest Q is at least 1.4, or, without tilt, whenever neighbours are at least 0.75 bandwidths
+// apart. Outside that a peak can merge into a neighbour's, or float rounding of the coefficients
+// can move it by more than 1 cent, and peaksResolved() says so. Non-finite parameter values are
+// ignored (D-058).
 //
 // Threads (D-176): the solve never runs on the audio thread. design() and updateCoefficients()
 // are the non-real-time path (prepare() calls the latter). On the audio thread, the setters only
@@ -19,6 +23,9 @@
 // settings and sample rate, published by one non-real-time thread with publishDesign() (wait-free
 // triple buffer), or else the plain tuning (each centre on its target, no compensation: one tan,
 // pow and exp2 per resonator). A stale design (other settings or sample rate) is never applied.
+// Until a solved design arrives the bank plays the plain tuning: correct for one resonator, but
+// for a full bank near the slow settings the composite peaks sit 10 to 40 cents off and a few
+// merge into a neighbour; that lasts as long as the producer takes (one solve plus scheduling).
 
 #include "dsp/ParamRamp.h"
 #include "dsp/SimdKernels.h"
@@ -52,8 +59,8 @@ struct ResonatorDesign {
     ResonatorSettings settings{};
     double sampleRate = 0.0;     // 0: empty
     bool compensated = false;    // the whole-bank solve ran
-    bool resolved = true;        // every whole-bank peak within 1 cent (known only when compensated)
-    double peakErrorCents = 0.0; // worst whole-bank peak error predicted by the solve
+    bool resolved = true;        // every whole-bank peak of the float coefficients within 1 cent (known only when compensated)
+    double peakErrorCents = 0.0; // worst whole-bank peak error of the float coefficients (infinite: a peak merged, or no solve)
     std::size_t padded = 0;
     float a1[kMax]{}, a2[kMax]{}, a3[kMax]{}, gain[kMax]{};
 };
@@ -89,15 +96,21 @@ public:
     double resonatorHz(int i) const noexcept;
     /// True when every peak of the whole bank sits within 1 cent of its tuned frequency, for the
     /// design last applied (false for the plain tuning of more than one resonator: not checked).
+    /// Decided on the coefficients as applied, after rounding to float (D-176 amended): the solve
+    /// converges in double, and near spacing 0.5 bandwidths the rounding alone can move a peak by
+    /// more than 1 cent, so a converged solve can still be reported unresolved.
     bool peaksResolved() const noexcept { return resolved_; }
-    /// Worst whole-bank peak error in cents predicted by the solve (infinite if peaks merged or
-    /// if the plain tuning is applied).
+    /// Worst whole-bank peak error in cents of the applied float coefficients, measured by one
+    /// more peak search on their exact transfer function after the solve (infinite if a peak has
+    /// no maximum of its own, or if the plain tuning is applied).
     double peakErrorCents() const noexcept { return peakErrorCents_; }
     /// True when the applied coefficients come from the whole-bank solve for the current settings.
     bool compensated() const noexcept { return compensated_; }
 
     /// Non-real-time: coefficients for `s` at `sampleRate`, with the whole-bank solve when
-    /// `compensate` (about 0.07 to 0.8 ms for 32 resonators), else the plain tuning. No allocation.
+    /// `compensate`, else the plain tuning. No allocation. Solve cost for 32 resonators: 0.1 to
+    /// 0.9 ms for typical settings, 3.3 ms (48 kHz) and 4.0 ms (192 kHz) for the slowest settings
+    /// found (see the header comment and D-176 amended).
     static void design(const ResonatorSettings& s, double sampleRate, ResonatorDesign& out, bool compensate = true) noexcept;
     /// Number of compensated designs computed so far in this process (all instances).
     static std::uint64_t solveCount() noexcept;

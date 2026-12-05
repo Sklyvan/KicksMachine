@@ -154,6 +154,41 @@ double peakIn(double W0, double lo, double hi, double bw, const double* G, const
     return x;
 }
 
+/// Worst whole-bank peak error (cents) of a design as published, from its float coefficients, or
+/// infinity when a resonator has no interior peak (D-176 amended). The kernel's state update
+/// gives, for any a1, a2, a3 (rounding breaks a2^2 = a1 a3, so not only for a consistent set),
+///   H(z) = gain a2 (1 - z^-2) / (1 - tr z^-1 + det z^-2),  tr = 2 a1 - 2 a3,
+///   det = (2 a1 - 1)(1 - 2 a3) + 4 a2^2,
+/// the bilinear image (s = jW, W = tan(w / 2)) of 4 a2 gain s / (alpha s^2 + beta s + gamma) with
+/// alpha = 1 + tr + det, beta = 2 (1 - det), gamma = 1 - tr + det. That is the solver's band-pass
+/// c k G s / (s^2 + k G s + G^2) with G = sqrt(gamma / alpha), k G = beta / alpha and
+/// c = 4 a2 gain / beta, so the same peak search runs on the float model exactly.
+double publishedWorstCents(const ResonatorDesign& d, const double* target, const double* lo, const double* hi,
+                           const double* bw, std::size_t m) noexcept {
+    constexpr std::size_t kMax = simd::SvfBank::kMax;
+    double G[kMax], k[kMax], c[kMax];
+    for (std::size_t j = 0; j < m; ++j) {
+        const double a1 = d.a1[j], a2 = d.a2[j], a3 = d.a3[j], gain = d.gain[j];
+        const double tr = 2.0 * a1 - 2.0 * a3;
+        const double det = (2.0 * a1 - 1.0) * (1.0 - 2.0 * a3) + 4.0 * a2 * a2;
+        const double alpha = 1.0 + tr + det, beta = 2.0 * (1.0 - det), gamma = 1.0 - tr + det;
+        // A stable band-pass has all three positive; anything else has no peak to report.
+        if (!(alpha > 0.0 && beta > 0.0 && gamma > 0.0) || !std::isfinite(alpha * beta * gamma * gain))
+            return std::numeric_limits<double>::infinity();
+        G[j] = std::sqrt(gamma / alpha);
+        k[j] = beta / alpha / G[j];
+        c[j] = 4.0 * a2 * gain / beta;
+    }
+    double worst = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+        bool interior = false;
+        const double p = peakIn(target[i], lo[i], hi[i], bw[i], G, k, c, m, interior);
+        if (!interior) return std::numeric_limits<double>::infinity();
+        worst = std::max(worst, std::abs(1200.0 * std::log2(std::atan(p) / std::atan(target[i]))));
+    }
+    return std::isfinite(worst) ? worst : std::numeric_limits<double>::infinity();
+}
+
 /// Tuned frequency of resonator i for settings s.
 double tunedHz(const ResonatorSettings& s, int i) noexcept {
     const double f0 = static_cast<double>(s.noteHz);
@@ -249,10 +284,6 @@ void ResonatorBank::design(const ResonatorSettings& s, double sampleRate, Resona
     }
     // Unresolved: bestCentre holds the closest centres found, or the plain tuning when the
     // neighbouring peaks had already merged before any compensation (or no solve ran).
-    out.compensated = compensate;
-    out.resolved = audible <= 1 || (compensate && best <= kResolvedCents);
-    out.peakErrorCents = audible <= 1 ? 0.0 : best;
-
     for (std::size_t i = 0; i < kMax; ++i) {
         const double g = bestCentre[i];
         const double a1 = 1.0 / (1.0 + g * (g + k[i]));
@@ -261,6 +292,21 @@ void ResonatorBank::design(const ResonatorSettings& s, double sampleRate, Resona
         out.a3[i] = static_cast<float>(g * g * a1);
         // k * v1 is the band-pass with unity gain at its centre.
         out.gain[i] = static_cast<float>(k[i] * c[i]);
+    }
+
+    // The flag and the error describe the coefficients that are published (D-176 amended, PR #6
+    // review 3): the solve converges in double (`best`), but rounding a1, a2 and a3 to float can
+    // move a peak by more than 1 cent near spacing 0.5 bandwidths. One more peak search, on the
+    // float model, decides. The plain tuning (no solve) is not checked: resolved only for a
+    // single audible resonator, as before.
+    out.compensated = compensate;
+    out.resolved = audible <= 1;
+    out.peakErrorCents = audible <= 1 ? 0.0 : best;
+    if (compensate && audible > 1) {
+        double bw[kMax];
+        for (std::size_t i = 0; i < audible; ++i) bw[i] = target[i] * k[i];
+        out.peakErrorCents = publishedWorstCents(out, target, lo, hi, bw, audible);
+        out.resolved = out.peakErrorCents <= kResolvedCents;
     }
 }
 
