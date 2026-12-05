@@ -21,6 +21,12 @@ PEAK_MIN_HZ = 150.0
 PEAK_MAX_HZ = 12000.0
 PEAK_PROMINENCE_DB = 6.0
 N_PEAKS_FRAME = 3
+COMB_EVIDENCE_DB = 12.0
+COMB_MIN_HARMONICS = 4
+COMB_MAX_HZ = 2000.0
+HARM_OUTLIER_DB = 4.0
+MIN_PERSIST_FRAMES = 2
+HARM_MASK_BINS = 2
 RES_MIN_HZ = 80.0
 RES_MAX_HZ = 12000.0
 COMB_MIN_MS, COMB_MAX_MS = 0.5, 25.0
@@ -176,13 +182,102 @@ def _smooth_db(spec_db: np.ndarray, freqs: np.ndarray, octave_frac: float) -> np
     return np.interp(freqs, logf, smooth)
 
 
+def _harmonic_grid(row: np.ndarray, freqs: np.ndarray) -> tuple[float, np.ndarray, np.ndarray] | None:
+    """Harmonic series of a frame, or ``None`` when the frame is not a clean harmonic comb.
+
+    The fundamental starts as the strongest bin between 20 and 250 Hz and is refined by a least-squares
+    fit of the harmonics found up to ``COMB_MAX_HZ``. A harmonic is an interior local maximum of its
+    search window that stands ``COMB_EVIDENCE_DB`` above the lowest bin of the window. The frame is a
+    comb with at least ``COMB_MIN_HARMONICS`` harmonics, the first of them among the first three.
+
+    Returns
+    -------
+    tuple or None
+        ``f0`` in Hz, the present harmonic numbers, and their peak levels in dB.
+    """
+    low = np.flatnonzero((freqs >= 20.0) & (freqs <= 250.0))
+    if len(low) == 0:
+        return None
+    bin_hz = float(freqs[1])
+    logp = np.log(row + 1e-30)
+
+    def refine(k: int) -> float:
+        """Sub-bin position (Hz) of the local maximum at bin ``k`` (parabola on the log power)."""
+        a, b, d = logp[k - 1], logp[k], logp[k + 1]
+        curv = a - 2 * b + d
+        return (k + (float(np.clip(0.5 * (a - d) / curv, -1, 1)) if curv < 0 else 0.0)) * bin_hz
+
+    k0 = int(low[np.argmax(row[low])])
+    if k0 < 1 or k0 >= len(row) - 1:
+        return None
+    f0 = refine(k0)
+    present: list[int] = []
+    level: list[float] = []
+    for _ in range(4):  # refine f0 from the harmonics themselves (least squares on h * f0)
+        half = max(3, round(0.4 * f0 / bin_hz))
+        num = den = 0.0
+        present, level = [], []
+        for h in range(1, int(min(COMB_MAX_HZ / f0, 48)) + 1):
+            c = round(h * f0 / bin_hz)
+            lo, hi = c - half, c + half + 1
+            if lo < 1 or hi >= len(row):
+                break
+            win = row[lo:hi]
+            i = int(np.argmax(win))
+            # an interior local maximum standing 10 dB above the valley of its window is a harmonic
+            if i in (0, len(win) - 1) or win[i] < 10 ** (COMB_EVIDENCE_DB / 10) * win.min():
+                continue
+            num += h * refine(lo + i)
+            den += h * h
+            present.append(h)
+            level.append(10 * np.log10(win[i] + 1e-30))
+        if den == 0:
+            return None
+        f0 = num / den
+    if len(present) < COMB_MIN_HARMONICS or present[0] > 3:
+        return None
+    step = max(1, round(float(np.median(np.diff(present)))))
+    keep = [j for j, h in enumerate(present) if (h - present[0]) % step == 0]  # drop leakage maxima
+    if len(keep) < COMB_MIN_HARMONICS:
+        return None
+    return f0, np.asarray(present)[keep], np.asarray(level)[keep]
+
+
+def _explained_by_harmonics(grid: tuple[float, np.ndarray, np.ndarray], freqs: np.ndarray) -> np.ndarray:
+    """Boolean mask of the bins a frame's harmonic series explains (its own partials, not resonances).
+
+    Bins within a quarter of ``f0`` of a harmonic position are explained, for every position of the
+    series from its first present harmonic to two steps past the last one (the series step is 1 for a full
+    series and 2 when the even harmonics are missing). A present harmonic that stands ``HARM_OUTLIER_DB``
+    above the mean of its two neighbours in the series is not explained: something (a bell) emphasises it.
+    """
+    f0, present, level = grid
+    mask = np.zeros(len(freqs), dtype=bool)
+    step = max(1, int(np.median(np.diff(present))))
+    width = max(2.0 * freqs[1], 0.25 * f0)
+    outlier: set[int] = set()
+    for j in range(1, len(present) - 1):  # level above the mean of its two neighbours in the series
+        if level[j] - 0.5 * (level[j - 1] + level[j + 1]) >= HARM_OUTLIER_DB:
+            outlier.add(int(present[j]))
+    for h in range(int(present[0]), int(present[-1]) + 2 * step + 1, step):
+        if h not in outlier:
+            mask |= np.abs(freqs - h * f0) <= width
+    return mask
+
+
 def resonant_peaks_over_time(
     x: np.ndarray, sr: int, onset: int, useful_ms: float
 ) -> tuple[dict[str, float], np.ndarray]:
     """Strongest spectral-envelope peaks every 25 ms (the "hunted" bells).
 
-    The log spectrum is smoothed over 1/12 octave (harmonics of low tails merge into an
-    envelope), peaks are measured against a 1/2-octave median baseline.
+    The log spectrum is smoothed over 1/12 octave, peaks are measured against a 1/2-octave median
+    baseline. In a frame that is a clean harmonic comb the kick's own partials are not resonances
+    (``_explained_by_harmonics``): a peak on a harmonic only counts when that harmonic stands
+    ``HARM_OUTLIER_DB`` above its neighbours. A frequency is reported only when it is a peak in at least
+    ``MIN_PERSIST_FRAMES`` frames. A narrow bell therefore shows when it sits on or near a harmonic, or
+    when the pitch sweep or the click excites it; a bell that falls in the gap of a sparse harmonic
+    series (odd harmonics of a symmetric clipper at 100 Hz spacing or more, away from the bell by more
+    than its half bandwidth) is not observable in the stationary tail.
 
     Returns
     -------
@@ -204,6 +299,9 @@ def resonant_peaks_over_time(
         base = _smooth_db(sdb, freqs, 1 / 2)
         prom = np.where(band, env - base, -np.inf)
         idx, _ = find_peaks(prom, height=PEAK_PROMINENCE_DB, distance=3)
+        grid = _harmonic_grid(row, freqs)
+        if grid is not None:  # the frame's own partials are not resonances
+            idx = idx[~_explained_by_harmonics(grid, freqs)[idx]]
         top = idx[np.argsort(prom[idx])[::-1][:N_PEAKS_FRAME]]
         for j, p in enumerate(top):
             table[i, j] = ((centres[i] - onset) * 1000 / sr, freqs[p], prom[p])
@@ -211,7 +309,11 @@ def resonant_peaks_over_time(
 
 
 def _persistent_peaks(table: np.ndarray, prefix: str, n: int = 3) -> dict[str, float]:
-    """Most frequent peak frequencies (1/6-octave histogram weighted by prominence)."""
+    """Most persistent peak frequencies (1/6-octave histogram weighted by prominence).
+
+    A frequency must be a peak in at least ``MIN_PERSIST_FRAMES`` different frames to be reported, so a
+    single noisy frame never produces a "resonance".
+    """
     out = {f"{prefix}_{i}_hz": float("nan") for i in range(1, n + 1)}
     out |= {f"{prefix}_{i}_prom_db": float("nan") for i in range(1, n + 1)}
     hz = table[..., 1].ravel()
@@ -220,16 +322,19 @@ def _persistent_peaks(table: np.ndarray, prefix: str, n: int = 3) -> dict[str, f
     out[f"{prefix}_frames_with_peaks"] = float(np.isfinite(table[:, 0, 1]).mean()) if len(table) else 0.0
     if not ok.any():
         return out
+    frame = np.repeat(np.arange(table.shape[0]), table.shape[1])[ok]
     pos = np.round(np.log2(hz[ok] / 100.0) * 6).astype(int)
     used: set[int] = set()
     weights: dict[int, float] = {}
-    for p, w in zip(pos, prom[ok], strict=True):
+    frames_at: dict[int, set[int]] = {}
+    for p, w, f in zip(pos, prom[ok], frame, strict=True):
         weights[p] = weights.get(p, 0.0) + w
+        frames_at.setdefault(int(p), set()).add(int(f))
     rank = 1
     for p, _ in sorted(weights.items(), key=lambda kv: -kv[1]):
         if rank > n:
             break
-        if any(abs(p - q) <= 1 for q in used):
+        if any(abs(p - q) <= 1 for q in used) or len(frames_at[int(p)]) < MIN_PERSIST_FRAMES:
             continue
         used.add(p)
         sel = pos == p
@@ -270,7 +375,7 @@ def residual_ltas(
         sdb = 10 * np.log10(row + 1e-20)
         if np.isfinite(f0) and f0 > 0:
             mask = np.zeros(len(freqs), dtype=bool)
-            half = max(1, int(f0 / 6 / bin_hz))
+            half = max(HARM_MASK_BINS, int(f0 / 6 / bin_hz))  # a Hann main lobe is +-2 bins
             for c in np.round(np.arange(f0, sr / 2, f0) / bin_hz).astype(int):
                 mask[max(0, c - half) : c + half + 1] = True
             if (~mask).sum() > 4:
@@ -306,7 +411,11 @@ def comb_features(freqs: np.ndarray, ltas_db: np.ndarray, f0_hz: float) -> dict[
     The log spectrum between 100 Hz and 8 kHz is detrended (1/3-octave median) and Fourier
     transformed along frequency; a comb with delay ``D`` gives a peak at quefrency ``D``.
     """
+    nan = float("nan")
+    none = {"comb_delay_ms": nan, "comb_spacing_hz": nan, "comb_strength": nan, "comb_delay_x_f0": nan}
     band = (freqs >= COMB_BAND[0]) & (freqs <= COMB_BAND[1])
+    if band.sum() < 16:
+        return none
     detr = ltas_db - _smooth_db(ltas_db, freqs, 1 / 3)
     seg = detr[band] * np.hanning(band.sum())
     bin_hz = freqs[1]
@@ -314,12 +423,15 @@ def comb_features(freqs: np.ndarray, ltas_db: np.ndarray, f0_hz: float) -> dict[
     ceps = np.abs(np.fft.rfft(seg, n=nfft))
     quef_ms = np.arange(len(ceps)) / (nfft * bin_hz) * 1000
     sel = (quef_ms >= COMB_MIN_MS) & (quef_ms <= COMB_MAX_MS)
-    nan = float("nan")
     if not sel.any():
-        return {"comb_delay_ms": nan, "comb_spacing_hz": nan, "comb_strength": nan, "comb_delay_x_f0": nan}
+        return none
     i = np.flatnonzero(sel)[int(np.argmax(ceps[sel]))]
     strength = float(ceps[i] / (np.median(ceps[sel]) + 1e-12))
-    delay = float(quef_ms[i])
+    shift = 0.0
+    if 0 < i < len(ceps) - 1:  # parabolic interpolation of the peak between quefrency bins
+        den = ceps[i - 1] - 2 * ceps[i] + ceps[i + 1]
+        shift = float(np.clip(0.5 * (ceps[i - 1] - ceps[i + 1]) / den, -0.5, 0.5)) if den < 0 else 0.0
+    delay = float(quef_ms[i] + shift * (quef_ms[1] - quef_ms[0]))
     return {
         "comb_delay_ms": delay,
         "comb_spacing_hz": 1000.0 / delay,

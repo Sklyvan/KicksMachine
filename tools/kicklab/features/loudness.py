@@ -58,23 +58,40 @@ def loudness_features(data: np.ndarray, sr: int) -> dict[str, float]:
     sr : int
         Sample rate.
 
+    The filters are designed for ``sr``, so 44.1, 48 and 96 kHz all read within 0.04 LU of a
+    calibrated sine; the analysis path decodes and resamples to 48 kHz first. The 3 s short-term
+    window is zero padded, so a file under 3 s reads ``10 log10(3 / duration)`` below its
+    integrated level. Non-finite samples count as silence; silence and empty input give
+    ``DB_FLOOR`` (-150) in every field.
+
     Returns
     -------
     dict
         ``lufs_integrated``, ``lufs_short_term_max``, ``lufs_momentary_max``,
         ``true_peak_dbtp``, ``sample_peak_dbfs`` and ``crest_db`` (true peak minus momentary max).
     """
-    data = np.asarray(data, dtype=np.float64)
+    data = np.nan_to_num(np.asarray(data, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     if data.ndim == 1:
         data = data[:, None]
+    if data.size == 0:
+        return dict.fromkeys(
+            (
+                "lufs_integrated",
+                "lufs_short_term_max",
+                "lufs_momentary_max",
+                "true_peak_dbtp",
+                "sample_peak_dbfs",
+            ),
+            DB_FLOOR,
+        ) | {"crest_db": 0.0}
     min_len = int(MOMENTARY_S * sr) + 1
     padded = np.vstack([data, np.zeros((max(0, min_len - len(data)), data.shape[1]))])
     meter = pyln.Meter(sr)
     with np.errstate(divide="ignore"):
         integrated = float(meter.integrated_loudness(padded))
     kw = k_weighted(padded, sr)
-    short = float(_window_loudness(kw, sr, SHORT_TERM_S).max())
-    momentary = float(_window_loudness(kw, sr, MOMENTARY_S).max())
+    short = max(float(_window_loudness(kw, sr, SHORT_TERM_S).max()), DB_FLOOR)
+    momentary = max(float(_window_loudness(kw, sr, MOMENTARY_S).max()), DB_FLOOR)
     tp = float(db(np.abs(resample_poly(data, TRUE_PEAK_OVERSAMPLE, 1, axis=0)).max()))
     sp = float(db(np.abs(data).max()))
     return {
@@ -109,3 +126,39 @@ def rms_envelope(x: np.ndarray, sr: int, onset: int, max_ms: float = 2000.0) -> 
     hi = np.clip(np.round(centre + half).astype(int), 0, len(x))
     ms = (csum[hi] - csum[lo]) / np.maximum(hi - lo, 1)
     return times, power_db(ms)
+
+
+def fit_decay_tau_ms(
+    times: np.ndarray,
+    env_db: np.ndarray,
+    top_db: float = 3.0,
+    bottom_db: float = 30.0,
+    t_min_ms: float = 0.0,
+) -> float:
+    """Time constant (ms) of an exponential amplitude decay from an :func:`rms_envelope` curve.
+
+    A straight line is fitted to the dB envelope between ``top_db`` and ``bottom_db`` below its
+    peak, after the peak and from ``t_min_ms`` on (amplitude ``exp(-t / tau)`` is a line of
+    ``-8.686 / tau`` dB per ms). The window length of the RMS only adds a constant offset to an
+    exponential (``sinh(u) / u`` in power), so the slope is not biased by it. What does bias the
+    slope is a carrier whose period exceeds the window: the 2 ms windows of the first 50 ms
+    resolve carriers from 500 Hz, the 10 ms windows after that from 100 Hz. Below that pass
+    ``t_min_ms=50`` and use a decay slow enough to leave 4 points in the fit range.
+
+    Returns
+    -------
+    float
+        ``tau`` in ms, NaN when fewer than 4 points fall in the range or the curve does not fall.
+    """
+    times = np.asarray(times, dtype=np.float64)
+    env_db = np.asarray(env_db, dtype=np.float64)
+    ok = np.isfinite(env_db) & (env_db > DB_FLOOR)
+    if not ok.any():
+        return float("nan")
+    peak = env_db[ok].max()
+    after = times >= times[ok][int(np.argmax(env_db[ok]))]
+    sel = ok & after & (times >= t_min_ms) & (env_db <= peak - top_db) & (env_db >= peak - bottom_db)
+    if sel.sum() < 4:
+        return float("nan")
+    slope = float(np.polyfit(times[sel], env_db[sel], 1)[0])
+    return float(-20.0 / np.log(10.0) / slope) if slope < 0 else float("nan")

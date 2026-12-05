@@ -105,9 +105,9 @@ def test_pitch_envelope_recovered(wave: str) -> None:
     assert f["pitch_fit_ok"] == 1.0
     assert 1200 * abs(np.log2(f["pitch_end_hz"] / 50)) < 25
     assert 1200 * abs(np.log2(f["pitch_tail_hz"] / 50)) < 25
-    assert abs(f["pitch_start_midi"] - hz_to_midi(300)) < 2.0  # extrapolated through the sweep
-    assert f["pitch_tau_ms"] == pytest.approx(60, rel=0.25)
-    assert f["pitch_fit_rmse_cents"] < 25
+    assert abs(f["pitch_start_midi"] - hz_to_midi(300)) < 0.85  # extrapolated through the sweep
+    assert f["pitch_tau_ms"] == pytest.approx(60, rel=0.05)
+    assert f["pitch_fit_rmse_cents"] < 10
     assert f["pitch_agree_rate_tail"] > 0.8  # mid-sweep frames right after the boundary may disagree
 
 
@@ -245,7 +245,7 @@ def test_retrigger_detected(offset_ms: float, level: float) -> None:
     seg = segment.segment(x, SR)
     out = timing.secondary_onset_features(x, SR, seg.onset, seg.useful_ms, bpm=160)
     assert out["retrig_count"] == 1
-    assert out["retrig_first_ms"] == pytest.approx(offset_ms, abs=6)
+    assert out["retrig_first_ms"] == pytest.approx(offset_ms, abs=2)
     assert out["retrig_first_beats"] == pytest.approx(offset_ms * 160 / 60000, abs=0.02)
 
 
@@ -288,7 +288,7 @@ def test_fm_rate_and_depth(rate: float, depth: float) -> None:
     )
     out = modulation.fm_features(x, SR, 480, 120, 490, 80.0)
     assert out["fm_rate_hz"] == pytest.approx(rate, rel=0.1)
-    assert out["fm_depth_cents"] == pytest.approx(depth, rel=0.25)
+    assert out["fm_depth_cents"] == pytest.approx(depth, rel=0.1)
 
 
 def test_no_modulation_gives_small_depths() -> None:
@@ -322,7 +322,7 @@ def test_stereo_crossover_and_side_ratio() -> None:
     assert out["stereo_sm_20_60_db"] < -30
     assert out["stereo_sm_2000_4000_db"] == pytest.approx(0.0, abs=1.5)
     mono = stereo.stereo_features(np.column_stack([mid, mid]), SR, 0, n)
-    assert mono["stereo_is_mono"] == 1.0 and np.isnan(mono["stereo_crossover_hz"])
+    assert mono["stereo_is_mono"] == 1.0 and mono["stereo_crossover_hz"] == stereo.MONO_CROSSOVER_HZ
 
 
 @pytest.mark.parametrize(

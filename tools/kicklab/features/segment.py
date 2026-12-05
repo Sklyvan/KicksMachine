@@ -25,6 +25,9 @@ TOK_DROP_DB = 12.0
 BOUNDARY_FLUX_REL = 0.15
 BOUNDARY_MAX_MS = 500.0
 BOUNDARY_AGREE_MS = 40.0
+KNEE_CLEAR_DB = 1.5
+KNEE_WIN_MS = 10.0
+KNEE_MAX_REL = 0.6
 HOLD_DROP_DB = 6.0
 RELEASE_DROP_DB = 40.0
 HARD_CUT_DB_PER_MS = 1.0
@@ -147,7 +150,7 @@ def _tok(x: np.ndarray, sr: int, onset: int) -> tuple[float, float]:
     return tok, contrast
 
 
-def _knee(t: np.ndarray, y: np.ndarray) -> float:
+def _kneedle(t: np.ndarray, y: np.ndarray) -> float:
     """Kneedle: point of a decaying curve furthest below the chord between its ends."""
     if len(t) < 3:
         return float(t[-1]) if len(t) else 0.0
@@ -155,14 +158,42 @@ def _knee(t: np.ndarray, y: np.ndarray) -> float:
     return float(t[int(np.argmax(chord - y))])
 
 
+def _broken_stick(t: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Break of the best two-line fit of a dB curve and its clarity: ``(time, dB)``.
+
+    The break that minimises the squared error of two connected straight lines lands on the
+    corner of a two-slope envelope to within the sampling step. The clarity is the drop in RMS fit
+    error against a single line (near zero for a plain exponential decay, which has no knee). It
+    is zero when the decay does not slow down at the break, because a decay that speeds up is a
+    gate release, not a punch/tail boundary.
+    """
+    if len(t) < 6:
+        return float(t[-1]) if len(t) else 0.0, 0.0
+    t0 = t - t[0]
+    line = np.polyfit(t0, y, 1)
+    rms_line = float(np.sqrt(np.mean((y - np.polyval(line, t0)) ** 2)))
+    best, best_k, best_c = np.inf, len(t) // 2, 0.0
+    for k in range(2, len(t) - 2):
+        basis = np.column_stack([np.ones_like(t0), t0, np.maximum(t0 - t0[k], 0.0)])
+        coef, *_ = np.linalg.lstsq(basis, y, rcond=None)
+        sse = float(np.sum((y - basis @ coef) ** 2))
+        if sse < best:
+            best, best_k, best_c = sse, k, float(coef[2])
+    clarity = rms_line - float(np.sqrt(best / len(t)))
+    return float(t[best_k]), (clarity if best_c > 0 else 0.0)
+
+
 def segment(x: np.ndarray, sr: int) -> Segments:
     """Segment a mono kick.
 
     The attack is the time until the high-band flux falls below 20 % of its peak; the tok length
-    comes from the high-band envelope (see :func:`_tok`). The punch/tail
-    boundary averages a flux criterion (smoothed flux stays below 10 % of its maximum) and the
-    knee of the dB envelope. The gate is measured on the tail: hold time (within 6 dB of the tail
-    maximum), release (from there down 40 dB or to the end) and the linearity of the dB decay.
+    comes from the high-band envelope (see :func:`_tok`). The punch/tail boundary is the corner of
+    the dB envelope when it has a clear one (broken-stick fit on a 1 ms grid, the decay slowing
+    down within the first 60 % of the analysed range, see :func:`_broken_stick`). Without one it
+    averages the flux criterion (smoothed flux stays below 15 % of its maximum) and the Kneedle
+    knee, or takes the earlier of the two when they are more than 40 ms apart. The gate is measured
+    on the tail: hold time (within 6 dB of the tail maximum), release (from there down 40 dB or to
+    the end) and the linearity of the dB decay.
     """
     onset = find_onset(x)
     ms = sr / 1000.0
@@ -201,9 +232,24 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     else:
         b_flux = tok_ms
     pk = int(np.argmax(env))
-    knee_sel = (np.arange(len(env)) >= pk) & (env_t <= lim)
-    b_knee = _knee(env_t[knee_sel], env[knee_sel]) if knee_sel.sum() > 2 else tok_ms
-    combined = 0.5 * (b_flux + b_knee) if abs(b_flux - b_knee) <= BOUNDARY_AGREE_MS else min(b_flux, b_knee)
+    knee_sel = (env_t >= env_t[pk]) & (env_t <= lim)
+    b_knee = _kneedle(env_t[knee_sel], env[knee_sel]) if knee_sel.sum() > 2 else tok_ms
+    knee_env = frame_rms_db(x[onset:], hop1, int(KNEE_WIN_MS * ms))  # 1 ms hop for a knee to about 1 ms
+    knee_t = np.arange(len(knee_env)) * 1.0 + KNEE_WIN_MS / 2
+    fine_sel = (knee_t >= env_t[pk]) & (knee_t <= lim)
+    knee_clarity = 0.0
+    if fine_sel.sum() > 6:
+        fine_knee, knee_clarity = _broken_stick(knee_t[fine_sel], knee_env[fine_sel])
+        if knee_clarity >= KNEE_CLEAR_DB and fine_knee <= KNEE_MAX_REL * lim:
+            b_knee = fine_knee
+        else:
+            knee_clarity = 0.0
+    if knee_clarity >= KNEE_CLEAR_DB:
+        combined = b_knee  # a clear envelope corner beats a flux that is blind to a low pitch sweep ending
+    elif abs(b_flux - b_knee) <= BOUNDARY_AGREE_MS:
+        combined = 0.5 * (b_flux + b_knee)
+    else:
+        combined = min(b_flux, b_knee)
     boundary = float(np.clip(combined, tok_ms, max(tok_ms, useful_ms)))
 
     tail = (env_t >= boundary) & (env_t <= useful_ms)
