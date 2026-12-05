@@ -8,7 +8,6 @@ and ``ref_`` ids. Plots carry no file or pack names.
 from __future__ import annotations
 
 import io
-import json
 import logging
 import warnings
 from pathlib import Path
@@ -20,6 +19,7 @@ import pandas as pd
 from kicklab.analyze import LOOP_CATEGORIES
 from kicklab.config import REPO_ROOT, TARGETS_DIR, private_dir
 from kicklab.features.spectral import MEL_BANDS, MEL_FMAX, MEL_FMIN, MEL_HOP_MS
+from kicklab.targets_io import is_stub, load_all
 
 LOG = logging.getLogger("kicklab.report")
 
@@ -27,6 +27,11 @@ REPORT = REPO_ROOT / "docs" / "02_analysis_report.md"
 IMG_DIR = REPO_ROOT / "docs" / "img" / "analysis"
 BEGIN, END = "<!-- auto:begin -->", "<!-- auto:end -->"
 MIN_PLOT_FILES = 5
+# Per-style section heading, image path (relative to docs/) and alt text: the report tests read them.
+STYLE_HEADING = "#### {name}"
+STYLE_IMAGE = "img/analysis/{name}.png"
+STYLE_IMAGE_ALT = "{name}: tracked pitch curves and average spectrogram"
+SHARED_IMAGES = ("overview", "clusters")
 MAX_CURVES = 80
 FIT_MAX_ERR = 50.0
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -80,11 +85,12 @@ DETAIL = [
     ("retrig_count", "secondary onsets", "{:.1f}"),
     ("am_rate_hz", "tail AM rate Hz", "{:.1f}"),
     ("am_depth_db", "tail AM depth dB", "{:.1f}"),
+    ("am_depth_pct", "tail AM depth %", "{:.0f}"),
     ("fm_rate_hz", "tail FM rate Hz", "{:.1f}"),
     ("fm_depth_cents", "tail FM depth cents", "{:.0f}"),
     ("stereo_sm_db", "side/mid dB", "{:.1f}"),
     ("stereo_sm_60_120_db", "side/mid 60 to 120 Hz dB", "{:.1f}"),
-    ("stereo_crossover_hz", "mono crossover Hz (lowest band with side/mid above -20 dB)", "{:.0f}"),
+    ("stereo_crossover_hz", "mono crossover Hz (side/mid above -20 dB; 20000 = mono)", "{:.0f}"),
     ("key_dev_cents", "tail vs key token cents", "{:+.0f}"),
 ]
 
@@ -105,8 +111,8 @@ def fmt(value: float | None, spec: str) -> str:
 
 
 def load_targets(directory: Path = TARGETS_DIR) -> dict[str, dict[str, Any]]:
-    """All target documents keyed by style."""
-    return {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json"))}
+    """All target documents keyed by style (stubs included: the report describes them)."""
+    return load_all(directory)
 
 
 # --------------------------------------------------------------------------- plots
@@ -124,10 +130,16 @@ def _style_axes(ax: Any) -> None:
     ax.yaxis.label.set_color(INK)
 
 
+def _render_png(fig: Any) -> bytes:
+    """PNG bytes of a figure without text chunks (matplotlib adds a "Software" chunk by default)."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=90, metadata={"Software": None})
+    return buf.getvalue()
+
+
 def _save(fig: Any, path: Path) -> None:
     """Save a compact PNG (palette-quantised when Pillow is available)."""
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=90)
+    buf = io.BytesIO(_render_png(fig))
     try:
         from PIL import Image
 
@@ -510,12 +522,12 @@ def build_auto_section(
     out += ["### Per style", ""]
     for name in order:
         doc = targets[name]
-        out += [f"#### {name}", ""]
+        out += [STYLE_HEADING.format(name=name), ""]
         if doc.get("source") == "derived":
             out += [f"{doc['notes']} Hypothesis: {doc['hypothesis']}", ""]
             out += detail_table(doc)
             continue
-        if not doc.get("files"):
+        if is_stub(doc) or not doc.get("files"):
             note = f" {doc['notes']}" if doc.get("notes") else ""
             out += [f"No samples.{note} Hypothesis kept from BRIEF 4: {doc['hypothesis']}", ""]
             continue
@@ -535,17 +547,16 @@ def build_auto_section(
                 f"{doc['files']} full kicks ({doc['samples']:.0f} weighted). Hypothesis: {doc['hypothesis']}",
                 "",
             ]
-        if name in with_plots:
+        if name not in with_plots:
+            out += [f"No plots: {doc['files']} kick(s), at least {MIN_PLOT_FILES} are needed.", ""]
+        else:
             if plots:
                 style_figure(
                     name,
                     frame[(frame["primary_style"] == name) & frame["category"].eq("full_kick")],
                     IMG_DIR / f"{name}.png",
                 )
-            out += [
-                f"![{name}: tracked pitch curves and average spectrogram](img/analysis/{name}.png)",
-                "",
-            ]
+            out += [f"![{STYLE_IMAGE_ALT.format(name=name)}]({STYLE_IMAGE.format(name=name)})", ""]
         out += detail_table(doc)
         out += drop_sentence(doc)
         if doc.get("bpm_note"):

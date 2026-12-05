@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "euphoric",
  "family": "hardstyle",
+ "no_samples": false,
  "hypothesis": "About 150 BPM, cleaner and warmer, softer front; sine or 909 source, EQ before distortion, resample, pitch the tail only.",
  "samples": 574.0,
  "files": 574,

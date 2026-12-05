@@ -1,10 +1,10 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "crossbreed",
  "family": "hardcore",
+ "no_samples": true,
+ "reason": "brief_only",
+ "hypothesis_id": "crossbreed",
  "hypothesis": "About 175 BPM: hard distorted kick over DnB, strict sub ownership; industrial hardcore design.",
- "samples": 0.0,
- "files": 0,
- "verified_by_data": false,
  "source": "brief"
 }

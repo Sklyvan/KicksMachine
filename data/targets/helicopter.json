@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "helicopter",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "Transient-less zaag whose punch retriggers several times per beat.",
  "samples": 1.0,
  "files": 1,

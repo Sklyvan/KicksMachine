@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "microwave",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "Buzzy, digital, robotic, pulsating: fast wavetable or FM movement on the tail, 2 to 3 kHz presence bell, very hard clipping.",
  "samples": 30.0,
  "files": 30,

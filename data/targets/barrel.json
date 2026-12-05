@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "barrel",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Deep barrel-like hits to metallic punches, very bright tail end; hypothesis: tube-like resonance (comb or resonator) plus a bright tail end.",
  "samples": 1.5,
  "files": 3,

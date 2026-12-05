@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "uptempo_bounce",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "Tail bounces on the offbeat: two detuned oscs two octaves down, square distortion, LFO on an EQ gain so the mids take over as the bass drops.",
  "samples": 64.0,
  "files": 64,

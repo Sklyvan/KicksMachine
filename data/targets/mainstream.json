@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "mainstream",
  "family": "hardcore",
+ "no_samples": false,
  "hypothesis": "Very wide, intense, buzzy; separated from uptempo and frenchcore mostly by BPM.",
  "samples": 210.0,
  "files": 210,

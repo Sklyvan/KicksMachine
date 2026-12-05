@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "industrial",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Mechanical, noisy, blunt punch and late rumble; static phaser and a 12 dB cut near 300 Hz (hollowing), two distortions, wavefolder.",
  "samples": 540.0,
  "files": 540,

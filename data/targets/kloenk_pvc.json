@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "kloenk_pvc",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Monotone bassy plastic-pipe punch plus a gated rumble tail pitched to key; static saw punch, diode, bass flanger as filter, ring mod.",
  "samples": 120.0,
  "files": 120,

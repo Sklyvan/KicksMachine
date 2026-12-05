@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "uptempo_zaag",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "Saw-like, little sub, very fast attack; bounce chain with a shorter, lower LFO.",
  "samples": 87.0,
  "files": 87,

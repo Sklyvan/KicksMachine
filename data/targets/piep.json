@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "piep",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "High-pitched resonant punch bleeding through: static phaser as filter, third osc octaves up with an LFO on its level.",
  "samples": 75.0,
  "files": 75,

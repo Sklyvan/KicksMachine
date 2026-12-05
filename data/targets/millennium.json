@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "millennium",
  "family": "hardcore",
+ "no_samples": false,
  "hypothesis": "Distorted with heavy reverb, harder and more defined; EQ boosts then distortion, reverb as part of the kick.",
  "samples": 55.0,
  "files": 55,

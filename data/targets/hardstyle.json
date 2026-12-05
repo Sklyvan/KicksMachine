@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "hardstyle",
  "family": "hardstyle",
+ "no_samples": false,
  "hypothesis": "Universal anatomy: tok 5 to 15 ms, punch with a fast pitch envelope, tail from C4 to C5 down to F1 to C2 within 100 to 200 ms, then on the key.",
  "samples": 638.0,
  "files": 638,

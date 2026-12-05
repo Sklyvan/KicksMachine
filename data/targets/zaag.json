@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "zaag",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Saturated saw tail, often no transient; saw or looped own render, hard distortion, 15 to 20 narrow bells hunting harmonics, mono below 200 Hz.",
  "samples": 123.0,
  "files": 123,

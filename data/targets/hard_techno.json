@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "hard_techno",
  "family": "adjacent",
+ "no_samples": false,
  "hypothesis": "Main kick plus rumble: kick into a 3 to 5 s reverb, heavy distortion after, low-pass, sidechain, mono.",
  "samples": 609.0,
  "files": 609,

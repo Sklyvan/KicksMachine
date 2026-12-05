@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "krach",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "Saw-based, very short hard knock, extremely long tail: sub-knock lane (bell cut 6 to 24 dB for 5 to 40 ms), saw tail with long hold.",
  "samples": 2.0,
  "files": 4,

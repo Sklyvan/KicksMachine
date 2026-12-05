@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "gabber",
  "family": "hardcore",
+ "no_samples": false,
  "hypothesis": "909 overdriven to near square, mono, bouncy; long-decay 909 source pitched down, gain overdrive, single layer.",
  "samples": 124.0,
  "files": 124,

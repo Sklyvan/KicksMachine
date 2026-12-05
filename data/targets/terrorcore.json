@@ -1,10 +1,11 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "terrorcore",
  "family": "hardcore",
+ "no_samples": true,
+ "reason": "derived",
+ "hypothesis_id": "terrorcore",
  "hypothesis": "Above 230 BPM: near-square overdrive, often bitcrushed.",
- "samples": 0,
- "files": 0,
  "verified_by_data": false,
  "source": "derived",
  "features": {

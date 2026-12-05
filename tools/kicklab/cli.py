@@ -168,9 +168,18 @@ def run_analyze(args: argparse.Namespace) -> int:
         return 2
     if not _outputs_outside_library():
         return 2
-    selected = select_jobs(pd.read_parquet(classified_path))
+    classified = pd.read_parquet(classified_path)
+    unreadable = classified[classified["is_kick"] & classified["error"].ne("")]
+    for ident, error in zip(unreadable["id"], unreadable["error"], strict=True):
+        LOG.warning("unreadable at scan, not analysed: %s (%s)", ident, error)
+    selected = select_jobs(classified)
     jobs = pending_jobs(to_jobs(selected), private, args.retry_failed)
-    LOG.info("%d unique kick contents selected, %d pending", len(selected), len(jobs))
+    LOG.info(
+        "%d unique kick contents selected, %d pending, %d unreadable at scan",
+        len(selected),
+        len(jobs),
+        len(unreadable),
+    )
     if args.seed:
         random.Random(args.seed).shuffle(jobs)
     if args.limit:

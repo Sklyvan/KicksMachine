@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "reverse_bass",
  "family": "hardstyle",
+ "no_samples": false,
  "hypothesis": "Kick on the beat, woofy offbeat bass; saw or square, low-pass 250 to 400 Hz, distortion before the filter, mono.",
  "samples": 85.0,
  "files": 85,

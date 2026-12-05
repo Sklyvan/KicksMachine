@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "color",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Gated kick with chord-like resonance: allpass hollowing, formant-shifted punch, tuned resonator bank on a scale, or vocoder.",
  "samples": 66.0,
  "files": 66,

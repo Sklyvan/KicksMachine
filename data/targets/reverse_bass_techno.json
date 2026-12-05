@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "reverse_bass_techno",
  "family": "adjacent",
+ "no_samples": false,
  "hypothesis": "Hard techno kick with a reverse bass: offbeat woofy bass under the kick, low-pass, distortion before the filter, mono; see reverse_bass and hard_techno.",
  "samples": 99.0,
  "files": 99,

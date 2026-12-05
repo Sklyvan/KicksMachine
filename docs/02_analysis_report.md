@@ -71,6 +71,7 @@ Numbers are weighted medians of full kicks unless stated. "Drop" = share of kick
 | Kloenk / PVC | 120 | Confirmed, refined | Monotone (drop 10 percent), long 1.5 s natural or faded tails (natural 40 percent, gated fade 56 percent), very wide (side about equal to mid above 250 Hz), fast tail modulation (FM 38 Hz), the reverb, flanger and ring-mod construction. The dominant measured pitch is a resonance around F#4 (370 Hz), not the bass note |
 | Zaag | 123 | Confirmed | No transient sweep (drop 2 percent, tracked from 45 ms), rich harmonics (20 within 30 dB versus 10 for raw), most residual resonance peaks (5, tied with uptempo zaag) as from bell hunting, brightness rises from 253 Hz at 100 ms to 662 Hz at 400 ms, 85 percent hard cut |
 | Color | 66 | Confirmed | Gated: 145 ms long, almost never a hard cut (3 percent), no single pitch (21 percent with a tail pitch), high resonance around 1.5 kHz, wide (side/mid -3.6 dB), even harmonics dominate (-4.3 dB) |
+| Color zaag | 0 | No samples | Brief-only (D-172): a color kick with a zaag tail; hypothesis kept, see color and zaag |
 | Tonal | 224 | Confirmed, refined | One of the two steadiest tails (with early hardstyle): AM 0.5 dB, FM 15 cents; harmonic-to-inharmonic 15.9 dB (raw 14.8); 640 ms tails; less clipped (crest 8.9 dB). "Rumblier bass" is not visible in the spectrum: the tail centroid is higher than raw (192 versus 141 Hz) because harmonics sustain |
 | Klaplong / pingpong | 7 mix estimates (4 tracks, 151 hits) | Partly confirmed (mix) | At 160 BPM, 4 of 7 estimates show a secondary onset at 0.49 to 0.51 beat (185 to 191 ms), the 1/8 offset; the library supports it too (of 131 secondary onsets with a BPM token, 61 fall between 0.35 and 0.65 beats). Unlike raw (drop 17 percent), all 5 estimates with a tail pitch show a tracked drop: 14 semitones, time constant 56 ms, settle 81 ms. Tail F1 (E1 to A#1 across tracks), hold through the beat. Caution: offbeat percussion locked to the beat also survives the average, so the retrigger level and pitch offset are not taken from mixes |
 | Barrel | 3 mix estimates (1 track, 202 hits) | Refined, weak (one track) | Cleanest extraction (average residual -28 dB). The tail sits on F#1 from the first tracked frame (no sweep), holds the whole beat, and is rough: harmonic-to-inharmonic 5.5 dB (raw 14.8), 46 harmonics within 30 dB, fast FM (13 to 15 Hz, 205 to 694 cents). The tail centroid falls from 330 Hz at 50 ms to 76 Hz at 200 ms, so a "bright tail end" is not seen in this track (the window ends at 375 ms). No comb independent of the harmonic series. Comb or tube resonator stays a hypothesis |
@@ -101,6 +102,7 @@ Numbers are weighted medians of full kicks unless stated. "Drop" = share of kick
 | Style | Files | Verdict | Evidence |
 |---|---|---|---|
 | Hard techno | 609 | Confirmed | Mono low end (side/mid -52 dB at 60 to 120 Hz), dark tail (centroid 79 Hz), drop 55 percent (start F#3, settle 140 ms), 588 loops |
+| Reverse bass techno | 99 | Confirmed | Dark, mono techno kick with the reverse bass of its sibling: tail on F1 (median MIDI note 29.2), tail centroid 97 Hz, roll-off 98 Hz, side/mid -36 dB at 60 to 120 Hz, 450 ms long, a median of 2 secondary onsets (reverse bass 1) and 63 percent hard cuts (reverse bass 89), loud (momentary maximum -5.3 LUFS, crest 5.3 dB), drop tracked in 25 percent |
 | Schranz | 115 | Confirmed | Drop 41 percent, 180 loops, odd harmonics +4.4 dB |
 | Jumpstyle | 21 | Confirmed | Clean 909 (harmonic-to-inharmonic 19.8 dB), secondary onsets in 67 percent (kick plus clap or bounce), 800 ms |
 | Hardtek | 7 mix estimates (3 tracks, 126 hits) | Measured (mix), adjacent | BPM 180 to 200 (median 190). Flat tail on F#1 (drop tracked in 1 of 5 with a tail pitch), holding almost the whole beat (306 ms of 316). Bright (tail centroid about 1.2 kHz, partly hats: down-weighted) |
@@ -1009,6 +1011,8 @@ Medoids: mix_klaplong_1_d2_g1, mix_klaplong_3_d4_g1, mix_klaplong_3_d1_g1, mix_k
 
 3 kick estimates from 2 drops of 1 private tracks (202 hits averaged; mix-extracted, half weight). Hypothesis: Deep barrel-like hits to metallic punches, very bright tail end; hypothesis: tube-like resonance (comb or resonator) plus a bright tail end.
 
+No plots: 3 kick(s), at least 5 are needed.
+
 | feature | median | IQR | 5 to 95 % | n |
 |---|---|---|---|---|
 | punch/tail boundary ms | 176 | 71 to 209 | 36 to 220 | 3 |
@@ -1687,6 +1691,8 @@ Medoids: ref_50e9ecc899, ref_7fe24a8701, ref_7aed507734, ref_6ef96efd03, ref_395
 
 4 kick estimates from 4 drops of 3 private tracks (79 hits averaged; mix-extracted, half weight). Hypothesis: Saw-based, very short hard knock, extremely long tail: sub-knock lane (bell cut 6 to 24 dB for 5 to 40 ms), saw tail with long hold.
 
+No plots: 4 kick(s), at least 5 are needed.
+
 | feature | median | IQR | 5 to 95 % | n |
 |---|---|---|---|---|
 | punch/tail boundary ms | 238 | 222 to 253 | 219 to 256 | 4 |
@@ -1723,6 +1729,8 @@ Medoids: mix_krach_4_d2_g1, mix_krach_4_d1_g1, mix_krach_1_d2_g1, mix_krach_2_d2
 
 2 kick estimates from 2 drops of 2 private tracks (99 hits averaged; mix-extracted, half weight). Hypothesis: 100 to 140 BPM, bigger and heavier: uptempo chain with a longer tail hold; tail length is tempo-relative (beats).
 
+No plots: 2 kick(s), at least 5 are needed.
+
 | feature | median | IQR | 5 to 95 % | n |
 |---|---|---|---|---|
 | punch/tail boundary ms | 271 | 171 to 371 | 171 to 371 | 2 |
@@ -1758,6 +1766,8 @@ Medoids: mix_downtempo_1_d1_g1, mix_downtempo_2_d1_g1. Outliers: 0.
 #### helicopter
 
 1 full kicks (1 weighted). Hypothesis: Transient-less zaag whose punch retriggers several times per beat.
+
+No plots: 1 kick(s), at least 5 are needed.
 
 | feature | median | IQR | 5 to 95 % | n |
 |---|---|---|---|---|

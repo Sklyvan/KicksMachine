@@ -80,7 +80,9 @@ def test_write_targets_creates_every_style_and_anonymised_content(tmp_path: Path
         and curve["median"][-1] is None
     )  # beyond 500 ms: no data
     barrel = json.loads((tmp_path / "barrel.json").read_text(encoding="utf-8"))
-    assert barrel["samples"] == 0 and barrel["hypothesis"].startswith("Deep barrel")
+    # D-182: the marker replaces "samples": 0 (superseded D-034 assertion)
+    assert barrel["no_samples"] is True and "samples" not in barrel
+    assert barrel["hypothesis"].startswith("Deep barrel")
     assert "features" not in barrel
 
 
@@ -161,9 +163,9 @@ def test_tempo_derived_style_scales_time_features(tmp_path: Path) -> None:
     targets.write_targets(frame, tmp_path)
     base = json.loads((tmp_path / "hardcore.json").read_text(encoding="utf-8"))
     speed = json.loads((tmp_path / "speedcore.json").read_text(encoding="utf-8"))
-    assert (
-        speed["derived_from"] == "hardcore" and speed["samples"] == 0 and speed["verified_by_data"] is False
-    )
+    # D-182: derived styles carry the marker instead of "samples": 0 (superseded D-039 assertion)
+    assert speed["derived_from"] == "hardcore" and speed["no_samples"] is True and "samples" not in speed
+    assert speed["verified_by_data"] is False and speed["reason"] == "derived"
     assert speed["tempo_scale"] == pytest.approx(0.5)  # 150 BPM base, 300 BPM centre
     tau, base_tau = speed["features"]["pitch_tau_ms"]["median"], base["features"]["pitch_tau_ms"]["median"]
     assert tau == pytest.approx(0.5 * base_tau, rel=1e-3)

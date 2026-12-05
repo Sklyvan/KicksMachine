@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "raw",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Heavier distortion, long dissonant tails, growl; triangle or sine tail, boost around 400 to 500 Hz before distortion, growl band-pass 300 to 900 Hz, diode punch, static flanger, upward multiband, side-mono bus.",
  "samples": 1161.0,
  "files": 1161,

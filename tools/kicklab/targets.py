@@ -2,7 +2,8 @@
 
 Statistics are weighted (a pitched-copy group counts as one sample). Full kicks define the style
 targets; kick parts give per-layer targets; loops and rolls give time structure only. Every style of
-the keyword YAML gets a file, with ``"samples": 0`` and its BRIEF 4 hypothesis when nothing matched.
+the keyword YAML gets a file. A style with no full kicks gets a stub (``"no_samples": true``, a reason
+code and its BRIEF 4 hypothesis, D-182); a file with samples says ``"no_samples": false``.
 Only anonymised ids and statistics are written.
 
 Styles without library kicks can take kick estimates extracted from private song sources
@@ -26,10 +27,11 @@ import yaml
 from kicklab.analyze import ENV_GRID_MS, LOOP_CATEGORIES, features_dir, load_cache, select_jobs
 from kicklab.classify import STYLE_FILE
 from kicklab.config import CONFIG_DIR, TARGETS_DIR, private_dir
+from kicklab.targets_io import REASON_BRIEF_ONLY, REASON_DERIVED, is_stub
 
 LOG = logging.getLogger("kicklab.targets")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: no_samples marker replaces "samples": 0 on stubs (D-182)
 N_MEDOIDS = 5
 DROP_TRACKED_ST = 3.0  # first tracked frame at least this far above the tail: the drop is measured
 DROP_FEATURES = (
@@ -93,6 +95,7 @@ CORE_FEATURES: tuple[tuple[str, str], ...] = (
     ("harm_hnr_db", "lin"),
     ("harm_odd_even_db", "lin"),
     ("am_depth_db", "lin"),
+    ("am_depth_pct", "lin"),
     ("fm_depth_cents", "log1p"),
     ("crest_db", "lin"),
     ("bell_1_hz", "log"),
@@ -225,7 +228,7 @@ def robust_stats(values: np.ndarray, weights: np.ndarray) -> dict[str, Any]:
         "iqr": [_r(q25), _r(q75)],
         "p05_p95": [_r(p05), _r(p95)],
         "n": int(ok.sum()),
-        "weighted_n": _r(float(weights[ok].sum()), 2),
+        "weighted_n": round(float(weights[ok].sum()), 2),  # decimals, not significant digits (11.5, not 12)
     }
 
 
@@ -370,7 +373,7 @@ def pitch_curve_arrays(frame: pd.DataFrame) -> pd.Series:
     )
 
 
-REFIT_VERSION = 1
+REFIT_VERSION = 2
 FIT_COLUMNS = (
     "pitch_fit_ok",
     "pitch_start_midi",
@@ -465,22 +468,39 @@ def first_above_tail(frame: pd.DataFrame) -> np.ndarray:
     return out
 
 
+def stub_doc(name: str, family: str, reason: str) -> dict[str, Any]:
+    """Head of a target without measured samples (D-182): marker, reason and the hypothesis only."""
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "style": name,
+        "family": family,
+        "no_samples": True,
+        "reason": reason,
+        "hypothesis_id": name,
+        "hypothesis": HYPOTHESES.get(name, ""),
+    }
+
+
 def style_target(name: str, family: str, frame: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
     """Target document of one style (all categories of that primary style)."""
     full = frame[frame["category"].isin(FULL_CATEGORIES)]
     w = full["analysis_weight"].to_numpy(dtype=float)
     mix = is_mix(full)
     n_lib = int((~mix).sum())
-    doc: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "style": name,
-        "family": family,
-        "hypothesis": HYPOTHESES.get(name, ""),
-        "samples": round(float(w.sum()), 2),
-        "files": len(full),
-        "verified_by_data": bool(n_lib >= 10),
-        "source": "library" if len(full) else "brief",
-    }
+    if not len(full):  # nothing measured: a stub, never "samples": 0 next to empty statistics
+        doc: dict[str, Any] = stub_doc(name, family, REASON_BRIEF_ONLY) | {"source": "brief"}
+    else:
+        doc = {
+            "schema_version": SCHEMA_VERSION,
+            "style": name,
+            "family": family,
+            "no_samples": False,
+            "hypothesis": HYPOTHESES.get(name, ""),
+            "samples": round(float(w.sum()), 2),
+            "files": len(full),
+            "verified_by_data": bool(n_lib >= 10),
+            "source": "library",
+        }
     if mix.any():
         doc["source"] = "mix_extracted" if not n_lib else "library+mix_extracted"
         if n_lib < 10:
@@ -626,16 +646,7 @@ def scale_features(features: dict[str, Any], scale: float, beat_ms: float) -> di
 
 def _derived_shell(name: str, family: str, base: dict[str, Any]) -> dict[str, Any]:
     keep = ("features", "gate_type_share", "pitch_drop_tracked_share", "pitch_drop_when_tracked")
-    doc = {
-        "schema_version": SCHEMA_VERSION,
-        "style": name,
-        "family": family,
-        "hypothesis": HYPOTHESES.get(name, ""),
-        "samples": 0,
-        "files": 0,
-        "verified_by_data": False,
-        "source": "derived",
-    }
+    doc = stub_doc(name, family, REASON_DERIVED) | {"verified_by_data": False, "source": "derived"}
     return doc | {k: base[k] for k in keep if k in base}
 
 
@@ -725,12 +736,12 @@ def write_targets(frame: pd.DataFrame, out_dir: Path = TARGETS_DIR) -> dict[str,
                 continue
         docs[name] = style_target(name, spec["family"], rows, columns)
     for name, (base, bpm_range) in TEMPO_DERIVED.items():
-        if name in docs and docs[name]["files"] == 0 and docs.get(base, {}).get("files"):
+        if name in docs and is_stub(docs[name]) and docs.get(base, {}).get("files"):
             bpm = base_bpm(frame, base)
             docs[name] = derive_tempo(name, styles[name]["family"], docs[base], bpm, bpm_range)
     for name, (body, texture, bpm_range) in BLEND_DERIVED.items():
         measured = docs.get(body, {}).get("files") and docs.get(texture, {}).get("files")
-        if name in docs and docs[name]["files"] == 0 and measured:
+        if name in docs and is_stub(docs[name]) and measured:
             docs[name] = derive_blend(name, styles[name]["family"], docs[body], docs[texture], bpm_range)
     for name, note in BRIEF_ONLY_NOTES.items():
         if name in docs and docs[name]["source"] == "brief":
@@ -740,7 +751,7 @@ def write_targets(frame: pd.DataFrame, out_dir: Path = TARGETS_DIR) -> dict[str,
         (out_dir / f"{name}.json").write_text(
             json.dumps(doc, indent=1, allow_nan=False) + "\n", encoding="utf-8"
         )
-        counts[name] = doc["files"]
+        counts[name] = doc.get("files", 0)
     return counts
 
 

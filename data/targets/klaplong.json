@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "klaplong",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "Loud punchy 1-2 rhythm: retrigger of the punch at a tempo-synced offset (start with 1/16 and 1/8), own level and pitch offset.",
  "samples": 3.5,
  "files": 7,

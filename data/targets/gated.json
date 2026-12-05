@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "gated",
  "family": "rawstyle",
+ "no_samples": false,
  "hypothesis": "No pitched tail; rumble under a wide atonal punch with an abrupt cut; 100 % wet reverb gated by gain, hard clip.",
  "samples": 304.0,
  "files": 304,

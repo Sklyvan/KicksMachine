@@ -1,10 +1,11 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "industrial_hardcore",
  "family": "hardcore",
+ "no_samples": true,
+ "reason": "derived",
+ "hypothesis_id": "industrial_hardcore",
  "hypothesis": "Gabber kick plus industrial noise textures; see industrial.",
- "samples": 0,
- "files": 0,
  "verified_by_data": false,
  "source": "derived",
  "features": {

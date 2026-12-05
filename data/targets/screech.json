@@ -1,11 +1,11 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "screech",
  "family": "hardstyle",
+ "no_samples": true,
+ "reason": "brief_only",
+ "hypothesis_id": "screech",
  "hypothesis": "Kick pushed into a tonal scream: peak EQ 400 to 1000 Hz, heavy distortion or resonant band-pass, reverb.",
- "samples": 0.0,
- "files": 0,
- "verified_by_data": false,
  "source": "brief",
  "layers": {
   "fx": {

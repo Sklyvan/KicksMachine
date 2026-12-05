@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "early_hardstyle",
  "family": "hardstyle",
+ "no_samples": false,
  "hypothesis": "About 140 BPM, bouncier and minimal, less distortion.",
  "samples": 92.0,
  "files": 92,

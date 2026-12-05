@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "uptempo",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "190 to 260 BPM, minimal and rough; notes D2 to A#2, sine sub, osc levels as punch and tail lanes, max bass EQ boost then distortion, soft clip last.",
  "samples": 591.0,
  "files": 591,

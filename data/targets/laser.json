@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "laser",
  "family": "hardstyle",
+ "no_samples": false,
  "hypothesis": "Like mid-intro with a more linear pitch envelope; open pitch decay; allpass dispersion around 380 Hz.",
  "samples": 92.0,
  "files": 92,

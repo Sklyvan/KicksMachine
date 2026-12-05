@@ -385,7 +385,7 @@ def run_extract() -> int:
             try:
                 feats = _features(e)
             except Exception as exc:  # recorded, never fatal
-                feats = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+                feats = {"error": type(exc).__name__}  # type only, never the message (D-182)
             rows.append(
                 q
                 | {"category": "full_kick", "primary_style": style, "source": "mix", "error": ""}

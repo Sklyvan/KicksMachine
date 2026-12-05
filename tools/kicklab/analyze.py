@@ -15,6 +15,7 @@ import time
 import traceback
 from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 4  # bump when per-file rules change (pitch fit, segmentation, BPM use): older rows re-run
+FEATURE_VERSION = 5  # bump when per-file rules change: older rows re-run (5: M2 acceptance fixes)
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0
@@ -179,6 +180,34 @@ def _init_worker(root: str, use_pesto: bool) -> None:
     logging.getLogger("numba").setLevel(logging.WARNING)
 
 
+class UnusableAudioError(ValueError):
+    """The file decoded but holds no usable audio (too short, silent or non-finite)."""
+
+
+# libsndfile error codes as fixed words (the message of the error carries the file path)
+SF_REASONS = {1: "format", 2: "system", 3: "malformed", 4: "encoding"}
+
+
+def error_label(exc: BaseException) -> str:
+    """Path-free description of a failure: the exception type, plus a fixed reason for decoder errors.
+
+    Exception messages are never stored: ``FileNotFoundError`` and the decoder's own errors quote the
+    absolute file path, and the cache and the logs must not carry library paths.
+    """
+    name = type(exc).__name__
+    reason = SF_REASONS.get(getattr(exc, "code", None)) if name == "LibsndfileError" else None
+    return f"{name}:{reason}" if reason else name
+
+
+def _where(exc: BaseException) -> str:
+    """Module, function and line where an exception was raised (no message, no file path)."""
+    tb = traceback.extract_tb(exc.__traceback__)
+    if not tb:
+        return "?"
+    last = tb[-1]
+    return f"{Path(last.filename).name}:{last.lineno} in {last.name}"
+
+
 def analyze_job(job: Job) -> dict[str, Any]:
     """Load (read-only) and analyse one file; never raises (errors go into the row)."""
     import warnings
@@ -191,14 +220,14 @@ def analyze_job(job: Job) -> dict[str, Any]:
         max_s = LOOP_MAX_S if job.category in LOOP_CATEGORIES else KICK_MAX_S
         data = load_audio(_STATE["root"] / job.relpath, max_seconds=max_s)
         if len(data) < SR // 100 or not np.isfinite(data).all() or np.abs(data).max() == 0:
-            raise ValueError("empty, silent or non-finite audio")
+            raise UnusableAudioError("empty, silent or non-finite audio")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             row |= analyze_signal(data, SR, job.category, job.bpm, job.key, _STATE["use_pesto"])
         row["pitch_trackers_used"] = 3 if _STATE["use_pesto"] else 2
     except Exception as exc:
-        row["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
-        LOG.debug("analysis failed: %s", traceback.format_exc())
+        row["error"] = error_label(exc)  # type only: messages carry the library path (D-024, D-182)
+        LOG.debug("analysis failed (%s) at %s", row["error"], _where(exc))
     row["seconds"] = time.perf_counter() - start
     row["feature_version"] = FEATURE_VERSION
     row["bpm_used"] = job.bpm if job.bpm is not None else np.nan
@@ -275,6 +304,11 @@ def run_pool(
 ) -> dict[str, float]:
     """Analyse ``jobs`` in a process pool, writing a shard every ``SHARD_ROWS`` results.
 
+    The run is resumable: rows reach a shard (an atomic parquet file) as soon as ``SHARD_ROWS`` are
+    done and again when the run ends for any reason, including an interrupt or an exception in
+    ``on_progress``; ``pending_jobs`` then skips the rows that are cached. Every failed file is
+    logged once with its anonymised id and a path-free error label.
+
     Returns run statistics (files, failures, wall seconds, files per second).
     """
     jobs = list(jobs)
@@ -283,32 +317,54 @@ def run_pool(
     start = time.perf_counter()
     buffer: list[dict[str, Any]] = []
     done = failed = 0
-    with ProcessPoolExecutor(
-        max_workers=workers, initializer=_init_worker, initargs=(str(root), use_pesto)
-    ) as pool:
-        queue = iter(jobs)
-        running: set[Future[dict[str, Any]]] = set()
-        for job in queue:
-            running.add(pool.submit(analyze_job, job))
-            if len(running) >= workers * 4:
-                break
-        while running:
-            finished, running = wait(running, return_when=FIRST_COMPLETED)
-            for fut in finished:
-                row = fut.result()
-                buffer.append(row)
-                done += 1
-                failed += bool(row["error"])
-                nxt = next(queue, None)
-                if nxt is not None:
-                    running.add(pool.submit(analyze_job, nxt))
-            if len(buffer) >= SHARD_ROWS:
-                _write_shard(buffer, private)
-                buffer = []
-                elapsed = time.perf_counter() - start
-                if on_progress:
-                    on_progress(done, len(jobs), elapsed)
-    if buffer:
-        _write_shard(buffer, private)
+    try:
+        with ProcessPoolExecutor(
+            max_workers=workers, initializer=_init_worker, initargs=(str(root), use_pesto)
+        ) as pool:
+            queue = iter(jobs)
+            running: dict[Future[dict[str, Any]], Job] = {}
+            for job in queue:
+                running[pool.submit(analyze_job, job)] = job
+                if len(running) >= workers * 4:
+                    break
+            while running:
+                finished, _ = wait(set(running), return_when=FIRST_COMPLETED)
+                for fut in finished:
+                    job = running.pop(fut)
+                    try:
+                        row = fut.result()
+                    except BrokenProcessPool:
+                        raise  # a worker died: the rows done so far are saved below, a rerun resumes
+                    except Exception as exc:  # the worker could not even return a row
+                        row = _error_row(job, exc)
+                    buffer.append(row)
+                    done += 1
+                    if row["error"]:
+                        failed += 1
+                        LOG.warning("analysis failed for %s: %s", row["id"], row["error"])
+                    nxt = next(queue, None)
+                    if nxt is not None:
+                        running[pool.submit(analyze_job, nxt)] = nxt
+                if len(buffer) >= SHARD_ROWS:
+                    _write_shard(buffer, private)
+                    buffer = []
+                    if on_progress:
+                        on_progress(done, len(jobs), time.perf_counter() - start)
+    finally:
+        if buffer:
+            _write_shard(buffer, private)
     wall = time.perf_counter() - start
     return {"files": done, "failed": failed, "wall_s": wall, "files_per_s": done / wall if wall else 0.0}
+
+
+def _error_row(job: Job, exc: BaseException) -> dict[str, Any]:
+    """Row of a job whose worker failed outside :func:`analyze_job` (type only, no message)."""
+    return {
+        "id": job.id,
+        "hash": job.hash,
+        "category": job.category,
+        "error": error_label(exc),
+        "seconds": 0.0,
+        "feature_version": FEATURE_VERSION,
+        "bpm_used": job.bpm if job.bpm is not None else np.nan,
+    }

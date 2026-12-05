@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "schranz",
  "family": "adjacent",
+ "no_samples": false,
  "hypothesis": "Attack, body and rumble; dense hard techno.",
  "samples": 115.0,
  "files": 115,

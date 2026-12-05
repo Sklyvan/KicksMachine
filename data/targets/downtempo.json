@@ -1,7 +1,8 @@
 {
- "schema_version": 1,
+ "schema_version": 2,
  "style": "downtempo",
  "family": "uptempo",
+ "no_samples": false,
  "hypothesis": "100 to 140 BPM, bigger and heavier: uptempo chain with a longer tail hold; tail length is tempo-relative (beats).",
  "samples": 1.0,
  "files": 2,
