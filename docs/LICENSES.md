@@ -14,3 +14,20 @@ KicksMachine is AGPL-3.0-only (see `LICENSE`). Every third-party component is li
 | Python packages | `tools/requirements.txt` | see file (all OSI) | offline analysis | no |
 
 Fonts (added in P7) and any other data must be added to this table first.
+
+## Model weights (kicklab offline analysis only)
+
+No model weights are committed to this repository, shipped in the plugin or used at plugin runtime. kicklab
+obtains them on the analysis machine only, outside the tracked tree: either inside a pinned pip package
+installed into the git-ignored `tools/.venv/` (or the CI runner's site-packages), or downloaded at first use
+into a private per-user folder outside the repository. `tools/kicklab/tests/test_acc_pitch.py` checks that no
+weight file is tracked by git and that the loaders resolve outside the tracked tree.
+
+| Weights | Source | Version / pin | Licence | Fetched by, stored in | Use |
+|---|---|---|---|---|---|
+| PESTO `mir-1k_g7.ckpt` (pitch tracker, P2-ANA-016) | github.com/SonyCSLParis/pesto, PyPI `pesto-pitch` | `pesto-pitch==2.0.1` (`tools/requirements.txt`) | LGPL-3.0 (the wheel and its `LICENSE.md`; the checkpoint ships inside the wheel under `pesto/weights/` and no separate weights licence is stated: unverified for redistribution of the weights alone, check before redistribution) | `pip install` into the git-ignored venv; loaded from the installed package | frame-wise pitch, analysis only |
+| PANN Cnn14 `Cnn14_mAP=0.431.pth` (embeddings, D-033) | zenodo.org/record/3987831 (PANNs pretrained models, record v3), code github.com/qiuqiangkong/audioset_tagging_cnn | file `Cnn14_mAP=0.431.pth` of the record; loader `panns-inference==0.1.1`, `torchlibrosa==0.1.0` | weights: CC BY 4.0 (Zenodo record licence; attribution: Kong et al., "PANNs: Large-Scale Pretrained Audio Neural Networks for Audio Pattern Recognition"); code: MIT | downloaded at runtime by the user into `~/panns_data/` (outside the repository) | clustering embeddings for the private report, never in a target or loss |
+
+The PESTO and PANN Python packages themselves are covered by the "Python packages" row above
+(`pesto-pitch` LGPL-3.0, `panns-inference` and `torchlibrosa` MIT, `torch` and `torchaudio` BSD-3-Clause).
+`kicklab fetch-external` (`tools/requirements-external.txt`) downloads private audio, not model weights.
