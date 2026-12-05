@@ -355,9 +355,11 @@ namespace {
 /// Tail floor of the D-051 flush, seen through the guarded process(): with FTZ/DAZ on (the guard
 /// of D-154 / D-189) the hardware only clears values below about 1.2e-38, so without the flush
 /// a tail decays through every value down there; with it, the states are multiples of about
-/// 8.1e-28 and the tail rests on a limit cycle or on zero. Validated by mutation (D-189): with
-/// the flushes, the smallest non-zero tail sample over the settings below is 2.0e-28 (comb) and
-/// 4.9e-29 (phaser); without them, thousands of samples fall below 1e-30 in every setting.
+/// 8.1e-28 (2^-90) and the tail rests on a limit cycle or on zero. Validated per flush site by
+/// mutation (D-189 table): with the flushes, the smallest non-zero tail sample over the settings
+/// below is 1.3e-29 (comb) and 1.6e-29 (phaser); each single flush removed leaves at least
+/// hundreds of samples below 1e-30 in the rows that pin it (the Thiran hand-over state: the
+/// dedicated test below).
 constexpr float kTailFloor = 1.0e-30f;
 
 struct TailFloor {
@@ -382,56 +384,132 @@ TEST_CASE("Feedback tails: comb and phaser rest on the flush floor while the gua
     // D-189 keeps the D-051 flush next to the guard. The guard alone hides subnormals, so the
     // FTZ-off checks above pass without the flush; this one does not: a 0.1 s burst, 12 s of
     // decay through process() (which holds the guard), and no non-zero tail sample under
-    // kTailFloor. The comb runs at a whole-sample delay (Thiran and Lagrange weights 0 and 1), so
-    // its output is an exact sum of flushed states and its floor is not blurred by interpolation.
+    // kTailFloor. Every flush site has rows that fail without it (D-189 mutation table):
+    // - Comb at a whole-sample delay (400: Thiran and Lagrange weights 0 and 1), static and
+    //   modulated: its output is an exact sum of flushed states. Pins the delay-line write `w` of
+    //   process() and of processModulated(). The Thiran state is not read there (a = 0).
+    // - Comb at 400.6 samples (Thiran a = 0.25, a power of two, so flushed states stay on a clean
+    //   grid of 2^-92), static, and alternating block by block with processModulated() at 400.5
+    //   (Lagrange weights -1/16, 9/16, 9/16, -1/16: grid 2^-94). Pins the Thiran state `y1` of
+    //   process(): without its flush the all-pass state rings down through the floor at x(-0.25)
+    //   per sample whenever the line empties.
+    // - Phaser at 300 Hz: resonance 0 pins the stage states `st[k]`. At 8 and 12 kHz with
+    //   resonance the stage coefficient is small, so the stages do not stall on the grid and the
+    //   loop high-pass state `hs` (a 1 Hz integrator) is the last thing in the loop: without its
+    //   flush it decays through the floor for seconds. At 300 Hz the stages stall at a few grid
+    //   steps and hide it. (At 8 and 12 kHz without resonance the tail drops straight to zero, so
+    //   those rows would not reach the floor region.)
     constexpr std::size_t kBurst = 4800, kLen = 12 * 48000, kBlk = 256;
     auto burst = [] {
         auto x = noise(kLen, 1.0f, 5u);
         std::fill(x.begin() + static_cast<std::ptrdiff_t>(kBurst), x.end(), 0.0f);
         return x;
     };
-    for (float fb : {0.5f, 0.8f, CombFilter::kMaxFeedback}) {
-        for (bool negative : {false, true}) {
-            for (bool modulated : {false, true}) {
+    enum class CombRun { Static, Modulated, Alternating };
+    struct CombRow {
+        double delay;
+        CombRun run;
+        float modulatedDelay;
+        const char* name;
+    };
+    const CombRow combRows[] = {
+        {400.0, CombRun::Static, 400.0f, "delay 400 static"},
+        {400.0, CombRun::Modulated, 400.0f, "delay 400 modulated"},
+        {400.6, CombRun::Static, 400.6f, "delay 400.6 (Thiran a = 0.25) static"},
+        {400.6, CombRun::Alternating, 400.5f, "delay 400.6 static alternating with 400.5 modulated"},
+    };
+    for (const auto& row : combRows) {
+        for (float fb : {0.5f, 0.8f, CombFilter::kMaxFeedback}) {
+            for (bool negative : {false, true}) {
                 CombFilter c;
                 c.prepare(kSr, static_cast<int>(kBlk));
                 c.setNoteHz(110.0f);
-                c.setDelaySamples(400.0);
+                c.setDelaySamples(row.delay);
                 c.setFeedback(fb);
                 c.setNegativePolarity(negative);
                 c.setMix(0.5f);
                 c.reset();
                 auto x = burst();
-                const std::vector<float> delay(kBlk, 400.0f);
-                for (std::size_t i = 0; i < kLen; i += kBlk) {
+                const std::vector<float> delay(kBlk, row.modulatedDelay);
+                std::size_t block = 0;
+                for (std::size_t i = 0; i < kLen; i += kBlk, ++block) {
+                    const bool modulated = row.run == CombRun::Modulated || (row.run == CombRun::Alternating && block % 2 == 1);
                     if (modulated) c.processModulated(x.data() + i, delay.data(), kBlk);
                     else c.process(x.data() + i, kBlk);
                 }
                 const auto t = tailFloor(x, kBurst);
-                INFO("comb feedback " << fb << (negative ? " negative" : " positive")
-                                      << (modulated ? " modulated" : " static") << ": " << t.belowFloor
-                                      << " tail samples below the floor, smallest " << t.smallest);
+                INFO("comb " << row.name << ", feedback " << fb << (negative ? " negative" : " positive") << ": "
+                             << t.belowFloor << " tail samples below the floor, smallest " << t.smallest);
                 CHECK(t.belowFloor == 0);
                 CHECK(t.smallest < 1.0e-20f); // the decay reached the floor region
             }
         }
     }
-    for (float r : {0.0f, 0.5f, 0.9f}) {
-        for (int stages : {2, 6, 12}) {
-            Phaser p;
-            p.prepare(kSr, static_cast<int>(kBlk));
-            p.setStages(stages);
-            p.setFrequency(300.0f);
-            p.setResonance(r);
-            p.setMix(0.5f);
-            p.reset();
-            auto x = burst();
-            for (std::size_t i = 0; i < kLen; i += kBlk) p.process(x.data() + i, kBlk);
-            const auto t = tailFloor(x, kBurst);
-            INFO("phaser resonance " << r << " stages " << stages << ": " << t.belowFloor
-                                     << " tail samples below the floor, smallest " << t.smallest);
-            CHECK(t.belowFloor == 0);
-            CHECK(t.smallest < 1.0e-20f);
+    struct PhaserRows {
+        float hz;
+        std::vector<float> resonances;
+    };
+    const PhaserRows phaserRows[] = {{300.0f, {0.0f, 0.5f, 0.9f}}, {8000.0f, {0.3f, 0.7f}}, {12000.0f, {0.3f, 0.7f}}};
+    for (const auto& [hz, resonances] : phaserRows) {
+        for (float r : resonances) {
+            for (int stages : {2, 6, 12}) {
+                Phaser p;
+                p.prepare(kSr, static_cast<int>(kBlk));
+                p.setStages(stages);
+                p.setFrequency(hz);
+                p.setResonance(r);
+                p.setMix(0.5f);
+                p.reset();
+                auto x = burst();
+                for (std::size_t i = 0; i < kLen; i += kBlk) p.process(x.data() + i, kBlk);
+                const auto t = tailFloor(x, kBurst);
+                INFO("phaser " << hz << " Hz, resonance " << r << ", stages " << stages << ": " << t.belowFloor
+                               << " tail samples below the floor, smallest " << t.smallest);
+                CHECK(t.belowFloor == 0);
+                CHECK(t.smallest < 1.0e-20f);
+            }
+        }
+    }
+}
+
+TEST_CASE("Feedback tails: the comb's Thiran state is flushed when processModulated() hands over to process()",
+          "[numerics][tails]") {
+    // processModulated() leaves the Thiran all-pass state (thiranY1_) consistent with its last
+    // Lagrange output so a switch back to process() is smooth, and flushes it (D-051). Only
+    // process() reads that state, in its first sample. Here the last Lagrange output is tiny on
+    // purpose: one flushed line sample of about 1e-26 under a Lagrange weight of about -f / 6.
+    // With the flush the state is 0 and process() starts from exact silence; without it the
+    // first output sample is -s a y1 / 2 (y1 / 8 in size here), about 7e-32 to 2e-30, never 0. Feedback 0 and mix 1 make
+    // the output the delay-line read alone; the guard is held throughout (D-189).
+    for (float frac : {0.001f, 0.003f, 0.01f}) {
+        for (float amp : {1.0e-26f, 3.0e-27f}) {
+            for (bool negative : {false, true}) {
+                CombFilter c;
+                c.prepare(kSr, 64);
+                c.setDelaySamples(400.6); // Thiran a = 0.25 for process()
+                c.setFeedback(0.0f);
+                c.setNegativePolarity(negative);
+                c.setMix(1.0f);
+                c.reset();
+                // Two modulated blocks of 64 at delay 100 + frac: the last sample (position 127) reads
+                // positions 28, 27, 26 and 25, and only position 25 holds the impulse, under the
+                // weight (1 + f) f (f - 1) / 6.
+                std::vector<float> a(64, 0.0f), b(64, 0.0f);
+                a[25] = amp;
+                const std::vector<float> delay(64, 100.0f + frac);
+                c.processModulated(a.data(), delay.data(), 64);
+                c.processModulated(b.data(), delay.data(), 64);
+                // process() then reads positions 128 - 400 and 127 - 400 first: both empty.
+                std::vector<float> y(1024, 0.0f);
+                c.process(y.data(), y.size());
+                const auto t = tailFloor(y, 0);
+                INFO("fraction " << frac << ", impulse " << amp << (negative ? ", negative" : ", positive")
+                                 << ": first sample " << y[0] << ", " << t.belowFloor
+                                 << " samples below the floor, smallest " << t.smallest);
+                CHECK(y[0] == 0.0f);
+                CHECK(t.belowFloor == 0);
+                CHECK(t.smallest < 1.0e-26f); // the impulse itself came through (from position 25 + 400)
+            }
         }
     }
 }

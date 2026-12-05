@@ -198,8 +198,8 @@ double lowestQ(const ResonatorBank& b, double t60) { return std::numbers::pi * b
 /// least 0.6 bandwidths apart, tilt within +-6 dB/oct and the lowest resonator's Q at least 1.4;
 /// or, without tilt, neighbours at least 0.75 bandwidths apart (any Q). Outside it a resonator's
 /// peak can lack a maximum of its own (merged into a neighbour's skirt), and an independent
-/// solver does not resolve it either (test "every unresolved setting is unresolvable for an
-/// independent solver").
+/// solver does not resolve it either (checked in the slow test "whole-bank peaks within 1 cent
+/// with tilt, inside the resolvable region").
 bool inResolvableRegion(double spacing, double tilt, double q0) {
     if (tilt == 0.0 && spacing >= 0.75) return true;
     return spacing >= 0.6 && std::abs(tilt) <= 6.0 && q0 >= 1.4;
@@ -617,8 +617,12 @@ TEST_CASE("Resonator bank: whole-bank peaks within 1 cent with tilt, inside the 
     // Tilt -6 to +6 dB/oct over F1, E2 and C3, T60 0.05 to 1 s, every tuning, spacing from 0.6
     // bandwidths. Inside the resolvable region (inResolvableRegion) the bank must resolve and
     // measure within 1 cent on the impulse response. Outside it, a resolved flag must still be
-    // honest (measured within 1 cent), and an unresolved setting must be unresolvable for the
-    // independent solver too, so the bank never gives up on a setting that can be tuned.
+    // honest (measured within 1 cent): the flag is decided on the published float coefficients
+    // (D-176 amended), and the fast test "peaksResolved() and peakErrorCents() describe the
+    // published float coefficients" checks it on the settings near spacing 0.5 where float
+    // rounding alone moves a peak by more than 1 cent; this grid has only a few resolved settings
+    // outside the region. An unresolved setting must be unresolvable for the independent solver
+    // too, so the bank never gives up on a setting that can be tuned.
     const ResonatorScale scales[] = {ResonatorScale::Chromatic, ResonatorScale::Major, ResonatorScale::NaturalMinor,
                                      ResonatorScale::HarmonicMinor, ResonatorScale::Phrygian, ResonatorScale::MinorPentatonic,
                                      ResonatorScale::MajorPentatonic, ResonatorScale::WholeTone};
@@ -677,4 +681,190 @@ TEST_CASE("Resonator bank: whole-bank peaks within 1 cent with tilt, inside the 
     INFO(summary << "\nin region " << inRegion << ", resolved outside " << outResolved << ", unresolved (oracle agrees) "
                  << outUnresolved << ", below 0.6 " << below);
     CHECK(inRegion >= 300);
+}
+
+namespace {
+
+/// Worst whole-bank peak error (cents) of a published design, measured on its float coefficients:
+/// the transfer function of the kernel's state update, H_j(z) = gain_j a2_j (1 - z^-2) /
+/// (1 - (2 a1_j - 2 a3_j) z^-1 + det_j z^-2) with det_j = (2 a1_j - 1)(1 - 2 a3_j) + 4 a2_j^2, which
+/// holds for any a1, a2, a3 (not only for a consistent set), in double. Near DC at high sample
+/// rates the plain form cancels (terms of order 1, a sum of order 1e-8), so it is evaluated around
+/// z = 1: with e = z^-1 - 1 = -2 sin^2(w / 2) - j sin(w), the numerator is -gain a2 e (2 + e) and
+/// the denominator D(1) + (2 det - tr) e + det e^2, where D(1) = 1 - tr + det =
+/// 4 (a3 - a1 a3 + a2^2) and tr = 2 a1 - 2 a3. Each peak is the local maximum nearest the target in
+/// the window half-way to the neighbouring targets (a 400-point scan, then a golden refinement).
+/// Infinite when a resonator has no interior maximum.
+double publishedPeakCents(const ResonatorDesign& d, double sr) {
+    ResonatorBank probe; // only for the tuned frequencies (resonatorHz)
+    probe.setNoteHz(d.settings.noteHz);
+    probe.setCount(d.settings.count);
+    probe.setTuning(d.settings.tuning);
+    probe.setScale(d.settings.scale);
+    std::vector<double> tgt;
+    for (int i = 0; i < d.settings.count; ++i) {
+        const double f = probe.resonatorHz(i);
+        if (f >= 0.45 * sr) break;
+        tgt.push_back(f);
+    }
+    const std::size_t m = tgt.size();
+    if (m < 2) return 0.0;
+    struct Section {
+        double num, d0, d1, d2; // -gain a2; D(1), 2 det - tr, det
+    };
+    std::vector<Section> sec(m);
+    for (std::size_t j = 0; j < m; ++j) {
+        const double a1 = d.a1[j], a2 = d.a2[j], a3 = d.a3[j], gain = d.gain[j];
+        const double tr = 2.0 * a1 - 2.0 * a3;
+        const double det = (2.0 * a1 - 1.0) * (1.0 - 2.0 * a3) + 4.0 * a2 * a2;
+        sec[j] = {-gain * a2, 4.0 * (a3 - a1 * a3 + a2 * a2), 2.0 * det - tr, det};
+    }
+    // Plain real arithmetic: std::complex products and quotients go through the NaN-checking
+    // helpers without fast-math, which makes this oracle several times slower.
+    auto mag = [&](double hz) {
+        const double w = 2.0 * std::numbers::pi * hz / sr, sh = std::sin(0.5 * w);
+        const double er = -2.0 * sh * sh, ei = -std::sin(w); // e = z^-1 - 1
+        const double e2r = er * er - ei * ei, e2i = 2.0 * er * ei;
+        const double pr = 2.0 * er + e2r, pi = 2.0 * ei + e2i; // e (2 + e)
+        double hr = 0.0, hi = 0.0;
+        for (const auto& q : sec) {
+            const double nr = q.num * pr, ni = q.num * pi;
+            const double dr = q.d0 + q.d1 * er + q.d2 * e2r, di = q.d1 * ei + q.d2 * e2i;
+            const double den = dr * dr + di * di;
+            hr += (nr * dr + ni * di) / den;
+            hi += (ni * dr - nr * di) / den;
+        }
+        return std::sqrt(hr * hr + hi * hi);
+    };
+    double worst = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+        const double lo = i > 0 ? 0.5 * (tgt[i - 1] + tgt[i]) : 0.5 * tgt[i];
+        const double hi = i + 1 < m ? 0.5 * (tgt[i] + tgt[i + 1]) : 1.5 * tgt[i];
+        constexpr int kScan = 400;
+        std::vector<double> xs(kScan + 1), ys(kScan + 1);
+        for (int j = 0; j <= kScan; ++j) {
+            xs[j] = lo + (hi - lo) * j / kScan;
+            ys[j] = mag(xs[j]);
+        }
+        int bestJ = -1;
+        for (int j = 1; j < kScan; ++j)
+            if (ys[j] >= ys[j - 1] && ys[j] >= ys[j + 1] &&
+                (bestJ < 0 || std::abs(xs[j] - tgt[i]) < std::abs(xs[bestJ] - tgt[i])))
+                bestJ = j;
+        if (bestJ < 0) return std::numeric_limits<double>::infinity();
+        const double pk = goldenMin([&](double hz) { return -mag(hz); }, xs[bestJ - 1], xs[bestJ + 1], 80);
+        worst = std::max(worst, std::abs(cents(pk, tgt[i])));
+    }
+    return worst;
+}
+
+/// Worst peak error (cents) on the impulse response through the kernel, for settings whose peaks
+/// may sit next to a neighbour's skirt: the local maximum of the DTFT nearest each target within
+/// +-2% (a 40-point scan, then a golden refinement), not the maximum over that interval
+/// (worstPeakCentsFast), which can run to the edge of the interval. Infinite when a resonator
+/// has no local maximum there.
+double kernelPeakCents(ResonatorBank& b, double sr, std::size_t len) {
+    const auto h = impulseResponse(b, len, 256);
+    // dtftMag in plain real arithmetic (std::complex products go through the NaN-checking helper
+    // without fast-math, about ten times slower over 100,000 samples).
+    auto dtftMag = [&](const std::vector<float>& x, double hz, double rate) {
+        const double w = 2.0 * std::numbers::pi * hz / rate, cr = std::cos(w), ci = -std::sin(w);
+        double accR = 0.0, accI = 0.0, zr = 1.0, zi = 0.0;
+        for (std::size_t n = 0; n < x.size(); ++n) {
+            const double v = x[n];
+            accR += v * zr;
+            accI += v * zi;
+            const double nr = zr * cr - zi * ci;
+            zi = zr * ci + zi * cr;
+            zr = nr;
+            if ((n & 1023) == 1023) {
+                const double norm = std::sqrt(zr * zr + zi * zi);
+                zr /= norm;
+                zi /= norm;
+            }
+        }
+        return std::sqrt(accR * accR + accI * accI);
+    };
+    double worst = 0.0;
+    for (int i = 0; i < b.count(); ++i) {
+        const double f = b.resonatorHz(i);
+        if (f >= 0.45 * sr) continue;
+        constexpr int kScan = 40;
+        double xs[kScan + 1], ys[kScan + 1];
+        for (int j = 0; j <= kScan; ++j) {
+            xs[j] = f * (0.98 + 0.04 * j / kScan);
+            ys[j] = dtftMag(h, xs[j], sr);
+        }
+        int bestJ = -1;
+        for (int j = 1; j < kScan; ++j)
+            if (ys[j] >= ys[j - 1] && ys[j] >= ys[j + 1] && (bestJ < 0 || std::abs(xs[j] - f) < std::abs(xs[bestJ] - f)))
+                bestJ = j;
+        if (bestJ < 0) return std::numeric_limits<double>::infinity();
+        const double pk = goldenMin([&](double hz) { return -dtftMag(h, hz, sr); }, xs[bestJ - 1], xs[bestJ + 1], 30);
+        worst = std::max(worst, std::abs(cents(pk, f)));
+    }
+    return worst;
+}
+
+} // namespace
+
+TEST_CASE("Resonator bank: peaksResolved() and peakErrorCents() describe the published float coefficients",
+          "[resonator][tuning]") {
+    // PR #6 review 3: the solve converges in double, then a1, a2 and a3 are rounded to float. Near
+    // spacing 0.5 bandwidths (outside the resolvable region) that rounding alone can move a peak
+    // by more than 1 cent, so a flag decided on the double prediction could say "resolved" for
+    // coefficients that miss. The reviewer's settings below were predicted at 0.004 to 0.92 cents
+    // and measured at 1.02 to 1.93 cents (one with no maximum of its own). The flag and the error
+    // must describe the coefficients that are published (D-176 amended): resolved implies the
+    // measured error is within 1 cent, and the reported error matches the measured one.
+    struct Case {
+        double sr;
+        float noteHz;
+        int count;
+        float t60, tilt;
+        ResonatorScale scale;
+    };
+    const Case cases[] = {
+        {384000.0, 16.4749f, 4, 0.54767f, 3.0f, ResonatorScale::MajorPentatonic},  // predicted 0.0067, measured 1.93
+        {48000.0, 24.1504f, 32, 0.82854f, 0.0f, ResonatorScale::Phrygian},         // 0.918, 1.09
+        {88200.0, 29.747f, 32, 0.70182f, 4.21f, ResonatorScale::Phrygian},         // 0.447, no maximum
+        {192000.0, 50.084f, 32, 0.42591f, 6.0f, ResonatorScale::Phrygian},         // 0.588, 1.06
+        {384000.0, 24.3105f, 32, 0.69901f, 0.0f, ResonatorScale::Chromatic},       // 0.903, 1.10
+        {384000.0, 123.39f, 13, 0.15694f, 0.0f, ResonatorScale::Phrygian},         // 0.885, 1.14
+        {192000.0, 20.7585f, 32, 0.75387f, -1.5f, ResonatorScale::HarmonicMinor},  // 0.0078, 1.21
+        {384000.0, 34.7246f, 32, 0.45439f, 1.5f, ResonatorScale::NaturalMinor},    // 0.196, 1.21
+        {192000.0, 25.1093f, 32, 0.83775f, 4.5f, ResonatorScale::Phrygian},        // 0.616, 1.42
+        {384000.0, 23.6694f, 32, 0.38431f, 5.08f, ResonatorScale::WholeTone},      // 0.0055, 1.02
+        {384000.0, 27.5904f, 32, 0.57762f, -1.85f, ResonatorScale::HarmonicMinor}, // 0.0036, 1.06
+        {88200.0, 21.1297f, 16, 0.93053f, 3.16f, ResonatorScale::Phrygian},        // 0.640, 1.19
+    };
+    int above = 0;
+    for (const auto& c : cases) {
+        ResonatorSettings s;
+        s.noteHz = c.noteHz;
+        s.count = c.count;
+        s.decay = c.t60;
+        s.tilt = c.tilt;
+        s.tuning = ResonatorTuning::Scale;
+        s.scale = c.scale;
+        ResonatorDesign d;
+        ResonatorBank::design(s, c.sr, d, true);
+        const double measured = publishedPeakCents(d, c.sr);
+        INFO(c.sr << " Hz, scale " << static_cast<int>(c.scale) << " from " << c.noteHz << " Hz, " << c.count
+                  << " resonators, T60 " << c.t60 << " s, tilt " << c.tilt << ": resolved " << d.resolved
+                  << ", reported " << d.peakErrorCents << " cents, measured " << measured << " cents");
+        above += measured > 1.0;
+        CHECK((!d.resolved || measured <= 1.0));
+        CHECK(std::isfinite(d.peakErrorCents) == std::isfinite(measured));
+        if (std::isfinite(measured) && std::isfinite(d.peakErrorCents)) CHECK(std::abs(d.peakErrorCents - measured) <= 0.01);
+    }
+    CHECK(above >= 6); // most of them miss on the published coefficients (the solve itself is unchanged)
+
+    // The same through the kernel itself (impulse response), at 48 kHz: phrygian from 24.15 Hz.
+    auto b = makeTuned(48000.0, 24.1504, ResonatorTuning::Scale, ResonatorScale::Phrygian, 0.82854f);
+    const double kernel = kernelPeakCents(*b, 48000.0, static_cast<std::size_t>(2.5 * 0.82854 * 48000.0));
+    INFO("48 kHz phrygian through the kernel: resolved " << b->peaksResolved() << ", reported " << b->peakErrorCents()
+                                                         << " cents, impulse response " << kernel << " cents");
+    CHECK((!b->peaksResolved() || kernel <= 1.0));
+    CHECK(std::abs(b->peakErrorCents() - kernel) <= 0.02);
 }
