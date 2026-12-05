@@ -318,3 +318,284 @@ static void BM_RenderKick2sSaw(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_RenderKick2sSaw)->Unit(benchmark::kMillisecond);
+
+// ---------------------------------------------------------------------------------------------
+// P3 SIMD layer and linear colour blocks (features P3-DSP-006 to 010, 023). 128 samples per
+// iteration at 48 kHz: percent of one core = time / 2.667 ms (x4 when run inside a 4x
+// oversampled group). Path argument: 0 scalar, 1 baseline (SSE2 / NEON), 2 AVX2.
+// Kept as one self-contained section (own includes) to keep merges with other blocks simple.
+#include "dsp/AllpassDisperser.h"
+#include "dsp/CombFilter.h"
+#include "dsp/Phaser.h"
+#include "dsp/ResonatorBank.h"
+#include "dsp/RingModulator.h"
+#include "dsp/Simd.h"
+
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h> // QueryThreadCycleTime: per-block thread time (BRIEF 9b)
+#else
+#include <time.h> // clock_gettime(CLOCK_THREAD_CPUTIME_ID)
+#endif
+
+namespace {
+bool selectPath(benchmark::State& state, km::dsp::simd::Path p) {
+    if (km::dsp::simd::isAvailable(p)) return true;
+    state.SkipWithError("SIMD path not available on this CPU or build");
+    return false;
+}
+std::vector<float> benchNoise(std::size_t n) {
+    std::vector<float> x(n);
+    unsigned s = 1u;
+    for (auto& v : x) {
+        s = s * 1664525u + 1013904223u;
+        v = static_cast<float>(s >> 8) / 8388608.0f - 1.0f;
+    }
+    return x;
+}
+} // namespace
+
+// Arg: 0 static delay (Thiran), 1 modulated delay (Lagrange 3).
+static void BM_CombFilter(benchmark::State& state) {
+    km::dsp::CombFilter c;
+    c.prepare(48000.0, 128);
+    c.setNoteHz(55.0f);
+    c.setFeedback(0.8f);
+    c.setMix(1.0f);
+    c.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128), dl(128, static_cast<float>(c.delaySamples()));
+    for (auto _ : state) {
+        buf = in;
+        if (state.range(0) == 0) c.process(buf.data(), buf.size());
+        else c.processModulated(buf.data(), dl.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_CombFilter)->Arg(0)->Arg(1);
+
+static void BM_RingModulator(benchmark::State& state) {
+    km::dsp::RingModulator r;
+    r.prepare(48000.0, 128);
+    r.setNoteHz(55.0f);
+    r.setRatio(2.0f);
+    r.setMix(0.7f);
+    r.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        r.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_RingModulator);
+
+// Args: stages, path.
+static void BM_AllpassDisperser(benchmark::State& state) {
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
+    if (!selectPath(state, path)) return;
+    km::dsp::AllpassDisperser d;
+    d.prepare(48000.0, 128);
+    d.setStages(static_cast<int>(state.range(0)));
+    d.setFrequency(300.0f);
+    d.setPinch(4.0f);
+    d.setSimdPath(path);
+    d.reset(); // settings apply at note-on (D-058)
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        d.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_AllpassDisperser)->ArgsProduct({{8, 32, 128}, {0, 1, 2}});
+
+// Arg: stages.
+static void BM_Phaser(benchmark::State& state) {
+    km::dsp::Phaser p;
+    p.prepare(48000.0, 128);
+    p.setStages(static_cast<int>(state.range(0)));
+    p.setFrequency(600.0f);
+    p.setResonance(0.9f);
+    p.setMix(0.5f);
+    p.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        p.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_Phaser)->Arg(6)->Arg(12)->Arg(16);
+
+// Args: resonators, path.
+static void BM_ResonatorBank(benchmark::State& state) {
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
+    if (!selectPath(state, path)) return;
+    km::dsp::ResonatorBank b;
+    b.prepare(48000.0, 128);
+    b.setNoteHz(55.0f);
+    b.setCount(static_cast<int>(state.range(0)));
+    b.setDecay(1.0f);
+    b.setMix(1.0f);
+    b.setSimdPath(path);
+    b.reset();
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        b.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_ResonatorBank)->ArgsProduct({{16, 32}, {0, 1, 2}});
+
+// Whole-bank tuning solve on a settings change (D-059, D-176), 32 resonators at 48 kHz (case 9 at
+// 192 kHz), off the audio thread. Arg: 0 harmonics of F1 at T60 1 s, 1 chromatic from F1 at T60
+// 1 s (dense),
+// 2 chromatic from F1 at T60 0.25 s (merged peaks: the solve gives up after 16 rounds without
+// gain), 3 chromatic from C3 at T60 0.212 s (spacing 0.75), 4 minor pentatonic from C1 at T60
+// 0.3 s (spacing 0.65, the evaluator's case), 5 harmonics of F1 at T60 0.05 s and +6 dB/oct
+// (lowest Q 0.99: not resolvable, runs until it gives up), 6 natural minor from F1 at T60 0.5 s
+// and -6 dB/oct (spacing 0.66 with tilt). The slowest resolvable settings found by a search of
+// the setting space (D-176 amended; slow convergence near spacing 0.45 to 0.55 bandwidths, 30 to
+// 75 rounds): 7 phrygian from 24.15 Hz at T60 0.829 s (spacing 0.54, the PR #6 review case),
+// 8 chromatic from 429.9 Hz at T60 0.0401 s and -0.29 dB/oct (spacing 0.47, the slowest found at
+// 48 kHz), 9 chromatic from 92.70 Hz at T60 0.175 s and +1.51 dB/oct at 192 kHz (spacing 0.44,
+// the slowest found at any rate).
+static void BM_ResonatorBankRetune(benchmark::State& state) {
+    using km::dsp::ResonatorScale;
+    using km::dsp::ResonatorTuning;
+    struct Case {
+        ResonatorTuning tuning;
+        ResonatorScale scale;
+        float decay, base, tilt;
+        double sampleRate = 48000.0;
+    };
+    const Case cases[] = {
+        {ResonatorTuning::Harmonic, ResonatorScale::Chromatic, 1.0f, 43.65f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 1.0f, 43.65f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.25f, 43.65f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.212f, 130.81f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::MinorPentatonic, 0.3f, 32.70f, 0.0f},
+        {ResonatorTuning::Harmonic, ResonatorScale::Chromatic, 0.05f, 43.65f, 6.0f},
+        {ResonatorTuning::Scale, ResonatorScale::NaturalMinor, 0.5f, 43.65f, -6.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Phrygian, 0.829f, 24.15f, 0.0f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.040136f, 429.904f, -0.293f},
+        {ResonatorTuning::Scale, ResonatorScale::Chromatic, 0.17533f, 92.6993f, 1.51f, 192000.0},
+    };
+    const Case& c = cases[state.range(0)];
+    km::dsp::ResonatorBank b;
+    b.prepare(c.sampleRate, 128);
+    b.setCount(32);
+    b.setTuning(c.tuning);
+    b.setScale(c.scale);
+    b.setDecay(c.decay);
+    b.setTilt(c.tilt);
+    float note = c.base;
+    for (auto _ : state) {
+        note = note == c.base ? c.base + 0.01f : c.base; // a real change every time
+        b.setNoteHz(note);
+        b.updateCoefficients();
+        benchmark::DoNotOptimize(b.peaksResolved());
+    }
+}
+BENCHMARK(BM_ResonatorBankRetune)->DenseRange(0, 9)->Unit(benchmark::kMicrosecond);
+
+// Audio-thread cost of the resonator bank per 128-sample block at 48 kHz, 32 resonators, as BRIEF
+// 9b measures it: thread CPU time per block, p99 (not the mean), against an explicit budget.
+// Budget (P3-DSP-010 contract, D-176): p99 <= 13.3 us per block on the baseline path, 0.5% of one
+// core, a tenth of the live renderer's 5%. Arg 0 (mode): 0 steady, 1 a settings change in every
+// block (the plain tuning is applied on the audio thread, no solve), 2 a published design picked
+// up in every block (the solve ran off the audio thread, untimed). Arg 1: path.
+namespace {
+#if defined(_WIN32)
+double threadTimeNs() {
+    // QueryThreadCycleTime counts reference cycles; calibrated once against steady_clock.
+    static const double nsPerCycle = [] {
+        ULONG64 c0 = 0, c1 = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        QueryThreadCycleTime(GetCurrentThread(), &c0);
+        volatile double sink = 0.0;
+        while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(50)) sink = sink + 1.0;
+        QueryThreadCycleTime(GetCurrentThread(), &c1);
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+        return ns / static_cast<double>(c1 - c0);
+    }();
+    ULONG64 c = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &c);
+    return static_cast<double>(c) * nsPerCycle;
+}
+#else
+double threadTimeNs() {
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<double>(ts.tv_sec) * 1e9 + static_cast<double>(ts.tv_nsec);
+}
+#endif
+} // namespace
+
+static void BM_ResonatorBankAudioPath(benchmark::State& state) {
+    constexpr double kBudgetUs = 13.3; // 0.5% of one core at 48 kHz / 128
+    constexpr int kBlocks = 4000;
+    const int mode = static_cast<int>(state.range(0));
+    const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
+    if (!selectPath(state, path)) return;
+    km::dsp::ResonatorBank b;
+    b.prepare(48000.0, 128);
+    b.setCount(32);
+    b.setDecay(1.0f);
+    b.setMix(1.0f);
+    b.setSimdPath(path);
+    b.setNoteHz(43.65f);
+    b.updateCoefficients();
+    b.reset();
+    // Designs for the two notes the modes alternate between, solved once, off the timed region.
+    auto designs = std::make_unique<km::dsp::ResonatorDesign[]>(2);
+    km::dsp::ResonatorSettings s = b.settings();
+    for (int k = 0; k < 2; ++k) {
+        s.noteHz = k == 0 ? 43.65f : 43.66f;
+        km::dsp::ResonatorBank::design(s, 48000.0, designs[k]);
+    }
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    std::vector<double> times;
+    times.reserve(static_cast<std::size_t>(kBlocks) * 8);
+    for (auto _ : state) {
+        for (int i = 0; i < kBlocks; ++i) {
+            const int k = i & 1;
+            if (mode == 2) b.publishDesign(designs[k]); // the producer's side, untimed
+            buf = in;
+            const double t0 = threadTimeNs();
+            if (mode != 0) b.setNoteHz(k == 0 ? 43.65f : 43.66f);
+            b.process(buf.data(), buf.size());
+            times.push_back(threadTimeNs() - t0);
+            benchmark::DoNotOptimize(buf.data());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const auto at = [&](double q) { return times[static_cast<std::size_t>(q * static_cast<double>(times.size() - 1))] / 1000.0; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = times.back() / 1000.0;
+    state.counters["budget_us"] = kBudgetUs;
+    state.counters["within_budget"] = at(0.99) <= kBudgetUs ? 1.0 : 0.0;
+    state.SetItemsProcessed(static_cast<int64_t>(times.size()) * 128);
+}
+BENCHMARK(BM_ResonatorBankAudioPath)->ArgsProduct({{0, 1, 2}, {1, 2}})->Iterations(2)->Unit(benchmark::kMillisecond);

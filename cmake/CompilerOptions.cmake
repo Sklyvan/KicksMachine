@@ -51,11 +51,22 @@ add_library(km::options ALIAS km_options)
 target_compile_definitions(km_options INTERFACE KM_DSP_VERSION=${KM_DSP_VERSION})
 
 if(MSVC)
+    # Before Visual Studio 2022 (MSVC_VERSION 1930), /fp:precise allowed fused multiply-add
+    # contraction (the separate /fp:contract switch and its "off" default came with 1930), which
+    # would break the bit-exact scalar and SIMD paths (DECISIONS D-057, D-058, D-152).
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION LESS 1930)
+        message(FATAL_ERROR "MSVC ${MSVC_VERSION} is too old: Visual Studio 2022 (MSVC_VERSION 1930) or newer is required, because older versions contract a * b + c into FMA under /fp:precise (D-057, D-152)")
+    endif()
     target_compile_options(km_options INTERFACE
         /W4 /permissive- /utf-8 /Zc:__cplusplus /bigobj
         # Precise float model: determinism across runs; no -ffast-math equivalent.
         # MSVC does not contract a * b + c into FMA under /fp:precise (only with /fp:contract).
         /fp:precise)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        # D-152: clang-cl maps /fp:precise to its own contracting model (-ffp-contract=on), so it
+        # needs the GCC and clang flag through /clang: to compute the same bits.
+        target_compile_options(km_options INTERFACE /clang:-ffp-contract=off)
+    endif()
     target_compile_definitions(km_options INTERFACE NOMINMAX _USE_MATH_DEFINES)
 else()
     target_compile_options(km_options INTERFACE
