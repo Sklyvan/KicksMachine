@@ -20,7 +20,7 @@
 // FTZ/DAZ their state decays into subnormals after a burst and stays there (a limit cycle near
 // 1e-45 at 22x to 31x the CPU). process() and NonlinearStage::process hold the guard themselves
 // (and restore the caller's mode). Debug builds assert the precondition in upsample() and
-// downsample() on x86 (MXCSR); elsewhere the check is a no-op.
+// downsample() on x86 (MXCSR FTZ and DAZ) and arm64 (FPCR FZ); elsewhere the check is a no-op.
 //
 // The designs are normalised: at 48 kHz the passband is 20 kHz and nothing folds into 0 to 20 kHz;
 // at other rates the edges scale with the sample rate. The 20 to 24 kHz band is NOT protected:

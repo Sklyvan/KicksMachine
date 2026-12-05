@@ -36,6 +36,8 @@
 #include "dsp/Realtime.h"
 #include "dsp/TanhTables.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -440,6 +442,7 @@ public:
     /// and maps nothing.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
         const float g = drive_(drive);
+        const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
         for (std::size_t i = 0; i < n; ++i) {
             data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * g) * outGain);
         }
@@ -541,6 +544,7 @@ public:
     /// the first pass also computes the output of every near sample, which reads only inputs.
     void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
         const float g = drive_(drive);
+        const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
         if constexpr (kMayNear) {
             if (near_) {
                 processNear(data, n, g, outGain);
