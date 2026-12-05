@@ -417,6 +417,7 @@ def _pyin_raw(y: np.ndarray, frame: int, fmin: float) -> tuple[np.ndarray, np.nd
     hop = int(PYIN_SR * HOP_MS / 1000)
     if len(y) < 2:
         return np.full(1, np.nan), np.zeros(1)
+    fmin = max(fmin, 2.0 * PYIN_SR / frame * (1.0 + 1e-6) + 1e-3)  # two periods of fmin must fit the frame
     f0, _, prob = librosa.pyin(
         y,
         fmin=fmin,

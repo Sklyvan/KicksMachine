@@ -25,7 +25,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 5  # bump when per-file rules change: older rows re-run (5: M2 acceptance fixes)
+FEATURE_VERSION = 6  # bump when per-file rules change: older rows re-run (6: pYIN fmin lift, D-185)
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0
