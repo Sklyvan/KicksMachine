@@ -11,6 +11,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,6 +29,51 @@ static void BM_OscillatorSaw(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_OscillatorSaw);
+
+// P1-DSP-004 (D-195): every waveform, 128-sample blocks at 48 kHz, constant frequency in Hz (arg).
+// 55 Hz is the kick body; 5 kHz is the top of a pitch drop, where most samples carry residuals.
+template <km::dsp::Waveform W>
+static void BM_OscillatorWave(benchmark::State& state) {
+    km::dsp::Oscillator o;
+    o.prepare(48000.0, 128);
+    o.setWaveform(W);
+    std::vector<float> buf(128);
+    const auto hz = static_cast<float>(state.range(0));
+    for (auto _ : state) {
+        o.process(hz, buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_OscillatorWave<km::dsp::Waveform::Sine>)->Name("BM_OscillatorSine")->Arg(55)->Arg(5000);
+BENCHMARK(BM_OscillatorWave<km::dsp::Waveform::Triangle>)->Name("BM_OscillatorTriangle")->Arg(55)->Arg(5000);
+BENCHMARK(BM_OscillatorWave<km::dsp::Waveform::Saw>)->Name("BM_OscillatorSawHz")->Arg(55)->Arg(5000);
+BENCHMARK(BM_OscillatorWave<km::dsp::Waveform::Square>)->Name("BM_OscillatorSquare")->Arg(55)->Arg(5000);
+
+// One 2 s kick pitch curve (5 kHz to 40 Hz in 30 ms, then 40 Hz) per waveform, per-sample
+// frequency in 128-sample blocks: the oscillator's share of a background render.
+template <km::dsp::Waveform W>
+static void BM_OscillatorKickSweep2s(benchmark::State& state) {
+    constexpr std::size_t n = 96000;
+    std::vector<float> f(n), buf(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double u = std::min(static_cast<double>(i) / 1440.0, 1.0);
+        f[i] = static_cast<float>(40.0 * std::pow(125.0, 1.0 - u));
+    }
+    km::dsp::Oscillator o;
+    o.prepare(48000.0, 128);
+    o.setWaveform(W);
+    for (auto _ : state) {
+        o.noteOn();
+        for (std::size_t i = 0; i < n; i += 128) o.process(f.data() + i, buf.data() + i, 128);
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
+}
+BENCHMARK(BM_OscillatorKickSweep2s<km::dsp::Waveform::Sine>)->Name("BM_OscillatorKickSweep2s/sine")->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_OscillatorKickSweep2s<km::dsp::Waveform::Triangle>)->Name("BM_OscillatorKickSweep2s/triangle")->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_OscillatorKickSweep2s<km::dsp::Waveform::Saw>)->Name("BM_OscillatorKickSweep2s/saw")->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_OscillatorKickSweep2s<km::dsp::Waveform::Square>)->Name("BM_OscillatorKickSweep2s/square")->Unit(benchmark::kMicrosecond);
 
 static void BM_Adaa1Tanh(benchmark::State& state) {
     km::dsp::Adaa1<km::dsp::shape::Tanh> s;
@@ -256,3 +302,19 @@ static void BM_RenderKick2s(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_RenderKick2s)->Unit(benchmark::kMillisecond);
+
+// The same kick with the band-limited saw (P1-DSP-004): the worst oscillator case for a render.
+static void BM_RenderKick2sSaw(benchmark::State& state) {
+    km::engine::KickRenderer k;
+    k.prepare(48000.0, 512);
+    km::engine::SimpleKickParams p;
+    p.waveform = km::dsp::Waveform::Saw;
+    k.setParams(p);
+    std::vector<float> buf(96000);
+    for (auto _ : state) {
+        k.noteOn(30);
+        k.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+}
+BENCHMARK(BM_RenderKick2sSaw)->Unit(benchmark::kMillisecond);

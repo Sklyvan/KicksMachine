@@ -17,7 +17,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # Bump when DSP output changes for identical parameters (part of the cache key and golden files).
-set(KM_DSP_VERSION 2)
+set(KM_DSP_VERSION 3)
 
 option(KM_BUILD_PLUGIN "Build the JUCE plugin (VST3 + Standalone)" ON)
 option(KM_BUILD_TESTS "Build Catch2 tests" ON)
