@@ -9,11 +9,19 @@
 // is never read while it is being written. Exactly one producer and one consumer thread.
 
 #include <atomic>
+#include <type_traits>
 
 namespace km::dsp {
 
+// A lock-based atomic would put a lock on the audio thread.
+static_assert(std::atomic<unsigned>::is_always_lock_free, "TripleBuffer needs a lock-free atomic<unsigned>");
+
 template <class T>
 class TripleBuffer {
+    // Slots are plain data copied by assignment on the producer side: no allocation, no
+    // destructor work and no hidden ownership crossing threads.
+    static_assert(std::is_trivially_copyable_v<T>, "TripleBuffer holds plain data only");
+
 public:
     /// Producer: the slot to write the next value into.
     T& back() noexcept { return slots_[back_]; }

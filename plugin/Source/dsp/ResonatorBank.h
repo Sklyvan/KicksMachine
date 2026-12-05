@@ -76,6 +76,10 @@ public:
     void setSimdPath(simd::Path p) noexcept;
     simd::Path simdPath() const noexcept { return path_; }
 
+    /// The current settings. Thread: the thread that calls the setters, reset() and process()
+    /// (the audio thread), or any thread while that one is not running. A producer thread must
+    /// not read it while audio runs (the setters write it unsynchronised): it keeps its own copy
+    /// of the settings it designs for, and the exact-match rule rejects a design that went stale.
     const ResonatorSettings& settings() const noexcept { return settings_; }
     int count() const noexcept { return settings_.count; }
     /// Tuned frequency of resonator i (before the 0.45 fs mute), from the current settings.
@@ -96,6 +100,9 @@ public:
     static std::uint64_t solveCount() noexcept;
 
     /// Non-real-time: solve for the current settings and apply the result now (D-176).
+    /// Thread: like prepare(), only while the audio thread is not running this bank (it reads the
+    /// settings and writes the coefficients that process() reads, without synchronisation). For
+    /// offline renders and setup; a live change goes through design() and publishDesign().
     void updateCoefficients() noexcept;
     /// One non-real-time producer thread: hands a design to the audio thread (wait-free). It is
     /// applied at the next reset() or process() if its settings and sample rate are current.
