@@ -1,5 +1,7 @@
 #include "dsp/AllpassDisperser.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -125,6 +127,7 @@ void AllpassDisperser::applySettings() noexcept {
 }
 
 void AllpassDisperser::process(float* data, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     if (stages_ == 0) return;
     simd::processCascade(path_, c_, data, n);
 }

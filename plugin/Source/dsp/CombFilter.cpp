@@ -1,5 +1,6 @@
 #include "dsp/CombFilter.h"
 
+#include "dsp/Denormals.h"
 #include "dsp/Simd.h"
 
 #include <algorithm>
@@ -74,6 +75,7 @@ void CombFilter::updateDelay() noexcept {
 }
 
 void CombFilter::process(float* data, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     if (buf_.empty()) return;
     const float a = thiranA_, s = sign_;
     float u1 = thiranU1_, y1 = thiranY1_;
@@ -98,6 +100,7 @@ void CombFilter::process(float* data, std::size_t n) noexcept {
 }
 
 void CombFilter::processModulated(float* data, const float* delaySamples, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     if (buf_.empty()) return;
     const float s = sign_;
     const auto staticDelay = static_cast<float>(delay_);

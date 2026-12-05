@@ -1,5 +1,6 @@
 #include "dsp/Phaser.h"
 
+#include "dsp/Denormals.h"
 #include "dsp/Simd.h"
 
 #include <algorithm>
@@ -72,6 +73,7 @@ double Phaser::notchHz(int m) const noexcept {
 }
 
 void Phaser::process(float* data, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     const auto stages = static_cast<std::size_t>(stages_);
     const float hpG = hpG_, hpC = hpC_;
     float hs = hpS_;

@@ -1,5 +1,7 @@
 #include "dsp/RingModulator.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -47,6 +49,7 @@ void RingModulator::updateRotation() noexcept {
 }
 
 void RingModulator::process(float* data, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     double c = c_, s = s_;
     const double rc = rc_, rs = rs_;
     int since = sinceNorm_;

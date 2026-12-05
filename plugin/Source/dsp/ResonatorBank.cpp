@@ -1,5 +1,7 @@
 #include "dsp/ResonatorBank.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -314,6 +316,7 @@ void ResonatorBank::applyPending() noexcept {
 }
 
 void ResonatorBank::process(float* data, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     if (maxBlock_ == 0) return; // not prepared
     applyPending();
     while (n > 0) {
