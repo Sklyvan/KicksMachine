@@ -1800,7 +1800,7 @@
         "Notch spacing equals f0 for k=1 within 1% across notes F1 to C3",
         "Thiran static delay accuracy within 0.01 sample; feedback stable for gain up to 0.95"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-007",
@@ -1815,7 +1815,7 @@
         "Sine in at f0 with ratio 2 produces sidebands at f0 and 3 f0 only (spectrum test)",
         "Wet 0 is bit-identical to the input"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-008",
@@ -1830,7 +1830,7 @@
         "Magnitude response flat within 0.01 dB; group delay bump at configured frequency within 5%",
         "128-stage reference render stable (no NaN) at 192 kHz"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-009",
@@ -1845,7 +1845,7 @@
         "Notch frequencies at predicted positions within 3% for a 6-stage chain",
         "Stable for resonance at maximum setting"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-010",
