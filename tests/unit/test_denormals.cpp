@@ -19,9 +19,13 @@
 // 3. Every block process() call holds the guard itself (D-154): a subnormal input never reaches a
 //    block's feedback state, even when the caller holds no guard.
 
+#include "dsp/CombFilter.h"
 #include "dsp/DcBlocker.h"
 #include "dsp/Denormals.h"
 #include "dsp/Envelope.h"
+#include "dsp/Phaser.h"
+#include "dsp/ResonatorBank.h"
+#include "dsp/RingModulator.h"
 #include "dsp/Shapers.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -260,6 +264,11 @@ TEST_CASE("every block process() holds the guard itself", "[denormals][blocks]")
     // zero (x86 DAZ, arm64 FZ), so the output is exactly zero instead of a decaying subnormal.
     // Oscillator::process holds the guard too, but has no feedback state in which a subnormal
     // could be observed (its phase is a double near 0.25 to 1), so it is not probed here.
+    // AllpassDisperser::process holds it as well, but its only path is the double cascade, whose
+    // output is flushed in double and again in float (D-175), so even without the guard a
+    // subnormal never reaches its output: not observable, not probed. The P3 blocks below are
+    // probed through their dry path at mix 0.5 (0.7 for the bank): without the guard the dry
+    // term (1 - mix) * 1e-38 is a non-zero subnormal; with it the input reads as zero.
     const fpenv::Word original = fpenv::read();
     fpenv::write(original & ~fpenv::kFlushBits);
     REQUIRE_FALSE(denormalsFlushed());
@@ -293,6 +302,52 @@ TEST_CASE("every block process() holds the guard itself", "[denormals][blocks]")
         std::vector<float> out(64);
         e.process(out.data(), out.size());
         for (const float v : out) CHECK(std::fpclassify(v) != FP_SUBNORMAL);
+    }
+    SECTION("CombFilter, static and modulated delay") {
+        CombFilter c;
+        c.prepare(48000.0, 64);
+        c.setFeedback(0.8f);
+        c.setMix(0.5f);
+        c.reset();
+        std::vector<float> x(64, 1.0e-38f);
+        c.process(x.data(), x.size());
+        for (const float v : x) CHECK(v == 0.0f);
+        std::vector<float> y(64, 1.0e-38f), delays(64, 100.5f);
+        c.processModulated(y.data(), delays.data(), y.size());
+        for (const float v : y) CHECK(v == 0.0f);
+    }
+    SECTION("Phaser") {
+        Phaser p;
+        p.prepare(48000.0, 64);
+        p.setStages(6);
+        p.setFrequency(700.0f);
+        p.setResonance(0.5f);
+        p.setMix(0.5f);
+        p.reset();
+        std::vector<float> x(64, 1.0e-38f);
+        p.process(x.data(), x.size());
+        for (const float v : x) CHECK(v == 0.0f);
+    }
+    SECTION("ResonatorBank") {
+        ResonatorBank b;
+        b.setNoteHz(55.0f);
+        b.setCount(8);
+        b.setMix(0.7f);
+        b.prepare(48000.0, 64);
+        b.reset();
+        std::vector<float> x(64, 1.0e-38f);
+        b.process(x.data(), x.size());
+        for (const float v : x) CHECK(v == 0.0f);
+    }
+    SECTION("RingModulator") {
+        RingModulator r;
+        r.prepare(48000.0, 64);
+        r.setNoteHz(55.0f);
+        r.setMix(0.5f);
+        r.reset();
+        std::vector<float> x(64, 1.0e-38f);
+        r.process(x.data(), x.size());
+        for (const float v : x) CHECK(v == 0.0f);
     }
     // The block restored the caller's mode on return.
     CHECK_FALSE(denormalsFlushed());
