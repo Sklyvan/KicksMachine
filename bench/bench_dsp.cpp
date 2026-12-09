@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -505,7 +506,12 @@ enum Case : int {
     kBitcrusher, kWsTanh, kWsAtan, kWsAlgebraic, kWsCubic, kWsHardClip, kDrawn, kDiodeHalfClip, kTanhClip,
     kWsAtanClip, kDiodeHalfTanh, kDiodeHalfDiodeHalf, kTanhTanh, kMixed,
     // D-165, D-190: only at the multi-shaper drives (gateDriveArgs()).
-    kWsAtanClip2, kWsAtanClipD, kCaseCount
+    kWsAtanClip2, kWsAtanClipD,
+    // D-210 d (PR #7 round 9): accepted pairs of monotone saturators with each stage at its OWN
+    // limit (prepareOwnLimits(), ownLimitCase()): the costliest of every pair family measured.
+    kOwnTanhDiodeHalf, kOwnWsTanhWsTanh, kOwnDiodeHalfWsTanh, kOwnWsTanhDiodeHalf, kOwnDiodeQuarterDiodeQuarter,
+    kOwnOverdriveDiodeHalf, kOwnAlgebraicDiodeHalf, kOwnAtanTanh, kOwnDiodeHalfTanh, kOwnWsAtanDiodeQuarter,
+    kCaseCount
 };
 
 const char* caseName(int c) {
@@ -515,7 +521,12 @@ const char* caseName(int c) {
         "waveshaper cubic", "waveshaper hard clip", "drawn curve", "[diode asym 0.5, hard clip]",
         "[tanh, hard clip]", "[waveshaper atan, hard clip]", "[diode asym 0.5, tanh unity]",
         "[diode asym 0.5, diode asym 0.5]", "[tanh, tanh]", "mixed chain", "[waveshaper atan, hard clip 2.0]",
-        "[waveshaper atan, hard clip at drive]"};
+        "[waveshaper atan, hard clip at drive]",
+        "[tanh, diode asym 0.5] own limits", "[waveshaper tanh, waveshaper tanh] own limits",
+        "[diode asym 0.5, waveshaper tanh] own limits", "[waveshaper tanh, diode asym 0.5] own limits",
+        "[diode asym 0.25, diode asym 0.25] own limits", "[overdrive, diode asym 0.5] own limits",
+        "[algebraic, diode asym 0.5] own limits", "[atan, tanh] own limits", "[diode asym 0.5, tanh] own limits",
+        "[waveshaper atan, diode asym 0.25] own limits"};
     return c >= 0 && c < kCaseCount ? names[c] : "?";
 }
 
@@ -686,6 +697,87 @@ Prepared preparePlain(double drive, RenderQuality q, int input) {
     return prepareShaper<Fn>([](Fn&) {}, drive, q, input);
 }
 
+// Shaper setups of the own-limit pairs (D-210 d): the shape and its parameters.
+struct TanhSetup {
+    using Fn = shape::Tanh;
+    static void set(Fn&) {}
+};
+struct AtanSetup {
+    using Fn = shape::Atan;
+    static void set(Fn&) {}
+};
+struct AlgebraicSetup {
+    using Fn = shape::Algebraic;
+    static void set(Fn&) {}
+};
+struct OverdriveSetup {
+    using Fn = shape::Overdrive;
+    static void set(Fn&) {}
+};
+struct DiodeHalfSetup {
+    using Fn = shape::Diode;
+    static void set(Fn& d) { d.setAsymmetry(0.5); }
+};
+struct DiodeQuarterSetup {
+    using Fn = shape::Diode;
+    static void set(Fn& d) { d.setAsymmetry(0.25); }
+};
+struct WsTanhSetup {
+    using Fn = shape::Waveshaper;
+    static void set(Fn& w) { w.setCurve(shape::Waveshaper::Curve::Tanh); }
+};
+struct WsAtanSetup {
+    using Fn = shape::Waveshaper;
+    static void set(Fn& w) { w.setCurve(shape::Waveshaper::Curve::Atan); }
+};
+
+/// Largest float drive in [1e-3, 64] for which `within` holds (it holds up to some drive and
+/// fails above it): bisection on the float bit patterns, as the grid test. Control side.
+template <typename Pred>
+float lastDriveWithin(Pred within) {
+    const float lo = 1.0e-3f, hi = 64.0f;
+    if (!within(lo)) return lo;
+    if (within(hi)) return hi;
+    std::uint32_t a = std::bit_cast<std::uint32_t>(lo), b = std::bit_cast<std::uint32_t>(hi);
+    while (b - a > 1) {
+        const std::uint32_t m = a + (b - a) / 2;
+        if (within(std::bit_cast<float>(m))) a = m;
+        else b = m;
+    }
+    return std::bit_cast<float>(a);
+}
+
+/// Two saturators in one group, EACH AT ITS OWN LIMIT for `argument` (D-210 d; the gate's drive
+/// value is read as the slope-weighted argument of both stages): the first stage at the largest
+/// drive whose own argument stays at or under `argument`, then the second at the largest drive
+/// that keeps the group's largest argument there, with the first fixed. checkLayout() supplies
+/// the arguments, so the case follows the layout rule (each stage judged at full scale or above).
+/// At the two-shaper limit (drive index 2) this is the corner the grid test measures.
+template <typename A, typename B>
+Prepared prepareOwnLimits(double argument, RenderQuality q, int input) {
+    using G = NonlinearStage<ShaperStage<typename A::Fn>, ShaperStage<typename B::Fn>>;
+    const auto configure = [](G& g, float d0, float d1) {
+        typename A::Fn a;
+        A::set(a);
+        typename B::Fn b;
+        B::set(b);
+        g.template stage<0>().setShaper(a);
+        g.template stage<1>().setShaper(b);
+        g.template stage<0>().setDrive(d0);
+        g.template stage<1>().setDrive(d1);
+    };
+    const auto probe = std::make_unique<G>();
+    const float d0 = lastDriveWithin([&](float d) {
+        configure(*probe, d, 1.0e-3f);
+        return probe->checkLayout().maxArgument <= argument;
+    });
+    const float d1 = lastDriveWithin([&](float d) {
+        configure(*probe, d0, d);
+        return probe->checkLayout().maxArgument <= argument;
+    });
+    return prepareFour<G>([&](auto& s) { configure(s, d0, d1); }, q, input);
+}
+
 Prepared prepareWaveshaper(shape::Waveshaper::Curve curve, double drive, RenderQuality q, int input) {
     return prepareShaper<shape::Waveshaper>([curve](shape::Waveshaper& w) { w.setCurve(curve); }, drive, q, input);
 }
@@ -788,6 +880,17 @@ Prepared prepareCase(int c, double drive, RenderQuality q, int input) {
     case kWsAtanClipD:
         return prepareIntoClip<shape::Waveshaper>([](shape::Waveshaper& w) { w.setCurve(C::Atan); }, drive, q, input,
                                                   false, drive);
+    // D-210 d: `drive` is the slope-weighted argument of both stages (prepareOwnLimits()).
+    case kOwnTanhDiodeHalf: return prepareOwnLimits<TanhSetup, DiodeHalfSetup>(drive, q, input);
+    case kOwnWsTanhWsTanh: return prepareOwnLimits<WsTanhSetup, WsTanhSetup>(drive, q, input);
+    case kOwnDiodeHalfWsTanh: return prepareOwnLimits<DiodeHalfSetup, WsTanhSetup>(drive, q, input);
+    case kOwnWsTanhDiodeHalf: return prepareOwnLimits<WsTanhSetup, DiodeHalfSetup>(drive, q, input);
+    case kOwnDiodeQuarterDiodeQuarter: return prepareOwnLimits<DiodeQuarterSetup, DiodeQuarterSetup>(drive, q, input);
+    case kOwnOverdriveDiodeHalf: return prepareOwnLimits<OverdriveSetup, DiodeHalfSetup>(drive, q, input);
+    case kOwnAlgebraicDiodeHalf: return prepareOwnLimits<AlgebraicSetup, DiodeHalfSetup>(drive, q, input);
+    case kOwnAtanTanh: return prepareOwnLimits<AtanSetup, TanhSetup>(drive, q, input);
+    case kOwnDiodeHalfTanh: return prepareOwnLimits<DiodeHalfSetup, TanhSetup>(drive, q, input);
+    case kOwnWsAtanDiodeQuarter: return prepareOwnLimits<WsAtanSetup, DiodeQuarterSetup>(drive, q, input);
     default: return prepareMixed(drive, q, input);
     }
 }
@@ -815,6 +918,12 @@ bool multiShaperCase(int c) {
            c == kWsAtanClip2 || c == kWsAtanClipD;
 }
 
+/// Own-limit pairs (D-210 d): accepted layouts only, each stage at the largest drive whose
+/// slope-weighted argument is the gate's drive value. They run at index 2 (both stages at the
+/// two-shaper limit, the corner the grid measures) and index 4 (both at argument 1.5), never at a
+/// rejected drive, so they need no known-over entry and are decided by the share alone.
+bool ownLimitCase(int c) { return c >= kOwnTanhDiodeHalf && c < kCaseCount; }
+
 /// Drive indices registered for a reference case.
 std::vector<int> gateDriveArgs(int c) {
     std::vector<int> d;
@@ -824,6 +933,7 @@ std::vector<int> gateDriveArgs(int c) {
         d.push_back(3);
         d.push_back(4);
     }
+    if (ownLimitCase(c)) d = {2, 4};
     return d;
 }
 
