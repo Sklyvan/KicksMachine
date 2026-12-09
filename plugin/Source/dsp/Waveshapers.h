@@ -107,6 +107,7 @@ double oddF2(double x, Closed closedF2) noexcept {
 /// form costs both and was the hot loop of four atan groups at 16x (PR #7 review round 2).
 struct Atan {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static constexpr double c = 0.5 * std::numbers::pi;
     /// Unscaled antiderivatives of atan(u): A = u atan u - ln(1 + u^2) / 2,
@@ -133,6 +134,7 @@ struct Atan {
 /// from 1024 on (the closed F2 costs an asinh per call).
 struct Algebraic {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept { return x / std::sqrt(1.0 + x * x); }
     /// Odd and increasing: the value at |a|.
@@ -157,6 +159,8 @@ struct Waveshaper {
     enum class Curve { Tanh, Atan, Algebraic, Cubic, HardClip };
     /// Steepest curve at the origin: cubic, 1.5.
     static constexpr double kSmallSignalGain = Cubic::kSmallSignalGain;
+    /// Every curve is a monotone saturator (D-211).
+    static constexpr bool kMonotoneSaturator = true;
     /// Lowest switch level over the curves: the hard clip's corner, 1.
     static constexpr double kLiveHqSwitchLevel = HardClip::kLiveHqSwitchLevel;
 
@@ -167,6 +171,8 @@ struct Waveshaper {
     bool referenceFir8xAtHighDrive() const noexcept { return curve == Curve::Tanh; }
     /// The hard-clip curve is exactly linear for |x| <= 1 (D-124); the others curve from 0.
     double linearUpTo() const noexcept { return curve == Curve::HardClip ? 1.0 : 0.0; }
+    /// Only the hard-clip curve has a corner (D-213); the cubic meets its flat part with slope 0.
+    bool hasCorner() const noexcept { return curve == Curve::HardClip; }
     /// Slope at the origin of the current curve.
     double smallSignalGain() const noexcept {
         return curve == Curve::Cubic ? Cubic::kSmallSignalGain : 1.0; // tanh, atan, algebraic, hard clip: 1
@@ -228,6 +234,7 @@ struct Waveshaper {
 struct Diode {
     static constexpr bool kAsymmetric = true;
     static constexpr double kSmallSignalGain = 1.0; // both halves leave 0 with slope 1
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold; // C2
     /// ADAA2 near-region fallback (D-120): sup|f''| * max(1, x^2) = 0.7698 / a, at most 3.85.
     static constexpr bool kAdaa2NearFallback = true;
@@ -255,6 +262,7 @@ struct Diode {
 struct HalfSine {
     static constexpr double c = 0.5 * std::numbers::pi;
     static constexpr double kSmallSignalGain = c; // +3.92 dB
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold; // C1 at the knee
 
     static double f(double x) noexcept { return std::abs(x) <= 1.0 ? std::sin(c * x) : detail::sgn(x); }
@@ -291,6 +299,8 @@ struct HalfSine {
 struct Inflator {
     /// Slope at 0 is (1 - effect) + effect (1.5 + curve): largest at curve +50 %, effect 100 %.
     static constexpr double kSmallSignalGain = 2.0;
+    /// Non-decreasing for every curve and effect; its steepest slope is maxSlopeWithin() (D-210, D-211).
+    static constexpr bool kMonotoneSaturator = true;
     /// Lowest switch level: below 100 % effect the dry part keeps the input clamp's corner at +-1,
     /// reached at level min(+3 dB, slope), and the gentlest slope is 1 (curve -50 %).
     static constexpr double kLiveHqSwitchLevel = 1.0;
@@ -303,6 +313,9 @@ struct Inflator {
     double liveHqSwitchLevel() const noexcept {
         return e_ < 1.0 ? std::min(kLiveHqGainThreshold, smallSignalGain()) : kLiveHqGainThreshold;
     }
+    /// Below 100 % effect the dry part keeps the input clamp's corner at +-1 (slope step
+    /// 1 - effect, D-213); at 100 % the curve is C1.
+    bool hasCorner() const noexcept { return e_ < 1.0; }
 
     /// curve in [-0.5, 0.5] (the original's -50..+50 %), effect in [0, 1] (dry/wet of the curve).
     void setCurve(double curve) noexcept {
@@ -319,6 +332,34 @@ struct Inflator {
     /// Odd and non-decreasing for every curve and effect (g' >= 0 on [0, 1], zero at the knee):
     /// the value at |a|.
     double peak(double a) const noexcept { return f(std::abs(a)); }
+    /// Steepest slope of f over |x| <= a (D-210): (1 - effect) + effect max g'(s) over s in
+    /// [0, min(|a|, 1)]; beyond the knee the curve is flat. g' is a cubic, so its maximum sits at an
+    /// end of that range or at a root of g'' inside it. At curve -50 % the slope rises from 1 at the
+    /// origin to about 1.30 at s = 0.366; from curve 0 upwards the origin is the steepest point.
+    /// Never below smallSignalGain(). Control side (the layout rule and the live policy); NaN reads
+    /// the whole curve.
+    double maxSlopeWithin(double a) const noexcept {
+        const double m0 = std::abs(a);
+        const double m = m0 < 1.0 ? m0 : 1.0; // NaN: the whole curve
+        const auto slope = [this](double s) noexcept { return k1_ + s * (2.0 * k2_ + s * (3.0 * k3_ + s * 4.0 * k4_)); };
+        double best = std::max(slope(0.0), slope(m));
+        // g''(s) = 2 k2 + 6 k3 s + 12 k4 s^2
+        const double qa = 12.0 * k4_, qb = 6.0 * k3_, qc = 2.0 * k2_;
+        const auto consider = [&](double s) noexcept {
+            if (s > 0.0 && s < m) best = std::max(best, slope(s));
+        };
+        if (qa != 0.0) {
+            const double disc = qb * qb - 4.0 * qa * qc;
+            if (disc >= 0.0) {
+                const double r = std::sqrt(disc);
+                consider((-qb + r) / (2.0 * qa));
+                consider((-qb - r) / (2.0 * qa));
+            }
+        } else if (qb != 0.0) {
+            consider(-qc / qb);
+        }
+        return (1.0 - e_) + e_ * best;
+    }
     double F(double x) const noexcept { return (1.0 - e_) * HardClip::F(x) + e_ * G(std::abs(x)); }
     double F2(double x) const noexcept {
         const double g = G2(std::abs(x));

@@ -269,6 +269,92 @@ TEST_CASE("every P3 shaper declares an exact output peak", "[nonlinear-stage][qu
     checkPeak(shape::LutCurve{}, 1.0, "LutCurve identity");
 }
 
+namespace {
+
+/// The slope bound the layout rule and the live composite gain use for a shape at |x| <= a
+/// (ShaperStage::compositeGain() without the drive): maxSlopeWithin(a) when the shape declares it,
+/// else its slope at the origin.
+template <typename Fn>
+double slopeBound(const Fn& fn, double a) {
+    if constexpr (requires { fn.maxSlopeWithin(1.0); }) return fn.maxSlopeWithin(a);
+    else return smallSignalGain(fn);
+}
+
+/// Checks slopeBound(a) against the steepest chord of a grid on [-a, a]: never below it (the
+/// bound holds), and with `tight` not above it by more than the grid allows. Two grids of 20001
+/// points: one over the whole range and a fine one over |x| <= min(a, 2), where every shape here
+/// has its curved part.
+template <typename Fn>
+void checkSteepestSlope(const Fn& fn, bool tight, const char* name) {
+    for (double a : {0.05, 0.2, 0.3660254, 0.5, 0.75, 1.0, 1.5, 3.25, 16.0, 64.0}) {
+        double steepest = 0.0;
+        for (double reach : {a, std::min(a, 2.0)}) {
+            const double h = reach / 10000.0;
+            for (int i = -10000; i < 10000; ++i)
+                steepest = std::max(steepest, std::abs(fn.f((i + 1) * h) - fn.f(i * h)) / h);
+        }
+        const double bound = slopeBound(fn, a);
+        INFO(name << ", |x| <= " << a << ": bound " << bound << ", steepest chord " << steepest);
+        CHECK(bound >= steepest * (1.0 - 1e-9));
+        if (tight) CHECK(bound <= steepest * (1.0 + 1e-3) + 1e-9);
+        CHECK(bound >= smallSignalGain(fn) * (1.0 - 1e-12)); // never below the slope at the origin
+    }
+}
+
+} // namespace
+
+TEST_CASE("the slope a shaper counts is the steepest it can reach (D-123, D-210)", "[nonlinear-stage][quality-rule]") {
+    // D-210 a (PR #7 round 9): ShaperStage::compositeGain() is |effective drive| x the steepest
+    // slope over the argument range, for every shape. Before, the inflator counted its slope at the
+    // origin (1 at curve -50 %) although it reaches 1.299 at |x| = 0.366.
+    checkSteepestSlope(shape::HardClip{}, false, "HardClip");
+    checkSteepestSlope(shape::Tanh{}, false, "Tanh");
+    checkSteepestSlope(shape::Cubic{}, false, "Cubic");
+    checkSteepestSlope(shape::Overdrive{}, false, "Overdrive");
+    checkSteepestSlope(shape::SineFold{}, false, "SineFold");
+    checkSteepestSlope(shape::Atan{}, false, "Atan");
+    checkSteepestSlope(shape::Algebraic{}, false, "Algebraic");
+    checkSteepestSlope(shape::HalfSine{}, false, "HalfSine");
+    using C = shape::Waveshaper::Curve;
+    for (C c : {C::Tanh, C::Atan, C::Algebraic, C::Cubic, C::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(c);
+        INFO("waveshaper curve " << static_cast<int>(c));
+        checkSteepestSlope(w, false, "Waveshaper");
+    }
+    for (double asym : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+        shape::Diode d;
+        d.setAsymmetry(asym);
+        INFO("diode asymmetry " << asym);
+        checkSteepestSlope(d, false, "Diode");
+    }
+    for (double soft : {0.25, 0.5, 1.0}) {
+        shape::Wavefolder w;
+        w.setSoftness(soft);
+        INFO("wavefolder softness " << soft);
+        checkSteepestSlope(w, false, "Wavefolder");
+    }
+    // The inflator declares maxSlopeWithin(): exact for every curve and effect, at every reach.
+    for (double curve : {-0.5, -0.35, -0.2, 0.0, 0.3, 0.5}) {
+        for (double effect : {0.0, 0.25, 0.4, 0.5, 1.0}) {
+            shape::Inflator inf;
+            inf.setCurve(curve);
+            inf.setEffect(effect);
+            INFO("inflator curve " << curve << ", effect " << effect);
+            checkSteepestSlope(inf, true, "Inflator");
+        }
+    }
+    shape::Inflator gentle;
+    gentle.setCurve(-0.5);
+    CHECK(gentle.maxSlopeWithin(1.0) == Approx(1.2990381).epsilon(1e-6));
+    CHECK(gentle.maxSlopeWithin(0.0) == Approx(1.0).epsilon(1e-12));
+    CHECK(gentle.maxSlopeWithin(-1.0) == gentle.maxSlopeWithin(1.0)); // a magnitude
+    CHECK(gentle.maxSlopeWithin(64.0) == gentle.maxSlopeWithin(1.0)); // the curve is flat past 1
+    STATIC_REQUIRE(noexcept(gentle.maxSlopeWithin(1.0)));
+    // The bitcrusher's staircase has no finite steepest slope (chord slope 1 over whole steps); the
+    // layout rule keeps it out of multi-shaper groups instead (D-211).
+}
+
 TEST_CASE("a drawn curve's peak is exact against its table nodes", "[nonlinear-stage][quality-rule]") {
     // The table is piecewise linear, so max |f| over [-a, a] is attained at a node inside or at
     // +-a; the reference scans every node. A non-monotone, asymmetric curve with interior peaks.
@@ -317,8 +403,17 @@ TEST_CASE("P3 stages carry the level through the group (D-089)", "[nonlinear-sta
     CHECK(chain.liveQuality() == RenderQuality::Live);
     chain.stage<0>().setOutputGain(4.0f);
     CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    // D-210 a (PR #7 round 9): at output gain 1.4 this pin moved from Live to LiveHq. The composite
+    // gain counts the inflator's steepest reachable slope (curve -50 %: 1.299 at |x| = 0.366), not
+    // its slope 1 at the origin, and 1.299 x 1.4 is above +3 dB. Just under and just over:
     chain.stage<0>().setOutputGain(1.4f);
+    CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    chain.stage<0>().setOutputGain(1.08f); // 1.299 x 1.08 = 1.403
     CHECK(chain.liveQuality() == RenderQuality::Live);
+    chain.stage<0>().setOutputGain(1.09f); // 1.416
+    CHECK(chain.liveQuality() == RenderQuality::LiveHq);
+    CHECK(chain.stage<0>().compositeGain(1.0) == Approx(1.2990381).epsilon(1e-6));
+    CHECK(chain.stage<0>().smallSignalGain() == Approx(1.0).epsilon(1e-12)); // the slope at the origin
 
     // A drawn-curve stage forwards the peak of its current table and the preset lock rule.
     DrawnCurve smooth;
@@ -353,8 +448,14 @@ TEST_CASE("the slope-aware drive settings carry the level through the group (D-0
     shape::Inflator gentle;
     gentle.setCurve(-0.5); // slope 1 at the origin, peak 1
     chain.stage<0>().setShaper(gentle);
+    // D-210 a (PR #7 round 9): at output gain 1.4 this pin moved from 4x to 8x (the composite gain
+    // counts the inflator's steepest reachable slope, 1.299: 1.299 x 1.4 is above +3 dB).
     chain.stage<0>().setOutputGain(1.4f);
-    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 4); // the atan sees 1.4
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8);
+    chain.stage<0>().setOutputGain(1.08f);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 4); // composite 1.403, the atan sees 1.08
+    chain.stage<0>().setOutputGain(1.09f);
+    CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8); // composite 1.416
     chain.stage<0>().setOutputGain(4.0f);
     CHECK(chain.qualitySettingsFor(RenderQuality::Live, 1.0).factor == 8); // the atan sees 4
     REQUIRE(0.25 * 4.0 * gentle.peak(0.25) < kLiveHqGainThreshold);

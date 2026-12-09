@@ -737,7 +737,9 @@ TEST_CASE("the layout rule is a constexpr function of the stage walk (D-139, D-1
     STATIC_REQUIRE(kMaxShapersOutsideLinearAbove16 == 1);
     STATIC_REQUIRE(kMultiShaper16xAboveArgument == kMultiShaperRejectAboveArgument); // no 16x tier
     STATIC_REQUIRE(kMultiShaperRejectAboveArgument == 3.25);
-    STATIC_REQUIRE(kMaxStaircasesOutsideLinear == 1);
+    // D-211 (round 9): was kMaxStaircasesOutsideLinear == 1 (D-190). Stricter: next to another
+    // shaper outside its linear range no staircase, folder or drawn curve is accepted at all.
+    STATIC_REQUIRE(kMaxUnpairableOutsideLinear == 0);
     STATIC_REQUIRE(multiShaperLimits(3).rejectAbove < 0.0);
     STATIC_REQUIRE(multiShaperLimits(4).rejectAbove < 0.0);
     STATIC_REQUIRE(multiShaperLimits(2).rejectAbove == kMultiShaperRejectAboveArgument);
@@ -795,13 +797,19 @@ TEST_CASE("D-190 pins: no 16x tier, three or more rejected, one staircase per gr
     STATIC_REQUIRE(multiShaperReferenceFactor(2, kMultiShaperRejectAboveArgument + 0.01) == 16);
     STATIC_REQUIRE(multiShaperReferenceFactor(3, 0.0) == 16);
     STATIC_REQUIRE(multiShaperReferenceFactor(4, 0.0) == 16);
-    // Two staircases outside their linear range: rejected at any argument; one is fine.
+    // Two staircases outside their linear range: rejected at any argument. D-211 (round 9): one
+    // staircase (or folder, or drawn curve) next to another shaper outside its linear range is
+    // rejected too. These two pins moved from accepted at FIR 8x to rejected at the fail-safe 16x
+    // (the fourth argument now counts every shaper outside that is not a monotone saturator).
     STATIC_REQUIRE_FALSE(groupLayoutSupported(0.5, 2, false, 2).supported());
     STATIC_REQUIRE(groupLayoutSupported(0.5, 2, false, 2).reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
-    STATIC_REQUIRE(groupLayoutSupported(0.5, 2, false, 1).supported());
+    STATIC_REQUIRE_FALSE(groupLayoutSupported(0.5, 2, false, 1).supported());
+    STATIC_REQUIRE(groupLayoutSupported(0.5, 2, false, 1).reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    STATIC_REQUIRE(groupLayoutSupported(0.5, 2, false, 0).supported()); // two monotone saturators
     STATIC_REQUIRE(groupLayoutSupported(251.2, 1, false, 1).supported()); // one bitcrusher alone
     STATIC_REQUIRE(multiShaperReferenceFactor(2, 0.5, 2) == 16);
-    STATIC_REQUIRE(multiShaperReferenceFactor(2, 0.5, 1) == 8);
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, 0.5, 1) == 16);
+    STATIC_REQUIRE(multiShaperReferenceFactor(2, 0.5, 0) == 8);
     STATIC_REQUIRE(shaperIsStaircase<shape::Bitcrusher>());
     STATIC_REQUIRE_FALSE(shaperIsStaircase<shape::HardClip>());
     STATIC_REQUIRE_FALSE(shaperIsStaircase<shape::Tanh>());
@@ -816,7 +824,297 @@ TEST_CASE("D-190 pins: no 16x tier, three or more rejected, one staircase per gr
     NonlinearStage<ShaperStage<shape::Bitcrusher>, ShaperStage<shape::HardClip>> crushClip;
     crushClip.stage<0>().setDrive(1.5f);
     crushClip.stage<1>().setDrive(1.5f);
+    // D-211 (round 9): moved from accepted to rejected. A bitcrusher at 2 or 4 bit into a hard
+    // clip was accepted by D-190 and reads over the gate (test_aliasing_multi_shaper_grid.cpp).
+    CHECK_FALSE(crushClip.checkLayout().supported());
+    CHECK(crushClip.checkLayout().reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    CHECK(crushClip.checkLayout().shapersOutsideLinearRange == 2);
+    // With the hard clip inside its linear range the bitcrusher is alone outside: accepted.
+    crushClip.stage<1>().setDrive(1.0f);
     CHECK(crushClip.checkLayout().supported());
+    CHECK(crushClip.checkLayout().shapersOutsideLinearRange == 1);
+}
+
+TEST_CASE("D-211 pins: only monotone saturators share a group outside their linear range", "[aliasing][policy]") {
+    // The positive list: every shape whose transfer curve never turns back and has no step.
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::HardClip>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Tanh>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Cubic>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Overdrive>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Atan>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Algebraic>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Waveshaper>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Diode>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::HalfSine>());
+    STATIC_REQUIRE(shaperIsMonotoneSaturator<shape::Inflator>());
+    // Folders and the staircase are not, and a type that does not say is not either (fail safe).
+    STATIC_REQUIRE_FALSE(shaperIsMonotoneSaturator<shape::SineFold>());
+    STATIC_REQUIRE_FALSE(shaperIsMonotoneSaturator<shape::Wavefolder>());
+    STATIC_REQUIRE_FALSE(shaperIsMonotoneSaturator<shape::Bitcrusher>());
+    struct Unmarked {};
+    STATIC_REQUIRE_FALSE(shaperIsMonotoneSaturator<Unmarked>());
+    STATIC_REQUIRE(stageIsMonotoneSaturator<ShaperStage<shape::Tanh>>());
+    STATIC_REQUIRE_FALSE(stageIsMonotoneSaturator<ShaperStage<shape::Wavefolder>>());
+    STATIC_REQUIRE_FALSE(stageIsMonotoneSaturator<DrawnShaperStage>());
+    STATIC_REQUIRE(noexcept(stageIsMonotoneSaturator<DrawnShaperStage>()));
+
+    // The trait is checked against the curves themselves: over the argument range a drive up to
+    // 64 can reach, a monotone saturator's output never decreases as its input rises. The
+    // inflator and the diode are sampled at their parameter extremes.
+    const auto monotone = [](auto fn) {
+        double prev = fn.f(-64.0);
+        for (int i = 1; i <= 128000; ++i) {
+            const double y = fn.f(-64.0 + static_cast<double>(i) * 0.001);
+            if (y < prev - 1e-12) return false;
+            prev = y;
+        }
+        return true;
+    };
+    CHECK(monotone(shape::HardClip{}));
+    CHECK(monotone(shape::Tanh{}));
+    CHECK(monotone(shape::Cubic{}));
+    CHECK(monotone(shape::Overdrive{}));
+    CHECK(monotone(shape::Atan{}));
+    CHECK(monotone(shape::Algebraic{}));
+    CHECK(monotone(shape::HalfSine{}));
+    for (auto curve : {shape::Waveshaper::Curve::Tanh, shape::Waveshaper::Curve::Atan, shape::Waveshaper::Curve::Algebraic,
+                       shape::Waveshaper::Curve::Cubic, shape::Waveshaper::Curve::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(curve);
+        CHECK(monotone(w));
+    }
+    for (double a : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+        shape::Diode d;
+        d.setAsymmetry(a);
+        INFO("diode asymmetry " << a);
+        CHECK(monotone(d));
+    }
+    for (double c : {-0.5, -0.25, 0.0, 0.25, 0.5})
+        for (double e : {0.0, 0.25, 0.5, 1.0}) {
+            shape::Inflator f;
+            f.setCurve(c);
+            f.setEffect(e);
+            INFO("inflator curve " << c << ", effect " << e);
+            CHECK(monotone(f));
+        }
+    // And the shapes left out do turn back or step.
+    CHECK_FALSE(monotone(shape::SineFold{}));
+    CHECK_FALSE(monotone(shape::Wavefolder{}));
+}
+
+TEST_CASE("D-212 pins: two shapers outside their linear range both run second-order ADAA", "[aliasing][policy]") {
+    // [atan at 3.25, hard clip at 3.25] reads -94.5 dBFS in the kick band with both stages at ADAA2
+    // (the grid), -78.1 with the hard clip locked at First and -53.3 with it at None (round-9
+    // scratch probe, FIR 8x). A stage whose order the presets leave alone below Second is not
+    // pairable, whichever of the two it is.
+    using G = NonlinearStage<ShaperStage<shape::Atan>, ShaperStage<shape::HardClip>>;
+    const auto make = [] {
+        auto g = std::make_unique<G>();
+        g->stage<0>().setDrive(3.25f);
+        g->stage<1>().setDrive(3.25f);
+        return g;
+    };
+    const auto rejected = [](const G& g) {
+        const GroupLayoutCheck lc = g.checkLayout();
+        CHECK_FALSE(lc.supported());
+        CHECK(lc.reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+        CHECK(lc.shapersOutsideLinearRange == 2);
+        CHECK(lc.unpairableOutsideLinearRange == 1);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 16); // fail safe
+        CHECK(g.qualitySettingsFor(RenderQuality::Reference, 3.25).factor == 16); // the single-knob walk too
+    };
+    {
+        const auto g = make();
+        const GroupLayoutCheck lc = g->checkLayout();
+        CHECK(lc.supported());
+        CHECK(lc.shapersOutsideLinearRange == 2);
+        CHECK(lc.unpairableOutsideLinearRange == 0);
+        CHECK(g->qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+        CHECK(g->qualitySettingsFor(RenderQuality::Reference, 3.25).factor == 8);
+    }
+    for (AdaaOrder low : {AdaaOrder::First, AdaaOrder::None}) {
+        INFO("order " << static_cast<int>(low));
+        {
+            auto g = make();
+            g->stage<0>().setOrder(low);
+            g->stage<0>().lockOrder();
+            rejected(*g);
+        }
+        {
+            auto g = make();
+            g->stage<1>().setOrder(low);
+            g->stage<1>().lockOrder();
+            rejected(*g);
+        }
+    }
+    {
+        // None is kept by the presets without a lock (a shaper inside a feedback loop).
+        auto g = make();
+        g->stage<1>().setOrder(AdaaOrder::None);
+        REQUIRE(g->stage<1>().presetsKeepOrder());
+        rejected(*g);
+    }
+    {
+        // Locked at Second: pairable. First without a lock: the reference presets raise it to
+        // Second, so it is pairable too, and it does run Second once prepared.
+        auto g = make();
+        g->stage<0>().setOrder(AdaaOrder::Second);
+        g->stage<0>().lockOrder();
+        g->stage<1>().setOrder(AdaaOrder::First);
+        CHECK(g->checkLayout().supported());
+        const QualitySettings s = g->qualitySettingsForStages(RenderQuality::Reference);
+        CHECK(s.factor == 8);
+        g->prepare(48000.0, 64, s);
+        CHECK(g->stage<0>().order() == AdaaOrder::Second);
+        CHECK(g->stage<1>().order() == AdaaOrder::Second);
+    }
+    {
+        // A stage inside its linear range does not count, whatever its order: [hard clip at 1
+        // locked at None, tanh at 3.25] has one shaper outside.
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> g;
+        g.stage<0>().setDrive(1.0f);
+        g.stage<0>().setOrder(AdaaOrder::None);
+        g.stage<1>().setDrive(3.25f);
+        CHECK(g.checkLayout().supported());
+        CHECK(g.checkLayout().shapersOutsideLinearRange == 1);
+    }
+    {
+        // Alone, a shaper keeps the single-shaper policy at any order (D-212 changes groups only).
+        NonlinearStage<ShaperStage<shape::HardClip>> g;
+        g.stage<0>().setDrive(3.25f);
+        g.stage<0>().setOrder(AdaaOrder::None);
+        CHECK(g.checkLayout().supported());
+    }
+}
+
+TEST_CASE("D-213 pins: at most one of two shapers outside their linear range has a corner", "[aliasing][policy]") {
+    // A corner: a step in the slope. [hard clip at 3.25, hard clip at 1.035] reads -82.0 dBFS in the
+    // kick band at FIR 8x and ADAA2 (round-9 scratch scan, the grid's method): inside the gate,
+    // past the 3 dB margin, with both arguments within the limit. A hard clip that close to its
+    // corner behind a tanh, an atan, a cubic or a half-sine reads -93 dBFS or lower (the grid).
+    // The trait.
+    CHECK(shaperHasCorner(shape::HardClip{}));
+    for (auto curve : {shape::Waveshaper::Curve::Atan, shape::Waveshaper::Curve::Cubic, shape::Waveshaper::Curve::Tanh,
+                       shape::Waveshaper::Curve::Algebraic, shape::Waveshaper::Curve::HardClip}) {
+        shape::Waveshaper w;
+        w.setCurve(curve);
+        INFO("waveshaper curve " << static_cast<int>(curve));
+        CHECK(shaperHasCorner(w) == (curve == shape::Waveshaper::Curve::HardClip));
+    }
+    for (double effect : {0.0, 0.25, 0.5, 0.99, 1.0}) {
+        for (double curve : {-0.5, 0.0, 0.5}) {
+            shape::Inflator f;
+            f.setCurve(curve);
+            f.setEffect(effect);
+            INFO("inflator curve " << curve << ", effect " << effect);
+            // Below 100 % effect the clipped dry signal is mixed in: its corner at full scale stays.
+            CHECK(shaperHasCorner(f) == (effect < 1.0));
+            // The slope just under full scale against the flat top above it.
+            const double slopeBelow = (f.f(1.0) - f.f(1.0 - 1.0e-6)) / 1.0e-6;
+            const double slopeAbove = (f.f(1.0 + 1.0e-6) - f.f(1.0)) / 1.0e-6;
+            CHECK(std::abs(slopeAbove) < 1.0e-9);
+            if (effect < 1.0) CHECK(slopeBelow > 0.9 * (1.0 - effect));
+            else CHECK(std::abs(slopeBelow) < 1.0e-4);
+        }
+    }
+    CHECK_FALSE(shaperHasCorner(shape::Tanh{}));
+    CHECK_FALSE(shaperHasCorner(shape::Cubic{}));
+    CHECK_FALSE(shaperHasCorner(shape::Overdrive{}));
+    CHECK_FALSE(shaperHasCorner(shape::Atan{}));
+    CHECK_FALSE(shaperHasCorner(shape::Algebraic{}));
+    CHECK_FALSE(shaperHasCorner(shape::Diode{}));
+    CHECK_FALSE(shaperHasCorner(shape::HalfSine{}));
+    // The cubic and the half-sine meet their flat top with slope 0: no corner.
+    for (double x : {1.0 - 1.0e-6, 1.0 + 1.0e-6}) {
+        CHECK(std::abs(shape::Cubic::f(x + 1.0e-7) - shape::Cubic::f(x)) / 1.0e-7 < 1.0e-4);
+        CHECK(std::abs(shape::HalfSine{}.f(x + 1.0e-7) - shape::HalfSine{}.f(x)) / 1.0e-7 < 1.0e-4);
+    }
+
+    // The layout rule.
+    const auto rejected = [](const auto& g) {
+        const GroupLayoutCheck lc = g.checkLayout();
+        CHECK_FALSE(lc.supported());
+        CHECK(lc.reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+        CHECK(lc.shapersOutsideLinearRange == 2);
+        CHECK(lc.unpairableOutsideLinearRange == 1);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 16); // fail safe
+    };
+    {
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::HardClip>> g;
+        g.stage<0>().setDrive(3.25f);
+        for (float d1 : {1.035f, 1.05f, 1.5f, 3.25f, std::nextafter(1.0f, 2.0f)}) {
+            INFO("[hard clip at 3.25, hard clip at " << d1 << "]");
+            g.stage<1>().setDrive(d1);
+            rejected(g);
+        }
+        // The single-knob walk: both at 1.5.
+        CHECK(g.qualitySettingsFor(RenderQuality::Reference, 1.5).factor == 16);
+        // The second clip inside its linear range (exactly the identity) does not count.
+        g.stage<1>().setDrive(1.0f);
+        const GroupLayoutCheck lc = g.checkLayout();
+        CHECK(lc.supported());
+        CHECK(lc.shapersOutsideLinearRange == 1);
+        CHECK(lc.unpairableOutsideLinearRange == 0);
+    }
+    {
+        // The waveshaper follows its curve: hard clip next to a hard clip is a corner pair, tanh is not.
+        NonlinearStage<ShaperStage<shape::Waveshaper>, ShaperStage<shape::HardClip>> g;
+        shape::Waveshaper w;
+        w.setCurve(shape::Waveshaper::Curve::HardClip);
+        g.stage<0>().setShaper(w);
+        g.stage<0>().setDrive(2.0f);
+        g.stage<1>().setDrive(1.5f);
+        rejected(g);
+        w.setCurve(shape::Waveshaper::Curve::Tanh);
+        g.stage<0>().setShaper(w);
+        const GroupLayoutCheck lc = g.checkLayout();
+        CHECK(lc.supported());
+        CHECK(lc.shapersOutsideLinearRange == 2);
+        CHECK(lc.unpairableOutsideLinearRange == 0);
+        CHECK(g.qualitySettingsForStages(RenderQuality::Reference).factor == 8);
+    }
+    {
+        // The inflator follows its effect, in either position.
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Inflator>> g;
+        NonlinearStage<ShaperStage<shape::Inflator>, ShaperStage<shape::HardClip>> r;
+        g.stage<0>().setDrive(3.25f);
+        g.stage<1>().setDrive(1.05f);
+        r.stage<0>().setDrive(1.05f);
+        r.stage<1>().setDrive(3.25f);
+        shape::Inflator f;
+        f.setCurve(-0.5);
+        f.setEffect(0.5);
+        g.stage<1>().setShaper(f);
+        r.stage<0>().setShaper(f);
+        rejected(g);
+        rejected(r);
+        f.setEffect(1.0);
+        g.stage<1>().setShaper(f);
+        r.stage<0>().setShaper(f);
+        for (const GroupLayoutCheck& lc : {g.checkLayout(), r.checkLayout()}) {
+            CHECK(lc.supported());
+            CHECK(lc.shapersOutsideLinearRange == 2);
+            CHECK(lc.unpairableOutsideLinearRange == 0);
+        }
+    }
+    {
+        // One corner shape next to a smooth saturator stays accepted, in both orders (D-190).
+        NonlinearStage<ShaperStage<shape::Tanh>, ShaperStage<shape::HardClip>> a;
+        NonlinearStage<ShaperStage<shape::HardClip>, ShaperStage<shape::Tanh>> b;
+        a.stage<0>().setDrive(3.25f);
+        a.stage<1>().setDrive(3.25f);
+        b.stage<0>().setDrive(3.25f);
+        b.stage<1>().setDrive(3.25f);
+        for (const GroupLayoutCheck& lc : {a.checkLayout(), b.checkLayout()}) {
+            CHECK(lc.supported());
+            CHECK(lc.shapersOutsideLinearRange == 2);
+            CHECK(lc.unpairableOutsideLinearRange == 0);
+        }
+        // Alone, a hard clip keeps the single-shaper policy (D-213 changes groups only).
+        NonlinearStage<ShaperStage<shape::HardClip>> one;
+        one.stage<0>().setDrive(16.0f);
+        CHECK(one.checkLayout().supported());
+    }
 }
 
 TEST_CASE("the last accepted float under a limit is found exactly (D-190)", "[aliasing][policy]") {

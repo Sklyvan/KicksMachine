@@ -56,8 +56,10 @@ namespace shape {
 
 struct HardClip {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = 1.0; // any clipping runs at 8x (D-089 round 5)
     static constexpr double kLinearUpTo = 1.0;         // f(x) = x for |x| <= 1 (D-124)
+    static constexpr bool kHasCorner = true;           // the slope steps from 1 to 0 at |x| = 1 (D-213)
     static double f(double x) noexcept { return std::clamp(x, -1.0, 1.0); }
     static double peak(double a) noexcept { return std::min(std::abs(a), 1.0); }
     static double F(double x) noexcept {
@@ -75,6 +77,7 @@ struct HardClip {
 
 struct Tanh {
     static constexpr double kSmallSignalGain = 1.0;
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     /// ADAA2 uses the near-region fallback (D-120): |f''| <= 0.7698, so f at the centroid is within
     /// 2.2e-8 of the exact ADAA2 output wherever it applies.
@@ -183,6 +186,7 @@ struct Tanh {
 /// Cubic soft clip: 1.5x - 0.5x^3 on [-1, 1], saturates at +-1.
 struct Cubic {
     static constexpr double kSmallSignalGain = 1.5; // +3.5 dB
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept {
         if (x >= 1.0) return 1.0;
@@ -233,6 +237,7 @@ struct SineFold {
 /// at unity drive aliases like tanh at drive 4 (D-089; the live renderer runs it at 8x).
 struct Overdrive {
     static constexpr double kSmallSignalGain = 4.0; // +12.04 dB
+    static constexpr bool kMonotoneSaturator = true; // D-211: may share a group with one other saturator
     static constexpr double kLiveHqSwitchLevel = kLiveHqGainThreshold;
     static double f(double x) noexcept {
         const double g = -std::expm1(-4.0 * std::abs(x));
@@ -345,12 +350,51 @@ constexpr bool shaperIsAsymmetric() noexcept {
 }
 
 /// A staircase shaper (`static constexpr bool kStaircase = true`, the bitcrusher's quantiser): its
-/// output jumps between levels. Two of them outside their linear range in one oversampling group
-/// miss the kick-band gate at every measured drive (D-190), so NonlinearStage::checkLayout()
-/// rejects that layout.
+/// output jumps between levels, so its steepest slope is unbounded and the slope-weighted argument
+/// of the layout rule is not defined for it. Two of them outside their linear range in one
+/// oversampling group miss the kick-band gate at every measured drive (D-190), and next to
+/// another shaper the reading depends on the bit depth, which the rule cannot see (D-211, FIR 8x: 4 bit
+/// at 1.5 into a hard clip at 3.25 -71.4 dBFS, 2 bit at 2 -60.5). It is not a monotone saturator
+/// (shaperIsMonotoneSaturator()), so NonlinearStage::checkLayout() rejects it in any group with a
+/// second shaper outside its linear range.
 template <typename Fn>
 constexpr bool shaperIsStaircase() noexcept {
     if constexpr (requires { Fn::kStaircase; }) return Fn::kStaircase;
+    else return false;
+}
+
+/// A monotone saturator (`static constexpr bool kMonotoneSaturator = true`; D-210, D-211): f is
+/// non-decreasing and bounded, with a finite steepest slope that the layout rule can read
+/// (kSmallSignalGain or the member smallSignalGain() when the origin is the steepest point, else a
+/// member maxSlopeWithin(a)). No folds (the sine fold and the wavefolder turn back), no steps (the
+/// bitcrusher's slope is unbounded at every step) and no free-form table (a drawn curve can be
+/// either). Only two monotone saturators may be outside their exactly linear range in one
+/// oversampling group (NonlinearStage::checkLayout()): for them the slope-weighted argument
+/// bounds the harmonics, and the committed grid measures every one of them in both orders
+/// (test_aliasing_multi_shaper_grid.cpp). A shape without the flag is rejected in such a group,
+/// so a new shape is excluded until it is measured and flagged.
+template <typename Fn>
+constexpr bool shaperIsMonotoneSaturator() noexcept {
+    if constexpr (requires { Fn::kMonotoneSaturator; }) return Fn::kMonotoneSaturator;
+    else return false;
+}
+
+/// True when the shape's curve has a CORNER, a step in its slope, at its current parameters
+/// (D-213): the hard clip at |x| = 1, the waveshaper's hard-clip curve, the inflator's input clamp
+/// below 100 % effect (the step is 1 - effect). A member hasCorner() (parameterised shapes) or
+/// `static constexpr bool kHasCorner = true`; without either, false (a C1 curve).
+/// Two corner shapes outside their linear range in one oversampling group are rejected by
+/// NonlinearStage::checkLayout(): when the flat top the first one left lands just past the second
+/// one's corner (argument 1.005 to 1.1), the pair cuts the same corner twice, and [hard clip at
+/// 3.25, hard clip at 1.035] reads -82.0 dBFS in the kick band at FIR 8x, inside the gate but
+/// past its 3 dB margin, although both arguments are within the limit. With the inflator at 25 %
+/// effect as either stage the worst is -84.4, at 50 % -87.2. One corner shape next to a C1 saturator
+/// keeps -90 dBFS or lower (worst -90.6: the inflator at curve -50 % and 100 % effect at its limit into
+/// a hard clip 3.5 % past its corner).
+template <typename Fn>
+constexpr bool shaperHasCorner([[maybe_unused]] const Fn& fn) noexcept {
+    if constexpr (requires { fn.hasCorner(); }) return fn.hasCorner();
+    else if constexpr (requires { Fn::kHasCorner; }) return Fn::kHasCorner;
     else return false;
 }
 
