@@ -18,6 +18,31 @@
 // the worst below -83 dBFS. A family rejected at every drive is checked for its reason only.
 // Points are measured on worker threads (the shared Catch2 state is touched only on the calling
 // thread, after the join), so the grid fits the CI time limits under the sanitizers too.
+//
+// D-210 and D-211 (PR #7 round 9) add, below the families above:
+//  - OWN LIMITS: every ordered pair of the monotone saturators (hard clip, tanh, cubic, overdrive,
+//    atan, algebraic, diode 0.5 and 1, half-sine, inflator +50 and -50) with one drive PER STAGE,
+//    each stage at its own limit: the first stage at the last drive some two-shaper layout still
+//    accepts, then the second stage bisected with the first fixed. One float up on either stage
+//    must be rejected. The equal-drive families above never put the second stage at its limit
+//    behind a first stage that lowers the level (PR #7 round 8). Plus the same corners at
+//    fractions of each stage's limit for the pairs that read worst in the scratch scans;
+//  - the reverse order of every parameter variant;
+//  - REJECTION PINS: a folder (sine fold, wavefolder at softness 0.25, 0.5, 1), a staircase
+//    (bitcrusher at 2, 4, 8, 16 bit) or a drawn curve (the bench curve, a dead zone, the round-8
+//    zigzags, triangle fold, fold and ramp staircase) next to any other shaper outside its linear
+//    range, in both orders, over a ladder of independent drives, and the round-8 review's
+//    accepted misses at their exact drives: every such layout is rejected. Alone, each of them is
+//    accepted (the single-shaper policy).
+// D-213 (round 9, found by the scratch scans before the push): two shapes with a CORNER (hard
+// clip, waveshaper hard-clip curve, inflator below 100 % effect) both outside their linear range
+// read up to -82.0 dBFS when the second one sits just past its corner ([hard clip at 3.25, hard
+// clip at 1.035]), inside the gate but past the margin:
+//  - REJECTION PINS for every ordered pair of corner shapes over the drive ladder, and for the
+//    exact layouts the scans found;
+//  - KNEES: the accepted pairs with the second stage a few percent past its knee (a hard clip
+//    behind smooth and flat-topped first stages; a cubic, a half-sine or an inflator at 100 %
+//    effect behind a hard clip), and with the first stage a few percent past its own.
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
@@ -66,23 +91,65 @@ std::vector<std::size_t> kickBandBins() {
 
 /// Drawn curves for the DrawnShaperStage families: one per stage (a DrawnCurve has a single
 /// consumer). The bench gate's curve (BM_WorstCaseKick2s): asymmetric, flat end at +1.
+/// Curve kinds beyond the bench curve (D-210 b): the curves of the PR #7 round-8 review, which
+/// drawn next to another shaper read -31 to -69 dBFS while the D-190 rule accepted them, and two
+/// monotone ones. All pass DrawnCurve::setPoints().
+enum CurveKind : int {
+    kBenchCurve = 0, ///< the bench gate's 3-point curve (asymmetric, curved segments)
+    kZigzag1,        ///< 33 points, slope +-1, 32 slope reversals
+    kZigzag3,        ///< the same at slope +-3
+    kDeadZone,       ///< flat centre, slope 2 outside: monotone, two inner kinks
+    kRampStaircase,  ///< 63 points, flat and slope-4 segments alternating: monotone, 61 kinks
+    kTriangleFold,   ///< 13 points, slope +-3, 12 slope reversals
+    kFold,           ///< 5 points, slopes -4, 2, 2, -4: not monotone
+};
+std::vector<CurvePoint> curvePoints(int kind) {
+    std::vector<CurvePoint> p;
+    switch (kind) {
+    case kZigzag1:
+        for (int i = 0; i <= 32; ++i)
+            p.push_back({-1.0f + static_cast<float>(i) / 16.0f, (i % 2 ? 1.0f : -1.0f) / 32.0f, 0.0f});
+        return p;
+    case kZigzag3:
+        for (int i = 0; i <= 32; ++i)
+            p.push_back({-1.0f + static_cast<float>(i) / 16.0f, (i % 2 ? 3.0f : -3.0f) / 32.0f, 0.0f});
+        return p;
+    case kDeadZone: return {{-1.0f, -1.0f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}};
+    case kRampStaircase: {
+        float y = -1.0f;
+        for (int i = 0; i <= 62; ++i) {
+            p.push_back({-1.0f + static_cast<float>(i) / 31.0f, y, 0.0f});
+            if (i % 2 == 1) y += 4.0f / 31.0f;
+        }
+        return p;
+    }
+    case kTriangleFold:
+        for (int i = 0; i <= 12; ++i) p.push_back({-1.0f + static_cast<float>(i) / 6.0f, i % 2 ? 0.25f : -0.25f, 0.0f});
+        return p;
+    case kFold:
+        return {{-1.0f, 1.0f, 0.0f}, {-0.5f, -1.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}};
+    default: return {{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}};
+    }
+}
 struct Curves {
     std::array<std::unique_ptr<DrawnCurve>, 4> c;
-    DrawnCurve* at(int i) {
+    DrawnCurve* at(int i, int kind = kBenchCurve) {
         auto& p = c[static_cast<std::size_t>(i)];
         if (!p) {
             p = std::make_unique<DrawnCurve>();
-            const CurvePoint pts[] = {{-1.0f, -0.9f, -0.2f}, {0.0f, 0.0f, 0.3f}, {1.0f, 0.6595f, 0.0f}};
-            p->setPoints(pts);
+            const std::vector<CurvePoint> pts = curvePoints(kind);
+            valid = p->setPoints(pts) && valid;
         }
         return p.get();
     }
+    bool valid = true; ///< every curve built so far passed setPoints()
 };
 
 // ---- Stage specifications: a stage type and its shaper setup ----
 #define KM_GRID_SPEC(NAME, FN, BODY)                                                                                   \
     struct NAME {                                                                                                      \
         using Stage = ShaperStage<FN>;                                                                                 \
+        static std::string id() { return #NAME; }                                                                      \
         static void set(Stage& s, Curves&, int) {                                                                      \
             FN f;                                                                                                      \
             BODY;                                                                                                      \
@@ -111,16 +178,39 @@ KM_GRID_SPEC(WF1, shape::Wavefolder, f.setSoftness(1.0))
 KM_GRID_SPEC(WF0, shape::Wavefolder, f.setSoftness(0.25))
 KM_GRID_SPEC(BC, shape::Bitcrusher, f.setCharacter(0.0))
 KM_GRID_SPEC(BC16, shape::Bitcrusher, f.setCharacter(1.0))
+// D-210, D-211 (round 9): more parameter extremes. Depths under 8 bit are reachable through
+// setBits() only (BLOCKERS P3-DSP-004).
+KM_GRID_SPEC(INFPH, shape::Inflator, (f.setCurve(0.5), f.setEffect(0.5)))
+KM_GRID_SPEC(INFMH, shape::Inflator, (f.setCurve(-0.5), f.setEffect(0.5)))
+KM_GRID_SPEC(INFMQ, shape::Inflator, (f.setCurve(-0.5), f.setEffect(0.25)))
+KM_GRID_SPEC(WSL, shape::Waveshaper, f.setCurve(shape::Waveshaper::Curve::Algebraic))
+KM_GRID_SPEC(BC4, shape::Bitcrusher, f.setBits(4.0))
+KM_GRID_SPEC(BC2, shape::Bitcrusher, f.setBits(2.0))
+// D-213: the inflator at 0 % effect is a plain hard clip.
+KM_GRID_SPEC(INF0, shape::Inflator, f.setEffect(0.0))
 #undef KM_GRID_SPEC
 struct DR {
     using Stage = DrawnShaperStage;
+    static std::string id() { return "DR"; }
     static void set(Stage& s, Curves& c, int i) { s.setSource(c.at(i)); }
+};
+/// The other drawn curves of the rejection pins (Curves::at(i, kind)).
+template <int Kind>
+struct DRK {
+    using Stage = DrawnShaperStage;
+    static std::string id() {
+        static constexpr const char* names[] = {"DR",          "DR zigzag 1",      "DR zigzag 3", "DR dead zone",
+                                                "DR ramp staircase", "DR triangle fold", "DR fold"};
+        return names[Kind];
+    }
+    static void set(Stage& s, Curves& c, int i) { s.setSource(c.at(i, Kind)); }
 };
 
 /// One measured point.
 struct Point {
     std::string family;
     float drive = 0.0f;
+    float drive2 = 0.0f; ///< the second stage's own drive (pair families, D-210 c)
     bool supported = false;
     GroupLayoutReason reason = GroupLayoutReason::Supported;
     int outside = 0;
@@ -299,6 +389,310 @@ void runGrid(const char* title, const std::vector<Family>& families) {
     all<S, HC>("[" N " d, hard clip d]"), all<S, TH>("[" N " d, tanh d]"), all<S, S>("[" N " d, " N " d]")
 #define KM_REVERSE(N, S) all<HC, S>("[hard clip d, " N " d]"), all<TH, S>("[tanh d, " N " d]")
 
+// ---- D-210, D-211 (PR #7 round 9): two stages, one drive per stage ----
+// Family names use the specification names above: HC hard clip, TH tanh, CU cubic, SF sine fold,
+// OD overdrive, AT atan, AL algebraic, WS* the waveshaper curves (A atan, C cubic, T tanh, H hard
+// clip, L algebraic), D5 and D1 diode asymmetry 0.5 and 1, HS half-sine, INF inflator (P curve
+// +50 %, M curve -50 %, a trailing H effect 0.5, Q effect 0.25), WF wavefolder (WF1 softness 1,
+// WF0 softness 0.25), BC bitcrusher 8 bit (BC16, BC4, BC2: 16, 4 and 2 bit), DR the drawn curves.
+template <typename... T>
+struct TL {};
+
+/// checkLayout() of the group [A at d0, B at d1].
+template <typename A, typename B>
+GroupLayoutCheck checkPair(float d0, float d1) {
+    Curves c;
+    auto g = std::make_unique<NonlinearStage<typename A::Stage, typename B::Stage>>();
+    A::set(g->template stage<0>(), c, 0);
+    B::set(g->template stage<1>(), c, 1);
+    g->template stage<0>().setDrive(d0);
+    g->template stage<1>().setDrive(d1);
+    return g->checkLayout();
+}
+/// checkLayout() of [A at d] on its own (the single-shaper policy).
+template <typename A>
+GroupLayoutCheck checkAlone(float d) {
+    Curves c;
+    auto g = std::make_unique<NonlinearStage<typename A::Stage>>();
+    A::set(g->template stage<0>(), c, 0);
+    g->template stage<0>().setDrive(d);
+    return g->checkLayout();
+}
+
+/// The peak leaving A at drive d for a full-scale input: the level that reaches a second stage.
+template <typename A>
+double levelBehind(float d) {
+    Curves c;
+    auto g = std::make_unique<NonlinearStage<typename A::Stage>>();
+    A::set(g->template stage<0>(), c, 0);
+    g->template stage<0>().setDrive(d);
+    return g->template stage<0>().outputPeak(1.0);
+}
+
+/// A two-stage family with its own drive per stage.
+struct PairFamily {
+    std::string name;
+    GroupLayoutCheck (*check)(float, float) = nullptr;
+    double (*level)(float) = nullptr; ///< levelBehind() of the first stage (measured families)
+    /// The same second stage behind a first stage whose output peak is exactly 1: a cubic at drive
+    /// 2 (flat top at 1, no corner, argument 3; a hard clip would make a corner pair, D-213).
+    GroupLayoutCheck (*behindFullScale)(float, float) = nullptr;
+    std::function<Point(float, float)> measure; ///< empty for a rejection pin
+};
+template <bool Measured, typename A, typename B>
+PairFamily pairOf() {
+    PairFamily f;
+    f.name = "[" + A::id() + ", " + B::id() + "]";
+    f.check = &checkPair<A, B>;
+    f.behindFullScale = &checkPair<CU, B>;
+    if constexpr (Measured) {
+        f.level = &levelBehind<A>;
+        f.measure = [name = f.name](float d0, float d1) {
+            Point p = fam<A, B>(name, {d0, d1}).measure(0.0f);
+            p.drive = d0;
+            p.drive2 = d1;
+            return p;
+        };
+    }
+    return f;
+}
+template <bool Measured, typename A, typename... B>
+void addRow(std::vector<PairFamily>& v, TL<B...>) {
+    (v.push_back(pairOf<Measured, A, B>()), ...);
+}
+/// Every ordered pair [A, B] of the two lists.
+template <bool Measured, typename... A, typename Cols>
+std::vector<PairFamily> matrix(TL<A...>, Cols cols) {
+    std::vector<PairFamily> v;
+    (addRow<Measured, A>(v, cols), ...);
+    return v;
+}
+std::vector<PairFamily> operator+(std::vector<PairFamily> a, const std::vector<PairFamily>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+/// Largest float in [kBottom, kTop] for which `ok` holds, for a predicate that holds up to some
+/// value and fails above it (bisection on the float bit patterns). 0 when it fails at kBottom,
+/// kTop when it holds at kTop.
+template <typename Pred>
+float lastTrue(Pred ok) {
+    if (!ok(kBottom)) return 0.0f;
+    if (ok(kTop)) return kTop;
+    std::uint32_t lo = std::bit_cast<std::uint32_t>(kBottom), hi = std::bit_cast<std::uint32_t>(kTop);
+    while (hi - lo > 1) {
+        const std::uint32_t mid = lo + (hi - lo) / 2;
+        if (ok(std::bit_cast<float>(mid))) lo = mid;
+        else hi = mid;
+    }
+    return std::bit_cast<float>(lo);
+}
+
+/// Each stage at its own limit (D-210 c). d0: the largest first-stage drive whose own argument is
+/// still within the two-shaper limit (the second stage at kBottom adds nothing to the largest
+/// argument). d1: with the first stage fixed there, the largest second-stage drive the layout
+/// check accepts. d1BehindFullScale: the same search for [cubic at 2, B], where the level
+/// reaching B is exactly 1.
+struct OwnLimits {
+    float d0 = 0.0f, d1 = 0.0f, d1BehindFullScale = 0.0f;
+    bool found() const { return d0 > 0.0f && d0 < kTop && d1 > 0.0f && d1 < kTop; }
+};
+OwnLimits ownLimits(const PairFamily& f) {
+    OwnLimits o;
+    o.d0 = lastTrue([&](float d) { return f.check(d, kBottom).maxArgument <= kMultiShaperRejectAboveArgument; });
+    if (o.d0 <= 0.0f || o.d0 >= kTop) return o;
+    o.d1 = lastTrue([&](float d) { return f.check(o.d0, d).supported(); });
+    o.d1BehindFullScale = lastTrue([&](float d) { return f.behindFullScale(2.0f, d).supported(); });
+    return o;
+}
+
+/// Runs fn(0) to fn(n - 1) on worker threads. fn must not touch Catch2.
+template <typename Fn>
+void onWorkers(std::size_t n, Fn fn) {
+    std::atomic<std::size_t> next{0};
+    const unsigned threads = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
+    std::vector<std::thread> pool;
+    for (unsigned t = 0; t < threads; ++t)
+        pool.emplace_back([&] {
+            for (std::size_t j; (j = next.fetch_add(1)) < n;) fn(j);
+        });
+    for (auto& t : pool) t.join();
+}
+
+/// A point of the own-limit grid as fractions of each stage's own limit.
+struct Fraction {
+    float f0, f1;
+};
+
+/// Checks measured points of pair families that the rule must accept with two shapers outside
+/// their linear range: accepted at FIR 8x, every tone under -80 dBFS, the worst under -83 dBFS.
+/// On the calling thread only.
+void checkAcceptedPairs(const char* title, const std::vector<Point>& points) {
+    std::ostringstream summary;
+    summary << title << " (D-210), family at drives d0 and d1 (largest argument, outside, factor) worst dBFS:";
+    double worstAll = -400.0;
+    std::string worstWhere;
+    for (const Point& p : points) {
+        INFO(p.family << ", drives " << p.drive << " and " << p.drive2 << ": largest argument " << p.maxArgument << ", "
+                      << p.outside << " outside, factor " << p.policyFactor << ", worst " << p.worstDb << " dBFS at "
+                      << p.worstHz << " Hz");
+        CHECK(p.supported);
+        CHECK(p.outside == 2);
+        CHECK(p.preparedFactor == p.policyFactor);
+        CHECK(p.referenceFir);
+        CHECK(p.policyFactor == 8);
+        CHECK(p.tonesOverGate == 0);
+        CHECK(p.worstDb < kMarginLimit);
+        if (p.worstDb > worstAll) {
+            worstAll = p.worstDb;
+            worstWhere = p.family + " at drives " + std::to_string(p.drive) + " and " + std::to_string(p.drive2);
+        }
+        summary << "\n  " << p.family << " " << p.drive << ", " << p.drive2 << " ("
+                << std::round(p.maxArgument * 100.0) / 100.0 << ", " << p.outside << ", " << p.policyFactor << "x) "
+                << std::round(p.worstDb * 10.0) / 10.0;
+    }
+    summary << "\n  worst point: " << std::round(worstAll * 100.0) / 100.0 << " dBFS (" << worstWhere << "), "
+            << points.size() << " points";
+    WARN(summary.str());
+}
+
+/// The own-limit grid (D-210 c): for every family both limits are found, the corner is checked
+/// (accepted with two shapers outside, one float up on either stage rejected) and the points
+/// `fractions` (of each stage's limit; {1, 1} is the corner) are measured: every one accepted at
+/// FIR 8x, every tone under -80 dBFS and the worst under -83 dBFS.
+/// D-210 a: the second stage's limit behind any first stage is never above its limit behind a
+/// first stage that leaves exactly full scale (a cubic at drive 2). An attenuating first stage earns
+/// the second one nothing.
+void runOwnLimits(const char* title, const std::vector<PairFamily>& families, const std::vector<Fraction>& fractions) {
+    struct Job {
+        std::size_t family;
+        float d0, d1;
+    };
+    std::vector<OwnLimits> lim(families.size());
+    std::vector<Job> jobs;
+    for (std::size_t i = 0; i < families.size(); ++i) {
+        lim[i] = ownLimits(families[i]);
+        if (!lim[i].found()) continue; // a failure, reported below
+        for (const Fraction& fr : fractions)
+            jobs.push_back({i, fr.f0 == 1.0f ? lim[i].d0 : lim[i].d0 * fr.f0, fr.f1 == 1.0f ? lim[i].d1 : lim[i].d1 * fr.f1});
+    }
+    std::vector<Point> points(jobs.size());
+    onWorkers(jobs.size(), [&](std::size_t j) { points[j] = families[jobs[j].family].measure(jobs[j].d0, jobs[j].d1); });
+    // Checks on this thread only.
+    for (std::size_t i = 0; i < families.size(); ++i) {
+        const PairFamily& f = families[i];
+        const OwnLimits& o = lim[i];
+        INFO(f.name << ": own limits " << o.d0 << " and " << o.d1 << ", the second stage behind a full-scale cubic "
+                    << o.d1BehindFullScale);
+        CHECK(o.found());
+        if (!o.found()) continue;
+        const GroupLayoutCheck corner = f.check(o.d0, o.d1);
+        CHECK(corner.supported());
+        CHECK(corner.shapersOutsideLinearRange == 2);
+        CHECK(corner.maxArgument <= kMultiShaperRejectAboveArgument);
+        for (const GroupLayoutCheck& up : {f.check(stepUp(o.d0), o.d1), f.check(o.d0, stepUp(o.d1))}) {
+            CHECK_FALSE(up.supported());
+            CHECK(up.reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+        }
+        CHECK(o.d1 <= o.d1BehindFullScale);
+    }
+    checkAcceptedPairs(title, points);
+}
+
+/// A knee point (D-213). t0: the first stage's drive, or 0 for its own limit (ownLimits().d0).
+/// t1: the second stage's drive x the level reaching it, so 1.05 puts a hard clip, a cubic, a
+/// half-sine or an inflator 5 % past the knee at its full-scale argument.
+struct Knee {
+    float t0, t1;
+};
+
+/// The knee grid (D-213): every point is accepted with two shapers outside their linear range and
+/// reads under -83 dBFS, as the own-limit grid.
+void runKnees(const char* title, const std::vector<PairFamily>& families, const std::vector<Knee>& knees) {
+    struct Job {
+        std::size_t family;
+        float d0, d1;
+    };
+    std::vector<Job> jobs;
+    for (std::size_t i = 0; i < families.size(); ++i) {
+        const PairFamily& f = families[i];
+        const float own =
+            lastTrue([&](float d) { return f.check(d, kBottom).maxArgument <= kMultiShaperRejectAboveArgument; });
+        INFO(f.name << ": the first stage's own limit " << own);
+        CHECK(own > 0.0f);
+        CHECK(own < kTop);
+        if (!(own > 0.0f && own < kTop)) continue;
+        for (const Knee& k : knees) {
+            const float d0 = k.t0 > 0.0f ? k.t0 : own;
+            jobs.push_back({i, d0, static_cast<float>(static_cast<double>(k.t1) / f.level(d0))});
+        }
+    }
+    std::vector<Point> points(jobs.size());
+    onWorkers(jobs.size(), [&](std::size_t j) { points[j] = families[jobs[j].family].measure(jobs[j].d0, jobs[j].d1); });
+    checkAcceptedPairs(title, points);
+}
+
+/// The drive ladder of the rejection pins: every pair of these, one per stage. It holds the
+/// round-8 review's drives and the limits of D-190.
+constexpr float kLadder[] = {0.01f, 0.25f, 0.5f,   0.8125f, 1.0f,  1.5f,  2.0f,
+                             3.25f, 3.714f, 4.334f, 6.5f,    16.0f, 52.0f, 64.0f};
+
+/// Rejection pins (D-210 b, D-211, D-213): over the ladder, one drive per stage, every point of a family
+/// with two shapers outside their linear range is rejected (SeveralNonlinearAboveLimit); with at
+/// most one outside the single-shaper policy still accepts it. Layout checks only.
+void runRejectionPins(const char* title, const std::vector<PairFamily>& families) {
+    std::ostringstream summary;
+    summary << title << " (D-211, D-213), ladder points with two shapers outside per family (all rejected):";
+    int total = 0;
+    for (const PairFamily& f : families) {
+        int two = 0, acceptedTwo = 0, otherReason = 0, rejectedOne = 0;
+        std::string firstAccepted = "none";
+        for (float d0 : kLadder)
+            for (float d1 : kLadder) {
+                const GroupLayoutCheck lc = f.check(d0, d1);
+                if (lc.shapersOutsideLinearRange >= 2) {
+                    ++two;
+                    if (lc.supported()) {
+                        if (acceptedTwo++ == 0) firstAccepted = "drives " + std::to_string(d0) + " and " + std::to_string(d1);
+                    } else if (lc.reason != GroupLayoutReason::SeveralNonlinearAboveLimit) {
+                        ++otherReason;
+                    }
+                } else if (!lc.supported()) {
+                    ++rejectedOne;
+                }
+            }
+        INFO(f.name << ": " << two << " ladder points with two shapers outside, " << acceptedTwo
+                    << " of them accepted (first: " << firstAccepted << ")");
+        CHECK(two > 0); // the pin is not vacuous
+        CHECK(acceptedTwo == 0);
+        CHECK(otherReason == 0);
+        CHECK(rejectedOne == 0);
+        total += two;
+        summary << "\n  " << f.name << ": " << two;
+    }
+    summary << "\n  " << families.size() << " families, " << total << " rejected points";
+    WARN(summary.str());
+}
+
+/// Alone, a shaper keeps the single-shaper policy at every ladder drive (D-211).
+template <typename... A>
+void checkAloneAccepted(TL<A...>) {
+    const auto one = [](const std::string& name, GroupLayoutCheck (*check)(float)) {
+        for (float d : kLadder) {
+            const GroupLayoutCheck lc = check(d);
+            INFO(name << " alone at drive " << d);
+            CHECK(lc.supported());
+            CHECK(lc.shapersOutsideLinearRange <= kMaxShapersOutsideLinearAbove16);
+        }
+    };
+    (one(A::id(), &checkAlone<A>), ...);
+}
+
+/// The monotone saturators of the own-limit matrix and the shapers the rejection pins cover.
+using Saturators = TL<HC, TH, CU, OD, AT, AL, D5, D1, HS, INFP, INFM>;
+using NonSaturators = TL<SF, WF, WF1, WF0, BC, BC16, BC4, BC2, DR, DRK<kZigzag1>, DRK<kZigzag3>, DRK<kDeadZone>,
+                         DRK<kRampStaircase>, DRK<kTriangleFold>, DRK<kFold>>;
+
 } // namespace
 
 TEST_CASE("multi-shaper grid: every shape into a hard clip, a tanh and itself (D-190)", "[aliasing][sweep][kick-band]") {
@@ -354,4 +748,175 @@ TEST_CASE("multi-shaper grid: clipper-interleaved three- and four-shaper familie
              all<TH, TH, TH, TH>("[tanh d] x4"), all<WSA, HC, TH, HC>("[waveshaper atan d, hard clip d, tanh d, hard clip d]"),
              all<OD, HC, OD, HC>("[overdrive d, hard clip d, overdrive d, hard clip d]"),
              all<D5, HC, D5, HC>("[diode 0.5 d, hard clip d, diode 0.5 d, hard clip d]")});
+}
+
+// ---- D-210, D-211 (PR #7 round 9) ----
+
+TEST_CASE("multi-shaper grid: the test curves are valid drawn curves (D-210)", "[aliasing][kick-band]") {
+    for (int kind = kBenchCurve; kind <= kFold; ++kind) {
+        INFO("curve kind " << kind);
+        DrawnCurve c;
+        const std::vector<CurvePoint> pts = curvePoints(kind);
+        CHECK(c.setPoints(pts));
+    }
+}
+
+TEST_CASE("multi-shaper grid: saturator pairs, each stage at its own limit, first half (D-210)",
+          "[aliasing][sweep][kick-band]") {
+    // [hard clip, hard clip] is a pair of corner shapes: a rejection pin below (D-213).
+    runOwnLimits("own limits, first stage hard clip to algebraic",
+                 matrix<true>(TL<HC>{}, TL<TH, CU, OD, AT, AL, D5, D1, HS, INFP, INFM>{}) +
+                     matrix<true>(TL<TH, CU, OD, AT, AL>{}, Saturators{}),
+                 {{1.0f, 1.0f}});
+}
+
+TEST_CASE("multi-shaper grid: saturator pairs, each stage at its own limit, second half (D-210)",
+          "[aliasing][sweep][kick-band]") {
+    runOwnLimits("own limits, first stage diode to inflator", matrix<true>(TL<D5, D1, HS, INFP, INFM>{}, Saturators{}),
+                 {{1.0f, 1.0f}});
+}
+
+TEST_CASE("multi-shaper grid: saturator parameter variants in both orders at their own limits (D-210)",
+          "[aliasing][sweep][kick-band]") {
+    // The variants with a corner (the waveshaper's hard-clip curve, the inflator below 100 %
+    // effect) pair with a tanh here; next to a hard clip they are rejection pins below (D-213).
+    using Variants = TL<WSC, WST, WSH, WSL, INFPH, INFMH, INFMQ>;
+    using Smooth = TL<WSC, WST, WSL>;
+    runOwnLimits("variants, both orders",
+                 matrix<true>(Variants{}, TL<TH>{}) + matrix<true>(TL<TH>{}, Variants{}) +
+                     matrix<true>(Smooth{}, TL<HC>{}) + matrix<true>(TL<HC>{}, Smooth{}),
+                 {{1.0f, 1.0f}});
+}
+
+TEST_CASE("multi-shaper grid: the worst saturator pairs at fractions of each stage's limit (D-210)",
+          "[aliasing][sweep][kick-band]") {
+    // The pairs that read worst in the scratch scans of round 9 (22 saturator setups squared at
+    // arguments 1, 2, 2.75 and 3.25 per stage). The inflator is not monotone in its own argument:
+    // behind a hard clip at 3.25 it reads worst near argument 2, which the 0.62 fraction covers.
+    const std::vector<PairFamily> worst = {pairOf<true, AT, HC>(),    pairOf<true, AT, WSH>(), pairOf<true, AL, HC>(),
+                                           pairOf<true, AT, INFMQ>(), pairOf<true, TH, HC>(),  pairOf<true, OD, HC>(),
+                                           pairOf<true, INFM, HC>(),  pairOf<true, HC, INFM>()};
+    runOwnLimits("fractions of the limits", worst, {{1.0f, 0.62f}, {0.85f, 1.0f}, {0.85f, 0.85f}});
+}
+
+TEST_CASE("multi-shaper grid: a folder, a staircase or a drawn curve next to a saturator is rejected (D-211)",
+          "[aliasing][kick-band]") {
+    using Partners = TL<HC, TH, OD, D5, INFM>;
+    runRejectionPins("non-saturator and saturator, both orders",
+                     matrix<false>(NonSaturators{}, Partners{}) + matrix<false>(Partners{}, NonSaturators{}));
+}
+
+TEST_CASE("multi-shaper grid: folders, staircases and drawn curves next to each other are rejected (D-211)",
+          "[aliasing][kick-band]") {
+    using Cross = TL<SF, WF0, BC, BC2, DR, DRK<kZigzag3>, DRK<kRampStaircase>>;
+    runRejectionPins("non-saturator pairs",
+                     matrix<false>(Cross{}, Cross{}) +
+                         std::vector<PairFamily>{pairOf<false, WF, WF>(), pairOf<false, WF1, WF1>(),
+                                                 pairOf<false, BC16, BC16>(), pairOf<false, BC4, BC4>(),
+                                                 pairOf<false, BC, BC16>(), pairOf<false, BC16, BC>(),
+                                                 pairOf<false, DRK<kZigzag1>, DRK<kZigzag1>>(),
+                                                 pairOf<false, DRK<kDeadZone>, DRK<kDeadZone>>(),
+                                                 pairOf<false, DRK<kTriangleFold>, DRK<kTriangleFold>>(),
+                                                 pairOf<false, DRK<kFold>, DRK<kFold>>(),
+                                                 pairOf<false, DRK<kTriangleFold>, WF0>(),
+                                                 pairOf<false, WF0, DRK<kTriangleFold>>()});
+}
+
+TEST_CASE("multi-shaper grid: alone, a folder, a staircase or a drawn curve keeps the single-shaper policy (D-211)",
+          "[aliasing][kick-band]") {
+    checkAloneAccepted(NonSaturators{});
+}
+
+TEST_CASE("multi-shaper grid: the layouts the round-8 review found over the margin are rejected (D-210, D-211)",
+          "[aliasing][kick-band]") {
+    // Each of these was accepted by the D-190 rule (two outside, largest argument at or under 3.25,
+    // FIR 8x). The readings are the review's, reproduced with the grid's method in round 9.
+    struct Miss {
+        const char* what;
+        GroupLayoutCheck lc;
+    };
+    const Miss misses[] = {
+        // The second stage at its own limit behind a first stage that lowers the level (D-210 a).
+        {"[wavefolder softness 0.25 at 3.25, the same at 3.714]: -76.8 dBFS", checkPair<WF0, WF0>(3.25f, 3.714f)},
+        {"[wavefolder softness 1 at 3.25, hard clip at 6.5]: -80.3 dBFS", checkPair<WF1, HC>(3.25f, 6.5f)},
+        {"[wavefolder at 3.25, wavefolder at 4.334]: -83.9 dBFS", checkPair<WF, WF>(3.25f, 4.334f)},
+        // Drawn curves: the slope bounds neither the folds nor the kinks (D-210 b).
+        {"[zigzag slope 1 at 1.95, hard clip at 52]: -31.5 dBFS", checkPair<DRK<kZigzag1>, HC>(1.95f, 52.0f)},
+        {"[zigzag slope 3 at 1.083, the same at 2.889]: -33.0 dBFS",
+         checkPair<DRK<kZigzag3>, DRK<kZigzag3>>(1.083f, 2.889f)},
+        {"[zigzag slope 1 at 3.25, tanh at 52]: -46.4 dBFS", checkPair<DRK<kZigzag1>, TH>(3.25f, 52.0f)},
+        {"[triangle fold at 1.082, the same at 2.165]: -45.1 dBFS",
+         checkPair<DRK<kTriangleFold>, DRK<kTriangleFold>>(1.082f, 2.165f)},
+        {"[triangle fold at 1.082, wavefolder softness 0.25 at 6.65]: -53.9 dBFS",
+         checkPair<DRK<kTriangleFold>, WF0>(1.082f, 6.65f)},
+        {"[hard clip at 3.25, zigzag slope 3 at 0.867]: -65.8 dBFS", checkPair<HC, DRK<kZigzag3>>(3.25f, 0.867f)},
+        {"[hard clip at 3.25, ramp staircase at 0.812]: -69.0 dBFS", checkPair<HC, DRK<kRampStaircase>>(3.25f, 0.812f)},
+        {"[hard clip at 3.25, triangle fold at 0.866]: -69.0 dBFS", checkPair<HC, DRK<kTriangleFold>>(3.25f, 0.866f)},
+        // The reverse order of the parameter variants (D-210 c).
+        {"[hard clip at 3.25, wavefolder softness 0.25 at 3.25]: -82.3 dBFS", checkPair<HC, WF0>(3.25f, 3.25f)},
+        {"[bitcrusher 8 bit at 3.25, wavefolder softness 0.25 at 3.25]: -82.3 dBFS", checkPair<BC, WF0>(3.25f, 3.25f)},
+        {"[bitcrusher 16 bit at 3.25, wavefolder softness 0.25 at 3.25]: -82.3 dBFS", checkPair<BC16, WF0>(3.25f, 3.25f)},
+    };
+    for (const Miss& m : misses) {
+        INFO(m.what);
+        CHECK(m.lc.shapersOutsideLinearRange == 2);
+        CHECK_FALSE(m.lc.supported());
+        CHECK(m.lc.reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    }
+}
+
+// ---- D-213 (PR #7 round 9): at most one shape with a corner ----
+
+TEST_CASE("multi-shaper grid: two shapes with a corner next to each other are rejected (D-213)",
+          "[aliasing][kick-band]") {
+    using Corners = TL<HC, WSH, INF0, INFPH, INFMH, INFMQ>;
+    runRejectionPins("corner pairs", matrix<false>(Corners{}, Corners{}));
+}
+
+TEST_CASE("multi-shaper grid: the corner pairs the round-9 scans found over the margin are rejected (D-213)",
+          "[aliasing][kick-band]") {
+    // Each of these has two shapers outside their linear range, both monotone saturators at
+    // second-order ADAA, and the largest argument at 3.25: the rule of D-210 to D-212 accepted
+    // them. Readings: the round-9 scratch scans, the grid's method, FIR 8x.
+    struct Miss {
+        const char* what;
+        GroupLayoutCheck lc;
+    };
+    const Miss misses[] = {
+        {"[hard clip at 3.25, hard clip at 1.035]: -82.0 dBFS", checkPair<HC, HC>(3.25f, 1.035f)},
+        {"[hard clip at 3.25, hard clip at 1.05]: -82.3 dBFS", checkPair<HC, HC>(3.25f, 1.05f)},
+        {"[hard clip at 3.25, hard clip at 1.02]: -82.7 dBFS", checkPair<HC, HC>(3.25f, 1.02f)},
+        {"[hard clip at 3.25, waveshaper hard clip at 1.05]: -82.3 dBFS", checkPair<HC, WSH>(3.25f, 1.05f)},
+        {"[hard clip at 3.25, inflator at 0 % effect at 1.05]: -82.3 dBFS", checkPair<HC, INF0>(3.25f, 1.05f)},
+        // Inside the margin, rejected with the class: a corner pair by its shape.
+        {"[hard clip at 3.25, inflator -50 at 25 % effect at 1.05]: -84.5 dBFS", checkPair<HC, INFMQ>(3.25f, 1.05f)},
+    };
+    for (const Miss& m : misses) {
+        INFO(m.what);
+        CHECK(m.lc.shapersOutsideLinearRange == 2);
+        CHECK_FALSE(m.lc.supported());
+        CHECK(m.lc.reason == GroupLayoutReason::SeveralNonlinearAboveLimit);
+    }
+}
+
+TEST_CASE("multi-shaper grid: a hard clip just past its corner behind a smooth or flat-topped stage (D-213)",
+          "[aliasing][sweep][kick-band]") {
+    // The first stage at its own limit, the hard clip (or the waveshaper's) 2, 3.5 and 7.5 % past the
+    // level that reaches it: the band where two corner shapes read worst.
+    runKnees("a hard clip past its corner",
+             matrix<true>(TL<TH, AT, OD, D5, CU, HS, INFM>{}, TL<HC>{}) + std::vector<PairFamily>{pairOf<true, AL, WSH>()},
+             {{0.0f, 1.02f}, {0.0f, 1.035f}, {0.0f, 1.075f}});
+}
+
+TEST_CASE("multi-shaper grid: a knee shape just past its knee behind a hard clip, and the reverse (D-213)",
+          "[aliasing][sweep][kick-band]") {
+    // A cubic, a half-sine and the inflator at 100 % effect meet their flat top with slope 0 (no
+    // corner): 2, 3.5 and 7.5 % past the knee behind a hard clip at 3.25.
+    runKnees("a knee shape past its knee behind a hard clip", matrix<true>(TL<HC>{}, TL<CU, HS, INFM, INFP>{}),
+             {{0.0f, 1.02f}, {0.0f, 1.035f}, {0.0f, 1.075f}});
+    // The first stage 5 % past its own corner or knee, the second stage at argument 3.25.
+    runKnees("the first stage past its knee",
+             {pairOf<true, HC, TH>(), pairOf<true, HC, AT>(), pairOf<true, CU, HC>(), pairOf<true, HS, HC>(),
+              pairOf<true, CU, TH>()},
+             {{1.05f, 3.25f}});
 }
