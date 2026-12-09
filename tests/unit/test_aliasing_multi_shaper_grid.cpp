@@ -18,6 +18,10 @@
 // the worst below -83 dBFS. A family rejected at every drive is checked for its reason only.
 // Points are measured on worker threads (the shared Catch2 state is touched only on the calling
 // thread, after the join), so the grid fits the CI time limits under the sanitizers too.
+// D-215: in a group without a DC blocker each tone runs 4096 settle samples before the analysed
+// frame (32768 before round 9). Such a group has a finite memory, so the frame is the same to
+// the bit; "the analysed frame does not depend on the settle length" proves it against the
+// earlier length. A group with a DC blocker (a diode or a drawn curve) keeps 32768.
 //
 // D-210 and D-211 (PR #7 round 9) add, below the families above:
 //  - OWN LIMITS: every ordered pair of the monotone saturators (hard clip, tanh, cubic, overdrive,
@@ -56,6 +60,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -63,6 +68,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace km::dsp;
@@ -71,7 +77,18 @@ namespace {
 
 constexpr double kSr = 48000.0;
 constexpr std::size_t kFrame = 16384;
-constexpr std::size_t kSettle = 32768;
+// Settle run before the analysed frame (D-215). A group whose stages are all odd shapes holds
+// only FIR half-bands and ADAA shapers: a finite memory (the FIR round trip plus two samples of
+// ADAA, far under 4096 base-rate samples), and renderTone() aligns the tone's phase to the frame
+// start, so every settle at or above that memory gives the same frame to the bit. 4096 keeps
+// the frame on a block boundary. An asymmetric stage (diode, drawn curve) is followed by a DC
+// blocker, a one-pole with an infinite memory: such a group keeps the settle it always had.
+constexpr std::size_t kSettleFiniteMemory = 4096;
+constexpr std::size_t kSettleLong = 32768; // every group before D-215; groups with a DC blocker since
+template <typename G>
+constexpr std::size_t settleFor() {
+    return G::kHasDcBlocker ? kSettleLong : kSettleFiniteMemory;
+}
 constexpr std::size_t kBlock = 4096;
 constexpr double kReferenceLimit = -80.0;
 constexpr double kMarginLimit = -83.0; // D-190: 3 dB of margin under the gate
@@ -206,6 +223,21 @@ struct DRK {
     static void set(Stage& s, Curves& c, int i) { s.setSource(c.at(i, Kind)); }
 };
 
+/// Renders a full-scale sine on analysis bin `bin` through g after reset(): `settle` samples,
+/// then the analysed frame at x.data() + settle. The tone is periodic in kFrame and its phase is
+/// 0 at the frame start whatever the settle, so the frame's input samples do not depend on it.
+/// With settle a multiple of kFrame this is the tone the grid used before D-215.
+template <typename G>
+void renderTone(G& g, std::size_t bin, std::size_t settle, std::vector<float>& x) {
+    x.resize(settle + kFrame);
+    const std::size_t phase0 = (kFrame - settle % kFrame) % kFrame;
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
+                                           static_cast<double>((i + phase0) % kFrame) / static_cast<double>(kFrame)));
+    g.reset();
+    for (std::size_t i = 0; i < x.size(); i += kBlock) g.process(x.data() + i, std::min(kBlock, x.size() - i));
+}
+
 /// One measured point.
 struct Point {
     std::string family;
@@ -265,14 +297,10 @@ Family fam(std::string name, std::array<float, sizeof...(Sp)> fixed) {
         g->prepare(kSr, static_cast<int>(kBlock), s);
         p.preparedFactor = g->oversampler().factor();
         p.referenceFir = g->oversampler().filter() == OversamplingFilter::ReferenceFir;
-        std::vector<float> x(kSettle + kFrame);
+        std::vector<float> x;
         for (std::size_t bin : kickBandBins()) {
-            for (std::size_t i = 0; i < x.size(); ++i)
-                x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                                   static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-            g->reset();
-            for (std::size_t i = 0; i < x.size(); i += kBlock) g->process(x.data() + i, std::min(kBlock, x.size() - i));
-            const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+            renderTone(*g, bin, settleFor<G>(), x);
+            const double a = km::test::aliasedEnergyDbfs(x.data() + settleFor<G>(), kFrame, bin, kSr);
             if (!(a < kReferenceLimit)) ++p.tonesOverGate;
             if (a > p.worstDb) {
                 p.worstDb = a;
@@ -748,6 +776,84 @@ TEST_CASE("multi-shaper grid: clipper-interleaved three- and four-shaper familie
              all<TH, TH, TH, TH>("[tanh d] x4"), all<WSA, HC, TH, HC>("[waveshaper atan d, hard clip d, tanh d, hard clip d]"),
              all<OD, HC, OD, HC>("[overdrive d, hard clip d, overdrive d, hard clip d]"),
              all<D5, HC, D5, HC>("[diode 0.5 d, hard clip d, diode 0.5 d, hard clip d]")});
+}
+
+// ---- D-215: the settle length ----
+
+/// Number of kick-band tones whose analysed frame differs in any bit between the short settle
+/// and the long one every group had before round 9, for the group [Sp...] (no DC blocker) at
+/// `drives`, prepared as the grid prepares it (the policy's reference settings; a rejected layout
+/// gets the fail-safe 16x). Every third tone and the last one: a finite memory does not depend
+/// on the tone (the worst reading of all 625 grid points was compared once, bit for bit, D-215).
+template <typename... Sp>
+int tonesDependingOnSettle(std::array<float, sizeof...(Sp)> drives) {
+    using G = NonlinearStage<typename Sp::Stage...>;
+    static_assert(settleFor<G>() == kSettleFiniteMemory, "the proof is for groups without a DC blocker");
+    Curves c;
+    auto g = std::make_unique<G>();
+    setAll<Sp...>(*g, 0.0f, c, drives, std::index_sequence_for<Sp...>{});
+    g->prepare(kSr, static_cast<int>(kBlock), g->qualitySettingsForStages(RenderQuality::Reference));
+    std::vector<float> now, before;
+    int differing = 0;
+    const std::vector<std::size_t> bins = kickBandBins();
+    for (std::size_t k = 0; k < bins.size(); ++k) {
+        if (k % 3 != 0 && k + 1 != bins.size()) continue;
+        const std::size_t bin = bins[k];
+        renderTone(*g, bin, kSettleFiniteMemory, now);
+        renderTone(*g, bin, kSettleLong, before);
+        if (std::memcmp(now.data() + kSettleFiniteMemory, before.data() + kSettleLong, kFrame * sizeof(float)) != 0)
+            ++differing;
+    }
+    return differing;
+}
+
+TEST_CASE("multi-shaper grid: the analysed frame does not depend on the settle length (D-215)",
+          "[aliasing][sweep][kick-band]") {
+    // A group with a diode or a drawn curve has a DC blocker and keeps the long settle.
+    static_assert(settleFor<NonlinearStage<D5::Stage, TH::Stage>>() == kSettleLong);
+    static_assert(settleFor<NonlinearStage<HC::Stage, D1::Stage>>() == kSettleLong);
+    static_assert(settleFor<NonlinearStage<DR::Stage>>() == kSettleLong);
+    static_assert(settleFor<NonlinearStage<TH::Stage, DRK<kZigzag3>::Stage>>() == kSettleLong);
+    static_assert(settleFor<NonlinearStage<TH::Stage, HC::Stage>>() == kSettleFiniteMemory);
+    // Every odd shape and both reference factors the grid prepares: saturator pairs at their
+    // limits and at the worst knee, each remaining saturator, folders and staircases far above
+    // the limit, three and four stages, and rejected layouts (fail-safe FIR 16x).
+    const std::vector<std::pair<const char*, int (*)()>> cases = {
+        {"[AT, HC] at 3.25 and 3.25", [] { return tonesDependingOnSettle<AT, HC>({3.25f, 3.25f}); }},
+        {"[INFM, HC] at 2.5 and 1.035", [] { return tonesDependingOnSettle<INFM, HC>({2.5f, 1.035f}); }},
+        {"[CU, HS] at 2 and 3.25", [] { return tonesDependingOnSettle<CU, HS>({2.0f, 3.25f}); }},
+        {"[WST, WSA] at 3.25 and 3.25", [] { return tonesDependingOnSettle<WST, WSA>({3.25f, 3.25f}); }},
+        {"[WSL, WSC] at 3.25 and 2", [] { return tonesDependingOnSettle<WSL, WSC>({3.25f, 2.0f}); }},
+        {"[INFP, WSH] at 1.5 and 0.9", [] { return tonesDependingOnSettle<INFP, WSH>({1.5f, 0.9f}); }},
+        {"[INF, INFMH] at 2 and 0.5", [] { return tonesDependingOnSettle<INF, INFMH>({2.0f, 0.5f}); }},
+        {"[OD, AL] at 0.8 and 3.25", [] { return tonesDependingOnSettle<OD, AL>({0.8f, 3.25f}); }},
+        {"[HC] at 16", [] { return tonesDependingOnSettle<HC>({16.0f}); }},
+        {"[WF0] at 16", [] { return tonesDependingOnSettle<WF0>({16.0f}); }},
+        {"[SF] at 8", [] { return tonesDependingOnSettle<SF>({8.0f}); }},
+        {"[BC4] at 4", [] { return tonesDependingOnSettle<BC4>({4.0f}); }},
+        {"[WF] at 3.25, [WF1] at 16", [] {
+             return tonesDependingOnSettle<WF>({3.25f}) + tonesDependingOnSettle<WF1>({16.0f});
+         }},
+        {"[BC] at 16, [BC16] at 16, [BC2] at 2", [] {
+             return tonesDependingOnSettle<BC>({16.0f}) + tonesDependingOnSettle<BC16>({16.0f}) +
+                    tonesDependingOnSettle<BC2>({2.0f});
+         }},
+        {"[TH, HC, AT, HC] at 3, 0.2, 3 and 0.2", [] {
+             return tonesDependingOnSettle<TH, HC, AT, HC>({3.0f, 0.2f, 3.0f, 0.2f});
+         }},
+        {"[TH, HC, TH] at 3, 0.25 and 3", [] { return tonesDependingOnSettle<TH, HC, TH>({3.0f, 0.25f, 3.0f}); }},
+        {"[HC, HC] at 3.25 and 3.25, rejected", [] { return tonesDependingOnSettle<HC, HC>({3.25f, 3.25f}); }},
+        {"[WF, BC] at 3.25 and 2, rejected", [] { return tonesDependingOnSettle<WF, BC>({3.25f, 2.0f}); }},
+        {"[SF, WF0] at 3.25 and 3.25, rejected", [] { return tonesDependingOnSettle<SF, WF0>({3.25f, 3.25f}); }},
+        {"[TH, TH, TH] at 3.25, rejected", [] { return tonesDependingOnSettle<TH, TH, TH>({3.25f, 3.25f, 3.25f}); }},
+    };
+    std::vector<int> differing(cases.size(), -1);
+    onWorkers(cases.size(), [&](std::size_t i) { differing[i] = cases[i].second(); });
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        INFO(cases[i].first << ": tones whose frame differs between a settle of " << kSettleFiniteMemory
+                            << " and of " << kSettleLong << " samples");
+        CHECK(differing[i] == 0);
+    }
 }
 
 // ---- D-210, D-211 (PR #7 round 9) ----
