@@ -3,6 +3,8 @@ add_library(km_dsp STATIC
     Envelope.cpp
     Oscillator.cpp
     Oversampler.cpp
+    Wavetable.cpp
+    WavetableOscillator.cpp
     # P3 SIMD layer and linear colour blocks (DECISIONS D-050 to D-056).
     Simd.cpp
     AllpassDisperser.cpp
