@@ -6,9 +6,14 @@
 // Band limit: no harmonic above fStop(fs) = max(fs / 2, min(fs - 20 kHz, 28 kHz)), so at 44.1 and
 // 48 kHz content beyond Nyquist folds to 20 to 24 kHz only (as the P1-DSP-004 kernel), and at
 // 88.2 kHz and up nothing folds. Each sample crossfades the richest mip level whose top harmonic
-// stays below fStop with the next poorer level, linearly in frequency, so pitch sweeps change the
-// level continuously; harmonics below fStop / sqrt(2) keep unit gain. Table position morphs
-// linearly between adjacent frames. Each level is read with an 8-tap degree-7 B-spline.
+// stays below fStop with the next poorer level of the playback chain, linearly in frequency, so
+// pitch sweeps change the level continuously. A band fades over its level's whole tenure: from
+// K f0 = r fStop (r = K / K_previous, 1 / sqrt(2) for the richest level) to K f0 = fStop.
+// Harmonics below fStop / sqrt(2) keep unit gain, except harmonics 2 to 4 (they start to fade at
+// 0.6 to 0.67 fStop) and harmonics above 861 below f0 = fStop / 1024. The chain skips the stored
+// 4-harmonic level so a square does not sit on its 1.2004 Gibbs peak (h1 + h3 / 3) from fStop / 5
+// to fStop / 4 (D-200). Table position morphs linearly between adjacent frames. Each level is read
+// with an 8-tap degree-7 B-spline.
 //
 // Real time: the table is built elsewhere (Wavetable::build*, off the audio thread) and must not
 // change while process() runs; the oscillator holds a non-owning pointer. process() allocates
@@ -54,18 +59,29 @@ public:
     [[nodiscard]] static double stopFrequencyFor(double sampleRate) noexcept;
 
 private:
-    float renderSample(double dt, float position) noexcept;
+    /// The mip levels one sample reads: `weight` of level `rich` plus (1 - weight) of `poor`.
+    struct Mix {
+        std::size_t rich = 0;
+        std::size_t poor = 0;
+        float weight = 1.0f;
+        bool silent = false;
+        bool single = true; ///< weight is 1: poor is not read
+    };
+
+    Mix selectLevels(double dt) noexcept;
+    float renderSample(double dt, const Mix& mix, float position) noexcept;
     float advancePosition() noexcept;
 
     const Wavetable* table_ = nullptr;
     double sampleRate_ = 48000.0;
     double stopNorm_ = 28000.0 / 48000.0; ///< fStop / fs
+    double invStopNorm_ = 48000.0 / 28000.0;
     double phase_ = 0.0;
     double startPhase_ = 0.0;
     float position_ = 0.0f;
     float positionTarget_ = 0.0f;
     float positionStep_ = 1.0f / 480.0f;
-    std::size_t level_ = 0; ///< search start only; the selected level never depends on it
+    std::size_t level_ = 0; ///< search start (a playback-chain index) only; the result never depends on it
 };
 
 } // namespace km::dsp

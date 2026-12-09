@@ -599,3 +599,125 @@ static void BM_ResonatorBankAudioPath(benchmark::State& state) {
     state.SetItemsProcessed(static_cast<int64_t>(times.size()) * 128);
 }
 BENCHMARK(BM_ResonatorBankAudioPath)->ArgsProduct({{0, 1, 2}, {1, 2}})->Iterations(2)->Unit(benchmark::kMillisecond);
+
+// ---------------------------------------------------------------------------------------------
+// P1-DSP-005 mip-mapped wavetable oscillator (DECISIONS D-200). Tables are plugin-generated:
+// frames morph from a saw to a square, 1024 harmonics each. Playback reads two frames (morph) and
+// up to two mip levels (crossfade) per sample. Percent of one core for 128 samples at 48 kHz:
+// time / 2.667 ms. Kept as one self-contained section (own includes).
+#include "dsp/Wavetable.h"
+#include "dsp/WavetableOscillator.h"
+
+#include <numbers>
+
+namespace {
+
+std::vector<double> wavetableBenchHarmonics(std::size_t frames, std::vector<double>& cosAmp) {
+    constexpr std::size_t kH = km::dsp::Wavetable::kMaxHarmonics;
+    std::vector<double> s(frames * kH);
+    cosAmp.assign(frames * kH, 0.0);
+    for (std::size_t f = 0; f < frames; ++f) {
+        const double u = frames > 1 ? static_cast<double>(f) / static_cast<double>(frames - 1) : 0.0;
+        for (std::size_t k = 1; k <= kH; ++k) {
+            const double saw = -(2.0 / std::numbers::pi) / static_cast<double>(k);
+            const double square = k % 2 == 1 ? (4.0 / std::numbers::pi) / static_cast<double>(k) : 0.0;
+            s[f * kH + k - 1] = (1.0 - u) * saw + u * square;
+        }
+    }
+    return s;
+}
+
+const km::dsp::Wavetable& wavetableBenchTable() {
+    static const km::dsp::Wavetable table = [] {
+        std::vector<double> c;
+        const auto s = wavetableBenchHarmonics(8, c);
+        km::dsp::Wavetable t;
+        t.buildFromHarmonics(s, c, 8);
+        return t;
+    }();
+    return table;
+}
+
+/// The 2 s kick pitch curve of BM_OscillatorKickSweep2s: 5 kHz to 40 Hz in 30 ms, then 40 Hz.
+std::vector<float> wavetableKickCurve() {
+    std::vector<float> f(96000);
+    for (std::size_t i = 0; i < f.size(); ++i) {
+        const double u = std::min(static_cast<double>(i) / 1440.0, 1.0);
+        f[i] = static_cast<float>(40.0 * std::pow(125.0, 1.0 - u));
+    }
+    return f;
+}
+
+} // namespace
+
+// Constant frequency (arg, Hz), position 0.3 (two frames read), 128 samples at 48 kHz.
+static void BM_WavetableOsc(benchmark::State& state) {
+    km::dsp::WavetableOscillator o;
+    o.prepare(48000.0, 128);
+    o.setTable(&wavetableBenchTable());
+    o.setPosition(0.3f);
+    o.noteOn();
+    std::vector<float> buf(128);
+    const auto hz = static_cast<double>(state.range(0));
+    for (auto _ : state) {
+        o.process(hz, buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_WavetableOsc)->Arg(55)->Arg(5000);
+
+// Per-sample frequency and position (automation-lane form), 128-sample blocks walking through the
+// 2 s kick curve while the position sweeps 0 to 1 and back: level and frame change every block.
+static void BM_WavetableOscMorphSweep(benchmark::State& state) {
+    const auto f = wavetableKickCurve();
+    std::vector<float> pos(f.size());
+    for (std::size_t i = 0; i < pos.size(); ++i)
+        pos[i] = 0.5f - 0.5f * static_cast<float>(std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / 24000.0));
+    km::dsp::WavetableOscillator o;
+    o.prepare(48000.0, 128);
+    o.setTable(&wavetableBenchTable());
+    o.noteOn();
+    std::vector<float> buf(128);
+    std::size_t at = 0;
+    for (auto _ : state) {
+        o.process(f.data() + at, pos.data() + at, buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        at = at + 256 < f.size() ? at + 128 : 0;
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_WavetableOscMorphSweep);
+
+// One 2 s kick (per-sample frequency, slewed position 0.5) in 128-sample blocks: the
+// oscillator's share of a background render (budget 60 ms standard, BRIEF 9b).
+static void BM_WavetableOscKickSweep2s(benchmark::State& state) {
+    const auto f = wavetableKickCurve();
+    std::vector<float> buf(f.size());
+    km::dsp::WavetableOscillator o;
+    o.prepare(48000.0, 128);
+    o.setTable(&wavetableBenchTable());
+    o.setPosition(0.5f);
+    for (auto _ : state) {
+        o.noteOn();
+        for (std::size_t i = 0; i < f.size(); i += 128) o.process(f.data() + i, buf.data() + i, 128);
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(f.size()));
+}
+BENCHMARK(BM_WavetableOscKickSweep2s)->Unit(benchmark::kMicrosecond);
+
+// Building the largest table: 64 frames of 1024 harmonics (off the audio thread; part of the
+// 200 ms load and state-restore budget, BRIEF 9b).
+static void BM_WavetableBuild64(benchmark::State& state) {
+    std::vector<double> c;
+    const auto s = wavetableBenchHarmonics(64, c);
+    for (auto _ : state) {
+        km::dsp::Wavetable t;
+        bool ok = t.buildFromHarmonics(s, c, 64);
+        benchmark::DoNotOptimize(ok);
+        benchmark::DoNotOptimize(t.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 64);
+}
+BENCHMARK(BM_WavetableBuild64)->Unit(benchmark::kMillisecond);
