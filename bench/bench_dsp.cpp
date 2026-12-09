@@ -511,6 +511,9 @@ enum Case : int {
     // limit (prepareOwnLimits(), ownLimitCase()): the costliest of every pair family measured.
     kOwnTanhDiodeHalf, kOwnWsTanhWsTanh, kOwnDiodeHalfWsTanh, kOwnWsTanhDiodeHalf, kOwnDiodeQuarterDiodeQuarter,
     kOwnOverdriveDiodeHalf, kOwnAlgebraicDiodeHalf, kOwnAtanTanh, kOwnDiodeHalfTanh, kOwnWsAtanDiodeQuarter,
+    // D-214: the three families that topped the single-thread screen of 27 accepted pairs; at the
+    // limit only (ownLimitOnlyAtLimit()).
+    kOwnInflatorMinusDiodeZero, kOwnInflatorPlusDiodeThreeQuarter, kOwnDiodeQuarterTanh,
     kCaseCount
 };
 
@@ -526,7 +529,8 @@ const char* caseName(int c) {
         "[diode asym 0.5, waveshaper tanh] own limits", "[waveshaper tanh, diode asym 0.5] own limits",
         "[diode asym 0.25, diode asym 0.25] own limits", "[overdrive, diode asym 0.5] own limits",
         "[algebraic, diode asym 0.5] own limits", "[atan, tanh] own limits", "[diode asym 0.5, tanh] own limits",
-        "[waveshaper atan, diode asym 0.25] own limits"};
+        "[waveshaper atan, diode asym 0.25] own limits", "[inflator curve -25, diode asym 0] own limits",
+        "[inflator curve +25, diode asym 0.75] own limits", "[diode asym 0.25, tanh] own limits"};
     return c >= 0 && c < kCaseCount ? names[c] : "?";
 }
 
@@ -722,6 +726,22 @@ struct DiodeQuarterSetup {
     using Fn = shape::Diode;
     static void set(Fn& d) { d.setAsymmetry(0.25); }
 };
+struct DiodeZeroSetup {
+    using Fn = shape::Diode;
+    static void set(Fn& d) { d.setAsymmetry(0.0); }
+};
+struct DiodeThreeQuarterSetup {
+    using Fn = shape::Diode;
+    static void set(Fn& d) { d.setAsymmetry(0.75); }
+};
+struct InflatorMinusSetup {
+    using Fn = shape::Inflator;
+    static void set(Fn& f) { f.setCurve(-0.25); }
+};
+struct InflatorPlusSetup {
+    using Fn = shape::Inflator;
+    static void set(Fn& f) { f.setCurve(0.25); }
+};
 struct WsTanhSetup {
     using Fn = shape::Waveshaper;
     static void set(Fn& w) { w.setCurve(shape::Waveshaper::Curve::Tanh); }
@@ -891,6 +911,10 @@ Prepared prepareCase(int c, double drive, RenderQuality q, int input) {
     case kOwnAtanTanh: return prepareOwnLimits<AtanSetup, TanhSetup>(drive, q, input);
     case kOwnDiodeHalfTanh: return prepareOwnLimits<DiodeHalfSetup, TanhSetup>(drive, q, input);
     case kOwnWsAtanDiodeQuarter: return prepareOwnLimits<WsAtanSetup, DiodeQuarterSetup>(drive, q, input);
+    case kOwnInflatorMinusDiodeZero: return prepareOwnLimits<InflatorMinusSetup, DiodeZeroSetup>(drive, q, input);
+    case kOwnInflatorPlusDiodeThreeQuarter:
+        return prepareOwnLimits<InflatorPlusSetup, DiodeThreeQuarterSetup>(drive, q, input);
+    case kOwnDiodeQuarterTanh: return prepareOwnLimits<DiodeQuarterSetup, TanhSetup>(drive, q, input);
     default: return prepareMixed(drive, q, input);
     }
 }
@@ -923,6 +947,9 @@ bool multiShaperCase(int c) {
 /// two-shaper limit, the corner the grid measures) and index 4 (both at argument 1.5), never at a
 /// rejected drive, so they need no known-over entry and are decided by the share alone.
 bool ownLimitCase(int c) { return c >= kOwnTanhDiodeHalf && c < kCaseCount; }
+/// The D-214 additions run at the limit only (index 2): every own-limit pair measured costs most
+/// there or within its own run-to-run spread of it, and each drive index is 13 more gate cases.
+bool ownLimitOnlyAtLimit(int c) { return c >= kOwnInflatorMinusDiodeZero && c < kCaseCount; }
 
 /// Drive indices registered for a reference case.
 std::vector<int> gateDriveArgs(int c) {
@@ -934,6 +961,7 @@ std::vector<int> gateDriveArgs(int c) {
         d.push_back(4);
     }
     if (ownLimitCase(c)) d = {2, 4};
+    if (ownLimitOnlyAtLimit(c)) d = {2};
     return d;
 }
 
