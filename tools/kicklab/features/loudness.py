@@ -107,7 +107,9 @@ def loudness_features(data: np.ndarray, sr: int) -> dict[str, float]:
 def rms_envelope(x: np.ndarray, sr: int, onset: int, max_ms: float = 2000.0) -> tuple[np.ndarray, np.ndarray]:
     """RMS envelope aligned to the onset: 1 ms hop for the first 50 ms, then 5 ms hop.
 
-    Each value is the RMS over a window of twice the hop centred on its time.
+    Each value is the RMS over a window of twice the hop centred on its time. A NaN or inf sample
+    counts as zero (a dropout), so it changes only the windows that contain it instead of every
+    value after it in the running sum.
 
     Returns
     -------
@@ -119,7 +121,8 @@ def rms_envelope(x: np.ndarray, sr: int, onset: int, max_ms: float = 2000.0) -> 
     coarse = np.arange(ENV_FINE_SPAN_MS, end_ms, ENV_COARSE_HOP_MS)
     times = np.concatenate([fine, coarse])
     hops = np.where(times < ENV_FINE_SPAN_MS, ENV_FINE_HOP_MS, ENV_COARSE_HOP_MS)
-    csum = np.concatenate([[0.0], np.cumsum(np.asarray(x, dtype=np.float64) ** 2)])
+    finite = np.nan_to_num(np.asarray(x, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    csum = np.concatenate([[0.0], np.cumsum(finite**2)])
     centre = onset + times * sr / 1000.0
     half = hops * sr / 1000.0
     lo = np.clip(np.round(centre - half).astype(int), 0, len(x))

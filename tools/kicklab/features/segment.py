@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
+from typing import NamedTuple
 
 import numpy as np
 from scipy.ndimage import uniform_filter1d
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, fftconvolve, sosfiltfilt
 
 from kicklab.features.loudness import power_db
 
@@ -28,11 +30,40 @@ BOUNDARY_AGREE_MS = 40.0
 KNEE_CLEAR_DB = 1.5
 KNEE_WIN_MS = 10.0
 KNEE_MAX_REL = 0.6
+KNEE_STEP_DB = 0.5  # smallest level drop taken for the end of a gated punch layer
+KNEE_STEP_RATIO = 4.0  # and the drop must be this many times the RMS error the fit leaves
+KNEE_STEP_WIN_MS = 25.0  # Hann window of the envelope the drop is read on
+KNEE_STEP_MIN_MS = 35.0  # first frame centre used: the end of the tok is not a boundary
+KNEE_STEP_MIN_FRAMES = 8  # frames wholly on each side of a break
 HOLD_DROP_DB = 6.0
 RELEASE_DROP_DB = 40.0
 HARD_CUT_DB_PER_MS = 1.0
 NATURAL_R2 = 0.9
 NATURAL_HOLD_RATIO = 0.4
+DC_FLAT_REL = 1e-3  # a stretch counts as silent when it stays within -60 dB of the largest excursion
+DC_MIN_MS = 1.0
+DC_MIN_TAIL_MS = 20.0  # at the end of the file: longer than half a cycle of a 25 Hz tail
+DC_INSIDE_REL = 0.25
+DC_AGREE_REL = 0.2
+OFFSET_TAIL_MS = 150.0
+SWEEP_BAND_HZ = (20.0, 300.0)
+SWEEP_MARGIN_MS = 5.0  # crossings this close to the tok are left out (filter ringing of the click)
+SWEEP_MIN_CROSSINGS = 12
+SWEEP_COARSE_ORDER = 4
+SWEEP_COARSE_STEP_MS = 3.0
+SWEEP_FINE_ORDER = 3
+SWEEP_FINE_PRE_MS, SWEEP_FINE_POST_MS = 60.0, 120.0
+SWEEP_FINE_SPAN_MS = 25.0
+SWEEP_CLEAR_RAD = 0.01  # RMS phase error the kink must remove against a smooth curve (no sweep end)
+SWEEP_CLEAR_FILTERED_RAD = 0.03  # the same behind a filter, whose ringing bends a steady track
+SWEEP_CLEAR_RATIO = 5.0  # and that gain must be this many times the error the kink model leaves
+SWEEP_FIT_RAD = 0.1  # largest RMS phase error of the kink model for the track to be trusted
+SWEEP_BAND_F = (
+    9.0  # squared error within 9 / (degrees of freedom) of the minimum: the 3 sigma band of the break
+)
+SWEEP_MAX_WIDTH_MS = 5.0  # furthest break inside that band for the answer to count
+SWEEP_CAPTURE_WIN_MS = 50.0  # window of the spread of the limited track: a cycle of a 20 Hz tone
+SWEEP_CAPTURE_MIN = 0.7  # spread below which the limiter is not held by a tone (tone 0.95, noise 0.1)
 
 
 @dataclass
@@ -62,9 +93,77 @@ class Segments:
         return {f"seg_{k}": v for k, v in out.items()}
 
 
+def sanitise(x: np.ndarray, sr: int) -> np.ndarray:
+    """``x`` without non-finite samples and without a constant offset (the input is not modified).
+
+    A NaN or inf sample is a dropout: it becomes zero instead of poisoning every running sum. A
+    constant (DC) offset is only observable where the file is silent, so it is measured there: on
+    the silent lead (the samples before the first excursion larger than -60 dB of the largest one)
+    or, when the file starts on the kick, on a silent stretch of at least 20 ms at the very end. A
+    flat stretch at the very top or bottom of the signal range is the plateau of a clipped wave and
+    is not taken for an offset. A file with no silent stretch gets the whole-cycle mean of its end
+    when that reading is stable (see :func:`_steady_offset`) and is otherwise returned with its
+    finite samples unchanged. The offset is never estimated from the mean of the file, which is
+    biased by the partial cycles of a short low tone.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Mono signal.
+    sr : int
+        Sample rate in Hz.
+
+    Returns
+    -------
+    np.ndarray
+        Float64 signal of the same length.
+    """
+    y = np.asarray(x, dtype=np.float64)
+    finite = np.isfinite(y)
+    if not finite.any():
+        return np.zeros(len(y))
+    if finite.all() and (len(y) == 0 or y[0] == 0.0):
+        return y  # the common case: nothing to repair
+    vals = np.where(finite, y, np.nan)
+    dc = 0.0
+    for seq, min_ms in ((vals, DC_MIN_MS), (vals[::-1], DC_MIN_TAIL_MS)):
+        ref = seq[np.isfinite(seq)][0]
+        diff = np.where(np.isfinite(seq), seq - ref, 0.0)
+        up, down = float(diff.max()), float(-diff.min())
+        moved = np.abs(diff) > DC_FLAT_REL * max(up, down)
+        run = int(np.argmax(moved)) if moved.any() else len(seq)
+        # the level of a silent stretch lies inside the range of the signal; a level at its very
+        # top or bottom is the plateau of a clipped wave, not an offset
+        inside = min(up, down) >= DC_INSIDE_REL * max(up, down)
+        if run >= max(int(min_ms * sr / 1000), 2) and inside and np.isfinite(seq[:run]).any():
+            dc = float(np.nanmean(seq[:run]))
+            break
+    else:
+        dc = _steady_offset(np.where(finite, y, 0.0), sr)
+    return np.where(finite, y - dc, 0.0)
+
+
+def _steady_offset(y: np.ndarray, sr: int) -> float:
+    """Offset of a file with no silent stretch, or 0 when it cannot be told from the signal.
+
+    The mean over whole cycles of the last 150 ms (see :func:`_tail_offset`) is the offset plus a
+    small share of the level there (a decaying tone does not cancel exactly over a cycle). The same
+    reading on the 150 ms before must agree within 20 %: an offset is the same in both, while the
+    share of a decaying level is not.
+    """
+    n = int(OFFSET_TAIL_MS * sr / 1000)
+    if len(y) < 2 * n:
+        return 0.0
+    late, early = _tail_offset(y, sr), _tail_offset(y[:-n], sr)
+    if abs(late) > DC_FLAT_REL * (y.max() - y.min()) and abs(late - early) <= DC_AGREE_REL * abs(late):
+        return late
+    return 0.0
+
+
 def frame_rms_db(x: np.ndarray, hop: int, win: int) -> np.ndarray:
-    """RMS in dB of frames starting at ``k * hop`` (window ``win``)."""
-    csum = np.concatenate([[0.0], np.cumsum(x.astype(np.float64) ** 2)])
+    """RMS in dB of frames starting at ``k * hop`` (window ``win``); a NaN or inf sample counts as zero."""
+    finite = np.nan_to_num(np.asarray(x, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    csum = np.concatenate([[0.0], np.cumsum(finite**2)])
     starts = np.arange(0, max(len(x) - 1, 1), hop)
     ends = np.minimum(starts + win, len(x))
     return power_db((csum[ends] - csum[starts]) / np.maximum(ends - starts, 1))
@@ -183,18 +282,422 @@ def _broken_stick(t: np.ndarray, y: np.ndarray) -> tuple[float, float]:
     return float(t[best_k]), (clarity if best_c > 0 else 0.0)
 
 
+def drop_envelope(x: np.ndarray, sr: int, onset: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Envelope for :func:`level_drop`: Hann-weighted power in dB every 1 ms after the onset.
+
+    The 10 ms rectangular window of the knee envelope ripples by about 0.7 dB RMS on a 45 Hz tone
+    (it is shorter than a cycle), which hides drops below 3 dB. A 25 ms Hann window leaves less
+    than 0.1 dB of ripple from 40 Hz up.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Mono signal (finite samples).
+    sr : int
+        Sample rate in Hz.
+    onset : int
+        Onset sample.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray, np.ndarray]
+        Frame centre times (ms after the onset), level in dB and ``share``: the part of the window
+        weight that lies after a break placed ``r`` frames before the frame centre, for
+        ``r = -(h - 1) .. (h - 1)`` with ``h`` the half window in frames. All empty when the signal
+        is shorter than the window.
+    """
+    ms = sr / 1000.0
+    hop, n = int(ms), int(KNEE_STEP_WIN_MS * ms)
+    seg = np.asarray(x[onset : onset + int((BOUNDARY_MAX_MS + KNEE_STEP_WIN_MS) * ms)], dtype=np.float64)
+    if len(seg) < n or n < 4:
+        return np.zeros(0), np.zeros(0), np.zeros(0)
+    window = np.hanning(n + 2)[1:-1]
+    window /= window.sum()
+    power = np.maximum(fftconvolve(seg**2, window, mode="valid")[::hop], 0.0)
+    t = (np.arange(len(power)) * hop + n / 2) / ms
+    half = int(np.ceil(n / (2 * hop)))
+    r = np.arange(-(half - 1), half)
+    cum = np.concatenate([[0.0], np.cumsum(window)])
+    share = 1.0 - cum[np.clip(n // 2 - r * hop, 0, n)]
+    return t, power_db(power), share
+
+
+def level_drop(
+    t: np.ndarray, y: np.ndarray, share: np.ndarray, latest_ms: float
+) -> tuple[float, float, float]:
+    """Level drop of a dB envelope: ``(time_ms, drop_db, residual_rms_db)``.
+
+    The model is a gated punch layer: one straight line in dB before the break ``T``, another one
+    after it, and no continuity between them. Both lines are fitted on the frames whose window
+    lies wholly on one side; a frame that straddles the break is predicted, with no free
+    parameter, as the mix of the two powers in the proportion ``share`` of its window weight on
+    each side. That is exact for a level step of any size, where a ramp in dB lands late on a
+    large step. The break with the smallest squared error wins. An envelope with a corner and no
+    drop (two slopes, a hold and a release) reads a drop near 0.
+
+    Parameters
+    ----------
+    t : np.ndarray
+        Frame centre times in ms (ascending, evenly spaced).
+    y : np.ndarray
+        Envelope in dB at those times.
+    share : np.ndarray
+        Window weight after a break, from :func:`drop_envelope`.
+    latest_ms : float
+        Latest break tried: the last drop of an envelope is its gate release, not a boundary.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        Break time, drop in dB at the break (positive when the level falls) and RMS error of the
+        model in dB over all frames. The drop is 0 when no break leaves 8 frames on each side.
+    """
+    half = (len(share) + 1) // 2
+    k = np.arange(half + KNEE_STEP_MIN_FRAMES - 1, len(t) - half - KNEE_STEP_MIN_FRAMES + 1)
+    k = k[t[k] <= latest_ms] if len(k) else k
+    if len(k) == 0:
+        return (float(t[-1]) if len(t) else 0.0), 0.0, 0.0
+    u = t - t[0]
+    sums = [np.concatenate([[0.0], np.cumsum(v)]) for v in (np.ones_like(u), u, y, u * u, u * y, y * y)]
+
+    def line(lo: np.ndarray, hi: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Least-squares line through frames ``lo`` to ``hi - 1``: intercept, slope, squared error."""
+        m, su, sy, suu, suy, syy = (c[hi] - c[lo] for c in sums)
+        slope = (m * suy - su * sy) / (m * suu - su * su)
+        icpt = (sy - slope * su) / m
+        return icpt, slope, np.maximum(syy - icpt * sy - slope * suy, 0.0)
+
+    a1, b1, e1 = line(np.zeros_like(k), k - half + 1)
+    a2, b2, e2 = line(k + half, np.full_like(k, len(t)))
+    idx = k[:, None] + np.arange(-(half - 1), half)[None, :]
+    before = 10.0 ** ((a1[:, None] + b1[:, None] * u[idx]) / 10.0)
+    after = 10.0 ** ((a2[:, None] + b2[:, None] * u[idx]) / 10.0)
+    mixed = power_db((1.0 - share) * before + share * after)
+    sse = e1 + e2 + np.sum((y[idx] - mixed) ** 2, axis=1)
+    i = int(np.argmin(sse))
+    drop = (a1[i] + b1[i] * u[k[i]]) - (a2[i] + b2[i] * u[k[i]])
+    return float(t[k[i]]), float(drop), float(np.sqrt(sse[i] / len(t)))
+
+
+def is_clear_drop(drop_db: float, residual_rms_db: float) -> bool:
+    """Whether a :func:`level_drop` is a real drop: at least 0.5 dB and 4 times the fit error."""
+    return bool(drop_db >= max(KNEE_STEP_DB, KNEE_STEP_RATIO * residual_rms_db))
+
+
+def _zero_crossings(y: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
+    """Times (ms, linear interpolation) and directions (+1 rising, -1 falling) of the sign changes."""
+    neg = np.signbit(y)
+    idx = np.nonzero(neg[1:] != neg[:-1])[0]
+    step = y[idx + 1] - y[idx]
+    frac = np.where(step != 0, -y[idx] / np.where(step == 0, 1.0, step), 0.5)
+    return (idx + frac) * 1000.0 / sr, np.where(step > 0, 1.0, -1.0)
+
+
+def _phase_kink_sse(
+    t: np.ndarray, direction: np.ndarray, grid: np.ndarray, order: int, scale_ms: float
+) -> tuple[np.ndarray, float]:
+    """Squared phase error of the "sweep until T, steady after" model for each ``T`` in ``grid``.
+
+    Successive zero crossings are half a cycle apart, so crossing ``k`` has phase ``k * pi``
+    whatever the waveform and its level. A steady tone is a straight line in time; a sweep that
+    ends at ``T`` adds a smooth term in ``h = max(T - t, 0)`` that starts with ``h ** 2`` (the
+    frequency is continuous, its slope is not). A rising/falling offset absorbs an asymmetric
+    waveform. Returns the error per candidate and the error of the straight line alone.
+    """
+    phase = np.pi * np.arange(len(t))
+    base = np.column_stack([np.ones_like(t), t / scale_ms, direction])
+    coef, *_ = np.linalg.lstsq(base, phase, rcond=None)
+    sse_line = float(np.sum((phase - base @ coef) ** 2))
+    sse = np.empty(len(grid))
+    for i, cand in enumerate(grid):
+        h = np.maximum(cand - t, 0.0) / scale_ms
+        basis = np.column_stack([base] + [h**p for p in range(2, 2 + order)])
+        coef, *_ = np.linalg.lstsq(basis, phase, rcond=None)
+        sse[i] = float(np.sum((phase - basis @ coef) ** 2))
+    return sse, sse_line
+
+
+class SweepEnd(NamedTuple):
+    """Result of :func:`sweep_end`."""
+
+    time_ms: float
+    clarity_rad: float
+    fit_rms_rad: float
+    clear: bool
+    width_ms: float = float("nan")
+
+
+def sweep_end(x: np.ndarray, sr: int, onset: int, t_lo_ms: float, t_hi_ms: float) -> SweepEnd:
+    """End of the pitch sweep from the phase of the zero crossings.
+
+    The phase of the zero crossings of the body is fitted with "smooth sweep until ``T``, steady
+    tone after ``T``" (see :func:`_phase_kink_sse`): a coarse scan over the whole range, then a
+    fine scan on the crossings from 60 ms before to 120 ms after the coarse answer. The answer
+    only counts when a kink explains the phase clearly better than a smooth curve with as many
+    terms (see :func:`_is_clear`) and when the minimum of the fine scan is sharp (every break that
+    fits within 3 sigma lies within 5 ms of the answer, see :func:`_fit_sweep_end`): a steady
+    tone, a sweep that is still running at the end of the range and a noisy track are all reported
+    as not clear.
+
+    The crossings do not depend on the level, so a level step, a faint envelope knee or none at
+    all leave the answer where it is. The raw signal is tried first, because it has the most exact
+    crossings. A raw track that is clean (fitted to within 0.01 rad near the answer and over the
+    whole range) settles the question either way. Otherwise the scan is repeated on the body
+    centred on the level its tail oscillates about (an offset that :func:`sanitise` could not
+    measure moves the crossings of a quiet tail, see :func:`_tail_offset`), then on the limited
+    track: the body hard-limited to its sign and only then low-passed at 300 Hz with zero phase
+    (see :func:`hard_limit`). Noise, harmonics and the ringing of a resampler at a level step add
+    crossings to the raw signal; a filter applied to the raw signal would remove them but smear a
+    loud punch across a level step and move the next crossing by milliseconds, while the limiter
+    has thrown the level away before the filter sees it. The limited track is used up to where a
+    tone still holds the limiter (see :func:`capture_end_ms`): after that the crossings are those
+    of the noise floor. It needs a kink three times as large, because the ringing of the filter
+    after the onset bends the phase of a steady tone by up to 0.015 rad.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        Mono signal (finite samples).
+    sr : int
+        Sample rate in Hz.
+    onset : int
+        Onset sample.
+    t_lo_ms, t_hi_ms : float
+        Range searched, in ms after the onset.
+
+    Returns
+    -------
+    SweepEnd
+        ``time_ms``: the sweep end; ``clarity_rad``: the RMS phase error that the kink removes
+        against a smooth curve with the same number of terms (0 for a steady tone, 0 or less for a
+        sweep that is still running at the end of the range); ``fit_rms_rad``: the RMS error left;
+        ``width_ms``: how far from the answer a break can lie and still fit within 3 sigma;
+        ``clear``: whether the answer counts. The time is NaN (clarity 0, not clear) when there
+        are too few crossings.
+    """
+    best = SweepEnd(float("nan"), 0.0, float("nan"), False)
+    seg = np.asarray(x[onset : onset + int((t_hi_ms + 30.0) * sr / 1000)], dtype=np.float64)
+    if len(seg) < int(0.05 * sr) or not np.any(seg):
+        return best
+    for body, min_clarity, t_end_ms in _sweep_views(seg, sr, t_lo_ms, t_hi_ms):
+        t, direction = _zero_crossings(body, sr)
+        keep = (t >= t_lo_ms) & (t <= t_end_ms)
+        if keep.sum() > t_end_ms - t_lo_ms:
+            continue  # more than 500 crossings per second on average: not the track of a kick body
+        when, clarity, fit_rms, track_rms, width = _fit_sweep_end(t[keep], direction[keep])
+        clear = _is_clear(when, clarity, fit_rms, min_clarity) and width <= SWEEP_MAX_WIDTH_MS
+        found = SweepEnd(when, clarity, fit_rms, clear, width)
+        # clean near the answer and over the whole range: a glitch elsewhere (a pair of crossings
+        # added by noise or by the ringing of a resampler) sends the coarse scan to the wrong place
+        raw_is_clean = body is seg and np.isfinite(when) and max(fit_rms, track_rms) <= SWEEP_CLEAR_RAD
+        if found.clear or raw_is_clean:
+            return found
+        if np.isfinite(when) and (not np.isfinite(best.time_ms) or fit_rms < best.fit_rms_rad):
+            best = found
+    return best
+
+
+def _tail_offset(seg: np.ndarray, sr: int) -> float:
+    """Level about which the end of ``seg`` oscillates: its mean over whole cycles.
+
+    A body ``a(t) * w(phase) + c`` crosses the level ``c`` at the same phases whatever ``a(t)``
+    does, and crosses any other level at phases that move when the level changes. ``c`` is read
+    where the body is quietest, at the end: cycles are delimited by the rising crossings of the
+    mid-range level of the last 150 ms, and the mean over whole cycles of a tone is its offset.
+    """
+    tail = seg[-int(OFFSET_TAIL_MS * sr / 1000) :]
+    if len(tail) < 3:
+        return 0.0
+    above = tail > 0.5 * (tail.max() + tail.min())
+    rising = np.nonzero(above[1:] & ~above[:-1])[0] + 1
+    if len(rising) < 3:
+        return 0.0
+    return float(tail[rising[0] : rising[-1]].mean())
+
+
+def hard_limit(y: np.ndarray) -> np.ndarray:
+    """Hard-limited copy of ``y``: +1 or -1 by sign, 0 on digital silence.
+
+    The limiter throws the level away and keeps the zero crossings, so nothing downstream of it
+    can leak a loud stretch into a quiet one. Each sign change is area-sampled (the sample whose
+    cell contains the interpolated crossing gets the mean of the two signs over that cell), which
+    keeps the crossing time to a fraction of a sample once the output is low-passed. A run of two
+    or more samples that are exactly zero is silence and stays 0.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        Signal (finite samples).
+
+    Returns
+    -------
+    np.ndarray
+        Float64 array of the same length with values in [-1, 1].
+    """
+    y = np.asarray(y, dtype=np.float64)
+    neg = np.signbit(y)
+    out = np.where(neg, -1.0, 1.0)
+    idx = np.nonzero(neg[1:] != neg[:-1])[0]
+    if len(idx):
+        step = y[idx + 1] - y[idx]
+        frac = np.where(step != 0, -y[idx] / np.where(step == 0, 1.0, step), 0.5)
+        before = np.where(neg[idx], -1.0, 1.0)
+        np.add.at(out, np.where(frac < 0.5, idx, idx + 1), before * (2.0 * frac - 1.0))
+    zero = y == 0.0
+    if zero.any():
+        out[zero & (np.concatenate([[False], zero[:-1]]) | np.concatenate([zero[1:], [False]]))] = 0.0
+    return out
+
+
+def limited_track(y: np.ndarray, sr: int) -> np.ndarray:
+    """``y`` hard-limited (see :func:`hard_limit`), then low-passed at 300 Hz with zero phase.
+
+    The limited signal is padded with silence, not with a mirror image of itself, so the filter
+    starts and ends at rest and the track carries no edge transient.
+
+    Parameters
+    ----------
+    y : np.ndarray
+        Body of the kick (finite samples).
+    sr : int
+        Sample rate in Hz.
+
+    Returns
+    -------
+    np.ndarray
+        Track of the same length: about full scale where a tone holds the limiter, about a tenth
+        of it on noise.
+    """
+    if len(y) == 0:
+        return np.zeros(0)
+    pad = int(SWEEP_CAPTURE_WIN_MS * sr / 1000)
+    low = butter(4, SWEEP_BAND_HZ[1], btype="low", fs=sr, output="sos")
+    return sosfiltfilt(low, np.pad(hard_limit(y), pad), padtype=None)[pad:-pad]
+
+
+def capture_end_ms(track: np.ndarray, sr: int, t_lo_ms: float, t_hi_ms: float) -> float:
+    """Time until which a :func:`limited_track` is held by a tone.
+
+    A limiter that is captured by a tone puts out a wave of nearly full scale; fed with noise it
+    puts out noise, of which the low-pass keeps about a tenth. The spread (standard deviation over
+    a 50 ms window) of the track therefore tells where the tone sinks into the noise floor, with
+    no reference to the level of either. The crossings after the last held stretch are noise.
+
+    Parameters
+    ----------
+    track : np.ndarray
+        Output of :func:`limited_track`, starting at the onset.
+    sr : int
+        Sample rate in Hz.
+    t_lo_ms, t_hi_ms : float
+        Range searched for the sweep end, in ms after the onset.
+
+    Returns
+    -------
+    float
+        End of the last stretch with a spread of at least 0.7, clipped to the range (``t_lo_ms``
+        when the limiter is never held).
+    """
+    win = max(int(SWEEP_CAPTURE_WIN_MS * sr / 1000), 2)
+    mean = uniform_filter1d(track, size=win, mode="constant")
+    spread = np.sqrt(np.maximum(uniform_filter1d(track**2, size=win, mode="constant") - mean**2, 0.0))
+    held = np.nonzero(spread >= SWEEP_CAPTURE_MIN)[0]
+    if len(held) == 0:
+        return t_lo_ms
+    return float(np.clip((int(held[-1]) + 1) * 1000.0 / sr, t_lo_ms, t_hi_ms))
+
+
+def _sweep_views(
+    seg: np.ndarray, sr: int, t_lo_ms: float, t_hi_ms: float
+) -> Iterator[tuple[np.ndarray, float, float]]:
+    """Versions of the body tried in turn by :func:`sweep_end`: ``(body, clarity needed, range end)``.
+
+    The raw body; the body centred on :func:`_tail_offset` when that offset is not negligible;
+    the :func:`limited_track` of the (centred) body, over the range in which a tone holds the
+    limiter (see :func:`capture_end_ms`).
+    """
+    yield seg, SWEEP_CLEAR_RAD, t_hi_ms
+    offset = _tail_offset(seg, sr)
+    centred = seg
+    if abs(offset) > DC_FLAT_REL * np.abs(seg).max():
+        centred = seg - offset
+        yield centred, SWEEP_CLEAR_RAD, t_hi_ms
+    track = limited_track(centred, sr)
+    yield track, SWEEP_CLEAR_FILTERED_RAD, capture_end_ms(track, sr, t_lo_ms, t_hi_ms)
+
+
+def _is_clear(time_ms: float, clarity_rad: float, fit_rms_rad: float, min_clarity_rad: float) -> bool:
+    """Whether a fitted sweep end is a real kink in a clean phase track.
+
+    The track must be clean (RMS error of the kink model at most 0.1 rad) and the kink must remove
+    at least ``min_clarity_rad`` of RMS error against the smooth curve, and at least five times
+    the error it leaves.
+    """
+    if not np.isfinite(time_ms) or fit_rms_rad > SWEEP_FIT_RAD:
+        return False
+    return bool(clarity_rad >= max(min_clarity_rad, SWEEP_CLEAR_RATIO * fit_rms_rad))
+
+
+def _fit_sweep_end(t: np.ndarray, direction: np.ndarray) -> tuple[float, float, float, float, float]:
+    """Coarse then fine scan of the kink model.
+
+    Returns ``(time_ms, clarity_rad, fit_rms_rad, track_rms_rad, width_ms)``. ``fit_rms_rad`` is
+    the error of the fine model on the crossings around the answer, ``track_rms_rad`` the error of
+    the coarse model on all of them. ``width_ms`` says how sharp the minimum of the fine scan is:
+    the distance from the answer to the furthest break whose squared error is within the 3 sigma
+    band of the smallest one (``1 + 9 / degrees of freedom`` times it). With phase noise the
+    flexible sweep model fits a break one cycle late nearly as well, and the width is then about
+    a cycle; a clean kink has a width under a millisecond.
+    """
+    none = (float("nan"), 0.0, float("nan"), float("nan"), float("inf"))
+    if len(t) < SWEEP_MIN_CROSSINGS:
+        return none
+    grid = np.arange(t[3], t[-4], SWEEP_COARSE_STEP_MS)
+    if len(grid) == 0:
+        return none
+    sse, _ = _phase_kink_sse(t, direction, grid, SWEEP_COARSE_ORDER, 100.0)
+    coarse = float(grid[int(np.argmin(sse))])
+    track_rms = float(np.sqrt(sse.min() / len(t)))
+    local = (t >= coarse - SWEEP_FINE_PRE_MS) & (t <= coarse + SWEEP_FINE_POST_MS)
+    tl, dl = t[local], direction[local]
+    if len(tl) < SWEEP_MIN_CROSSINGS:
+        return none
+    fine = np.arange(max(coarse - SWEEP_FINE_SPAN_MS, tl[2]), min(coarse + SWEEP_FINE_SPAN_MS, tl[-3]), 0.5)
+    if len(fine) == 0:
+        return none
+    sse, _ = _phase_kink_sse(tl, dl, fine, SWEEP_FINE_ORDER, 50.0)
+    k = int(np.argmin(sse))
+    fit_rms = float(np.sqrt(sse[k] / len(tl)))
+    dof = max(len(tl) - (4 + SWEEP_FINE_ORDER), 1)  # offset, slope, direction, sweep terms and the break
+    width = float(np.abs(fine[sse <= sse[k] * (1.0 + SWEEP_BAND_F / dof)] - fine[k]).max())
+    # the same number of terms without a kink: a sweep that is still running, or a steady tone
+    u = (tl - tl.mean()) / 50.0
+    smooth = np.column_stack([np.ones_like(u), u, dl] + [u**p for p in range(2, 2 + SWEEP_FINE_ORDER)])
+    phase = np.pi * np.arange(len(tl))
+    coef, *_ = np.linalg.lstsq(smooth, phase, rcond=None)
+    smooth_rms = float(np.sqrt(np.mean((phase - smooth @ coef) ** 2)))
+    return float(fine[k]), smooth_rms - fit_rms, fit_rms, track_rms, width
+
+
 def segment(x: np.ndarray, sr: int) -> Segments:
     """Segment a mono kick.
 
     The attack is the time until the high-band flux falls below 20 % of its peak; the tok length
-    comes from the high-band envelope (see :func:`_tok`). The punch/tail boundary is the corner of
-    the dB envelope when it has a clear one (broken-stick fit on a 1 ms grid, the decay slowing
-    down within the first 60 % of the analysed range, see :func:`_broken_stick`). Without one it
-    averages the flux criterion (smoothed flux stays below 15 % of its maximum) and the Kneedle
-    knee, or takes the earlier of the two when they are more than 40 ms apart. The gate is measured
-    on the tail: hold time (within 6 dB of the tail maximum), release (from there down 40 dB or to
-    the end) and the linearity of the dB decay.
+    comes from the high-band envelope (see :func:`_tok`). The punch/tail boundary is the end of
+    the pitch sweep when the phase track shows a clear one (see :func:`sweep_end`): the punch is
+    the part that sweeps, and the phase is the only cue that does not depend on the level. Without
+    a clear sweep end it is the envelope corner when it has a clear one: a level drop of at least
+    0.5 dB (the end of a gated punch layer, see :func:`level_drop`) or else a decay that slows down
+    (broken-stick fit on a 1 ms grid, see :func:`_broken_stick`), within the first 60 % of the
+    analysed range. Without either it averages the flux criterion (smoothed flux stays
+    below 15 % of its maximum) and the Kneedle knee, or takes the earlier of the two when they are
+    more than 40 ms apart.
+
+    The gate is measured on the tail: hold time (within 6 dB of the tail maximum), release (from
+    there down 40 dB or to the end) and the linearity of the dB decay. Non-finite samples and a
+    constant offset are removed first (see :func:`sanitise`); sample indices are unchanged.
     """
+    x = sanitise(x, sr)
     onset = find_onset(x)
     ms = sr / 1000.0
     env_hop = int(5 * ms)
@@ -244,7 +747,15 @@ def segment(x: np.ndarray, sr: int) -> Segments:
             b_knee = fine_knee
         else:
             knee_clarity = 0.0
-    if knee_clarity >= KNEE_CLEAR_DB:
+    step_t, step_env, share = drop_envelope(x, sr, onset)
+    step_sel = (step_t >= max(KNEE_STEP_MIN_MS, tok_ms + KNEE_STEP_WIN_MS / 2)) & (step_t <= lim)
+    drop_t, drop_db, drop_rms = level_drop(step_t[step_sel], step_env[step_sel], share, KNEE_MAX_REL * lim)
+    if is_clear_drop(drop_db, drop_rms):
+        b_knee, knee_clarity = drop_t, max(knee_clarity, KNEE_CLEAR_DB)  # a drop is the sharper corner
+    sweep = sweep_end(x, sr, onset, tok_ms + SWEEP_MARGIN_MS, lim)
+    if sweep.clear:
+        combined = sweep.time_ms  # the sweep end does not depend on how large the level change is
+    elif knee_clarity >= KNEE_CLEAR_DB:
         combined = b_knee  # a clear envelope corner beats a flux that is blind to a low pitch sweep ending
     elif abs(b_flux - b_knee) <= BOUNDARY_AGREE_MS:
         combined = 0.5 * (b_flux + b_knee)
