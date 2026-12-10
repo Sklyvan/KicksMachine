@@ -18,10 +18,11 @@
 // the worst below -83 dBFS. A family rejected at every drive is checked for its reason only.
 // Points are measured on worker threads (the shared Catch2 state is touched only on the calling
 // thread, after the join), so the grid fits the CI time limits under the sanitizers too.
-// D-215: in a group without a DC blocker each tone runs 4096 settle samples before the analysed
-// frame (32768 before round 9). Such a group has a finite memory, so the frame is the same to
-// the bit; "the analysed frame does not depend on the settle length" proves it against the
-// earlier length. A group with a DC blocker (a diode or a drawn curve) keeps 32768.
+// D-215 (KickBandTone.h): a group of odd shapes at the reference FIR runs 4096 settle samples
+// before the analysed frame (32768 before round 9). Such a group has a finite memory, so the
+// frame is the same to the bit; "the analysed frame does not depend on the settle length" below
+// proves it against the earlier length, for this file and for test_aliasing_kick_band.cpp. A
+// group with a DC blocker (a diode or a drawn curve) keeps 32768.
 //
 // D-210 and D-211 (PR #7 round 9) add, below the families above:
 //  - OWN LIMITS: every ordered pair of the monotone saturators (hard clip, tanh, cubic, overdrive,
@@ -47,9 +48,11 @@
 //  - KNEES: the accepted pairs with the second stage a few percent past its knee (a hard clip
 //    behind smooth and flat-topped first stages; a cubic, a half-sine or an inflator at 100 %
 //    effect behind a hard clip), and with the first stage a few percent past its own.
+#include "dsp/DcBlocker.h"
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
+#include "KickBandTone.h"
 #include "TestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -77,18 +80,10 @@ namespace {
 
 constexpr double kSr = 48000.0;
 constexpr std::size_t kFrame = 16384;
-// Settle run before the analysed frame (D-215). A group whose stages are all odd shapes holds
-// only FIR half-bands and ADAA shapers: a finite memory (the FIR round trip plus two samples of
-// ADAA, far under 4096 base-rate samples), and renderTone() aligns the tone's phase to the frame
-// start, so every settle at or above that memory gives the same frame to the bit. 4096 keeps
-// the frame on a block boundary. An asymmetric stage (diode, drawn curve) is followed by a DC
-// blocker, a one-pole with an infinite memory: such a group keeps the settle it always had.
-constexpr std::size_t kSettleFiniteMemory = 4096;
-constexpr std::size_t kSettleLong = 32768; // every group before D-215; groups with a DC blocker since
-template <typename G>
-constexpr std::size_t settleFor() {
-    return G::kHasDcBlocker ? kSettleLong : kSettleFiniteMemory;
-}
+// The settle run before the analysed frame: km::test::settleFor() (KickBandTone.h, D-215).
+using km::test::kSettleFiniteMemory;
+using km::test::kSettleLong;
+using km::test::onWorkers; // runs fn(0) to fn(n - 1) on worker threads; fn must not touch Catch2
 constexpr std::size_t kBlock = 4096;
 constexpr double kReferenceLimit = -80.0;
 constexpr double kMarginLimit = -83.0; // D-190: 3 dB of margin under the gate
@@ -223,21 +218,6 @@ struct DRK {
     static void set(Stage& s, Curves& c, int i) { s.setSource(c.at(i, Kind)); }
 };
 
-/// Renders a full-scale sine on analysis bin `bin` through g after reset(): `settle` samples,
-/// then the analysed frame at x.data() + settle. The tone is periodic in kFrame and its phase is
-/// 0 at the frame start whatever the settle, so the frame's input samples do not depend on it.
-/// With settle a multiple of kFrame this is the tone the grid used before D-215.
-template <typename G>
-void renderTone(G& g, std::size_t bin, std::size_t settle, std::vector<float>& x) {
-    x.resize(settle + kFrame);
-    const std::size_t phase0 = (kFrame - settle % kFrame) % kFrame;
-    for (std::size_t i = 0; i < x.size(); ++i)
-        x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                           static_cast<double>((i + phase0) % kFrame) / static_cast<double>(kFrame)));
-    g.reset();
-    for (std::size_t i = 0; i < x.size(); i += kBlock) g.process(x.data() + i, std::min(kBlock, x.size() - i));
-}
-
 /// One measured point.
 struct Point {
     std::string family;
@@ -297,10 +277,11 @@ Family fam(std::string name, std::array<float, sizeof...(Sp)> fixed) {
         g->prepare(kSr, static_cast<int>(kBlock), s);
         p.preparedFactor = g->oversampler().factor();
         p.referenceFir = g->oversampler().filter() == OversamplingFilter::ReferenceFir;
+        const std::size_t settle = km::test::settleFor(*g);
         std::vector<float> x;
         for (std::size_t bin : kickBandBins()) {
-            renderTone(*g, bin, settleFor<G>(), x);
-            const double a = km::test::aliasedEnergyDbfs(x.data() + settleFor<G>(), kFrame, bin, kSr);
+            km::test::renderTone(*g, bin, kFrame, settle, kBlock, x);
+            const double a = km::test::aliasedEnergyDbfs(x.data() + settle, kFrame, bin, kSr);
             if (!(a < kReferenceLimit)) ++p.tonesOverGate;
             if (a > p.worstDb) {
                 p.worstDb = a;
@@ -532,19 +513,6 @@ OwnLimits ownLimits(const PairFamily& f) {
     o.d1 = lastTrue([&](float d) { return f.check(o.d0, d).supported(); });
     o.d1BehindFullScale = lastTrue([&](float d) { return f.behindFullScale(2.0f, d).supported(); });
     return o;
-}
-
-/// Runs fn(0) to fn(n - 1) on worker threads. fn must not touch Catch2.
-template <typename Fn>
-void onWorkers(std::size_t n, Fn fn) {
-    std::atomic<std::size_t> next{0};
-    const unsigned threads = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
-    std::vector<std::thread> pool;
-    for (unsigned t = 0; t < threads; ++t)
-        pool.emplace_back([&] {
-            for (std::size_t j; (j = next.fetch_add(1)) < n;) fn(j);
-        });
-    for (auto& t : pool) t.join();
 }
 
 /// A point of the own-limit grid as fractions of each stage's own limit.
@@ -780,41 +748,104 @@ TEST_CASE("multi-shaper grid: clipper-interleaved three- and four-shaper familie
 
 // ---- D-215: the settle length ----
 
-/// Number of kick-band tones whose analysed frame differs in any bit between the short settle
-/// and the long one every group had before round 9, for the group [Sp...] (no DC blocker) at
-/// `drives`, prepared as the grid prepares it (the policy's reference settings; a rejected layout
-/// gets the fail-safe 16x). Every third tone and the last one: a finite memory does not depend
-/// on the tone (the worst reading of all 625 grid points was compared once, bit for bit, D-215).
-template <typename... Sp>
-int tonesDependingOnSettle(std::array<float, sizeof...(Sp)> drives) {
-    using G = NonlinearStage<typename Sp::Stage...>;
-    static_assert(settleFor<G>() == kSettleFiniteMemory, "the proof is for groups without a DC blocker");
-    Curves c;
-    auto g = std::make_unique<G>();
-    setAll<Sp...>(*g, 0.0f, c, drives, std::index_sequence_for<Sp...>{});
-    g->prepare(kSr, static_cast<int>(kBlock), g->qualitySettingsForStages(RenderQuality::Reference));
+/// Number of tones whose analysed frame differs in any bit between the short settle and the long
+/// one every group had before round 9, for the prepared group g (odd shapes, reference FIR).
+/// Every third tone of `bins` and the last one: a finite memory does not depend on the tone (the
+/// worst reading of all 625 grid points was compared once, bit for bit, D-215). -1 when
+/// settleFor() would not pick the short settle for g.
+template <typename G>
+int tonesDependingOnSettle(G& g, const std::vector<std::size_t>& bins) {
+    static_assert(km::test::onlyOddShapers<G>(), "the proof is for groups of odd shapes");
+    if (km::test::settleFor(g) != kSettleFiniteMemory) return -1;
     std::vector<float> now, before;
     int differing = 0;
-    const std::vector<std::size_t> bins = kickBandBins();
     for (std::size_t k = 0; k < bins.size(); ++k) {
         if (k % 3 != 0 && k + 1 != bins.size()) continue;
         const std::size_t bin = bins[k];
-        renderTone(*g, bin, kSettleFiniteMemory, now);
-        renderTone(*g, bin, kSettleLong, before);
+        km::test::renderTone(g, bin, kFrame, kSettleFiniteMemory, kBlock, now);
+        km::test::renderTone(g, bin, kFrame, kSettleLong, kBlock, before);
         if (std::memcmp(now.data() + kSettleFiniteMemory, before.data() + kSettleLong, kFrame * sizeof(float)) != 0)
             ++differing;
     }
     return differing;
 }
+/// The group [Sp...] at `drives`, prepared as the grid prepares it (the policy's reference
+/// settings; a rejected layout gets the fail-safe 16x), over the kick-band tones.
+template <typename... Sp>
+int tonesDependingOnSettle(std::array<float, sizeof...(Sp)> drives) {
+    using G = NonlinearStage<typename Sp::Stage...>;
+    Curves c;
+    auto g = std::make_unique<G>();
+    setAll<Sp...>(*g, 0.0f, c, drives, std::index_sequence_for<Sp...>{});
+    g->prepare(kSr, static_cast<int>(kBlock), g->qualitySettingsForStages(RenderQuality::Reference));
+    return tonesDependingOnSettle(*g, kickBandBins());
+}
+/// One shaper prepared as the single-shaper sweeps of test_aliasing_kick_band.cpp prepare it:
+/// the drive-only reference settings (FIR 16x above drive 16) when `shapeAware` is false, the
+/// shape-aware ones (FIR 8x for the tanh family, D-121) otherwise; over the kick-band tones and
+/// the 1 to 20 kHz tones of the D-121 ratchet.
+template <typename Sp>
+int singleDependingOnSettle(float drive, bool shapeAware) {
+    using G = NonlinearStage<typename Sp::Stage>;
+    Curves c;
+    auto g = std::make_unique<G>();
+    Sp::set(g->template stage<0>(), c, 0);
+    g->template stage<0>().setDrive(drive);
+    const double d = static_cast<double>(drive);
+    if (shapeAware) g->prepare(kSr, static_cast<int>(kBlock), g->qualitySettingsFor(RenderQuality::Reference, d));
+    else g->prepare(kSr, static_cast<int>(kBlock), RenderQuality::Reference, d);
+    const int kick = tonesDependingOnSettle(*g, kickBandBins());
+    const int wide = tonesDependingOnSettle(*g, km::test::sweepBins(kSr, kFrame));
+    return kick < 0 || wide < 0 ? -1 : kick + wide;
+}
+/// Number of tones (every third kick-band tone and the last) whose reading from
+/// km::test::aliasedPerTone(), which renders on worker threads through copies of g, differs in
+/// any bit from the loop every sweep of test_aliasing_kick_band.cpp ran before D-215: the one
+/// group g, tone after tone, on the calling thread. g is prepared; it renders the serial pass
+/// first, so its copies start from a used group, as they do in a sweep.
+template <typename G>
+int tonesDependingOnWorkers(G& g) {
+    static_assert(std::is_copy_constructible_v<G>, "a group that cannot be copied never leaves the calling thread");
+    std::vector<std::size_t> bins;
+    const std::vector<std::size_t> all = kickBandBins();
+    for (std::size_t k = 0; k < all.size(); ++k)
+        if (k % 3 == 0 || k + 1 == all.size()) bins.push_back(all[k]);
+    const std::size_t settle = km::test::settleFor(g);
+    std::vector<float> x;
+    std::vector<double> serial(bins.size());
+    for (std::size_t k = 0; k < bins.size(); ++k) {
+        km::test::renderTone(g, bins[k], kFrame, settle, kBlock, x);
+        serial[k] = km::test::aliasedEnergyDbfs(x.data() + settle, kFrame, bins[k], kSr);
+    }
+    const std::vector<double> workers = km::test::aliasedPerTone(g, bins, kFrame, kBlock, kSr);
+    int differing = 0;
+    for (std::size_t k = 0; k < bins.size(); ++k)
+        if (std::memcmp(&serial[k], &workers[k], sizeof(double)) != 0) ++differing;
+    return differing;
+}
 
 TEST_CASE("multi-shaper grid: the analysed frame does not depend on the settle length (D-215)",
           "[aliasing][sweep][kick-band]") {
-    // A group with a diode or a drawn curve has a DC blocker and keeps the long settle.
-    static_assert(settleFor<NonlinearStage<D5::Stage, TH::Stage>>() == kSettleLong);
-    static_assert(settleFor<NonlinearStage<HC::Stage, D1::Stage>>() == kSettleLong);
-    static_assert(settleFor<NonlinearStage<DR::Stage>>() == kSettleLong);
-    static_assert(settleFor<NonlinearStage<TH::Stage, DRK<kZigzag3>::Stage>>() == kSettleLong);
-    static_assert(settleFor<NonlinearStage<TH::Stage, HC::Stage>>() == kSettleFiniteMemory);
+    // A group with a diode, a drawn curve or any stage that is not a ShaperStage has (or may have)
+    // an infinite memory and keeps the long settle; so does every group on the live IIR path.
+    static_assert(!km::test::onlyOddShapers<NonlinearStage<D5::Stage, TH::Stage>>());
+    static_assert(!km::test::onlyOddShapers<NonlinearStage<HC::Stage, D1::Stage>>());
+    static_assert(!km::test::onlyOddShapers<NonlinearStage<DR::Stage>>());
+    static_assert(!km::test::onlyOddShapers<NonlinearStage<TH::Stage, DRK<kZigzag3>::Stage>>());
+    static_assert(!km::test::onlyOddShapers<NonlinearStage<TH::Stage, DcBlocker>>());
+    static_assert(km::test::onlyOddShapers<NonlinearStage<TH::Stage, HC::Stage>>());
+    {
+        NonlinearStage<TH::Stage, HC::Stage> odd;
+        odd.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Reference, 4.0);
+        CHECK(km::test::settleFor(odd) == kSettleFiniteMemory);
+        odd.prepare(kSr, static_cast<int>(kBlock), RenderQuality::LiveHq, 4.0);
+        CHECK(km::test::settleFor(odd) == kSettleLong);
+        odd.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live, 4.0);
+        CHECK(km::test::settleFor(odd) == kSettleLong);
+        NonlinearStage<D5::Stage, HC::Stage> diode;
+        diode.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Reference, 4.0);
+        CHECK(km::test::settleFor(diode) == kSettleLong);
+    }
     // Every odd shape and both reference factors the grid prepares: saturator pairs at their
     // limits and at the worst knee, each remaining saturator, folders and staircases far above
     // the limit, three and four stages, and rejected layouts (fail-safe FIR 16x).
@@ -846,13 +877,57 @@ TEST_CASE("multi-shaper grid: the analysed frame does not depend on the settle l
         {"[WF, BC] at 3.25 and 2, rejected", [] { return tonesDependingOnSettle<WF, BC>({3.25f, 2.0f}); }},
         {"[SF, WF0] at 3.25 and 3.25, rejected", [] { return tonesDependingOnSettle<SF, WF0>({3.25f, 3.25f}); }},
         {"[TH, TH, TH] at 3.25, rejected", [] { return tonesDependingOnSettle<TH, TH, TH>({3.25f, 3.25f, 3.25f}); }},
+        // The single-shaper sweeps of test_aliasing_kick_band.cpp: drives up to +48 dB at the
+        // drive-only reference settings (FIR 16x) and at the shape-aware ones (FIR 8x, D-121).
+        {"[HC] at +48 dB, drive-only settings", [] { return singleDependingOnSettle<HC>(251.19f, false); }},
+        {"[TH] at +36 dB, drive-only settings", [] { return singleDependingOnSettle<TH>(63.1f, false); }},
+        {"[SF] at +24 dB, drive-only settings", [] { return singleDependingOnSettle<SF>(15.85f, false); }},
+        {"[INFM] at +48 dB, drive-only settings", [] { return singleDependingOnSettle<INFM>(251.19f, false); }},
+        {"[BC] at +12 dB, drive-only settings", [] { return singleDependingOnSettle<BC>(3.98f, false); }},
+        {"[TH] at +48 dB, shape-aware settings", [] { return singleDependingOnSettle<TH>(251.19f, true); }},
+        {"[WST] at 22.4, shape-aware settings", [] { return singleDependingOnSettle<WST>(22.4f, true); }},
     };
     std::vector<int> differing(cases.size(), -1);
     onWorkers(cases.size(), [&](std::size_t i) { differing[i] = cases[i].second(); });
     for (std::size_t i = 0; i < cases.size(); ++i) {
         INFO(cases[i].first << ": tones whose frame differs between a settle of " << kSettleFiniteMemory
-                            << " and of " << kSettleLong << " samples");
+                            << " and of " << kSettleLong << " samples (-1: settleFor() does not pick the short one)");
         CHECK(differing[i] == 0);
+    }
+
+    // The worker threads of the kick-band sweeps: readings through copies of a prepared group
+    // equal the readings through the group itself, bit for bit. With a DC blocker (long settle),
+    // on the live IIR path, on the reference FIR at 8x and 16x, and a staircase.
+    static_assert(!std::is_copy_constructible_v<NonlinearStage<DR::Stage>>); // stays on the calling thread
+    Curves c;
+    {
+        NonlinearStage<D5::Stage, HC::Stage> g;
+        setAll<D5, HC>(g, 0.0f, c, {4.0f, 1.0f}, std::index_sequence_for<D5, HC>{});
+        g.prepare(kSr, static_cast<int>(kBlock), g.qualitySettingsForStages(RenderQuality::Reference));
+        CHECK(km::test::settleFor(g) == kSettleLong);
+        CHECK(tonesDependingOnWorkers(g) == 0);
+    }
+    {
+        NonlinearStage<TH::Stage, TH::Stage> g;
+        setAll<TH, TH>(g, 0.0f, c, {3.25f, 3.25f}, std::index_sequence_for<TH, TH>{});
+        g.prepare(kSr, static_cast<int>(kBlock), g.qualitySettingsForStages(RenderQuality::Reference));
+        CHECK(km::test::settleFor(g) == kSettleFiniteMemory);
+        CHECK(tonesDependingOnWorkers(g) == 0);
+    }
+    {
+        NonlinearStage<HC::Stage> g;
+        g.stage<0>().setDrive(63.1f);
+        g.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Live, 63.1);
+        CHECK(g.oversampler().filter() == OversamplingFilter::LiveIir);
+        CHECK(tonesDependingOnWorkers(g) == 0);
+    }
+    {
+        NonlinearStage<BC::Stage> g;
+        BC::set(g.stage<0>(), c, 0);
+        g.stage<0>().setDrive(251.19f);
+        g.prepare(kSr, static_cast<int>(kBlock), RenderQuality::Reference, 251.19);
+        CHECK(g.oversampler().factor() == 16);
+        CHECK(tonesDependingOnWorkers(g) == 0);
     }
 }
 

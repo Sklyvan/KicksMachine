@@ -16,6 +16,7 @@
 #include "dsp/DrawnCurve.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
+#include "KickBandTone.h"
 #include "TestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -36,7 +37,10 @@ namespace {
 
 constexpr double kSr = 48000.0;
 constexpr std::size_t kFrame = 16384;
-constexpr std::size_t kSettle = 32768;
+constexpr std::size_t kSettle = 32768; // the two-pair split below; one group: km::test::settleFor() (D-215)
+// D-215: a sweep's tones are rendered by km::test::aliasedPerTone() (KickBandTone.h), on worker
+// threads with a copy of the prepared group each; the readings are the same to the bit and are
+// checked below on the test's own thread, tone by tone, as before.
 constexpr std::size_t kBlock = 4096;
 constexpr std::array<double, 5> kDrivesDb{0.0, 12.0, 24.0, 36.0, 48.0};
 constexpr double kReferenceLimit = -80.0;
@@ -70,14 +74,11 @@ Worst kickSweep(const std::string& name, RenderQuality q, double driveDb, double
     REQUIRE(chain.oversampler().factor() == s.factor);
 
     Worst w;
-    std::vector<float> x(kSettle + kFrame);
-    for (std::size_t bin : kickBandBins()) {
-        for (std::size_t i = 0; i < x.size(); ++i)
-            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-        chain.reset();
-        for (std::size_t i = 0; i < x.size(); i += kBlock) chain.process(x.data() + i, std::min(kBlock, x.size() - i));
-        const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+    const std::vector<std::size_t> bins = kickBandBins();
+    const std::vector<double> dbfs = km::test::aliasedPerTone(chain, bins, kFrame, kBlock, kSr); // D-215
+    for (std::size_t k = 0; k < bins.size(); ++k) {
+        const std::size_t bin = bins[k];
+        const double a = dbfs[k];
         const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
         INFO(name << (q == RenderQuality::Reference ? ", reference " : ", live ") << s.factor << "x, drive +" << driveDb
                   << " dB, tone " << hz << " Hz: " << a << " dBFS aliased");
@@ -267,14 +268,11 @@ Worst kickSweepShapeAware(const std::string& name, double drive, int expectFacto
     REQUIRE(chain.template stage<0>().order() == AdaaOrder::Second);
 
     Worst w;
-    std::vector<float> x(kSettle + kFrame);
-    for (std::size_t bin : kickBandBins()) {
-        for (std::size_t i = 0; i < x.size(); ++i)
-            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-        chain.reset();
-        for (std::size_t i = 0; i < x.size(); i += kBlock) chain.process(x.data() + i, std::min(kBlock, x.size() - i));
-        const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+    const std::vector<std::size_t> bins = kickBandBins();
+    const std::vector<double> dbfs = km::test::aliasedPerTone(chain, bins, kFrame, kBlock, kSr); // D-215
+    for (std::size_t k = 0; k < bins.size(); ++k) {
+        const std::size_t bin = bins[k];
+        const double a = dbfs[k];
         const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
         INFO(name << ", reference " << expectFactor << "x (shape-aware), drive " << drive << ", tone " << hz << " Hz: "
                   << a << " dBFS aliased");
@@ -1292,14 +1290,10 @@ Worst groupSweep(const GroupCase& c, double drive, Setup& setup, const std::vect
     REQUIRE(g.oversampler().filter() == OversamplingFilter::ReferenceFir);
 
     Worst w;
-    std::vector<float> x(kSettle + kFrame);
-    for (std::size_t bin : bins) {
-        for (std::size_t i = 0; i < x.size(); ++i)
-            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-        g.reset();
-        for (std::size_t i = 0; i < x.size(); i += kBlock) g.process(x.data() + i, std::min(kBlock, x.size() - i));
-        const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+    const std::vector<double> dbfs = km::test::aliasedPerTone(g, bins, kFrame, kBlock, kSr); // D-215
+    for (std::size_t k = 0; k < bins.size(); ++k) {
+        const std::size_t bin = bins[k];
+        const double a = dbfs[k];
         const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
         INFO(c.name << ", reference " << c.factor << "x (per stage), drive " << drive << ", tone " << hz << " Hz: " << a
                     << " dBFS aliased");
@@ -1445,6 +1439,18 @@ TEST_CASE("splitting a rejected layout into two oversampling pairs is worse than
     // splits it.
     using Diode = NonlinearStage<ShaperStage<shape::Diode>>;
     using Clip = NonlinearStage<ShaperStage<shape::HardClip>>;
+    struct TwoPairs { // the diode's pair, then the clipper's pair, at the base rate in between
+        Diode a;
+        Clip b;
+        void reset() noexcept {
+            a.reset();
+            b.reset();
+        }
+        void process(float* x, std::size_t n) noexcept {
+            a.process(x, n);
+            b.process(x, n);
+        }
+    };
     std::ostringstream summary;
     summary << "[diode asymmetry 0.5 d] -> [unity hard clip] in two pairs, kick band worst dBFS (clip pair 8x / 16x; "
                "one pair 16x):";
@@ -1453,32 +1459,25 @@ TEST_CASE("splitting a rejected layout into two oversampling pairs is worse than
     for (double d : kAbove16) {
         std::array<Worst, 2> split{};
         for (int k = 0; k < 2; ++k) {
-            Diode a;
+            TwoPairs pairs;
+            Diode& a = pairs.a;
             a.stage<0>().setShaper(half);
             a.stage<0>().setDrive(static_cast<float>(d));
             const QualitySettings sa = a.qualitySettingsForStages(RenderQuality::Reference);
             REQUIRE(sa.factor == 8); // a lone diode keeps FIR 8x (D-121)
             a.prepare(kSr, static_cast<int>(kBlock), sa);
-            Clip b;
+            Clip& b = pairs.b;
             QualitySettings sb = b.qualitySettingsForStages(RenderQuality::Reference);
             REQUIRE(sb.factor == 8);
             sb.factor = k == 0 ? 8 : 16;
             b.prepare(kSr, static_cast<int>(kBlock), sb);
-            std::vector<float> x(kSettle + kFrame);
-            for (std::size_t bin : kickBandBins()) {
-                for (std::size_t i = 0; i < x.size(); ++i)
-                    x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                                       static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-                a.reset();
-                b.reset();
-                for (std::size_t i = 0; i < x.size(); i += kBlock) {
-                    const std::size_t n = std::min(kBlock, x.size() - i);
-                    a.process(x.data() + i, n);
-                    b.process(x.data() + i, n);
-                }
-                const double v = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+            // The settle every sweep had before D-215: the diode is followed by a DC blocker.
+            const std::vector<std::size_t> bins = kickBandBins();
+            const std::vector<double> dbfs = km::test::aliasedPerTone(pairs, bins, kFrame, kSettle, kBlock, kSr);
+            for (std::size_t j = 0; j < bins.size(); ++j) {
+                const double v = dbfs[j];
                 if (v > split[static_cast<std::size_t>(k)].dbfs)
-                    split[static_cast<std::size_t>(k)] = {v, static_cast<double>(bin) * kSr / static_cast<double>(kFrame)};
+                    split[static_cast<std::size_t>(k)] = {v, static_cast<double>(bins[j]) * kSr / static_cast<double>(kFrame)};
             }
         }
         const Worst one = groupSweep<DiodeClip>({"[diode asymmetry 0.5, hard clip]", 16}, d, diodeClipSetup, kickBandBins(), 0.0);
@@ -1601,14 +1600,11 @@ SweepCount severalShaperSweep(const std::string& name, Setup setup) {
         REQUIRE(g.oversampler().factor() == s.factor);
         REQUIRE(g.oversampler().filter() == OversamplingFilter::ReferenceFir);
         Worst w;
-        std::vector<float> x(kSettle + kFrame);
-        for (std::size_t bin : kickBandBins()) {
-            for (std::size_t i = 0; i < x.size(); ++i)
-                x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                                   static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
-            g.reset();
-            for (std::size_t i = 0; i < x.size(); i += kBlock) g.process(x.data() + i, std::min(kBlock, x.size() - i));
-            const double a = km::test::aliasedEnergyDbfs(x.data() + kSettle, kFrame, bin, kSr);
+        const std::vector<std::size_t> bins = kickBandBins();
+        const std::vector<double> dbfs = km::test::aliasedPerTone(g, bins, kFrame, kBlock, kSr); // D-215
+        for (std::size_t k = 0; k < bins.size(); ++k) {
+            const std::size_t bin = bins[k];
+            const double a = dbfs[k];
             const double hz = static_cast<double>(bin) * kSr / static_cast<double>(kFrame);
             INFO("tone " << hz << " Hz: " << a << " dBFS aliased");
             CHECK(a < kReferenceLimit);
