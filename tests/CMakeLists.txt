@@ -10,6 +10,15 @@ add_executable(km_tests
     unit/test_adaa2.cpp
     unit/test_nonlinear_stage.cpp
     unit/test_aliasing.cpp
+    unit/test_waveshapers.cpp
+    unit/test_aliasing_p3.cpp
+    unit/test_aliasing_kick_band.cpp
+    unit/test_aliasing_multi_shaper_grid.cpp
+    unit/test_drawn_curve.cpp
+    unit/alloc_counter.cpp
+    unit/test_automation_lane.cpp
+    unit/test_parametric_eq.cpp
+    unit/test_numerics_p3.cpp
     # P3 SIMD layer and linear colour blocks (comb, ring mod, disperser, phaser, resonator bank).
     unit/test_simd.cpp
     unit/test_comb_filter.cpp
@@ -19,11 +28,15 @@ add_executable(km_tests
     unit/test_resonator_bank.cpp
     unit/test_feedback_tails.cpp
     unit/test_block_interface.cpp
+    unit/test_small_signal_gain.cpp
+    unit/test_adaa2_near.cpp
+    unit/test_bench_gate.cpp
     unit/test_fp_determinism.cpp
     unit/test_denormals.cpp
     unit/test_dc_blocker.cpp
 )
-target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
+target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
 # std::thread in the resonator bank hand-off tests (D-176).
 find_package(Threads REQUIRED)
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
@@ -39,13 +52,20 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 
 # Every unit test is labelled "fast"; slow suites (golden, aliasing, equivalence, fuzz) get their own labels.
 # Aliasing sweeps carry the Catch tag [sweep] and the ctest label "aliasing" (CI runs every label).
+# Tests that compare times ([timing], D-128: the thread clock against wall time, denormal tails
+# against a baseline) run alone: under ctest -j next to the sweeps the scheduler and shared cores
+# skew their readings.
 # Wall-clock comparisons carry the Catch tag [perf] and the ctest label "perf": they can be noisy on a
 # loaded runner, so they stay out of "fast" and run on their own, serially (D-058).
 # Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-175): too slow for an
 # unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]~[perf]~[slow]"
+    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_tests
+    TEST_SPEC "[timing]"
+    PROPERTIES LABELS "fast" RUN_SERIAL TRUE
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[slow]"
