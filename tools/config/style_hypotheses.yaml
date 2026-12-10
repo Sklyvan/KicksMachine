@@ -1,0 +1,43 @@
+# BRIEF 4 hypotheses per style ("known construction", condensed). Copied into data/targets/<style>.json
+# and the analysis report. Edit together with style_keywords.yaml (every style needs one).
+hardstyle: 'Universal anatomy: tok 5 to 15 ms, punch with a fast pitch envelope, tail from C4 to C5 down to F1 to C2 within 100 to 200 ms, then on the key.'
+euphoric: About 150 BPM, cleaner and warmer, softer front; sine or 909 source, EQ before distortion, resample, pitch the tail only.
+reverse_bass: Kick on the beat, woofy offbeat bass; saw or square, low-pass 250 to 400 Hz, distortion before the filter, mono.
+mid_intro: 'Punch only: sine through a very fast pitch envelope; some use a saw tail.'
+laser: Like mid-intro with a more linear pitch envelope; open pitch decay; allpass dispersion around 380 Hz.
+hardpsy: Hardstyle tail in a psytrance 1/16 or triplet pattern, short gated notes.
+screech: 'Kick pushed into a tonal scream: peak EQ 400 to 1000 Hz, heavy distortion or resonant band-pass, reverb.'
+early_hardstyle: About 140 BPM, bouncier and minimal, less distortion.
+raw: Heavier distortion, long dissonant tails, growl; triangle or sine tail, boost around 400 to 500 Hz before distortion, growl band-pass 300 to 900 Hz, diode punch, static flanger, upward multiband, side-mono bus.
+gated: No pitched tail; rumble under a wide atonal punch with an abrupt cut; 100 % wet reverb gated by gain, hard clip.
+industrial: Mechanical, noisy, blunt punch and late rumble; static phaser and a 12 dB cut near 300 Hz (hollowing), two distortions, wavefolder.
+kloenk_pvc: Monotone bassy plastic-pipe punch plus a gated rumble tail pitched to key; static saw punch, diode, bass flanger as filter, ring mod.
+zaag: Saturated saw tail, often no transient; saw or looped own render, hard distortion, 15 to 20 narrow bells hunting harmonics, mono below 200 Hz.
+color: 'Gated kick with chord-like resonance: allpass hollowing, formant-shifted punch, tuned resonator bank on a scale, or vocoder.'
+tonal: 'Tonality, less noise, rumblier bass: static phaser, sine and half-sine shapers, resonator bank tuned to the note.'
+klaplong: 'Loud punchy 1-2 rhythm: retrigger of the punch at a tempo-synced offset (start with 1/16 and 1/8), own level and pitch offset.'
+barrel: 'Deep barrel-like hits to metallic punches, very bright tail end; hypothesis: tube-like resonance (comb or resonator) plus a bright tail end.'
+hardcore: '150 to 200 BPM family: overdriven 909-style kicks, distortion chains.'
+gabber: 909 overdriven to near square, mono, bouncy; long-decay 909 source pitched down, gain overdrive, single layer.
+millennium: Distorted with heavy reverb, harder and more defined; EQ boosts then distortion, reverb as part of the kick.
+mainstream: Very wide, intense, buzzy; separated from uptempo and frenchcore mostly by BPM.
+frenchcore: About 200 BPM, half punch half bass, fully distorted buzzy monotone tail; resonant sub, cut near 300 Hz, soft clips.
+uptempo: 190 to 260 BPM, minimal and rough; notes D2 to A#2, sine sub, osc levels as punch and tail lanes, max bass EQ boost then distortion, soft clip last.
+uptempo_bounce: 'Tail bounces on the offbeat: two detuned oscs two octaves down, square distortion, LFO on an EQ gain so the mids take over as the bass drops.'
+uptempo_zaag: Saw-like, little sub, very fast attack; bounce chain with a shorter, lower LFO.
+piep: 'High-pitched resonant punch bleeding through: static phaser as filter, third osc octaves up with an LFO on its level.'
+helicopter: Transient-less zaag whose punch retriggers several times per beat.
+krach: 'Saw-based, very short hard knock, extremely long tail: sub-knock lane (bell cut 6 to 24 dB for 5 to 40 ms), saw tail with long hold.'
+microwave: 'Buzzy, digital, robotic, pulsating: fast wavetable or FM movement on the tail, 2 to 3 kHz presence bell, very hard clipping.'
+downtempo: '100 to 140 BPM, bigger and heavier: uptempo chain with a longer tail hold; tail length is tempo-relative (beats).'
+terrorcore: 'Above 230 BPM: near-square overdrive, often bitcrushed.'
+speedcore: 'About 300 BPM: near-square overdrive, rolls become buzz.'
+crossbreed: 'About 175 BPM: hard distorted kick over DnB, strict sub ownership; industrial hardcore design.'
+industrial_hardcore: Gabber kick plus industrial noise textures; see industrial.
+hard_techno: 'Main kick plus rumble: kick into a 3 to 5 s reverb, heavy distortion after, low-pass, sidechain, mono.'
+schranz: Attack, body and rumble; dense hard techno.
+hardtek: French free-party kick (adjacent, low priority).
+hardtekk: German hardtekk kick (adjacent, low priority).
+jumpstyle: Bouncy 909 kick plus clap.
+color_zaag: 'Color kick with a zaag tail: chord-like resonance (allpass hollowing, tuned resonator bank on a scale) over a saturated saw tail; see color and zaag.'
+reverse_bass_techno: 'Hard techno kick with a reverse bass: offbeat woofy bass under the kick, low-pass, distortion before the filter, mono; see reverse_bass and hard_techno.'

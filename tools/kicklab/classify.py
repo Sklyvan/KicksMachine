@@ -326,8 +326,69 @@ def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFram
     frame.loc[long_full, "flags"] = frame.loc[long_full, "flags"].map(
         lambda f: f + ("|" if f else "") + "long_full_kick"
     )
+    frame = apply_style_overrides(frame, rules, load_style_overrides())
     frame = assign_groups(frame)
     frame = assign_duplicates(frame)
     frame["is_kick"] = frame["state"].eq("kick")
     LOG.info("classified %d files, %d kicks", len(frame), int(frame["is_kick"].sum()))
+    return frame
+
+
+OVERRIDE_FILE = "style_overrides.yaml"
+
+
+def load_style_overrides(path: Path | None = None) -> list[dict[str, Any]]:
+    """Private folder-to-style overrides (``<private>/style_overrides.yaml``; empty when absent).
+
+    Each entry: ``folder`` (relative path), ``style``, optional ``unless_family`` and
+    ``unless_bpm_at_least`` (files with a file-name style of that family, or a BPM at least that
+    high, keep their style of that family, else ``keep_style``), optional ``bpm_regex`` (one group:
+    the BPM in the file name). Without ``unless_*`` keys the mapping is unconditional: every kick
+    in the folder takes ``style`` as its only style.
+    """
+    from kicklab.config import private_dir
+
+    path = path or private_dir() / OVERRIDE_FILE
+    if not path.is_file():
+        return []
+    return list((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("overrides") or [])
+
+
+def apply_style_overrides(frame: pd.DataFrame, rules: Rules, overrides: list[dict[str, Any]]) -> pd.DataFrame:
+    """Re-label kicks inside override folders (names stay private: the folders come from a private file)."""
+    if not overrides or not len(frame):
+        return frame
+    frame = frame.copy()
+    low = frame["relpath"].str.replace("\\", "/", regex=False).str.lower()
+    for ov in overrides:
+        prefix = ov["folder"].replace("\\", "/").strip("/").lower() + "/"
+        sel = low.str.startswith(prefix) & frame["state"].eq("kick")
+        if not sel.any():
+            continue
+        family = ov.get("unless_family")
+        min_bpm = ov.get("unless_bpm_at_least")
+        regex = ov.get("bpm_regex")
+        unconditional = family is None and min_bpm is None
+        for i in frame.index[sel]:
+            rel = frame.at[i, "relpath"]
+            stem = rel.split("/")[-1].rsplit(".", 1)[0]
+            bpm = frame.at[i, "bpm"]
+            if (bpm is None or pd.isna(bpm)) and regex:
+                m = re.search(regex, stem)
+                bpm = float(m.group(1)) if m else None
+                frame.at[i, "bpm"] = bpm
+            stem_styles = rules.hits_text(stem).styles
+            marked = bool(family) and any(rules.family.get(st) == family for st in stem_styles)
+            marked |= min_bpm is not None and bpm is not None and not pd.isna(bpm) and float(bpm) >= min_bpm
+            current = frame.at[i, "primary_style"]
+            if marked:
+                new = current if rules.family.get(current) == family else ov.get("keep_style", family)
+            else:
+                new = ov["style"]
+            styles = [] if unconditional else [st for st in str(frame.at[i, "styles"]).split("|") if st]
+            frame.at[i, "primary_style"] = new
+            frame.at[i, "styles"] = "|".join(dict.fromkeys([new, *styles]))
+            flags = frame.at[i, "flags"]
+            frame.at[i, "flags"] = flags + ("|" if flags else "") + "style_override"
+        LOG.info("style override: %d kicks in an override folder", int(sel.sum()))
     return frame

@@ -36,11 +36,14 @@ Usage
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import re
+import struct
 import subprocess
 import sys
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -276,6 +279,53 @@ def scan_text(
     return findings
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
+
+
+def png_text_chunks(data: bytes) -> list[tuple[str, str]]:
+    """Return ``(chunk type, keyword and decoded text)`` of every tEXt, zTXt and iTXt chunk of a PNG.
+
+    zTXt and iTXt text is usually deflate-compressed, so a plain byte search cannot see it. A
+    malformed chunk is scanned as raw text; a truncated file ends the walk.
+    """
+    found: list[tuple[str, str]] = []
+    pos = len(PNG_SIGNATURE)
+    while pos + 8 <= len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind = data[pos + 4 : pos + 8]
+        body = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if kind not in PNG_TEXT_CHUNKS:
+            continue
+        keyword, _, rest = body.partition(b"\x00")
+        try:
+            if kind == b"tEXt":
+                decoded = rest.decode("latin-1")
+            elif kind == b"zTXt":
+                decoded = zlib.decompress(rest[1:]).decode("latin-1")
+            else:
+                flag = rest[0]
+                _, _, rest = rest[2:].partition(b"\x00")  # language tag
+                _, _, text = rest.partition(b"\x00")  # translated keyword
+                decoded = (zlib.decompress(text) if flag else text).decode(
+                    "utf-8", errors="replace"
+                )
+        except (zlib.error, IndexError, ValueError):
+            decoded = body.decode("latin-1")
+        found.append((kind.decode("ascii"), keyword.decode("latin-1") + "\n" + decoded))
+    return found
+
+
+def _json_strings(node: object) -> list[str]:
+    """Every key and string value of a parsed JSON document."""
+    if isinstance(node, dict):
+        return [s for k, v in node.items() for s in [str(k), *_json_strings(v)]]
+    if isinstance(node, list):
+        return [s for v in node for s in _json_strings(v)]
+    return [node] if isinstance(node, str) else []
+
+
 def _is_binary(data: bytes) -> bool:
     return b"\x00" in data[:BINARY_SNIFF_BYTES]
 
@@ -331,6 +381,15 @@ def scan_file(
                         )
                     )
                     return findings
+        if data.startswith(PNG_SIGNATURE):
+            # PNG text metadata (often deflate-compressed) is decoded and scanned like text.
+            for kind, text in png_text_chunks(data):
+                findings.extend(
+                    Finding(rel_path, f"png-text-{f.rule}", f"{kind} chunk: {f.detail}")
+                    for f in scan_text(
+                        text, rel_path, library_root, denylist, relpaths=relpaths
+                    )
+                )
         return findings
 
     text = data.decode("utf-8", errors="replace")
@@ -345,6 +404,26 @@ def scan_file(
             relpaths=relpaths,
         )
     )
+    if suffix == ".json":
+        # JSON escapes backslashes ("C:\\Users"), which hides Windows paths from the raw text
+        # checks: scan the decoded strings too.
+        try:
+            decoded = "\n".join(_json_strings(json.loads(text)))
+        except ValueError:
+            decoded = ""
+        seen = {f.rule for f in findings}
+        findings.extend(
+            f
+            for f in scan_text(
+                decoded,
+                rel_path,
+                library_root,
+                denylist,
+                check_rules=check_rules,
+                relpaths=relpaths,
+            )
+            if f.rule not in seen
+        )
     if rel_path in RULE_FILES:
         # Rule files may quote patterns but never the private data itself.
         findings = [

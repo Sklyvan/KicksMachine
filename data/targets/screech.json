@@ -1,0 +1,328 @@
+{
+ "schema_version": 2,
+ "style": "screech",
+ "family": "hardstyle",
+ "no_samples": true,
+ "reason": "brief_only",
+ "hypothesis_id": "screech",
+ "hypothesis": "Kick pushed into a tonal scream: peak EQ 400 to 1000 Hz, heavy distortion or resonant band-pass, reverb.",
+ "source": "brief",
+ "layers": {
+  "fx": {
+   "samples": 2.0,
+   "files": 2,
+   "features": {
+    "am_depth_db": {
+     "median": 22.17,
+     "iqr": [
+      4.435,
+      39.91
+     ],
+     "p05_p95": [
+      4.435,
+      39.91
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "am_depth_pct": {
+     "median": 61.49,
+     "iqr": [
+      24.99,
+      98.0
+     ],
+     "p05_p95": [
+      24.99,
+      98.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "bell_1_hz": {
+     "median": 1270.0,
+     "iqr": [
+      320.0,
+      2220.0
+     ],
+     "p05_p95": [
+      320.0,
+      2220.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "crest_db": {
+     "median": 12.05,
+     "iqr": [
+      11.67,
+      12.43
+     ],
+     "p05_p95": [
+      11.67,
+      12.43
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "duration_s": {
+     "median": 3.0,
+     "iqr": [
+      3.0,
+      3.0
+     ],
+     "p05_p95": [
+      3.0,
+      3.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "lufs_short_term_max": {
+     "median": -17.05,
+     "iqr": [
+      -17.92,
+      -16.18
+     ],
+     "p05_p95": [
+      -17.92,
+      -16.18
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "retrig_count": {
+     "median": 2.0,
+     "iqr": [
+      0.0,
+      4.0
+     ],
+     "p05_p95": [
+      0.0,
+      4.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "seg_hold_ms": {
+     "median": 2182.0,
+     "iqr": [
+      1505.0,
+      2860.0
+     ],
+     "p05_p95": [
+      1505.0,
+      2860.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "seg_release_slope_db_ms": {
+     "median": 9.804,
+     "iqr": [
+      9.608,
+      10.0
+     ],
+     "p05_p95": [
+      9.608,
+      10.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "seg_tok_contrast_db": {
+     "median": 4.443,
+     "iqr": [
+      3.967,
+      4.919
+     ],
+     "p05_p95": [
+      3.967,
+      4.919
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "seg_tok_ms": {
+     "median": 30.0,
+     "iqr": [
+      30.0,
+      30.0
+     ],
+     "p05_p95": [
+      30.0,
+      30.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "seg_useful_ms": {
+     "median": 2257.0,
+     "iqr": [
+      1515.0,
+      3000.0
+     ],
+     "p05_p95": [
+      1515.0,
+      3000.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "spec_centroid_punch_hz": {
+     "median": 3554.0,
+     "iqr": [
+      3536.0,
+      3573.0
+     ],
+     "p05_p95": [
+      3536.0,
+      3573.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "spec_centroid_tail_hz": {
+     "median": 3265.0,
+     "iqr": [
+      2974.0,
+      3556.0
+     ],
+     "p05_p95": [
+      2974.0,
+      3556.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "spec_centroid_tok_hz": {
+     "median": 3339.0,
+     "iqr": [
+      3317.0,
+      3360.0
+     ],
+     "p05_p95": [
+      3317.0,
+      3360.0
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "spec_flatness_tail": {
+     "median": 0.008763,
+     "iqr": [
+      0.008457,
+      0.00907
+     ],
+     "p05_p95": [
+      0.008457,
+      0.00907
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "stereo_sm_db": {
+     "median": -0.7823,
+     "iqr": [
+      -1.019,
+      -0.5456
+     ],
+     "p05_p95": [
+      -1.019,
+      -0.5456
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    },
+    "true_peak_dbtp": {
+     "median": -0.4252,
+     "iqr": [
+      -1.08,
+      0.2293
+     ],
+     "p05_p95": [
+      -1.08,
+      0.2293
+     ],
+     "n": 2,
+     "weighted_n": 2.0
+    }
+   },
+   "medoids": [
+    "ref_8424c9c1fb",
+    "ref_e1780f8f95"
+   ]
+  }
+ },
+ "time_structure": {
+  "samples": 2.0,
+  "files": 2,
+  "features": {
+   "loop_hits": {
+    "median": 8.5,
+    "iqr": [
+     5.0,
+     12.0
+    ],
+    "p05_p95": [
+     5.0,
+     12.0
+    ],
+    "n": 2,
+    "weighted_n": 2.0
+   },
+   "loop_ioi_ms": {
+    "median": 524.9,
+    "iqr": [
+     150.1,
+     899.8
+    ],
+    "p05_p95": [
+     150.1,
+     899.8
+    ],
+    "n": 2,
+    "weighted_n": 2.0
+   },
+   "loop_ioi_beats": {
+    "median": 1.75,
+    "iqr": [
+     0.5002,
+     2.999
+    ],
+    "p05_p95": [
+     0.5002,
+     2.999
+    ],
+    "n": 2,
+    "weighted_n": 2.0
+   },
+   "loop_gate_ratio": {
+    "median": 0.8767,
+    "iqr": [
+     0.7534,
+     1.0
+    ],
+    "p05_p95": [
+     0.7534,
+     1.0
+    ],
+    "n": 2,
+    "weighted_n": 2.0
+   },
+   "duration_s": {
+    "median": 4.767,
+    "iqr": [
+     3.781,
+     5.753
+    ],
+    "p05_p95": [
+     3.781,
+     5.753
+    ],
+    "n": 2,
+    "weighted_n": 2.0
+   }
+  }
+ },
+ "notes": "Brief-only by request: screech kicks are not measured."
+}
