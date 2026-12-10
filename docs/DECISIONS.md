@@ -562,3 +562,39 @@ Format: decision, alternatives, why, how to revert. Newest last.
   - Bound for the new extreme-input test: 4/pi + 1e-3. A band-limited square above fs / 6 keeps only its fundamental, a sine of amplitude 4/pi (measured 1.27325 at 15 kHz / 48 kHz); the existing 110 Hz test keeps its 1.2 bound.
 - **Alternatives:** a Blackman-Harris `aliasingDb` ratio relative to the harmonics (the acceptance asks for dBFS); a fast label for the acceptance test (the repo labels aliasing gates `aliasing`); excluding 44.1 kHz (it is the most common host rate).
 - **Revert:** the P1-DSP-004 block at the end of `test_oscillator.cpp`.
+
+## D-198 PR #6 history privacy: no rewrite
+- **Context:** an early commit on the PR #6 branch carried a test comment that matched the private denylist. The branch tip was clean.
+- **Decision:** no history rewrite. The squash merge keeps main clean, and the branch was deleted after the merge.
+- **Consequences:** GitHub's read-only PR refs still hold the old commit, and only GitHub support can purge them. The matched text is deliberately not quoted here.
+- **Alternatives:** force-push a rewritten branch before the merge (the PR refs would still keep the old commit, so it would not remove the exposure); ask GitHub support to purge now (left to Joan, no new information is gained by doing it earlier).
+
+## D-199 Local full bench gate on a shared machine
+- **Context:** the full 835-case `BM_WorstCaseKick2s` pass cannot run on a machine shared with other agents: the readings are dominated by neighbouring load.
+- **Decision:** the local full pass is not required. Accepted instead: the CI sampled gate, the post-merge full gate on main, and targeted reviewer runs.
+- **Consequences:** a budget regression is caught on the pull request by the sampled gate or at the latest after the merge by the full gate.
+- **Alternatives:** require the local full pass (unreliable on a shared machine, and it blocks other agents); drop the full gate (loses the only exhaustive check).
+
+## D-216 Fix-round outcome for multi-feature PRs
+- **Context:** a PR that carries many features can still have some of them failing on merit after a fix round, while the others pass.
+- **Decision:** features still failing on merit stay `passes: false` and get a `docs/BLOCKERS.md` entry. The PR may then merge with only the features that pass, provided no test, tolerance or golden is weakened and no false claim remains in the docs.
+- **Consequences:** this amends D-153 for that case. Passing features are not held back by failing ones.
+- **Alternatives:** hold the whole PR until every feature passes (rework dominates, see D-226); split the PR after the fact (churn, and review history is lost).
+
+## D-225 P3-DSP-027 scoped to the shapers in PR #7
+- **Context:** the missing criterion of P3-DSP-027, DC after asymmetric shapers, depends on the shapers in PR #7.
+- **Decision:** it is treated as scoped to that dependency, not as a defect of PR #6. 027 stays `passes: false`, and the DC test lands with or after PR #7.
+- **Consequences:** PR #6 merges without 027. No test or tolerance is weakened.
+- **Alternatives:** stub the shapers in PR #6 to test DC (tests a fake); mark 027 passing without the criterion (false claim).
+
+## D-226 Faster development without lowering the bar
+- **Context:** PRs #7 and #19 needed 9 and 3 review rounds, because the tests were shaped like the design. Rework dominated the time and token cost, and the usage plan is fixed.
+- **Decision:**
+  1. The test-engineer agent writes the acceptance tests before the implementer starts, including adversarial fixture families that are not shaped like the design: different curve shapes, levels, orders and sample rates, plus independent per-stage parameters.
+  2. The implementer runs a break-it pass, using probes like the reviewers', before requesting review.
+  3. PRs carry 1 to 3 features. Features merge as soon as they pass.
+  4. At most 3 review rounds per PR. After that, take the conservative fallback, add a BLOCKERS entry and move on.
+  5. Budget-sensitive benchmark verdicts come from CI only. Local readings on a shared machine are informative only.
+  6. Token economy: use Sonnet for mechanical work (merges, CI watching, doc edits, privacy scans); no interim hand-backs while a long job runs (use a watcher); at most 2 heavy agents at once.
+- **Consequences:** quality is unchanged: same tests, tolerances, reviews and evaluation. Reviewer and evaluator agents get 50 turns and post findings incrementally.
+- **Alternatives:** keep the current flow (9 and 3 rounds); lower tolerances or skip reviews (violates rule 8).

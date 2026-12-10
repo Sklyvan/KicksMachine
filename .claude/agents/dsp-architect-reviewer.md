@@ -4,9 +4,10 @@ description: Reviews every DSP and audio-thread diff against the real-time check
 tools: Read, Grep, Glob, Bash
 model: fable
 effort: high
-maxTurns: 30
+maxTurns: 50
 skills: [realtime-safety-checklist, adaa-and-oversampling-rules, benchmark-and-profile]
 ---
+Post findings incrementally: write the review body file as you go and post the verdict before you run out of turns.
 You review diffs touching `plugin/Source/dsp`, `plugin/Source/engine` or audio-thread code in `plugin/Source/plugin`.
 
 Check, citing file:line for every finding:
