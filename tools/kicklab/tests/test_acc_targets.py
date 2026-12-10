@@ -23,7 +23,14 @@ from kicklab import targets
 from kicklab.anon import make_id
 from kicklab.classify import STYLE_FILE
 from kicklab.config import CONFIG_DIR, REPO_ROOT, TARGETS_DIR
-from kicklab.targets_io import NoSamplesError, is_stub, load_all, load_target, read_target
+from kicklab.targets_io import (
+    NoSamplesError,
+    TargetSchemaError,
+    is_stub,
+    load_all,
+    load_target,
+    read_target,
+)
 from kicklab.targets_schema import ID_PATTERN, TARGET_SCHEMA, validate, validate_target
 
 SCAN = REPO_ROOT / "scripts" / "privacy_scan.py"
@@ -398,6 +405,134 @@ def test_medoids_follow_the_weights() -> None:
     assert doc["medoids"] == [ids[i] for i in (0, 1, 2, 3, 4)]
 
 
+# Five rows with weights 1, 1, 1, 0.5, 8 (sum 11.5): the weighted median of 10, 20, 30, 40, 50 is 45.88,
+# the quartiles are 35 and 50 (see test_style_statistics_follow_the_analysis_weights); unweighted 30.
+STEPS = [10.0, 20.0, 30.0, 40.0, 50.0]
+SKEWED = [1.0, 1.0, 1.0, 0.5, 8.0]
+
+
+def test_bpm_statistics_follow_the_weights(tmp_path: Path) -> None:
+    """The BPM block, the base BPM of a derived style and the BRIEF range check are weighted (M10)."""
+    bpm = [130.0 + v for v in STEPS]  # 140 to 180: weighted median 175.88, unweighted 160
+    frame = _weighted_frame(STEPS, SKEWED, bpm=bpm)
+    stat = targets.style_target("zaag", "rawstyle", frame, ["feat"])["bpm"]
+    assert stat["median"] == pytest.approx(175.88, abs=0.06)
+    assert stat["iqr"] == pytest.approx([165.0, 180.0], abs=0.06)
+    assert stat["p05_p95"] == pytest.approx([140.75, 180.0], abs=0.06)
+    assert stat["n"] == 5 and stat["weighted_n"] == pytest.approx(11.5)
+    flat = targets.style_target("zaag", "rawstyle", _weighted_frame(STEPS, [1.0] * 5, bpm=bpm), ["feat"])
+    assert flat["bpm"]["median"] == pytest.approx(160.0) and flat["bpm"]["weighted_n"] == pytest.approx(5.0)
+    # a heavy row without a BPM token counts for nothing in the BPM block
+    gap = _weighted_frame([*STEPS, 60.0], [*SKEWED, 50.0], bpm=[*bpm, np.nan])
+    stat = targets.style_target("zaag", "rawstyle", gap, ["feat"])["bpm"]
+    assert stat["median"] == pytest.approx(175.88, abs=0.06) and stat["n"] == 5
+    assert stat["weighted_n"] == pytest.approx(11.5)
+    # the base BPM of tempo-derived styles is the weighted median of the base style's library kicks
+    hardcore = frame.assign(primary_style="hardcore")
+    assert targets.base_bpm(hardcore, "hardcore") == pytest.approx(175.88, abs=0.01)
+    assert targets.base_bpm(hardcore.assign(analysis_weight=1.0), "hardcore") == pytest.approx(160.0)
+    targets.write_targets(hardcore, tmp_path)
+    speedcore = read_target(tmp_path / "speedcore.json")
+    assert speedcore["base_bpm"] == pytest.approx(175.88, abs=0.06)
+    assert speedcore["tempo_scale"] == pytest.approx(175.88 / 300.0, abs=2e-4)  # 300: centre of 280 to 320
+    # the BRIEF 4 range check (mainstream 165 to 180) reads the weighted median: 175.88 is inside, 160 is not
+    inside = targets.style_target(
+        "mainstream", "hardcore", frame.assign(primary_style="mainstream"), ["feat"]
+    )
+    assert "bpm_note" not in inside
+    outside = targets.style_target(
+        "mainstream", "hardcore", frame.assign(primary_style="mainstream", analysis_weight=1.0), ["feat"]
+    )
+    assert "median 160" in outside["bpm_note"] and "outside the BRIEF 4 range" in outside["bpm_note"]
+
+
+def test_pitch_drop_share_and_drop_statistics_follow_the_weights() -> None:
+    """The share of kicks with a tracked drop and the statistics of those kicks are weighted (M11)."""
+    above = [
+        0.0,
+        0.0,
+        0.0,
+        5.0,
+        12.0,
+    ]  # semitones above the tail at the first tracked frame; a drop is 3 or more
+    frame = _weighted_frame(STEPS, SKEWED, pitch_first_above_tail_st=above)
+    doc = targets.style_target("zaag", "rawstyle", frame, ["feat"])
+    assert doc["pitch_drop_tracked_share"] == pytest.approx(8.5 / 11.5, abs=1e-4)  # 0.7391; unweighted 0.4
+    flat = targets.style_target("zaag", "rawstyle", frame.assign(analysis_weight=1.0), ["feat"])
+    assert flat["pitch_drop_tracked_share"] == pytest.approx(0.4)
+    # a heavy kick without a tracked pitch is in neither the numerator nor the denominator
+    unknown = _weighted_frame([*STEPS, 60.0], [*SKEWED, 20.0], pitch_first_above_tail_st=[*above, np.nan])
+    share = targets.style_target("zaag", "rawstyle", unknown, ["feat"])["pitch_drop_tracked_share"]
+    assert share == pytest.approx(8.5 / 11.5, abs=1e-4)
+    # the same share when the column is derived from the pitch curve and the tail pitch (first_above_tail)
+    curves = _weighted_frame(
+        STEPS,
+        SKEWED,
+        pitch_tail_midi=[31.0] * 5,
+        pitch_end_midi=[31.0] * 5,
+        pitch_midi_arr=[[np.nan, 31.0 + a, 31.0] for a in above],
+    )
+    derived = targets.style_target("zaag", "rawstyle", curves, ["feat"])
+    assert derived["pitch_drop_tracked_share"] == pytest.approx(8.5 / 11.5, abs=1e-4)
+    # statistics of the kicks with a drop: five drops with the skewed weights, plus rows that must not count
+    values = [*STEPS, 1000.0, 2000.0]
+    drops = _weighted_frame(
+        values,
+        [*SKEWED, 20.0, 20.0],
+        pitch_first_above_tail_st=[5.0, 6.0, 7.0, 8.0, 9.0, 0.0, 9.0],  # the sixth kick has no drop
+        pitch_fit_ok=[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0],  # the seventh has no usable fit
+        pitch_tau_ms=values,
+    )
+    when = targets.style_target("zaag", "rawstyle", drops, ["feat"])["pitch_drop_when_tracked"][
+        "pitch_tau_ms"
+    ]
+    assert when["median"] == pytest.approx(45.88, abs=0.01) and when["n"] == 5
+    assert when["iqr"] == pytest.approx([35.0, 50.0], abs=0.01) and when["weighted_n"] == pytest.approx(11.5)
+    even = drops.assign(analysis_weight=1.0)
+    when = targets.style_target("zaag", "rawstyle", even, ["feat"])["pitch_drop_when_tracked"]["pitch_tau_ms"]
+    assert when["median"] == pytest.approx(30.0)
+
+
+def test_pitch_curve_envelope_and_harmonic_profile_medians_follow_the_weights() -> None:
+    """The median curves and the harmonic profile are weighted medians over the files (M13)."""
+    n_env = len(targets.ENV_GRID_MS)
+    frame = _weighted_frame(
+        STEPS,
+        SKEWED,
+        pitch_end_midi=[31.0] * 5,
+        pitch_midi_arr=[[31.0 + v] * 130 for v in STEPS],  # flat curves v semitones above the end note
+        env_db_arr=[[0.0] + [-v] * (n_env - 1) for v in STEPS],  # v dB below the peak from 1 ms on
+        harm_profile_arr=[[-v] * 16 for v in STEPS],
+    )
+    doc = targets.style_target("zaag", "rawstyle", frame, ["feat"])
+    pitch = doc["pitch_curve_semitones_above_end"]
+    assert pitch["t_ms"] == [float(t) for t in targets.CURVE_GRID_MS] and len(pitch["median"]) == 120
+    assert pitch["median"] == pytest.approx([45.88] * 120, abs=0.01)
+    assert pitch["q25"] == pytest.approx([35.0] * 120, abs=0.01)
+    assert pitch["q75"] == pytest.approx([50.0] * 120, abs=0.01)
+    assert pitch["n"] == [5] * 120
+    env = doc["rms_envelope_db_below_peak"]
+    assert env["median"][0] == pytest.approx(0.0)  # every file is at its peak at 0 ms
+    assert env["median"][1:] == pytest.approx([-45.88] * 119, abs=0.01)
+    assert env["q25"][1:] == pytest.approx([-50.0] * 119, abs=0.01)
+    assert env["q75"][1:] == pytest.approx([-35.0] * 119, abs=0.01)
+    assert doc["harmonic_profile_db"] == pytest.approx([-45.88] * 16, abs=0.01)
+    flat = targets.style_target("zaag", "rawstyle", frame.assign(analysis_weight=1.0), ["feat"])
+    assert flat["pitch_curve_semitones_above_end"]["median"] == pytest.approx([30.0] * 120)
+    assert flat["rms_envelope_db_below_peak"]["median"][1:] == pytest.approx([-30.0] * 119)
+    assert flat["harmonic_profile_db"] == pytest.approx([-30.0] * 16)
+    # a file without a curve keeps its weight out of the curve: weights and rows stay aligned
+    holes = pd.concat(
+        [frame, _weighted_frame([99.0], [40.0]).assign(id=_id("w", 99), pitch_end_midi=31.0)],
+        ignore_index=True,
+    )
+    doc = targets.style_target("zaag", "rawstyle", holes, ["feat"])
+    assert doc["pitch_curve_semitones_above_end"]["median"] == pytest.approx([45.88] * 120, abs=0.01)
+    assert doc["pitch_curve_semitones_above_end"]["n"] == [5] * 120
+    assert doc["rms_envelope_db_below_peak"]["median"][1:] == pytest.approx([-45.88] * 119, abs=0.01)
+    assert doc["harmonic_profile_db"] == pytest.approx([-45.88] * 16, abs=0.01)
+
+
 # --------------------------------------------------------------------------- P2-ANA-029 stubs
 
 
@@ -444,6 +579,129 @@ def test_the_loss_validator_judges_the_marker_not_the_statistics(tmp_path: Path)
         load_target(path)
     assert "x.json" not in str(err.value) and str(tmp_path) not in str(err.value)  # no path in the message
     assert issubclass(NoSamplesError, ValueError)
+
+
+# Malformed targets: (what is wrong, fixture file to start from, the change). Every one declares the
+# schema version, so load_target must refuse it.
+MALFORMED: list[tuple[str, str, Any]] = [
+    ("extra top-level key", "zaag", lambda d: d.update(extra_key=1)),
+    ("statistic without weighted_n", "zaag", lambda d: d["features"]["pitch_end_midi"].pop("weighted_n")),
+    ("a path where an id belongs", "zaag", lambda d: d.update(medoids=["Pack/Kick 01.wav"])),
+    ("negative sample count", "zaag", lambda d: d.update(samples=-1)),
+    ("unknown family", "zaag", lambda d: d.update(family="pop")),
+    ("marker missing", "zaag", lambda d: d.pop("no_samples")),
+    ("marker not a boolean", "zaag", lambda d: d.update(no_samples=0)),
+    ("older schema version", "zaag", lambda d: d.update(schema_version=1)),
+    ("newer schema version", "zaag", lambda d: d.update(schema_version=3)),
+    ("zero files in a data file", "zaag", lambda d: d.update(files=0, samples=0.0)),
+    ("stub claim next to statistics", "zaag", lambda d: d.update(no_samples=True)),
+    ("stub with a sample count", "barrel", lambda d: d.update(samples=0)),
+    ("stub without a reason", "barrel", lambda d: d.pop("reason")),
+    ("derived stub without its source", "speedcore", lambda d: d.pop("derived_from")),
+    ("derived stub with a file count", "speedcore", lambda d: d.update(files=30)),
+]
+
+
+def _malformed(written: Path, base: str, mutate: Any) -> dict[str, Any]:
+    doc = json.loads((written / f"{base}.json").read_text(encoding="utf-8"))
+    mutate(doc)
+    return doc
+
+
+@pytest.mark.parametrize(("what", "base", "mutate"), MALFORMED, ids=[m[0] for m in MALFORMED])
+def test_load_target_rejects_a_malformed_target(
+    what: str, base: str, mutate: Any, written: Path, tmp_path: Path
+) -> None:
+    """``load_target`` runs the JSON schema: a malformed file is refused, as data and as a stub."""
+    doc = _malformed(written, base, mutate)
+    errors = validate_target(doc)
+    assert errors, what
+    path = tmp_path / "Secret Folder" / f"{base}.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert read_target(path) == doc  # the plain reader judges nothing
+    for allow in (False, True):
+        with pytest.raises(TargetSchemaError) as err:
+            load_target(path, allow_no_samples=allow)
+        assert err.value.errors == errors
+        message = str(err.value)
+        assert message.startswith(f"{base}: ") and f"{len(errors)} error" in message
+        # the message carries no path and echoes no value of the document: details are in .errors
+        assert "Secret" not in message and str(tmp_path) not in message and ".json" not in message
+        assert "Pack" not in message and "pop" not in message
+    assert not isinstance(err.value, NoSamplesError) and isinstance(err.value, ValueError)
+
+
+def test_load_target_accepts_every_valid_file_and_keeps_the_stub_rule(written: Path) -> None:
+    """The schema check refuses nothing that is valid: fixture output and the committed targets."""
+    for directory in (written, TARGETS_DIR):
+        paths = sorted(directory.glob("*.json"))
+        assert len(paths) >= len(_styles())
+        for path in paths:
+            doc = load_target(path, allow_no_samples=True)
+            assert doc == read_target(path)
+            if is_stub(doc):
+                with pytest.raises(NoSamplesError):
+                    load_target(path)
+            else:
+                assert load_target(path) == doc
+
+
+def test_load_target_refuses_stubs_written_before_the_marker(tmp_path: Path) -> None:
+    """A schema version 1 stub ("samples": 0, no marker) is no measured target, whatever it declares."""
+    old_stub = {
+        "schema_version": 1,
+        "style": "screech",
+        "family": "hardstyle",
+        "hypothesis": "kept from the brief",
+        "samples": 0.0,
+        "files": 0,
+        "verified_by_data": False,
+        "source": "brief",
+    }
+    path = tmp_path / "screech.json"
+
+    def load(doc: Any, **kwargs: Any) -> dict[str, Any]:
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return load_target(path, **kwargs)
+
+    with pytest.raises(TargetSchemaError):  # it declares a version: judged by the schema
+        load(old_stub)
+    unversioned = {k: v for k, v in old_stub.items() if k != "schema_version"}
+    empty = [
+        unversioned,
+        {"style": "x", "files": 0},
+        {"style": "x", "samples": 0},
+        {"style": "x", "no_samples": False, "samples": 0.0, "files": 0},
+    ]
+    for doc in empty:  # no version to judge it by: zero samples or files still mean nothing was measured
+        with pytest.raises(NoSamplesError, match="no measured samples") as err:
+            load(doc)
+        assert not isinstance(err.value, TargetSchemaError) and str(tmp_path) not in str(err.value)
+        assert load(doc, allow_no_samples=True) == doc
+    # an unversioned file with samples still counts as measured (see the test above)
+    assert load({"style": "x", "samples": 12.0, "files": 12})["files"] == 12
+    for not_an_object in ([1, 2], "zaag", 3, None):
+        with pytest.raises(TargetSchemaError):
+            load(not_an_object)
+        with pytest.raises(TargetSchemaError):
+            load(not_an_object, allow_no_samples=True)
+
+
+def test_jsonschema_package_rejects_the_malformed_documents_too(written: Path) -> None:
+    """The reference implementation agrees on the rejections when the venv has it (it is pinned)."""
+    reqs = (REPO_ROOT / "tools" / "requirements.txt").read_text(encoding="utf-8")
+    assert re.search(r"^jsonschema==\d+(\.\d+)+$", reqs, re.MULTILINE)  # an exact pin
+    try:
+        import jsonschema
+    except ImportError:
+        jsonschema = None
+    for what, base, mutate in MALFORMED:
+        doc = _malformed(written, base, mutate)
+        assert validate_target(doc), what
+        assert validate(doc, TARGET_SCHEMA), what  # the oneOf form of the schema refuses it as well
+        if jsonschema is not None:
+            assert not jsonschema.Draft202012Validator(TARGET_SCHEMA).is_valid(doc), what
 
 
 def test_every_style_id_from_the_keywords_yaml_has_a_file_in_data_targets(written: Path) -> None:

@@ -10,6 +10,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -182,6 +183,47 @@ def test_kill_the_process_and_restart_yields_identical_feature_table(
     assert len(first_six) == N_KICKS  # the six kicks of the reference run have identical rows
 
 
+def test_rows_done_before_an_interrupt_are_flushed_and_the_rerun_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, straight: pd.DataFrame
+) -> None:
+    """The run ends by an interrupt with rows in the buffer and no shard due: the final flush saves them.
+
+    ``SHARD_ROWS`` stays at its default, far above the number of files, so nothing is written during
+    the run. The interrupt (Ctrl-C) arrives while the pool waits for the second batch of results.
+    """
+    root = tmp_path / "lib"
+    write_kicks(root, 4)
+    jobs = jobs_for(root, tmp_path / "scan")
+    cache = tmp_path / "cache"
+    assert analyze.SHARD_ROWS > len(jobs) == 4
+    real_wait, calls = analyze.wait, []
+
+    def interrupted_wait(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) > 1:
+            raise KeyboardInterrupt
+        return real_wait(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analyze, "wait", interrupted_wait)
+        with pytest.raises(KeyboardInterrupt):
+            run_pool(jobs, root, cache, workers=2, use_pesto=False)
+    assert len(calls) == 2
+    partial = load_cache(cache)
+    assert 1 <= len(partial) < len(jobs)  # the rows of the first batch, written on the way out
+    assert partial["error"].eq("").all() and partial["pitch_tail_midi"].notna().all()
+    assert len(list(features_dir(cache).glob("shard_*.parquet"))) == 1
+    assert not list(features_dir(cache).glob("*.tmp"))
+    left = pending_jobs(jobs, cache, retry_failed=False)
+    assert {j.id for j in left} == {j.id for j in jobs} - set(partial["id"])
+    stats = run_pool(left, root, cache, workers=2, use_pesto=False)
+    assert stats["files"] == len(left) and stats["failed"] == 0
+    assert pending_jobs(jobs, cache, retry_failed=False) == []
+    table = feature_table(cache)
+    assert_same_table(table, straight[straight["id"].isin(table["id"])].reset_index(drop=True))
+    assert len(table) == 4
+
+
 # --------------------------------------------------------------------------- unreadable files
 
 
@@ -262,6 +304,53 @@ def test_files_that_break_after_the_scan_get_an_error_row_and_others_complete(
     jobs = to_jobs(select_jobs(pd.read_parquet(layout.private / "classified.parquet")))
     assert pending_jobs(jobs, layout.private, retry_failed=False) == []
     assert {j.id for j in pending_jobs(jobs, layout.private, retry_failed=True)} == set(ids.values())
+
+
+def test_a_job_whose_worker_returns_no_row_gets_an_error_row_and_the_run_completes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The pool cannot hand one job to a worker at all: a typed error row, and the others complete.
+
+    The job carries a lock, which does not pickle, so its future fails outside ``analyze_job`` (no
+    worker ever returns a row for it). The run must not stop: the job gets the row of
+    ``_error_row`` (exception type only) and counts as failed.
+    """
+    root = tmp_path / "lib"
+    write_kicks(root, 2)
+    good = jobs_for(root, tmp_path / "scan")
+    broken = Job(
+        id="ref_00000000ff",
+        relpath="Fixture Pack 9/Kick Hidden 99.wav",
+        hash="h99",
+        category="full_kick",
+        bpm=150.0,
+        key=threading.Lock(),  # type: ignore[arg-type]
+    )
+    cache = tmp_path / "cache"
+    caplog.set_level(logging.DEBUG, logger="kicklab")
+    stats = run_pool([good[0], broken, good[1]], root, cache, workers=2, use_pesto=False)
+    assert stats["files"] == 3 and stats["failed"] == 1
+    table = load_cache(cache).set_index("id")
+    assert len(table) == 3
+    row = table.loc[broken.id]
+    assert row["error"] in ("TypeError", "PicklingError") and row["hash"] == "h99"
+    assert row["category"] == "full_kick" and row["seconds"] == 0.0
+    assert row["feature_version"] == analyze.FEATURE_VERSION and row["bpm_used"] == 150.0
+    assert pd.isna(row["pitch_tail_midi"])  # no features at all
+    others = table.drop(index=broken.id)
+    assert others["error"].eq("").all() and others["pitch_tail_midi"].notna().all()
+    assert set(others.index) == {j.id for j in good}
+    assert caplog.text.count("analysis failed for ") == 1
+    assert f"analysis failed for {broken.id}: {row['error']}" in caplog.text
+    assert "Hidden" not in caplog.text and "lock" not in caplog.text  # neither the path nor the message
+    # the error row is cached like any failed file: skipped on a rerun, run again with --retry-failed
+    picklable = [
+        good[0],
+        Job(broken.id, broken.relpath, broken.hash, broken.category, broken.bpm, None),
+        good[1],
+    ]
+    assert pending_jobs(picklable, cache, retry_failed=False) == []
+    assert [j.id for j in pending_jobs(picklable, cache, retry_failed=True)] == [broken.id]
 
 
 # --------------------------------------------------------------------------- no library path in a row

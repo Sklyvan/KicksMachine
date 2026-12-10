@@ -9,9 +9,10 @@ Three shapes, told apart by ``no_samples`` and ``reason``:
   derived (not measured) statistics, which a loss validator must reject (D-182).
 
 Every object is closed (``additionalProperties`` false) except the maps keyed by feature name. The
-validator implements the subset of JSON Schema used here, so it needs no extra dependency
-(``jsonschema`` is not in the pinned requirements); tests cross-check with ``jsonschema`` when it is
-installed.
+validator implements the subset of JSON Schema used here, so reading a target
+(:func:`kicklab.targets_io.load_target`) needs no extra dependency. ``jsonschema`` is pinned in
+``tools/requirements.txt`` for the tests only: they cross-check this validator with it, on valid and
+on malformed documents, when it is installed.
 """
 
 from __future__ import annotations

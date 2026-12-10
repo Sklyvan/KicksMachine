@@ -24,11 +24,16 @@ Use `kicklab.targets_io`, never raw `json.load`, wherever a target counts as mea
 fitter's loss validator, render-versus-target checks):
 
 ```python
-from kicklab.targets_io import NoSamplesError, load_target
+from kicklab.targets_io import NoSamplesError, TargetSchemaError, load_target
 
 doc = load_target("data/targets/zaag.json")              # measured: returned
-doc = load_target("data/targets/barrel.json")            # stub: raises NoSamplesError
-doc = load_target("data/targets/barrel.json", allow_no_samples=True)  # describing tools only
+doc = load_target("data/targets/screech.json")           # stub: raises NoSamplesError
+doc = load_target("data/targets/screech.json", allow_no_samples=True)  # describing tools only
 ```
 
-A file without the key counts as measured (files written before D-182).
+`load_target` validates every file that declares a `schema_version` against the JSON Schema first
+and raises `TargetSchemaError` for a malformed one, stub or not (the message gives the style and the
+number of errors, the `errors` attribute lists them). A schema version other than the current one is
+malformed: regenerate the file with `kicklab targets`. A JSON object without `schema_version` cannot
+be validated; it counts as measured unless it carries `no_samples: true` or a `samples` or `files`
+count of zero, which raise `NoSamplesError`.
