@@ -43,13 +43,11 @@ def _fm(x: np.ndarray, f0: float) -> dict[str, float]:
 # --------------------------------------------------------------------------- AM
 
 
-# The acceptance fixture is measurable on every tail pitch and wave below. The one exception, a saw tail at
-# exactly 2x the AM rate, is physical (shared spectral line) and has its own test further down.
+# Every wave and tail pitch of the acceptance sweep is held to the acceptance numbers, including the saw
+# at 50 Hz: there the fundamental's upper sideband and the second harmonic's lower sideband are one
+# spectral line, which the per-harmonic model fit separates (D-221).
 MEASURABLE = [
-    (wave, f_tail)
-    for wave in ("sine", "tanh", "saw")
-    for f_tail in (50.0, 55.0, 60.0, 80.0, 100.0)
-    if not (wave == "saw" and f_tail == 50.0)
+    (wave, f_tail) for wave in ("sine", "tanh", "saw") for f_tail in (50.0, 55.0, 60.0, 80.0, 100.0)
 ]
 
 
@@ -63,18 +61,300 @@ def test_25hz_am_at_30_percent_recovers_rate_within_1hz_and_depth_within_5_point
     assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
 
 
-def test_am_alias_zone_is_documented_and_narrow() -> None:
-    """Saw tail at exactly 2x the AM rate: the fundamental's upper sideband is the 2nd harmonic's lower one.
+def asym_kick(
+    f_end: float, bias: float, rate: float, index: float, tau_ms: float = 20.0, phase: float = 0.0
+) -> np.ndarray:
+    """Sine kick through the asymmetric shaper ``tanh(2 (x + bias))`` (even and odd harmonics), then AM.
 
-    Rate is still recovered; depth is biased high (37 instead of 30 percent, measured), and the bias is
-    gone 2 Hz away from the coincidence. Sine and tanh tails (no even harmonics) are not affected.
+    ``tau_ms`` is the time constant of the pitch sweep (the fixture default is 20 ms) and ``phase`` the
+    phase of the modulation at the first sample.
     """
-    out = _am(am_kick("saw", 50.0, 25.0, 0.30), 50.0)
+    x = make_kick(KickSpec(wave="sine", f_end=f_end, hold_ms=500, length_ms=700, tau_ms=tau_ms))
+    x = np.tanh(2 * (x + bias)) - np.tanh(2 * bias)
+    t = np.arange(len(x)) / SR
+    return x * (1 + index * np.sin(2 * np.pi * rate * t + phase))
+
+
+def saw_kick(f_end: float, rate: float, index: float, tau_ms: float = 20.0, phase: float = 0.0) -> np.ndarray:
+    """Saw kick with AM, with the pitch sweep time constant and the modulation phase as parameters."""
+    x = make_kick(KickSpec(wave="saw", f_end=f_end, hold_ms=500, length_ms=700, tau_ms=tau_ms))
+    t = np.arange(len(x)) / SR
+    return x * (1 + index * np.sin(2 * np.pi * rate * t + phase))
+
+
+SHARED_LINE_TAILS = (44.0, 46.0, 47.0, 48.0, 49.0, 49.5, 50.0, 50.5, 51.0, 52.0, 53.0, 54.0, 56.0)
+
+
+@pytest.mark.parametrize("f_tail", SHARED_LINE_TAILS)
+@pytest.mark.parametrize("wave", ["saw", "square", "tanh", "sine"])
+def test_am_at_half_the_tail_pitch_is_within_5_points_for_every_wave(wave: str, f_tail: float) -> None:
+    """25 Hz AM on tails around 50 Hz: sidebands of neighbouring harmonics share a line, depth still holds.
+
+    The saw at exactly 50 Hz read 37 percent with the one-band envelope (7 points high).
+    """
+    out = _am(am_kick(wave, f_tail, 25.0, 0.30), f_tail)
     assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
-    assert 30.0 < out["am_depth_pct"] < 40.0
-    for f_tail in (47.0, 53.0):
-        near = _am(am_kick("saw", f_tail, 25.0, 0.30), f_tail)
-        assert near["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("f_tail", SHARED_LINE_TAILS)
+@pytest.mark.parametrize("bias", [0.15, 0.3, 0.5])
+def test_am_on_an_asymmetric_shaper_tail_is_within_5_points(bias: float, f_tail: float) -> None:
+    """``tanh(2 (x + b))`` tails at 49 to 51 Hz read 18.8 to 46.0 percent with the one-band envelope."""
+    out = _am(asym_kick(f_tail, bias, 25.0, 0.30), f_tail)
+    assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize(
+    ("rate", "f_tail"), [(20.0, 40.0), (20.0, 41.0), (30.0, 60.0), (30.0, 59.0), (40.0, 80.0)]
+)
+@pytest.mark.parametrize("index", [0.10, 0.30, 0.60])
+def test_shared_line_fit_holds_at_other_rates_and_depths(rate: float, f_tail: float, index: float) -> None:
+    """The half-pitch coincidence at other rates and at 10, 30 and 60 percent, saw and asymmetric tails."""
+    for x in (am_kick("saw", f_tail, rate, index), asym_kick(f_tail, 0.5, rate, index)):
+        out = _am(x, f_tail)
+        assert out["am_rate_hz"] == pytest.approx(rate, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(100 * index, abs=5.0)
+
+
+@pytest.mark.parametrize("f_tail", [49.0, 50.0, 50.5, 52.0])
+def test_shared_line_fit_with_a_tail_pitch_estimate_that_is_off(f_tail: float) -> None:
+    """The pitch handed in is 2 percent off (a tracker error): the carrier is refined inside the fit."""
+    for scale in (0.98, 1.02):
+        out = _am(am_kick("saw", f_tail, 25.0, 0.30), f_tail * scale)
+        assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("sr", [44100, 48000, 96000])
+@pytest.mark.parametrize("f_tail", [49.0, 50.0, 50.5])
+def test_shared_line_fit_at_other_sample_rates(sr: int, f_tail: float) -> None:
+    """Additive saw with 25 Hz AM at 30 percent at 44.1, 48 and 96 kHz (the fit low-pass scales with sr)."""
+    t = np.arange(int(0.7 * sr)) / sr
+    saw = sum(np.sin(2 * np.pi * f_tail * h * t) / h for h in range(1, 60))
+    out = modulation.am_features(saw * (1 + 0.3 * np.sin(2 * np.pi * 25.0 * t)), sr, 0, 100, 500, f_tail)
+    assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("end_ms", [230, 300])
+@pytest.mark.parametrize("f_tail", [47.0, 50.0, 53.0])
+def test_shared_line_fit_on_a_short_tail_window(end_ms: int, f_tail: float) -> None:
+    """Tail windows of 110 and 180 ms (2.75 and 4.5 cycles of 25 Hz), saw and asymmetric tails."""
+    for x in (am_kick("saw", f_tail, 25.0, 0.30), asym_kick(f_tail, 0.5, 25.0, 0.30)):
+        out = modulation.am_features(x, SR, ONSET, START_MS, end_ms, f_tail)
+        assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize(("kind", "f_tail"), [("saw", 50.0), ("saw", 50.5), ("asym", 49.0), ("asym", 51.0)])
+def test_shared_line_am_through_analyze_signal(kind: str, f_tail: float) -> None:
+    """The whole per-file path (tracked tail pitch, its own tail window) holds the acceptance numbers."""
+    from kicklab.analyze import analyze_signal
+
+    x = am_kick("saw", f_tail, 25.0, 0.30) if kind == "saw" else asym_kick(f_tail, 0.5, 25.0, 0.30)
+    x = x / np.max(np.abs(x)) * 0.9
+    out = analyze_signal(x[:, None], SR, "kick", None, None, use_pesto=False)
+    assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("phase", [0.8, 2.0, 3.9, 5.5])
+@pytest.mark.parametrize("f_tail", [49.0, 50.0, 50.5, 51.0])
+def test_shared_line_fit_for_any_phase_of_the_modulation(f_tail: float, phase: float) -> None:
+    """At the coincidence the shared line is ``C1 u + C2 conj(u)``: its level depends on the AM phase."""
+    for x in (saw_kick(f_tail, 25.0, 0.30, phase=phase), asym_kick(f_tail, 0.5, 25.0, 0.30, phase=phase)):
+        out = _am(x, f_tail)
+        assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("tau_ms", [30.0, 40.0])
+@pytest.mark.parametrize("f_tail", [49.0, 49.5, 50.0, 50.5, 51.0])
+@pytest.mark.parametrize("kind", ["saw", "asym 0.3", "asym 0.5"])
+def test_shared_line_fit_when_the_pitch_still_glides_into_the_tail_window(
+    kind: str, f_tail: float, tau_ms: float
+) -> None:
+    """Slower pitch sweeps: the tail window starts 4 and 11 percent above the tail pitch (0.5 by default).
+
+    The model of a periodic carrier holds only once the pitch has settled, so the fit moves on to the
+    later part of the window. Both phases of the modulation, since the bias depends on it.
+    """
+    for phase in (0.0, 2.0):
+        if kind == "saw":
+            x = saw_kick(f_tail, 25.0, 0.30, tau_ms, phase)
+        else:
+            x = asym_kick(f_tail, float(kind.split()[1]), 25.0, 0.30, tau_ms, phase)
+        out = _am(x, f_tail)
+        assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize(
+    ("rate", "f_tail", "index"), [(20.0, 40.0, 0.10), (30.0, 60.0, 0.60), (35.0, 69.5, 0.30)]
+)
+@pytest.mark.parametrize("tau_ms", [30.0, 40.0])
+def test_gliding_tail_at_other_rates_and_depths(
+    tau_ms: float, rate: float, f_tail: float, index: float
+) -> None:
+    """The half-pitch coincidence with a slower pitch sweep at 20, 30 and 35 Hz and 10, 60 and 30 percent."""
+    for x in (saw_kick(f_tail, rate, index, tau_ms, 2.0), asym_kick(f_tail, 0.5, rate, index, tau_ms, 2.0)):
+        out = _am(x, f_tail)
+        assert out["am_rate_hz"] == pytest.approx(rate, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(100 * index, abs=5.0)
+
+
+@pytest.mark.parametrize(("rate", "f_tail"), [(30.0, 58.0), (25.0, 51.0)])
+def test_deep_am_on_a_gliding_tail_is_read_from_the_settled_part(rate: float, f_tail: float) -> None:
+    """60 percent AM on a tail that starts 11 percent sharp: the whole window fits, but only weakly.
+
+    The fit of the whole window is accepted (its modulation explains twice what the model leaves) at
+    55.7 and 55.5 percent; the later part, where the pitch has settled, fits clearly and reads 60.
+    Held to 3 points, tighter than the acceptance tolerance, so the choice of the part is pinned.
+    """
+    out = _am(asym_kick(f_tail, 0.5, rate, 0.60, 40.0), f_tail)
+    assert out["am_rate_hz"] == pytest.approx(rate, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(60.0, abs=3.0)
+
+
+@pytest.mark.parametrize(("kind", "f_tail"), [("saw", 50.0), ("asym", 49.5), ("asym", 50.0)])
+def test_gliding_shared_line_am_through_analyze_signal(kind: str, f_tail: float) -> None:
+    """A 40 ms pitch sweep through the per-file path: its tail window starts while the pitch still falls."""
+    from kicklab.analyze import analyze_signal
+
+    x = (
+        saw_kick(f_tail, 25.0, 0.30, 40.0, 2.0)
+        if kind == "saw"
+        else asym_kick(f_tail, 0.5, 25.0, 0.30, 40.0, 2.0)
+    )
+    x = x / np.max(np.abs(x)) * 0.9
+    out = analyze_signal(x[:, None], SR, "kick", None, None, use_pesto=False)
+    assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("phase", [1.0, 2.0, 5.0])
+def test_shared_line_fit_on_a_decaying_noisy_saw_tail(phase: float) -> None:
+    """Saw at 50 Hz, 25 Hz AM at 30 percent, 30 dB of decay over the window and noise 40 dB down.
+
+    The one-band envelope reads 31.7, 36.7 and 37.4 percent at these phases of the modulation.
+    """
+    t = np.arange(int(0.7 * SR)) / SR
+    saw = sum(np.sin(2 * np.pi * 50.0 * h * t + 0.3 * h) / h for h in range(1, 40))
+    x = saw * 10 ** (-30 * t / 0.3 / 20) * (1 + 0.3 * np.sin(2 * np.pi * 25.0 * t + phase))
+    x = x + 0.01 * np.random.default_rng(3).standard_normal(len(x)) * 10 ** (-30 * t / 0.3 / 20)
+    out = modulation.am_features(x, SR, 0, 20, 380, 50.0)
+    assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize(("f_tail", "rate"), [(50.0, 22.0), (60.0, 26.0), (70.0, 30.0), (80.0, 44.0)])
+@pytest.mark.parametrize("index", [0.10, 0.30, 0.60])
+def test_tail_with_a_weak_fundamental_does_not_read_the_mirror_rate(
+    f_tail: float, rate: float, index: float
+) -> None:
+    """Second harmonic 10 dB above the fundamental: the fundamental's envelope shows ``f0 - rate``.
+
+    The sideband of the second harmonic at ``2 f0 - rate`` is stronger than the fundamental's own at
+    ``f0 + rate``, so the one-band envelope read 28 Hz at 55 percent for 22 Hz at 30 percent on 50 Hz.
+    """
+    t = np.arange(int(0.7 * SR)) / SR
+    levels = (0.3, 1.0, 0.5, 0.25)
+    tail = sum(a * np.sin(2 * np.pi * f_tail * (h + 1) * t + 0.7 * h) for h, a in enumerate(levels))
+    x = tail * (1 + index * np.sin(2 * np.pi * rate * t + 1.0))
+    out = modulation.am_features(x, SR, 0, 100, 500, f_tail)
+    assert out["am_rate_hz"] == pytest.approx(rate, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(100 * index, abs=5.0)
+
+
+@pytest.mark.parametrize("phase", [0.0, 2.0])
+def test_shared_line_fit_with_a_second_modulation_or_an_inharmonic_partial(phase: float) -> None:
+    """Content the model does not describe, but smaller than the modulation, does not stop the fit.
+
+    A second modulation (9 Hz at 15 percent) and a partial 20 dB down at 2.37 times the tail pitch:
+    the one-band envelope read 36.8 and 37.2 percent at phase 0.
+    """
+    saw = make_kick(KickSpec(wave="saw", f_end=50.0, hold_ms=500, length_ms=700))
+    t = np.arange(len(saw)) / SR
+    wobble = 1 + 0.3 * np.sin(2 * np.pi * 25.0 * t + phase)
+    two_rates = saw * (wobble + 0.15 * np.sin(2 * np.pi * 9.0 * t))
+    with_partial = (saw + 0.08 * np.sin(2 * np.pi * 118.5 * t)) * wobble
+    for x in (two_rates, with_partial):
+        out = _am(x, 50.0)
+        assert out["am_rate_hz"] == pytest.approx(25.0, abs=1.0)
+        assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize(
+    ("f_tail", "rate", "off", "length_ms"),
+    [(40.0, 18.0, -0.04, 125), (40.0, 18.0, 0.04, 125), (50.0, 22.0, -0.04, 110), (45.0, 20.0, -0.05, 115)],
+)
+def test_short_steeply_decaying_tail_with_a_weak_fundamental(
+    f_tail: float, rate: float, off: float, length_ms: int
+) -> None:
+    """200 dB per second of decay over 2.2 to 2.4 cycles of the modulation, pitch estimate 4 to 5 percent off.
+
+    The trend of the envelope of a weak fundamental is not the trend of the tail, so the fit keeps a
+    residual trend of its own; the one-band envelope read 19 to 26 Hz at 71 to 98 percent.
+    """
+    t = np.arange(int(0.7 * SR)) / SR
+    levels = (0.1, 1.0, 0.5, 0.25, 0.2, 0.1)
+    tail = sum(a * np.sin(2 * np.pi * f_tail * (h + 1) * t + 0.7 * h) for h, a in enumerate(levels))
+    x = tail * 10 ** (-200.0 * t / 20) * (1 + 0.3 * np.sin(2 * np.pi * rate * t + 1.0))
+    out = modulation.am_features(x, SR, 0, 100, 100 + length_ms, f_tail * (1 + off))
+    assert out["am_rate_hz"] == pytest.approx(rate, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("rate", [30.0, 110.0])
+def test_am_on_a_tail_above_the_range_of_the_fit(rate: float) -> None:
+    """A 300 Hz tail: no sideband of another harmonic reaches the rates searched, the envelope is kept."""
+    t = np.arange(int(0.7 * SR)) / SR
+    x = np.sign(np.sin(2 * np.pi * 300.0 * t)) * (1 + 0.3 * np.sin(2 * np.pi * rate * t))
+    a, b = ONSET + START_MS * SR // 1000, ONSET + END_MS * SR // 1000
+    trend = (0.0, np.zeros(3), a / SR, (b - a) / SR)
+    assert modulation._harmonic_am_fit(x, SR, a, b, 300.0, rate, 0.3, trend) is None
+    out = _am(x, 300.0)
+    assert out["am_rate_hz"] == pytest.approx(rate, abs=1.0)
+    assert out["am_depth_pct"] == pytest.approx(30.0, abs=5.0)
+
+
+@pytest.mark.parametrize("f_tail", [49.0, 50.0, 51.0])
+@pytest.mark.parametrize("wave", ["saw", "square", "tanh", "sine"])
+def test_no_am_near_the_shared_line_gives_near_zero_depth(wave: str, f_tail: float) -> None:
+    """An unmodulated tail never reads as modulated, whichever estimator the rate selects."""
+    out = _am(make_kick(KickSpec(wave=wave, f_end=f_tail, hold_ms=500, length_ms=700)), f_tail)
+    assert out["am_depth_pct"] < 3.0
+
+
+def test_fm_on_a_50hz_saw_tail_is_not_read_as_deep_am() -> None:
+    """FM of 50 cents on a 50 Hz saw tail (rates 12 and 20 Hz) stays under 5 percent AM depth."""
+    for rate in (12.0, 20.0):
+        out = _am(fm_kick("saw", 50.0, rate, 50.0), 50.0)
+        assert out["am_depth_pct"] < 5.0
+
+
+def test_harmonic_am_fit_rejects_inputs_it_cannot_model() -> None:
+    """Too short a span, NaN samples and a carrier above the band return None (the envelope value stays)."""
+    x = am_kick("saw", 50.0, 25.0, 0.30)
+    a, b = ONSET + START_MS * SR // 1000, ONSET + END_MS * SR // 1000
+    trend = (0.0, np.zeros(3), a / SR, (b - a) / SR)
+    good = modulation._harmonic_am_fit(x, SR, a, b, 50.0, 25.0, 0.3, trend)
+    assert good is not None
+    assert good[0] == pytest.approx(25.0, abs=0.2)
+    assert 100 * good[1] == pytest.approx(30.0, abs=2.0)
+    assert modulation._harmonic_am_fit(x, SR, a, a + SR // 20, 50.0, 25.0, 0.3, trend) is None  # 50 ms
+    bad = x.copy()
+    bad[a + 100] = np.nan
+    assert modulation._harmonic_am_fit(bad, SR, a, b, 50.0, 25.0, 0.3, trend) is None
+    assert modulation._harmonic_am_fit(x, SR, a, b, 0.2 * SR, 25.0, 0.3, trend) is None
+    noise = np.random.default_rng(0).standard_normal(len(x))
+    assert modulation._harmonic_am_fit(noise, SR, a, b, 50.0, 25.0, 0.3, trend) is None  # poor fit
+    # an unmodulated tail in noise 20 dB down: the modulation the fit finds is below what it leaves
+    plain = make_kick(KickSpec(wave="saw", f_end=50.0, hold_ms=500, length_ms=700))
+    hiss = np.random.default_rng(1).standard_normal(len(plain)) * 0.1 * np.std(plain[a:b])
+    assert modulation._harmonic_am_fit(plain + hiss, SR, a, b, 50.0, 25.0, 0.3, trend) is None
 
 
 @pytest.mark.parametrize("rate", [6.0, 10.0, 15.0, 20.0, 25.0, 30.0])
