@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks
@@ -26,11 +28,27 @@ COMB_MIN_HARMONICS = 4
 COMB_MAX_HZ = 2000.0
 HARM_OUTLIER_DB = 4.0
 MIN_PERSIST_FRAMES = 2
+PERSIST_HALF_OCT = 1 / 12
+PERSIST_APART_OCT = 1 / 4
+BELL_MIN_PARTIALS = 6
+BELL_FIT_SPAN = 3
+BELL_CANDIDATE_DB = 2.0
+BELL_RING = 5
+BELL_MAX_TRIES = 6
+BELL_MIN_EXPLAINED = 0.5
+BELL_Q_GRID = np.geomspace(2.0, 40.0, 14)
+BELL_GAIN_GRID_DB = np.arange(3.0, 30.5, 1.0)
+BELL_FC_STEPS = 64
+BELL_REFITS = 3
 HARM_MASK_BINS = 2
 RES_MIN_HZ = 80.0
 RES_MAX_HZ = 12000.0
 COMB_MIN_MS, COMB_MAX_MS = 0.5, 25.0
 COMB_BAND = (100.0, 8000.0)
+COMB_LIFTER_REL = 0.04
+COMB_LIFTER_MS = 0.3
+COMB_MIN_RIPPLE_DB = 2.25
+COMB_MIN_TAIL_FRAMES = 4
 MEL_BANDS = 48
 MEL_FMIN, MEL_FMAX = 30.0, 16000.0
 MEL_HOP_MS = 10.0
@@ -219,8 +237,9 @@ def _harmonic_grid(row: np.ndarray, freqs: np.ndarray) -> tuple[float, np.ndarra
         present, level = [], []
         for h in range(1, int(min(COMB_MAX_HZ / f0, 48)) + 1):
             c = round(h * f0 / bin_hz)
-            lo, hi = c - half, c + half + 1
-            if lo < 1 or hi >= len(row):
+            # below 4 bins the window of the fundamental would reach DC: it is cut at the first bin
+            lo, hi = max(1, c - half), c + half + 1
+            if hi >= len(row):
                 break
             win = row[lo:hi]
             i = int(np.argmax(win))
@@ -265,19 +284,272 @@ def _explained_by_harmonics(grid: tuple[float, np.ndarray, np.ndarray], freqs: n
     return mask
 
 
+def _bell_db(f: np.ndarray, fc: np.ndarray, gain_db: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """Magnitude response in dB at ``f`` of a second-order peaking bell (centre, gain in dB, Q).
+
+    ``|H|^2 = (u^2 + A^2) / (u^2 + A^-2)`` with ``u = Q * (f / fc - fc / f)`` and ``A^2 = 10^(gain / 20)``:
+    the analogue prototype of the usual peaking equaliser. The arguments broadcast.
+    """
+    a2 = 10 ** (gain_db / 20)
+    u2 = ((f / fc - fc / f) * q) ** 2
+    return 10 * np.log10((u2 + a2) / (u2 + 1 / a2))
+
+
+def _local_trend(log_f: np.ndarray, level_db: np.ndarray, j: int, skip_core: bool) -> np.ndarray | None:
+    """Smooth trend of the partial levels around partial ``j`` (dB, on all partials).
+
+    Least-squares fit of ``a + b * log(f) + c * f`` to the ``BELL_RING`` partials on either side of
+    ``j``: a power law times an exponential in frequency. It holds the two shapes a kick's partial
+    envelope takes, exactly: ``1 / h`` (saw, square, hard clipping: a line in log frequency) and an
+    exponential fall (soft clipping: a line in frequency). A polynomial in log frequency does not
+    (it is 3 to 5 dB off on the low partials of a soft clipper). With ``skip_core`` the partial
+    itself and its two neighbours are left out of the fit, so a bell that lifts them does not lift
+    the trend.
+
+    Returns
+    -------
+    numpy.ndarray or None
+        The trend, or ``None`` when fewer than five partials or only one side of ``j`` support it.
+    """
+    idx = np.arange(max(0, j - BELL_RING), min(len(level_db), j + BELL_RING + 1))
+    if skip_core:
+        idx = idx[np.abs(idx - j) > 1]
+    if len(idx) < 5 or idx[0] >= j or idx[-1] <= j:
+        return None
+    basis = np.column_stack([np.ones(len(log_f)), log_f - log_f[j], 2.0 ** (log_f - log_f[j])])
+    coef, *_ = np.linalg.lstsq(basis[idx], level_db[idx], rcond=None)
+    return basis @ coef
+
+
+def _bell_models(fh: np.ndarray, j: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, slice]:
+    """Candidate bells around partial ``j``, sampled at the partials of its fit span.
+
+    The centre runs between the two neighbours of ``j``; Q and gain run over ``BELL_Q_GRID`` and
+    ``BELL_GAIN_GRID_DB``. Q is capped at twice the centre over the local partial spacing: a bell
+    narrower than half the spacing would sit between two partials unseen, with a gain the data
+    cannot bound.
+
+    Returns
+    -------
+    tuple
+        The centres in Hz, the responses in dB with shape ``(centre, Q, gain, partial)``, the mask
+        ``(centre, Q)`` of the bells above the Q cap, and the slice of the ``BELL_FIT_SPAN`` partials
+        on either side of ``j``.
+    """
+    span = slice(max(0, j - BELL_FIT_SPAN), min(len(fh), j + BELL_FIT_SPAN + 1))
+    fc = np.geomspace(fh[j - 1], fh[j + 1], BELL_FC_STEPS + 2)[1:-1]
+    model = _bell_db(
+        fh[span][None, None, None, :],
+        fc[:, None, None, None],
+        BELL_GAIN_GRID_DB[None, None, :, None],
+        BELL_Q_GRID[None, :, None, None],
+    )
+    spacing = 0.5 * (fh[j + 1] - fh[j - 1])
+    too_narrow = BELL_Q_GRID[None, :] > np.maximum(2.0 * fc[:, None] / spacing, BELL_Q_GRID[0])
+    return fc, model, too_narrow, span
+
+
+def _fit_bell(
+    models: tuple[np.ndarray, np.ndarray, np.ndarray, slice], res: np.ndarray
+) -> tuple[float, float, float, float]:
+    """Best bell of ``_bell_models`` for the partial residual ``res`` (least squares on its span).
+
+    Returns
+    -------
+    tuple
+        Centre in Hz, gain in dB, Q, and the share of the squared residual in the span it explains.
+    """
+    fc, model, too_narrow, span = models
+    sse = ((model - res[span]) ** 2).sum(axis=-1)
+    sse = np.where(too_narrow[:, :, None], np.inf, sse)
+    a, b, c = np.unravel_index(int(np.argmin(sse)), sse.shape)
+    explained = 1.0 - float(sse[a, b, c]) / (float((res[span] ** 2).sum()) + 1e-12)
+    return float(fc[a]), float(BELL_GAIN_GRID_DB[c]), float(BELL_Q_GRID[b]), explained
+
+
+def _envelope_bells(
+    row: np.ndarray, freqs: np.ndarray, grid: tuple[float, np.ndarray, np.ndarray]
+) -> list[tuple[float, float]]:
+    """Bells read from the partial envelope of a clean harmonic frame: ``(centre_hz, gain_db)``.
+
+    In a stationary harmonic frame the spectrum only exists at the partials, so a bell shows as a
+    bump in the partial levels and nowhere else. A bell between two partials lifts both, and its
+    centre is not the strongest partial. Around a partial the levels (main-lobe sums) are modelled as
+    a smooth local trend (``_local_trend``) plus a peaking bell (``_bell_models``, ``_fit_bell``):
+
+    1. Candidates are the partials that stand ``BELL_CANDIDATE_DB`` or more above the trend of their
+       surroundings (the trend fitted without the partial and its two neighbours), highest first,
+       with at least two partials on either side.
+    2. A bell is fitted to what stands out, then trend and bell are fitted in turns
+       ``BELL_REFITS`` times, the trend to the levels without the bell and the bell to the levels
+       without the trend, so the skirts of the bell do not end up in the trend.
+    3. The bell is reported when its gain reaches ``HARM_OUTLIER_DB`` (the level an emphasised
+       partial must stand out by) and it explains ``BELL_MIN_EXPLAINED`` of the squared residual of
+       its span. It is then taken out of the levels before the next candidate is looked for, up to
+       ``N_PEAKS_FRAME`` bells and ``BELL_MAX_TRIES`` candidates a frame.
+    """
+    f0, present, _ = grid
+    n = len(present)
+    if n < BELL_MIN_PARTIALS:
+        return []
+    bin_hz = float(freqs[1])
+    fh = present * f0
+    log_f = np.log2(fh)
+    half = max(2, int(0.25 * f0 / bin_hz))
+    centre = np.round(fh / bin_hz).astype(int)
+    level = 10 * np.log10(np.array([_lobe_power(row, int(c), half) for c in centre]) + 1e-30)
+    bells: list[tuple[float, float]] = []
+    tried: list[int] = []
+    for _ in range(BELL_MAX_TRIES):
+        if len(bells) == N_PEAKS_FRAME:
+            break
+        excess = np.full(n, -np.inf)
+        for j in range(2, n - 2):
+            trend = _local_trend(log_f, level, j, skip_core=True)
+            if trend is not None:
+                excess[j] = level[j] - trend[j]
+        cand = [
+            j
+            for j in range(2, n - 2)
+            if excess[j] >= BELL_CANDIDATE_DB
+            and excess[j] >= excess[j - 1]
+            and excess[j] >= excess[j + 1]
+            and not any(abs(j - k) <= 1 for k in tried)
+        ]
+        if not cand:
+            break
+        j = max(cand, key=lambda k: excess[k])
+        tried.append(j)
+        models = _bell_models(fh, j)
+        trend = _local_trend(log_f, level, j, skip_core=True)
+        fc, gain, q, explained = _fit_bell(models, level - trend)
+        for _ in range(BELL_REFITS):
+            trend = _local_trend(log_f, level - _bell_db(fh, fc, gain, q), j, skip_core=False)
+            fc, gain, q, explained = _fit_bell(models, level - trend)
+        if gain >= HARM_OUTLIER_DB and explained >= BELL_MIN_EXPLAINED:
+            level = level - _bell_db(fh, fc, gain, q)
+            if PEAK_MIN_HZ <= fc <= PEAK_MAX_HZ:
+                bells.append((fc, gain))
+    return bells
+
+
+def _series_run(present: np.ndarray) -> tuple[int, int]:
+    """Longest stretch of partials without a gap that starts at one of the first three found.
+
+    The stretch need not start at the very first partial: when the partials are about four bins
+    apart, the second or third one can hide under the skirt of its stronger lower neighbour and is
+    then not found, while the series above it is complete.
+
+    Returns
+    -------
+    tuple
+        Index into ``present`` of the first partial of the stretch, and the number of partials in it.
+    """
+    if len(present) < 2:
+        return 0, len(present)
+    step = max(1, int(np.median(np.diff(present))))
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(present) != step) + 1, [len(present)]])
+    start, length = 0, 0
+    for a, b in itertools.pairwise(edges):
+        if a <= 2 and b - a > length:
+            start, length = int(a), int(b - a)
+    return start, length
+
+
+def _series_envelope(row: np.ndarray, freqs: np.ndarray, f0: float, first: int, step: int) -> np.ndarray:
+    """Spectrum of a harmonic frame without its lines: the strongest peak of each series cell, joined.
+
+    The frequency axis is cut into cells one series spacing wide, centred on the series positions
+    ``(first + k * step) * f0`` up to the top of the spectrum. Each cell gives one node: the frequency
+    of its strongest bin and that peak's main-lobe power. In a clean series the node is the partial;
+    a component between the partials replaces it only when it is the stronger of the two. The nodes
+    are joined by straight lines in dB. Unlike the line spectrum itself, this curve has no ripple at
+    the series spacing for a fractional-octave median to read as peaks.
+
+    Returns
+    -------
+    numpy.ndarray
+        The envelope in dB on ``freqs``.
+    """
+    bin_hz = float(freqs[1])
+    spacing = step * f0
+    node_hz: list[float] = []
+    node_db: list[float] = []
+    h = first
+    while True:
+        lo = max(1, int(np.ceil((h * f0 - 0.5 * spacing) / bin_hz)))
+        hi = int(np.ceil((h * f0 + 0.5 * spacing) / bin_hz))
+        if hi > len(row) - 2:
+            break
+        if hi > lo:
+            i = lo + int(np.argmax(row[lo:hi]))
+            node_hz.append(float(freqs[i]))
+            node_db.append(10 * np.log10(float(row[max(0, i - 2) : i + 3].sum()) + 1e-30))
+        h += step
+    if not node_hz:
+        return 10 * np.log10(row + 1e-20)
+    return np.interp(freqs, node_hz, node_db)
+
+
+def _stationary_frame_peaks(
+    row: np.ndarray, freqs: np.ndarray, grid: tuple[float, np.ndarray, np.ndarray], band: np.ndarray
+) -> list[tuple[float, float]]:
+    """Resonant peaks ``(hz, prominence_db)`` of a frame whose harmonic series ``grid`` has no gap.
+
+    Three readings, none of which can take the series itself for a resonance:
+
+    - the partial envelope of the unbroken run, fitted with a bell (``_envelope_bells``): a bell
+      that lifts partials, located between them when it lifts two;
+    - the second partial, which has no two partials below it for the fit, by the simpler rule: it
+      is a peak when it stands ``HARM_OUTLIER_DB`` above the mean of its two neighbours;
+    - the fractional-octave peak search on the line-free envelope (``_series_envelope``), for
+      whatever is not a partial of the run: components between the partials that are stronger than
+      them, and everything above the run. Peaks on the partials of the run, up to its third from
+      last, are left to the two readings above.
+    """
+    f0, present, _ = grid
+    step = max(1, int(np.median(np.diff(present))))
+    bin_hz = float(freqs[1])
+    env_db = _series_envelope(row, freqs, f0, int(present[0]), step)
+    prom = np.where(band, _smooth_db(env_db, freqs, 1 / 12) - _smooth_db(env_db, freqs, 1 / 2), -np.inf)
+    idx, _ = find_peaks(prom, height=PEAK_PROMINENCE_DB, distance=3)
+    covered = np.zeros(len(freqs), dtype=bool)
+    width = max(2.0 * bin_hz, 0.25 * f0)
+    for h in present[:-2]:
+        covered |= np.abs(freqs - h * f0) <= width
+    found = [(float(freqs[p]), float(prom[p])) for p in idx[~covered[idx]]]
+    found += _envelope_bells(row, freqs, grid)
+    half = max(2, int(0.25 * f0 / bin_hz))
+    low = [10 * np.log10(_lobe_power(row, round(h * f0 / bin_hz), half) + 1e-30) for h in present[:3]]
+    excess = low[1] - 0.5 * (low[0] + low[2])
+    if excess >= HARM_OUTLIER_DB and PEAK_MIN_HZ <= present[1] * f0 <= PEAK_MAX_HZ:
+        found.append((float(present[1] * f0), float(excess)))
+    return found
+
+
 def resonant_peaks_over_time(
     x: np.ndarray, sr: int, onset: int, useful_ms: float
 ) -> tuple[dict[str, float], np.ndarray]:
     """Strongest spectral-envelope peaks every 25 ms (the "hunted" bells).
 
     The log spectrum is smoothed over 1/12 octave, peaks are measured against a 1/2-octave median
-    baseline. In a frame that is a clean harmonic comb the kick's own partials are not resonances
-    (``_explained_by_harmonics``): a peak on a harmonic only counts when that harmonic stands
-    ``HARM_OUTLIER_DB`` above its neighbours. A frequency is reported only when it is a peak in at least
-    ``MIN_PERSIST_FRAMES`` frames. A narrow bell therefore shows when it sits on or near a harmonic, or
-    when the pitch sweep or the click excites it; a bell that falls in the gap of a sparse harmonic
-    series (odd harmonics of a symmetric clipper at 100 Hz spacing or more, away from the bell by more
-    than its half bandwidth) is not observable in the stationary tail.
+    baseline. A frame with a harmonic series is treated by what the series allows:
+
+    - Unbroken series of ``BELL_MIN_PARTIALS`` partials or more, starting at one of the first three
+      partials found (``_series_run``; the stationary tail): the kick's own partials are not
+      resonances, and neither is the ripple that a line spectrum leaves in a median smoothing. The
+      peaks come from ``_stationary_frame_peaks``: a bell fitted to the partial envelope (so a bell
+      between two partials is located between them, not at the stronger one), and the peak search on
+      the line-free envelope of the frame.
+    - Series with gaps or few partials (the sweep, and a full series whose partials are less than
+      about four bins apart, below about 47 Hz at 48 kHz): the partials are masked
+      (``_explained_by_harmonics``) except one that stands ``HARM_OUTLIER_DB`` above its neighbours.
+
+    A frequency is reported only when it is a peak in at least ``MIN_PERSIST_FRAMES`` frames.
+
+    A bell whose bandwidth holds no partial of the stationary tail (a narrow bell in the gap of a
+    sparse series) lifts the neighbouring partials by less than ``HARM_OUTLIER_DB`` and is then only
+    seen through the pitch sweep and the click, in the frames before the tail is stationary.
 
     Returns
     -------
@@ -286,8 +558,10 @@ def resonant_peaks_over_time(
         prominence) and an array ``(frames, N_PEAKS_FRAME, 3)`` of ``(t_ms, hz, prominence_db)``.
     """
     hop = int(sr * PEAK_HOP_MS / 1000)
-    power, centres = _frames(x, onset, onset + int(useful_ms * sr / 1000), hop, PEAK_FFT)
-    freqs = np.fft.rfftfreq(PEAK_FFT, 1 / sr)
+    # the frame is 85 ms at any sample rate (PEAK_FFT at 48 kHz): a shorter one does not resolve the partials
+    nfft = int(2 ** round(np.log2(PEAK_FFT * sr / 48000.0)))
+    power, centres = _frames(x, onset, onset + int(useful_ms * sr / 1000), hop, nfft)
+    freqs = np.fft.rfftfreq(nfft, 1 / sr)
     gate = _gated(power)
     table = np.full((len(power), N_PEAKS_FRAME, 3), np.nan)
     band = (freqs >= PEAK_MIN_HZ) & (freqs <= PEAK_MAX_HZ)
@@ -298,21 +572,45 @@ def resonant_peaks_over_time(
         env = _smooth_db(sdb, freqs, 1 / 12)
         base = _smooth_db(sdb, freqs, 1 / 2)
         prom = np.where(band, env - base, -np.inf)
-        idx, _ = find_peaks(prom, height=PEAK_PROMINENCE_DB, distance=3)
         grid = _harmonic_grid(row, freqs)
-        if grid is not None:  # the frame's own partials are not resonances
-            idx = idx[~_explained_by_harmonics(grid, freqs)[idx]]
-        top = idx[np.argsort(prom[idx])[::-1][:N_PEAKS_FRAME]]
-        for j, p in enumerate(top):
-            table[i, j] = ((centres[i] - onset) * 1000 / sr, freqs[p], prom[p])
+        start, run = _series_run(grid[1]) if grid is not None else (0, 0)
+        if grid is not None and run >= BELL_MIN_PARTIALS:
+            unbroken = (grid[0], grid[1][start : start + run], grid[2][start : start + run])
+            found = _stationary_frame_peaks(row, freqs, unbroken, band)
+        else:
+            idx, _ = find_peaks(prom, height=PEAK_PROMINENCE_DB, distance=3)
+            if grid is not None:  # the frame's own partials are not resonances
+                idx = idx[~_explained_by_harmonics(grid, freqs)[idx]]
+            found = [(float(freqs[p]), float(prom[p])) for p in idx]
+        for j, (hz, prominence) in enumerate(_distinct_peaks(found)[:N_PEAKS_FRAME]):
+            table[i, j] = ((centres[i] - onset) * 1000 / sr, hz, prominence)
     return _persistent_peaks(table, "bell"), table
 
 
-def _persistent_peaks(table: np.ndarray, prefix: str, n: int = 3) -> dict[str, float]:
-    """Most persistent peak frequencies (1/6-octave histogram weighted by prominence).
+def _distinct_peaks(found: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Peaks of one frame by falling prominence, one for each bump.
 
-    A frequency must be a peak in at least ``MIN_PERSIST_FRAMES`` different frames to be reported, so a
-    single noisy frame never produces a "resonance".
+    One bump often gives several maxima a few bins apart. Counted separately they would fill the
+    ``N_PEAKS_FRAME`` places of the frame with one resonance and push a second one out, so a peak
+    within ``PERSIST_HALF_OCT`` of a stronger one that is kept is dropped.
+    """
+    kept: list[tuple[float, float]] = []
+    for hz, prominence in sorted(found, key=lambda peak: -peak[1]):
+        if all(abs(np.log2(hz / other)) > PERSIST_HALF_OCT for other, _ in kept):
+            kept.append((hz, prominence))
+    return kept
+
+
+def _persistent_peaks(table: np.ndarray, prefix: str, n: int = 3) -> dict[str, float]:
+    """Most persistent peak frequencies (clusters 1/6 octave wide, weighted by prominence).
+
+    Peaks from all frames are clustered on a log-frequency axis: the strongest cluster is the set of
+    peaks within ``PERSIST_HALF_OCT`` of the peak whose neighbourhood carries the most prominence,
+    then the next one among the peaks that are left. The clusters have no fixed edges, so two
+    observations of one resonance a few percent apart always count together. A cluster must hold
+    peaks from at least ``MIN_PERSIST_FRAMES`` different frames to be reported, so a single noisy
+    frame never produces a "resonance", and reported clusters are more than ``PERSIST_APART_OCT``
+    apart. The reported frequency is the geometric mean of the cluster.
     """
     out = {f"{prefix}_{i}_hz": float("nan") for i in range(1, n + 1)}
     out |= {f"{prefix}_{i}_prom_db": float("nan") for i in range(1, n + 1)}
@@ -323,34 +621,49 @@ def _persistent_peaks(table: np.ndarray, prefix: str, n: int = 3) -> dict[str, f
     if not ok.any():
         return out
     frame = np.repeat(np.arange(table.shape[0]), table.shape[1])[ok]
-    pos = np.round(np.log2(hz[ok] / 100.0) * 6).astype(int)
-    used: set[int] = set()
-    weights: dict[int, float] = {}
-    frames_at: dict[int, set[int]] = {}
-    for p, w, f in zip(pos, prom[ok], frame, strict=True):
-        weights[p] = weights.get(p, 0.0) + w
-        frames_at.setdefault(int(p), set()).add(int(f))
+    log_hz = np.log2(hz[ok])
+    weight = prom[ok]
+    near = np.abs(log_hz[:, None] - log_hz[None, :]) <= PERSIST_HALF_OCT
+    left = np.ones(len(log_hz), dtype=bool)
     rank = 1
-    for p, _ in sorted(weights.items(), key=lambda kv: -kv[1]):
-        if rank > n:
-            break
-        if any(abs(p - q) <= 1 for q in used) or len(frames_at[int(p)]) < MIN_PERSIST_FRAMES:
+    while rank <= n and left.any():
+        score = np.where(left, (near & left[None, :]) @ weight, -np.inf)
+        centre = int(np.argmax(score))
+        members = near[centre] & left
+        left &= ~members
+        if len(set(frame[members].tolist())) < MIN_PERSIST_FRAMES:
             continue
-        used.add(p)
-        sel = pos == p
-        out[f"{prefix}_{rank}_hz"] = float(np.exp(np.mean(np.log(hz[ok][sel]))))
-        out[f"{prefix}_{rank}_prom_db"] = float(np.mean(prom[ok][sel]))
+        out[f"{prefix}_{rank}_hz"] = float(2 ** np.mean(log_hz[members]))
+        out[f"{prefix}_{rank}_prom_db"] = float(np.mean(weight[members]))
+        left &= np.abs(log_hz - log_hz[centre]) > PERSIST_APART_OCT
         rank += 1
     return out
 
 
 def residual_ltas(
-    x: np.ndarray, sr: int, onset: int, pitch_midi: np.ndarray, start_ms: float, useful_ms: float
+    x: np.ndarray,
+    sr: int,
+    onset: int,
+    pitch_midi: np.ndarray,
+    start_ms: float,
+    useful_ms: float,
+    *,
+    tail_only: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, bool]:
     """Long-term average spectrum of the tail with harmonics removed (dB, ``HARM_FFT`` bins).
 
     Bins within ``f0 / 6`` of each harmonic are replaced by linear interpolation (in dB) from
     their neighbours, frame by frame, before averaging. Frames without pitch are used as is.
+
+    The frames are centred from ``start_ms`` on, so the first ones reach half a frame back (85 ms at
+    48 kHz), over the click and the pitch sweep. In a tail with no noise of its own that transient
+    is all the residual holds, and its rippled spectrum can then read as a comb or a resonance.
+
+    With ``tail_only`` the average keeps only the frames whose window begins at ``start_ms`` or
+    later (centred half a frame after it), so the click and the sweep are left out. A tail too short
+    for ``COMB_MIN_TAIL_FRAMES`` such frames keeps its last ``COMB_MIN_TAIL_FRAMES`` frames, and all
+    frames when none of those passes the energy gate. The comb is read from this spectrum; the
+    residual peaks are read from the default one.
 
     Returns
     -------
@@ -366,6 +679,10 @@ def residual_ltas(
     k = np.clip(np.round((centres - onset) * 1000 / sr / HOP_MS).astype(int), 0, max(len(pitch_midi) - 1, 0))
     f0s = midi_to_hz(pitch_midi[k]) if len(pitch_midi) else np.full(len(centres), np.nan)
     gate = _gated(power)
+    if tail_only:
+        inside = centres >= max(a, min(a + HARM_FFT // 2, b - COMB_MIN_TAIL_FRAMES * hop))
+        if (gate & inside).any():
+            gate = gate & inside
     acc = np.zeros(len(freqs))
     removed = False
     n = 0
@@ -410,6 +727,19 @@ def comb_features(freqs: np.ndarray, ltas_db: np.ndarray, f0_hz: float) -> dict[
 
     The log spectrum between 100 Hz and 8 kHz is detrended (1/3-octave median) and Fourier
     transformed along frequency; a comb with delay ``D`` gives a peak at quefrency ``D``.
+
+    Two rules keep the kick's own harmonic series from reading as a comb:
+
+    - Quefrencies within ``COMB_LIFTER_REL`` (at least ``COMB_LIFTER_MS``) of ``k / (2 * f0)`` are
+      liftered out. What the harmonic removal leaves of a harmonic series is periodic in frequency
+      with period ``f0`` (all harmonics) or ``2 * f0`` (odd harmonics only), so it lives exactly there.
+    - A comb is reported only when the ripple it explains in the log spectrum has an amplitude of
+      ``COMB_MIN_RIPPLE_DB`` or more (the cepstral peak scaled to the amplitude in dB of a cosine
+      over the band; a feedforward comb of gain ``g`` gives about ``8.7 * g`` dB). Below that
+      ``comb_delay_ms``, ``comb_spacing_hz`` and ``comb_delay_x_f0`` are NaN: no comb.
+
+    ``comb_strength`` (peak over the median of the searched quefrencies) is always reported when the
+    band has enough bins; it is a relative figure and is not the detection rule.
     """
     nan = float("nan")
     none = {"comb_delay_ms": nan, "comb_spacing_hz": nan, "comb_strength": nan, "comb_delay_x_f0": nan}
@@ -417,16 +747,25 @@ def comb_features(freqs: np.ndarray, ltas_db: np.ndarray, f0_hz: float) -> dict[
     if band.sum() < 16:
         return none
     detr = ltas_db - _smooth_db(ltas_db, freqs, 1 / 3)
-    seg = detr[band] * np.hanning(band.sum())
+    n_band = int(band.sum())
+    seg = detr[band] * np.hanning(n_band)
     bin_hz = freqs[1]
     nfft = 1 << int(np.ceil(np.log2(len(seg) * 4)))
     ceps = np.abs(np.fft.rfft(seg, n=nfft))
     quef_ms = np.arange(len(ceps)) / (nfft * bin_hz) * 1000
     sel = (quef_ms >= COMB_MIN_MS) & (quef_ms <= COMB_MAX_MS)
+    if np.isfinite(f0_hz) and f0_hz > 0:  # lifter: the harmonic series is not a comb
+        period_ms = 1000.0 / (2.0 * f0_hz)
+        k = np.round(quef_ms / period_ms)
+        near = np.abs(quef_ms - k * period_ms) <= np.maximum(COMB_LIFTER_REL * quef_ms, COMB_LIFTER_MS)
+        sel &= ~((k >= 1) & near)
     if not sel.any():
         return none
     i = np.flatnonzero(sel)[int(np.argmax(ceps[sel]))]
     strength = float(ceps[i] / (np.median(ceps[sel]) + 1e-12))
+    ripple_db = float(ceps[i]) * 4.0 / n_band  # a cosine of amplitude A under a Hann window sums to A n / 4
+    if not np.isfinite(ripple_db) or ripple_db < COMB_MIN_RIPPLE_DB:
+        return none | {"comb_strength": strength}
     shift = 0.0
     if 0 < i < len(ceps) - 1:  # parabolic interpolation of the peak between quefrency bins
         den = ceps[i - 1] - 2 * ceps[i] + ceps[i + 1]

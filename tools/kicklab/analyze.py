@@ -25,7 +25,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 6  # bump when per-file rules change: older rows re-run (6: pYIN fmin lift, D-185)
+FEATURE_VERSION = 7  # bump when per-file rules change: older rows re-run (7: D-217 to D-221)
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0
@@ -146,7 +146,11 @@ def analyze_signal(
     out["bell_prom_arr"] = table[..., 2].ravel().astype(np.float32)
     freqs, ltas, removed = spectral.residual_ltas(mono, sr, onset, pitch.midi, tail_start, seg.useful_ms)
     out |= spectral.resonance_features(freqs, ltas, removed)
-    out |= spectral.comb_features(freqs, ltas, tail_f0)
+    # the comb is read from the frames inside the tail: the click and the sweep are not a comb (D-220)
+    _, ltas_tail, _ = spectral.residual_ltas(
+        mono, sr, onset, pitch.midi, tail_start, seg.useful_ms, tail_only=True
+    )
+    out |= spectral.comb_features(freqs, ltas_tail, tail_f0)
     out["ltas_resid_arr"] = np.interp(LTAS_GRID_HZ, freqs, ltas).astype(np.float32)
     out["mel_img"] = spectral.mel_image(mono, sr, onset).tobytes()
     out |= timing.secondary_onset_features(mono, sr, onset, seg.useful_ms, bpm)
