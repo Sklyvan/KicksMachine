@@ -114,6 +114,7 @@ WARP_IF_MAX_ST = 6.0  # instantaneous-frequency frames further than this from th
 WARP_IF_EDGE_PERIODS = 0.5  # no phase-slope frame within half a warped period of the analysis start
 WARP_IF_LEAD_PERIODS = 1.0
 WARP_MAX_RMSE_ST = 0.5  # beyond this the parametric warp model gives way to a smoothed curve
+WARP_OCTAVE_SLACK_ST = 3.0  # a seed step of 9 to 15 semitones in one frame is an octave flip, not a sweep
 FIT_MIN_FRAMES = 6
 FIT_MAX_TAU_MS = 1000.0
 FIT_SETTLE_SLACK_MS = 50.0
@@ -334,6 +335,26 @@ def _instantaneous_pitch(
     return f, amp
 
 
+def _dejump_octaves(f_hz: np.ndarray) -> np.ndarray:
+    """Fold seed frames that sit an octave from their later neighbour onto its octave.
+
+    A pitch cannot move an octave in one 5 ms frame, but a seed tracker flips between a note and
+    its octave on a tail with a strong octave layer. Walking back from the last voiced frame
+    keeps the curve continuous (on the octave of the end of the file).
+    """
+    out = np.asarray(f_hz, dtype=np.float64).copy()
+    prev = np.nan
+    for k in range(len(out) - 1, -1, -1):
+        if not np.isfinite(out[k]) or out[k] <= 0:
+            continue
+        if np.isfinite(prev):
+            step = 12.0 * np.log2(out[k] / prev)
+            if abs(abs(step) - 12.0) <= WARP_OCTAVE_SLACK_ST:
+                out[k] *= 0.5 if step > 0 else 2.0
+        prev = out[k]
+    return out
+
+
 def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTEXT_MS) -> Warp:
     """Shared warp for the trackers (see the module doc): pYIN seed, then instantaneous-frequency refits.
 
@@ -354,6 +375,7 @@ def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTE
         return Warp(start_ms=start_ms)
     n1 = max(1, int(len(y) / PYIN_SR * 1000 / HOP_MS))
     f1, _ = _pyin_pass1(y, n1)
+    f1 = _dejump_octaves(f1)  # D-217: a seed that flips between a note and its octave bends the model
     t1 = start_ms + grid(n1)
     span = (start_ms, float(max(t_frames[-1], t1[-1])))
     warp = fit_warp(t1, f1, span, start_ms)
@@ -577,22 +599,39 @@ def _shs_pass(
 
 
 def _octave_check(power: np.ndarray, f0: float, bin_hz: float) -> float:
-    """Report the octave above when the odd harmonics of ``f0`` hold no power (a subharmonic pick)."""
+    """Report the octave above when the odd harmonics of ``f0`` hold no power (a subharmonic pick).
+
+    Subharmonic summation scores ``f0 / 2`` almost as high as ``f0`` for a tone with few
+    harmonics, and the skirt of a strong line (a level change inside the window widens it) is
+    enough to tip it. Only power that stands out as a peak counts as an odd harmonic: what the
+    spectrum holds at ``h * f0`` above its level half a harmonic either side.
+    """
     if 2 * f0 > FMAX:
         return f0
-    odd = _harm_power(power, f0, bin_hz, np.array([1, 3, 5]))
+    odd = _harm_power(power, f0, bin_hz, np.array([1, 3, 5]), peaks_only=True)
     even = _harm_power(power, f0, bin_hz, np.array([2, 4, 6]))
     if even > 0 and odd < even * 10 ** (-SHS_OCTAVE_DB / 10):
         return 2 * f0
     return f0
 
 
-def _harm_power(power: np.ndarray, f0: float, bin_hz: float, h: np.ndarray) -> float:
+def _harm_power(
+    power: np.ndarray, f0: float, bin_hz: float, h: np.ndarray, peaks_only: bool = False
+) -> float:
+    """Power at the harmonics ``h * f0`` (with ``peaks_only``: above the level midway to the next)."""
     idx = np.round(h * f0 / bin_hz).astype(int)
-    idx = idx[(idx > 0) & (idx < len(power) - 1)]
+    keep = (idx > 0) & (idx < len(power) - 1)
+    idx, h = idx[keep], h[keep]
     if len(idx) == 0:
         return 0.0
-    return float(np.maximum(np.maximum(power[idx - 1], power[idx]), power[idx + 1]).sum())
+    at = np.maximum(np.maximum(power[idx - 1], power[idx]), power[idx + 1])
+    if peaks_only:
+        bins = np.arange(len(power))
+        side = np.maximum(
+            np.interp((h - 0.5) * f0 / bin_hz, bins, power), np.interp((h + 0.5) * f0 / bin_hz, bins, power)
+        )
+        at = np.maximum(at - side, 0.0)
+    return float(at.sum())
 
 
 def harmonic_contrast_db(
@@ -625,7 +664,9 @@ def _refine(spec: np.ndarray, f0: float, n_harm: int = 8) -> float:
         i = lo + int(np.argmax(spec[lo:hi]))
         a, b, c = logm[i - 1], logm[i], logm[i + 1]
         denom = a - 2 * b + c
-        delta = 0.5 * (a - c) / denom if denom < 0 else 0.0
+        # a parabola through three bins places a peak within half a bin; more means there is no
+        # peak in reach (the skirt of another line) and the offset is held at the bin edge
+        delta = float(np.clip(0.5 * (a - c) / denom, -0.5, 0.5)) if denom < 0 else 0.0
         w = h * spec[i]
         est += w * (i + delta) * bin_hz / h
         wsum += w
