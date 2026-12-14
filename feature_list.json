@@ -1722,7 +1722,7 @@
         "Unit test: lane value at each breakpoint exact within 1e-6 and monotone between with positive tension",
         "Lane length in beats converts correctly at 100 and 260 BPM (tempo-relative test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-002",
@@ -1737,7 +1737,7 @@
         "Zipper test: sweep via lane on a gain produces no step above 0.01 between samples",
         "Bench shows inactive lanes cost under 1% of an active lane"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-003",
