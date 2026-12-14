@@ -1769,7 +1769,7 @@
         "Each shaper has transfer-curve unit test against analytic reference within 1e-4",
         "Each passes the aliasing sweep gate (-80 dBFS reference, -60 dBFS live)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-005",
