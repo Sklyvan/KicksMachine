@@ -92,6 +92,8 @@ std::vector<Case> allCases() {
         c.push_back(makeCase("Diode asym " + std::to_string(asym), d, [asym](double x) { return refDiode(x, asym); }, true));
     }
     c.push_back(makeCase("HalfSine", shape::HalfSine{}, refHalfSine, true));
+    // Sine fold: reference written independently of the implementation, as a shifted cosine.
+    c.push_back(makeCase("SineFold", shape::SineFold{}, [](double x) { return std::cos(x - 0.5 * kPi); }, true));
     for (double curve : {-0.5, 0.0, 0.3, 0.5}) {
         for (double effect : {0.0, 0.5, 1.0}) {
             shape::Inflator inf;
