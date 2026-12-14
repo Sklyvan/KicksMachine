@@ -1400,7 +1400,7 @@
         "pytest synthetic -23 LUFS-calibrated sine is measured within 0.2 LU",
         "True peak of a +3 dBFS intersample test signal measured within 0.3 dB"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-012",
@@ -1415,7 +1415,7 @@
         "Known exponential decay fixture recovers the time constant within 3%",
         "Hop schedule asserted in test"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-013",
