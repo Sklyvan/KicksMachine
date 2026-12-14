@@ -23,6 +23,7 @@ add_executable(km_tests
     unit/test_denormals.cpp
     unit/test_dc_blocker.cpp
     unit/test_wavetable_osc.cpp
+    unit/test_wavetable_osc_review.cpp
 )
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # std::thread in the resonator bank hand-off tests (D-176).
