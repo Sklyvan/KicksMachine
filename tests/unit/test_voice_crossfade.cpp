@@ -23,7 +23,10 @@ using pid::LayerSlot;
 
 namespace {
 constexpr double kSr = 48000.0;
-constexpr float kStepBound = 0.1f; // the bound of the single-retrigger test in test_voice_lifecycle.cpp
+constexpr float kStepBound = 0.1f;
+// Extra step allowed when a note-on finds every core busy and drops the quietest one (D-235): measured
+// 0.033 at most (3 cores, 96 kHz, 5 ms, 3 to 6 retriggers inside one fade).
+constexpr float kStealHeadroom = 0.04f; // the bound of the single-retrigger test in test_voice_lifecycle.cpp
 
 /// The setup of the single-retrigger click test: smooth onsets, bus ceiling -6 dBFS, 3 ms declick.
 ParamValues declickSetup() {
@@ -168,4 +171,143 @@ TEST_CASE("the cacheable timbre path ignores a pending crossfade and the voice g
     std::vector<float> f(t.size());
     fresh->processTimbre(f.data(), f.size());
     CHECK(t == f);
+}
+
+TEST_CASE("two note-ons on one timestamp of an idle voice equal a fresh second note", "[voice][declick][crossfade]") {
+    // The first note has not emitted a sample when the second arrives: there is nothing to fade out,
+    // so the result is the second note alone, bit for bit (it used to play the first note's onset
+    // at weight 1 fading out under the second: difference 0.92).
+    for (const ParamValues& v : {declickSetup(), ParamValues{}}) {
+        for (int firstNote : {41, 45, 60}) {
+            INFO("first note " << firstNote);
+            auto both = makeVoice(v);
+            both->noteOn(firstNote, 127);
+            both->noteOn(45, 100);
+            auto fresh = makeVoice(v);
+            fresh->noteOn(45, 100);
+            std::vector<float> a, b;
+            pull(*both, a, 6000);
+            pull(*fresh, b, 6000);
+            CHECK(a == b);
+            // Three on one timestamp, and the same through processTimbre.
+            auto three = makeVoice(v);
+            three->noteOn(40, 90);
+            three->noteOn(firstNote, 127);
+            three->noteOn(45, 100);
+            std::vector<float> c;
+            pull(*three, c, 6000);
+            CHECK(c == b);
+        }
+    }
+}
+
+TEST_CASE("a declick time changed inside a fade never lets the weights add up to more than one",
+          "[voice][declick][crossfade]") {
+    // Every core plays what a fresh voice plays for its note, scaled by its weight, so while the
+    // weights add up to at most one the mix is never louder than the loudest core at that sample.
+    // Saturated layers (24 dB into the clipper) make the cores about equally loud, so a weight sum
+    // above one shows as a sample above the loudest standalone one (measured before the fix: peak
+    // 1.170 against 0.997).
+    ParamValues v;
+    for (auto l : {Layer::Punch, Layer::Tail}) {
+        v.set(pid::layer(l, LayerSlot::Level), 12.0f);
+        v.set(pid::layer(l, LayerSlot::AmpAttack), 0.0f);
+        v.set(pid::layer(l, LayerSlot::AmpHold), 3000.0f);
+    }
+    v.set(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive), 24.0f);
+    constexpr std::size_t kTail = 3000;
+    auto standalone = [&](int note, std::size_t n) {
+        auto voice = makeVoice(v);
+        voice->noteOn(note, 127);
+        std::vector<float> x;
+        pull(*voice, x, n);
+        return x;
+    };
+    for (float first : {5.0f, 2.0f, 3.0f}) {
+        for (float second : {2.0f, 5.0f, 3.0f}) {
+            for (std::size_t gap : {std::size_t{0}, std::size_t{10}, std::size_t{100}}) {
+                INFO("declick " << first << " ms then " << second << " ms, gap " << gap);
+                const std::size_t t1 = 6000, t2 = t1 + gap, total = t2 + kTail;
+                const auto a = standalone(41, total);
+                const auto b = standalone(43, total - t1);
+                const auto c = standalone(45, total - t2);
+                v.set(pid::kDeclickMs, first);
+                auto voice = makeVoice(v);
+                std::vector<float> x;
+                voice->noteOn(41, 127);
+                pull(*voice, x, t1);
+                voice->noteOn(43, 127);
+                pull(*voice, x, gap);
+                v.set(pid::kDeclickMs, second);
+                voice->setParams(v);
+                voice->noteOn(45, 127);
+                pull(*voice, x, kTail);
+                REQUIRE(km::test::allFinite(x));
+                std::size_t over = 0;
+                for (std::size_t k = t1; k < total; ++k) {
+                    float loudest = std::abs(a[k]);
+                    loudest = std::max(loudest, std::abs(b[k - t1]));
+                    if (k >= t2) loudest = std::max(loudest, std::abs(c[k - t2]));
+                    if (std::abs(x[k]) > loudest * (1.0f + 1e-4f) + 1e-6f) ++over;
+                }
+                CHECK(over == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("note-ons beyond the core count steal the quietest core with a bounded step", "[voice][declick][crossfade]") {
+    // With every core busy the quietest is dropped: its step is its weight times its signal. 2 to 8
+    // note-ons inside one fade, bursts of consecutive samples and evenly spread, at 44.1 and 96 kHz
+    // with a 2 and a 5 ms declick. The bound is the natural step of the signal itself (the largest
+    // sample to sample step of any one of the notes played alone) plus kStealHeadroom.
+    for (double sr : {44100.0, 96000.0}) {
+        for (float declickMs : {2.0f, 5.0f}) {
+            ParamValues v = declickSetup();
+            v.set(pid::kDeclickMs, declickMs);
+            auto setup = [&] {
+                auto voice = std::make_unique<KickVoice>();
+                voice->prepare(sr, 512);
+                voice->setParams(v);
+                voice->setTempo(150.0);
+                return voice;
+            };
+            auto pullN = [](KickVoice& voice, std::vector<float>& x, std::size_t n) {
+                const std::size_t at = x.size();
+                x.resize(at + n);
+                for (std::size_t i = 0; i < n; i += 61) voice.process(x.data() + at + i, std::min<std::size_t>(61, n - i));
+            };
+            const auto fadeLen = static_cast<std::size_t>(std::lround(0.001 * declickMs * sr));
+            const std::size_t onset = static_cast<std::size_t>(0.125 * sr);
+            // Natural step: the largest step of any single note alone (the notes used below).
+            float natural = 0.0f;
+            for (int note : {41, 43, 41, 42, 43, 44, 45, 46, 47}) {
+                auto voice = setup();
+                voice->noteOn(note, 127);
+                std::vector<float> fresh;
+                pullN(*voice, fresh, onset + 4 * fadeLen);
+                natural = std::max(natural, maxStep(fresh, 1, fresh.size()));
+            }
+            float worst = 0.0f;
+            for (std::size_t notes = 2; notes <= 8; ++notes) {
+                for (std::size_t spacing : {std::size_t{1}, std::size_t{3}, fadeLen / notes, fadeLen / (notes - 1)}) {
+                    auto voice = setup();
+                    std::vector<float> x;
+                    voice->noteOn(41, 127);
+                    pullN(*voice, x, onset);
+                    const std::size_t from = x.size() - 64;
+                    voice->noteOn(43, 100);
+                    for (std::size_t k = 1; k < notes; ++k) {
+                        pullN(*voice, x, spacing);
+                        voice->noteOn(40 + static_cast<int>(k), 127);
+                    }
+                    pullN(*voice, x, 4 * fadeLen);
+                    const float step = maxStep(x, from, x.size());
+                    worst = std::max(worst, step);
+                }
+            }
+            INFO("sr " << sr << " declick " << declickMs << " ms");
+            CHECK(worst <= natural + kStealHeadroom);
+        }
+    }
 }

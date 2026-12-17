@@ -90,6 +90,7 @@ void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     c.fracX1 = c.fracY1 = 0.0f;
     c.active = false;
     c.fade = Core::Fade::Steady;
+    c.emitted = false;
     c.fadePos = c.fadeLen = 0;
     c.pendingPos = kSubBlock;
 }
@@ -164,7 +165,11 @@ void KickVoice::noteOn(int midiNote, int velocity) noexcept KM_REALTIME {
     // Overlapping note: every sounding core keeps going inside process() for the declick time on a
     // weight ramp to zero while the new kick starts on a free core. Nothing is rendered here beyond
     // latency priming. A core that was still fading in turns around from the weight it has reached,
-    // a core already fading out keeps its schedule: no weight jumps (D-235).
+    // a core already fading out keeps its schedule (or restarts from its weight if declickMs changed):
+    // no weight jumps and the weights add up to one (D-235).
+    // A core that has not sounded yet (two note-ons on one timestamp) has nothing to fade: drop it.
+    for (auto& c : cores_)
+        if (c.active && !c.emitted) c.active = false;
     bool others = false;
     for (const auto& c : cores_) others = others || c.active;
     if (others && !fadeBuf_.empty()) {
@@ -172,16 +177,14 @@ void KickVoice::noteOn(int midiNote, int velocity) noexcept KM_REALTIME {
         const std::size_t len =
             std::max<std::size_t>(1, std::min(fadeBuf_.size(), static_cast<std::size_t>(std::lround(declick * sampleRate_))));
         for (auto& c : cores_) {
-            if (!c.active || c.fade == Core::Fade::Out) continue;
-            const float w = currentWeight(c);
-            if (!(w > 0.0f)) { // a core that has not sounded yet: nothing to fade
-                c.active = false;
-                continue;
-            }
+            if (!c.active) continue;
+            if (c.fade == Core::Fade::Out && c.fadeLen == len) continue; // keeps its schedule
+            // Turns around (fading in or steady) or restarts for a changed declick time, from the
+            // weight it has reached: no weight jumps and the out weights still add up to one.
+            c.startWeight = currentWeight(c);
             c.fade = Core::Fade::Out;
             c.fadePos = 0;
             c.fadeLen = len;
-            c.startWeight = w;
         }
         cur_ = acquireCore();
         cores_[cur_].fade = Core::Fade::In;
@@ -270,6 +273,7 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     c.dc.prepare(sampleRate_, 0, p.get(pid::fx(pid::Fx::Output, pid::kOutDcHz))); // sets the cutoff and resets
     c.lengthSamples = std::llround(lengthSec * sampleRate_);
     c.active = true;
+    c.emitted = false;
 
     // Latency compensation: drop whole samples and top a fractional IIR latency up to the next
     // whole sample with a Thiran allpass (delay d in [0.5, 1.5), its best-conditioned range).
@@ -402,6 +406,7 @@ void KickVoice::processTimbre(float* out, std::size_t n) noexcept KM_REALTIME {
     const dsp::ScopedNoDenormals noDenormals;
     dropFades(); // the cacheable render is the current note alone (D-235)
     renderCore(cores_[cur_], out, n);
+    cores_[cur_].emitted = cores_[cur_].emitted || n > 0;
 }
 
 void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
@@ -413,6 +418,7 @@ void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
         (sounding == 0 || cur.active)) {
         // One steady core (or silence): render straight into the output.
         renderCore(cur, out, n);
+        cur.emitted = cur.emitted || n > 0;
         const float g = cur.playbackGain;
         for (std::size_t i = 0; i < n; ++i) out[i] = out[i] * g;
     } else {
@@ -425,6 +431,7 @@ void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
                 if (!c.active) continue;
                 const std::size_t take = c.fade == Core::Fade::Out ? std::min(m, c.fadeLen - c.fadePos) : m;
                 renderCore(c, fadeBuf_.data(), take);
+                c.emitted = c.emitted || take > 0;
                 const float inv = 1.0f / static_cast<float>(c.fadeLen + 1);
                 for (std::size_t i = 0; i < take; ++i) {
                     float w = 1.0f;

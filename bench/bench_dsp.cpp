@@ -353,9 +353,30 @@ std::unique_ptr<km::engine::KickVoice> busyVoice(const benchmark::State& state) 
 constexpr int kQLive = static_cast<int>(km::dsp::RenderQuality::Live);
 constexpr int kQRef = static_cast<int>(km::dsp::RenderQuality::Reference);
 
-// Note-on over a sounding voice, then the 64-sample block that follows it (old and new core both
-// render during the crossfade). Every iteration retriggers, so this is the worst block.
+// One retrigger over a settled voice (two cores), then the 64-sample block that follows it. The
+// rest of the fade runs outside the timing, so every timed block has exactly the old and the new
+// core rendering: the cost of an ordinary retrigger (D-235).
 static void BM_KickVoiceRetriggerBlock64(benchmark::State& state) {
+    auto voice = busyVoice(state);
+    std::vector<float> buf(64);
+    voice->process(buf.data(), buf.size());
+    const auto fadeBlocks = static_cast<int>(0.006 * static_cast<double>(state.range(0)) / 64.0) + 1; // 5 ms declick
+    int note = 0;
+    for (auto _ : state) {
+        voice->noteOn(41 + (note++ % 12), 100);
+        voice->process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        state.PauseTiming();
+        for (int i = 0; i < fadeBlocks; ++i) voice->process(buf.data(), buf.size()); // the fade ends
+        state.ResumeTiming();
+    }
+}
+BENCHMARK(BM_KickVoiceRetriggerBlock64)
+    ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);
+
+// A retrigger on every 64-sample block, the worst case: the fade of each note-on is still running
+// when the next one arrives, so every core of the voice renders in every block (kNumCores = 3).
+static void BM_KickVoiceRetriggerStorm64(benchmark::State& state) {
     auto voice = busyVoice(state);
     std::vector<float> buf(64);
     voice->process(buf.data(), buf.size());
@@ -366,7 +387,7 @@ static void BM_KickVoiceRetriggerBlock64(benchmark::State& state) {
         benchmark::DoNotOptimize(buf.data());
     }
 }
-BENCHMARK(BM_KickVoiceRetriggerBlock64)
+BENCHMARK(BM_KickVoiceRetriggerStorm64)
     ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);
 
 // A steady 64-sample block of a sounding voice (no note-on), for comparison.

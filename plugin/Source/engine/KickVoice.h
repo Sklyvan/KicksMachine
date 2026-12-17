@@ -25,8 +25,11 @@
 // the new core ramps from zero to one, so a note-on never renders audio up front. A note-on during
 // a running crossfade starts another core: a core that was fading in turns around and fades out
 // from the weight it has reached, a core already fading out keeps its schedule, so no weight ever
-// jumps (D-235). Two note-ons on one timestamp drop the first core at weight zero. Only with all
-// cores busy is the quietest one dropped, which with kNumCores = 4 takes more than three note-ons
+// jumps (D-235). A core that has not emitted a sample when the next note-on arrives (two note-ons
+// on one timestamp) is dropped, so the result is the second note alone. A core already fading
+// out keeps its schedule unless declickMs changed in between: then it restarts from its current
+// weight over the new length, which keeps the weights adding up to one. Only with all
+// cores busy is the quietest one dropped, which with kNumCores = 3 takes a third retrigger
 // inside one fade; its step is its weight times its signal.
 //
 // Output: process() clamps the playback output to kSafetyCeiling, a runaway guard far above the
@@ -69,7 +72,7 @@ public:
     static constexpr double kMaxDeclickSeconds = 0.005;
     static constexpr float kIdleLevel = 1e-6f;       ///< -120 dBFS: below this a finished voice is idle
     static constexpr float kHqDriveThresholdDb = 3.0f;
-    static constexpr std::size_t kNumCores = 4;
+    static constexpr std::size_t kNumCores = 3;
     /// Bus peak (linear) up to which the bus clipper is judged as if the layer sum were full scale:
     /// the default kick sums to 1.71 (punch 0 dB, tail -3 dB). Above it the clipper's input peak
     /// counts, in units of this allowance (D-236).
@@ -148,6 +151,7 @@ private:
         enum class Fade : std::uint8_t { Steady, In, Out } fade = Fade::Steady;
         std::size_t fadePos = 0, fadeLen = 0;
         float startWeight = 1.0f;
+        bool emitted = false;      ///< process() has taken at least one sample from this core
         float playbackGain = 1.0f; ///< velocity and master gain of this core's note
         float busLevel = 1.0f;     ///< bus peak the clipper verdict was made for
         std::int64_t renderPos = 0; ///< output-time index of the next rendered sample (negative while priming)
