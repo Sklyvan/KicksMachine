@@ -1920,7 +1920,7 @@
         "Impulse response energy decay (RT60) matches target within 10% for 3 settings",
         "Echo density in first 50 ms exceeds 1000 per second and no NaN over 10 s at 192 kHz"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-015",
@@ -1936,7 +1936,7 @@
         "Static analysis test: ADAA shapers cannot be instantiated in a feedback template (compile-fail test)",
         "Loop with drive at maximum stays bounded below 4.0 over 60 s of noise"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-016",
@@ -1952,7 +1952,7 @@
         "Gate lane produces wet level below -40 dB during the first 20 ms and above -6 dB after 80 ms in test",
         "No zipper noise on gate lane"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-017",
