@@ -1967,7 +1967,7 @@
         "Impulse response decays smoothly with RT60 inside 10% of target",
         "Selectable via reverb type param without a click (crossfade test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-018",
