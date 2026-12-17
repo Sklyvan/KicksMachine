@@ -3,6 +3,8 @@ add_library(km_dsp STATIC
     Envelope.cpp
     Oscillator.cpp
     Oversampler.cpp
+    Wavetable.cpp
+    WavetableOscillator.cpp
     DrawnCurve.cpp
     AutomationLane.cpp
     ParametricEq.cpp
