@@ -15,7 +15,9 @@ void GatedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality
     maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
     reverb_.prepare(sampleRate, maxBlock);
     reverb_.setMix(1.0f);
-    dist_.prepare(sampleRate, maxBlock, quality);
+    // Drive-aware factor for the top of the drive range (D-019, D-089, D-231): the factor is
+    // fixed here, so a drive that moves across +3 dB while playing must not change the aliasing.
+    dist_.prepare(sampleRate, maxBlock, dist_.qualitySettingsFor(quality, kMaxDrive));
     const double highRate = sampleRate * dist_.oversampler().factor(); // the stage runs here
     dist_.stage<0>().setDriveGlide(static_cast<int>(std::lround(kDriveRampSeconds * highRate)),
                                    1.0 - std::exp(-1.0 / (kDriveSmoothingSeconds * highRate)));
@@ -48,7 +50,8 @@ void GatedReverb::setGateSmoothingMs(float ms) noexcept {
 
 void GatedReverb::setDrive(float drive) noexcept {
     if (!std::isfinite(drive)) return; // D-058: a non-finite parameter never reaches the audio path
-    dist_.stage<0>().glideDrive(std::max(drive, 1e-3f)); // D-130
+    drive_ = std::clamp(drive, 1e-3f, kMaxDrive);
+    dist_.stage<0>().glideDrive(drive_); // D-130
 }
 
 void GatedReverb::setOutputGain(float gain) noexcept {

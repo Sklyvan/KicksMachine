@@ -29,6 +29,10 @@ namespace km::dsp {
 class GatedReverb {
 public:
     static constexpr float kDefaultSmoothingMs = 1.0f;
+    /// Top of the drive range (linear, +20 dB). The distortion is prepared for it with the
+    /// drive-aware policy (qualitySettingsFor), so Live runs 8x (D-018, D-089); at 8x the sweep
+    /// stays under the gates up to this drive and misses them above about 12 (D-231).
+    static constexpr float kMaxDrive = 10.0f;
     static constexpr double kDriveRampSeconds = 0.010;       // drive glide: linear part (D-130)
     static constexpr double kDriveSmoothingSeconds = 0.0005; // then two one-poles of 0.5 ms each
 
@@ -48,6 +52,10 @@ public:
     /// distortion.
     void setDrive(float drive) noexcept;
     void setOutputGain(float gain) noexcept;
+    /// The drive the distortion is heading for (clamped to 1e-3 .. kMaxDrive).
+    float drive() const noexcept { return drive_; }
+    /// Oversampling factor of the distortion, chosen by prepare() for the quality and kMaxDrive.
+    int oversamplingFactor() const noexcept { return dist_.oversampler().factor(); }
 
     /// In place, mono, any n; the gate follows setGateGain() (ramped).
     void process(float* data, std::size_t n) noexcept KM_REALTIME;
@@ -77,6 +85,7 @@ private:
     double sr_ = 48000.0;
     float smoothingMs_ = kDefaultSmoothingMs;
     float k_ = 1.0f, s1_ = 1.0f, s2_ = 1.0f;
+    float drive_ = 1.0f;
     bool primed_ = false;
     std::size_t maxBlock_ = 1;
 };

@@ -224,7 +224,8 @@ TEST_CASE("GatedReverb: a settled drive is bit-identical to the fixed-drive chai
                 rv.setHfDamping(0.5f);
                 rv.reset();
                 NonlinearStage<ShaperStage<shape::Tanh>> dist;
-                dist.prepare(kSr, kMax, q);
+                // The block prepares the group for the top of its drive range (D-231); so does the chain.
+                dist.prepare(kSr, kMax, dist.qualitySettingsFor(q, GatedReverb::kMaxDrive));
                 dist.stage<0>().setDrive(drive);
                 DcBlocker dc;
                 dc.prepare(kSr, kMax);
