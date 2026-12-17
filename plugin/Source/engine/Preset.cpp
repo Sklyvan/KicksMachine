@@ -3,6 +3,7 @@
 #include "engine/Json.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cctype>
 #include <span>
@@ -17,7 +18,9 @@ namespace {
 
 using json::Value;
 
-constexpr std::size_t kMaxPresetBytes = 4u << 20;
+// A canonical preset is some tens of KB (checked in test_break_it); 1 MiB leaves a wide margin and
+// bounds the parse time of junk input (D-235).
+constexpr std::size_t kMaxPresetBytes = 1u << 20;
 constexpr std::size_t kMaxTextLength = 1024;
 constexpr std::size_t kMaxOpaqueRun = 200;
 
@@ -155,7 +158,13 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                 const Value* p = tv.isObject() ? tv.get("param") : nullptr;
                 const ParamSpec* spec = nullptr;
                 if (p && p->isString()) spec = reg.find(p->asString());
-                else if (p && p->isNumber()) spec = reg.find(static_cast<ParamId>(p->asNumber()));
+                else if (p && p->isNumber()) {
+                    // Only a whole number inside the ID range is an ID: the cast of anything else is
+                    // undefined (1e300) or silently another parameter (4294972948, 5652.9).
+                    const double d = p->asNumber();
+                    if (d >= 0.0 && d <= static_cast<double>(kMaxParamId) && d == std::floor(d))
+                        spec = reg.find(static_cast<ParamId>(d));
+                }
                 if (!spec || !spec->automatable || isMacroParam(spec->id)) {
                     warnings.push_back("macro '" + std::string(macro.name()) + "' target " + std::to_string(t + 1) +
                                        " is not an automatable parameter; skipped");
@@ -247,7 +256,7 @@ bool validatePresetText(const Preset& preset, std::string& error) {
 PresetResult loadPreset(std::string_view jsonText, Preset& out) {
     PresetResult r;
     if (jsonText.size() > kMaxPresetBytes) {
-        r.error = "preset larger than 4 MB";
+        r.error = "preset larger than 1 MB";
         return r;
     }
     Value root;
@@ -271,7 +280,9 @@ PresetResult loadPreset(std::string_view jsonText, Preset& out) {
         w.push_back("missing \"format\"; assuming a KicksMachine preset");
     }
     if (const auto* v = root.get("schema_version"); v && v->isNumber()) {
-        if (v->asNumber() > kParamSchemaVersion)
+        if (!(v->asNumber() >= 1.0) || v->asNumber() != std::floor(v->asNumber()))
+            w.push_back("preset schema_version " + json::formatNumber(v->asNumber()) + " is not a version number; assuming 1");
+        else if (v->asNumber() > kParamSchemaVersion)
             w.push_back("preset schema_version " + json::formatNumber(v->asNumber()) +
                         " is newer than this build; unknown parameters are ignored");
     } else {
@@ -401,7 +412,7 @@ PresetResult loadPresetFile(const std::filesystem::path& path, Preset& out) {
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
     if (ec || size > kMaxPresetBytes) {
-        r.error = ec ? "cannot read preset file" : "preset larger than 4 MB";
+        r.error = ec ? "cannot read preset file" : "preset larger than 1 MB";
         return r;
     }
     std::ifstream f(path, std::ios::binary);

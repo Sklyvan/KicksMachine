@@ -18,6 +18,7 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -399,4 +400,153 @@ TEST_CASE("the same note-on twice renders bit-identical output, live and referen
         const auto third = renderBlocks(*voice, 24000, 128);
         CHECK(std::memcmp(first.data(), third.data(), first.size() * sizeof(float)) == 0);
     }
+}
+
+TEST_CASE("a numeric macro target is an ID only when it is a whole number inside the ID range", "[breakit][presets]") {
+    const auto& spec = *ParamRegistry::instance().find("tail.level");
+    auto loadTarget = [&](const std::string& param) {
+        Preset p;
+        const auto r = loadPreset(R"({"macros":[{"name":"m","targets":[{"param":)" + param + R"(}]}]})", p);
+        REQUIRE(r.ok);
+        return std::pair{p.macros.count == 0 ? std::uint8_t{0} : p.macros.macros[0].targetCount, r.warnings};
+    };
+    // The real ID loads.
+    CHECK(loadTarget(std::to_string(spec.id)).first == 1);
+    // Out of the unsigned range, fractional, negative, NaN-like or huge: skipped with a warning, no
+    // wrapped or truncated lookup (4294972948 is 2^32 + 5652, 5652.9 truncates to 5652).
+    const ParamId wrapped = spec.id; // spec.id + 2^32 must not resolve to spec.id
+    const std::string plus32 = std::to_string(static_cast<unsigned long long>(wrapped) + 4294967296ull);
+    for (const std::string bad : {std::string("1e300"), std::string("-1"), std::string("4294972948"), std::string("5652.9"),
+                                  plus32, std::to_string(wrapped) + ".5", std::string("-0.5"), std::string("16385"),
+                                  std::string("1e19")}) {
+        INFO(bad);
+        const auto [targets, warnings] = loadTarget(bad);
+        CHECK(targets == 0);
+        CHECK_FALSE(warnings.empty());
+    }
+}
+
+TEST_CASE("a macro name is cut on a code point boundary and survives a round trip", "[breakit][presets][utf8]") {
+    // 'e' with acute is 2 bytes, the snowman 3, the grinning face 4: names that end exactly at, one
+    // byte over and one byte short of the 24-byte limit.
+    const std::string e2 = "\xC3\xA9", snow = "\xE2\x98\x83", face = "\xF0\x9F\x98\x80";
+    const std::vector<std::string> names = {
+        std::string(23, 'a') + e2,                    // 25 bytes: the 2-byte char does not fit
+        std::string(22, 'a') + e2,                    // exactly 24
+        std::string(22, 'a') + snow,                  // 25: cut before the snowman
+        std::string(21, 'a') + snow,                  // exactly 24
+        std::string(21, 'a') + face,                  // 25
+        std::string(20, 'a') + face,                  // exactly 24
+        e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2, // 26 bytes
+        face + face + face + face + face + face + face, // 28 bytes
+    };
+    auto validUtf8 = [](std::string_view s) {
+        for (std::size_t i = 0; i < s.size();) {
+            const auto c = static_cast<unsigned char>(s[i]);
+            const std::size_t n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+            if (n == 0 || i + n > s.size()) return false;
+            for (std::size_t k = 1; k < n; ++k)
+                if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
+            i += n;
+        }
+        return true;
+    };
+    for (const auto& name : names) {
+        Macro m(name);
+        INFO(name.size());
+        CHECK(m.name().size() <= kMacroNameLength);
+        CHECK(validUtf8(m.name()));
+        CHECK(name.compare(0, m.name().size(), m.name()) == 0); // a prefix of the input
+        if (name.size() <= kMacroNameLength) CHECK(m.name() == name);
+        else CHECK(name.size() - m.name().size() > 0);
+        // Through savePreset and loadPreset the stored name is what comes back.
+        Preset p;
+        p.macros.add(m);
+        Preset back;
+        const auto r = loadPreset(savePreset(p), back);
+        REQUIRE(r.ok);
+        REQUIRE(back.macros.count == 1);
+        CHECK(back.macros.macros[0].name() == m.name());
+    }
+    // The longest name of whole code points is kept whole: 12 two-byte characters fit exactly.
+    Macro twelve(e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2 + e2);
+    CHECK(twelve.name().size() == 24);
+}
+
+TEST_CASE("the JSON parser accepts only well formed UTF-8 in strings", "[breakit][presets][utf8]") {
+    auto loads = [](const std::string& rawName) {
+        Preset p;
+        return loadPreset("{\"metadata\":{\"name\":\"" + rawName + "\"}}", p).ok;
+    };
+    CHECK(loads("plain"));
+    CHECK(loads("caf\xC3\xA9"));
+    CHECK(loads("\xE2\x98\x83"));
+    CHECK(loads("\xF0\x9F\x98\x80"));
+    CHECK(loads("\xF4\x8F\xBF\xBF")); // U+10FFFF, the last code point
+    CHECK(loads("\xEF\xBF\xBD"));     // U+FFFD itself is fine
+    CHECK(loads("\\u00e9\\ud83d\\ude00"));
+    const char* bad[] = {
+        "\x80",              // stray continuation byte
+        "\xBF",              //
+        "\xC0\xAF",          // overlong '/'
+        "\xC1\xBF",          // overlong
+        "\xE0\x80\xAF",      // overlong 3-byte
+        "\xE0\x9F\xBF",      // overlong 3-byte, highest
+        "\xF0\x80\x80\xAF",  // overlong 4-byte
+        "\xF0\x8F\xBF\xBF",  // overlong 4-byte, highest
+        "\xED\xA0\x80",      // UTF-16 high surrogate
+        "\xED\xBF\xBF",      // UTF-16 low surrogate
+        "\xF4\x90\x80\x80",  // above U+10FFFF
+        "\xF5\x80\x80\x80",  // invalid lead
+        "\xFF",              //
+        "\xFE",              //
+        "\xC3",              // truncated, then the closing quote
+        "\xE2\x98",          // truncated 3-byte
+        "\xF0\x9F\x98",      // truncated 4-byte
+        "\xC3\x28",          // bad continuation
+        "\xE2\x28\xA1",      //
+        "\xE2\x82\x28",      //
+    };
+    for (const char* b : bad) {
+        std::string hex;
+        for (const char* q = b; *q; ++q) hex += std::to_string(static_cast<unsigned char>(*q)) + " ";
+        INFO(hex);
+        CHECK_FALSE(loads(b));
+    }
+    // A truncated sequence at the very end of the text is rejected too (no read past the end).
+    Preset p;
+    CHECK_FALSE(loadPreset(std::string("{\"metadata\":{\"name\":\"\xE2\x98"), p).ok);
+    // Keys are strings as well.
+    CHECK_FALSE(loadPreset("{\"par\xC0\xAF" "ams\":{}}", p).ok);
+}
+
+TEST_CASE("a negative, fractional or unknown schema_version is reported", "[breakit][presets]") {
+    auto warningsFor = [](const std::string& version) {
+        Preset p;
+        const auto r = loadPreset(R"({"format":"kicksmachine.preset","schema_version":)" + version + R"(,"params":{}})", p);
+        REQUIRE(r.ok);
+        return r.warnings;
+    };
+    auto mentions = [](const std::vector<std::string>& w) {
+        return std::any_of(w.begin(), w.end(), [](const std::string& s) { return s.find("schema_version") != std::string::npos; });
+    };
+    CHECK_FALSE(mentions(warningsFor("1")));
+    CHECK_FALSE(mentions(warningsFor("2")));
+    CHECK(mentions(warningsFor("-3")));
+    CHECK(mentions(warningsFor("0")));
+    CHECK(mentions(warningsFor("1.5")));
+    CHECK(mentions(warningsFor("1e30")));
+    CHECK(mentions(warningsFor("99")));
+}
+
+TEST_CASE("a canonical preset is far below the size cap and junk over the cap is refused at once", "[breakit][presets]") {
+    Preset def;
+    const std::string text = savePreset(def);
+    CHECK(text.size() < (1u << 20) / 16); // wide margin to the cap (1 MiB)
+    Preset p;
+    CHECK(loadPreset(text, p).ok);
+    CHECK_FALSE(loadPreset(std::string((1u << 20) + 1, ' '), p).ok);
+    // Just under the cap is parsed (and found empty or invalid, not refused for its size).
+    const auto r = loadPreset(std::string(1u << 20, ' '), p);
+    CHECK(r.error.find("larger") == std::string::npos);
 }
