@@ -633,11 +633,15 @@ TEST_CASE("wavetable oscillator stays finite and bounded for extreme inputs", "[
                     o.noteOn();
                     o.process(f.data(), a.data(), a.size());
                     o.process(f.data(), p.data(), b.data(), b.size());
-                    INFO(hz << " Hz, position " << pos << " at " << sr);
+                    // D-228 (approved 2026-12-17): where the table plays a pure square (positions 1, 2 and
+                    // inf of the saw-to-square table) the bound is the band-limited square's 4 / pi + 1e-3.
+                    const bool pureSquare = t == &morph && pos >= 1.0f;
+                    const float bound = pureSquare ? static_cast<float>(4.0 / std::numbers::pi + 1e-3) : 1.2f;
+                    INFO(hz << " Hz, position " << pos << " at " << sr << ", bound " << bound);
                     CHECK(km::test::allFinite(a));
                     CHECK(km::test::allFinite(b));
-                    CHECK(km::test::peakAbs(a) <= 1.2f);
-                    CHECK(km::test::peakAbs(b) <= 1.2f);
+                    CHECK(km::test::peakAbs(a) <= bound);
+                    CHECK(km::test::peakAbs(b) <= bound);
                 }
             }
         }
