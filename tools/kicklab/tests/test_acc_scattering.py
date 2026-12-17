@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import csv
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -28,16 +29,185 @@ FORBIDDEN = "kicklab.experiments"
 # --------------------------------------------------------------------------- the static import checker
 
 
+IMPORTERS = frozenset({"import_module", "__import__"})
+_IMPORT_MODULES = frozenset({"importlib", "builtins"})
+
+
+@dataclass(frozen=True)
+class ImportSite:
+    """A string import found in a source file: its line and its constant target (None if not constant)."""
+
+    line: int
+    name: str | None
+
+
+@dataclass
+class _Names:
+    """Names bound to an importer callable (``import_module``, ``__import__``) or to its module."""
+
+    callables: set[str] = field(default_factory=lambda: set(IMPORTERS))
+    modules: set[str] = field(default_factory=lambda: {*_IMPORT_MODULES, "__builtins__"})
+
+
+def _const_str(node: ast.AST | None) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _call_name(func: ast.AST) -> str:
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+
+
+def _is_namespace(node: ast.AST, names: _Names) -> bool:
+    """``importlib``, ``builtins``, ``X.__dict__``, ``vars(X)`` or ``globals()``: mappings of importers."""
+    if isinstance(node, ast.Name):
+        return node.id in names.modules
+    if isinstance(node, ast.Attribute):
+        return node.attr == "__dict__"
+    return isinstance(node, ast.Call) and _call_name(node.func) in {"vars", "globals", "locals"}
+
+
+def _is_importer(node: ast.AST, names: _Names) -> bool:
+    """True when ``node`` evaluates to ``import_module`` or ``__import__`` by any form the checker follows.
+
+    A name bound to one (``from importlib import import_module as im``, ``f = importlib.import_module``),
+    an attribute (``importlib.import_module``, ``builtins.__import__``, ``f.__call__``), a constant key of
+    ``importlib.__dict__``, ``vars(importlib)``, ``globals()`` or ``__builtins__``,
+    ``getattr(x, "import_module")``, ``operator.attrgetter("import_module")(x)`` and a walrus of any of these.
+    """
+    if isinstance(node, ast.Name):
+        return node.id in names.callables
+    if isinstance(node, ast.Attribute):
+        return node.attr in IMPORTERS or (node.attr == "__call__" and _is_importer(node.value, names))
+    if isinstance(node, ast.NamedExpr):
+        return _is_importer(node.value, names)
+    if isinstance(node, ast.Subscript):
+        return _const_str(node.slice) in IMPORTERS and _is_namespace(node.value, names)
+    if isinstance(node, ast.Call):
+        if _call_name(node.func) == "getattr" and len(node.args) >= 2:
+            return _const_str(node.args[1]) in IMPORTERS
+        inner = node.func
+        if isinstance(inner, ast.Call) and _call_name(inner.func) == "attrgetter" and inner.args:
+            return _const_str(inner.args[0]) in IMPORTERS
+    return False
+
+
+def _bindings(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    """Every ``name = value`` pair of the file (tuple targets matched element by element, walrus included)."""
+
+    def pairs(target: ast.AST, value: ast.AST) -> list[tuple[str, ast.AST]]:
+        if isinstance(target, ast.Name):
+            return [(target.id, value)]
+        both = isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List))
+        if both and len(target.elts) == len(value.elts):
+            return [p for t, v in zip(target.elts, value.elts, strict=True) for p in pairs(t, v)]
+        return []
+
+    found: list[tuple[str, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            found += [p for t in node.targets for p in pairs(t, node.value)]
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            found += pairs(node.target, node.value)
+        elif isinstance(node, ast.NamedExpr):
+            found += pairs(node.target, node.value)
+    return found
+
+
+def _track_names(tree: ast.AST) -> _Names:
+    """Names that hold an importer or its module anywhere in the file (flow-insensitive, to a fixed point)."""
+    names = _Names()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.modules.update(a.asname for a in node.names if a.asname and a.name in _IMPORT_MODULES)
+        elif isinstance(node, ast.ImportFrom):
+            names.callables.update(a.asname for a in node.names if a.asname and a.name in IMPORTERS)
+    bindings = _bindings(tree)
+    changed = True
+    while changed:
+        changed = False
+        for name, value in bindings:
+            if isinstance(value, ast.Name) and value.id in names.modules:
+                bucket = names.modules
+            elif _is_importer(value, names):
+                bucket = names.callables
+            else:
+                continue
+            if name not in bucket:
+                bucket.add(name)
+                changed = True
+    return names
+
+
+def string_imports(source: str) -> list[ImportSite]:
+    """Every string import in ``source`` with its constant target, or None where a static check cannot tell.
+
+    Covers ``importlib.import_module`` and ``__import__`` however they are reached: by their own name, by
+    attribute, through an alias (``from importlib import import_module as im``), through an assigned name
+    (``f = importlib.import_module``, also chained, in tuples and with a walrus), through ``getattr`` with a
+    constant name, a constant key of ``importlib.__dict__``, ``vars(importlib)``, ``globals()`` or
+    ``__builtins__``, ``operator.attrgetter``, ``functools.partial`` and by keyword (``name="torch"``). A
+    target that is not one string constant gives None, and so does a use the checker cannot follow: an
+    importer stored in a list, passed to ``map`` or as a default, and ``getattr`` of ``importlib`` or
+    ``builtins`` with a computed name.
+
+    What is out of reach of any static check, and is not covered: ``exec`` and ``eval`` of source text,
+    ``compile``, loading a file by path (``importlib.util.spec_from_file_location``), an importer fetched
+    from a module the file does not name (``sys.modules[x]``), and names built by ``setattr`` or
+    ``globals().update``.
+    """
+    tree = ast.parse(source)
+    names = _track_names(tree)
+    consumed: set[int] = set()
+
+    def consume(node: ast.AST) -> None:
+        consumed.add(id(node))
+        if isinstance(node, ast.Attribute) and node.attr == "__call__":
+            consume(node.value)
+        elif isinstance(node, ast.NamedExpr):
+            consume(node.value)
+
+    def target(call: ast.Call, args: list[ast.expr]) -> str | None:
+        first = args[0] if args else None
+        if first is None:
+            first = next((k.value for k in call.keywords if k.arg == "name"), None)
+        return _const_str(first)
+
+    sites: list[ImportSite] = []
+    for _, value in _bindings(tree):
+        if _is_importer(value, names):
+            consume(value)  # an alias, followed by name; not a use
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if _is_importer(node.func, names):
+            consume(node.func)
+            sites.append(ImportSite(node.lineno, target(node, node.args)))
+        elif _call_name(node.func) == "partial" and node.args and _is_importer(node.args[0], names):
+            consume(node.args[0])
+            sites.append(ImportSite(node.lineno, target(node, node.args[1:])))
+        elif _call_name(node.func) == "getattr" and len(node.args) >= 2:
+            host, attr = node.args[0], node.args[1]
+            if isinstance(host, ast.Name) and host.id in names.modules and _const_str(attr) is None:
+                sites.append(ImportSite(node.lineno, None))  # getattr(importlib, computed)
+    for node in ast.walk(tree):
+        loads = isinstance(getattr(node, "ctx", ast.Load()), ast.Load)
+        reference = isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)) and loads
+        if reference and id(node) not in consumed and _is_importer(node, names):
+            sites.append(ImportSite(node.lineno, None))  # an importer used as a value
+    return sorted(sites, key=lambda s: (s.line, s.name or ""))
+
+
 def imported_modules(source: str, module: str = "kicklab.x") -> set[str]:
     """Absolute names of every module a source file imports (relative imports resolved against ``module``).
 
     ``import a.b`` gives ``a.b``; ``from a.b import c`` gives ``a.b`` and ``a.b.c`` (``c`` may be a module);
-    ``importlib.import_module("a.b")`` and ``__import__("a.b")`` with a string constant count too. Imports
-    inside functions and ``if TYPE_CHECKING`` blocks are found as well (``ast.walk`` visits every node).
+    string imports with a constant target count too, however the importer is reached (see
+    :func:`string_imports`). Imports inside functions and ``if TYPE_CHECKING`` blocks are found as well
+    (``ast.walk`` visits every node).
     """
     tree = ast.parse(source)
     package = module.rsplit(".", 1)[0] if "." in module else module
-    found: set[str] = set()
+    found: set[str] = {s.name for s in string_imports(source) if s.name}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
@@ -49,13 +219,6 @@ def imported_modules(source: str, module: str = "kicklab.x") -> set[str]:
                 base = ".".join([*parts, base]) if base else ".".join(parts)
             found.add(base)
             found.update(f"{base}.{alias.name}" for alias in node.names)
-        elif isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            if name in {"import_module", "__import__"} and node.args:
-                arg = node.args[0]
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                    found.add(arg.value)
     return found
 
 

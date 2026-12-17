@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import re
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from kicklab.anon import make_id
 from kicklab.config import REPO_ROOT
 from kicklab.targets import CORE_FEATURES, core_matrix
 from kicklab.tests.conftest import Layout
-from kicklab.tests.test_acc_scattering import imported_modules
+from kicklab.tests.test_acc_scattering import imported_modules, string_imports
 
 PACKAGE = REPO_ROOT / "tools" / "kicklab"
 ID_RE = re.compile(r"^ref_[0-9a-f]{10}$")
@@ -139,7 +138,6 @@ BANNED = (
 
 
 REACH = frozenset({"kicklab.embed", "kicklab.clusters"})  # no fit import may lead here either
-DYNAMIC_IMPORTERS = frozenset({"import_module", "__import__"})
 
 
 def module_name(path: Path) -> str:
@@ -159,7 +157,8 @@ def all_imports(path: Path) -> set[str]:
 
     ``import a.b``, ``from a import b`` (both ``a`` and ``a.b``), relative imports of any level
     resolved against the module's package, and ``importlib.import_module("a")`` or
-    ``__import__("a")`` with a string constant; at the top level, in functions and in ``if`` blocks.
+    ``__import__("a")`` with a string constant, also through an alias, an assigned name, ``getattr`` or
+    ``partial`` (``string_imports``); at the top level, in functions and in ``if`` blocks.
     """
     return imported_modules(path.read_text(encoding="utf-8"), module_name(path))
 
@@ -172,23 +171,15 @@ def banned_imports(path: Path) -> list[str]:
 def unresolved_dynamic_imports(path: Path) -> list[int]:
     """Lines of string imports whose target a static check cannot know.
 
-    ``import_module`` or ``__import__`` called with anything but one absolute string constant: a
-    computed name, or a name relative to a ``package`` argument. Such a call could import a banned
-    module unseen, so fit code may not contain one.
+    An importer (``import_module``, ``__import__``, under any alias or assignment, see
+    :func:`kicklab.tests.test_acc_scattering.string_imports`) called with anything but one absolute
+    string constant: a computed name, or a name relative to a ``package`` argument; also an importer used
+    as a value (in a list, passed to ``map``) and ``getattr(importlib, computed)``. Such a call could
+    import a banned module unseen, so fit code may not contain one. ``exec`` and ``eval`` of source text
+    cannot be seen by a static check at all and are not covered.
     """
-    lines = []
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-        if name not in DYNAMIC_IMPORTERS:
-            continue
-        arg = node.args[0] if node.args else None
-        literal = isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-        if not literal or arg.value.startswith("."):
-            lines.append(node.lineno)
-    return sorted(lines)
+    sites = string_imports(path.read_text(encoding="utf-8"))
+    return sorted(s.line for s in sites if s.name is None or s.name.startswith("."))
 
 
 def fit_files(root: Path) -> list[Path]:
@@ -412,6 +403,121 @@ def test_a_dynamic_import_the_checker_cannot_resolve_is_flagged(source: str, tmp
     """A computed or package-relative string import hides its target: fit code may not use one."""
     _, path = _plant_module(tmp_path, "fit/dyn.py", source)
     assert unresolved_dynamic_imports(path) == [source.count("\n") + 1]  # the line of the call
+
+
+# Indirect forms of a string import (found by the third PR #19 evaluation and the variants of it): the
+# importer is aliased, assigned to a name, fetched with getattr or from a namespace dict, wrapped in
+# partial or attrgetter, or called by keyword. Each must still resolve to the module it imports.
+ALIASED_FORMS = [
+    ("from importlib import import_module as im\nm = im('torch')", "torch"),
+    ("from importlib import import_module as im\nm = im('kicklab.embed')", "kicklab.embed"),
+    ("import importlib\nm = getattr(importlib, 'import_module')('torch')", "torch"),
+    ("import importlib as il\nm = getattr(il, 'import_module', None)('torch')", "torch"),
+    ("import importlib as il\nm = il.import_module('torch')", "torch"),
+    ("import importlib\nf = importlib.import_module\nm = f('torch')", "torch"),
+    ("import importlib\nf = g = importlib.import_module\nm = g('torch')", "torch"),
+    ("import importlib\nf = importlib.import_module\ng = f\nm = g('kicklab.clusters')", "kicklab.clusters"),
+    ("from importlib import import_module as im\nf = im\ng = f\nm = g('torch')", "torch"),
+    ("imp = __import__\nm = imp('torch')", "torch"),
+    ("from builtins import __import__ as imp\nm = imp('torch')", "torch"),
+    ("import builtins\nm = builtins.__import__('torch')", "torch"),
+    ("import builtins as b\nm = b.__import__('torch')", "torch"),
+    ("m = getattr(__builtins__, '__import__')('torch')", "torch"),
+    ("m = __builtins__.__import__('torch')", "torch"),
+    ("m = __builtins__['__import__']('torch')", "torch"),
+    ("import importlib\nm = importlib.import_module(name='torch')", "torch"),
+    ("import importlib\nm = importlib.__dict__['import_module']('torch')", "torch"),
+    ("import importlib\nm = vars(importlib)['import_module']('torch')", "torch"),
+    ("import importlib\nm = globals()['__import__']('torch')", "torch"),
+    ("import importlib\nm = importlib.import_module.__call__('torch')", "torch"),
+    ("import importlib\nm = (f := importlib.import_module)('torch')", "torch"),
+    ("import importlib\nf: object = importlib.import_module\nm = f('torch')", "torch"),
+    ("import importlib\na, b = importlib.import_module, 1\nm = a('torch')", "torch"),
+    (
+        "import importlib\nimport functools\nload = functools.partial(importlib.import_module, 'torch')",
+        "torch",
+    ),
+    (
+        "from importlib import import_module as im\n"
+        "from functools import partial\n"
+        "load = partial(im, 'torch')",
+        "torch",
+    ),
+    ("import importlib, operator\nm = operator.attrgetter('import_module')(importlib)('torch')", "torch"),
+    (
+        "import importlib\ndef load():\n    g = getattr(importlib, 'import_module')\n    return g('torch')",
+        "torch",
+    ),
+    (
+        "class Loader:\n    import importlib as il\n    f = il.import_module\n    m = f('torch')",
+        "torch",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "banned"), ALIASED_FORMS)
+def test_the_checker_follows_aliased_and_indirect_string_imports(
+    source: str, banned: str, tmp_path: Path
+) -> None:
+    """An importer reached through an alias, an assignment, getattr or a namespace is still an importer."""
+    _, path = _plant_module(tmp_path, "fit/alias.py", source)
+    assert banned in banned_imports(path), (source, banned_imports(path))
+    assert unresolved_dynamic_imports(path) == []  # every one of them has a constant target
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        ("from importlib import import_module as im\nm = im(name)", [2]),
+        ("from importlib import import_module as im\nm = im('.embed', 'kicklab')", [2]),
+        ("import importlib\nf = importlib.import_module\nm = f(name)", [3]),
+        ("import importlib\nm = getattr(importlib, name)('torch')", [2]),
+        ("import importlib\nm = getattr(importlib, 'import_' + 'module')('torch')", [2]),
+        ("import builtins\nm = getattr(builtins, name)('torch')", [2]),
+        ("import importlib\nm = importlib.import_module(*args)", [2]),
+        ("import importlib\nm = list(map(importlib.import_module, ['torch']))", [2]),
+        ("import importlib\ntable = {'a': importlib.import_module}", [2]),
+        ("import importlib\nfor f in (importlib.import_module,):\n    f('torch')", [2]),
+        ("from importlib import import_module as im\ndef run(f=im):\n    return f('torch')", [2]),
+        ("import functools, importlib\nload = functools.partial(importlib.import_module, name)", [2]),
+        ("import importlib\nf = lambda n: importlib.import_module(n)", [2]),
+        ("imp = __import__\nm = imp(name)", [2]),
+    ],
+)
+def test_an_alias_or_indirect_import_with_no_constant_target_is_flagged(
+    source: str, lines: list[int], tmp_path: Path
+) -> None:
+    """A computed target, or an importer used as a value the checker cannot follow, is a breach."""
+    _, path = _plant_module(tmp_path, "fit/dyn2.py", source)
+    assert unresolved_dynamic_imports(path) == lines, source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import importlib\nimportlib.reload(sys)",
+        "import importlib.metadata\nv = importlib.metadata.version('numpy')",
+        "from importlib import resources\nroot = resources.files('kicklab')",
+        "import importlib.util\nspec = importlib.util.find_spec('numpy')",
+        "import importlib\nm = getattr(importlib, 'reload')",
+        "from importlib import import_module as im\nnp = im('numpy')",
+        "import importlib\nf = importlib.import_module\nnp = f('numpy')",
+        "import importlib\nnp = getattr(importlib, 'import_module')('scipy.signal')",
+        "im = Image.open(path)\nim.show()",
+        "import functools\nload = functools.partial(print, 'torch')",
+        "value = getattr(config, name)\nother = getattr(obj, 'import_modules', None)",
+        "import os\nf = os.path.join\ng = f\npath = g('a', 'b')",
+        "cfg = {'import_module': 1}\nx = cfg['import_module']",
+        "def import_module_name(x):\n    return x\nimport_module_name('torch')",
+        "import importlib\nclass A:\n    import_modules = 3\nB = A.import_modules",
+        "import importlib\nf = 5\ng = f + 1",
+        "mods = ['torch', 'openl3']  # data, not imports\nfor name in mods:\n    print(name)",
+    ],
+)
+def test_the_alias_tracking_does_not_flag_legitimate_code(source: str, tmp_path: Path) -> None:
+    _, path = _plant_module(tmp_path, "fit/ctrl.py", source)
+    assert banned_imports(path) == [], source
+    assert unresolved_dynamic_imports(path) == [], source
 
 
 def test_the_import_closure_follows_relative_and_string_imports_and_packages(tmp_path: Path) -> None:
