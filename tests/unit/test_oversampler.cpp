@@ -10,7 +10,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <complex>
 #include <cstddef>
 #include <numbers>
@@ -326,6 +328,94 @@ TEST_CASE("IIR round trip has no pre-ringing", "[oversampler][iir]") {
     }
 }
 
+TEST_CASE("IIR round trip is causal: exact zeros before an impulse off the block edge", "[oversampler][iir]") {
+    // P1-DSP-016B: "zero output before the input impulse" needs earlier output samples to inspect.
+    // The impulse sits at index 101, processed in 48-sample blocks, so it lands 5 samples into
+    // the third block (not on a block boundary). Before the peak the response is strictly
+    // non-negative (no tolerance) and non-decreasing.
+    const ScopedNoDenormals ftz;
+    constexpr std::size_t kImpulse = 101, kBlock = 48, kLen = 256;
+    static_assert(kImpulse % kBlock != 0);
+    for (int factor : kFactors) {
+        Oversampler os;
+        os.prepare(kSr, static_cast<int>(kBlock), factor, OversamplingFilter::LiveIir);
+        std::vector<float> x(kLen, 0.0f);
+        x[kImpulse] = 1.0f;
+        const auto y = roundTrip(os, x, kBlock);
+        INFO("IIR " << factor << "x");
+        for (std::size_t i = 0; i < kImpulse; ++i) {
+            INFO("sample " << i << " before the impulse: " << y[i]);
+            CHECK(y[i] == 0.0f);
+        }
+        const auto peak = static_cast<std::size_t>(std::max_element(y.begin(), y.end()) - y.begin());
+        INFO("peak at " << peak);
+        REQUIRE(peak >= kImpulse);
+        CHECK(peak - kImpulse <= 6);
+        for (std::size_t i = kImpulse; i < peak; ++i) {
+            INFO("sample " << i << ": " << y[i] << " then " << y[i + 1]);
+            CHECK(y[i] >= 0.0f);
+            CHECK(y[i + 1] >= y[i]);
+        }
+    }
+}
+
+TEST_CASE("Oversampler::process equals upsample, callable, downsample", "[oversampler]") {
+    // P1-DSP-001: the high-rate host form of process() is the two-call form, chunked by maxBlock.
+    // Bit-identical output for both filter families at 2x, 4x and 8x and for block sizes below,
+    // equal to and above maxBlock (256).
+    const ScopedNoDenormals ftz;
+    constexpr int kMaxBlock = 256;
+    auto shaper = [](std::span<float> hi) {
+        for (float& v : hi) v = static_cast<float>(std::tanh(3.0 * static_cast<double>(v)));
+    };
+    std::vector<float> x(4000);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = 0.9f * static_cast<float>(std::sin(2.0 * kPi * 997.0 * static_cast<double>(i) / kSr)) +
+               0.1f * static_cast<float>(std::sin(2.0 * kPi * 13001.0 * static_cast<double>(i) / kSr));
+    for (OversamplingFilter filter : {OversamplingFilter::LiveIir, OversamplingFilter::ReferenceFir}) {
+        for (int factor : {2, 4, 8}) {
+            for (std::size_t block : {std::size_t{1}, std::size_t{17}, std::size_t{64}, std::size_t{1031}}) {
+                Oversampler a, b;
+                a.prepare(kSr, kMaxBlock, factor, filter);
+                b.prepare(kSr, kMaxBlock, factor, filter);
+                std::vector<float> ya = x, yb = x;
+                std::size_t calls = 0;
+                for (std::size_t i = 0; i < x.size(); i += block) {
+                    const std::size_t n = std::min(block, x.size() - i);
+                    a.process(ya.data() + i, n, [&](std::span<float> hi) noexcept {
+                        CHECK(hi.size() <= static_cast<std::size_t>(kMaxBlock * factor));
+                        ++calls;
+                        shaper(hi);
+                    });
+                    // Reference: the documented two-call form, which needs n <= maxBlock.
+                    for (std::size_t j = 0; j < n; j += kMaxBlock) {
+                        const std::size_t m = std::min<std::size_t>(kMaxBlock, n - j);
+                        auto hi = b.upsample(yb.data() + i + j, m);
+                        shaper(hi);
+                        b.downsample(yb.data() + i + j, m);
+                    }
+                }
+                INFO(name(filter) << " " << factor << "x, block " << block);
+                CHECK(calls == b.upsampleCalls());
+                CHECK(a.upsampleCalls() == b.upsampleCalls());
+                CHECK(a.downsampleCalls() == b.downsampleCalls());
+                std::size_t mismatches = 0;
+                for (std::size_t i = 0; i < x.size(); ++i)
+                    if (std::bit_cast<std::uint32_t>(ya[i]) != std::bit_cast<std::uint32_t>(yb[i])) ++mismatches;
+                CHECK(mismatches == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("Oversampler::process and the block-interface defaults", "[oversampler]") {
+    // prepare(sampleRate, maxBlock) alone selects the BRIEF 6.2 default: live IIR at 4x.
+    Oversampler os;
+    os.prepare(kSr, 64);
+    CHECK(os.factor() == 4);
+    CHECK(os.filter() == OversamplingFilter::LiveIir);
+}
+
 TEST_CASE("oversampler output is independent of block size and stays finite", "[oversampler]") {
     const ScopedNoDenormals ftz;
     std::vector<float> x(4133);
@@ -418,5 +508,47 @@ TEST_CASE("IIR tails after a burst reach exact zero and never output a subnormal
         CHECK(subnormal == 0);
         CHECK(highNonZero == 0);          // the up-sampler state has flushed too
         CHECK(lastNonZero + 48000 < y.size()); // exact zeros for (at least) the last second
+    }
+}
+
+TEST_CASE("Oversampler::process holds FTZ/DAZ itself and restores the caller's mode", "[oversampler][iir][denormal]") {
+    // process() is an audio-path entry point: unlike bare upsample()/downsample() it must not rely
+    // on the caller's ScopedNoDenormals (realtime-safety checklist).
+#if KM_HAS_SSE_CSR
+    struct DenormalsAllowed {
+        unsigned int previous = _mm_getcsr();
+        DenormalsAllowed() noexcept { _mm_setcsr(previous & ~0x8040u); }
+        ~DenormalsAllowed() noexcept { _mm_setcsr(previous); }
+    } allow;
+#endif
+    const std::size_t block = 64, burst = 12000, silence = 96000; // 0.25 s of 60 Hz, then 2 s
+    for (int factor : {2, 4, 8, 16}) {
+        INFO("IIR " << factor << "x");
+        Oversampler os;
+        os.prepare(kSr, static_cast<int>(block), factor, OversamplingFilter::LiveIir);
+        std::vector<float> y(burst + silence, 0.0f);
+        for (std::size_t i = 0; i < burst; ++i) y[i] = static_cast<float>(0.8 * std::sin(2.0 * kPi * 60.0 * double(i) / kSr));
+        std::size_t subnormal = 0, callsWithoutFtz = 0;
+        for (std::size_t i = 0; i < y.size(); i += block) {
+            os.process(y.data() + i, std::min(block, y.size() - i), [&](std::span<float> hi) noexcept {
+#if KM_HAS_SSE_CSR
+                if ((_mm_getcsr() & 0x8040u) != 0x8040u) ++callsWithoutFtz;
+#endif
+                for (float v : hi)
+                    if (std::fpclassify(v) == FP_SUBNORMAL) ++subnormal;
+            });
+        }
+        std::size_t lastNonZero = 0;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            if (std::fpclassify(y[i]) == FP_SUBNORMAL) ++subnormal;
+            if (y[i] != 0.0f) lastNonZero = i;
+        }
+        INFO("last non-zero output sample " << lastNonZero << " of " << y.size());
+        CHECK(callsWithoutFtz == 0);
+        CHECK(subnormal == 0);
+        CHECK(lastNonZero + 48000 < y.size()); // exact zeros for (at least) the last second
+#if KM_HAS_SSE_CSR
+        CHECK((_mm_getcsr() & 0x8040u) == 0u); // the caller's mode is back
+#endif
     }
 }

@@ -10,6 +10,15 @@ add_executable(km_tests
     unit/test_adaa2.cpp
     unit/test_nonlinear_stage.cpp
     unit/test_aliasing.cpp
+    unit/test_waveshapers.cpp
+    unit/test_aliasing_p3.cpp
+    unit/test_aliasing_kick_band.cpp
+    unit/test_aliasing_multi_shaper_grid.cpp
+    unit/test_drawn_curve.cpp
+    unit/alloc_counter.cpp
+    unit/test_automation_lane.cpp
+    unit/test_parametric_eq.cpp
+    unit/test_numerics_p3.cpp
     # P3 SIMD layer and linear colour blocks (comb, ring mod, disperser, phaser, resonator bank).
     unit/test_simd.cpp
     unit/test_comb_filter.cpp
@@ -27,17 +36,49 @@ add_executable(km_tests
     unit/test_reverb_tails.cpp
     unit/test_reverb_automation.cpp
     unit/test_band_limit.cpp
+    unit/test_block_interface.cpp
+    unit/test_small_signal_gain.cpp
+    unit/test_adaa2_near.cpp
+    unit/test_bench_gate.cpp
+    unit/test_fp_determinism.cpp
+    unit/test_denormals.cpp
+    unit/test_dc_blocker.cpp
 )
-target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain)
+# bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
+target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
+# std::thread in the resonator bank hand-off tests (D-176).
+find_package(Threads REQUIRED)
+target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+# What the fast-math selection test expects in this binary (set here, independent of FastMath.h).
+target_compile_definitions(km_tests PRIVATE KM_TEST_EXPECT_REFERENCE_MATH=$<IF:$<BOOL:${KM_FASTMATH_REFERENCE}>,1,0>)
+
+# P1-DSP-003 (D-026): the fast-math tests built a second time on the std:: reference path, so the
+# bit-for-bit proof runs in the normal fast suite with no extra configuration.
+add_executable(km_tests_refmath unit/test_fastmath.cpp)
+target_include_directories(km_tests_refmath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(km_tests_refmath PRIVATE km::dsp km::options Catch2::Catch2WithMain)
+target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_TEST_EXPECT_REFERENCE_MATH=1)
 
 # Every unit test is labelled "fast"; slow suites (golden, aliasing, equivalence, fuzz) get their own labels.
 # Aliasing sweeps carry the Catch tag [sweep] and the ctest label "aliasing" (CI runs every label).
+# Tests that compare times ([timing], D-128: the thread clock against wall time, denormal tails
+# against a baseline) run alone: under ctest -j next to the sweeps the scheduler and shared cores
+# skew their readings.
 # Wall-clock comparisons carry the Catch tag [perf] and the ctest label "perf": they can be noisy on a
 # loaded runner, so they stay out of "fast" and run on their own, serially (D-058).
+# Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-175): too slow for an
+# unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]~[perf]"
+    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_tests
+    TEST_SPEC "[timing]"
+    PROPERTIES LABELS "fast" RUN_SERIAL TRUE
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[sweep]"
@@ -49,23 +90,27 @@ catch_discover_tests(km_tests
     DISCOVERY_MODE PRE_TEST)
 
 # Compile-fail tests (P3-DSP-015, BRIEF 6.2): an ADAA shaper must not instantiate in the feedback
-# template. Each variant is built through ctest; the failing ones must stop at the FeedbackShaper
+# template. Each form is built through ctest; the failing ones must stop at the FeedbackShaper
 # static_assert (matched by message), and the control variant must build. The targets are
 # EXCLUDE_FROM_ALL so the normal build never tries them. RESOURCE_LOCK keeps the nested builds
 # from running at the same time in one build tree.
-foreach(_km_variant IN ITEMS adaa1 adaa2 shaper_stage control)
-    set(_km_target km_compile_fail_${_km_variant})
+foreach(_km_form IN ITEMS adaa1 adaa2 shaper_stage control)
+    set(_km_target km_compile_fail_${_km_form})
     add_executable(${_km_target} EXCLUDE_FROM_ALL compile_fail/feedback_shaper.cpp)
-    target_compile_definitions(${_km_target} PRIVATE KM_FEEDBACK_VARIANT_${_km_variant}=1)
+    target_compile_definitions(${_km_target} PRIVATE KM_FEEDBACK_VARIANT_${_km_form}=1)
     target_link_libraries(${_km_target} PRIVATE km::dsp km::options)
-    add_test(NAME compile_fail.feedback_shaper.${_km_variant}
+    add_test(NAME compile_fail.feedback_shaper.${_km_form}
              COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${_km_target} --config $<CONFIG>)
-    set_tests_properties(compile_fail.feedback_shaper.${_km_variant} PROPERTIES LABELS "fast" RESOURCE_LOCK km_build_tree)
-    if(NOT _km_variant STREQUAL "control")
-        set_tests_properties(compile_fail.feedback_shaper.${_km_variant} PROPERTIES
+    set_tests_properties(compile_fail.feedback_shaper.${_km_form} PROPERTIES LABELS "fast" RESOURCE_LOCK km_build_tree)
+    if(NOT _km_form STREQUAL "control")
+        set_tests_properties(compile_fail.feedback_shaper.${_km_form} PROPERTIES
             PASS_REGULAR_EXPRESSION "ADAA must not run inside a feedback loop")
     endif()
 endforeach()
+catch_discover_tests(km_tests_refmath
+    TEST_PREFIX "refmath: "
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
 
 # ODR guard for the AVX2 dispatch units (D-050, D-058, D-028): an *Avx2 object must share no code
 # and no data outside a named allowlist of MSVC runtime constants with a baseline object, and must

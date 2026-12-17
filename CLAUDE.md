@@ -24,7 +24,7 @@ tools\.venv\Scripts\python.exe -m kicklab --help
 tools\.venv\Scripts\python.exe scripts\privacy_scan.py --all
 build\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav
 ```
-No local MSVC yet: the plugin builds only in CI. DSP core, engine, tests and benchmarks build locally with the portable clang in `.toolchains/` (skill `juce-cmake-build`):
+MSVC (Build Tools 2022, cl 19.44) is installed: `build.ps1` builds the plugin locally. The portable clang in `.toolchains/` stays for quick DSP-only builds and benchmarks (skill `juce-cmake-build`):
 ```powershell
 $tc = (Get-ChildItem .toolchains -Directory | Select-Object -First 1).FullName
 $env:Path = "$tc\bin;" + (Resolve-Path tools/.venv/Scripts).Path + ";" + $env:Path

@@ -12,7 +12,7 @@
         "cmake -S . -B build configures with zero errors and CMAKE_CXX_STANDARD 20 reported",
         "tests/scripts/test_layout.py asserts every directory listed in BRIEF section 2 exists"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-002",
@@ -27,7 +27,7 @@
         "Building with -DspOnly succeeds on a clean checkout with no JUCE download",
         "tests/scripts/test_dsp_no_juce.py finds zero juce includes under plugin/Source/dsp"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-003",
@@ -342,7 +342,7 @@
         "pip install -r tools/requirements.txt succeeds on Windows and Ubuntu",
         "tests/scripts/test_requirements_pinned.py asserts every line has an exact == pin"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-001",
@@ -357,7 +357,7 @@
         "python -m kicklab --help lists scan, classify, analyze, targets, fit, report subcommands",
         "pytest tools/kicklab/tests passes with a smoke test per subcommand"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-ANA-002",
@@ -372,7 +372,7 @@
         "pytest creates a 300-character nested path and a file with accents and brackets in a temp dir and reads both",
         "A permission-denied file yields a logged 'unreadable' record and the run continues"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-002",
@@ -676,7 +676,7 @@
         "tests/unit/test_block_interface.cpp static_asserts the interface for every block via a concept",
         "grep for std::function and virtual in plugin/Source/dsp hot paths returns none (script check)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-002",
@@ -691,7 +691,7 @@
         "Catch2: decaying 1e-38 feedback tail processed with the guard has no slowdown over 10x versus the flush-free case measured by bench",
         "Guard restores the previous MXCSR/FPCR state on scope exit (unit test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-003",
@@ -706,7 +706,7 @@
         "tests/unit/test_fastmath.cpp asserts max abs error of tanh below 1e-4 on [-5, 5] and documented bounds for exp2/log2",
         "Reference path build flag produces std:: results bit-for-bit in test"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-004",
@@ -722,7 +722,7 @@
         "tests/unit/test_oscillator.cpp: saw at 5 kHz sampled at 48 kHz has aliased energy below -60 dBFS",
         "Two note-ons produce bit-identical first 4096 samples (no phase randomness)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-005",
@@ -767,7 +767,7 @@
         "tests/unit/test_envelope.cpp: stage durations within 1 sample at 44.1, 48, 96 and 192 kHz",
         "Tension 0 gives a linear segment, positive and negative tension are monotone and bounded by endpoints"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-008",
@@ -812,7 +812,7 @@
         "Unit test: DC offset input of 0.5 decays below 1e-3 within 1 s",
         "Cutoff within 10% of design at 48 kHz"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-011",
@@ -827,7 +827,7 @@
         "tests/unit/test_shapers.cpp: ADAA1 output equals direct evaluation within 1e-6 for DC input",
         "ADAA1 aliasing at 1 to 20 kHz 0 dBFS sweep is at least 20 dB below non-ADAA output"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-012",
@@ -842,7 +842,7 @@
         "Unit test feeds a constant and a 1e-9-step ramp: output finite and equals f(midpoint) within 1e-6",
         "No NaN or Inf across 1e6 random near-equal input pairs"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-013",
@@ -858,7 +858,7 @@
         "Reference-quality sweep aliasing improves by at least 6 dB over ADAA1 for each shaper",
         "Selecting live quality never instantiates the ADAA2 path (unit test on quality enum)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-014",
@@ -888,7 +888,7 @@
         "Measured stopband attenuation at least 100 dB for each factor",
         "Round-trip of a 1 kHz sine shows delay trimmed to exactly 0 samples (cross-correlation peak at lag 0)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-016",
@@ -903,7 +903,7 @@
         "Reported latency between 1 and 3 samples at 4x",
         "Impulse test shows no pre-ringing before the main peak (energy before peak below -80 dB)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-017",
@@ -920,7 +920,7 @@
         "Unit test counts up/down conversions for a 3-stage chain and asserts exactly one pair",
         "Output matches a per-stage oversampled chain within -80 dB RMS difference"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-018",
@@ -936,7 +936,7 @@
         "tests/unit/test_aliasing.cpp measures a known-aliasing naive clipper above -40 dBFS and an ADAA+4x clipper below -80 dBFS in reference mode",
         "Harness labelled 'aliasing' in ctest"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-019",
@@ -952,7 +952,7 @@
         "ctest -L aliasing passes for hard, soft and overdrive shapers in both quality modes",
         "CI job runs the same test and fails the PR on regression"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-020",
@@ -982,7 +982,7 @@
         "Unit test asserts sub-block size constant 32 and that host buffers of 1, 32, 64, 127, 128, 512, 1024 are chopped identically",
         "Odd sizes carry remainder state with no sample loss"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-002",
@@ -1201,7 +1201,7 @@
         "pytest on a synthetic fixture tree finds every audio file and records all listed fields",
         "Library root is read from KICKLAB_LIBRARY_ROOT or data/private/library_root.txt, never a committed value"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-002",
@@ -1216,7 +1216,7 @@
         "pytest: second scan of an unchanged tree reads zero audio headers (counter check)",
         "Killing the scan mid-run and restarting completes with identical final parquet"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-003",
@@ -1231,7 +1231,7 @@
         "Fixture with 3 identical files across folders yields one canonical entry with 3 links",
         "Duplicates counted in the report"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-PRV-001",
@@ -1246,7 +1246,7 @@
         "pytest monkeypatches open/write APIs and runs scan+classify on a fixture root: zero write attempts",
         "Library root mtime and file hashes are unchanged after a run"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-PRV-002",
@@ -1261,7 +1261,7 @@
         "IDs are stable across two scans and different for different salts",
         "No committed file contains a path from id_map (privacy scan test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-004",
@@ -1276,7 +1276,7 @@
         "pytest table of at least 60 synthetic names: precision and recall each at least 95%",
         "'screech kick' included, 'screech lead' excluded"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-005",
@@ -1291,7 +1291,7 @@
         "pytest assigns each category correctly on a labelled name table",
         "Kick parts are never counted as full_kick"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-006",
@@ -1306,7 +1306,7 @@
         "pytest loads the yaml and asserts every style in the BRIEF 4 catalogue has at least one keyword",
         "Spelling variants map to the same style id"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-007",
@@ -1321,7 +1321,7 @@
         "'Color Zaag' yields {color, zaag} with color-zaag primary; folder 'Uptempo' plus file 'Zaag 03' yields uptempo and zaag",
         "Property test: primary always belongs to the matched set"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-008",
@@ -1336,7 +1336,7 @@
         "pytest table of 30 name patterns parsed correctly including sharps and flats and enharmonics",
         "Names without tokens return null, never a guess"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-009",
@@ -1352,7 +1352,7 @@
         "Fixture with the same kick in 12 key variants forms one group with weight 1",
         "Targets computation uses group weights (checked in targets test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-010",
@@ -1370,7 +1370,7 @@
         "Report on the fixture tree contains every listed section",
         "File is written only under docs/private (git-ignored) and the privacy scan confirms nothing leaked"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-DOC-001",
@@ -1385,7 +1385,7 @@
         "docs/PROGRESS.md has a Milestone 1 entry with unclassified percentage below 5%",
         "DECISIONS.md has the mapping decisions entry"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-011",
@@ -1722,7 +1722,7 @@
         "Unit test: lane value at each breakpoint exact within 1e-6 and monotone between with positive tension",
         "Lane length in beats converts correctly at 100 and 260 BPM (tempo-relative test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-002",
@@ -1737,7 +1737,7 @@
         "Zipper test: sweep via lane on a gain produces no step above 0.01 between samples",
         "Bench shows inactive lanes cost under 1% of an active lane"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-003",
@@ -1769,7 +1769,7 @@
         "Each shaper has transfer-curve unit test against analytic reference within 1e-4",
         "Each passes the aliasing sweep gate (-80 dBFS reference, -60 dBFS live)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-005",
@@ -1800,7 +1800,7 @@
         "Notch spacing equals f0 for k=1 within 1% across notes F1 to C3",
         "Thiran static delay accuracy within 0.01 sample; feedback stable for gain up to 0.95"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-007",
@@ -1815,7 +1815,7 @@
         "Sine in at f0 with ratio 2 produces sidebands at f0 and 3 f0 only (spectrum test)",
         "Wet 0 is bit-identical to the input"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-008",
@@ -1830,7 +1830,7 @@
         "Magnitude response flat within 0.01 dB; group delay bump at configured frequency within 5%",
         "128-stage reference render stable (no NaN) at 192 kHz"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-009",
@@ -1845,7 +1845,7 @@
         "Notch frequencies at predicted positions within 3% for a 6-stage chain",
         "Stable for resonance at maximum setting"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-010",
@@ -2956,6 +2956,26 @@
       "acceptance_tests": [
         "File contains each listed checklist item as a checkbox",
         "File states tests are manual and never block progress"
+      ],
+      "passes": false
+    },
+    {
+      "id": "P5-EXP-001",
+      "phase": "P5",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P1-ENG-004",
+        "P5-PLG-002",
+        "P5-PLG-004"
+      ],
+      "description": "Export render for drag and drop (Joan's request, D-029): render the current state at a chosen MIDI note, velocity and tempo with the reference renderer on the background render pool, never on the audio thread, into a WAV file in a temporary export folder.",
+      "acceptance_tests": [
+        "Exported WAV equals render_cli for the same preset, note, velocity, BPM, sample rate and quality reference (sample-exact, hash compared)",
+        "WAV at the host sample rate, 24-bit PCM, channel count of the voice; length runs until the tail falls below -120 dBFS plus at most 10 ms, capped at 4 s",
+        "Tempo-synced automation lanes use the chosen BPM (defaults to the host tempo); a cache hit on the exact key is reused instead of re-rendering",
+        "File name <preset>_<note>_<bpm>bpm.wav, sanitised for Windows and macOS; written only under the OS temp export folder, never inside the library root, and old exports are cleaned up when the instance closes",
+        "20 exports while the host simulator plays at 64 samples cause no dropouts and no audio-thread allocation, lock or I/O (P5-PLG-009 checks)"
       ],
       "passes": false
     },
@@ -4165,6 +4185,23 @@
       "passes": false
     },
     {
+      "id": "P7-UI-021",
+      "phase": "P7",
+      "area": "ui",
+      "priority": 2,
+      "depends_on": [
+        "P7-UI-005",
+        "P5-EXP-001"
+      ],
+      "description": "Drag the kick out of the plugin (Joan's request, D-029): a drag handle on the centre waveform display, with a note selector (defaults to the last played MIDI note) and the tempo shown, starts an external file drag of the exported WAV into the host or the file manager.",
+      "acceptance_tests": [
+        "Starting a drag requests P5-EXP-001 with the selected note and tempo and hands exactly that file to the external drag (JUCE performExternalDragDropOfFiles); unit test with a fake drag container",
+        "If the export is not ready the handle shows the render status and the drag starts when it completes; the message thread is never blocked for more than 16 ms",
+        "Manual, in docs/03_ableton_checklist.md: dropping onto an Ableton audio track and onto the desktop or Explorer and Finder gives a WAV that plays the selected note at the shown tempo"
+      ],
+      "passes": false
+    },
+    {
       "id": "P8-REL-001",
       "phase": "P8",
       "area": "release",
@@ -4368,7 +4405,7 @@
         "Impulse through the live IIR up/down pair at 2x, 4x and 8x: zero output before the input impulse, non-negative and monotonically rising samples before the peak, peak within 6 base-rate samples",
         "No oscillation (sign change) before the main peak"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-ENG-AA01",

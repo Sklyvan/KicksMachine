@@ -23,6 +23,7 @@ void KickRenderer::reset() noexcept {
     clip_.reset();
     dc_.reset();
     pendingPos_ = kSubBlock;
+    subBlocks_ = 0;
 }
 
 void KickRenderer::noteOn(int midiNote) noexcept {
@@ -45,17 +46,23 @@ void KickRenderer::noteOn(int midiNote) noexcept {
     clip_.reset();
     dc_.reset();
     pendingPos_ = kSubBlock;
+    subBlocks_ = 0;
 }
 
 void KickRenderer::renderSubBlock(float* out, std::size_t n) noexcept {
     pitchEnv_.process(pitch_.data(), n);
     ampEnv_.process(amp_.data(), n);
     const auto base = static_cast<float>(noteHz_);
-    for (std::size_t i = 0; i < n; ++i) freq_[i] = base * dsp::fastmath::semitonesToRatio(pitch_[i]);
+    // base x semitonesToRatio(pitch) through the block exp2 (same bits, vectorised on MSVC too).
+    for (std::size_t i = 0; i < n; ++i) freq_[i] = pitch_[i] * (1.0f / 12.0f);
+    dsp::fastmath::exp2(freq_.data(), freq_.data(), n);
+    for (std::size_t i = 0; i < n; ++i) freq_[i] = base * freq_[i];
     osc_.process(freq_.data(), out, n);
     for (std::size_t i = 0; i < n; ++i) out[i] *= amp_[i];
-    clip_.process(out, n, params_.drive, params_.outGain);
+    // DC blocker before the final clipper (BRIEF 6.1, P1-DSP-010, D-155): the clipper is the last
+    // stage, so its ceiling (outGain) holds; a blocker after it overshoots the ceiling by up to 2x.
     dc_.process(out, n);
+    clip_.process(out, n, params_.drive, params_.outGain);
 }
 
 void KickRenderer::process(float* out, std::size_t n) noexcept {
@@ -65,6 +72,7 @@ void KickRenderer::process(float* out, std::size_t n) noexcept {
         if (pendingPos_ >= kSubBlock) {
             renderSubBlock(pending_.data(), kSubBlock);
             pendingPos_ = 0;
+            ++subBlocks_;
         }
         const std::size_t take = std::min(n - written, kSubBlock - pendingPos_);
         std::copy_n(pending_.data() + pendingPos_, take, out + written);

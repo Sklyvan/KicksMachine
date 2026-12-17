@@ -1,7 +1,9 @@
 #pragma once
-// Silence detection for voice end and idle skipping. DECISIONS D-051 (correction): the denormal
-// flush leaves feedback tails on a tiny limit cycle (about 5e-27 to 3e-26), not on exact zero,
-// so "silent" must be a threshold test, never `== 0`.
+// Silence detection for voice end and idle skipping. DECISIONS D-051 (correction): the float
+// denormal flush leaves feedback tails on a tiny limit cycle (about 5e-27 to 3e-26), not on exact
+// zero, so "silent" must be a threshold test, never `== 0`. Inside the disperser's double cascade
+// the states rest lower, near 1e-36 to 5e-35, but its output is flushed again in float and reads
+// exact zero once the tail is down there (D-175).
 
 #include <cmath>
 #include <cstddef>

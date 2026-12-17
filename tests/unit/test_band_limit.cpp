@@ -111,7 +111,7 @@ TEST_CASE("BandLimit: extreme inputs stay finite and bounded, silence ends in ex
             peak = std::max(peak, std::abs(v));
         }
         INFO("level " << level << ": peak " << peak);
-        CHECK(peak <= 2.0f * level + 1e-30f); // white noise in [-1, 1): overshoot well under 2x
+        CHECK(peak <= 2.0f * level + 1e-30f); // uniform random input in [-1, 1): overshoot well under 2x
     }
     BandLimit b;
     b.prepare(kSr);
