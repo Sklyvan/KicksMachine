@@ -356,3 +356,168 @@ TEST_CASE("Reverb blocks: process, setters and type switches allocate nothing", 
     }
     CHECK(audioThreadAllocations() == before);
 }
+
+namespace {
+
+/// A block that was fed a NaN and an infinity must be exactly a new block after reset() (D-058: no
+/// per-sample scrub on the audio path, reset() is the recovery, as for the comb and the phaser).
+template <class Block, class Make>
+void checkNoLatchAfterReset(Make make) {
+    auto fresh = make();
+    auto dirty = make();
+    auto poison = noise(1024, 0.5f, 5u);
+    poison[100] = kQuietNan;
+    poison[400] = kPosInf;
+    poison[700] = -kPosInf;
+    for (std::size_t i = 0; i < poison.size(); i += 64) dirty->process(poison.data() + i, 64);
+    {
+        auto after = noise(256, 0.5f, 6u);
+        dirty->process(after.data(), after.size());
+        CHECK_FALSE(allFinite(after)); // the premise: the input did reach the state
+    }
+    dirty->reset();
+    auto a = noise(4096, 0.5f, 7u);
+    auto b = a;
+    for (std::size_t i = 0; i < a.size(); i += 61) {
+        const std::size_t m = std::min<std::size_t>(61, a.size() - i);
+        dirty->process(a.data() + i, m);
+        fresh->process(b.data() + i, m);
+    }
+    CHECK(allFinite(a));
+    CHECK(a == b);
+}
+
+} // namespace
+
+TEST_CASE("Reverb blocks: a NaN or infinite input does not latch after reset()", "[reverb][robust][break-it]") {
+    SECTION("FdnReverb") {
+        checkNoLatchAfterReset<FdnReverb>([] {
+            auto r = std::make_unique<FdnReverb>();
+            r->prepare(48000.0, 64);
+            r->setMix(0.7f);
+            r->setModulation(1.0f, 2.0f);
+            r->reset();
+            return r;
+        });
+    }
+    SECTION("PlateReverb") {
+        checkNoLatchAfterReset<PlateReverb>([] {
+            auto r = std::make_unique<PlateReverb>();
+            r->prepare(48000.0, 64);
+            r->setMix(0.7f);
+            r->setModulation(1.0f, 2.0f);
+            r->reset();
+            return r;
+        });
+    }
+    SECTION("Reverb") {
+        checkNoLatchAfterReset<Reverb>([] {
+            auto r = std::make_unique<Reverb>();
+            r->prepare(48000.0, 64);
+            r->setMix(0.7f);
+            r->reset();
+            return r;
+        });
+    }
+    SECTION("DistortedReverb") {
+        for (RenderQuality q : {RenderQuality::Live, RenderQuality::Reference}) {
+            checkNoLatchAfterReset<DistortedReverb>([q] {
+                auto r = std::make_unique<DistortedReverb>();
+                r->prepare(48000.0, 64, q);
+                r->setMix(0.7f);
+                r->setDrive(4.0f);
+                r->reset();
+                return r;
+            });
+        }
+    }
+    SECTION("GatedReverb") {
+        for (RenderQuality q : {RenderQuality::Live, RenderQuality::Reference}) {
+            checkNoLatchAfterReset<GatedReverb>([q] {
+                auto r = std::make_unique<GatedReverb>();
+                r->prepare(48000.0, 64, q);
+                r->setDrive(4.0f);
+                r->setGateGain(1.0f);
+                r->reset();
+                return r;
+            });
+        }
+    }
+}
+
+namespace {
+
+/// A 0.1 s noise burst, then silence: the mean square of each 2 s window after the burst must be
+/// below the one before (a modulated, time-varying allpass is not norm-preserving, so this is
+/// bounded by measurement, not by proof; D-230). No damping: the highest loop gain.
+template <class Block>
+void checkTailFalls(Block& b, double sr, double seconds) {
+    const std::size_t total = static_cast<std::size_t>(seconds * sr);
+    auto x = noise(total, 0.5f, 41u);
+    std::fill(x.begin() + static_cast<std::ptrdiff_t>(0.1 * sr), x.end(), 0.0f);
+    for (std::size_t i = 0; i < total; i += 128) b.process(x.data() + i, std::min<std::size_t>(128, total - i));
+    REQUIRE(allFinite(x));
+    const std::size_t win = static_cast<std::size_t>(2.0 * sr);
+    double previous = 1e30;
+    for (std::size_t w = 1; (w + 1) * win <= total; ++w) {
+        double e = 0.0;
+        for (std::size_t i = w * win; i < (w + 1) * win; ++i) e += static_cast<double>(x[i]) * x[i];
+        e /= static_cast<double>(win);
+        INFO("window " << w << ": mean square " << e << ", previous " << previous);
+        CHECK(e < previous);
+        previous = e;
+    }
+}
+
+} // namespace
+
+TEST_CASE("Reverb blocks: the maximum decay with the maximum modulation depth and rate keeps falling", "[reverb][stability][break-it]") {
+    constexpr double kSr = 48000.0;
+    SECTION("FdnReverb, both matrices") {
+        for (FdnMatrix m : {FdnMatrix::Hadamard, FdnMatrix::Householder}) {
+            FdnReverb r;
+            r.prepare(kSr, 128);
+            r.setMatrix(m);
+            r.setDecay(FdnCore::kMaxDecay);
+            r.setHfDamping(1.0f);
+            r.setModulation(FdnCore::kMaxModDepthMs, FdnCore::kMaxModRateHz);
+            r.setMix(1.0f);
+            r.reset();
+            INFO("matrix " << (m == FdnMatrix::Hadamard ? "Hadamard" : "Householder"));
+            checkTailFalls(r, kSr, 22.0);
+        }
+    }
+    SECTION("PlateReverb") {
+        PlateReverb r;
+        r.prepare(kSr, 128);
+        r.setDecay(PlateReverb::kMaxDecay);
+        r.setHfDamping(1.0f);
+        r.setModulation(PlateReverb::kMaxModDepthMs, PlateReverb::kMaxModRateHz);
+        r.setMix(1.0f);
+        r.reset();
+        checkTailFalls(r, kSr, 22.0);
+    }
+    SECTION("DistortedReverb at drive 1 and at the maximum drive") {
+        for (float drive : {1.0f, DistortedReverb::kMaxDrive}) {
+            DistortedReverb r;
+            r.prepare(kSr, 128, RenderQuality::Live);
+            r.setDecay(FdnCore::kMaxDecay);
+            r.setHfDamping(1.0f);
+            r.setModulation(FdnCore::kMaxModDepthMs, FdnCore::kMaxModRateHz);
+            r.setDrive(drive);
+            r.setMix(1.0f);
+            r.reset();
+            INFO("drive " << drive);
+            checkTailFalls(r, kSr, 22.0);
+        }
+    }
+}
+
+TEST_CASE("FdnCore: process before prepare() is silence, not a null ring", "[fdn][robust][break-it]") {
+    FdnCore core;
+    std::vector<float> in(256, 0.5f), out(256, 1.0f);
+    core.process(in.data(), out.data(), out.size());
+    CHECK(std::all_of(out.begin(), out.end(), [](float v) { return v == 0.0f; }));
+    core.process(in.data(), in.data(), in.size()); // aliased
+    CHECK(std::all_of(in.begin(), in.end(), [](float v) { return v == 0.0f; }));
+}

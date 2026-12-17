@@ -110,6 +110,10 @@ void FdnCore::startRamp() noexcept {
 }
 
 void FdnCore::process(const float* in, float* out, std::size_t n) noexcept KM_REALTIME {
+    if (ring_.empty()) { // before prepare(): silence, not a null ring
+        std::fill(out, out + n, 0.0f);
+        return;
+    }
     while (n > 0) {
         const std::size_t k = st_.rampLeft > 0 ? std::min<std::size_t>(n, st_.rampLeft) : n;
         simd::processFdn(path_, st_, ring_.data(), in, out, k);

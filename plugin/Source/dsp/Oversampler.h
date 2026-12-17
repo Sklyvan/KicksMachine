@@ -31,8 +31,6 @@
 #include "dsp/Denormals.h" // ScopedNoDenormals: the caller's precondition (above)
 #include "dsp/Realtime.h"   // KM_REALTIME
 
-#include "dsp/Denormals.h"
-
 #include <array>
 #include <cstddef>
 #include <span>

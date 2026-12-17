@@ -10,7 +10,7 @@
 
 namespace km::dsp::simd::detail {
 
-void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept {
+void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept KM_REALTIME {
     fdnimpl::run<fdnimpl::BatchOps<xsimd::avx2>>(s, ring, in, out, n);
 }
 

@@ -24,6 +24,7 @@
 // values, so the loop gain never exceeds the larger of the two settings during the ramp.
 
 #include "dsp/FeedbackShaper.h"
+#include "dsp/Realtime.h"
 #include "dsp/Simd.h"
 
 #include <cstddef>
@@ -81,12 +82,12 @@ struct alignas(32) FdnState {
 };
 
 /// out[i] = FDN output for in[i]; out may alias in. `ring` holds s.mask + 1 frames. Any n.
-void processFdn(Path path, FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
+void processFdn(Path path, FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept KM_REALTIME;
 
 namespace detail {
-void fdnScalar(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
-void fdnBaseline(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
-void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept;
+void fdnScalar(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept KM_REALTIME;
+void fdnBaseline(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept KM_REALTIME;
+void fdnAvx2(FdnState& s, FdnFrame* ring, const float* in, float* out, std::size_t n) noexcept KM_REALTIME;
 } // namespace detail
 
 } // namespace km::dsp::simd
