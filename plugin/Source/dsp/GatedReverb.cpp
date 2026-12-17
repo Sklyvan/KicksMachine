@@ -51,7 +51,9 @@ void GatedReverb::setDrive(float drive) noexcept {
     dist_.stage<0>().glideDrive(std::max(drive, 1e-3f)); // D-130
 }
 
-void GatedReverb::setOutputGain(float gain) noexcept { out_.setTarget(std::max(gain, 0.0f)); }
+void GatedReverb::setOutputGain(float gain) noexcept {
+    if (std::isfinite(gain)) out_.setTarget(std::max(gain, 0.0f)); // D-058, D-230
+}
 
 void GatedReverb::finish(float* data, std::size_t m) noexcept {
     dist_.process(data, m);

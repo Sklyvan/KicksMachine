@@ -70,6 +70,7 @@ void Reverb::startSwitch() noexcept {
 }
 
 void Reverb::setDecay(float t60Seconds) noexcept {
+    if (!std::isfinite(t60Seconds)) return; // D-058, D-230: ignored, not clamped to a range end
     const float t = std::clamp(t60Seconds, kMinDecay, kMaxDecay);
     fdn_.setDecay(t);
     plate_.setDecay(t);
@@ -95,7 +96,9 @@ void Reverb::setPreDelayMs(float ms) noexcept {
     plate_.setPreDelayMs(ms);
 }
 
-void Reverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
+void Reverb::setMix(float wet) noexcept {
+    if (std::isfinite(wet)) mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); // D-058, D-230
+}
 
 void Reverb::runEngine(ReverbType t, float* data, std::size_t n) noexcept {
     if (t == ReverbType::Fdn) fdn_.process(data, n);

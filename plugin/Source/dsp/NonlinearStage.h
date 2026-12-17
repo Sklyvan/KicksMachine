@@ -422,6 +422,8 @@ public:
 
     void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals; // D-154 (nested inside NonlinearStage: a register read)
+        float* const block = data; // the DC blocker below runs over the whole block, glided samples too
+        const std::size_t blockSize = n;
         if (gliding_) { // glide samples first, then the fixed-drive kernel below (unchanged)
             std::size_t m = 0;
             switch (order_) {
@@ -438,7 +440,7 @@ public:
         case AdaaOrder::Second: adaa2_.process(data, n, drive_, gain_); break;
         }
         if constexpr (kAsymmetric) {
-            if (dcActive_) dc_.process(data, n);
+            if (dcActive_) dc_.process(block, blockSize);
         }
     }
 

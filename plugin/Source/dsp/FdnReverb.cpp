@@ -209,7 +209,9 @@ void FdnReverb::reset() noexcept {
     mix_.snap(mix_.target());
 }
 
-void FdnReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
+void FdnReverb::setMix(float wet) noexcept {
+    if (std::isfinite(wet)) mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); // D-058, D-230
+}
 
 void FdnReverb::process(float* data, std::size_t n) noexcept KM_REALTIME {
     // FTZ/DAZ for the whole call (D-078); the flushes inside the loop stay as the second defence.

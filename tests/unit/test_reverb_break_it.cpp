@@ -34,27 +34,40 @@ const std::vector<float>& hostile() {
     return v;
 }
 
-/// One setter at a time, each hostile value on a fresh block: noise through it must stay finite and
-/// below a bound far above anything a clamped parameter range can produce. One setter per run
-/// names the culprit; a block poisoned by one value cannot hide behind the next.
+/// One setter at a time, each hostile value on a fresh block. A non-finite value must be ignored:
+/// the block's output is bit-identical to a twin that never got the call (a clamp to a range end
+/// would differ). Any hostile value must keep the output finite and, for a clamped range, below a
+/// bound far above what the range can produce. One setter per run names the culprit.
 template <class R>
 struct Setter {
     const char* name;
     std::function<void(R&, float)> set;
-    bool unboundedGain = false; ///< a linear gain with no upper limit by design: finite is all we ask
+    bool unboundedGain = false;           ///< a linear gain with no upper limit by design: finite is all we ask
+    std::function<void(R&)> before = {};  ///< applied to the block and to its twin before the call
 };
+
+template <class R>
+std::vector<float> runNoise(R& r) {
+    auto x = noise(2048, 0.5f, 3u);
+    for (std::size_t i = 0; i < x.size(); i += 61) r.process(x.data() + i, std::min<std::size_t>(61, x.size() - i));
+    return x;
+}
 
 template <class R, class Make>
 void hammer(const std::vector<Setter<R>>& setters, Make make) {
     for (const auto& s : setters) {
+        auto twin = make();
+        if (s.before) s.before(*twin);
+        const auto reference = runNoise(*twin);
         for (float v : hostile()) {
             auto r = make();
+            if (s.before) s.before(*r);
             s.set(*r, v);
-            auto x = noise(2048, 0.5f, 3u);
-            for (std::size_t i = 0; i < x.size(); i += 61) r->process(x.data() + i, std::min<std::size_t>(61, x.size() - i));
+            const auto x = runNoise(*r);
             INFO(s.name << " = " << v);
             CHECK(allFinite(x));
             if (!s.unboundedGain) CHECK(peakAbs(x) < 1e4f);
+            if (!std::isfinite(v)) CHECK(x == reference); // ignored: the same bits as no call
         }
     }
 }
@@ -97,8 +110,8 @@ TEST_CASE("Reverb blocks: NaN, infinite and out-of-range parameters keep the out
     }
     SECTION("Reverb type switch") {
         hammer<Reverb>(
-            {{"crossfade", [](Reverb& b, float v) { b.setCrossfadeMs(v); b.setType(ReverbType::Plate); }},
-             {"decay", [](Reverb& b, float v) { b.setDecay(v); b.setType(ReverbType::Plate); }},
+            {{"crossfade", [](Reverb& b, float v) { b.setCrossfadeMs(v); }, false, [](Reverb& b) { b.setType(ReverbType::Plate); }},
+             {"decay", [](Reverb& b, float v) { b.setDecay(v); }, false, [](Reverb& b) { b.setType(ReverbType::Plate); }},
              {"hfDamping", [](Reverb& b, float v) { b.setHfDamping(v); }},
              {"dampingFrequency", [](Reverb& b, float v) { b.setDampingFrequency(v); }},
              {"modulation", [](Reverb& b, float v) { b.setModulation(v, v); }},

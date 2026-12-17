@@ -36,7 +36,9 @@ void DistortedReverb::reset() noexcept {
     mix_.snap(mix_.target());
 }
 
-void DistortedReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
+void DistortedReverb::setMix(float wet) noexcept {
+    if (std::isfinite(wet)) mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); // D-058, D-230
+}
 
 void DistortedReverb::setDrive(float drive) noexcept {
     if (!std::isfinite(drive)) return; // D-058: a non-finite parameter keeps the previous value

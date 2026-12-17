@@ -177,7 +177,9 @@ void PlateReverb::setBandwidthHz(float hz) noexcept {
     startRamp();
 }
 
-void PlateReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
+void PlateReverb::setMix(float wet) noexcept {
+    if (std::isfinite(wet)) mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); // D-058, D-230
+}
 
 float PlateReverb::allpass(Line& l, std::size_t m, float g, float x) noexcept {
     const float d = l.read(m);

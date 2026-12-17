@@ -4,6 +4,7 @@
 #include "dsp/DcBlocker.h"
 #include "dsp/Denormals.h"
 #include "dsp/NonlinearStage.h"
+#include "dsp/Waveshapers.h"
 #include "TestUtils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -1308,4 +1309,40 @@ TEST_CASE("every shape declares its slope and an exact output peak", "[nonlinear
     check(shape::Cubic{}, "Cubic");
     check(shape::SineFold{}, "SineFold");
     check(shape::Overdrive{}, "Overdrive");
+}
+
+// An asymmetric shaper's DC blocker runs over the whole block, glided samples included (PR #8
+// review round 1): the glide used to advance past its samples before the blocker, so the diode's
+// offset passed through during every drive change (mean -0.083 and a step of 0.128 against 0.0105).
+TEST_CASE("ShaperStage drive glide of an asymmetric shaper keeps the DC blocker on the glided samples", "[nonlinear-stage][dc]") {
+    constexpr double kRate = 192000.0;
+    constexpr std::size_t kPeriod = 960; // 200 Hz
+    for (AdaaOrder order : {AdaaOrder::None, AdaaOrder::First}) {
+        INFO("order " << static_cast<int>(order));
+        ShaperStage<shape::Diode> s;
+        s.prepare(kRate, 512);
+        s.setOrder(order);
+        s.setDriveGlide(1920, 1.0); // 10 ms linear ramp, no one-poles
+        s.setDrive(2.0f);
+        s.reset();
+        const std::size_t total = 60 * kPeriod;
+        std::vector<float> y(total);
+        for (std::size_t i = 0; i < total; ++i) y[i] = static_cast<float>(0.8 * std::sin(2.0 * std::numbers::pi * 200.0 * static_cast<double>(i) / kRate));
+        const std::size_t glideAt = 40 * kPeriod; // the blocker has settled by then
+        for (std::size_t i = 0; i < total; i += 512) {
+            if (i <= glideAt && glideAt < i + 512) s.glideDrive(2.2f);
+            s.process(y.data() + i, std::min<std::size_t>(512, total - i));
+        }
+        // Mean of every period after the glide starts, and the largest sample step over the run.
+        double worstMean = 0.0, maxStep = 0.0;
+        for (std::size_t p = 40; p + 1 <= 59; ++p) {
+            double sum = 0.0;
+            for (std::size_t i = p * kPeriod; i < (p + 1) * kPeriod; ++i) sum += y[i];
+            worstMean = std::max(worstMean, std::abs(sum / static_cast<double>(kPeriod)));
+        }
+        for (std::size_t i = 30 * kPeriod + 1; i < total; ++i) maxStep = std::max(maxStep, static_cast<double>(std::abs(y[i] - y[i - 1])));
+        INFO("worst period mean " << worstMean << ", largest step " << maxStep);
+        CHECK(worstMean < 0.02);
+        CHECK(maxStep < 0.03);
+    }
 }
