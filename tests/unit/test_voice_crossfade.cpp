@@ -23,10 +23,12 @@ using pid::LayerSlot;
 
 namespace {
 constexpr double kSr = 48000.0;
-constexpr float kStepBound = 0.1f;
-// Extra step allowed when a note-on finds every core busy and drops the quietest one (D-235): measured
-// 0.033 at most (3 cores, 96 kHz, 5 ms, 3 to 6 retriggers inside one fade).
-constexpr float kStealHeadroom = 0.04f; // the bound of the single-retrigger test in test_voice_lifecycle.cpp
+constexpr float kStepBound = 0.1f; // the bound of the single-retrigger test in test_voice_lifecycle.cpp
+// Extra step allowed when a note-on finds every core busy and drops the quietest one, for the fixed
+// patterns below: measured 0.033 at most (3 cores, 96 kHz, 5 ms). It is not a general bound: that is
+// the stolen core's weight (up to one third) times its signal, 0.082 above natural in random bursts
+// at this -6 dB ceiling (D-235).
+constexpr float kStealHeadroom = 0.04f;
 
 /// The setup of the single-retrigger click test: smooth onsets, bus ceiling -6 dBFS, 3 ms declick.
 ParamValues declickSetup() {
