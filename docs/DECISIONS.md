@@ -1091,6 +1091,18 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** a Blackman-Harris `aliasingDb` ratio relative to the harmonics (the acceptance asks for dBFS); a fast label for the acceptance test (the repo labels aliasing gates `aliasing`); excluding 44.1 kHz (it is the most common host rate).
 - **Revert:** the P1-DSP-004 block at the end of `test_oscillator.cpp`.
 
+## D-198 PR #6 history privacy: no rewrite
+- **Context:** an early commit on the PR #6 branch carried a test comment that matched the private denylist. The branch tip was clean.
+- **Decision:** no history rewrite. The squash merge keeps main clean, and the branch was deleted after the merge.
+- **Consequences:** GitHub's read-only PR refs still hold the old commit, and only GitHub support can purge them. The matched text is deliberately not quoted here.
+- **Alternatives:** force-push a rewritten branch before the merge (the PR refs would still keep the old commit, so it would not remove the exposure); ask GitHub support to purge now (left to Joan, no new information is gained by doing it earlier).
+
+## D-199 Local full bench gate on a shared machine
+- **Context:** the full 835-case `BM_WorstCaseKick2s` pass cannot run on a machine shared with other agents: the readings are dominated by neighbouring load.
+- **Decision:** the local full pass is not required. Accepted instead: the CI sampled gate, the post-merge full gate on main, and targeted reviewer runs.
+- **Consequences:** a budget regression is caught on the pull request by the sampled gate or at the latest after the merge by the full gate.
+- **Alternatives:** require the local full pass (unreliable on a shared machine, and it blocks other agents); drop the full gate (loses the only exhaustive check).
+
 ## D-210 Multi-shaper groups, round 9: no credit for upstream attenuation, the steepest reachable slope, the grid at each stage's own limit (amends D-190)
 - **Orchestrator ruling (PR #7 round 9, on the round-8 review), logged by the dsp-engineer.** The two hard rules of D-190 stand for every layout `checkLayout()` accepts: the reference render reads -83 dBFS or lower in the kick band at the policy factor (the -80 gate with 3 dB of margin), and four groups stay within the 120 ms shaper share. The round-8 review found accepted layouts over the margin because the argument credited a first stage that lowers the level, and because the equal-drive grid never put the second stage at its own limit.
 - **a) No credit for upstream attenuation.** Each shaper's argument is |effective drive| x the steepest slope it can reach x max(1, peak level reaching it) (`judgedLevel()`, `weightedArgument()` in `NonlinearStage.h`). A second stage behind an attenuating first stage is judged as if a full-scale signal reached it; a level above full scale still counts in full. The linear-range test of a clipper keeps the real level (a clip that cannot clip is exactly linear). `compositeGain()` uses the steepest slope the shape reaches over its argument for every shape, not the slope at the origin: `shape::Inflator::maxSlopeWithin()` (new) gives 1.2990 at curve -50 % (at s = 0.366; the origin has slope 1), and a test compares every shape's bound with a dense numeric slope (`test_small_signal_gain.cpp`, "the slope a shaper counts is the steepest it can reach").
@@ -1145,6 +1157,12 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Effect (clang, 12 threads, local):** the kick-band file 170 s to 29 s, the grid 56 s to 42 s. 510 of the 625 grid points run 2.4 times less audio (72 D-190 points and 43 round-9 points keep the long settle). Measured in CI at 6f2d69e: the TSan job passes in 34 min 51 s (tests 1937 s; the kick-band file 615 s, was 1349 s). The grid took 902 s in that run against 711 s the day before with the same grid code, and the untouched fast tests of the Debug job took 968 s against 622 s: that run's runners were slower, so the margin under the 45 min limit is about 10 min on a slow runner and more on a fast one.
 - **Alternatives:** trimming round-9 points (not enough: the grid is 12 of the 42 test minutes); a longer job limit (a workflow change, owned by ci-release-engineer; still an option if the job runs close to the limit again).
 - **Revert:** `kSettleFiniteMemory` back to 32768; `aliasedPerTone()` back to one thread.
+
+## D-216 Fix-round outcome for multi-feature PRs
+- **Context:** a PR that carries many features can still have some of them failing on merit after a fix round, while the others pass.
+- **Decision:** features still failing on merit stay `passes: false` and get a `docs/BLOCKERS.md` entry. The PR may then merge with only the features that pass, provided no test, tolerance or golden is weakened and no false claim remains in the docs.
+- **Consequences:** this amends D-153 for that case. Passing features are not held back by failing ones.
+- **Alternatives:** hold the whole PR until every feature passes (rework dominates, see D-226); split the PR after the fact (churn, and review history is lost).
 
 ## D-217 Pitch, PR #19 second round: SHS octave check on peaks, bounded harmonic refinement and a seed octave fold ship; the free-form warp was built, measured on real kicks and not shipped (P2-ANA-014 to 017)
 - **Decision:** three small fixes ship; the shared warp of D-178 is otherwise unchanged. P2-ANA-014, 015 and 016 still miss their tolerances on sweeps the parametric warp model cannot describe, and the consensus of P2-ANA-017 still accepts frames on which all trackers are wrong together. Both are recorded in `docs/BLOCKERS.md` and the features stay failing (D-216).
@@ -1230,6 +1248,24 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** a second copy of the import parser in the cluster test (two checkers to keep in step); "Derived" as the fifth word (does not cover the one-kick case); validating unversioned documents too (needs a change to an existing assertion, rule 8); jsonschema as a runtime dependency of `load_target` (a second validator on the fitter's path for no gain).
 - **Why:** the evaluator found 0 of 6 planted relative and string imports flagged, 4 styles logged as Refined that were never judged, 5 surviving mutants and a loader that skipped the schema.
 - **Revert:** the new tests and checker functions in `test_acc_cluster.py`, `test_acc_doc003.py`, `test_acc_targets.py` and `test_acc_pipeline.py`; `TargetSchemaError`, `check_schema` and `counts_nothing` in `targets_io.py`; the jsonschema line in `tools/requirements.txt`; the four D-184 entries and the counts in D-184, PROGRESS and the report.
+
+## D-225 P3-DSP-027 scoped to the shapers in PR #7
+- **Context:** the missing criterion of P3-DSP-027, DC after asymmetric shapers, depends on the shapers in PR #7.
+- **Decision:** it is treated as scoped to that dependency, not as a defect of PR #6. 027 stays `passes: false`, and the DC test lands with or after PR #7.
+- **Consequences:** PR #6 merges without 027. No test or tolerance is weakened.
+- **Alternatives:** stub the shapers in PR #6 to test DC (tests a fake); mark 027 passing without the criterion (false claim).
+
+## D-226 Faster development without lowering the bar
+- **Context:** PRs #7 and #19 needed 9 and 3 review rounds, because the tests were shaped like the design. Rework dominated the time and token cost, and the usage plan is fixed.
+- **Decision:**
+  1. The test-engineer agent writes the acceptance tests before the implementer starts, including adversarial fixture families that are not shaped like the design: different curve shapes, levels, orders and sample rates, plus independent per-stage parameters.
+  2. The implementer runs a break-it pass, using probes like the reviewers', before requesting review.
+  3. PRs carry 1 to 3 features. Features merge as soon as they pass.
+  4. At most 3 review rounds per PR. After that, take the conservative fallback, add a BLOCKERS entry and move on.
+  5. Budget-sensitive benchmark verdicts come from CI only. Local readings on a shared machine are informative only.
+  6. Token economy: use Sonnet for mechanical work (merges, CI watching, doc edits, privacy scans); no interim hand-backs while a long job runs (use a watcher); at most 2 heavy agents at once.
+- **Consequences:** quality is unchanged: same tests, tolerances, reviews and evaluation. Reviewer and evaluator agents get 50 turns and post findings incrementally.
+- **Alternatives:** keep the current flow (9 and 3 rounds); lower tolerances or skip reviews (violates rule 8).
 
 ## D-227 P3-DSP-027 DC criterion is per asymmetric stage; DC after the final clipper is a separate question
 - **Context:** the PR #7 evaluator measured DC below 1e-3 after every asymmetric stage alone (4 sample rates, 3 qualities, drive up to 63). A diode into a hard clip in one group leaves DC of 0.021 to 0.115 at the group output: the clipper cuts an asymmetric waveform after the blocker, as BRIEF 6.3 orders the stages.
