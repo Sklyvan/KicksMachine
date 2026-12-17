@@ -528,3 +528,8 @@ TEST_CASE("P1-DSP-005 review: prepare(1e300) then process stays finite", "[wavet
 TEST_CASE("P1-DSP-005 review: prepare(1e-300) then process stays finite", "[wavetable][robustness][p1-dsp-005][pr22]") {
     exerciseBadRate(1e-300);
 }
+
+// Passes the finite check in prepare() but still gives a NaN increment: only the bound on the level walk ends it.
+TEST_CASE("P1-DSP-005 review: prepare(subnormal) then process stays finite", "[wavetable][robustness][p1-dsp-005][pr22]") {
+    exerciseBadRate(std::numeric_limits<double>::denorm_min());
+}
