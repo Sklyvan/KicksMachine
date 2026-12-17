@@ -17,6 +17,7 @@
 #include "dsp/ResonatorBank.h"
 #include "dsp/RingModulator.h"
 #include "dsp/Shapers.h"
+#include "dsp/StaticEq.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -99,6 +100,8 @@ static_assert(DspBlock<CombFilter> && km::test::BufferProcess<CombFilter>);
 static_assert(DspBlock<Phaser> && km::test::BufferProcess<Phaser>);
 static_assert(DspBlock<ResonatorBank> && km::test::BufferProcess<ResonatorBank>);
 static_assert(DspBlock<RingModulator> && km::test::BufferProcess<RingModulator>);
+// P1-DSP-009: the RBJ static EQ, buffer form.
+static_assert(DspBlock<StaticEq> && km::test::BufferProcess<StaticEq>);
 
 // The forms are distinct: each block matches the form its header documents.
 static_assert(km::test::GeneratorProcess<Oscillator> && !km::test::BufferProcess<Oscillator>);
