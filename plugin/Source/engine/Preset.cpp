@@ -8,6 +8,7 @@
 #include <span>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <system_error>
 
 namespace km::engine {
@@ -97,6 +98,12 @@ void readMetadata(const Value& meta, PresetMetadata& out, std::vector<std::strin
         if (!known(kMetaFields, meta.keyAt(i))) warnings.push_back("unknown metadata field '" + meta.keyAt(i) + "' ignored");
 }
 
+/// double to float without the undefined behaviour of an out-of-range conversion (1e300 in a file).
+float toFloatSaturating(double d) noexcept {
+    constexpr double kMax = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(d, -kMax, kMax));
+}
+
 void readParam(const ParamSpec& spec, std::size_t index, const Value& v, ParamValues& values,
                std::vector<std::string>& warnings) {
     auto setChecked = [&](float x) {
@@ -107,11 +114,11 @@ void readParam(const ParamSpec& spec, std::size_t index, const Value& v, ParamVa
     switch (spec.type) {
     case ParamType::Float:
     case ParamType::Int:
-        if (v.isNumber()) return setChecked(static_cast<float>(v.asNumber()));
+        if (v.isNumber()) return setChecked(toFloatSaturating(v.asNumber()));
         break;
     case ParamType::Bool:
         if (v.isBool()) return values.setAt(index, v.asBool() ? 1.0f : 0.0f);
-        if (v.isNumber()) return setChecked(static_cast<float>(v.asNumber()));
+        if (v.isNumber()) return setChecked(toFloatSaturating(v.asNumber()));
         break;
     case ParamType::Choice:
         if (v.isString()) {
@@ -120,7 +127,7 @@ void readParam(const ParamSpec& spec, std::size_t index, const Value& v, ParamVa
             warnings.push_back("parameter '" + spec.key + "' has unknown choice '" + v.asString() + "'; default used");
             return;
         }
-        if (v.isNumber()) return setChecked(static_cast<float>(v.asNumber()));
+        if (v.isNumber()) return setChecked(toFloatSaturating(v.asNumber()));
         break;
     }
     warnings.push_back("parameter '" + spec.key + "' has the wrong type; default used");
@@ -156,7 +163,7 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                 }
                 auto num = [&](const char* k, float def) {
                     const Value* x = tv.get(k);
-                    return x && x->isNumber() ? static_cast<float>(x->asNumber()) : def;
+                    return x && x->isNumber() ? toFloatSaturating(x->asNumber()) : def;
                 };
                 MacroTarget target{spec->id, num("from", spec->min), num("to", spec->max), num("curve", 0.0f)};
                 const MacroTarget clamped{target.param, std::clamp(target.from, spec->min, spec->max),
@@ -194,8 +201,8 @@ void readCurves(const Value& curves, CurveSet& out, std::vector<std::string>& wa
             const auto& e = arr.at(p);
             ok = e.isArray() && e.size() == 3 && e.at(0).isNumber() && e.at(1).isNumber() && e.at(2).isNumber();
             if (ok)
-                pts[p] = {static_cast<float>(e.at(0).asNumber()), static_cast<float>(e.at(1).asNumber()),
-                          static_cast<float>(e.at(2).asNumber())};
+                pts[p] = {toFloatSaturating(e.at(0).asNumber()), toFloatSaturating(e.at(1).asNumber()),
+                          toFloatSaturating(e.at(2).asNumber())};
         }
         if (!ok || !out.set(group, std::span<const CurvePoint>(pts.data(), arr.size())))
             warnings.push_back("curve '" + key +
