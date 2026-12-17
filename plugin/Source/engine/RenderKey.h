@@ -12,6 +12,7 @@
 // parameter (a few microseconds): call it at note-on or when parameters change, not per block.
 
 #include "dsp/NonlinearStage.h"
+#include "dsp/Realtime.h"
 #include "engine/ParamValues.h"
 
 #include <array>
@@ -62,6 +63,6 @@ constexpr std::int64_t qualityKeyWord(dsp::RenderQuality q) noexcept {
     return -2; // out-of-range value: never equal to a valid quality's word
 }
 
-void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept;
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept KM_REALTIME;
 
 } // namespace km::engine

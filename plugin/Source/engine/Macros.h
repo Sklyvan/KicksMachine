@@ -12,6 +12,7 @@
 // styleMacros() returns the hand-written starter mapping per style (BRIEF 4 constructions and the
 // MILESTONE 2 block choices); Phase 6 replaces the targets with the parameters the fit shows matter most.
 
+#include "dsp/Realtime.h"
 #include "engine/ParamValues.h"
 
 #include <array>
@@ -60,7 +61,7 @@ constexpr bool isMacroParam(ParamId id) noexcept { return id >= pid::macro(0) &&
 float macroTargetValue(const MacroTarget& t, float m) noexcept;
 
 /// effective = base with every macro mapping applied (knob values read from base). Real-time safe.
-void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept;
+void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME;
 
 /// Problems with a macro set: unknown or non-automatable targets, macro-to-macro mappings, ranges.
 std::vector<std::string> validateMacros(const MacroSet& set);

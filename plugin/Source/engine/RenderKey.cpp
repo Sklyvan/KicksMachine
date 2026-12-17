@@ -12,7 +12,7 @@
 
 namespace km::engine {
 
-void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept {
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept KM_REALTIME {
     const auto& reg = ParamRegistry::instance();
     std::uint32_t n = 0;
     auto put = [&](std::int64_t w) { out.data[n++] = w; };
