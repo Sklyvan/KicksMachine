@@ -4,6 +4,7 @@
 // a lock-free triple buffer (engine/TripleBuffer.h). Indexed by dense registry index; get/set by
 // stable ID go through the registry's O(1) ID table.
 
+#include "dsp/Realtime.h"
 #include "engine/ParamRegistry.h"
 
 #include <array>
@@ -23,23 +24,23 @@ public:
         for (std::size_t i = 0; i < reg.size(); ++i) values_[i] = reg[i].def;
     }
 
-    [[nodiscard]] float at(std::size_t index) const noexcept { return values_[index]; }
-    void setAt(std::size_t index, float v) noexcept {
+    [[nodiscard]] float at(std::size_t index) const noexcept KM_REALTIME { return values_[index]; }
+    void setAt(std::size_t index, float v) noexcept KM_REALTIME {
         values_[index] = sanitise(ParamRegistry::instance()[index], v);
     }
 
     /// Value by stable ID; 0 for an unknown ID.
-    [[nodiscard]] float get(ParamId id) const noexcept {
+    [[nodiscard]] float get(ParamId id) const noexcept KM_REALTIME {
         const auto idx = ParamRegistry::instance().indexOf(id);
         return idx ? values_[*idx] : 0.0f;
     }
     /// Set by stable ID (clamped and rounded per type); ignored for an unknown ID.
-    void set(ParamId id, float v) noexcept {
+    void set(ParamId id, float v) noexcept KM_REALTIME {
         if (const auto idx = ParamRegistry::instance().indexOf(id)) setAt(*idx, v);
     }
 
-    [[nodiscard]] bool getBool(ParamId id) const noexcept { return get(id) >= 0.5f; }
-    [[nodiscard]] int getInt(ParamId id) const noexcept { return static_cast<int>(std::lround(get(id))); }
+    [[nodiscard]] bool getBool(ParamId id) const noexcept KM_REALTIME { return get(id) >= 0.5f; }
+    [[nodiscard]] int getInt(ParamId id) const noexcept KM_REALTIME { return static_cast<int>(std::lround(get(id))); }
 
     /// Every value rounded to its display resolution (what the renderers consume, so the cache
     /// key built from the same snapshot is exact).
@@ -49,7 +50,7 @@ public:
         return q;
     }
     /// In place: this = src.quantised(), without the intermediate copy (KickVoice::setParams).
-    void assignQuantised(const ParamValues& src) noexcept {
+    void assignQuantised(const ParamValues& src) noexcept KM_REALTIME {
         const auto& reg = ParamRegistry::instance();
         const std::size_t n = reg.size();
         for (std::size_t i = 0; i < n; ++i) values_[i] = quantise(reg[i], src.values_[i]);

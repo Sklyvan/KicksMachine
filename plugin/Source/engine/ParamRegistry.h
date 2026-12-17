@@ -10,6 +10,7 @@
 //   accessor is lock-free and allocation-free.
 // - Dense indices (0..size-1, sorted by ID) are a runtime detail: never persist them.
 
+#include "dsp/Realtime.h"
 #include "engine/ParamIds.h"
 
 #include <array>
@@ -75,9 +76,9 @@ public:
     [[nodiscard]] std::span<const ParamSpec> all() const noexcept { return specs_; }
 
     /// Dense index for an ID or key; nullopt when unknown.
-    [[nodiscard]] std::optional<std::size_t> indexOf(ParamId id) const noexcept;
+    [[nodiscard]] std::optional<std::size_t> indexOf(ParamId id) const noexcept KM_REALTIME;
     [[nodiscard]] std::optional<std::size_t> indexOf(std::string_view key) const noexcept;
-    [[nodiscard]] const ParamSpec* find(ParamId id) const noexcept;
+    [[nodiscard]] const ParamSpec* find(ParamId id) const noexcept KM_REALTIME;
     [[nodiscard]] const ParamSpec* find(std::string_view key) const noexcept;
 
     /// Automatable parameters in ID order (the host parameter list).
@@ -101,11 +102,11 @@ private:
 };
 
 /// Clamp to the range and round Int, Bool and Choice values to whole numbers.
-float sanitise(const ParamSpec& spec, float value) noexcept;
+float sanitise(const ParamSpec& spec, float value) noexcept KM_REALTIME;
 /// sanitise() then round to the display resolution (Float). This is the value the engine renders.
-float quantise(const ParamSpec& spec, float value) noexcept;
+float quantise(const ParamSpec& spec, float value) noexcept KM_REALTIME;
 /// Quantised value as an integer count of display steps from 0 (canonical cache-key word).
-std::int64_t quantisedSteps(const ParamSpec& spec, float value) noexcept;
+std::int64_t quantisedSteps(const ParamSpec& spec, float value) noexcept KM_REALTIME;
 /// Host mapping: plain value to 0..1 and back (Log scale maps exponentially).
 float toNormalised(const ParamSpec& spec, float value) noexcept;
 float fromNormalised(const ParamSpec& spec, float normalised) noexcept;

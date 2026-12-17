@@ -19,6 +19,19 @@ using pid::LayerSlot;
 
 inline float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
+/// Linear drive of the bus clipper for a total drive in dB. The tie at the 4x / 8x switch (D-232):
+/// up to and including +3 dB the stage must itself read Live (NonlinearStage::liveQuality() compares
+/// the float drive, as a double, against kLiveHqGainThreshold with <=), but the float nearest to
+/// 10^(3/20) is 3e-8 above that double. Up to +3 dB the drive is therefore the largest float that
+/// does not exceed the threshold, a change of at most one float step (6e-8 relative) at the tie.
+float clipperDrive(double driveDb) noexcept {
+    const double gain = std::pow(10.0, driveDb / 20.0);
+    float g = static_cast<float>(gain);
+    if (!KickVoice::needsHqClipper(driveDb) && static_cast<double>(g) > dsp::kLiveHqGainThreshold)
+        g = std::nextafter(g, 0.0f);
+    return g;
+}
+
 dsp::Waveform waveformFor(int choice) noexcept {
     switch (choice) {
     case 1: return dsp::Waveform::Triangle;
@@ -63,7 +76,7 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
     reset();
 }
 
-void KickVoice::resetCore(Core& c) noexcept {
+void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     for (auto& l : c.layers) {
         l.osc.reset();
         l.pitch.reset();
@@ -79,15 +92,15 @@ void KickVoice::resetCore(Core& c) noexcept {
     c.pendingPos = kSubBlock;
 }
 
-void KickVoice::reset() noexcept {
+void KickVoice::reset() noexcept KM_REALTIME {
     for (auto& c : cores_) resetCore(c);
     cur_ = 0;
     fadeLen_ = fadePos_ = 0;
 }
 
-void KickVoice::setParams(const ParamValues& values) noexcept { params_.assignQuantised(values); }
+void KickVoice::setParams(const ParamValues& values) noexcept KM_REALTIME { params_.assignQuantised(values); }
 
-void KickVoice::setTempo(double bpm) noexcept { bpm_ = quantiseBpm(bpm); }
+void KickVoice::setTempo(double bpm) noexcept KM_REALTIME { bpm_ = quantiseBpm(bpm); }
 
 int KickVoice::activeLayerCount() const noexcept {
     const Core& c = cores_[cur_];
@@ -100,7 +113,9 @@ int KickVoice::activeLayerCount() const noexcept {
 
 int KickVoice::clipOversampling() const noexcept { return cores_[cur_].clip().oversampler().factor(); }
 
-void KickVoice::configureAmp(dsp::Envelope& env, Layer l) const noexcept {
+dsp::RenderQuality KickVoice::clipLiveQuality() const noexcept { return cores_[cur_].clip().liveQuality(); }
+
+void KickVoice::configureAmp(dsp::Envelope& env, Layer l) const noexcept KM_REALTIME {
     const double attack = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpAttack));
     const double hold = layerHoldSeconds(params_, l, bpm_);
     const double decay = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpDecay));
@@ -111,7 +126,8 @@ void KickVoice::configureAmp(dsp::Envelope& env, Layer l) const noexcept {
     env.noteOn();
 }
 
-void KickVoice::noteOn(int midiNote, int velocity) noexcept {
+void KickVoice::noteOn(int midiNote, int velocity) noexcept KM_REALTIME {
+    const dsp::ScopedNoDenormals noDenormals; // the latency priming below renders whole sub-blocks
     // Overlapping note: the sounding core keeps going inside process() for the declick time while
     // the new kick starts on the other core. Nothing is rendered here beyond latency priming.
     fadeLen_ = fadePos_ = 0;
@@ -124,7 +140,7 @@ void KickVoice::noteOn(int midiNote, int velocity) noexcept {
     startCore(cores_[cur_], midiNote, velocity);
 }
 
-void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
+void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALTIME {
     const auto& p = params_;
     double lengthSec = p.get(pid::kVoiceLengthSec);
     auto envelopeEnd = [&](Layer l) {
@@ -168,8 +184,8 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
 
     const int buckets = p.getInt(pid::kVelBuckets);
     bucket_ = velocityBucket(velocity, buckets);
-    const float driveDb = p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive)) +
-                          timbreDriveOffsetDb(bucket_, buckets, p.get(pid::kVelTimbreDepth));
+    const double driveDb = static_cast<double>(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive))) +
+                           static_cast<double>(timbreDriveOffsetDb(bucket_, buckets, p.get(pid::kVelTimbreDepth)));
     c.clipOn = p.getBool(pid::fx(pid::Fx::BusClip, pid::kFxEnabled));
     // D-018, D-089: the bus clipper is one Tanh stage on a full-scale input, where the group's
     // liveQuality() (peak level and composite gain) reduces to drive x slope (1) against
@@ -177,10 +193,10 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
     // drive rounds 3e-8 above the threshold); NaN gives LiveHq, as in liveQualityForGain().
     static_assert(dsp::smallSignalGain<dsp::shape::Tanh>() == 1.0 &&
                   dsp::shape::Tanh::kLiveHqSwitchLevel == dsp::kLiveHqGainThreshold);
-    c.hq = usesHqSwitch(quality_) && !(driveDb <= kHqDriveThresholdDb);
+    c.hq = usesHqSwitch(quality_) && needsHqClipper(driveDb);
     auto& clip = c.clip();
     auto& shaper = clip.stage<0>();
-    shaper.setDrive(dbToGain(driveDb));
+    shaper.setDrive(clipperDrive(driveDb));
     shaper.setOutputGain(dbToGain(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling))));
     clip.reset();
     playbackGain_ = velocityGain(velocity, p.get(pid::kVelGainDepth)) * dbToGain(p.get(pid::kMasterGain));
@@ -216,7 +232,7 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
     }
 }
 
-void KickVoice::renderSubBlock(Core& c, float* out) noexcept {
+void KickVoice::renderSubBlock(Core& c, float* out) noexcept KM_REALTIME {
     constexpr std::size_t n = kSubBlock;
     std::fill_n(out, n, 0.0f);
     if (!c.active) return;
@@ -302,8 +318,7 @@ void KickVoice::renderSubBlock(Core& c, float* out) noexcept {
     }
 }
 
-void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept {
-    dsp::ScopedNoDenormals noDenormals;
+void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept KM_REALTIME {
     std::size_t written = 0;
     while (written < n) {
         if (c.pendingPos >= kSubBlock) {
@@ -317,9 +332,13 @@ void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept {
     }
 }
 
-void KickVoice::processTimbre(float* out, std::size_t n) noexcept { renderCore(cores_[cur_], out, n); }
+void KickVoice::processTimbre(float* out, std::size_t n) noexcept KM_REALTIME {
+    const dsp::ScopedNoDenormals noDenormals;
+    renderCore(cores_[cur_], out, n);
+}
 
-void KickVoice::process(float* out, std::size_t n) noexcept {
+void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
+    const dsp::ScopedNoDenormals noDenormals; // also covers the gain and crossfade loops below
     renderCore(cores_[cur_], out, n);
     const float g = playbackGain_;
     std::size_t i = 0;

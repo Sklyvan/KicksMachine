@@ -32,7 +32,9 @@
 // registry and rendered by their DSP blocks as they land (P3 parallel work); not processed here yet.
 //
 // Real-time: prepare() allocates and touches the registry (call it off the audio thread); afterwards
-// setParams, setTempo, noteOn, processTimbre and process are allocation- and lock-free. setParams
+// setParams, setTempo, noteOn, reset, processTimbre and process are allocation- and lock-free, hold
+// the FTZ/DAZ guard for the whole call (noteOn's latency priming included, D-154) and are marked
+// KM_REALTIME (RTSan, D-232). setParams
 // walks every parameter (a few microseconds): call it when parameters change or at note-on, never
 // per block. Fixed 32-sample sub-blocks make the output independent of the host block size.
 
@@ -40,6 +42,7 @@
 #include "dsp/Envelope.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
+#include "dsp/Realtime.h"
 #include "dsp/Shapers.h"
 #include "engine/ParamValues.h"
 
@@ -61,25 +64,30 @@ public:
     static constexpr double kMaxDeclickSeconds = 0.005;
     static constexpr float kIdleLevel = 1e-6f;       ///< -120 dBFS: below this a finished voice is idle
     static constexpr float kHqDriveThresholdDb = 3.0f;
+    /// True when the bus clipper runs 8x (LiveHq) in the live qualities: total drive strictly above
+    /// +3 dB. The one place the threshold is compared (D-232); NaN gives true (fail safe).
+    [[nodiscard]] static constexpr bool needsHqClipper(double totalDriveDb) noexcept {
+        return !(totalDriveDb <= static_cast<double>(kHqDriveThresholdDb));
+    }
 
     /// Allocates (oversamplers, crossfade buffer). Call off the audio thread.
     void prepare(double sampleRate, int maxBlock, dsp::RenderQuality quality = dsp::RenderQuality::Live);
-    void reset() noexcept;
+    void reset() noexcept KM_REALTIME;
 
     /// Parameter snapshot (effective values, after macros) for the next note-on. Values are
     /// quantised to their display resolution, matching the render cache key. Change-only call.
-    void setParams(const ParamValues& values) noexcept;
+    void setParams(const ParamValues& values) noexcept KM_REALTIME;
     /// Host tempo, quantised exactly like the render cache key (quantiseBpm).
-    void setTempo(double bpm) noexcept;
+    void setTempo(double bpm) noexcept KM_REALTIME;
 
-    void noteOn(int midiNote, int velocity) noexcept;
+    void noteOn(int midiNote, int velocity) noexcept KM_REALTIME;
 
     /// The cacheable render of the current note (before velocity and master gain, no crossfade, no
     /// clamp). Any n.
-    void processTimbre(float* out, std::size_t n) noexcept;
+    void processTimbre(float* out, std::size_t n) noexcept KM_REALTIME;
     /// Playback output: processTimbre() times playbackGain(), the retrigger crossfade, then the
     /// runaway clamp.
-    void process(float* out, std::size_t n) noexcept;
+    void process(float* out, std::size_t n) noexcept KM_REALTIME;
 
     [[nodiscard]] float playbackGain() const noexcept { return playbackGain_; }
     [[nodiscard]] int timbreBucket() const noexcept { return bucket_; }
@@ -89,6 +97,9 @@ public:
     [[nodiscard]] int activeLayerCount() const noexcept;
     /// Oversampling factor of the bus clipper chosen at the last note-on.
     [[nodiscard]] int clipOversampling() const noexcept;
+    /// The clipper stage's own live quality verdict for the drive set at the last note-on
+    /// (NonlinearStage::liveQuality()); the voice's 4x / 8x choice must agree with it (D-232).
+    [[nodiscard]] dsp::RenderQuality clipLiveQuality() const noexcept;
     /// Diagnostics: 32-sample sub-blocks rendered so far, all cores (tests the no-spike note-on).
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return subBlocks_; }
 
@@ -132,11 +143,11 @@ private:
         const ClipChain& clip() const noexcept { return hq ? clipHq : clipMain; }
     };
 
-    void configureAmp(dsp::Envelope& env, pid::Layer l) const noexcept;
-    void startCore(Core& c, int midiNote, int velocity) noexcept;
-    void resetCore(Core& c) noexcept;
-    void renderSubBlock(Core& c, float* out) noexcept;
-    void renderCore(Core& c, float* out, std::size_t n) noexcept;
+    void configureAmp(dsp::Envelope& env, pid::Layer l) const noexcept KM_REALTIME;
+    void startCore(Core& c, int midiNote, int velocity) noexcept KM_REALTIME;
+    void resetCore(Core& c) noexcept KM_REALTIME;
+    void renderSubBlock(Core& c, float* out) noexcept KM_REALTIME;
+    void renderCore(Core& c, float* out, std::size_t n) noexcept KM_REALTIME;
 
     ParamValues params_;
     double sampleRate_ = 48000.0;

@@ -534,7 +534,7 @@ void ParamRegistry::finalise() {
     std::stable_sort(byKey_.begin(), byKey_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 }
 
-std::optional<std::size_t> ParamRegistry::indexOf(ParamId id) const noexcept {
+std::optional<std::size_t> ParamRegistry::indexOf(ParamId id) const noexcept KM_REALTIME {
     if (id >= kMaxParamId || byId_[id] == 0xFFFF) return std::nullopt;
     return byId_[id];
 }
@@ -546,7 +546,7 @@ std::optional<std::size_t> ParamRegistry::indexOf(std::string_view key) const no
     return it->second;
 }
 
-const ParamSpec* ParamRegistry::find(ParamId id) const noexcept {
+const ParamSpec* ParamRegistry::find(ParamId id) const noexcept KM_REALTIME {
     const auto i = indexOf(id);
     return i ? &specs_[*i] : nullptr;
 }
@@ -556,20 +556,20 @@ const ParamSpec* ParamRegistry::find(std::string_view key) const noexcept {
     return i ? &specs_[*i] : nullptr;
 }
 
-float sanitise(const ParamSpec& spec, float value) noexcept {
+float sanitise(const ParamSpec& spec, float value) noexcept KM_REALTIME {
     if (!(value == value)) value = spec.def; // NaN
     value = std::clamp(value, spec.min, spec.max);
     if (spec.type != ParamType::Float) value = std::round(value);
     return value == 0.0f ? 0.0f : value; // no negative zero
 }
 
-std::int64_t quantisedSteps(const ParamSpec& spec, float value) noexcept {
+std::int64_t quantisedSteps(const ParamSpec& spec, float value) noexcept KM_REALTIME {
     const double v = static_cast<double>(sanitise(spec, value));
     const double inv = stepScale(spec);
     return inv > 0.0 ? std::llround(v * inv) : std::llround(v / static_cast<double>(spec.step));
 }
 
-float quantise(const ParamSpec& spec, float value) noexcept {
+float quantise(const ParamSpec& spec, float value) noexcept KM_REALTIME {
     const auto n = static_cast<double>(quantisedSteps(spec, value));
     const double inv = stepScale(spec);
     const double q = inv > 0.0 ? n / inv : n * static_cast<double>(spec.step);

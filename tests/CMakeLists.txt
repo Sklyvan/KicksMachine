@@ -20,6 +20,9 @@ add_executable(km_tests
     unit/test_key_tracking.cpp
     unit/test_voice_lifecycle.cpp
     unit/test_voice_aliasing.cpp
+    unit/test_voice_aliasing_sweep.cpp
+    unit/test_voice_realtime.cpp
+    unit/test_render_key_coverage.cpp
     unit/test_waveshapers.cpp
     unit/test_aliasing_p3.cpp
     unit/test_aliasing_kick_band.cpp
