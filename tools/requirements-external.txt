@@ -1,0 +1,4 @@
+# Optional: `kicklab fetch-external` (private song sources, D-036). Not needed for CI or analysis. Pinned.
+# Install into tools/.venv with: tools\.venv\Scripts\python.exe -m pip install -r tools\requirements-external.txt
+yt-dlp==2026.11.23
+imageio-ffmpeg==0.8.2
