@@ -22,6 +22,8 @@ add_executable(km_tests
     unit/test_voice_aliasing.cpp
     unit/test_voice_aliasing_sweep.cpp
     unit/test_voice_realtime.cpp
+    unit/test_voice_crossfade.cpp
+    unit/test_voice_aliasing_stacked.cpp
     unit/test_render_key_coverage.cpp
     unit/test_registry_block_ranges.cpp
     unit/test_break_it.cpp

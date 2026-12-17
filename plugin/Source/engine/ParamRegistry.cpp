@@ -408,7 +408,7 @@ void addEffects(Builder& b) {
     b.boolean(fx(Fx::Output, 0), "out.normalise", "Loudness Normaliser On", "fx.out", false);
     b.real(fx(Fx::Output, 2), "out.targetLufs", "Normaliser Target", "fx.out", U::Decibels, -30.0f, 0.0f, -8.0f, 0.01f,
            false);
-    b.real(fx(Fx::Output, 3), "out.dcHz", "DC Blocker", "fx.out", U::Hertz, 5.0f, 10.0f, 7.0f, 0.01f, false);
+    b.real(fx(Fx::Output, pid::kOutDcHz), "out.dcHz", "DC Blocker", "fx.out", U::Hertz, 5.0f, 10.0f, 7.0f, 0.01f, false);
 }
 
 // Schema v2 (D-061 update): position of every routable effect inside its route's chain, slot 20 of

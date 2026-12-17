@@ -19,10 +19,15 @@
 // amplitude envelope has finished and the output has settled below -120 dBFS. Finished layers are
 // skipped; an idle voice writes zeros and does no layer work.
 //
-// Retrigger: the voice owns two render cores (layers, clip chains, DC blocker). A note-on while the
-// current core sounds starts the new kick on the other core; process() keeps rendering the old core
-// for voice.declickMs (2 to 5 ms) and crossfades, so a note-on never renders audio up front. A
-// note-on during a running crossfade reuses the fading core (its remaining tail is dropped).
+// Retrigger: the voice owns kNumCores render cores (layers, clip chains, DC blocker). A note-on
+// while a core sounds starts the new kick on a free core; process() keeps rendering the old cores
+// for voice.declickMs (2 to 5 ms) on a linear weight ramp from their current weight to zero while
+// the new core ramps from zero to one, so a note-on never renders audio up front. A note-on during
+// a running crossfade starts another core: a core that was fading in turns around and fades out
+// from the weight it has reached, a core already fading out keeps its schedule, so no weight ever
+// jumps (D-235). Two note-ons on one timestamp drop the first core at weight zero. Only with all
+// cores busy is the quietest one dropped, which with kNumCores = 4 takes more than three note-ons
+// inside one fade; its step is its weight times its signal.
 //
 // Output: process() clamps the playback output to kSafetyCeiling, a runaway guard far above the
 // legal range (the true-peak output clipper, BRIEF 6.1, will own the legal ceiling).
@@ -64,11 +69,11 @@ public:
     static constexpr double kMaxDeclickSeconds = 0.005;
     static constexpr float kIdleLevel = 1e-6f;       ///< -120 dBFS: below this a finished voice is idle
     static constexpr float kHqDriveThresholdDb = 3.0f;
-    /// True when the bus clipper runs 8x (LiveHq) in the live qualities: total drive strictly above
-    /// +3 dB. The one place the threshold is compared (D-232); NaN gives true (fail safe).
-    [[nodiscard]] static constexpr bool needsHqClipper(double totalDriveDb) noexcept {
-        return !(totalDriveDb <= static_cast<double>(kHqDriveThresholdDb));
-    }
+    static constexpr std::size_t kNumCores = 4;
+    /// Bus peak (linear) up to which the bus clipper is judged as if the layer sum were full scale:
+    /// the default kick sums to 1.71 (punch 0 dB, tail -3 dB). Above it the clipper's input peak
+    /// counts, in units of this allowance (D-236).
+    static constexpr double kBusPeakAllowance = 2.0;
 
     /// Allocates (oversamplers, crossfade buffer). Call off the audio thread.
     void prepare(double sampleRate, int maxBlock, dsp::RenderQuality quality = dsp::RenderQuality::Live);
@@ -83,7 +88,7 @@ public:
     void noteOn(int midiNote, int velocity) noexcept KM_REALTIME;
 
     /// The cacheable render of the current note (before velocity and master gain, no crossfade, no
-    /// clamp). Any n.
+    /// clamp). Any n. It ignores a pending crossfade and drops the cores of earlier notes.
     void processTimbre(float* out, std::size_t n) noexcept KM_REALTIME;
     /// Playback output: processTimbre() times playbackGain(), the retrigger crossfade, then the
     /// runaway clamp.
@@ -91,14 +96,18 @@ public:
 
     [[nodiscard]] float playbackGain() const noexcept { return playbackGain_; }
     [[nodiscard]] int timbreBucket() const noexcept { return bucket_; }
-    /// True while the current note sounds or a crossfade is running.
-    [[nodiscard]] bool isActive() const noexcept { return cores_[cur_].active || fadePos_ < fadeLen_; }
+    /// True while the current note sounds or an older one is still fading out.
+    [[nodiscard]] bool isActive() const noexcept {
+        for (const auto& c : cores_)
+            if (c.active) return true;
+        return false;
+    }
     /// Layers of the current note still computing (enabled, envelope not finished); 0 when idle.
     [[nodiscard]] int activeLayerCount() const noexcept;
     /// Oversampling factor of the bus clipper chosen at the last note-on.
     [[nodiscard]] int clipOversampling() const noexcept;
-    /// The clipper stage's own live quality verdict for the drive set at the last note-on
-    /// (NonlinearStage::liveQuality()); the voice's 4x / 8x choice must agree with it (D-232).
+    /// The clipper stage's own live quality verdict for the drive and bus peak of the last note-on
+    /// (NonlinearStage::liveQuality(busLevel)); the voice's 4x / 8x choice is this verdict (D-232, D-236).
     [[nodiscard]] dsp::RenderQuality clipLiveQuality() const noexcept;
     /// Diagnostics: 32-sample sub-blocks rendered so far, all cores (tests the no-spike note-on).
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return subBlocks_; }
@@ -134,6 +143,13 @@ private:
         bool fracOn = false;
         float fracA = 0.0f, fracX1 = 0.0f, fracY1 = 0.0f;
         bool active = false;
+        // Crossfade weight (D-235): Steady 1; In (k + 1) / (fadeLen + 1) for sample k; Out
+        // startWeight x (1 - that); after fadeLen samples an Out core is off.
+        enum class Fade : std::uint8_t { Steady, In, Out } fade = Fade::Steady;
+        std::size_t fadePos = 0, fadeLen = 0;
+        float startWeight = 1.0f;
+        float playbackGain = 1.0f; ///< velocity and master gain of this core's note
+        float busLevel = 1.0f;     ///< bus peak the clipper verdict was made for
         std::int64_t renderPos = 0; ///< output-time index of the next rendered sample (negative while priming)
         std::int64_t lengthSamples = 0;
         std::array<float, kSubBlock> pending{};
@@ -144,6 +160,11 @@ private:
     };
 
     void configureAmp(dsp::Envelope& env, pid::Layer l) const noexcept KM_REALTIME;
+    /// Weight of the last sample this core emitted (what a new note-on turns around from).
+    [[nodiscard]] static float currentWeight(const Core& c) noexcept KM_REALTIME;
+    /// Index of a core for a new note: a free one, else the quietest of the others.
+    [[nodiscard]] std::size_t acquireCore() noexcept KM_REALTIME;
+    void dropFades() noexcept KM_REALTIME;
     void startCore(Core& c, int midiNote, int velocity) noexcept KM_REALTIME;
     void resetCore(Core& c) noexcept KM_REALTIME;
     void renderSubBlock(Core& c, float* out) noexcept KM_REALTIME;
@@ -153,17 +174,14 @@ private:
     double sampleRate_ = 48000.0;
     double bpm_ = 150.0;
     dsp::RenderQuality quality_ = dsp::RenderQuality::Live;
-    std::array<Core, 2> cores_{};
+    std::array<Core, kNumCores> cores_{};
     std::size_t cur_ = 0;
     float playbackGain_ = 1.0f;
-    float oldGain_ = 1.0f;
     int bucket_ = 0;
     double endFadeSamples_ = 240.0;
     std::uint64_t subBlocks_ = 0;
 
-    std::vector<float> fadeBuf_; ///< old core's output for the current process() call; sized in prepare()
-    std::size_t fadeLen_ = 0;
-    std::size_t fadePos_ = 0;
+    std::vector<float> fadeBuf_; ///< one core's output for a chunk of process(); sized in prepare()
 
     std::array<float, kSubBlock> pitchBuf_{};
     std::array<float, kSubBlock> ampBuf_{};
