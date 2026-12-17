@@ -26,7 +26,7 @@ public:
     static constexpr float kDefaultCrossfadeMs = 20.0f;
     static constexpr float kMaxCrossfadeMs = 1000.0f; // setCrossfadeMs() clamps to 0 to this
     /// One decay range for both engines, so a type switch never changes the decay: the larger
-    /// minimum (the plate's 0.5 s) and the smaller maximum (D-073).
+    /// minimum (the plate's 0.55 s) and the smaller maximum (D-073).
     static constexpr float kMinDecay = FdnCore::kMinDecay > PlateReverb::kMinDecay ? FdnCore::kMinDecay : PlateReverb::kMinDecay;
     static constexpr float kMaxDecay = FdnCore::kMaxDecay < PlateReverb::kMaxDecay ? FdnCore::kMaxDecay : PlateReverb::kMaxDecay;
 

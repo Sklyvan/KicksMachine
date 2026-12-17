@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <numbers>
 #include <utility>
@@ -174,6 +175,33 @@ TEST_CASE("PlateReverb: RT60 within 10% at both ends of the decay range, 44.1 an
             }
         }
     }
+}
+
+TEST_CASE("PlateReverb: RT60 within 10% at the minimum decay for every modulation depth, rate and phase", "[plate][rt60]") {
+    // The shortest decay is the critical one: a slow or deep modulation moves the tank's modes, and how
+    // far depends on where the LFO stands when the kick arrives (evaluation of PR #8, P3-DSP-017).
+    double worst = 0.0;
+    for (double sr : {44100.0, 48000.0, 96000.0}) {
+        for (float depth : {0.0f, 0.25f, 0.5f, 1.0f, PlateReverb::kMaxModDepthMs}) {
+            for (float rate : {0.1f, 0.2f, 0.5f, 1.0f, PlateReverb::kMaxModRateHz}) {
+                for (double phase : {0.0, 0.25, 0.5, 0.75}) {
+                    auto p = makePlate(sr, PlateReverb::kMinDecay, 1.0f, depth, 512);
+                    p->setModulation(depth, rate);
+                    p->reset();
+                    std::vector<float> silence(static_cast<std::size_t>(phase / rate * sr), 0.0f);
+                    for (std::size_t i = 0; i < silence.size(); i += 512)
+                        p->process(silence.data() + i, std::min<std::size_t>(512, silence.size() - i));
+                    const auto h = impulseResponse(*p, static_cast<std::size_t>(0.8 * sr), 512);
+                    const double error = fitDecay(h, sr).t60 / PlateReverb::kMinDecay - 1.0;
+                    worst = std::max(worst, std::abs(error));
+                    INFO("sr " << sr << " depth " << depth << " ms, rate " << rate << " Hz, LFO phase " << phase << ": error "
+                               << 100.0 * error << "%");
+                    CHECK(std::abs(error) < 0.10);
+                }
+            }
+        }
+    }
+    std::printf("plate minimum decay %.2f s: worst RT60 error %.1f%%\n", static_cast<double>(PlateReverb::kMinDecay), 100.0 * worst);
 }
 
 TEST_CASE("PlateReverb and Reverb: a copy is an independent reverb", "[plate][reverb][copy]") {

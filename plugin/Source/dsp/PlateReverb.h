@@ -29,7 +29,7 @@ namespace km::dsp {
 
 class PlateReverb {
 public:
-    static constexpr float kMinDecay = 0.5f; // calibrated range (D-073)
+    static constexpr float kMinDecay = 0.55f; // shortest T60 within 10% for every modulation setting (D-073)
     static constexpr float kMaxDecay = 20.0f;
     static constexpr float kMinHfRatio = 0.05f;
     static constexpr float kMaxModDepthMs = 1.5f;
