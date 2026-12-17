@@ -56,7 +56,11 @@ Push a branch, open a PR, watch with `gh pr checks --watch`. The repo uses SHA-2
 1. `pwd` is the repo root. Read `docs/PROGRESS.md`, then `git log --oneline -20`.
 2. Run `.\scripts\init.ps1`.
 3. Pick the highest-priority feature with `passes: false` whose dependencies pass (phase order P0 to P8).
-4. One feature per iteration: planner contract (`docs/contracts/<id>.md`), failing tests, implement, review, evaluate, commit, update progress.
+4. One feature per iteration: planner contract (`docs/contracts/<id>.md`), failing tests, implement, review, evaluate, commit, update progress (D-226):
+   - test-engineer writes the acceptance tests first, with adversarial fixtures not shaped like the design.
+   - Implementer runs a break-it pass with reviewer-style probes before requesting review.
+   - 1 to 3 features per PR, merged as soon as they pass.
+   - At most 3 review rounds, then the conservative fallback plus a BLOCKERS entry.
 5. Max 3 parallel worktrees. Worktrees branch from `main`. Orchestrator merges explicitly after evaluator pass + green CI.
 
 ## Skills (`.claude/skills/`)
