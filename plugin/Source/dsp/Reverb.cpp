@@ -1,6 +1,8 @@
 // Reverb type switch with crossfade (feature P3-DSP-017). DECISIONS D-074.
 #include "dsp/Reverb.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -31,7 +33,8 @@ void Reverb::reset() noexcept {
 }
 
 void Reverb::setCrossfadeMs(float ms) noexcept {
-    crossfadeMs_ = std::max(ms, 0.0f);
+    if (!std::isfinite(ms)) return; // D-058: a non-finite parameter keeps the previous value
+    crossfadeMs_ = std::clamp(ms, 0.0f, kMaxCrossfadeMs); // the cap keeps lround below in range
     fadeLen_ = static_cast<std::size_t>(std::lround(crossfadeMs_ * 1e-3 * sr_));
     const double w = fadeLen_ > 0 ? std::numbers::pi / static_cast<double>(fadeLen_) : 0.0;
     fadeRotC_ = std::cos(w);
@@ -99,7 +102,8 @@ void Reverb::runEngine(ReverbType t, float* data, std::size_t n) noexcept {
     else plate_.process(data, n);
 }
 
-void Reverb::process(float* data, std::size_t n) noexcept {
+void Reverb::process(float* data, std::size_t n) noexcept KM_REALTIME {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     while (n > 0) {
         // A sub-block never runs past the end of a fade, so a waiting switch starts on that exact
         // sample whatever the block size.

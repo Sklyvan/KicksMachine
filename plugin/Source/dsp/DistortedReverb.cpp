@@ -5,6 +5,7 @@
 #include "dsp/Simd.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace km::dsp {
@@ -38,6 +39,7 @@ void DistortedReverb::reset() noexcept {
 void DistortedReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
 
 void DistortedReverb::setDrive(float drive) noexcept {
+    if (!std::isfinite(drive)) return; // D-058: a non-finite parameter keeps the previous value
     drive_ = std::clamp(drive, 1.0f, kMaxDrive);
     core_.setLoopShape(shape_, drive_);
 }
@@ -47,7 +49,7 @@ void DistortedReverb::setShape(LoopShape s) noexcept {
     core_.setLoopShape(shape_, drive_);
 }
 
-void DistortedReverb::process(float* data, std::size_t n) noexcept {
+void DistortedReverb::process(float* data, std::size_t n) noexcept KM_REALTIME {
     // FTZ/DAZ for the whole call (primary rule); the explicit flushes in the loop, the
     // oversampler and the DC blocker stay as the defence for callers without the guard (D-078).
     const ScopedNoDenormals noDenormals;

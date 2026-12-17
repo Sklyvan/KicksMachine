@@ -199,7 +199,10 @@ inline void kernel(FdnState& s, FdnFrame* const ring, const float* in, float* ou
         }
 
         float* dst = ring[pos].v;
-        for (std::size_t v = 0; v < NV; ++v) Ops::store(dst + v * L, flushDenormal(sv[v] + ig[v] * x));
+        // Dead zone on the line input (D-078, D-230): the add-subtract flush alone leaves a limit
+        // cycle of one grid step (about 8e-28) in the damping filters at long decays; a value below
+        // -300 dBFS is written as an exact zero, so a decayed tail ends in exact silence.
+        for (std::size_t v = 0; v < NV; ++v) Ops::store(dst + v * L, flushTiny(sv[v] + ig[v] * x));
         pos = (pos + 1) & mask;
 
         // LFO: rotate the phasors; renormalise every 32 samples on a fixed grid.

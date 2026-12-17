@@ -26,6 +26,7 @@
 #include "dsp/Oversampler.h"
 #include "dsp/ParamRamp.h"
 #include "dsp/PreDelay.h"
+#include "dsp/Realtime.h"
 
 #include <cstddef>
 #include <vector>
@@ -71,7 +72,7 @@ public:
     void setShape(LoopShape s) noexcept;
 
     /// In place, mono, any n.
-    void process(float* data, std::size_t n) noexcept;
+    void process(float* data, std::size_t n) noexcept KM_REALTIME;
 
     int oversamplingFactor() const noexcept { return os_.factor(); }
     double coreRate() const noexcept { return core_.rate(); }

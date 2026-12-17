@@ -36,7 +36,9 @@ public:
     }
 
     void setDelayMs(float ms) noexcept {
-        const double s = std::max(0.0, static_cast<double>(ms)) * 1e-3 * sr_;
+        if (!std::isfinite(ms)) return; // D-058: a non-finite parameter keeps the previous value
+        // Clamp in double before the integer conversion: lround of 1e27 is undefined.
+        const double s = std::min(std::max(0.0, static_cast<double>(ms)) * 1e-3 * sr_, static_cast<double>(maxDelay_));
         target_ = std::min(static_cast<std::size_t>(std::lround(s)), maxDelay_);
     }
 

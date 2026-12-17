@@ -35,11 +35,13 @@ void GatedReverb::reset() noexcept {
 }
 
 void GatedReverb::setGateGain(float gain) noexcept {
+    if (!std::isfinite(gain)) return; // D-058: a non-finite parameter keeps the previous value
     if (primed_) gate_.setTarget(std::max(gain, 0.0f));
     else gate_.snap(std::max(gain, 0.0f)); // first value after reset: no ramp from a stale one
 }
 
 void GatedReverb::setGateSmoothingMs(float ms) noexcept {
+    if (!std::isfinite(ms)) return; // D-058: a non-finite parameter keeps the previous value
     smoothingMs_ = std::max(ms, 0.0f);
     k_ = smoothingMs_ > 0.0f ? static_cast<float>(1.0 - std::exp(-1.0 / (smoothingMs_ * 1e-3 * sr_))) : 1.0f;
 }
@@ -57,7 +59,7 @@ void GatedReverb::finish(float* data, std::size_t m) noexcept {
     for (std::size_t i = 0; i < m; ++i) data[i] = flushTiny(data[i] * out_.next()); // D-078
 }
 
-void GatedReverb::process(float* data, std::size_t n) noexcept {
+void GatedReverb::process(float* data, std::size_t n) noexcept KM_REALTIME {
     const ScopedNoDenormals noDenormals; // D-078
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
@@ -69,12 +71,15 @@ void GatedReverb::process(float* data, std::size_t n) noexcept {
     }
 }
 
-void GatedReverb::process(float* data, const float* gateGain, std::size_t n) noexcept {
+void GatedReverb::process(float* data, const float* gateGain, std::size_t n) noexcept KM_REALTIME {
     const ScopedNoDenormals noDenormals; // D-078
     while (n > 0) {
         const std::size_t m = std::min(n, maxBlock_);
         reverb_.process(data, m);
-        for (std::size_t i = 0; i < m; ++i) data[i] *= smooth(std::max(gateGain[i], 0.0f));
+        for (std::size_t i = 0; i < m; ++i) {
+            const float g = gateGain[i];
+            data[i] *= smooth(std::isfinite(g) ? std::max(g, 0.0f) : 0.0f); // a bad lane value closes the gate
+        }
         finish(data, m);
         data += m;
         gateGain += m;

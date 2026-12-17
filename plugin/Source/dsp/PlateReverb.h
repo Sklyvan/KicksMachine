@@ -17,6 +17,7 @@
 
 #include "dsp/ParamRamp.h"
 #include "dsp/PreDelay.h"
+#include "dsp/Realtime.h"
 #include "dsp/ReverbDamping.h"
 
 #include <array>
@@ -50,7 +51,7 @@ public:
     void setMix(float wet) noexcept;
 
     /// In place, mono, any n.
-    void process(float* data, std::size_t n) noexcept;
+    void process(float* data, std::size_t n) noexcept KM_REALTIME;
 
     /// Tank decay gain for the current settings (the value a running ramp ends on).
     float decayGain() const noexcept { return decay_.target; }

@@ -11,6 +11,7 @@
 #include "dsp/FdnReverb.h"
 #include "dsp/ParamRamp.h"
 #include "dsp/PlateReverb.h"
+#include "dsp/Realtime.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@ enum class ReverbType : std::uint8_t { Fdn = 0, Plate = 1 };
 class Reverb {
 public:
     static constexpr float kDefaultCrossfadeMs = 20.0f;
+    static constexpr float kMaxCrossfadeMs = 1000.0f; // setCrossfadeMs() clamps to 0 to this
     /// One decay range for both engines, so a type switch never changes the decay: the larger
     /// minimum (the plate's 0.5 s) and the smaller maximum (D-073).
     static constexpr float kMinDecay = FdnCore::kMinDecay > PlateReverb::kMinDecay ? FdnCore::kMinDecay : PlateReverb::kMinDecay;
@@ -53,7 +55,7 @@ public:
     PlateReverb& plate() noexcept { return plate_; }
 
     /// In place, mono, any n.
-    void process(float* data, std::size_t n) noexcept;
+    void process(float* data, std::size_t n) noexcept KM_REALTIME;
 
 private:
     void runEngine(ReverbType t, float* data, std::size_t n) noexcept;

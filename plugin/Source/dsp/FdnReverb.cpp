@@ -109,7 +109,7 @@ void FdnCore::startRamp() noexcept {
     st_.rampLeft = rampSamples_;
 }
 
-void FdnCore::process(const float* in, float* out, std::size_t n) noexcept {
+void FdnCore::process(const float* in, float* out, std::size_t n) noexcept KM_REALTIME {
     while (n > 0) {
         const std::size_t k = st_.rampLeft > 0 ? std::min<std::size_t>(n, st_.rampLeft) : n;
         simd::processFdn(path_, st_, ring_.data(), in, out, k);
@@ -122,6 +122,7 @@ void FdnCore::process(const float* in, float* out, std::size_t n) noexcept {
 }
 
 void FdnCore::setDecay(float t60Seconds) noexcept {
+    if (!std::isfinite(t60Seconds)) return; // D-058: a non-finite parameter keeps the previous value
     const float t = std::clamp(t60Seconds, kMinDecay, kMaxDecay);
     if (t == t60_) return;
     t60_ = t;
@@ -129,6 +130,7 @@ void FdnCore::setDecay(float t60Seconds) noexcept {
 }
 
 void FdnCore::setHfDamping(float ratio) noexcept {
+    if (!std::isfinite(ratio)) return; // D-058: a non-finite parameter keeps the previous value
     const float r = std::clamp(ratio, kMinHfRatio, 1.0f);
     if (r == hfRatio_) return;
     hfRatio_ = r;
@@ -136,6 +138,7 @@ void FdnCore::setHfDamping(float ratio) noexcept {
 }
 
 void FdnCore::setDampingFrequency(float hz) noexcept {
+    if (!std::isfinite(hz)) return; // D-058: a non-finite parameter keeps the previous value
     const float f = std::clamp(hz, 500.0f, 16000.0f);
     if (f == dampingHz_) return;
     dampingHz_ = f;
@@ -158,6 +161,7 @@ void FdnCore::updateDamping() noexcept {
 }
 
 void FdnCore::setModulation(float depthMs, float rateHz) noexcept {
+    if (!std::isfinite(depthMs) || !std::isfinite(rateHz)) return; // D-058
     depthMs_ = std::clamp(depthMs, 0.0f, kMaxModDepthMs);
     rateHz_ = std::clamp(rateHz, 0.0f, kMaxModRateHz);
     const auto depth = static_cast<float>(depthMs_ * 1e-3 * rate_);
@@ -172,6 +176,7 @@ void FdnCore::setModulation(float depthMs, float rateHz) noexcept {
 }
 
 void FdnCore::setLoopShape(LoopShape s, float drive) noexcept {
+    if (!std::isfinite(drive)) return; // D-058: a non-finite parameter keeps the previous value
     const float d = std::max(drive, 1.0f);
     if (d == st_.driveTarget && s == shapeTarget_) return;
     st_.driveTarget = d;
@@ -206,7 +211,7 @@ void FdnReverb::reset() noexcept {
 
 void FdnReverb::setMix(float wet) noexcept { mix_.setTarget(std::clamp(wet, 0.0f, 1.0f)); }
 
-void FdnReverb::process(float* data, std::size_t n) noexcept {
+void FdnReverb::process(float* data, std::size_t n) noexcept KM_REALTIME {
     // FTZ/DAZ for the whole call (D-078); the flushes inside the loop stay as the second defence.
     const ScopedNoDenormals noDenormals;
     while (n > 0) {

@@ -24,6 +24,7 @@
 #include "dsp/FeedbackShaper.h"
 #include "dsp/ParamRamp.h"
 #include "dsp/PreDelay.h"
+#include "dsp/Realtime.h"
 #include "dsp/ReverbDamping.h"
 #include "dsp/Simd.h"
 
@@ -68,7 +69,7 @@ public:
     void setSimdPath(simd::Path p) noexcept { path_ = simd::resolve(p); }
 
     /// out may alias in. Any n.
-    void process(const float* in, float* out, std::size_t n) noexcept;
+    void process(const float* in, float* out, std::size_t n) noexcept KM_REALTIME;
     /// True while a parameter ramp or a shape crossfade is running.
     bool ramping() const noexcept { return st_.rampLeft > 0; }
 
@@ -112,7 +113,7 @@ public:
     void setSimdPath(simd::Path p) noexcept { core_.setSimdPath(p); }
 
     /// In place, mono, any n.
-    void process(float* data, std::size_t n) noexcept;
+    void process(float* data, std::size_t n) noexcept KM_REALTIME;
 
     const FdnCore& core() const noexcept { return core_; }
 

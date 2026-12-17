@@ -17,6 +17,7 @@
 #include "dsp/DcBlocker.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/ParamRamp.h"
+#include "dsp/Realtime.h"
 #include "dsp/Reverb.h"
 #include "dsp/Shapers.h"
 
@@ -49,9 +50,9 @@ public:
     void setOutputGain(float gain) noexcept;
 
     /// In place, mono, any n; the gate follows setGateGain() (ramped).
-    void process(float* data, std::size_t n) noexcept;
+    void process(float* data, std::size_t n) noexcept KM_REALTIME;
     /// In place, mono, any n; gateGain[i] is the gate for sample i (an automation lane).
-    void process(float* data, const float* gateGain, std::size_t n) noexcept;
+    void process(float* data, const float* gateGain, std::size_t n) noexcept KM_REALTIME;
 
     /// Delay from the distortion's oversampling round trip, in base-rate samples.
     int latencySamples() const noexcept { return dist_.latencySamples(); }

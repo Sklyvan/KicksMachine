@@ -117,6 +117,7 @@ void PlateReverb::advanceRamp() noexcept {
 }
 
 void PlateReverb::setDecay(float t60Seconds) noexcept {
+    if (!std::isfinite(t60Seconds)) return; // D-058: a non-finite parameter keeps the previous value
     const float t = std::clamp(t60Seconds, kMinDecay, kMaxDecay);
     if (t == t60_) return;
     t60_ = t;
@@ -124,6 +125,7 @@ void PlateReverb::setDecay(float t60Seconds) noexcept {
 }
 
 void PlateReverb::setHfDamping(float ratio) noexcept {
+    if (!std::isfinite(ratio)) return; // D-058: a non-finite parameter keeps the previous value
     const float r = std::clamp(ratio, kMinHfRatio, 1.0f);
     if (r == hfRatio_) return;
     hfRatio_ = r;
@@ -146,6 +148,7 @@ void PlateReverb::updateDecay() noexcept {
 }
 
 void PlateReverb::setDampingFrequency(float hz) noexcept {
+    if (!std::isfinite(hz)) return; // D-058: a non-finite parameter keeps the previous value
     const float f = std::clamp(hz, 500.0f, 16000.0f);
     if (f == dampingHz_) return;
     dampingHz_ = f;
@@ -153,6 +156,7 @@ void PlateReverb::setDampingFrequency(float hz) noexcept {
 }
 
 void PlateReverb::setModulation(float depthMs, float rateHz) noexcept {
+    if (!std::isfinite(depthMs) || !std::isfinite(rateHz)) return; // D-058
     depthMs_ = std::clamp(depthMs, 0.0f, kMaxModDepthMs);
     rateHz_ = std::clamp(rateHz, 0.0f, kMaxModRateHz);
     const auto depth = static_cast<float>(depthMs_ * 1e-3 * sr_);
@@ -165,6 +169,7 @@ void PlateReverb::setModulation(float depthMs, float rateHz) noexcept {
 }
 
 void PlateReverb::setBandwidthHz(float hz) noexcept {
+    if (!std::isfinite(hz)) return; // D-058: a non-finite parameter keeps the previous value
     bandwidthHz_ = std::clamp(hz, 20.0f, static_cast<float>(0.45 * sr_));
     const auto bw = static_cast<float>(1.0 - std::exp(-2.0 * std::numbers::pi * bandwidthHz_ / sr_));
     if (bw == bw_.target) return;
@@ -195,7 +200,7 @@ float PlateReverb::allpassModulated(Line& l, float delay, float g, float x, floa
     return d - g * w;
 }
 
-void PlateReverb::process(float* data, std::size_t n) noexcept {
+void PlateReverb::process(float* data, std::size_t n) noexcept KM_REALTIME {
     // FTZ/DAZ for the whole call (D-078); the flushes inside the tank stay as the second defence.
     const ScopedNoDenormals noDenormals;
     const float baseL = static_cast<float>(apLLen_), baseR = static_cast<float>(apRLen_);
