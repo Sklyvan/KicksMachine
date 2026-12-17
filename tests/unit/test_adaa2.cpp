@@ -1,15 +1,19 @@
 // Second-order ADAA (reference renderer only): second antiderivatives, ill-conditioning fallbacks,
-// tracking, boundedness. BRIEF 6.2, DECISIONS D-016.
+// tracking, boundedness, and the lazy evaluation of flat runs. BRIEF 6.2, DECISIONS D-016, D-022.
 #include "dsp/Shapers.h"
+#include "dsp/Waveshapers.h"
 #include "TestUtils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace km::dsp;
@@ -244,4 +248,175 @@ TEST_CASE("ADAA2 is deterministic after reset and aliases less than ADAA1", "[sh
     const double alias2 = km::test::aliasingDb(y2, f0, sr);
     INFO("ADAA1 " << alias1 << " dB, ADAA2 " << alias2 << " dB");
     CHECK(alias2 < alias1 - 3.0);
+}
+
+namespace {
+
+/// ADAA2 exactly as it was before the memoised evaluations (D-022): every F2, F and f is computed
+/// at every call. The memoised Adaa2 must reproduce it bit for bit.
+template <typename Fn>
+class UncachedAdaa2 {
+public:
+    explicit UncachedAdaa2(const Fn& fn) : fn_(fn) {
+        F2x1_ = fn_.F2(0.0);
+        d12_ = fn_.F(0.0);
+    }
+    void setShaper(const Fn& fn) {
+        fn_ = fn;
+        F2x1_ = fn_.F2(x1_);
+        d12_ = adaaIllConditioned(x1_, x2_) ? fn_.F(0.5 * (x1_ + x2_)) : (F2x1_ - fn_.F2(x2_)) / (x1_ - x2_);
+    }
+    double tick(double x) {
+        const double F2x = fn_.F2(x);
+        const double d01 = adaaIllConditioned(x, x1_) ? fn_.F(0.5 * (x + x1_)) : (F2x - F2x1_) / (x - x1_);
+        double y;
+        if (!adaaIllConditioned(x, x2_)) {
+            y = 2.0 * (d01 - d12_) / (x - x2_);
+        } else {
+            const double xb = 0.5 * (x + x2_);
+            const double d = xb - x1_;
+            y = adaaIllConditioned(xb, x1_) ? fn_.f(0.5 * (xb + x1_))
+                                            : 2.0 / d * (fn_.F(xb) + (F2x1_ - fn_.F2(xb)) / d);
+        }
+        x2_ = x1_;
+        x1_ = x;
+        F2x1_ = F2x;
+        d12_ = d01;
+        return y;
+    }
+
+private:
+    Fn fn_;
+    double x1_ = 0.0, x2_ = 0.0, F2x1_ = 0.0, d12_ = 0.0;
+};
+
+/// Inputs full of repeats: a ramp into a long constant (a saturated flat top), short cycles of
+/// exactly repeating values (what a half-band cascade makes of a constant), nearly equal values,
+/// x[n] == x[n-2] with a different x[n-1], a quantised random walk (repeats at random) and
+/// values in every evaluation range of the tanh family (|x| > 20, 4 to 20, the tables, the series).
+std::vector<double> repeatHeavyInput() {
+    std::vector<double> x;
+    for (int i = 0; i < 200; ++i) x.push_back(-3.0 + 8.0 * i / 199.0); // ramp to 5
+    for (int i = 0; i < 100; ++i) x.push_back(5.0);                     // flat top
+    for (int i = 0; i < 60; ++i) x.push_back(i % 2 ? 16.0 : 15.999999999); // period 2, ill-conditioned
+    for (int i = 0; i < 60; ++i) x.push_back(i % 3 == 0 ? 25.0 : (i % 3 == 1 ? 24.5 : 25.0000001)); // period 3
+    for (int i = 0; i < 40; ++i) x.push_back(i % 2 ? 0.3 : 0.9);       // x[n] == x[n-2]
+    for (int i = 0; i < 40; ++i) x.push_back(0.0);
+    for (int i = 0; i < 40; ++i) x.push_back(i % 2 ? 0.05 : -0.05);
+    std::mt19937 rng(7);
+    std::uniform_int_distribution<int> step(-1, 1);
+    double w = 0.0;
+    for (int i = 0; i < 4000; ++i) {
+        w += 0.125 * step(rng);
+        w = std::clamp(w, -24.0, 24.0);
+        x.push_back(w);
+    }
+    for (int i = 0; i < 100; ++i) x.push_back(-7.25); // a second flat top after the walk
+    return x;
+}
+
+template <typename Fn>
+void checkSameAsUncached(const Fn& fn, const char* name) {
+    INFO(name);
+    Adaa2<Fn> cached;
+    cached.setShaper(fn);
+    cached.reset();
+    UncachedAdaa2<Fn> plain(fn);
+    const auto x = repeatHeavyInput();
+    std::size_t mismatches = 0;
+    for (double v : x) {
+        const double a = cached.tick(v), b = plain.tick(v);
+        if (!sameBits(a, b)) ++mismatches;
+    }
+    CHECK(mismatches == 0);
+    // A flat top converges to the exact interval mean of a constant: f(c), bit for bit.
+    for (int i = 0; i < 3; ++i) (void)cached.tick(5.0);
+    CHECK(sameBits(cached.tick(5.0), fn.f(5.0)));
+}
+
+} // namespace
+
+TEST_CASE("ADAA2 memoised evaluations give the same bits as evaluating every call (D-022)", "[shapers][adaa2]") {
+    checkSameAsUncached(shape::HardClip{}, "hard clip");
+    checkSameAsUncached(shape::Tanh{}, "tanh");
+    checkSameAsUncached(shape::Cubic{}, "cubic");
+    checkSameAsUncached(shape::SineFold{}, "sine fold");
+    shape::Diode diode;
+    diode.setAsymmetry(1.0);
+    checkSameAsUncached(diode, "diode");
+    checkSameAsUncached(shape::HalfSine{}, "half-sine");
+    checkSameAsUncached(shape::Inflator{}, "inflator");
+    checkSameAsUncached(shape::Wavefolder{}, "wavefolder");
+    checkSameAsUncached(shape::Bitcrusher{}, "bitcrusher");
+    using C = shape::Waveshaper::Curve;
+    const std::pair<C, const char*> curves[] = {{C::Tanh, "waveshaper tanh"}, {C::Atan, "waveshaper atan"},
+                                                {C::Algebraic, "waveshaper algebraic"}, {C::Cubic, "waveshaper cubic"},
+                                                {C::HardClip, "waveshaper hard clip"}};
+    for (const auto& [c, name] : curves) {
+        shape::Waveshaper w;
+        w.setCurve(c);
+        checkSameAsUncached(w, name);
+    }
+}
+
+TEST_CASE("ADAA2 cached and pending values follow a curve change (D-022)", "[shapers][adaa2]") {
+    // Same constant before and after setShaper: the f memo and the pending F2 and D of the old
+    // curve must not leak into the new one.
+    struct Scaled {
+        double k = 1.0;
+        double f(double x) const noexcept { return k * std::tanh(x); }
+        double F(double x) const noexcept { return k * shape::Tanh::F(x); }
+        double F2(double x) const noexcept { return k * shape::Tanh::F2(x); }
+    };
+    Adaa2<Scaled> cached;
+    cached.reset();
+    UncachedAdaa2<Scaled> plain(Scaled{});
+    for (int i = 0; i < 50; ++i) CHECK(sameBits(cached.tick(0.8), plain.tick(0.8)));
+    cached.setShaper(Scaled{0.5});
+    plain.setShaper(Scaled{0.5});
+    for (int i = 0; i < 50; ++i) CHECK(sameBits(cached.tick(0.8), plain.tick(0.8)));
+    CHECK(cached.tick(0.8) == 0.5 * std::tanh(0.8));
+    // A curve change in the middle of a flat run (F2 and D pending), then a ramp out of it.
+    for (int i = 0; i < 20; ++i) CHECK(sameBits(cached.tick(3.0), plain.tick(3.0)));
+    cached.setShaper(Scaled{2.0});
+    plain.setShaper(Scaled{2.0});
+    for (int i = 0; i < 20; ++i) {
+        const double v = 3.0 - 0.1 * i;
+        CHECK(sameBits(cached.tick(v), plain.tick(v)));
+    }
+}
+
+TEST_CASE("ADAA2 block processing equals ticking sample by sample (D-022)", "[shapers][adaa2]") {
+    // process() runs two passes per 64-sample chunk (F2 of every non-flat sample first, then the
+    // recursion); the output must be the same bits as tick() for every block size, including
+    // blocks that split a flat run or end in the middle of a chunk.
+    const auto x = repeatHeavyInput();
+    const auto check = [&x](auto shaper, const char* name) {
+        INFO(name);
+        using Fn = decltype(shaper);
+        for (std::size_t block : {std::size_t{1}, std::size_t{17}, std::size_t{64}, std::size_t{65}, std::size_t{1031}}) {
+            INFO("block " << block);
+            Adaa2<Fn> ticked, blocked;
+            ticked.setShaper(shaper);
+            blocked.setShaper(shaper);
+            ticked.reset();
+            blocked.reset();
+            const float drive = 1.5f, gain = 0.75f;
+            std::vector<float> a(x.size());
+            for (std::size_t i = 0; i < x.size(); ++i) a[i] = static_cast<float>(x[i] / 24.0);
+            std::vector<float> b = a;
+            for (float& v : a) v = static_cast<float>(ticked.tick(static_cast<double>(v) * drive) * gain);
+            for (std::size_t i = 0; i < b.size(); i += block) blocked.process(b.data() + i, std::min(block, b.size() - i), drive, gain);
+            std::size_t mismatches = 0;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (std::bit_cast<std::uint32_t>(a[i]) != std::bit_cast<std::uint32_t>(b[i])) ++mismatches;
+            CHECK(mismatches == 0);
+        }
+    };
+    check(shape::Tanh{}, "tanh");
+    check(shape::HardClip{}, "hard clip");
+    check(shape::Diode{}, "diode");
+    shape::Waveshaper w;
+    w.setCurve(shape::Waveshaper::Curve::Atan);
+    check(w, "waveshaper atan");
 }
