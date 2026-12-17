@@ -1,5 +1,7 @@
 #include "dsp/Envelope.h"
 
+#include "dsp/Denormals.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -8,7 +10,10 @@ namespace km::dsp {
 namespace {
 constexpr double kMaxCurve = 10.0; // curvature k at |tension| = 1
 
+/// Curvature for a tension: clamped to [-1, 1] (infinities included); NaN is linear (D-156),
+/// because std::clamp passes NaN through and a NaN curvature poisons the segment for good.
 inline double curvature(float tension) noexcept {
+    if (std::isnan(tension)) return 0.0;
     return -kMaxCurve * static_cast<double>(std::clamp(tension, -1.0f, 1.0f));
 }
 } // namespace
@@ -60,19 +65,25 @@ void Envelope::beginSegment() noexcept {
             step_ = (to - from) / static_cast<double>(len);
         } else {
             // value(x) = from + (to - from) * (e^{kx} - 1) / (e^k - 1), x = i / len
-            //          = a + b * g,  g = e^{kx},  g_{i+1} = g_i * e^{k/len}
+            //          = from + b * u,  u = e^{kx} - 1,  u_{i+1} = u_i r + (r - 1),  r = e^{k/len}
+            // Recursing on u = g - 1 (not on g, with value a + b g) avoids the cancellation of
+            // a = from - b against b g when |k| is small: b grows like 1 / k: tension +-1e-7 on a
+            // 1.3 s segment left its endpoints and was not monotone (D-156). r - 1 comes from
+            // expm1; the rounding of r itself only biases u in proportion to u, which is small
+            // exactly when b is large.
             linear_ = false;
-            const double denom = std::expm1(k);
-            b_ = (to - from) / denom;
-            a_ = from - b_;
-            g_ = 1.0;
-            r_ = std::exp(k / static_cast<double>(len));
+            from_ = from;
+            b_ = (to - from) / std::expm1(k);
+            u_ = 0.0;
+            rm1_ = std::expm1(k / static_cast<double>(len));
+            r_ = 1.0 + rm1_;
         }
         return;
     }
 }
 
 void Envelope::process(float* out, std::size_t n) noexcept {
+    const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
     std::size_t i = 0;
     while (i < n) {
         if (segIndex_ >= count_) {
@@ -88,9 +99,9 @@ void Envelope::process(float* out, std::size_t n) noexcept {
             }
         } else {
             for (std::size_t j = 0; j < todo; ++j) {
-                current_ = a_ + b_ * g_;
+                current_ = from_ + b_ * u_;
                 out[i + j] = static_cast<float>(current_);
-                g_ *= r_;
+                u_ = u_ * r_ + rm1_;
             }
         }
         i += todo;

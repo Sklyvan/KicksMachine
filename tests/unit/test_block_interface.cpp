@@ -6,11 +6,16 @@
 //   modulated generator process(const float* freqHz, float* out, std::size_t n)
 //   high-rate host      process(float* data, std::size_t n, F&& atHighRate), F gets std::span<float>
 // The checks are compile-time; the Catch2 case only makes ctest list them.
+#include "dsp/AllpassDisperser.h"
+#include "dsp/CombFilter.h"
 #include "dsp/DcBlocker.h"
 #include "dsp/Envelope.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
+#include "dsp/Phaser.h"
+#include "dsp/ResonatorBank.h"
+#include "dsp/RingModulator.h"
 #include "dsp/Shapers.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -87,6 +92,13 @@ static_assert(shaperBlocksConform<shape::Cubic>());
 static_assert(shaperBlocksConform<shape::SineFold>());
 static_assert(shaperBlocksConform<shape::Overdrive>());
 static_assert(DspBlock<NonlinearStage<ShaperStage<shape::Tanh>, DcBlocker, ShaperStage<shape::HardClip>>>);
+
+// The P3 colour blocks (P3-DSP-008, 009, 010 and the comb and ring modulator): buffer form.
+static_assert(DspBlock<AllpassDisperser> && km::test::BufferProcess<AllpassDisperser>);
+static_assert(DspBlock<CombFilter> && km::test::BufferProcess<CombFilter>);
+static_assert(DspBlock<Phaser> && km::test::BufferProcess<Phaser>);
+static_assert(DspBlock<ResonatorBank> && km::test::BufferProcess<ResonatorBank>);
+static_assert(DspBlock<RingModulator> && km::test::BufferProcess<RingModulator>);
 
 // The forms are distinct: each block matches the form its header documents.
 static_assert(km::test::GeneratorProcess<Oscillator> && !km::test::BufferProcess<Oscillator>);

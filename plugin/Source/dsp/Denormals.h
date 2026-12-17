@@ -1,6 +1,15 @@
 #pragma once
-// Scoped flush-to-zero / denormals-are-zero guard (BRIEF 6.3).
-// Put one at the top of every process call and on every render thread.
+// Scoped flush-to-zero / denormals-are-zero guard (BRIEF 6.3, P1-DSP-002, D-154).
+// Held at the top of every block process() call, in KickRenderer::process and on every render
+// thread. Nesting is cheap: when the flush bits are already set the guard only reads the control
+// register, and it writes on exit only when the register differs from the state it found.
+//
+// Control register per target (fpenv below):
+//   x86 / x86-64 (SSE): MXCSR, FTZ (bit 15) and DAZ (bit 6).
+//   arm64: FPCR, FZ (bit 24), which flushes subnormal inputs and outputs (FTZ and DAZ in one).
+//          GCC and clang use mrs / msr inline assembly; MSVC uses _ReadStatusReg / _WriteStatusReg,
+//          because MSVC on ARM64 has no inline assembly.
+//   Anything else: no control, the guard is a no-op and fpenv::kAvailable is false.
 
 #include <cstdint>
 
@@ -11,46 +20,80 @@
 #define KM_HAS_SSE_CSR 0
 #endif
 
+#if !KM_HAS_SSE_CSR && (defined(__aarch64__) || defined(_M_ARM64))
+#define KM_HAS_ARM64_FPCR 1
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+// FPCR (S3_3_C4_C4_0) in the _ReadStatusReg / _WriteStatusReg encoding: the SDK's
+// ARM64_SYSREG(3, 3, 4, 4, 0) is 0x5A20. A private name, so winnt.h or arm64intr.h defining
+// ARM64_SYSREG / ARM64_FPCR before or after this header cannot collide with it (MSVC C4005).
+#define KM_ARM64_FPCR 0x5A20
+#endif
+#else
+#define KM_HAS_ARM64_FPCR 0
+#endif
+
 namespace km::dsp {
 
+/// Raw access to the thread's floating-point control register (tests and the guard).
+namespace fpenv {
+
+#if KM_HAS_SSE_CSR
+using Word = unsigned int;
+inline constexpr bool kAvailable = true;
+inline constexpr Word kFlushBits = 0x8040u; // FTZ (bit 15) | DAZ (bit 6)
+inline Word read() noexcept { return _mm_getcsr(); }
+inline void write(Word w) noexcept { _mm_setcsr(w); }
+#elif KM_HAS_ARM64_FPCR
+using Word = std::uint64_t;
+inline constexpr bool kAvailable = true;
+inline constexpr Word kFlushBits = Word{1} << 24; // FZ
+#if defined(_MSC_VER) && !defined(__clang__)
+inline Word read() noexcept { return static_cast<Word>(_ReadStatusReg(KM_ARM64_FPCR)); }
+inline void write(Word w) noexcept { _WriteStatusReg(KM_ARM64_FPCR, static_cast<__int64>(w)); }
+#else
+inline Word read() noexcept {
+    Word w = 0;
+    asm volatile("mrs %0, fpcr" : "=r"(w));
+    return w;
+}
+inline void write(Word w) noexcept { asm volatile("msr fpcr, %0" : : "r"(w)); }
+#endif
+#else
+using Word = std::uint32_t;
+inline constexpr bool kAvailable = false;
+inline constexpr Word kFlushBits = 0;
+inline Word read() noexcept { return 0; }
+inline void write(Word) noexcept {}
+#endif
+
+} // namespace fpenv
+
+/// Sets FTZ/DAZ (x86) or FZ (arm64) for its scope and restores the exact previous register word
+/// on exit, sticky x86 exception flags included.
 class ScopedNoDenormals {
 public:
-    ScopedNoDenormals() noexcept {
-#if KM_HAS_SSE_CSR
-        const unsigned int csr = _mm_getcsr();
-        previous_ = csr;
-        _mm_setcsr(csr | 0x8040u); // FTZ (bit 15) | DAZ (bit 6)
-#elif defined(__aarch64__) || defined(_M_ARM64)
-        std::uint64_t fpcr = 0;
-        asm volatile("mrs %0, fpcr" : "=r"(fpcr));
-        previous_ = fpcr;
-        asm volatile("msr fpcr, %0" : : "r"(fpcr | (1ull << 24))); // FZ
-#endif
+    ScopedNoDenormals() noexcept : previous_(fpenv::read()) {
+        if ((previous_ & fpenv::kFlushBits) != fpenv::kFlushBits) fpenv::write(previous_ | fpenv::kFlushBits);
     }
 
     ~ScopedNoDenormals() noexcept {
-#if KM_HAS_SSE_CSR
-        _mm_setcsr(static_cast<unsigned int>(previous_));
-#elif defined(__aarch64__) || defined(_M_ARM64)
-        asm volatile("msr fpcr, %0" : : "r"(previous_));
-#endif
+        if (fpenv::read() != previous_) fpenv::write(previous_);
     }
 
     ScopedNoDenormals(const ScopedNoDenormals&) = delete;
     ScopedNoDenormals& operator=(const ScopedNoDenormals&) = delete;
 
 private:
-    std::uint64_t previous_ = 0;
+    fpenv::Word previous_;
 };
 
-/// True when FTZ and DAZ are both set on this thread (x86 MXCSR). Elsewhere it returns true: the
-/// check is x86 only. For debug assertions of the "caller holds ScopedNoDenormals" precondition.
+/// True when the flush bits are all set on this thread (MXCSR FTZ and DAZ, or FPCR FZ). On a
+/// target without a control register it returns true. For debug assertions of the "caller holds
+/// ScopedNoDenormals" precondition.
 inline bool denormalsFlushed() noexcept {
-#if KM_HAS_SSE_CSR
-    return (_mm_getcsr() & 0x8040u) == 0x8040u;
-#else
-    return true;
-#endif
+    if constexpr (fpenv::kAvailable) return (fpenv::read() & fpenv::kFlushBits) == fpenv::kFlushBits;
+    else return true;
 }
 
 /// Tiny offset for feedback lines that must not decay into denormals.

@@ -1,6 +1,9 @@
 #pragma once
-// One-pole DC blocker, cutoff 5 to 10 Hz (BRIEF 6.1). Use after every asymmetric stage
-// and before the final clipper.
+// One-pole DC blocker, cutoff 5 to 10 Hz (BRIEF 6.1, P1-DSP-010). Use after every asymmetric stage
+// and before the final clipper (KickRenderer: D-155). process() holds ScopedNoDenormals itself
+// (D-154): the feedback term r * y1 decays into subnormals after the input stops.
+
+#include "dsp/Denormals.h"
 
 #include <cassert>
 #include <cmath>
@@ -43,6 +46,7 @@ public:
     double nyquistGain() const noexcept { return 2.0 / (1.0 + static_cast<double>(r_)); }
 
     void process(float* data, std::size_t n) noexcept {
+        const ScopedNoDenormals noDenormals;
         float x1 = x1_, y1 = y1_;
         const float r = r_;
         for (std::size_t i = 0; i < n; ++i) {

@@ -37,6 +37,10 @@ public:
     /// Render mono audio into `out`; any n, internally sub-blocked by kSubBlock.
     void process(float* out, std::size_t n) noexcept;
 
+    /// Number of kSubBlock-sample sub-blocks computed since the last noteOn() or reset(). For any
+    /// sequence of host calls totalling n samples it is ceil(n / kSubBlock) (P1-ENG-001).
+    [[nodiscard]] std::size_t subBlocksRendered() const noexcept { return subBlocks_; }
+
 private:
     void renderSubBlock(float* out, std::size_t n) noexcept;
 
@@ -53,6 +57,7 @@ private:
     std::array<float, kSubBlock> freq_{};
     std::array<float, kSubBlock> pending_{}; // sub-block carry for block-size independence
     std::size_t pendingPos_ = kSubBlock;
+    std::size_t subBlocks_ = 0;
 };
 
 } // namespace km::engine
