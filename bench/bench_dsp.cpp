@@ -1632,7 +1632,13 @@ static void BM_ReverbTypeSwitch(benchmark::State& state) {
 }
 BENCHMARK(BM_ReverbTypeSwitch)->Arg(0)->Arg(1);
 
-// Args: render quality (0 Eco, 1 Live, 2 LiveHq, 3 Reference) and drive (8 when above 1). Loop
+// The quality argument of the reverb benchmarks, named so that it cannot drift from the enum.
+constexpr int kBenchLive = static_cast<int>(km::dsp::RenderQuality::Live);
+constexpr int kBenchEco = static_cast<int>(km::dsp::RenderQuality::Eco);
+constexpr int kBenchLiveHq = static_cast<int>(km::dsp::RenderQuality::LiveHq);
+constexpr int kBenchReference = static_cast<int>(km::dsp::RenderQuality::Reference);
+
+// Args: render quality (0 Live, 1 Eco, 2 LiveHq, 3 Reference) and drive (8 when above 1). Loop
 // factor (D-076): Eco 2x IIR; Live and LiveHq 8x IIR at every drive; Reference 16x FIR.
 static void BM_DistortedReverb(benchmark::State& state) {
     km::dsp::DistortedReverb r;
@@ -1651,9 +1657,14 @@ static void BM_DistortedReverb(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_DistortedReverb)->Args({0, 8})->Args({1, 1})->Args({1, 8})->Args({2, 8})->Args({3, 8});
+BENCHMARK(BM_DistortedReverb)
+    ->Args({kBenchEco, 8})
+    ->Args({kBenchLive, 1})
+    ->Args({kBenchLive, 8})
+    ->Args({kBenchLiveHq, 8})
+    ->Args({kBenchReference, 8});
 
-// Arg: render quality (1 Live, 3 Reference). 44.1 kHz, drive 8: the loop input band-limit runs
+// Arg: render quality (0 Live, 3 Reference). 44.1 kHz, drive 8: the loop input band-limit runs
 // (D-086). Percent of one core = time / 2.902 ms (128 samples at 44.1 kHz).
 static void BM_DistortedReverb44k(benchmark::State& state) {
     km::dsp::DistortedReverb r;
@@ -1671,7 +1682,7 @@ static void BM_DistortedReverb44k(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_DistortedReverb44k)->Arg(1)->Arg(3);
+BENCHMARK(BM_DistortedReverb44k)->Arg(kBenchLive)->Arg(kBenchReference);
 
 // The loop input band-limit alone (D-086), 128 samples at 44.1 kHz.
 static void BM_BandLimit(benchmark::State& state) {
@@ -1690,7 +1701,7 @@ BENCHMARK(BM_BandLimit);
 
 // Worst case for the parameter ramps (D-087): a new decay and drive every block, so the ramp
 // instantiation runs all the time (an automation lane moving on every 128-sample block).
-// Arg for the distorted reverb: render quality (1 Live, 3 Reference).
+// Arg for the distorted reverb: render quality (0 Live, 3 Reference).
 static void BM_FdnReverbRamping(benchmark::State& state) {
     km::dsp::FdnReverb r;
     r.prepare(48000.0, 128);
@@ -1754,9 +1765,9 @@ static void BM_DistortedReverbRamping(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_DistortedReverbRamping)->Arg(1)->Arg(3);
+BENCHMARK(BM_DistortedReverbRamping)->Arg(kBenchLive)->Arg(kBenchReference);
 
-// Arg: render quality (1 Live, 2 LiveHq, 3 Reference). Gate driven per sample, as a lane would.
+// Arg: render quality (0 Live, 2 LiveHq, 3 Reference). Gate driven per sample, as a lane would.
 static void BM_GatedReverb(benchmark::State& state) {
     km::dsp::GatedReverb g;
     g.prepare(48000.0, 128, static_cast<km::dsp::RenderQuality>(state.range(0)));
@@ -1772,7 +1783,7 @@ static void BM_GatedReverb(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_GatedReverb)->Arg(1)->Arg(2)->Arg(3);
+BENCHMARK(BM_GatedReverb)->Arg(kBenchLive)->Arg(kBenchLiveHq)->Arg(kBenchReference);
 
 // Worst case of the drive glide (D-130): a new drive every block, so the glide never ends.
 static void BM_GatedReverbDriveGliding(benchmark::State& state) {
@@ -1793,7 +1804,7 @@ static void BM_GatedReverbDriveGliding(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations() * 128);
 }
-BENCHMARK(BM_GatedReverbDriveGliding)->Arg(1)->Arg(3);
+BENCHMARK(BM_GatedReverbDriveGliding)->Arg(kBenchLive)->Arg(kBenchReference);
 
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of

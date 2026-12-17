@@ -73,7 +73,6 @@ TEST_CASE("GatedReverb: the drive is clamped to kMaxDrive and Live runs above 4x
     GatedReverb g;
     g.prepare(kSr, 128, RenderQuality::Live);
     CHECK(g.oversamplingFactor() >= 8); // kMaxDrive is far above +3 dB (D-018, D-019)
-    GatedReverb::kMaxDrive; // the constant exists
     g.setDrive(1e6f);
     CHECK(g.drive() == GatedReverb::kMaxDrive);
 }

@@ -37,7 +37,8 @@ const std::vector<float>& hostile() {
 /// One setter at a time, each hostile value on a fresh block. A non-finite value must be ignored:
 /// the block's output is bit-identical to a twin that never got the call (a clamp to a range end
 /// would differ). Any hostile value must keep the output finite and, for a clamped range, below a
-/// bound far above what the range can produce. One setter per run names the culprit.
+/// bound far above what the range can produce. One setter per run names the culprit. Control: at
+/// least one finite value must change the output, or the run could not see a setter that clamps.
 template <class R>
 struct Setter {
     const char* name;
@@ -48,7 +49,8 @@ struct Setter {
 
 template <class R>
 std::vector<float> runNoise(R& r) {
-    auto x = noise(2048, 0.5f, 3u);
+    // Long enough for every parameter to reach the output: the plate tank answers after 6996 samples.
+    auto x = noise(12288, 0.5f, 3u);
     for (std::size_t i = 0; i < x.size(); i += 61) r.process(x.data() + i, std::min<std::size_t>(61, x.size() - i));
     return x;
 }
@@ -59,6 +61,7 @@ void hammer(const std::vector<Setter<R>>& setters, Make make) {
         auto twin = make();
         if (s.before) s.before(*twin);
         const auto reference = runNoise(*twin);
+        bool audible = false;
         for (float v : hostile()) {
             auto r = make();
             if (s.before) s.before(*r);
@@ -67,8 +70,13 @@ void hammer(const std::vector<Setter<R>>& setters, Make make) {
             INFO(s.name << " = " << v);
             CHECK(allFinite(x));
             if (!s.unboundedGain) CHECK(peakAbs(x) < 1e4f);
-            if (!std::isfinite(v)) CHECK(x == reference); // ignored: the same bits as no call
+            if (!std::isfinite(v))
+                CHECK(x == reference); // ignored: the same bits as no call
+            else
+                audible = audible || x != reference;
         }
+        INFO(s.name << ": no finite value changes the output, so this run is blind to it");
+        CHECK(audible);
     }
 }
 
@@ -95,7 +103,9 @@ TEST_CASE("Reverb blocks: NaN, infinite and out-of-range parameters keep the out
         hammer<PlateReverb>(
             {{"decay", [](PlateReverb& b, float v) { b.setDecay(v); }},
              {"hfDamping", [](PlateReverb& b, float v) { b.setHfDamping(v); }},
-             {"dampingFrequency", [](PlateReverb& b, float v) { b.setDampingFrequency(v); }},
+             // The damping frequency only matters once there is damping.
+             {"dampingFrequency", [](PlateReverb& b, float v) { b.setDampingFrequency(v); }, false,
+              [](PlateReverb& b) { b.setHfDamping(0.3f); }},
              {"modulation depth", [](PlateReverb& b, float v) { b.setModulation(v, 1.0f); }},
              {"modulation rate", [](PlateReverb& b, float v) { b.setModulation(1.0f, v); }},
              {"preDelay", [](PlateReverb& b, float v) { b.setPreDelayMs(v); }},
@@ -148,7 +158,13 @@ TEST_CASE("Reverb blocks: NaN, infinite and out-of-range parameters keep the out
              {"hfDamping", [](GatedReverb& b, float v) { b.reverb().setHfDamping(v); }},
              {"mix", [](GatedReverb& b, float v) { b.reverb().setMix(v); }},
              {"gate", [](GatedReverb& b, float v) { b.setGateGain(v); }, true},
-             {"gate smoothing", [](GatedReverb& b, float v) { b.setGateSmoothingMs(v); }},
+             // The smoothing only matters while the gate moves: prime the block, then give it a new target.
+             {"gate smoothing", [](GatedReverb& b, float v) { b.setGateSmoothingMs(v); }, false,
+              [](GatedReverb& b) {
+                  float zero = 0.0f;
+                  b.process(&zero, 1);
+                  b.setGateGain(0.2f);
+              }},
              {"drive", [](GatedReverb& b, float v) { b.setDrive(v); }},
              {"output gain", [](GatedReverb& b, float v) { b.setOutputGain(v); }, true}},
             [] {
