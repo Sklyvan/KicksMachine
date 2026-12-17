@@ -737,7 +737,7 @@
         "Unit test: wavetable saw sweep 100 Hz to 10 kHz has aliased energy below -70 dBFS",
         "Table position 0 to 1 sweep is click-free (max sample step below 0.05 for a smooth table)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-006",
