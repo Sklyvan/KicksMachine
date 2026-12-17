@@ -19,7 +19,7 @@ namespace {
 using json::Value;
 
 // A canonical preset is some tens of KB (checked in test_break_it); 1 MiB leaves a wide margin and
-// bounds the parse time of junk input (D-235).
+// bounds the parse time of junk input (D-237).
 constexpr std::size_t kMaxPresetBytes = 1u << 20;
 constexpr std::size_t kMaxTextLength = 1024;
 constexpr std::size_t kMaxOpaqueRun = 200;

@@ -458,7 +458,7 @@ TEST_CASE("a macro name is cut on a code point boundary and survives a round tri
         CHECK(validUtf8(m.name()));
         CHECK(name.compare(0, m.name().size(), m.name()) == 0); // a prefix of the input
         if (name.size() <= kMacroNameLength) CHECK(m.name() == name);
-        else CHECK(name.size() - m.name().size() > 0);
+        else CHECK(m.name().size() < name.size());
         // Through savePreset and loadPreset the stored name is what comes back.
         Preset p;
         p.macros.add(m);
