@@ -5,53 +5,44 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 
 namespace km::dsp {
 
 namespace {
 
-// ---- playback chain (DECISIONS D-200) ----------------------------------------------------------
+// ---- level crossfade (DECISIONS D-200, D-228) --------------------------------------------------
 //
-// The levels a sweep walks through, richest first. Each sample plays the richest chain entry c
-// whose top harmonic K_c f0 stays below fStop, crossfaded with the next entry c + 1:
-//   w = clamp((1 - K_c u) / (1 - r_c), 0, 1),  u = f0 / fStop,
-//   r_c = K_c / K_{c-1} (the previous chain entry), r_0 = 1 / sqrt(2),
-// so w is 1 exactly where entry c becomes the richest (the sweep is continuous) and 0 where its top
-// harmonic reaches fStop. The chain skips the stored K = 4 level: with it, only harmonic 4 fades
-// over fStop / 5 < f0 < fStop / 4, so a table without even harmonics (a square) would play exactly
-// h1 + h3 / 3 there, whose Gibbs peak 1.2004 exceeds the oscillator's 1.2 output bound. Without
-// it harmonics 3 and 4 fade together from 0.6 fStop.
-constexpr std::size_t kSkippedLevel = 31;
-static_assert(Wavetable::kLevelHarmonics[kSkippedLevel] == 4);
-constexpr std::size_t kChainLength = Wavetable::kLevelCount - 1;
-constexpr std::size_t kSilent = kChainLength - 1; ///< chain index of the silent level
+// A sweep walks through the Wavetable levels, richest first. Each sample plays the richest level j
+// whose top harmonic K_j f0 stays below fStop, crossfaded with the next poorer level j + 1:
+//   w = clamp((1 - K_j u) / (1 - r_j), 0, 1),  u = f0 / fStop,
+//   r_j = max(K_j / K_{j-1}, 1 / sqrt(2)), r_0 = 1 / sqrt(2),
+// so w is 1 where level j becomes the richest (the sweep is continuous) and 0 where its top harmonic
+// reaches fStop. The 1 / sqrt(2) floor matters at K = 2 and 1, where the level ratio is smaller: no
+// harmonic below fPass = fStop / sqrt(2) fades (harmonics above 861 at f0 < fStop / 1024 excepted).
+// This does not bound the output by 1.2: a square plays h1 + h3 / 3 (peak 1.2004) from fStop / 5 to
+// fStop / 4 and its fundamental alone (peak 4 / pi) above fStop / 3, as any band-limited square does.
+constexpr std::size_t kSilent = Wavetable::kLevelCount - 1; ///< index of the silent level
 
-struct ChainEntry {
-    std::uint8_t level;   ///< Wavetable level index
-    double harmonics;     ///< K_c (0: silent)
-    double fadeScale;     ///< 1 / (1 - r_c)
-};
-
-constexpr std::array<ChainEntry, kChainLength> makeChain() {
-    std::array<ChainEntry, kChainLength> chain{};
-    std::size_t c = 0;
-    for (std::size_t j = 0; j < Wavetable::kLevelCount; ++j) {
-        if (j == kSkippedLevel) continue;
-        chain[c].level = static_cast<std::uint8_t>(j);
-        chain[c].harmonics = static_cast<double>(Wavetable::kLevelHarmonics[j]);
-        ++c;
-    }
-    constexpr double kInvSqrt2 = 0.70710678118654752440;
-    for (std::size_t i = 0; i < kChainLength; ++i) {
-        const double r = i == 0 ? kInvSqrt2 : chain[i].harmonics / chain[i - 1].harmonics;
-        chain[i].fadeScale = 1.0 / (1.0 - r);
-    }
-    return chain;
+/// K_j as double (0: silent).
+constexpr std::array<double, Wavetable::kLevelCount> makeHarmonics() {
+    std::array<double, Wavetable::kLevelCount> k{};
+    for (std::size_t j = 0; j < k.size(); ++j) k[j] = static_cast<double>(Wavetable::kLevelHarmonics[j]);
+    return k;
 }
+constexpr std::array<double, Wavetable::kLevelCount> kHarmonics = makeHarmonics();
+static_assert(kHarmonics[kSilent] == 0.0 && kHarmonics[kSilent - 1] == 1.0);
 
-constexpr std::array<ChainEntry, kChainLength> kChain = makeChain();
-static_assert(kChain[kSilent].harmonics == 0.0 && kChain[kSilent - 1].harmonics == 1.0);
+/// 1 / (1 - r_j).
+constexpr std::array<double, Wavetable::kLevelCount> makeFadeScale() {
+    constexpr double kInvSqrt2 = 0.70710678118654752440;
+    std::array<double, Wavetable::kLevelCount> scale{};
+    for (std::size_t j = 0; j < scale.size(); ++j) {
+        const double r = j == 0 ? kInvSqrt2 : std::max(kHarmonics[j] / kHarmonics[j - 1], kInvSqrt2);
+        scale[j] = 1.0 / (1.0 - r);
+    }
+    return scale;
+}
+constexpr std::array<double, Wavetable::kLevelCount> kFadeScale = makeFadeScale();
 
 // ---- degree-7 B-spline read --------------------------------------------------------------------
 
@@ -138,7 +129,7 @@ double WavetableOscillator::stopFrequencyFor(double sampleRate) noexcept {
 }
 
 void WavetableOscillator::prepare(double sampleRate, int /*maxBlock*/) noexcept {
-    sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+    sampleRate_ = std::isfinite(sampleRate) && sampleRate > 0.0 ? sampleRate : 48000.0;
     stopNorm_ = stopFrequencyFor(sampleRate_) / sampleRate_;
     invStopNorm_ = 1.0 / stopNorm_;
     positionStep_ = static_cast<float>(1.0 / (kPositionSlewSeconds * sampleRate_));
@@ -172,23 +163,24 @@ float WavetableOscillator::advancePosition() noexcept {
 }
 
 WavetableOscillator::Mix WavetableOscillator::selectLevels(double dt) noexcept {
-    // u = f0 / fStop. The richest playable entry is the first with K u < 1; the walk from the
-    // cached entry reaches the same one from any start (K is strictly decreasing along the chain).
+    // u = f0 / fStop. The richest playable level is the first with K u < 1; the walk from the
+    // cached level reaches the same one from any start (K is strictly decreasing). Both loops are
+    // bounded by the index, so they end for any u: a NaN selects the silent level.
     const double u = dt * invStopNorm_;
-    std::size_t c = level_;
-    while (c > 0 && kChain[c - 1].harmonics * u < 1.0) --c;
-    while (!(kChain[c].harmonics * u < 1.0)) ++c; // ends at the silent entry (0 < 1)
-    level_ = c;
+    std::size_t j = level_;
+    while (j > 0 && kHarmonics[j - 1] * u < 1.0) --j;
+    while (j < kSilent && !(kHarmonics[j] * u < 1.0)) ++j;
+    level_ = j;
 
     Mix mix;
-    if (c == kSilent) {
+    if (j == kSilent) {
         mix.silent = true;
         return mix;
     }
-    mix.rich = kChain[c].level;
-    mix.poor = kChain[c + 1].level;
-    if (c + 1 == kSilent) return mix; // the fundamental is never faded
-    const double w = std::clamp((1.0 - kChain[c].harmonics * u) * kChain[c].fadeScale, 0.0, 1.0);
+    mix.rich = j;
+    mix.poor = j + 1;
+    if (j + 1 == kSilent) return mix; // the fundamental is never faded
+    const double w = std::clamp((1.0 - kHarmonics[j] * u) * kFadeScale[j], 0.0, 1.0);
     mix.weight = static_cast<float>(w);
     mix.single = mix.weight >= 1.0f;
     return mix;

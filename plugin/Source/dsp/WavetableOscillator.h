@@ -6,14 +6,15 @@
 // Band limit: no harmonic above fStop(fs) = max(fs / 2, min(fs - 20 kHz, 28 kHz)), so at 44.1 and
 // 48 kHz content beyond Nyquist folds to 20 to 24 kHz only (as the P1-DSP-004 kernel), and at
 // 88.2 kHz and up nothing folds. Each sample crossfades the richest mip level whose top harmonic
-// stays below fStop with the next poorer level of the playback chain, linearly in frequency, so
-// pitch sweeps change the level continuously. A band fades over its level's whole tenure: from
-// K f0 = r fStop (r = K / K_previous, 1 / sqrt(2) for the richest level) to K f0 = fStop.
-// Harmonics below fStop / sqrt(2) keep unit gain, except harmonics 2 to 4 (they start to fade at
-// 0.6 to 0.67 fStop) and harmonics above 861 below f0 = fStop / 1024. The chain skips the stored
-// 4-harmonic level so a square does not sit on its 1.2004 Gibbs peak (h1 + h3 / 3) from fStop / 5
-// to fStop / 4 (D-200). Table position morphs linearly between adjacent frames. Each level is read
-// with an 8-tap degree-7 B-spline.
+// stays below fStop with the next poorer level, linearly in frequency, so pitch sweeps change the
+// level continuously. Harmonics below fPass = fStop / sqrt(2) keep unit gain (except harmonics above
+// 861 when f0 < fStop / 1024) and fade between fPass and fStop; the fundamental never fades (D-200,
+// D-228). Table position morphs linearly between adjacent frames. Each level is read with an 8-tap
+// degree-7 B-spline.
+//
+// Output peak: the block does not clip, so it peaks where the band-limited waveform does. For unit
+// waveforms a square reaches 4 / pi (1.2733: above fStop / 3 only its fundamental is left) and a saw
+// 1.178. No downstream stage may assume abs(y) <= 1.2 (D-228).
 //
 // Real time: the table is built elsewhere (Wavetable::build*, off the audio thread) and must not
 // change while process() runs; the oscillator holds a non-owning pointer. process() allocates
@@ -81,7 +82,7 @@ private:
     float position_ = 0.0f;
     float positionTarget_ = 0.0f;
     float positionStep_ = 1.0f / 480.0f;
-    std::size_t level_ = 0; ///< search start (a playback-chain index) only; the result never depends on it
+    std::size_t level_ = 0; ///< search start only; the result never depends on it
 };
 
 } // namespace km::dsp
