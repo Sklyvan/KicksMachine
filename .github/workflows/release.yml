@@ -67,7 +67,10 @@ jobs:
             macOS) asset=pluginval_macOS.zip; bin=./pluginval.app/Contents/MacOS/pluginval ;;
           esac
           curl -fsSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${asset}"
-          unzip -q -o pv.zip
+          case "${{ runner.os }}" in
+            Windows) 7z x -y pv.zip > /dev/null ;;
+            *) unzip -q -o pv.zip ;;
+          esac
           "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
 
       # ---- Windows packaging ----
