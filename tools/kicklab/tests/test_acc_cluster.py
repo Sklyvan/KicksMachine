@@ -128,7 +128,9 @@ BANNED = (
     "torchlibrosa",
     "panns_inference",
     "openl3",
+    "torchopenl3",
     "laion_clap",
+    "msclap",
     "clap",
     "transformers",
     "tensorflow",
@@ -281,6 +283,8 @@ def test_the_checker_catches_planted_imports_and_scopes_the_rule_to_fit(tmp_path
         "i.py": "from kicklab.clusters import find_outliers",
         "j.py": "import torchaudio, numpy",
         "k.py": "import transformers",
+        "l.py": "from msclap import CLAP",
+        "m.py": "import torchopenl3",
     }
     for name, source in plants.items():
         (pkg / "fit" / name).write_text(source + "\n", encoding="utf-8")

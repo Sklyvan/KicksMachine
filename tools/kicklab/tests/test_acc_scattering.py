@@ -146,14 +146,17 @@ def string_imports(source: str) -> list[ImportSite]:
     (``f = importlib.import_module``, also chained, in tuples and with a walrus), through ``getattr`` with a
     constant name, a constant key of ``importlib.__dict__``, ``vars(importlib)``, ``globals()`` or
     ``__builtins__``, ``operator.attrgetter``, ``functools.partial`` and by keyword (``name="torch"``). A
-    target that is not one string constant gives None, and so does a use the checker cannot follow: an
-    importer stored in a list, passed to ``map`` or as a default, and ``getattr`` of ``importlib`` or
-    ``builtins`` with a computed name.
+    target that is not one string constant gives None, and so do these uses it cannot follow: an importer
+    stored in a list, passed to ``map`` or as a default, and ``getattr`` of ``importlib`` or ``builtins``
+    with a computed name.
 
-    What is out of reach of any static check, and is not covered: ``exec`` and ``eval`` of source text,
-    ``compile``, loading a file by path (``importlib.util.spec_from_file_location``), an importer fetched
-    from a module the file does not name (``sys.modules[x]``), and names built by ``setattr`` or
-    ``globals().update``.
+    Not covered, and not reported either: ``exec`` and ``eval`` of source text, ``compile``, loading a file
+    by path (``importlib.util.spec_from_file_location``), an importer fetched from a module the file does
+    not name (``sys.modules[x]``), names built by ``setattr`` or ``globals().update``, a namespace dict kept
+    in a variable (``d = vars(importlib)``) or read with ``.get`` or a computed key, an ``attrgetter`` kept
+    in a variable or aliased, ``getattr`` itself aliased, ``operator.methodcaller``, ``__getattribute__``,
+    ``importlib._bootstrap``, ``runpy`` and ``pkgutil.resolve_name``. These are deliberate evasions, left to
+    code review.
     """
     tree = ast.parse(source)
     names = _track_names(tree)
