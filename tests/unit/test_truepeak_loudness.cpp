@@ -1658,3 +1658,40 @@ TEST_CASE("limiter and loudness: a non-positive or non-finite sample rate falls 
         CHECK(km::test::allFinite(y));
     }
 }
+
+TEST_CASE("limiter: the verification stage also holds the bound on a hot channel in linked stereo", "[p1-dsp-020][fast]") {
+    // Review round 2: vector B (doubled) in one channel, a quiet 1 kHz sine in the other, 44.1 kHz.
+    // A verification stage that sees only the left channel leaves the hot right channel 0.087 dB over.
+    constexpr double sr = 44100.0, ceiling = TruePeakLimiter::kDefaultCeilingDb;
+    for (bool hotRight : {true, false}) {
+        for (std::size_t lead : {std::size_t{57}, std::size_t{59}}) {
+            for (std::size_t block : {std::size_t{1}, std::size_t{64}}) {
+                INFO("hot " << (hotRight ? "right" : "left") << " lead " << lead << " block " << block);
+                TruePeakLimiter lim;
+                lim.prepare(sr, static_cast<int>(block));
+                Signal hot = withLead(kSearchedB, lead);
+                hot.resize(hot.size() + static_cast<std::size_t>(lim.latencySamples()) + 64, 0.0f);
+                Signal quiet = sineAt(hot.size(), sr, 1000.0, 0.3);
+                Signal& l = hotRight ? quiet : hot;
+                Signal& r = hotRight ? hot : quiet;
+                for (std::size_t i = 0; i < hot.size(); i += block)
+                    lim.processStereo(l.data() + i, r.data() + i, std::min(block, hot.size() - i));
+                requireTruePeak(hot, ceiling);
+                requireTruePeak(quiet, ceiling);
+            }
+        }
+    }
+}
+
+TEST_CASE("limiter: an unusable sample rate gives the latency of the 48 kHz fallback", "[p1-dsp-020][fast]") {
+    TruePeakLimiter ref;
+    ref.prepare(48000.0, 64);
+    REQUIRE(ref.latencySamples() == 75);
+    for (double sr : {0.0, -44100.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                      -std::numeric_limits<double>::infinity()}) {
+        INFO("sample rate " << sr);
+        TruePeakLimiter lim;
+        lim.prepare(sr, 64);
+        CHECK(lim.latencySamples() == 75);
+    }
+}

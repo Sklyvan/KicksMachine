@@ -91,6 +91,10 @@ public:
     void prepare(double sampleRate, int maxBlock);
     void reset() noexcept;
     /// Clamped to [kMinCeilingDb, kMaxCeilingDb]; NaN keeps the current value.
+    /// Change it only at reset() or between renders. The verification stage assumes the previous
+    /// segment's gain was chosen under the same ceiling, so a change during audio can mute one
+    /// 20-sample segment (review of PR #32: a kick at +6 dB moved from -0.1 to -6 dBTP got segment
+    /// gains of -5.5 dB, then silence, then -1.2 dB). D-252, BLOCKERS.
     void setCeilingDb(double dbtp) noexcept;
     double ceilingDb() const noexcept { return ceilingDb_; }
     /// Whole samples between input and output, constant, at most 2 ms (the two lookaheads).

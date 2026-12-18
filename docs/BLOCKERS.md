@@ -2,6 +2,26 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
+## OPEN P1-DSP-020 cost (true-peak limiter over the 0.2% budget)
+Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core):
+- CI, GCC 15 (bench job on 6669c7d): 7551 ns, 0.283% of a core.
+- Local, clang Release, loaded machine: min of 40 repetitions 6228 ns, median 8823 ns (review round 2).
+- The 5160 ns that D-252 quotes was not reproduced.
+
+This blocks the wiring in P1-ENG-004 and P4-PRF:
+- P1-ENG-004 must show the BRIEF 9b engine lines with the limiter in the path, measured on the idle reference machine.
+- P4-PRF must measure p99 on an input that makes stage 2 act (`decide()` can bisect up to 40 times per segment).
+
+Fix candidates: the AVX2 dispatch unit (D-050) for the two float kernels (lane-wise arithmetic, so output stays bit-identical), and profiling stage 2 under GCC. The GCC variant run in D-252 shows stage 2 at about 3.7 us there, against about 2 us under clang.
+
+## NOTE P1-DSP-020 ceiling change during audio (for P1-ENG-004)
+`TruePeakLimiter::setCeilingDb` during audio can mute one 20-sample segment. The reviewer measured a kick at +6 dB moved from -0.1 to -6 dBTP: segment gains -5.5 dB, then silence, then -1.2 dB. The verification stage's invariant assumes the previous segment's gain was chosen under the same ceiling. Options:
+- never call it mid-render: set it at `reset()` or between renders;
+- switch stage 2's target only once stage 1 output under the new limit has arrived. This needs its own review.
+
+## NOTE P1-DSP-020 latency (for P1-ENG-004)
+The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz (stage 1 `A + 19` plus stage 2's 39). Engine priming and trim must use `latencySamples()`, never a constant.
+
 ## BLOCKED P1-DSP-019 (live 4x at high drive)
 - **What fails:** the live default (IIR 4x + ADAA1) cannot keep sweep aliasing below -60 dBFS when a shaper is driven hard. At +12 dB drive the worst tones read hard clip -55.5, cubic -47.9 and tanh -59.9 dBFS (sine fold passes at -61.1); only fundamentals of 10 kHz and up fail (2, 3 and 1 of 27 tones). The literal 0 dBFS gate (unity drive) passes for every shaper (worst -74.8 dBFS, cubic) and is in CI.
 - **What was tried (Opus 5.5, high effort):** stronger 4x filters (6 + 4 coefficients, 96 / 132 dB): no change, so the limit is ADAA1 aliasing at 192 kHz, not filtering. 8x IIR + ADAA1 with an 80 dB first stage reaches -71.4 dBFS worst (tested, `RenderQuality::LiveHq`, 4.18 samples latency). 16x gets to -75.8 at +20 dB drive. ADAA2 is reference-only by rule (BRIEF 6.2). Python simulation and C++ agree within 0.1 dB.
