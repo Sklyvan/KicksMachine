@@ -982,6 +982,39 @@ TEST_CASE("StaticEq: impulse response of bands in series decays below -120 dB, t
     CHECK(rep.firstNonzero == kNpos);
 }
 
+TEST_CASE("StaticEq: 1 to 8 enabled bands match the independent double cascade, loud and quiet", "[p1-dsp-009][impulse]") {
+    // Every chain length (one compiled path per count) against the independent double filter, sample by
+    // sample over the first 8192 samples of the impulse response. The quiet impulse (1e-9) keeps the
+    // states far below a flush level that is too high for the contract (1e-16 at most): such a flush
+    // cuts the tail early and shows here, relative to the quiet peak.
+    const auto eight = eightBands();
+    for (const double fs : {48000.0, 192000.0}) {
+        for (std::size_t nb = 1; nb <= StaticEq::kMaxBands; ++nb) {
+            const std::vector<BandSettings> bands(eight.begin(), eight.begin() + static_cast<std::ptrdiff_t>(nb));
+            for (const double amp : {1.0, 1e-9}) {
+                constexpr std::size_t n = 8192;
+                StaticEq eq;
+                configure(eq, fs, bands);
+                std::vector<float> y(n, 0.0f);
+                y[0] = static_cast<float>(amp);
+                eq.process(y.data(), n);
+                auto ref = refCascade(bands, fs);
+                double peak = 0.0, worst = 0.0;
+                for (std::size_t i = 0; i < n; ++i) {
+                    double v = i == 0 ? static_cast<double>(static_cast<float>(amp)) : 0.0;
+                    for (auto& f : ref) v = f.tick(v);
+                    peak = std::max(peak, std::abs(v));
+                    worst = std::max(worst, std::abs(static_cast<double>(y[i]) - v));
+                }
+                INFO("fs " << fs << ", " << nb << " bands, amp " << amp << ": max difference " << worst << " against peak " << peak);
+                CHECK(allFinite(y));
+                CHECK(peak > 0.0);
+                CHECK(worst <= 2e-7 * peak);
+            }
+        }
+    }
+}
+
 TEST_CASE("StaticEq: the slowest legal settings decay and reach exact zero (slow)", "[p1-dsp-009][impulse][slow]") {
     // 10 Hz at 192 kHz, Q 40: the peak with +36 dB has the pole radius 1 - 5.2e-7, so about 130 million
     // samples to get below the flush level. The length comes from the analytic pole radius.
@@ -1362,6 +1395,47 @@ TEST_CASE("StaticEq: recomputes coefficients only when an enabled band's effecti
     CHECK(delta(2));
     for (int i = 0; i < 100; ++i) eq.process(x.data(), x.size());
     CHECK(delta(0));
+}
+
+TEST_CASE("StaticEq: a non-positive or NaN sample rate means 48 kHz", "[p1-dsp-009][updates]") {
+    // Contract item 5. Bands include 30 kHz, which the 48 kHz clamp (23520 Hz) changes.
+    const std::vector<BandSettings> bands{band(RbjType::Peak, 3000.0, 12.0, 4.0), band(RbjType::HighShelf, 30000.0, -6.0, 0.7),
+                                          band(RbjType::LowCut, 40.0, 0.0, 0.707)};
+    const auto x = noise(4096, 0.5f, 91);
+    StaticEq ref;
+    configure(ref, 48000.0, bands);
+    const auto yRef = runBlocks(ref, x, 64);
+    CHECK(maxAbsDiff(yRef, x) > 1e-3f);
+    for (const double fs : {0.0, -0.0, -1.0, -48000.0, std::numeric_limits<double>::quiet_NaN(),
+                            -std::numeric_limits<double>::infinity()}) {
+        INFO("prepare(" << fs << ")");
+        StaticEq eq;
+        configure(eq, fs, bands);
+        const auto y = runBlocks(eq, x, 64);
+        CHECK(allFinite(y));
+        CHECK(bitEqual(y, yRef));
+        // Also when the rate changes to an illegal one after a legal one.
+        StaticEq again;
+        configure(again, 96000.0, bands);
+        again.prepare(fs, 64);
+        CHECK(bitEqual(runBlocks(again, x, 64), yRef));
+    }
+}
+
+TEST_CASE("StaticEq: before the first prepare() the block runs at 48 kHz", "[p1-dsp-009][updates]") {
+    // Contract item 4: setBand() may come before prepare(), and the rate is 48 kHz until then; process()
+    // without any prepare() filters at 48 kHz from a zero state.
+    const std::vector<BandSettings> bands{band(RbjType::Peak, 1000.0, 9.0, 2.0), band(RbjType::HighShelf, 30000.0, 6.0, 0.7),
+                                          band(RbjType::HighCut, 15000.0, 0.0, 0.707)};
+    const auto x = noise(4096, 0.5f, 92);
+    StaticEq ref;
+    configure(ref, 48000.0, bands);
+    const auto yRef = runBlocks(ref, x, 64);
+    CHECK(maxAbsDiff(yRef, x) > 1e-3f);
+    StaticEq unprepared;
+    for (std::size_t i = 0; i < bands.size(); ++i) unprepared.setBand(i, bands[i]);
+    CHECK(unprepared.coefficientUpdates() == bands.size());
+    CHECK(bitEqual(runBlocks(unprepared, x, 64), yRef));
 }
 
 TEST_CASE("StaticEq: prepare() recomputes for the new sample rate, also when setBand() came first", "[p1-dsp-009][updates]") {
