@@ -344,6 +344,15 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
                                             layerHoldSeconds(p, Layer::Noise, bpm_));
     }
 
+    // The layer graph (D-253) is configured for this note before the clipper: its output bound
+    // feeds the clipper's level (D-254 round 2).
+    {
+        bool on = false;
+        for (std::size_t r = 0; r < kNumRoutes; ++r) on = on || desc_.activeCount(static_cast<Route>(r)) > 0;
+        c.graphOn = on;
+        if (on) c.graph.configure(params_, curves_, desc_, midiNote);
+    }
+
     const int buckets = p.getInt(pid::kVelBuckets);
     bucket_ = velocityBucket(velocity, buckets);
     const double driveDb = static_cast<double>(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive))) +
@@ -362,6 +371,9 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     double busPeak = (N.on ? static_cast<double>(N.gain) : 0.0);
     for (const auto& L : c.layers) busPeak += (L.on ? static_cast<double>(L.gain) : 0.0);
     for (const auto& H : c.hits) busPeak += (H.on ? static_cast<double>(H.gain) : 0.0);
+    // With the layer graph on, the bus also carries the graph's gain (gain groups, bells, effects):
+    // the level walk's bound of the graph output, when it is the larger (D-254 round 2).
+    if (c.graphOn) busPeak = std::max(busPeak, c.graph.outputBound());
     c.busLevel = static_cast<float>(std::max(1.0, busPeak / kBusPeakAllowance));
     const float drive = clipperDrive(driveDb);
     const float ceiling = dbToGain(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling)));
@@ -382,11 +394,8 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
 
     // Latency compensation: drop whole samples and top a fractional IIR latency up to the next
     // whole sample with a Thiran allpass (delay d in [0.5, 1.5), its best-conditioned range).
-    // The layer graph (D-253) is configured for this note; its latency adds to the clipper's.
-    bool graphOn = false;
-    for (std::size_t r = 0; r < kNumRoutes; ++r) graphOn = graphOn || desc_.activeCount(static_cast<Route>(r)) > 0;
-    c.graphOn = graphOn;
-    if (graphOn) c.graph.configure(params_, curves_, desc_, midiNote);
+    // The layer graph (configured above) adds its latency to the clipper's.
+    const bool graphOn = c.graphOn;
     const double graphLatency = graphOn ? c.graph.latency() : 0.0;
     c.graphHold = graphOn ? static_cast<std::int64_t>(c.graph.holdSamples()) : 0;
     c.holdUntil = 0;
@@ -563,12 +572,16 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
             noiseDst[i] += lp * ampBuf_[i] * N.gain;
         }
     }
+    bool graphLoud = false; // the graph output of this sub-block is above kGraphHoldFloor
     if (c.graphOn) {
         std::array<const float*, kNumSources> src{};
         for (std::size_t l = 0; l < pid::kNumOscLayers; ++l)
             if (c.layers[l].on) src[l] = dst[l];
         if (N.on) src[static_cast<std::size_t>(Layer::Noise)] = dst[static_cast<std::size_t>(Layer::Noise)];
         c.graph.process(src, out, n);
+        float pk = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) pk = std::max(pk, std::abs(out[i]));
+        graphLoud = pk > kGraphHoldFloor;
     }
     // DC blocker before the final clipper (BRIEF 6.3): the clipper then bounds the output to the ceiling.
     c.dc.process(out, n);
@@ -603,10 +616,12 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
     c.layerPos += static_cast<std::int64_t>(n);
 
     // The graph may hold delayed signal (latency, reverb predelay, flanger delay) after the last
-    // sounding source: the core counts as sounding for holdSamples() more (D-254).
+    // sounding source: the core counts as sounding for holdSamples() more (D-254), restarted by
+    // every sub-block whose graph output is above kGraphHoldFloor (late flanger echoes, reverb
+    // tails; D-254 round 2).
     if (c.graphOn) {
-        if (sounding) c.holdUntil = c.layerPos + c.graphHold;
-        else if (c.layerPos < c.holdUntil) sounding = true;
+        if (sounding || graphLoud) c.holdUntil = c.layerPos + c.graphHold;
+        if (c.layerPos < c.holdUntil) sounding = true;
     }
     c.gridSounding = c.gridSounding || sounding;
     if (!c.gridSounding) {

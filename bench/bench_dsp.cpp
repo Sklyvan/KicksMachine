@@ -2412,8 +2412,9 @@ BENCHMARK(BM_DescribeGraph)->Unit(benchmark::kMicrosecond);
 /// Worst-case patches after D-254 (every reprocess pass counts in the layout rule). Variant 0: the
 /// requested patch, four groups (tanh and diode at +24 dB) with five passes each, which the rule cuts
 /// to one pass per group. Variant 1: the heaviest legal patch found, four groups (diode, tanh,
-/// overdrive, hard clip) at +30 dB on tok, punch, tail and the bus, so every segment runs the Live
-/// 16x tier (8x FIR in Reference). Both keep the heavy effects of heavyGraphValues().
+/// overdrive, hard clip) at +30 dB on tok, punch, tail and the bus, so every segment runs the top
+/// Live tier, IIR 8x (16x is offline only, D-254 round 2; FIR 8x in Reference). Both keep the heavy
+/// effects of heavyGraphValues().
 ParamValues worstGraphValues(int variant) {
     ParamValues v = heavyGraphValues();
     const Route routes[4] = {Route::Tok, Route::Punch, Route::Tail, Route::Bus};

@@ -71,6 +71,13 @@ struct GraphBlock {
     /// Shaper group: the reprocess passes that run. Every pass counts as a shaper in the layout rule
     /// (D-254); passes the rule rejects are dropped from the end (kIssueLayoutRejected). 1 otherwise.
     std::uint8_t passes = 1;
+    /// Peak bound of the block for ANY input bounded by 1 (D-254 round 2): the L1 norm of its
+    /// impulse response, or an upper envelope of it. Gain-only group: its output gain. Bell: the L1
+    /// norm of its biquad, the largest over kBoundRates. Flanger, phaser, disperser: envelopes
+    /// fitted to the measured L1 norm with a margin. Resonator and reverbs: kUnboundedLevel (no
+    /// finite bound is claimed). Ring modulator: 1. Shaper groups that run are bounded by the
+    /// segment walk instead. 1 for an inactive block.
+    float bound = 1.0f;
 
     friend bool operator==(const GraphBlock&, const GraphBlock&) = default;
 };
@@ -83,11 +90,33 @@ enum GraphIssue : std::uint32_t {
     kIssueReservedBlock = 1u << 2,       ///< an enabled reserved block is passed through
 };
 
+/// Bit set in GraphDesc::warnings: notes on how a render runs the chain. Unlike an issue, a warning
+/// changes nothing in the chain (every block keeps its place and runs).
+enum GraphWarning : std::uint32_t {
+    kWarnNone = 0,
+    /// A segment's shaper argument is above 16, where D-019 asks for 16x. 16x is offline only
+    /// (BRIEF 6.2): a Live render runs the segment at IIR 8x and its aliasing may exceed the Live
+    /// gate (D-254 round 2). Reference renders are unaffected.
+    kWarnLiveQualityReduced = 1u << 0,
+};
+
+/// Level the walk carries after a block with no finite peak bound (resonator, reverbs): far above
+/// any finite bound, so the segments after it get the top Live tier and the layout rule is judged
+/// at the worst level (D-254 round 2). Finite, so a single shaper is still supported.
+inline constexpr double kUnboundedLevel = 1.0e6;
+/// The voice keeps a graph core alive while its output is above this (-120 dBFS) and for
+/// LayerGraph::holdSamples() after (D-254 round 2).
+inline constexpr float kGraphHoldFloor = 1.0e-6f;
+/// Upper bound of the time from a reverb's input to its first output above kGraphHoldFloor at
+/// predelay 0, for both types and every rate (pinned by a test; D-254 round 2).
+inline constexpr double kReverbFirstArrivalSeconds = 0.25;
+
 /// The sorted, validated routing. Trivially copyable (plain arrays), no allocation.
 struct GraphDesc {
     std::array<std::uint8_t, kNumRoutes> count{};
     std::array<std::array<GraphBlock, kMaxChainBlocks>, kNumRoutes> blocks{};
     std::uint32_t issues = kIssueNone;
+    std::uint32_t warnings = kWarnNone;
 
     [[nodiscard]] std::size_t size(Route r) const noexcept { return count[static_cast<std::size_t>(r)]; }
     [[nodiscard]] const GraphBlock& at(Route r, std::size_t i) const noexcept {
@@ -148,6 +177,10 @@ public:
     /// (latency, reverb predelay and first arrivals, flanger delay; D-254). The voice does not go
     /// idle before they have passed. 0 for an empty description.
     [[nodiscard]] double holdSamples() const noexcept KM_REALTIME;
+    /// Peak bound of the bus output for the configured note (D-254 round 2): the level walk from
+    /// the layer source gains through every enabled layer chain, their sum, and the bus chain.
+    /// The voice's bus clipper judges its Live quality from it. 0 before configure().
+    [[nodiscard]] double outputBound() const noexcept KM_REALTIME;
 
     /// One block of `n` samples. `sources[r]` is layer r's source (level and envelope applied) or
     /// nullptr for a layer that is off. `out` receives the bus chain output: sample k of `out` is
