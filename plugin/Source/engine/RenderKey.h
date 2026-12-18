@@ -11,6 +11,8 @@
 // effective values (after macros). makeRenderKey is real-time safe (no allocation) but walks every
 // parameter (a few microseconds): call it at note-on or when parameters change, not per block.
 
+#include "dsp/NonlinearStage.h"
+#include "dsp/Realtime.h"
 #include "engine/ParamValues.h"
 
 #include <array>
@@ -29,7 +31,7 @@ struct RenderContext {
     int note = 41;
     int velocity = 127;
     double sampleRate = 48000.0;
-    int quality = 0; ///< renderer quality mode (dsp::RenderQuality as int)
+    dsp::RenderQuality quality = dsp::RenderQuality::Live; ///< hashed as a fixed code (qualityKeyWord)
     double bpm = 150.0;
     std::uint64_t curvesHash = 0; ///< hashCurves() of the preset's drawn shaper curves (0: none)
 };
@@ -49,6 +51,18 @@ struct RenderKey {
     }
 };
 
-void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept;
+/// The key word for a render quality: fixed codes, independent of the enum's numeric values
+/// (Eco 0, Live 1, LiveHq 2, Reference 3).
+constexpr std::int64_t qualityKeyWord(dsp::RenderQuality q) noexcept {
+    switch (q) {
+    case dsp::RenderQuality::Eco: return 0;
+    case dsp::RenderQuality::Live: return 1;
+    case dsp::RenderQuality::LiveHq: return 2;
+    case dsp::RenderQuality::Reference: return 3;
+    }
+    return -2; // out-of-range value: never equal to a valid quality's word
+}
+
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept KM_REALTIME;
 
 } // namespace km::engine

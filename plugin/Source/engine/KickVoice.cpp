@@ -20,6 +20,19 @@ using pid::LayerSlot;
 
 inline float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
+/// Linear drive of the bus clipper for a total drive in dB. The tie at the 4x / 8x switch (D-232):
+/// up to and including +3 dB the stage must itself read Live (NonlinearStage::liveQuality() compares
+/// the float drive, as a double, against kLiveHqGainThreshold with <=), but the float nearest to
+/// 10^(3/20) is 3e-8 above that double. Up to +3 dB the drive is therefore the largest float that
+/// does not exceed the threshold, a change of at most one float step (6e-8 relative) at the tie.
+float clipperDrive(double driveDb) noexcept {
+    const double gain = std::pow(10.0, driveDb / 20.0);
+    float g = static_cast<float>(gain);
+    if (driveDb <= static_cast<double>(KickVoice::kHqDriveThresholdDb) && static_cast<double>(g) > dsp::kLiveHqGainThreshold)
+        g = std::nextafter(g, 0.0f);
+    return g;
+}
+
 dsp::Waveform waveformFor(int choice) noexcept {
     switch (choice) {
     case 1: return dsp::Waveform::Triangle;
@@ -61,7 +74,7 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
         c.clipMain.prepare(sampleRate_, sub, quality_);
         if (usesHqSwitch(quality_)) c.clipHq.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
         c.hq = false;
-        c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, 3)));
+        c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, pid::kOutDcHz)));
         c.hitHist.assign(kHitHistory, 0.0f);
     }
     endFadeSamples_ = std::max(1.0, kEndFadeSeconds * sampleRate_);
@@ -69,7 +82,7 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
     reset();
 }
 
-void KickVoice::resetCore(Core& c) noexcept {
+void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     auto resetInst = [](LayerInst& L) {
         L.on = false;
         L.osc.reset();
@@ -86,6 +99,9 @@ void KickVoice::resetCore(Core& c) noexcept {
     c.dc.reset();
     c.fracX1 = c.fracY1 = 0.0f;
     c.active = false;
+    c.fade = Core::Fade::Steady;
+    c.emitted = false;
+    c.fadePos = c.fadeLen = 0;
     c.pendingLen = c.pendingPos = kSubBlock;
     c.gridSounding = false;
     c.gridPeak = 0.0f;
@@ -93,18 +109,14 @@ void KickVoice::resetCore(Core& c) noexcept {
     c.hitWritten = 0;
 }
 
-void KickVoice::reset() noexcept {
+void KickVoice::reset() noexcept KM_REALTIME {
     for (auto& c : cores_) resetCore(c);
     cur_ = 0;
-    fadeLen_ = fadePos_ = 0;
-    lastNewOut_ = lastOldOut_ = 0.0f;
-    residual_ = residualStep_ = 0.0f;
-    residualLeft_ = 0;
 }
 
-void KickVoice::setParams(const ParamValues& values) noexcept { params_.assignQuantised(values); }
+void KickVoice::setParams(const ParamValues& values) noexcept KM_REALTIME { params_.assignQuantised(values); }
 
-void KickVoice::setTempo(double bpm) noexcept { bpm_ = quantiseBpm(bpm); }
+void KickVoice::setTempo(double bpm) noexcept KM_REALTIME { bpm_ = quantiseBpm(bpm); }
 
 int KickVoice::activeLayerCount() const noexcept {
     const Core& c = cores_[cur_];
@@ -117,6 +129,10 @@ int KickVoice::activeLayerCount() const noexcept {
 
 int KickVoice::clipOversampling() const noexcept { return cores_[cur_].clip().oversampler().factor(); }
 
+dsp::RenderQuality KickVoice::clipLiveQuality() const noexcept {
+    return cores_[cur_].clipMain.liveQuality(static_cast<double>(cores_[cur_].busLevel));
+}
+
 std::int64_t KickVoice::repitchBaseSamplesRendered() const noexcept {
     const Core& c = cores_[cur_];
     std::int64_t n = 0;
@@ -125,7 +141,37 @@ std::int64_t KickVoice::repitchBaseSamplesRendered() const noexcept {
     return n;
 }
 
-void KickVoice::configureAmp(dsp::Envelope& env, Layer l, double timeScale) const noexcept {
+float KickVoice::currentWeight(const Core& c) noexcept KM_REALTIME {
+    const float inv = 1.0f / static_cast<float>(c.fadeLen + 1);
+    switch (c.fade) {
+    case Core::Fade::Steady: return 1.0f;
+    case Core::Fade::In: return c.fadePos == 0 ? 0.0f : static_cast<float>(c.fadePos) * inv;
+    case Core::Fade::Out: return c.fadePos == 0 ? c.startWeight : c.startWeight * (1.0f - static_cast<float>(c.fadePos) * inv);
+    }
+    return 1.0f;
+}
+
+std::size_t KickVoice::acquireCore() noexcept KM_REALTIME {
+    std::size_t best = 0;
+    float quietest = 2.0f;
+    for (std::size_t i = 0; i < cores_.size(); ++i) {
+        if (!cores_[i].active) return i;
+        const float w = currentWeight(cores_[i]);
+        if (w < quietest) {
+            quietest = w;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void KickVoice::dropFades() noexcept KM_REALTIME {
+    for (std::size_t i = 0; i < cores_.size(); ++i)
+        if (i != cur_) cores_[i].active = false;
+    cores_[cur_].fade = Core::Fade::Steady;
+}
+
+void KickVoice::configureAmp(dsp::Envelope& env, Layer l, double timeScale) const noexcept KM_REALTIME {
     const double attack = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpAttack)) * timeScale;
     const double hold = layerHoldSeconds(params_, l, bpm_) * timeScale;
     const double decay = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpDecay)) * timeScale;
@@ -137,7 +183,7 @@ void KickVoice::configureAmp(dsp::Envelope& env, Layer l, double timeScale) cons
 }
 
 double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extraSemis, float gainMul,
-                                std::int64_t startAt) noexcept {
+                                std::int64_t startAt) noexcept KM_REALTIME {
     const auto& p = params_;
     L.on = true;
     L.gain = dbToGain(p.get(pid::layer(l, LayerSlot::Level))) * gainMul;
@@ -187,42 +233,46 @@ double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extr
            layerHoldSeconds(p, l, bpm_);
 }
 
-void KickVoice::noteOn(int midiNote, int velocity) noexcept {
-    dsp::ScopedNoDenormals noDenormals; // latency priming renders here
-    // Overlapping note: the sounding core keeps going inside process() for the declick time while
-    // the new kick starts on the other core. Nothing is rendered here beyond latency priming.
-    // A note-on during a running crossfade: only two cores exist, so one of the two sounding kicks
-    // must make room. Keep the louder-weighted one and fade it out from the weight it has now (not
-    // from full weight), and start the new kick on the other core. The dropped kick had at most half
-    // weight, and early or late in a fade (the common case) nearly none. Its last output value is
-    // not cut: it ramps to zero over the new declick time (residual fade), on top of any residual
-    // still running.
-    const bool fading = fadePos_ < fadeLen_;
-    const bool started = fading && fadePos_ > 0; // the crossfade has produced output already
-    const double wCur = fading ? static_cast<double>(fadePos_) / static_cast<double>(fadeLen_ + 1) : 1.0;
-    fadeLen_ = fadePos_ = 0;
-    if ((cores_[cur_].active || fading) && !fadeBuf_.empty()) {
+void KickVoice::noteOn(int midiNote, int velocity) noexcept KM_REALTIME {
+    const dsp::ScopedNoDenormals noDenormals; // the latency priming below renders whole sub-blocks
+    // Overlapping note: every sounding core keeps going inside process() for the declick time on a
+    // weight ramp to zero while the new kick starts on a free core. Nothing is rendered here beyond
+    // latency priming. A core that was still fading in turns around from the weight it has reached,
+    // a core already fading out keeps its schedule (or restarts from its weight if declickMs changed):
+    // no weight jumps and the weights add up to one (D-235).
+    // A core that has not sounded yet (two note-ons on one timestamp) has nothing to fade: drop it.
+    for (auto& c : cores_)
+        if (c.active && !c.emitted) c.active = false;
+    bool others = false;
+    for (const auto& c : cores_) others = others || c.active;
+    if (others && !fadeBuf_.empty()) {
         const double declick = 0.001 * std::clamp(static_cast<double>(params_.get(pid::kDeclickMs)), 2.0, 5.0);
-        fadeLen_ = std::min(fadeBuf_.size(), static_cast<std::size_t>(std::lround(declick * sampleRate_)));
-        float dropped = 0.0f;
-        if (fading && wCur < 0.5) {
-            oldGain_ = static_cast<float>(oldGain_ * (1.0 - wCur)); // keep the fading core, reuse cur_
-            dropped = started ? lastNewOut_ : 0.0f;
-        } else {
-            oldGain_ = static_cast<float>(playbackGain_ * wCur);
-            cur_ ^= 1u;
-            dropped = started ? lastOldOut_ : 0.0f;
+        const std::size_t len =
+            std::max<std::size_t>(1, std::min(fadeBuf_.size(), static_cast<std::size_t>(std::lround(declick * sampleRate_))));
+        for (auto& c : cores_) {
+            if (!c.active) continue;
+            if (c.fade == Core::Fade::Out && c.fadeLen == len) continue; // keeps its schedule
+            // Turns around (fading in or steady) or restarts for a changed declick time, from the
+            // weight it has reached: no weight jumps and the out weights still add up to one.
+            c.startWeight = currentWeight(c);
+            c.fade = Core::Fade::Out;
+            c.fadePos = 0;
+            c.fadeLen = len;
         }
-        if (dropped != 0.0f) {
-            residual_ = (residualLeft_ > 0 ? residual_ : 0.0f) + dropped;
-            residualLeft_ = std::max<std::size_t>(fadeLen_, 1);
-            residualStep_ = residual_ / static_cast<float>(residualLeft_); // reaches zero on the last sample
-        }
+        cur_ = acquireCore();
+        cores_[cur_].fade = Core::Fade::In;
+        cores_[cur_].fadePos = 0;
+        cores_[cur_].fadeLen = len;
+    } else {
+        // Idle voice, or not prepared (no fade buffer): the current core starts again, hard cut.
+        for (std::size_t i = 0; i < cores_.size(); ++i)
+            if (i != cur_) cores_[i].active = false;
+        cores_[cur_].fade = Core::Fade::Steady;
     }
     startCore(cores_[cur_], midiNote, velocity);
 }
 
-void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
+void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALTIME {
     const auto& p = params_;
     double lengthSec = p.get(pid::kVoiceLengthSec);
 
@@ -289,20 +339,39 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
 
     const int buckets = p.getInt(pid::kVelBuckets);
     bucket_ = velocityBucket(velocity, buckets);
-    const float driveDb = p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive)) +
-                          timbreDriveOffsetDb(bucket_, buckets, p.get(pid::kVelTimbreDepth));
+    const double driveDb = static_cast<double>(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive))) +
+                           static_cast<double>(timbreDriveOffsetDb(bucket_, buckets, p.get(pid::kVelTimbreDepth)));
     c.clipOn = p.getBool(pid::fx(pid::Fx::BusClip, pid::kFxEnabled));
-    c.hq = usesHqSwitch(quality_) && driveDb > kHqDriveThresholdDb;
+    // D-018, D-089, D-236: the bus clipper is one Tanh stage. Its live quality is the stage's own
+    // verdict, liveQuality(busLevel): the level it sees is the bus peak (the sum of the enabled
+    // layer gains and of the punch retrigger hits, an upper bound of the layer sum before the
+    // clipper, D-249) times the drive, against
+    // Tanh::kLiveHqSwitchLevel (+3 dB). Up to kBusPeakAllowance the peak counts as 1 (the default
+    // kick sums to 1.71), above it in units of the allowance. Up to and including +3 dB of drive the
+    // stage gets the largest float not above the threshold, so at exactly +3 dB it still reads Live;
+    // NaN gives LiveHq, as in liveQualityForGain().
+    static_assert(dsp::smallSignalGain<dsp::shape::Tanh>() == 1.0 &&
+                  dsp::shape::Tanh::kLiveHqSwitchLevel == dsp::kLiveHqGainThreshold);
+    double busPeak = (N.on ? static_cast<double>(N.gain) : 0.0);
+    for (const auto& L : c.layers) busPeak += (L.on ? static_cast<double>(L.gain) : 0.0);
+    for (const auto& H : c.hits) busPeak += (H.on ? static_cast<double>(H.gain) : 0.0);
+    c.busLevel = static_cast<float>(std::max(1.0, busPeak / kBusPeakAllowance));
+    const float drive = clipperDrive(driveDb);
+    const float ceiling = dbToGain(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling)));
+    for (auto* chain : {&c.clipMain, &c.clipHq}) {
+        chain->stage<0>().setDrive(drive);
+        chain->stage<0>().setOutputGain(ceiling);
+    }
+    c.hq = usesHqSwitch(quality_) && c.clipMain.liveQuality(static_cast<double>(c.busLevel)) == dsp::RenderQuality::LiveHq;
     auto& clip = c.clip();
-    auto& shaper = clip.stage<0>();
-    shaper.setDrive(dbToGain(driveDb));
-    shaper.setOutputGain(dbToGain(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling))));
     clip.reset();
-    playbackGain_ = velocityGain(velocity, p.get(pid::kVelGainDepth)) * dbToGain(p.get(pid::kMasterGain));
+    c.playbackGain = velocityGain(velocity, p.get(pid::kVelGainDepth)) * dbToGain(p.get(pid::kMasterGain));
+    playbackGain_ = c.playbackGain;
 
-    c.dc.prepare(sampleRate_, 0, p.get(pid::fx(pid::Fx::Output, 3))); // sets the cutoff and resets
+    c.dc.prepare(sampleRate_, 0, p.get(pid::fx(pid::Fx::Output, pid::kOutDcHz))); // sets the cutoff and resets
     c.lengthSamples = std::llround(lengthSec * sampleRate_);
     c.active = true;
+    c.emitted = false;
 
     // Latency compensation: drop whole samples and top a fractional IIR latency up to the next
     // whole sample with a Thiran allpass (delay d in [0.5, 1.5), its best-conditioned range).
@@ -337,10 +406,10 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept {
     }
 }
 
-void KickVoice::renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept {
+void KickVoice::renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept KM_REALTIME {
     L.pitch.process(pitchBuf_.data(), n);
     // Block forms of base * semitonesToRatio(pitch) and osc * amp * gain: the same bits, vectorised
-    // on every compiler (D-112).
+    // on every compiler (D-112; the exp2 itself is the D-148 block form, D-247).
     dsp::fastmath::semitonesToRatioTimes(pitchBuf_.data(), static_cast<float>(L.synthHz), freqBuf_.data(), n);
     L.osc.process(freqBuf_.data(), oscBuf_.data(), n);
     L.amp.process(ampBuf_.data(), n);
@@ -349,7 +418,7 @@ void KickVoice::renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept {
     if (L.baseEnd < 0 && L.amp.finished()) L.baseEnd = L.baseRendered;
 }
 
-bool KickVoice::instanceDone(const LayerInst& L) const noexcept {
+bool KickVoice::instanceDone(const LayerInst& L) const noexcept KM_REALTIME {
     if (L.repitch) {
         // Finished once the base envelope has ended and the kernel has read past its last sample.
         const double halfWidth = 0.5 * static_cast<double>(kernel_->taps()) * std::max(1.0, L.rp.ratio());
@@ -358,7 +427,7 @@ bool KickVoice::instanceDone(const LayerInst& L) const noexcept {
     return L.amp.finished(); // finished layers cost nothing
 }
 
-bool KickVoice::renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept {
+bool KickVoice::renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept KM_REALTIME {
     const auto n = static_cast<std::int64_t>(len);
     if (!L.on) return false;
     if (L.startAt >= layerPos + n) return true; // a retrigger hit still to come
@@ -376,7 +445,7 @@ bool KickVoice::renderInstance(LayerInst& L, std::int64_t layerPos, float* out, 
     return true;
 }
 
-bool KickVoice::addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept {
+bool KickVoice::addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept KM_REALTIME {
     // The same decisions renderInstance(H) would take, from H's own hit-local time tau (the outputs
     // it would have produced): hits[0] is ahead of H by their start difference, so it has already
     // recorded H's samples for this sub-block.
@@ -407,7 +476,7 @@ bool KickVoice::addSharedHit(const Core& c, const LayerInst& H, float* out, std:
     return true;
 }
 
-void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept {
+void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_REALTIME {
     constexpr auto gridMask = static_cast<std::int64_t>(kSubBlock - 1);
     std::fill_n(out, n, 0.0f);
     if (!c.active) return;
@@ -512,8 +581,7 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept {
     }
 }
 
-void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept {
-    // Callers hold the denormal guard (processTimbre, process).
+void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept KM_REALTIME {
     std::size_t written = 0;
     while (written < n) {
         if (c.pendingPos >= c.pendingLen) {
@@ -530,12 +598,14 @@ void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept {
     }
 }
 
-void KickVoice::processTimbre(float* out, std::size_t n) noexcept {
-    dsp::ScopedNoDenormals noDenormals;
+void KickVoice::processTimbre(float* out, std::size_t n) noexcept KM_REALTIME {
+    const dsp::ScopedNoDenormals noDenormals;
+    dropFades(); // the cacheable render is the current note alone (D-235)
     renderCore(cores_[cur_], out, n);
+    cores_[cur_].emitted = cores_[cur_].emitted || n > 0;
 }
 
-void KickVoice::prefetchCore(Core& c, std::size_t n) noexcept {
+void KickVoice::prefetchCore(Core& c, std::size_t n) noexcept KM_REALTIME {
     // Repitch work ahead of need (D-084). Each instance may advance by its own n (what the next
     // block will consume: same work, done earlier) plus a share of a core-wide extra 2 n while its
     // lookahead fills, so a steady block costs at most its own work plus 2 n outputs' worth.
@@ -554,44 +624,47 @@ void KickVoice::prefetchCore(Core& c, std::size_t n) noexcept {
     }
 }
 
-void KickVoice::process(float* out, std::size_t n) noexcept {
-    dsp::ScopedNoDenormals noDenormals; // covers both cores and the repitch work ahead (prefetchCore)
-    // Crossfade blocks render two cores; steady blocks also do some of the current core's future
-    // repitch work, so the outgoing core has little left to do when the next note-on fades it out.
-    const bool steady = fadePos_ >= fadeLen_;
-    renderCore(cores_[cur_], out, n);
-    if (steady) prefetchCore(cores_[cur_], n);
-    const float g = playbackGain_;
-    std::size_t i = 0;
-    if (fadePos_ < fadeLen_) {
-        // Linear crossfade: the old core keeps rendering here, one fade-length at most in total.
-        Core& old = cores_[cur_ ^ 1u];
-        const std::size_t m = std::min(n, fadeLen_ - fadePos_);
-        renderCore(old, fadeBuf_.data(), m);
-        const float inv = 1.0f / static_cast<float>(fadeLen_ + 1);
-        const float lastIn = m > 0 ? out[m - 1] : 0.0f;
-        for (; i < m; ++i, ++fadePos_) {
-            const float r = static_cast<float>(fadePos_ + 1) * inv;
-            const float o = fadeBuf_[i] * oldGain_;
-            out[i] = out[i] * g * r + o * (1.0f - r);
+void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
+    const dsp::ScopedNoDenormals noDenormals; // also covers the gain and crossfade loops below
+    std::size_t sounding = 0;
+    for (const auto& c : cores_) sounding += c.active ? 1u : 0u;
+    Core& cur = cores_[cur_];
+    if (sounding <= 1 && (!cur.active || cur.fade == Core::Fade::Steady) &&
+        (sounding == 0 || cur.active)) {
+        // One steady core (or silence): render straight into the output.
+        renderCore(cur, out, n);
+        cur.emitted = cur.emitted || n > 0;
+        // Steady blocks also do some of the current core's future repitch work, so a core has
+        // little left to do when a note-on fades it out (D-084). Crossfade blocks do none (D-248).
+        prefetchCore(cur, n);
+        const float g = cur.playbackGain;
+        for (std::size_t i = 0; i < n; ++i) out[i] = out[i] * g;
+    } else {
+        // Crossfade: every sounding core renders a chunk at a time and is added at its weight.
+        std::fill_n(out, n, 0.0f);
+        const std::size_t chunk = std::max<std::size_t>(1, fadeBuf_.size());
+        for (std::size_t at = 0; at < n; at += chunk) {
+            const std::size_t m = std::min(chunk, n - at);
+            for (auto& c : cores_) {
+                if (!c.active) continue;
+                const std::size_t take = c.fade == Core::Fade::Out ? std::min(m, c.fadeLen - c.fadePos) : m;
+                renderCore(c, fadeBuf_.data(), take);
+                c.emitted = c.emitted || take > 0;
+                const float inv = 1.0f / static_cast<float>(c.fadeLen + 1);
+                for (std::size_t i = 0; i < take; ++i) {
+                    float w = 1.0f;
+                    if (c.fade == Core::Fade::In) {
+                        w = static_cast<float>(c.fadePos + 1) * inv;
+                        if (++c.fadePos >= c.fadeLen) c.fade = Core::Fade::Steady;
+                    } else if (c.fade == Core::Fade::Out) {
+                        w = c.startWeight * (1.0f - static_cast<float>(c.fadePos + 1) * inv);
+                        ++c.fadePos;
+                    }
+                    out[at + i] += fadeBuf_[i] * c.playbackGain * w;
+                }
+                if (c.fade == Core::Fade::Out && c.fadePos >= c.fadeLen) c.active = false;
+            }
         }
-        if (m > 0) {
-            // Both contributions of the last crossfade sample, for the residual fade in noteOn().
-            const float r = static_cast<float>(fadePos_) * inv;
-            lastNewOut_ = lastIn * g * r;
-            lastOldOut_ = fadeBuf_[m - 1] * oldGain_ * (1.0f - r);
-        }
-        if (fadePos_ >= fadeLen_) old.active = false;
-    }
-    for (; i < n; ++i) out[i] = out[i] * g;
-    if (residualLeft_ > 0) {
-        const std::size_t m = std::min(n, residualLeft_);
-        for (std::size_t k = 0; k < m; ++k) {
-            residual_ -= residualStep_;
-            out[k] += residual_;
-        }
-        residualLeft_ -= m;
-        if (residualLeft_ == 0) residual_ = 0.0f;
     }
     for (std::size_t k = 0; k < n; ++k) out[k] = std::clamp(out[k], -kSafetyCeiling, kSafetyCeiling);
 }

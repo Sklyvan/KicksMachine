@@ -100,10 +100,10 @@ public:
         buffer_.publish();
     }
     /// Audio thread: take the newest snapshot if there is one. Real-time safe.
-    bool acquire() noexcept { return buffer_.acquire(); }
+    bool acquire() noexcept KM_REALTIME { return buffer_.acquire(); }
     /// True when a snapshot was published since the last acquire().
-    [[nodiscard]] bool hasNew() const noexcept { return buffer_.hasNew(); }
-    [[nodiscard]] const EngineSnapshot& current() const noexcept { return buffer_.readBuffer(); }
+    [[nodiscard]] bool hasNew() const noexcept KM_REALTIME { return buffer_.hasNew(); }
+    [[nodiscard]] const EngineSnapshot& current() const noexcept KM_REALTIME { return buffer_.readBuffer(); }
 
 private:
     std::mutex producer_; ///< never locked on the audio thread

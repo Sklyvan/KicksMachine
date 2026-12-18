@@ -7,12 +7,29 @@ fit (BRIEF 7), report.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import os
+import time
+
+import pandas as pd
 
 from kicklab import __version__
-from kicklab.config import library_root
+from kicklab.config import (
+    LibraryWriteError,
+    ensure_writable,
+    is_inside_library,
+    library_root,
+    private_dir,
+    private_docs_dir,
+)
 
 LOG = logging.getLogger("kicklab")
+
+# Registered now so `--help` shows the whole toolchain; each exits 2 until its feature lands (D-023).
+STUBS = {
+    "fit": "fit synthesizer presets to the targets (BRIEF 7)",
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,7 +39,174 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("info", help="show configuration (library root is private and never committed)")
+    scan = sub.add_parser("scan", help="scan the library (read-only), cache to data/private/scan.parquet")
+    scan.add_argument("--workers", type=int, default=16, help="I/O threads")
+    sub.add_parser("classify", help="classify scanned files by name and write the private report")
+    ana = sub.add_parser("analyze", help="per-file features of unique kicks (resumable, cached privately)")
+    ana.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="processes")
+    ana.add_argument("--limit", type=int, default=0, help="analyse at most N pending files (0 = all)")
+    ana.add_argument(
+        "--seed", type=int, default=0, help="shuffle pending files with this seed (0 = id order)"
+    )
+    ana.add_argument("--no-pesto", action="store_true", help="two classical pitch trackers only")
+    ana.add_argument("--retry-failed", action="store_true", help="re-run files whose analysis failed")
+    sub.add_parser("embed", help="PANN embeddings of analysed kicks for clustering (private cache)")
+    sub.add_parser("targets", help="write data/targets/<style>.json from the feature cache")
+    rep = sub.add_parser("report", help="write docs/02_analysis_report.md tables and plots")
+    rep.add_argument("--no-plots", action="store_true", help="tables only")
+    sub.add_parser("fetch-external", help="download the private song sources (git-ignored)")
+    sub.add_parser("extract-mix", help="estimate kicks from drops of private song sources and analyse them")
+    for name, text in STUBS.items():
+        sub.add_parser(name, help=f"{text} (not implemented yet)")
     return parser
+
+
+def _outputs_outside_library() -> bool:
+    """Return False (after logging) if a private output directory resolves inside the library."""
+    if any(is_inside_library(path) for path in (private_dir(), private_docs_dir())):
+        LOG.error("a private output directory lies inside the read-only library: refusing to write")
+        return False
+    return True
+
+
+def run_scan(workers: int) -> int:
+    """Scan the library, write the cache, the id map and the privacy denylist."""
+    try:
+        return _run_scan(workers)
+    except LibraryWriteError as exc:
+        LOG.error("%s", exc)
+        return 2
+
+
+def _run_scan(workers: int) -> int:
+    from kicklab.anon import build_denylist, id_map, load_or_create_salt, write_denylist
+    from kicklab.scan import scan_library
+
+    root = library_root()
+    if root is None or not root.is_dir():
+        LOG.error("library root is not configured or not a directory")
+        return 2
+    if not _outputs_outside_library():
+        return 2
+    private = private_dir()
+    private.mkdir(parents=True, exist_ok=True)
+    start = time.monotonic()
+    result = scan_library(root, private / "scan.parquet", workers=workers)
+    salt = load_or_create_salt(private)
+    id_map(result.table["relpath"], salt).to_parquet(ensure_writable(private / "id_map.parquet"), index=False)
+    write_denylist(
+        build_denylist(result.table["relpath"], _generic_words()), private / "privacy_denylist.txt"
+    )
+    ensure_writable(private / "scan_other_files.json").write_text(
+        json.dumps(result.other_files), encoding="utf-8"
+    )
+    LOG.info(
+        "scan done in %.0f s: %d audio files (%d cached, %d read), %d errors",
+        time.monotonic() - start,
+        len(result.table),
+        result.reused,
+        result.read,
+        int(result.table["error"].ne("").sum()),
+    )
+    return 0
+
+
+def _generic_words() -> list[str]:
+    """Every keyword of the YAML (kick, exclusion and style words) counts as a generic word."""
+    import yaml
+
+    from kicklab.classify import STYLE_FILE
+
+    config = yaml.safe_load(STYLE_FILE.read_text(encoding="utf-8"))
+    words: list[str] = []
+    for key in ("strong", "loop", "roll", "fx", "exclude"):
+        words += config["kick"][key]
+    for group in config["kick"]["parts"].values():
+        words += group
+    for spec in config["styles"].values():
+        words += spec["keywords"]
+    return words
+
+
+def run_classify() -> int:
+    """Classify the cached scan and write ``classified.parquet`` plus the private report."""
+    from kicklab.anon import load_or_create_salt
+    from kicklab.classify import classify_library, load_rules
+    from kicklab.report import build_report
+
+    if not _outputs_outside_library():
+        return 2
+    private = private_dir()
+    scan_path = private / "scan.parquet"
+    if not scan_path.is_file():
+        LOG.error("no scan cache: run `kicklab scan` first")
+        return 2
+    rules = load_rules()
+    frame = classify_library(pd.read_parquet(scan_path), rules, load_or_create_salt(private))
+    frame.to_parquet(ensure_writable(private / "classified.parquet"), index=False)
+    other_path = private / "scan_other_files.json"
+    other = json.loads(other_path.read_text(encoding="utf-8")) if other_path.is_file() else {}
+    docs = private_docs_dir()
+    docs.mkdir(parents=True, exist_ok=True)
+    report = build_report(frame, other, sorted(rules.specificity, key=lambda n: (rules.family[n], n)))
+    ensure_writable(docs / "01_library_report.md").write_text(report, encoding="utf-8")
+    LOG.info("wrote classified.parquet and the private report")
+    return 0
+
+
+def run_analyze(args: argparse.Namespace) -> int:
+    """Analyse pending unique kicks in a process pool and log throughput."""
+    import random
+
+    from kicklab.analyze import pending_jobs, run_pool, select_jobs, to_jobs
+
+    root = library_root()
+    private = private_dir()
+    classified_path = private / "classified.parquet"
+    if root is None or not root.is_dir() or not classified_path.is_file():
+        LOG.error("library root or classified.parquet missing: run scan and classify first")
+        return 2
+    if not _outputs_outside_library():
+        return 2
+    classified = pd.read_parquet(classified_path)
+    unreadable = classified[classified["is_kick"] & classified["error"].ne("")]
+    for ident, error in zip(unreadable["id"], unreadable["error"], strict=True):
+        LOG.warning("unreadable at scan, not analysed: %s (%s)", ident, error)
+    selected = select_jobs(classified)
+    jobs = pending_jobs(to_jobs(selected), private, args.retry_failed)
+    LOG.info(
+        "%d unique kick contents selected, %d pending, %d unreadable at scan",
+        len(selected),
+        len(jobs),
+        len(unreadable),
+    )
+    if args.seed:
+        random.Random(args.seed).shuffle(jobs)
+    if args.limit:
+        jobs = jobs[: args.limit]
+    if not jobs:
+        return 0
+
+    def progress(done: int, total: int, elapsed: float) -> None:
+        rate = done / elapsed if elapsed else 0.0
+        LOG.info(
+            "analysed %d / %d (%.2f files/s, eta %.0f min)",
+            done,
+            total,
+            rate,
+            (total - done) / max(rate, 1e-9) / 60,
+        )
+
+    stats = run_pool(jobs, root, private, args.workers, use_pesto=not args.no_pesto, on_progress=progress)
+    LOG.info(
+        "analyze done: %d files, %d failed, %.0f s wall, %.2f files/s with %d workers",
+        stats["files"],
+        stats["failed"],
+        stats["wall_s"],
+        stats["files_per_s"],
+        args.workers,
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,5 +219,34 @@ def main(argv: list[str] | None = None) -> int:
         root = library_root()
         LOG.info("library root configured: %s", "yes" if root else "no")
         return 0
+    if args.command == "scan":
+        return run_scan(args.workers)
+    if args.command == "classify":
+        return run_classify()
+    if args.command == "analyze":
+        return run_analyze(args)
+    if args.command == "embed":
+        from kicklab.embed import run_embed
+
+        return run_embed()
+    if args.command == "targets":
+        from kicklab.targets import run_targets
+
+        return run_targets()
+    if args.command == "report":
+        from kicklab.analysis_report import run_report
+
+        return run_report(plots=not args.no_plots)
+    if args.command == "fetch-external":
+        from kicklab.external import run_fetch
+
+        return run_fetch()
+    if args.command == "extract-mix":
+        from kicklab.mixextract import run_extract
+
+        return run_extract()
+    if args.command in STUBS:
+        LOG.error("%s: not implemented yet", args.command)
+        return 2
     parser.print_help()
     return 0

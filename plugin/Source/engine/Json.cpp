@@ -177,6 +177,42 @@ private:
         return true;
     }
 
+    /// Strict UTF-8 (RFC 3629): copies the multi-byte sequence whose lead byte was just read.
+    /// Rejects stray continuation bytes, overlong forms (C0, C1, E0 80..9F, F0 80..8F), surrogates
+    /// (ED A0..BF), code points above U+10FFFF (F4 90.., F5..FF) and truncated sequences.
+    bool copyUtf8Sequence(std::string& s) {
+        const auto lead = static_cast<unsigned char>(t_[pos_ - 1]);
+        std::size_t extra = 0;
+        unsigned lo = 0x80, hi = 0xBF; // allowed range of the first continuation byte
+        if (lead >= 0xC2 && lead <= 0xDF) extra = 1;
+        else if (lead >= 0xE0 && lead <= 0xEF) {
+            extra = 2;
+            if (lead == 0xE0) lo = 0xA0;
+            if (lead == 0xED) hi = 0x9F;
+        } else if (lead >= 0xF0 && lead <= 0xF4) {
+            extra = 3;
+            if (lead == 0xF0) lo = 0x90;
+            if (lead == 0xF4) hi = 0x8F;
+        }
+        if (extra == 0 || pos_ + extra > t_.size()) {
+            --pos_;
+            err_ = "invalid UTF-8 in string";
+            return false;
+        }
+        for (std::size_t i = 0; i < extra; ++i) {
+            const auto b = static_cast<unsigned char>(t_[pos_ + i]);
+            if (b < (i == 0 ? lo : 0x80u) || b > (i == 0 ? hi : 0xBFu)) {
+                --pos_;
+                err_ = "invalid UTF-8 in string";
+                return false;
+            }
+        }
+        s += t_[pos_ - 1];
+        s.append(t_.substr(pos_, extra));
+        pos_ += extra;
+        return true;
+    }
+
     bool parseString(std::string& s) {
         ++pos_; // opening quote
         while (true) {
@@ -190,6 +226,10 @@ private:
                 --pos_;
                 err_ = "control character in string";
                 return false;
+            }
+            if (static_cast<unsigned char>(c) >= 0x80) {
+                if (!copyUtf8Sequence(s)) return false;
+                continue;
             }
             if (c != '\\') {
                 s += c;

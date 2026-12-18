@@ -9,7 +9,9 @@
 // never add oversampling filters, only their ADAA half-sample delays.
 //
 // Stage interface (same as NonlinearStage): reset() and process(float*, std::size_t); optional
-// prepare(double highRate, int highBlock), setOrder(AdaaOrder) and delayHalfSamples().
+// prepare(double highRate, int highBlock), setOrder(AdaaOrder) and delayHalfSamples(). A stage with
+// setOrder() also follows the ADAA order protocol (StageOrderProtocol: order() and limitOrder()),
+// and SubChain and Reprocess forward both, so a group's live cap reaches every pass (D-089, D-250).
 //
 // The pass count is structural, like the ADAA order: it changes the declared latency, so set it
 // before NonlinearStage::prepare() (off the audio thread). `shpX.passes` is an internal,
@@ -44,6 +46,19 @@ void setOrderIfAny(T& s, AdaaOrder order) noexcept {
     if constexpr (HasSetOrder<T>) s.setOrder(order);
 }
 template <typename T>
+void limitOrderIfAny(T& s, const OrderCapKey& key, AdaaOrder highest) noexcept {
+    if constexpr (HasSetOrder<T>) s.limitOrder(key, highest);
+}
+/// The order a stage runs, AdaaOrder::None for a stage without one.
+template <typename T>
+AdaaOrder orderOf(const T& s) noexcept {
+    if constexpr (HasSetOrder<T>)
+        return s.order();
+    else
+        return AdaaOrder::None;
+}
+inline AdaaOrder higher(AdaaOrder a, AdaaOrder b) noexcept { return a < b ? b : a; }
+template <typename T>
 void prepareIfAny(T& s, double highRate, int highBlock) {
     if constexpr (HasPrepare<T>) s.prepare(highRate, highBlock);
 }
@@ -60,10 +75,26 @@ int delayHalfSamplesOf(const T& s) noexcept {
 template <typename... Stages>
 class SubChain {
     static_assert(sizeof...(Stages) > 0, "SubChain needs at least one stage");
+    static_assert((StageOrderProtocol<Stages> && ...),
+                  "a SubChain stage with setOrder(AdaaOrder) also needs order() and limitOrder() (D-089)");
 
 public:
     void setOrder(AdaaOrder order) noexcept {
         forEach([order](auto& s) { reprocess_detail::setOrderIfAny(s, order); });
+    }
+    /// The group's cap, forwarded to every stage with an order (StageOrderProtocol).
+    void limitOrder(const OrderCapKey& key, AdaaOrder highest) noexcept {
+        forEach([&key, highest](auto& s) { reprocess_detail::limitOrderIfAny(s, key, highest); });
+    }
+    /// The highest order any stage runs (None when no stage has one).
+    [[nodiscard]] AdaaOrder order() const noexcept {
+        return std::apply(
+            [](const auto&... s) {
+                AdaaOrder o = AdaaOrder::None;
+                ((o = reprocess_detail::higher(o, reprocess_detail::orderOf(s))), ...);
+                return o;
+            },
+            stages_);
     }
     void prepare(double highRate, int highBlock) {
         forEach([highRate, highBlock](auto& s) { reprocess_detail::prepareIfAny(s, highRate, highBlock); });
@@ -99,6 +130,8 @@ private:
 
 template <typename Chain, std::size_t MaxPasses = 5>
 class Reprocess {
+    static_assert(StageOrderProtocol<Chain>, "a Reprocess chain with setOrder(AdaaOrder) also needs order() and limitOrder() (D-089)");
+
 public:
     static constexpr int kMaxPasses = static_cast<int>(MaxPasses);
 
@@ -108,6 +141,16 @@ public:
 
     void setOrder(AdaaOrder order) noexcept {
         for (auto& c : chains_) reprocess_detail::setOrderIfAny(c, order);
+    }
+    /// The group's cap, forwarded to every pass (active or not, so a later pass count keeps it).
+    void limitOrder(const OrderCapKey& key, AdaaOrder highest) noexcept {
+        for (auto& c : chains_) reprocess_detail::limitOrderIfAny(c, key, highest);
+    }
+    /// The highest order any pass runs (None when the chain has no ordered stage).
+    [[nodiscard]] AdaaOrder order() const noexcept {
+        AdaaOrder o = AdaaOrder::None;
+        for (const auto& c : chains_) o = reprocess_detail::higher(o, reprocess_detail::orderOf(c));
+        return o;
     }
     void prepare(double highRate, int highBlock) {
         for (auto& c : chains_) reprocess_detail::prepareIfAny(c, highRate, highBlock);

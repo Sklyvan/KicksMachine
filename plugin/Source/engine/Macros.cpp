@@ -9,7 +9,11 @@ namespace km::engine {
 
 void Macro::setName(std::string_view n) noexcept {
     nameBuf.fill('\0');
-    const std::size_t len = std::min(n.size(), kMacroNameLength);
+    std::size_t len = std::min(n.size(), kMacroNameLength);
+    // Never cut inside a UTF-8 sequence: step back over continuation bytes (10xxxxxx) so the cut
+    // falls before the lead byte of the sequence that does not fit.
+    if (len < n.size())
+        while (len > 0 && (static_cast<unsigned char>(n[len]) & 0xC0u) == 0x80u) --len;
     std::memcpy(nameBuf.data(), n.data(), len);
 }
 
@@ -30,7 +34,7 @@ float macroTargetValue(const MacroTarget& t, float m) noexcept {
     return static_cast<float>(static_cast<double>(t.from) + static_cast<double>(t.to - t.from) * s);
 }
 
-void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept {
+void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME {
     effective = base;
     const auto& reg = ParamRegistry::instance();
     // Parameters that already received a mapping in this pass (the first sets, later ones add).

@@ -12,7 +12,7 @@
 
 namespace km::engine {
 
-void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept {
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept KM_REALTIME {
     const auto& reg = ParamRegistry::instance();
     std::uint32_t n = 0;
     auto put = [&](std::int64_t w) { out.data[n++] = w; };
@@ -21,7 +21,7 @@ void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, Rende
     put(kParamSchemaVersion);
     put(ctx.note);
     put(std::llround(ctx.sampleRate * 1000.0));
-    put(ctx.quality);
+    put(qualityKeyWord(ctx.quality));
     put(velocityAffectsTimbre(effective) ? velocityBucket(ctx.velocity, effective.getInt(pid::kVelBuckets)) : -1);
     put(usesTempo(effective) ? bpmKeyWord(ctx.bpm) : -1);
     put(static_cast<std::int64_t>(ctx.curvesHash));

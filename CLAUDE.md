@@ -24,7 +24,7 @@ tools\.venv\Scripts\python.exe -m kicklab --help
 tools\.venv\Scripts\python.exe scripts\privacy_scan.py --all
 build\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav
 ```
-No local MSVC yet: the plugin builds only in CI. DSP core, engine, tests and benchmarks build locally with the portable clang in `.toolchains/` (skill `juce-cmake-build`):
+MSVC (Build Tools 2022, cl 19.44) is installed: `build.ps1` builds the plugin locally. The portable clang in `.toolchains/` stays for quick DSP-only builds and benchmarks (skill `juce-cmake-build`):
 ```powershell
 $tc = (Get-ChildItem .toolchains -Directory | Select-Object -First 1).FullName
 $env:Path = "$tc\bin;" + (Resolve-Path tools/.venv/Scripts).Path + ";" + $env:Path
@@ -56,7 +56,11 @@ Push a branch, open a PR, watch with `gh pr checks --watch`. The repo uses SHA-2
 1. `pwd` is the repo root. Read `docs/PROGRESS.md`, then `git log --oneline -20`.
 2. Run `.\scripts\init.ps1`.
 3. Pick the highest-priority feature with `passes: false` whose dependencies pass (phase order P0 to P8).
-4. One feature per iteration: planner contract (`docs/contracts/<id>.md`), failing tests, implement, review, evaluate, commit, update progress.
+4. One feature per iteration: planner contract (`docs/contracts/<id>.md`), failing tests, implement, review, evaluate, commit, update progress (D-226):
+   - test-engineer writes the acceptance tests first, with adversarial fixtures not shaped like the design.
+   - Implementer runs a break-it pass with reviewer-style probes before requesting review.
+   - 1 to 3 features per PR, merged as soon as they pass.
+   - At most 3 review rounds, then the conservative fallback plus a BLOCKERS entry.
 5. Max 3 parallel worktrees. Worktrees branch from `main`. Orchestrator merges explicitly after evaluator pass + green CI.
 
 ## Skills (`.claude/skills/`)

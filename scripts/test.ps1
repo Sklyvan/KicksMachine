@@ -8,6 +8,8 @@
 param([switch]$Full, [switch]$SkipCpp)
 . "$PSScriptRoot\_common.ps1"
 Initialize-Venv
+# This script collects failures by exit code; stderr output from the tools must not abort it.
+$ErrorActionPreference = 'Continue'
 $failed = @()
 
 Write-Step 'Privacy scan'

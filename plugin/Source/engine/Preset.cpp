@@ -3,11 +3,13 @@
 #include "engine/Json.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cctype>
 #include <span>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <system_error>
 
 namespace km::engine {
@@ -16,7 +18,9 @@ namespace {
 
 using json::Value;
 
-constexpr std::size_t kMaxPresetBytes = 4u << 20;
+// A canonical preset is some tens of KB (checked in test_break_it); 1 MiB leaves a wide margin and
+// bounds the parse time of junk input (D-237).
+constexpr std::size_t kMaxPresetBytes = 1u << 20;
 constexpr std::size_t kMaxTextLength = 1024;
 constexpr std::size_t kMaxOpaqueRun = 200;
 
@@ -97,6 +101,12 @@ void readMetadata(const Value& meta, PresetMetadata& out, std::vector<std::strin
         if (!known(kMetaFields, meta.keyAt(i))) warnings.push_back("unknown metadata field '" + meta.keyAt(i) + "' ignored");
 }
 
+/// double to float without the undefined behaviour of an out-of-range conversion (1e300 in a file).
+float toFloatSaturating(double d) noexcept {
+    constexpr double kMax = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(d, -kMax, kMax));
+}
+
 void readParam(const ParamSpec& spec, std::size_t index, const Value& v, ParamValues& values,
                std::vector<std::string>& warnings) {
     auto setChecked = [&](float x) {
@@ -107,11 +117,11 @@ void readParam(const ParamSpec& spec, std::size_t index, const Value& v, ParamVa
     switch (spec.type) {
     case ParamType::Float:
     case ParamType::Int:
-        if (v.isNumber()) return setChecked(static_cast<float>(v.asNumber()));
+        if (v.isNumber()) return setChecked(toFloatSaturating(v.asNumber()));
         break;
     case ParamType::Bool:
         if (v.isBool()) return values.setAt(index, v.asBool() ? 1.0f : 0.0f);
-        if (v.isNumber()) return setChecked(static_cast<float>(v.asNumber()));
+        if (v.isNumber()) return setChecked(toFloatSaturating(v.asNumber()));
         break;
     case ParamType::Choice:
         if (v.isString()) {
@@ -120,7 +130,7 @@ void readParam(const ParamSpec& spec, std::size_t index, const Value& v, ParamVa
             warnings.push_back("parameter '" + spec.key + "' has unknown choice '" + v.asString() + "'; default used");
             return;
         }
-        if (v.isNumber()) return setChecked(static_cast<float>(v.asNumber()));
+        if (v.isNumber()) return setChecked(toFloatSaturating(v.asNumber()));
         break;
     }
     warnings.push_back("parameter '" + spec.key + "' has the wrong type; default used");
@@ -148,7 +158,13 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                 const Value* p = tv.isObject() ? tv.get("param") : nullptr;
                 const ParamSpec* spec = nullptr;
                 if (p && p->isString()) spec = reg.find(p->asString());
-                else if (p && p->isNumber()) spec = reg.find(static_cast<ParamId>(p->asNumber()));
+                else if (p && p->isNumber()) {
+                    // Only a whole number inside the ID range is an ID: the cast of anything else is
+                    // undefined (1e300) or silently another parameter (4294972948, 5652.9).
+                    const double d = p->asNumber();
+                    if (d >= 0.0 && d <= static_cast<double>(kMaxParamId) && d == std::floor(d))
+                        spec = reg.find(static_cast<ParamId>(d));
+                }
                 if (!spec || !spec->automatable || isMacroParam(spec->id)) {
                     warnings.push_back("macro '" + std::string(macro.name()) + "' target " + std::to_string(t + 1) +
                                        " is not an automatable parameter; skipped");
@@ -156,7 +172,7 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                 }
                 auto num = [&](const char* k, float def) {
                     const Value* x = tv.get(k);
-                    return x && x->isNumber() ? static_cast<float>(x->asNumber()) : def;
+                    return x && x->isNumber() ? toFloatSaturating(x->asNumber()) : def;
                 };
                 MacroTarget target{spec->id, num("from", spec->min), num("to", spec->max), num("curve", 0.0f)};
                 const MacroTarget clamped{target.param, std::clamp(target.from, spec->min, spec->max),
@@ -194,8 +210,8 @@ void readCurves(const Value& curves, CurveSet& out, std::vector<std::string>& wa
             const auto& e = arr.at(p);
             ok = e.isArray() && e.size() == 3 && e.at(0).isNumber() && e.at(1).isNumber() && e.at(2).isNumber();
             if (ok)
-                pts[p] = {static_cast<float>(e.at(0).asNumber()), static_cast<float>(e.at(1).asNumber()),
-                          static_cast<float>(e.at(2).asNumber())};
+                pts[p] = {toFloatSaturating(e.at(0).asNumber()), toFloatSaturating(e.at(1).asNumber()),
+                          toFloatSaturating(e.at(2).asNumber())};
         }
         if (!ok || !out.set(group, std::span<const CurvePoint>(pts.data(), arr.size())))
             warnings.push_back("curve '" + key +
@@ -240,7 +256,7 @@ bool validatePresetText(const Preset& preset, std::string& error) {
 PresetResult loadPreset(std::string_view jsonText, Preset& out) {
     PresetResult r;
     if (jsonText.size() > kMaxPresetBytes) {
-        r.error = "preset larger than 4 MB";
+        r.error = "preset larger than 1 MB";
         return r;
     }
     Value root;
@@ -264,7 +280,9 @@ PresetResult loadPreset(std::string_view jsonText, Preset& out) {
         w.push_back("missing \"format\"; assuming a KicksMachine preset");
     }
     if (const auto* v = root.get("schema_version"); v && v->isNumber()) {
-        if (v->asNumber() > kParamSchemaVersion)
+        if (!(v->asNumber() >= 1.0) || v->asNumber() != std::floor(v->asNumber()))
+            w.push_back("preset schema_version " + json::formatNumber(v->asNumber()) + " is not a version number; assuming 1");
+        else if (v->asNumber() > kParamSchemaVersion)
             w.push_back("preset schema_version " + json::formatNumber(v->asNumber()) +
                         " is newer than this build; unknown parameters are ignored");
     } else {
@@ -394,7 +412,7 @@ PresetResult loadPresetFile(const std::filesystem::path& path, Preset& out) {
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
     if (ec || size > kMaxPresetBytes) {
-        r.error = ec ? "cannot read preset file" : "preset larger than 4 MB";
+        r.error = ec ? "cannot read preset file" : "preset larger than 1 MB";
         return r;
     }
     std::ifstream f(path, std::ios::binary);

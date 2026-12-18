@@ -5,6 +5,8 @@
 // deferred frees; the reader always sees a complete snapshot and the newest one published.
 // Used to hand loaded presets and parameter snapshots to the audio thread (P3-PRE-001).
 
+#include "dsp/Realtime.h"
+
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -24,7 +26,7 @@ public:
     }
 
     /// Consumer side: true when a newer snapshot was taken into readBuffer().
-    bool acquire() noexcept {
+    bool acquire() noexcept KM_REALTIME {
         if (!(middle_.load(std::memory_order_relaxed) & kDirty)) return false;
         const auto prev = middle_.exchange(read_, std::memory_order_acq_rel);
         read_ = prev & kIndexMask;
@@ -32,10 +34,10 @@ public:
     }
 
     /// Consumer side: true when a snapshot is waiting (does not take it).
-    [[nodiscard]] bool hasNew() const noexcept { return (middle_.load(std::memory_order_acquire) & kDirty) != 0; }
+    [[nodiscard]] bool hasNew() const noexcept KM_REALTIME { return (middle_.load(std::memory_order_acquire) & kDirty) != 0; }
 
     /// Consumer side: the current snapshot.
-    [[nodiscard]] const T& readBuffer() const noexcept { return slots_[read_]; }
+    [[nodiscard]] const T& readBuffer() const noexcept KM_REALTIME { return slots_[read_]; }
 
 private:
     static constexpr std::uint8_t kDirty = 0x4;

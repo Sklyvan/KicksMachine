@@ -146,6 +146,7 @@ inline constexpr std::uint32_t kFxRoute = 1;
 inline constexpr std::uint32_t kFxPosition = 20; ///< schema v2: order inside the route's chain
 inline constexpr std::uint32_t kBusClipDrive = 2;
 inline constexpr std::uint32_t kBusClipCeiling = 3;
+inline constexpr std::uint32_t kOutDcHz = 3; ///< Fx::Output: DC blocker cutoff (5 to 10 Hz)
 
 } // namespace pid
 } // namespace km::engine

@@ -20,12 +20,10 @@ if (-not (Import-MsvcEnv)) {
     exit 3
 }
 
-$plugin = if ($DspOnly) { 'OFF' } else { 'ON' }
-$bench = if ($Bench) { 'ON' } else { 'OFF' }
-$py = if ($Python) { 'ON' } else { 'OFF' }
-Write-Step "Configuring ($Config, plugin=$plugin, bench=$bench, python=$py)"
-& cmake -S $RepoRoot -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DKM_BUILD_PLUGIN=$plugin" "-DKM_BUILD_BENCH=$bench" "-DKM_BUILD_PYTHON=$py" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
-if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+$pluginFlag = if ($DspOnly) { 'OFF' } else { 'ON' }
+$benchFlag = if ($Bench) { 'ON' } else { 'OFF' }
+$pyFlag = if ($Python) { 'ON' } else { 'OFF' }
+Write-Step "Configuring ($Config, plugin=$pluginFlag, bench=$benchFlag, python=$pyFlag)"
+Invoke-Native 'CMake configure' { & cmake -S $RepoRoot -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DKM_BUILD_PLUGIN=$pluginFlag" "-DKM_BUILD_BENCH=$benchFlag" "-DKM_BUILD_PYTHON=$pyFlag" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl }
 Write-Step 'Building'
-& cmake --build $BuildDir --parallel
-if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+Invoke-Native 'Build' { & cmake --build $BuildDir --parallel }

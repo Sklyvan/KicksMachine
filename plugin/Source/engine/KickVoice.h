@@ -19,12 +19,18 @@
 // amplitude envelope has finished and the output has settled below -120 dBFS. Finished layers are
 // skipped; an idle voice writes zeros and does no layer work.
 //
-// Retrigger: the voice owns two render cores (layers, clip chains, DC blocker). A note-on while the
-// current core sounds starts the new kick on the other core; process() keeps rendering the old core
-// for voice.declickMs (2 to 5 ms) and crossfades, so a note-on never renders audio up front. A
-// note-on during a running crossfade keeps the louder-weighted of the two kicks, fading it out from
-// its current weight, and reuses the other core. That kick (at most half weight) is dropped; its
-// last output value is ramped to zero over the declick time (residual fade), so nothing steps.
+// Retrigger: the voice owns kNumCores render cores (layers, clip chains, DC blocker). A note-on
+// while a core sounds starts the new kick on a free core; process() keeps rendering the old cores
+// for voice.declickMs (2 to 5 ms) on a linear weight ramp from their current weight to zero while
+// the new core ramps from zero to one, so a note-on never renders audio up front. A note-on during
+// a running crossfade starts another core: a core that was fading in turns around and fades out
+// from the weight it has reached, a core already fading out keeps its schedule, so no weight ever
+// jumps (D-235). A core that has not emitted a sample when the next note-on arrives (two note-ons
+// on one timestamp) is dropped, so the result is the second note alone. A core already fading
+// out keeps its schedule unless declickMs changed in between: then it restarts from its current
+// weight over the new length, which keeps the weights adding up to one. Only with all
+// cores busy is the quietest one dropped, which with kNumCores = 3 takes a third retrigger
+// inside one fade; its step is its weight times its signal.
 //
 // Output: process() clamps the playback output to kSafetyCeiling, a runaway guard far above the
 // legal range (the true-peak output clipper, BRIEF 6.1, will own the legal ceiling).
@@ -36,15 +42,22 @@
 // Envelope times are stretched by the ratio in the base render, so timing is note-independent.
 // The live kernel serves Eco, Live and LiveHq, the reference kernel serves Reference. Live
 // varispeed spans -24 to +12 semitones, reference -24 to +24; beyond that the base note moves (D-083).
+// Steady blocks (one core, no fade) also do some of the current core's future repitch work
+// (prefetch, output unchanged), so a core has little repitch work left when a note-on fades it out
+// (D-084, D-248).
 //
 // Punch retrigger (P3-DSP-022, D-081): up to 8 extra punch hits at k * retrig.offsetBeats with
 // retrig.level and retrig.pitch, each an independent punch instance (repitched like the punch).
+// Every render core has its own hits and its own shared-hit history (D-084, D-110, D-248), so a
+// retrigger crossfade with three sounding cores keeps each core's hits exact.
 //
 // Scope: shaper groups, EQ bells, lanes and effects are defined in the registry and rendered by
-// their DSP blocks as they land (PR #7, PR #8); not processed here yet.
+// their DSP blocks as they land (P3 parallel work); not processed here yet.
 //
 // Real-time: prepare() allocates and touches the registry (call it off the audio thread); afterwards
-// setParams, setTempo, noteOn, processTimbre and process are allocation- and lock-free. setParams
+// setParams, setTempo, noteOn, reset, processTimbre and process are allocation- and lock-free, hold
+// the FTZ/DAZ guard for the whole call (noteOn's latency priming included, D-154) and are marked
+// KM_REALTIME (RTSan, D-232). setParams
 // walks every parameter (a few microseconds): call it when parameters change or at note-on, never
 // per block. Fixed 32-sample sub-blocks make the output independent of the host block size.
 
@@ -52,6 +65,7 @@
 #include "dsp/Envelope.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
+#include "dsp/Realtime.h"
 #include "dsp/Repitch.h"
 #include "dsp/Shapers.h"
 #include "engine/ParamValues.h"
@@ -74,36 +88,46 @@ public:
     static constexpr double kMaxDeclickSeconds = 0.005;
     static constexpr float kIdleLevel = 1e-6f;       ///< -120 dBFS: below this a finished voice is idle
     static constexpr float kHqDriveThresholdDb = 3.0f;
+    static constexpr std::size_t kNumCores = 3;
+    /// Bus peak (linear) up to which the bus clipper is judged as if the layer sum were full scale:
+    /// the default kick sums to 1.71 (punch 0 dB, tail -3 dB). Above it the clipper's input peak
+    /// counts, in units of this allowance (D-236).
+    static constexpr double kBusPeakAllowance = 2.0;
 
     /// Allocates (oversamplers, crossfade buffer). Call off the audio thread.
     void prepare(double sampleRate, int maxBlock, dsp::RenderQuality quality = dsp::RenderQuality::Live);
-    void reset() noexcept;
+    void reset() noexcept KM_REALTIME;
 
     /// Parameter snapshot (effective values, after macros) for the next note-on. Values are
     /// quantised to their display resolution, matching the render cache key. Change-only call.
-    void setParams(const ParamValues& values) noexcept;
+    void setParams(const ParamValues& values) noexcept KM_REALTIME;
     /// Host tempo, quantised exactly like the render cache key (quantiseBpm).
-    void setTempo(double bpm) noexcept;
+    void setTempo(double bpm) noexcept KM_REALTIME;
 
-    void noteOn(int midiNote, int velocity) noexcept;
+    void noteOn(int midiNote, int velocity) noexcept KM_REALTIME;
 
     /// The cacheable render of the current note (before velocity and master gain, no crossfade, no
-    /// clamp). Any n.
-    void processTimbre(float* out, std::size_t n) noexcept;
+    /// clamp). Any n. It ignores a pending crossfade and drops the cores of earlier notes.
+    void processTimbre(float* out, std::size_t n) noexcept KM_REALTIME;
     /// Playback output: processTimbre() times playbackGain(), the retrigger crossfade, then the
     /// runaway clamp.
-    void process(float* out, std::size_t n) noexcept;
+    void process(float* out, std::size_t n) noexcept KM_REALTIME;
 
     [[nodiscard]] float playbackGain() const noexcept { return playbackGain_; }
     [[nodiscard]] int timbreBucket() const noexcept { return bucket_; }
-    /// True while the current note sounds or a crossfade is running.
+    /// True while the current note sounds or an older one is still fading out.
     [[nodiscard]] bool isActive() const noexcept {
-        return cores_[cur_].active || fadePos_ < fadeLen_ || residualLeft_ > 0;
+        for (const auto& c : cores_)
+            if (c.active) return true;
+        return false;
     }
     /// Layers of the current note still computing (enabled, envelope not finished); 0 when idle.
     [[nodiscard]] int activeLayerCount() const noexcept;
     /// Oversampling factor of the bus clipper chosen at the last note-on.
     [[nodiscard]] int clipOversampling() const noexcept;
+    /// The clipper stage's own live quality verdict for the drive and bus peak of the last note-on
+    /// (NonlinearStage::liveQuality(busLevel)); the voice's 4x / 8x choice is this verdict (D-232, D-236).
+    [[nodiscard]] dsp::RenderQuality clipLiveQuality() const noexcept;
     /// Diagnostics: 32-sample sub-blocks rendered so far, all cores (tests the no-spike note-on).
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return subBlocks_; }
     /// Diagnostics: base-note samples the current note's repitch streams have rendered so far.
@@ -152,7 +176,7 @@ private:
         float hpG = 0.0f, lpG = 1.0f, hpS = 0.0f, lpS = 0.0f;
         dsp::Envelope amp;
     };
-    /// Everything one sounding kick needs. Two of them make the retrigger crossfade.
+    /// Everything one sounding kick needs. kNumCores of them make the retrigger crossfade.
     struct Core {
         std::array<LayerInst, pid::kNumOscLayers> layers{};
         std::array<LayerInst, kMaxRetriggers> hits{}; ///< punch retrigger hits
@@ -166,6 +190,14 @@ private:
         bool fracOn = false;
         float fracA = 0.0f, fracX1 = 0.0f, fracY1 = 0.0f;
         bool active = false;
+        // Crossfade weight (D-235): Steady 1; In (k + 1) / (fadeLen + 1) for sample k; Out
+        // startWeight x (1 - that); after fadeLen samples an Out core is off.
+        enum class Fade : std::uint8_t { Steady, In, Out } fade = Fade::Steady;
+        std::size_t fadePos = 0, fadeLen = 0;
+        float startWeight = 1.0f;
+        bool emitted = false;      ///< process() has taken at least one sample from this core
+        float playbackGain = 1.0f; ///< velocity and master gain of this core's note
+        float busLevel = 1.0f;     ///< bus peak the clipper verdict was made for
         std::int64_t layerPos = 0;  ///< layer-time index of the next sub-block (0 at note-on)
         std::int64_t renderPos = 0; ///< output-time index of the next rendered sample (negative while priming)
         std::int64_t lengthSamples = 0;
@@ -187,52 +219,47 @@ private:
         const ClipChain& clip() const noexcept { return hq ? clipHq : clipMain; }
     };
 
-    void configureAmp(dsp::Envelope& env, pid::Layer l, double timeScale) const noexcept;
+    void configureAmp(dsp::Envelope& env, pid::Layer l, double timeScale) const noexcept KM_REALTIME;
     /// Sets up one oscillator instance; returns its end in output seconds after its start.
     double startInstance(LayerInst& L, pid::Layer l, int midiNote, double extraSemis, float gainMul,
-                         std::int64_t startAt) noexcept;
-    void startCore(Core& c, int midiNote, int velocity) noexcept;
-    void resetCore(Core& c) noexcept;
-    void renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept;
+                         std::int64_t startAt) noexcept KM_REALTIME;
+    /// Weight of the last sample this core emitted (what a new note-on turns around from).
+    [[nodiscard]] static float currentWeight(const Core& c) noexcept KM_REALTIME;
+    /// Index of a core for a new note: a free one, else the quietest of the others.
+    [[nodiscard]] std::size_t acquireCore() noexcept KM_REALTIME;
+    void dropFades() noexcept KM_REALTIME;
+    void startCore(Core& c, int midiNote, int velocity) noexcept KM_REALTIME;
+    void resetCore(Core& c) noexcept KM_REALTIME;
+    void renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept KM_REALTIME;
     /// Adds the instance's next len samples (len <= kSubBlock) into out; returns false once it has
     /// finished for good. The rendered samples stay in instBuf_[0, instLen_), placed at out + instOff_.
-    bool renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept;
+    bool renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept KM_REALTIME;
     /// Shared hit: adds hits[0]'s recorded output, delayed to H's start; same result and return
     /// value as renderInstance(H, ...) would give.
-    bool addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept;
+    bool addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept KM_REALTIME;
     /// Renders the core's next n samples, n <= kSubBlock and never across a 32-sample boundary of
     /// layer time (shorter only around the end of the latency priming).
-    void renderSubBlock(Core& c, float* out, std::size_t n = kSubBlock) noexcept;
+    void renderSubBlock(Core& c, float* out, std::size_t n = kSubBlock) noexcept KM_REALTIME;
     /// True once the instance can no longer contribute (envelope done and, repitched, read past).
-    [[nodiscard]] bool instanceDone(const LayerInst& L) const noexcept;
-    void renderCore(Core& c, float* out, std::size_t n) noexcept;
+    [[nodiscard]] bool instanceDone(const LayerInst& L) const noexcept KM_REALTIME;
+    void renderCore(Core& c, float* out, std::size_t n) noexcept KM_REALTIME;
     /// Repitch work ahead of need on the core's sounding instances (output unchanged, D-084).
-    void prefetchCore(Core& c, std::size_t n) noexcept;
+    void prefetchCore(Core& c, std::size_t n) noexcept KM_REALTIME;
 
     ParamValues params_;
     double sampleRate_ = 48000.0;
     double bpm_ = 150.0;
     dsp::RenderQuality quality_ = dsp::RenderQuality::Live;
     const dsp::SincKernel* kernel_ = nullptr;
-    std::array<Core, 2> cores_{};
+    std::array<Core, kNumCores> cores_{};
     std::size_t cur_ = 0;
     float playbackGain_ = 1.0f;
-    float oldGain_ = 1.0f;
     int bucket_ = 0;
     double endFadeSamples_ = 240.0;
     std::uint64_t subBlocks_ = 0;
     bool sharedHits_ = true;
 
-    std::vector<float> fadeBuf_; ///< old core's output for the current process() call; sized in prepare()
-    std::size_t fadeLen_ = 0;
-    std::size_t fadePos_ = 0;
-    float lastNewOut_ = 0.0f; ///< last crossfade sample: weighted contribution of the current core
-    float lastOldOut_ = 0.0f; ///< last crossfade sample: weighted contribution of the old core
-    // Residual fade: the last output value of a kick dropped by a third note-on, ramped linearly to
-    // zero over the declick time so the drop is continuous.
-    float residual_ = 0.0f;
-    float residualStep_ = 0.0f;
-    std::size_t residualLeft_ = 0;
+    std::vector<float> fadeBuf_; ///< one core's output for a chunk of process(); sized in prepare()
 
     std::array<float, kSubBlock> pitchBuf_{};
     std::array<float, kSubBlock> ampBuf_{};

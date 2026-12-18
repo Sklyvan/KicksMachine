@@ -2,9 +2,9 @@
 
 Actions that need your administrator rights, credentials or ears. Everything else continues without you.
 
-## 1. Install the C++ toolchain (admin, unblocks local C++ builds)
+## 1. Install the C++ toolchain (admin, unblocks local C++ builds): DONE
 
-Run in an elevated PowerShell (Run as administrator):
+Done on 2026-12-02: Build Tools 2022 17.14 (MSVC 19.44). `.\scripts\build.ps1 -Config Release` builds the VST3 and the standalone app locally. Kept for reference, the command was (elevated PowerShell):
 
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --add Microsoft.VisualStudio.Component.VC.CMake.Project --includeRecommended"
@@ -45,6 +45,19 @@ You review by ear after the build is done. Start with `docs/LISTENING_TODO.md` (
 
 The pineapple-banana mascot is a vector placeholder in `plugin/Resources/mascot.svg`. Replace that one file with the real artwork (SVG preferred, same name).
 
-## 6. Quiet machine for a reference benchmark run (optional, when asked)
+## 6. FYI, no action: stacked saturators have a lower maximum drive (D-190, tightened by D-210 to D-214)
+
+When a sound chain puts two distortion stages in one oversampled block, the engine accepts that chain only in a narrower set of cases than before. In software terms: the validator `checkLayout()` got stricter, and a chain it rejects is either refused or has its drive knobs capped until it passes. A stage "counts" only when it is actually distorting (a clipper that never clips is transparent and does not count), and a stage alone in its block is not affected by any of this.
+
+- Two stages that both distort: allowed only when both are plain saturators (curves that only flatten the signal: hard clip, tanh, cubic, overdrive, atan, algebraic, the waveshaper curves, diode, half-sine, inflator), up to an effective drive of 3.25 (about +10 dB) each. The effective drive is drive knob x the steepest slope of the curve, and each stage is judged as if a full-scale signal reached it, so a quiet first stage no longer buys the second one extra drive. An overdrive curve (4 times steeper at zero) reaches the limit at a drive knob of about 0.8.
+- A wavefolder, a sine fold, a bitcrusher or a hand-drawn curve cannot share a block with a second distorting stage at all. Their aliasing does not depend on the drive in a way the validator can bound: measured chains of this kind read as bad as -31 dBFS against the -80 dBFS limit while the previous rule accepted them. Each of them still works alone in its block.
+- Two hard-cornered clippers (hard clip, the waveshaper's hard-clip curve, the inflator below 100 % effect) cannot both distort in one block. One of them next to a smooth saturator is fine.
+- Both stages must run the offline (reference) anti-aliasing at its second order. A stage pinned to a lower order, for example one inside a feedback loop, cannot be paired.
+- Three or more distorting stages in one block: not allowed (unchanged since D-190).
+
+Why: every accepted chain must pass two hard requirements at once. Quality: aliasing in the kick band at least 3 dB under the -80 dBFS limit (worst accepted chain now -90.6 dBFS, measured over about 30,000 probe points and more than 600 points that run in CI). Speed: an offline 2 s kick render must fit the 120 ms share of the 150 ms budget (the costliest accepted chain measured reads 111 ms on a nearly idle machine). The old allowance for heavier chains needed 16x oversampling, which costs 148 to 217 ms per kick, over that budget.
+
+If you later decide the offline render budget can be larger (for example 250 ms instead of 150 ms per 2 s kick), heavier stacked chains could come back with 16x oversampling. That is a budget decision for you; nothing is needed now.
+## 7. Quiet machine for a reference benchmark run (optional, when asked)
 
 The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict (no other process above about 2% of a core). During the round-5 measurements a background desktop utility held about one core. Before a reference benchmark run, close background applications that use CPU (check Task Manager, sorted by CPU) and restart them afterwards. Agents never stop your processes themselves.

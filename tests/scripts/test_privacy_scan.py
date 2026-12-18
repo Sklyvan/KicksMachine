@@ -96,3 +96,226 @@ def test_private_file_name_in_path_blocked() -> None:
     assert "private-name" in rules(
         ps.scan_file("docs/zaag kick 07 f#.wav.md", b"ok", None, DENY)
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/private/01_library_report.md",
+        "data/private/classified.parquet",
+        "data/private/scan.parquet",
+        "data/private/id_map.parquet",
+        "data/private/id_salt.txt",
+        "data/private/privacy_denylist.txt",
+    ],
+)
+def test_private_report_path_is_git_ignored(path: str) -> None:
+    """Every file `kicklab scan` and `kicklab classify` write must be covered by .gitignore."""
+    import subprocess
+
+    result = subprocess.run(
+        ["git", "check-ignore", "--quiet", path],
+        cwd=SCRIPT.parents[1],
+        check=False,
+        capture_output=True,
+    )
+    assert result.returncode == 0, f"{path} is not git-ignored"
+
+
+# --- id_map relative paths (P2-PRV-002) ---------------------------------------------------------
+
+SYNTH_RELPATHS = [
+    "Alpha Pack/Sub Folder/Gamma Tone 12.wav",
+    "Delta Pack/Epsilon Hit 3.wav",
+    "loose file in root.wav",  # no folder: synthetic test names like this must not trigger
+    "a/b.wav",  # too short to be a meaningful needle
+]
+
+
+@pytest.fixture
+def idmap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    import pandas as pd
+
+    path = tmp_path / "id_map.parquet"
+    ids = [f"ref_{i:06d}" for i in range(len(SYNTH_RELPATHS))]
+    pd.DataFrame({"id": ids, "relpath": SYNTH_RELPATHS}).to_parquet(path)
+    monkeypatch.setattr(ps, "IDMAP_FILE", path)
+    return path
+
+
+def test_id_map_relpath_in_text_is_blocked(idmap: Path) -> None:
+    index = ps.load_relpath_index()
+    assert index is not None
+    for text in (
+        "see Alpha Pack/Sub Folder/Gamma Tone 12.wav for details",
+        "ALPHA PACK\\SUB FOLDER\\GAMMA TONE 12.WAV",  # other separators and case
+        "x" * 5000
+        + "delta pack/epsilon hit 3.wav"
+        + "y" * 5000,  # deep inside a long text
+    ):
+        found = ps.scan_text(text, "x", None, [], relpaths=index)
+        assert "id-map-path" in rules(found), text
+        assert all(
+            "alpha pack" not in str(f).lower() for f in found
+        )  # the name is not echoed
+
+
+def test_id_map_ignores_names_without_folder_and_unrelated_text(idmap: Path) -> None:
+    index = ps.load_relpath_index()
+    for text in (
+        "loose file in root.wav",
+        "a/b.wav",
+        "Alpha Pack and Gamma Tone 12.wav separately",
+        "",
+    ):
+        assert ps.scan_text(text, "x", None, [], relpaths=index) == [], text
+
+
+def test_id_map_absent_file_means_no_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ps, "IDMAP_FILE", tmp_path / "missing.parquet")
+    assert ps.load_relpath_index() is None
+    assert ps.scan_text("Alpha Pack/Sub Folder/Gamma Tone 12.wav", "x", None, []) == []
+
+
+def test_id_map_without_pyarrow_fails_closed(
+    idmap: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_pyarrow(path: Path) -> list[str]:
+        raise ImportError("No module named 'pyarrow'")
+
+    monkeypatch.setattr(ps, "_read_idmap_relpaths", no_pyarrow)
+    with pytest.raises(ps.IdMapUnavailableError):
+        ps.load_relpath_index()
+    assert (
+        ps.main(["--files", "README.md"]) == 1
+    )  # exit 1 with a clear message, never a silent pass
+
+
+def test_id_map_path_in_file_content_and_file_name_blocked(idmap: Path) -> None:
+    index = ps.load_relpath_index()
+    data = b"copied from Delta Pack/Epsilon Hit 3.wav"
+    assert "id-map-path" in rules(
+        ps.scan_file("docs/note.md", data, None, [], relpaths=index)
+    )
+    name = "docs/Alpha Pack/Sub Folder/Gamma Tone 12.wav.md"
+    assert "id-map-path" in rules(ps.scan_file(name, b"ok", None, [], relpaths=index))
+
+
+def test_id_map_index_is_fast_on_a_large_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    import pandas as pd
+
+    rels = [f"Pack {i % 900}/Sub {i % 7}/Item number {i}.wav" for i in range(60000)]
+    path = tmp_path / "id_map.parquet"
+    ids = [f"ref_{i:06d}" for i in range(len(rels))]
+    pd.DataFrame({"id": ids, "relpath": rels}).to_parquet(path)
+    monkeypatch.setattr(ps, "IDMAP_FILE", path)
+    start = time.perf_counter()
+    index = ps.load_relpath_index()
+    text = "some ordinary documentation text with no paths. " * 20000  # about 1 MB
+    assert ps.scan_text(text, "x", None, [], relpaths=index) == []
+    hit = ps.scan_text(
+        text + "pack 5/sub 5/item number 5.wav", "x", None, [], relpaths=index
+    )
+    assert "id-map-path" in rules(hit)
+    assert time.perf_counter() - start < 10
+
+
+def _png(*chunks: tuple[bytes, bytes]) -> bytes:
+    """A 1x1 grey PNG with extra chunks (type, body) placed before the image data."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = zlib.crc32(kind + body) & 0xFFFFFFFF
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
+
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)
+    image = zlib.compress(b"\x00\x80")
+    extra = b"".join(chunk(kind, body) for kind, body in chunks)
+    return (
+        ps.PNG_SIGNATURE
+        + chunk(b"IHDR", header)
+        + extra
+        + chunk(b"IDAT", image)
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_clean_png_passes() -> None:
+    assert ps.scan_file("docs/img/a.png", _png(), None, DENY) == []
+    assert ps.png_text_chunks(_png()) == []
+
+
+def test_png_text_chunk_with_a_pack_name_is_flagged_uncompressed() -> None:
+    blob = _png((b"tEXt", b"Comment\x00from Fake Pack Name Vol 3"))
+    assert [k for k, _ in ps.png_text_chunks(blob)] == ["tEXt"]
+    found = ps.scan_file("docs/img/a.png", blob, None, DENY)
+    assert found and all(
+        f.rule.startswith(("private-name", "png-text-private-name")) for f in found
+    )
+
+
+def test_png_text_chunk_with_a_pack_name_is_flagged_when_compressed() -> None:
+    """zTXt and iTXt text is deflate-compressed: a raw byte search cannot see it, the chunk parser can."""
+    import zlib
+
+    text = b"made from Fake Pack Name Vol 3 and C:\\Users\\someone\\kick.wav"
+    ztxt = _png((b"zTXt", b"Source\x00\x00" + zlib.compress(text)))
+    assert b"fake pack name" not in ztxt.lower()  # invisible to the byte search
+    itxt = _png((b"iTXt", b"Source\x00\x01\x00\x00\x00" + zlib.compress(text)))
+    itxt_plain = _png((b"iTXt", b"Source\x00\x00\x00en\x00Quelle\x00" + text))
+    for blob, kind in ((ztxt, "zTXt"), (itxt, "iTXt")):
+        assert [k for k, _ in ps.png_text_chunks(blob)] == [kind]
+        found = rules(ps.scan_file("docs/img/a.png", blob, None, DENY))
+        assert "png-text-private-name" in found, kind
+        assert "png-text-absolute-path" in found, kind
+    assert [k for k, _ in ps.png_text_chunks(itxt_plain)] == ["iTXt"]
+    assert rules(
+        ps.scan_file("docs/img/a.png", itxt_plain, None, DENY)
+    )  # the byte search already sees it
+
+
+def test_png_text_chunk_with_the_library_root_is_flagged() -> None:
+    import zlib
+
+    blob = _png((b"zTXt", b"Source\x00\x00" + zlib.compress(ROOT.encode("latin-1"))))
+    assert "png-text-library-root" in rules(
+        ps.scan_file("docs/img/a.png", blob, ROOT, [])
+    )
+
+
+def test_malformed_png_chunks_do_not_crash_the_scan() -> None:
+    bad = (
+        ps.PNG_SIGNATURE + b"\x00\x00\x00\x20zTXt" + b"Source\x00\x00not deflate"
+    )  # truncated, not zlib
+    assert ps.png_text_chunks(bad)[0][0] == "zTXt"
+    assert isinstance(ps.scan_file("docs/img/a.png", bad, None, DENY), list)
+    assert ps.png_text_chunks(ps.PNG_SIGNATURE) == []
+
+
+def test_windows_path_inside_a_json_string_is_flagged() -> None:
+    """json.dumps doubles the backslashes, which hid drive paths from the raw text check."""
+    import json
+
+    data = json.dumps({"notes": "see C:\\Users\\someone\\Packs\\Kick 01.wav"}).encode()
+    assert "absolute-path" in rules(ps.scan_file("data/targets/x.json", data, None, []))
+    assert (
+        ps.scan_file(
+            "data/targets/x.json",
+            json.dumps({"a": "side/mid 60-120"}).encode(),
+            None,
+            [],
+        )
+        == []
+    )
+    named = json.dumps({"k": "Fake Pack Name Vol 3"}).encode()
+    assert "private-name" in rules(
+        ps.scan_file("data/targets/x.json", named, None, DENY)
+    )
+    assert isinstance(ps.scan_file("data/targets/x.json", b"{not json", None, []), list)
