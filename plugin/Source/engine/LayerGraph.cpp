@@ -1,0 +1,1068 @@
+// LayerGraph (P1-ENG-003): description, JSON loader and the runtime graph. See LayerGraph.h,
+// docs/contracts/P1-ENG-003.md and DECISIONS D-253.
+#include "engine/LayerGraph.h"
+
+#include "dsp/AllpassDisperser.h"
+#include "dsp/CombFilter.h"
+#include "dsp/Denormals.h"
+#include "dsp/FdnReverb.h"
+#include "dsp/Oversampler.h"
+#include "dsp/Phaser.h"
+#include "dsp/PlateReverb.h"
+#include "dsp/ResonatorBank.h"
+#include "dsp/RingModulator.h"
+#include "dsp/StaticEq.h"
+#include "dsp/Waveshapers.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <span>
+#include <tuple>
+
+namespace km::engine {
+
+namespace {
+
+using dsp::RenderQuality;
+namespace sh = dsp::shape;
+
+constexpr std::size_t kNumShaperTypes = 11;
+constexpr std::size_t kMaxPasses = 5;
+constexpr std::size_t kMaxSegments = pid::kNumShaperGroups; // a segment holds at least one group
+/// Hold-off after the last sounding source (D-254): reverb first arrivals after the predelay, and a
+/// margin after a flanger's delay.
+constexpr double kHoldMarginSeconds = 0.01;
+
+/// Registry order of `shpX.type` (ParamRegistry.cpp kShaperTypes).
+using ShaperTypes = std::tuple<sh::HardClip, sh::Tanh, sh::Cubic, sh::SineFold, sh::Overdrive, sh::Diode,
+                               sh::Waveshaper, sh::Inflator, sh::HalfSine, sh::Wavefolder, sh::Bitcrusher>;
+static_assert(std::tuple_size_v<ShaperTypes> == kNumShaperTypes);
+
+/// Calls f(std::integral_constant<std::size_t, I>) for the runtime index `type`.
+template <typename F, std::size_t... I>
+void dispatchType(std::size_t type, F&& f, std::index_sequence<I...>) noexcept {
+    ((type == I ? (f(std::integral_constant<std::size_t, I>{}), 0) : 0), ...);
+}
+template <typename F>
+void withShaperType(std::size_t type, F&& f) noexcept {
+    dispatchType(std::min(type, kNumShaperTypes - 1), f, std::make_index_sequence<kNumShaperTypes>{});
+}
+template <std::size_t I>
+using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
+
+float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
+
+/// Bell types (ParamRegistry.cpp kBellTypes): bell, lowCut, highCut, lowShelf, highShelf, notch,
+/// bandPass. StaticEq has no RBJ notch or band-pass (P1-DSP-009) and ParametricEq's SVF is a peaking
+/// bell only, so notch and band-pass are reserved here (D-253).
+bool bellTypeReserved(int type) noexcept { return type >= 5; }
+dsp::RbjType rbjTypeFor(int type) noexcept {
+    switch (type) {
+    case 1: return dsp::RbjType::LowCut;
+    case 2: return dsp::RbjType::HighCut;
+    case 3: return dsp::RbjType::LowShelf;
+    case 4: return dsp::RbjType::HighShelf;
+    default: return dsp::RbjType::Peak;
+    }
+}
+
+bool kindReserved(BlockKind k) noexcept {
+    return k == BlockKind::Vocoder || k == BlockKind::Formant || k == BlockKind::Multiband || k == BlockKind::Transient;
+}
+
+pid::Fx fxOf(BlockKind k) noexcept {
+    return static_cast<pid::Fx>(static_cast<int>(k) - static_cast<int>(BlockKind::Flanger));
+}
+
+/// Registry parameter of a block's route and position.
+struct BlockKeys {
+    ParamId enabled, route, position;
+};
+BlockKeys keysOf(BlockKind k, std::uint32_t index) noexcept {
+    if (k == BlockKind::ShaperGroup)
+        return {pid::shaper(index, pid::ShaperSlot::Enabled), pid::shaper(index, pid::ShaperSlot::Route),
+                pid::shaper(index, pid::ShaperSlot::Position)};
+    if (k == BlockKind::EqBell)
+        return {pid::bell(index, pid::BellSlot::Enabled), pid::bell(index, pid::BellSlot::Route),
+                pid::bell(index, pid::BellSlot::Position)};
+    const auto f = fxOf(k);
+    return {pid::fx(f, pid::kFxEnabled), pid::fx(f, pid::kFxRoute), pid::fx(f, pid::kFxPosition)};
+}
+
+/// A shaper group that runs inside an oversampling segment: active and mix above 0.
+bool runShaper(const ParamValues& v, const GraphBlock& b) noexcept {
+    return b.kind == BlockKind::ShaperGroup && b.active && v.get(pid::shaper(b.index, pid::ShaperSlot::Mix)) > 0.0f;
+}
+/// Blocks that may sit inside a segment between two shaper groups: bells and inactive groups.
+bool insideRun(const ParamValues& v, const GraphBlock& b) noexcept {
+    return runShaper(v, b) || b.kind == BlockKind::EqBell || (b.kind == BlockKind::ShaperGroup && !b.active);
+}
+/// Segments of one chain (contract section 2): calls f(first, last) for every maximal run that
+/// starts and ends at a running shaper group with only bells and inactive groups between.
+template <typename F>
+void forEachSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t count, F&& f) noexcept {
+    std::size_t i = 0;
+    while (i < count) {
+        if (!runShaper(v, blocks[i])) {
+            ++i;
+            continue;
+        }
+        std::size_t last = i, k = i + 1;
+        while (k < count && insideRun(v, blocks[k])) {
+            if (runShaper(v, blocks[k])) last = k;
+            ++k;
+        }
+        f(i, last);
+        i = last + 1;
+    }
+}
+
+// ------------------------------------------------------------------ the stage walk (D-190, D-232)
+// NonlinearStage's walk (walkStages, visitLevel) evaluated on runtime-selected stages: the shaper
+// type of a group is a runtime value here, so the walk dispatches per stage and reads the
+// compile-time traits (monotone saturator) of the selected type. Same formulas, same thresholds.
+struct Walk {
+    double level = 1.0, composite = 1.0;
+    bool hq = false, over16 = false, overDrive3dB = false, nonFinite = false;
+    int outside = 0, unpairable = 0, corners = 0;
+    double maxArg = 0.0;
+};
+
+void noteArgument(double arg, double& maxArg) noexcept {
+    if (!(arg <= maxArg)) maxArg = arg != arg ? std::numeric_limits<double>::infinity() : arg;
+}
+
+template <typename S>
+void walkShaper(const S& s, Walk& w, bool countIt) noexcept {
+    constexpr double kMax = std::numeric_limits<double>::max();
+    if (countIt) {
+        const double drive = std::abs(static_cast<double>(s.nominalDrive()));
+        const double arg = w.level * drive;
+        if (!(arg <= kMax)) w.nonFinite = true;
+        if (!(arg <= dsp::kSixteenXAboveDrive)) w.over16 = true;
+        const double lv = w.level < 1.0 ? 1.0 : w.level;
+        const double weighted = lv * s.compositeGain(lv);
+        if (!(weighted <= kMax)) w.nonFinite = true;
+        noteArgument(weighted, w.maxArg);
+        const bool linear = s.linearOver(w.level);
+        if (!linear) {
+            ++w.outside;
+            const bool pairable = dsp::stageIsMonotoneSaturator<S>() &&
+                                  !(s.presetsKeepOrder() && s.requestedOrder() != dsp::AdaaOrder::Second);
+            if (!pairable) ++w.unpairable;
+            else if (s.hasCorner() && ++w.corners > 1) ++w.unpairable;
+        }
+        if (!(arg <= dsp::kLiveHqAboveDrive)) w.overDrive3dB = true;
+    }
+    const double g = s.smallSignalGain();
+    const double gc = s.compositeGain(w.level);
+    if (s.argumentOver(w.level)) w.hq = true;
+    if (dsp::liveQualityForGain(w.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) w.hq = true;
+    if (dsp::liveQualityForGain(w.composite * gc, dsp::kLiveHqGainThreshold) == RenderQuality::LiveHq) w.hq = true;
+    w.level = s.outputPeak(w.level);
+    w.composite *= gc * std::abs(static_cast<double>(s.outputGain()));
+}
+
+/// L1 norm (sum of |h[n]|) of a biquad's impulse response: the largest output peak for any input
+/// bounded by 1. The first kHead (32) samples exactly, then a closed-form bound of the tail from the
+/// poles: the free response of the recursion from the state at kHead. For complex poles r e^(+-jt)
+/// the tail is 2 Re(w p^n), at most 2 |w| / (1 - r); for real poles u1 p1^n + u2 p2^n, at most
+/// |u1| / (1 - |p1|) + |u2| / (1 - |p2|); always also at most (|y[m]| + |a2 y[m-1]|) times the L1
+/// norm of the all-pole response, which is at most 1 / ((1 - |p1|)(1 - |p2|)). The smaller is taken.
+double biquadL1(const dsp::RbjCoefs& c) noexcept {
+    constexpr int kHead = 32;
+    double s1 = 0.0, s2 = 0.0, sum = 0.0, y = 0.0, yPrev = 0.0;
+    for (int n = 0; n < kHead; ++n) {
+        const double x = n == 0 ? 1.0 : 0.0;
+        yPrev = y;
+        y = c.b0 * x + s1;
+        s1 = c.b1 * x - c.a1 * y + s2;
+        s2 = c.b2 * x - c.a2 * y;
+        sum += std::abs(y);
+    }
+    // From n = kHead on the input is 0: y[n] = -a1 y[n-1] - a2 y[n-2], started from y[kHead-1] = y
+    // and y[kHead-2] = yPrev. Next value and the one after, to solve the modes.
+    const double y0 = -c.a1 * y - c.a2 * yPrev; // y[kHead]
+    const double y1 = -c.a1 * y0 - c.a2 * y;    // y[kHead+1]
+    const double disc = c.a1 * c.a1 - 4.0 * c.a2;
+    double tail = std::numeric_limits<double>::infinity();
+    double rho1 = 0.0, rho2 = 0.0;
+    if (disc < 0.0) {
+        const double r = std::sqrt(c.a2), re = -0.5 * c.a1, im = 0.5 * std::sqrt(-disc);
+        rho1 = rho2 = r;
+        if (r < 1.0 && im > 0.0) {
+            // y[m] = 2 Re(w), y[m+1] = 2 Re(w p): Re w = y0 / 2, Im w = (Re w re - y1 / 2) / im.
+            const double wr = 0.5 * y0, wi = (wr * re - 0.5 * y1) / im;
+            tail = 2.0 * std::hypot(wr, wi) / (1.0 - r);
+        }
+    } else {
+        const double sq = std::sqrt(disc);
+        const double p1 = 0.5 * (-c.a1 + sq), p2 = 0.5 * (-c.a1 - sq);
+        rho1 = std::abs(p1);
+        rho2 = std::abs(p2);
+        if (rho1 < 1.0 && rho2 < 1.0 && p1 != p2) {
+            const double u1 = (y1 - p2 * y0) / (p1 - p2), u2 = y0 - u1;
+            tail = std::abs(u1) / (1.0 - rho1) + std::abs(u2) / (1.0 - rho2);
+        }
+    }
+    if (rho1 < 1.0 && rho2 < 1.0) {
+        // y[m+k] = y[m] g[k] - a2 y[m-1] g[k-1], g the all-pole response.
+        const double alt = (std::abs(y0) + std::abs(c.a2 * y)) / ((1.0 - rho1) * (1.0 - rho2));
+        tail = std::min(tail, alt);
+    }
+    return sum + tail;
+}
+
+/// Rates the bell bound covers: every host rate from 32 to 384 kHz and the oversampled rates of
+/// the segments (up to 8x 192 kHz), where a bell inside a segment runs.
+constexpr std::array<double, 11> kBoundRates = {32000.0,  44100.0,  48000.0,  88200.0,  96000.0,  176400.0,
+                                                192000.0, 352800.0, 384000.0, 768000.0, 1536000.0};
+
+/// A bell's bound: its biquad's L1 norm with StaticEq's sanitising, the largest over kBoundRates.
+/// Reserved types pass through (1).
+double bellBound(const ParamValues& v, std::uint32_t b) noexcept {
+    const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
+    if (bellTypeReserved(type)) return 1.0;
+    const dsp::RbjType t = rbjTypeFor(type);
+    const bool cut = t == dsp::RbjType::LowCut || t == dsp::RbjType::HighCut;
+    const double q = std::clamp(static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Q))), 0.1, 40.0);
+    const double gain = cut ? 0.0 : std::clamp(static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Gain))), -36.0, 36.0);
+    const double hz = static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Freq)));
+    double worst = 1.0;
+    for (double fs : kBoundRates) worst = std::max(worst, biquadL1(dsp::rbjCoefs(t, fs, std::clamp(hz, 10.0, 0.49 * fs), gain, q)));
+    return worst;
+}
+
+/// Envelope constants of the measured L1 norms (D-254 round 2; probe over 44.1, 48 and 192 kHz,
+/// every parameter at its ends and between, worst case times a 1.1 margin):
+/// flanger wet part at most kFlangerWetL1 / (1 - g)^1.5 (measured 1.316 at g 0, 0.999 at g 0.95);
+/// phaser at most kPhaserL1 / (1 - r) for any mix above 0 (measured 9.78 at r 0, 5.45 at r 0.98);
+/// disperser wet part at most kDisperserL1 stages^kDisperserExp (measured 3.63 at 1 stage, 12.25
+/// at 16, 32.98 at 128).
+constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kDisperserL1 = 4.0, kDisperserExp = 0.46;
+
+/// Peak bound of a base-rate block for any input bounded by 1 (GraphBlock::bound, D-254 round 2).
+double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
+    using pid::Fx;
+    using pid::fx;
+    if (!b.active) return 1.0;
+    switch (b.kind) {
+    case BlockKind::ShaperGroup: return static_cast<double>(dbToGain(v.get(pid::shaper(b.index, pid::ShaperSlot::OutGain))));
+    case BlockKind::EqBell: return bellBound(v, b.index);
+    case BlockKind::Flanger: {
+        const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Flanger, 7))), 0.0, 1.0);
+        const double g = std::clamp(static_cast<double>(v.get(fx(Fx::Flanger, 5))), 0.0, 0.95);
+        return (1.0 - mix) + mix * kFlangerWetL1 / std::pow(1.0 - g, 1.5);
+    }
+    case BlockKind::Phaser: {
+        const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 6))), 0.0, 1.0);
+        const double r = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 3))), 0.0, 0.98);
+        return mix > 0.0 ? kPhaserL1 / (1.0 - r) : 1.0;
+    }
+    case BlockKind::Disperser: {
+        const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Disperser, 5))), 0.0, 1.0);
+        const int stages = std::clamp(v.getInt(fx(Fx::Disperser, 4)), 0, dsp::AllpassDisperser::kMaxStages);
+        if (stages == 0) return 1.0;
+        return (1.0 - mix) + mix * kDisperserL1 * std::pow(static_cast<double>(stages), kDisperserExp);
+    }
+    case BlockKind::RingMod: return 1.0; // (1 - mix) x + mix x cos: |y| <= |x|
+    case BlockKind::Resonator: return v.get(fx(Fx::Resonator, 7)) > 0.0f ? kUnboundedLevel : 1.0;
+    case BlockKind::ReverbA: return v.get(fx(Fx::ReverbA, 8)) > 0.0f ? kUnboundedLevel : 1.0;
+    case BlockKind::ReverbB: return v.get(fx(Fx::ReverbB, 8)) > 0.0f ? kUnboundedLevel : 1.0;
+    default: return 1.0;
+    }
+}
+
+/// Walks one segment of a chain from `inputLevel`. `stageFor(g, I)` is not needed: the walk builds
+/// a stage of the group's type with the group's drive (control side and note-on, no allocation).
+Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t first, std::size_t last,
+                 double inputLevel) noexcept {
+    Walk w;
+    w.level = w.composite = std::abs(inputLevel);
+    for (std::size_t i = first; i <= last; ++i) {
+        const GraphBlock& b = blocks[i];
+        if (b.kind == BlockKind::EqBell) {
+            if (!b.active) continue;
+            const double pg = static_cast<double>(b.bound);
+            w.level *= pg;
+            w.composite *= pg;
+            continue;
+        }
+        if (!runShaper(v, b)) continue;
+        const std::uint32_t g = b.index;
+        const float drive = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
+        const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
+        const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
+        const double out = static_cast<double>(dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain))));
+        const double in = w.level;
+        withShaperType(static_cast<std::size_t>(v.getInt(pid::shaper(g, pid::ShaperSlot::Type))), [&](auto I) {
+            StageOf<decltype(I)::value> s;
+            s.setDrive(drive);
+            // Every reprocess pass is a shaper in series (D-254): each counts in the layout rule.
+            for (int p = 0; p < passes; ++p) walkShaper(s, w, true);
+        });
+        w.level = out * (mix * w.level + (1.0 - mix) * in);
+        w.composite *= out;
+    }
+    constexpr double kMax = std::numeric_limits<double>::max();
+    if (!(w.level <= kMax) || !(w.composite <= kMax)) w.nonFinite = true;
+    if (w.nonFinite) {
+        w.hq = w.over16 = true;
+        w.maxArg = std::numeric_limits<double>::infinity();
+    }
+    return w;
+}
+
+/// The level walk of one chain (D-254): carries an upper bound of the peak level from `inLevel`
+/// through every block (gain groups, bells, effects, the output bound of each segment). With
+/// `issues`, applies the layout rule to each segment at the level that reaches it: a rejected
+/// segment loses the last pass of its last running group, then the group (kIssueLayoutRejected).
+/// `segIn` receives each segment's judged input level (at least 1). Returns the chain's output bound.
+double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, double inLevel, std::uint32_t* issues,
+                 std::array<double, kMaxSegments>* segIn, std::uint32_t* warnings = nullptr) noexcept {
+    double level = std::abs(inLevel);
+    std::size_t seg = 0, i = 0;
+    while (i < count) {
+        if (!runShaper(v, blocks[i])) {
+            level *= std::abs(static_cast<double>(blocks[i].bound));
+            ++i;
+            continue;
+        }
+        std::size_t last = i, k = i + 1;
+        while (k < count && insideRun(v, blocks[k])) {
+            if (runShaper(v, blocks[k])) last = k;
+            ++k;
+        }
+        const double judged = std::max(1.0, level);
+        const Walk w = walkSegment(v, blocks, i, last, judged);
+        if (issues && !dsp::groupLayoutSupported(w.maxArg, w.outside, w.nonFinite, w.unpairable).supported()) {
+            GraphBlock& L = blocks[last];
+            if (L.passes > 1) --L.passes;
+            else L.active = false;
+            *issues |= kIssueLayoutRejected;
+            continue; // walk the shortened segment again
+        }
+        if (warnings && w.over16) *warnings |= kWarnLiveQualityReduced;
+        if (segIn && seg < kMaxSegments) (*segIn)[seg] = judged;
+        ++seg;
+        level = w.level;
+        i = last + 1;
+    }
+    return level;
+}
+
+/// Peak bound of each layer's source: the layer gain, plus the retrigger hits on the punch. A layer
+/// that is off is still judged at its gain (its chain runs as soon as it is switched on); only the
+/// bus sum leaves it out.
+std::array<double, kNumSources> sourceLevels(const ParamValues& v) noexcept {
+    std::array<double, kNumSources> level{};
+    for (std::size_t l = 0; l < kNumSources; ++l)
+        level[l] = static_cast<double>(dbToGain(v.get(pid::layer(static_cast<pid::Layer>(l), pid::LayerSlot::Level))));
+    const auto punch = static_cast<std::size_t>(pid::Layer::Punch);
+    if (v.getBool(pid::retrig(pid::RetrigSlot::Enabled)))
+        level[punch] += static_cast<double>(dbToGain(v.get(pid::retrig(pid::RetrigSlot::Level)))) *
+                        std::clamp(v.getInt(pid::retrig(pid::RetrigSlot::Count)), 1, 8);
+    return level;
+}
+
+struct Candidate {
+    std::int32_t position;
+    std::uint16_t stableId;
+    GraphBlock block;
+};
+
+} // namespace
+
+// ================================================================== description
+
+GraphDesc describeGraph(const ParamValues& v, const CurveSet&) noexcept KM_REALTIME {
+    GraphDesc d;
+    std::array<std::array<Candidate, 40>, kNumRoutes> cand{};
+    std::array<std::size_t, kNumRoutes> n{};
+    auto consider = [&](BlockKind k, std::uint32_t index, std::uint16_t stableId) {
+        const BlockKeys keys = keysOf(k, index);
+        if (!v.getBool(keys.enabled)) return;
+        const auto r = static_cast<std::size_t>(std::clamp(v.getInt(keys.route), 0, static_cast<int>(kNumRoutes - 1)));
+        GraphBlock b{k, static_cast<std::uint8_t>(k == BlockKind::ShaperGroup || k == BlockKind::EqBell ? index : 0), true, 1};
+        if (k == BlockKind::ShaperGroup)
+            b.passes = static_cast<std::uint8_t>(
+                std::clamp(v.getInt(pid::shaper(index, pid::ShaperSlot::Passes)), 1, static_cast<int>(kMaxPasses)));
+        if (kindReserved(k)) b.active = false;
+        if (k == BlockKind::EqBell && bellTypeReserved(v.getInt(pid::bell(index, pid::BellSlot::Type)))) b.active = false;
+        if (!b.active) d.issues |= kIssueReservedBlock;
+        b.bound = static_cast<float>(blockBound(v, b));
+        cand[r][n[r]++] = Candidate{v.getInt(keys.position), stableId, b};
+    };
+    std::uint16_t id = 0;
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) consider(BlockKind::ShaperGroup, g, id++);
+    for (std::uint32_t b = 0; b < pid::kNumEqBells; ++b) consider(BlockKind::EqBell, b, id++);
+    for (int k = static_cast<int>(BlockKind::Flanger); k <= static_cast<int>(BlockKind::Transient); ++k)
+        consider(static_cast<BlockKind>(k), 0, id++);
+
+    for (std::size_t r = 0; r < kNumRoutes; ++r) {
+        auto* c = cand[r].data();
+        // Insertion sort by (position, stable ID): allocation-free, at most 35 entries.
+        for (std::size_t i = 1; i < n[r]; ++i) {
+            const Candidate x = c[i];
+            std::size_t j = i;
+            while (j > 0 && (c[j - 1].position > x.position ||
+                             (c[j - 1].position == x.position && c[j - 1].stableId > x.stableId))) {
+                c[j] = c[j - 1];
+                --j;
+            }
+            c[j] = x;
+        }
+        std::size_t take = n[r];
+        if (take > kMaxChainBlocks) {
+            take = kMaxChainBlocks;
+            d.issues |= kIssueChainTooLong;
+        }
+        d.count[r] = static_cast<std::uint8_t>(take);
+        for (std::size_t i = 0; i < take; ++i) d.blocks[r][i] = c[i].block;
+    }
+    // Layout rule (D-233, D-254) at the level that reaches each segment: layers from their source
+    // gains, the bus from the summed output bounds of the layer chains.
+    const auto src = sourceLevels(v);
+    double busIn = 0.0;
+    for (std::size_t r = 0; r < kNumRoutes; ++r) {
+        const double in = r == static_cast<std::size_t>(Route::Bus) ? busIn : src[r];
+        const double out = walkRoute(v, d.blocks[r].data(), d.count[r], in, &d.issues, nullptr, &d.warnings);
+        if (r < kNumSources && v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled))) busIn += out;
+    }
+    return d;
+}
+
+GraphLoadResult loadGraphJson(std::string_view json, Preset& preset, GraphDesc& desc) {
+    GraphLoadResult r;
+    Preset tmp;
+    const PresetResult p = loadPreset(json, tmp);
+    r.ok = p.ok;
+    r.error = p.error;
+    r.warnings = p.warnings;
+    if (!p.ok) return r;
+    desc = describeGraph(tmp.values, tmp.curves);
+    preset = std::move(tmp);
+    return r;
+}
+
+// ================================================================== the pool
+
+namespace {
+
+/// One shaper group's stages for one rate: every type, every reprocess pass.
+struct ShaperBank {
+    template <typename Tuple>
+    struct Arrays;
+    template <typename... Fn>
+    struct Arrays<std::tuple<Fn...>> {
+        using type = std::tuple<std::array<dsp::ShaperStage<Fn>, kMaxPasses>...>;
+    };
+    Arrays<ShaperTypes>::type stages;
+
+    template <std::size_t I>
+    auto& passes() noexcept { return std::get<I>(stages); }
+
+    void prepare(double highRate, int highBlock, dsp::AdaaOrder order) noexcept {
+        std::apply([&](auto&... arr) {
+            ((void)[&] {
+                for (auto& s : arr) {
+                    s.setOrder(order);
+                    s.prepare(highRate, highBlock);
+                }
+            }(), ...);
+        }, stages);
+    }
+};
+
+/// A shaper group's settings for the current note.
+struct GroupState {
+    std::size_t type = 1;
+    int passes = 1;
+    float mix = 1.0f, gain = 1.0f;
+    int halves = 0; ///< ADAA delay of all passes, in half samples at the high rate
+    std::array<float, 16> dryHist{};
+    std::size_t dryPos = 0;
+};
+
+/// One processing step of a route's chain.
+struct Op {
+    enum class Kind : std::uint8_t { Gain, Segment, Bell, Fx } kind = Kind::Gain;
+    std::uint8_t index = 0; ///< group, segment slot, bell, or BlockKind of the effect
+    std::uint8_t first = 0, last = 0; ///< Segment: range in the route's block list
+};
+
+/// Oversampling tiers of a segment: 0 the quality's own (Main), 1 Live HQ (IIR 8x), the top Live
+/// tier: 16x is offline only (BRIEF 6.2, D-254 round 2). Only Live builds tier 1.
+constexpr std::size_t kNumTiers = 2;
+
+struct Segment {
+    std::uint8_t tier = 0;
+    double latency = 0.0;
+    std::size_t route = 0;
+    std::uint8_t first = 0, last = 0;
+};
+
+struct Align {
+    bool on = false;
+    std::size_t whole = 0, pos = 0;
+    bool fracOn = false;
+    float a = 0.0f, x1 = 0.0f, y1 = 0.0f;
+};
+
+} // namespace
+
+struct LayerGraph::Pool {
+    bool switches = false; ///< both tiers per segment (Live); otherwise Main only
+    std::array<dsp::QualitySettings, kNumTiers> tierQ{};
+    std::array<std::array<ShaperBank, pid::kNumShaperGroups>, kNumTiers> shp{};
+    std::array<GroupState, pid::kNumShaperGroups> groups{};
+    std::array<dsp::StaticEq, pid::kNumEqBells> bellBase{};
+    std::array<std::array<dsp::StaticEq, pid::kNumEqBells>, kNumTiers> bellHi{};
+    std::array<std::array<dsp::Oversampler, kMaxSegments>, kNumTiers> os{};
+    std::array<Segment, kMaxSegments> segs{};
+    std::size_t numSegs = 0;
+    dsp::CombFilter flanger;
+    dsp::RingModulator ring;
+    dsp::AllpassDisperser disperser;
+    float disperserMix = 1.0f;
+    dsp::Phaser phaser;
+    dsp::ResonatorBank resonator;
+    dsp::ResonatorDesign resonatorDesign{};
+    std::array<dsp::FdnReverb, 2> fdn{};
+    std::array<dsp::PlateReverb, 2> plate{};
+    std::array<bool, 2> isPlate{};
+    std::array<std::array<Op, kMaxChainBlocks>, kNumRoutes> ops{};
+    std::array<std::size_t, kNumRoutes> numOps{};
+    std::array<double, kNumRoutes> latency{};
+    std::array<bool, kNumSources> layerOn{};
+    double totalLatency = 0.0;
+    std::array<Align, kNumSources> align{};
+    std::array<std::vector<float>, kNumSources> alignBuf{};
+    std::array<float, kChunk> layerBuf{}, dryBuf{};
+    std::array<float, kChunk * 8> hiDry{};
+    std::uint64_t pos = 0;
+    double holdSamples = 0.0;
+    double outBound = 0.0;
+};
+
+LayerGraph::LayerGraph() = default;
+LayerGraph::~LayerGraph() = default;
+
+void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
+    sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+    quality_ = quality;
+    if (!pool_) pool_ = std::make_unique<Pool>();
+    Pool& P = *pool_;
+    constexpr int sub = static_cast<int>(kChunk);
+    P.switches = quality == RenderQuality::Live;
+    P.tierQ[0] = dsp::qualitySettings(quality);
+    P.tierQ[1] = dsp::qualitySettings(RenderQuality::LiveHq);
+    const std::size_t tiers = P.switches ? kNumTiers : 1;
+    for (std::size_t t = 0; t < tiers; ++t) {
+        const dsp::QualitySettings& q = P.tierQ[t];
+        const double rate = sampleRate_ * q.factor;
+        for (std::size_t g = 0; g < pid::kNumShaperGroups; ++g) P.shp[t][g].prepare(rate, sub * q.factor, q.order);
+        for (std::size_t b = 0; b < pid::kNumEqBells; ++b) P.bellHi[t][b].prepare(rate, sub * q.factor);
+        for (std::size_t s = 0; s < kMaxSegments; ++s) P.os[t][s].prepare(sampleRate_, sub, q.factor, q.filter, 0);
+    }
+    for (std::size_t b = 0; b < pid::kNumEqBells; ++b) P.bellBase[b].prepare(sampleRate_, sub);
+    P.flanger.prepare(sampleRate_, sub);
+    P.ring.prepare(sampleRate_, sub);
+    P.disperser.prepare(sampleRate_, sub);
+    P.phaser.prepare(sampleRate_, sub);
+    P.resonator.prepare(sampleRate_, sub);
+    for (std::size_t k = 0; k < 2; ++k) {
+        P.fdn[k].prepare(sampleRate_, sub);
+        P.plate[k].prepare(sampleRate_, sub);
+    }
+    for (auto& b : P.alignBuf) b.assign(kMaxAlign, 0.0f);
+    desc_ = GraphDesc{};
+    for (auto& n : P.numOps) n = 0;
+    P.numSegs = 0;
+    P.latency.fill(0.0);
+    P.totalLatency = 0.0;
+    reset();
+}
+
+std::size_t LayerGraph::heapBytes() const noexcept {
+    if (!pool_) return 0;
+    // The pool object itself plus what its members allocate. The members' own buffers are not
+    // visible through their APIs; the PR measures them with the allocation counter (D-253).
+    return sizeof(Pool) + kNumSources * kMaxAlign * sizeof(float);
+}
+
+void LayerGraph::reset() noexcept KM_REALTIME {
+    if (!pool_) return;
+    Pool& P = *pool_;
+    P.pos = 0;
+    for (std::size_t r = 0; r < kNumRoutes; ++r) {
+        for (std::size_t i = 0; i < P.numOps[r]; ++i) {
+            const Op& op = P.ops[r][i];
+            switch (op.kind) {
+            case Op::Kind::Gain: break;
+            case Op::Kind::Bell: P.bellBase[op.index].reset(); break;
+            case Op::Kind::Segment: {
+                const Segment& s = P.segs[op.index];
+                P.os[s.tier][op.index].reset();
+                for (std::size_t k = s.first; k <= s.last; ++k) {
+                    const GraphBlock& b = desc_.blocks[r][k];
+                    if (!b.active) continue;
+                    if (b.kind == BlockKind::EqBell) P.bellHi[s.tier][b.index].reset();
+                    else {
+                        GroupState& G = P.groups[b.index];
+                        G.dryHist.fill(0.0f);
+                        G.dryPos = 0;
+                        ShaperBank& bank = P.shp[s.tier][b.index];
+                        withShaperType(G.type, [&](auto I) {
+                            for (auto& st : bank.template passes<decltype(I)::value>()) st.reset();
+                        });
+                    }
+                }
+                break;
+            }
+            case Op::Kind::Fx:
+                switch (static_cast<BlockKind>(op.index)) {
+                case BlockKind::Flanger: P.flanger.reset(); break;
+                case BlockKind::RingMod: P.ring.reset(); break;
+                case BlockKind::Disperser: P.disperser.reset(); break;
+                case BlockKind::Phaser: P.phaser.reset(); break;
+                case BlockKind::Resonator: P.resonator.reset(); break;
+                case BlockKind::ReverbA:
+                case BlockKind::ReverbB: {
+                    const std::size_t k = op.index == static_cast<std::uint8_t>(BlockKind::ReverbA) ? 0 : 1;
+                    if (P.isPlate[k]) P.plate[k].reset();
+                    else P.fdn[k].reset();
+                    break;
+                }
+                default: break;
+                }
+                break;
+            }
+        }
+    }
+    for (std::size_t l = 0; l < kNumSources; ++l) {
+        Align& A = P.align[l];
+        A.pos = 0;
+        A.x1 = A.y1 = 0.0f;
+        if (A.on) std::fill(P.alignBuf[l].begin(), P.alignBuf[l].end(), 0.0f);
+    }
+}
+
+void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDesc& desc, int midiNote) noexcept KM_REALTIME {
+    if (!pool_) return;
+    const dsp::ScopedNoDenormals noDenormals;
+    Pool& P = *pool_;
+    desc_ = desc;
+    P.numSegs = 0;
+    const float noteHz = static_cast<float>(440.0 * std::exp2((midiNote - 69) / 12.0));
+    const float fixedHz = static_cast<float>(440.0 * std::exp2((41 - 69) / 12.0));
+
+    // The level bound reaching each segment (D-254): the same walk as describeGraph, from the
+    // layer source gains; the bus from the summed output bounds of the layer chains.
+    std::array<std::array<double, kMaxSegments>, kNumRoutes> segIn{};
+    {
+        const auto src = sourceLevels(v);
+        double busIn = 0.0;
+        for (std::size_t r = 0; r < kNumRoutes; ++r) {
+            if (r < kNumSources) P.layerOn[r] = v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled));
+            const double in = r == static_cast<std::size_t>(Route::Bus) ? busIn : src[r];
+            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, &segIn[r]);
+            if (r < kNumSources && P.layerOn[r]) busIn += out;
+            if (r == static_cast<std::size_t>(Route::Bus)) P.outBound = out;
+        }
+    }
+    double hold = 0.0; // samples of delayed signal the chains can hold beyond their latency
+
+    for (std::size_t r = 0; r < kNumRoutes; ++r) {
+        const auto* blocks = desc_.blocks[r].data();
+        const std::size_t count = desc_.count[r];
+        // A disabled layer's chain never receives signal: its delays hold nothing.
+        const bool holds = r >= kNumSources || P.layerOn[r];
+        std::size_t nOps = 0;
+        double lat = 0.0;
+        std::size_t i = 0, routeSeg = 0;
+        while (i < count) {
+            const GraphBlock& b = blocks[i];
+            if (runShaper(v, b) && P.numSegs < kMaxSegments) {
+                std::size_t last = i, k = i + 1;
+                while (k < count && insideRun(v, blocks[k])) {
+                    if (runShaper(v, blocks[k])) last = k;
+                    ++k;
+                }
+                const std::size_t s = P.numSegs++;
+                Segment& S = P.segs[s];
+                const Walk w = walkSegment(v, blocks, i, last, segIn[r][std::min(routeSeg++, kMaxSegments - 1)]);
+                S.tier = !P.switches ? 0 : (w.hq || w.overDrive3dB || w.over16) ? 1 : 0;
+                S.route = r;
+                S.first = static_cast<std::uint8_t>(i);
+                S.last = static_cast<std::uint8_t>(last);
+                const dsp::QualitySettings& q = P.tierQ[S.tier];
+                int halves = 0;
+                for (std::size_t j = i; j <= last; ++j) {
+                    const GraphBlock& x = blocks[j];
+                    if (!x.active) continue;
+                    if (x.kind == BlockKind::EqBell) {
+                        const std::uint32_t e = x.index;
+                        dsp::BandSettings bs{true, rbjTypeFor(v.getInt(pid::bell(e, pid::BellSlot::Type))),
+                                             v.get(pid::bell(e, pid::BellSlot::Freq)), v.get(pid::bell(e, pid::BellSlot::Gain)),
+                                             v.get(pid::bell(e, pid::BellSlot::Q))};
+                        auto& eq = P.bellHi[S.tier][e];
+                        eq.setBand(0, bs);
+                        eq.reset();
+                        continue;
+                    }
+                    if (!runShaper(v, x)) continue;
+                    const std::uint32_t g = x.index;
+                    GroupState& G = P.groups[g];
+                    G.type = static_cast<std::size_t>(std::clamp(v.getInt(pid::shaper(g, pid::ShaperSlot::Type)), 0,
+                                                                 static_cast<int>(kNumShaperTypes - 1)));
+                    G.passes = std::clamp(static_cast<int>(x.passes), 1, static_cast<int>(kMaxPasses));
+                    G.mix = std::clamp(v.get(pid::shaper(g, pid::ShaperSlot::Mix)), 0.0f, 1.0f);
+                    G.gain = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain)));
+                    G.dryHist.fill(0.0f);
+                    G.dryPos = 0;
+                    const float drive = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
+                    ShaperBank& bank = P.shp[S.tier][g];
+                    int gh = 0;
+                    withShaperType(G.type, [&](auto I) {
+                        auto& arr = bank.template passes<decltype(I)::value>();
+                        for (int p = 0; p < G.passes; ++p) {
+                            auto& st = arr[static_cast<std::size_t>(p)];
+                            st.setDrive(drive);
+                            st.reset();
+                            gh += st.delayHalfSamples();
+                        }
+                    });
+                    G.halves = gh;
+                    halves += gh;
+                }
+                auto& os = P.os[S.tier][s];
+                os.reset();
+                S.latency = os.latencyExact() + 0.5 * static_cast<double>(halves) / static_cast<double>(q.factor);
+                lat += S.latency;
+                P.ops[r][nOps++] = Op{Op::Kind::Segment, static_cast<std::uint8_t>(s), S.first, S.last};
+                i = last + 1;
+                continue;
+            }
+            if (b.active) {
+                if (b.kind == BlockKind::ShaperGroup) {
+                    if (runShaper(v, b)) { // more segments than slots cannot happen (one group each)
+                        ++i;
+                        continue;
+                    }
+                    P.groups[b.index].gain = dbToGain(v.get(pid::shaper(b.index, pid::ShaperSlot::OutGain)));
+                    P.ops[r][nOps++] = Op{Op::Kind::Gain, b.index, 0, 0};
+                } else if (b.kind == BlockKind::EqBell) {
+                    const std::uint32_t e = b.index;
+                    dsp::BandSettings bs{true, rbjTypeFor(v.getInt(pid::bell(e, pid::BellSlot::Type))),
+                                         v.get(pid::bell(e, pid::BellSlot::Freq)), v.get(pid::bell(e, pid::BellSlot::Gain)),
+                                         v.get(pid::bell(e, pid::BellSlot::Q))};
+                    P.bellBase[e].setBand(0, bs);
+                    P.bellBase[e].reset();
+                    P.ops[r][nOps++] = Op{Op::Kind::Bell, b.index, 0, 0};
+                } else {
+                    using pid::Fx;
+                    using pid::fx;
+                    switch (b.kind) {
+                    case BlockKind::Flanger: {
+                        auto& f = P.flanger;
+                        if (v.getBool(fx(Fx::Flanger, 2))) {
+                            f.setNoteHz(noteHz);
+                            f.setDelayRatio(v.get(fx(Fx::Flanger, 3)));
+                        } else {
+                            f.setDelaySamples(static_cast<double>(v.get(fx(Fx::Flanger, 4))) * 1e-3 * sampleRate_);
+                        }
+                        f.setFeedback(v.get(fx(Fx::Flanger, 5)));
+                        f.setNegativePolarity(v.getInt(fx(Fx::Flanger, 6)) == 1);
+                        f.setMix(v.get(fx(Fx::Flanger, 7)));
+                        f.reset();
+                        const double delay = v.getBool(fx(Fx::Flanger, 2))
+                                                 ? sampleRate_ * static_cast<double>(v.get(fx(Fx::Flanger, 3))) / static_cast<double>(noteHz)
+                                                 : static_cast<double>(v.get(fx(Fx::Flanger, 4))) * 1e-3 * sampleRate_;
+                        if (holds) hold = std::max(hold, delay + kHoldMarginSeconds * sampleRate_);
+                        break;
+                    }
+                    case BlockKind::RingMod: {
+                        auto& m = P.ring;
+                        m.setNoteHz(v.getBool(fx(Fx::RingMod, 4)) ? noteHz : fixedHz);
+                        m.setRatio(v.get(fx(Fx::RingMod, 2)));
+                        m.setMix(v.get(fx(Fx::RingMod, 3)));
+                        m.setStartPhase(0.0);
+                        m.reset();
+                        break;
+                    }
+                    case BlockKind::Disperser: {
+                        auto& a = P.disperser;
+                        a.setFrequency(v.get(fx(Fx::Disperser, 2)));
+                        a.setSpread(v.get(fx(Fx::Disperser, 3)));
+                        a.setStages(v.getInt(fx(Fx::Disperser, 4)));
+                        P.disperserMix = std::clamp(v.get(fx(Fx::Disperser, 5)), 0.0f, 1.0f);
+                        a.reset();
+                        break;
+                    }
+                    case BlockKind::Phaser: {
+                        auto& ph = P.phaser;
+                        ph.setFrequency(v.get(fx(Fx::Phaser, 2)));
+                        ph.setResonance(v.get(fx(Fx::Phaser, 3)));
+                        ph.setStages(v.getInt(fx(Fx::Phaser, 4)));
+                        ph.setMix(v.get(fx(Fx::Phaser, 6)));
+                        ph.reset();
+                        break;
+                    }
+                    case BlockKind::Resonator: {
+                        auto& rb = P.resonator;
+                        const float root = static_cast<float>(std::exp2(v.getInt(fx(Fx::Resonator, 4)) / 12.0));
+                        rb.setNoteHz((v.getBool(fx(Fx::Resonator, 8)) ? noteHz : fixedHz) * root);
+                        rb.setCount(v.getInt(fx(Fx::Resonator, 2)));
+                        const int scale = v.getInt(fx(Fx::Resonator, 3));
+                        rb.setTuning(scale == 0 ? dsp::ResonatorTuning::Harmonic : dsp::ResonatorTuning::Scale);
+                        constexpr dsp::ResonatorScale kScales[] = {
+                            dsp::ResonatorScale::Chromatic, dsp::ResonatorScale::Chromatic, dsp::ResonatorScale::Major,
+                            dsp::ResonatorScale::NaturalMinor, dsp::ResonatorScale::HarmonicMinor,
+                            dsp::ResonatorScale::MinorPentatonic};
+                        rb.setScale(kScales[std::clamp(scale, 0, 5)]);
+                        rb.setDecay(v.get(fx(Fx::Resonator, 5)) * 1e-3f);
+                        rb.setTilt((v.get(fx(Fx::Resonator, 6)) - 0.5f) * 12.0f);
+                        rb.setMix(v.get(fx(Fx::Resonator, 7)));
+                        // Plain tuning at note-on: the whole-bank solve costs milliseconds (D-176),
+                        // too slow for the audio thread; the offline renderer may solve (D-253).
+                        dsp::ResonatorBank::design(rb.settings(), sampleRate_, P.resonatorDesign, false);
+                        rb.publishDesign(P.resonatorDesign);
+                        rb.reset();
+                        break;
+                    }
+                    case BlockKind::ReverbA:
+                    case BlockKind::ReverbB: {
+                        const Fx f = b.kind == BlockKind::ReverbA ? Fx::ReverbA : Fx::ReverbB;
+                        const std::size_t k = b.kind == BlockKind::ReverbA ? 0 : 1;
+                        P.isPlate[k] = v.getInt(fx(f, 2)) == 1;
+                        auto setup = [&](auto& rv) {
+                            rv.setDecay(v.get(fx(f, 3)));
+                            rv.setDampingFrequency(v.get(fx(f, 4)));
+                            rv.setPreDelayMs(v.get(fx(f, 5)));
+                            rv.setMix(v.get(fx(f, 8)));
+                            rv.reset();
+                        };
+                        if (P.isPlate[k]) setup(P.plate[k]);
+                        else setup(P.fdn[k]);
+                        // Predelay plus the reverb's first arrivals (its delay lines stay under
+                        // kReverbFirstArrivalSeconds): the voice may not idle before they sound.
+                        if (holds)
+                            hold = std::max(hold, (static_cast<double>(v.get(fx(f, 5))) * 1e-3 + kReverbFirstArrivalSeconds) * sampleRate_);
+                        break;
+                    }
+                    default: break;
+                    }
+                    P.ops[r][nOps++] = Op{Op::Kind::Fx, static_cast<std::uint8_t>(b.kind), 0, 0};
+                }
+            }
+            ++i;
+        }
+        P.numOps[r] = nOps;
+        P.latency[r] = lat;
+    }
+
+    // Alignment at the bus (contract section 5).
+    double maxLayer = 0.0;
+    for (std::size_t l = 0; l < kNumSources; ++l)
+        if (P.layerOn[l]) maxLayer = std::max(maxLayer, P.latency[l]);
+    P.totalLatency = maxLayer + P.latency[static_cast<std::size_t>(Route::Bus)];
+    P.holdSamples = hasActiveBlocks() ? std::ceil(P.totalLatency + hold) + static_cast<double>(kChunk) : 0.0;
+    for (std::size_t l = 0; l < kNumSources; ++l) {
+        Align& A = P.align[l];
+        const double diff = P.layerOn[l] ? maxLayer - P.latency[l] : 0.0;
+        A = Align{};
+        if (diff <= 0.0) continue;
+        A.on = true;
+        const double whole = std::round(diff);
+        if (std::abs(diff - whole) < 1e-9) {
+            A.whole = static_cast<std::size_t>(whole);
+        } else {
+            const double k = std::max(0.0, std::floor(diff - 0.5));
+            const double d = diff - k;
+            A.whole = static_cast<std::size_t>(k);
+            A.fracOn = true;
+            A.a = static_cast<float>((1.0 - d) / (1.0 + d));
+        }
+        A.whole = std::min(A.whole, kMaxAlign - 1);
+        std::fill(P.alignBuf[l].begin(), P.alignBuf[l].end(), 0.0f);
+    }
+    P.pos = 0;
+}
+
+double LayerGraph::chainLatency(Route r) const noexcept KM_REALTIME {
+    return pool_ ? pool_->latency[static_cast<std::size_t>(r)] : 0.0;
+}
+
+double LayerGraph::latency() const noexcept KM_REALTIME { return pool_ ? pool_->totalLatency : 0.0; }
+
+double LayerGraph::holdSamples() const noexcept KM_REALTIME { return pool_ ? pool_->holdSamples : 0.0; }
+
+double LayerGraph::outputBound() const noexcept KM_REALTIME { return pool_ ? pool_->outBound : 0.0; }
+
+std::size_t LayerGraph::activeBlocks(Route r) const noexcept { return desc_.activeCount(r); }
+
+bool LayerGraph::hasActiveBlocks() const noexcept {
+    for (std::size_t r = 0; r < kNumRoutes; ++r)
+        if (desc_.activeCount(static_cast<Route>(r)) > 0) return true;
+    return false;
+}
+
+int LayerGraph::segmentFactor(Route r) const noexcept {
+    if (!pool_) return 0;
+    const Pool& P = *pool_;
+    for (std::size_t s = 0; s < P.numSegs; ++s)
+        if (P.segs[s].route == static_cast<std::size_t>(r)) return P.tierQ[P.segs[s].tier].factor;
+    return 0;
+}
+
+void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM_REALTIME {
+    Pool& P = *pool_;
+    for (std::size_t i = 0; i < P.numOps[r]; ++i) {
+        const Op& op = P.ops[r][i];
+        switch (op.kind) {
+        case Op::Kind::Gain: {
+            const float g = P.groups[op.index].gain;
+            for (std::size_t k = 0; k < n; ++k) data[k] *= g;
+            break;
+        }
+        case Op::Kind::Bell: P.bellBase[op.index].process(data, n); break;
+        case Op::Kind::Segment: {
+            const Segment& S = P.segs[op.index];
+            auto& os = P.os[S.tier][op.index];
+            const GraphBlock* blocks = desc_.blocks[r].data();
+            os.process(data, n, [&](std::span<float> hi) noexcept {
+                float* h = hi.data();
+                const std::size_t m = hi.size();
+                for (std::size_t j = S.first; j <= S.last; ++j) {
+                    const GraphBlock& b = blocks[j];
+                    if (!b.active) continue;
+                    if (b.kind == BlockKind::EqBell) {
+                        P.bellHi[S.tier][b.index].process(h, m);
+                        continue;
+                    }
+                    GroupState& G = P.groups[b.index];
+                    const bool wet = G.mix >= 1.0f;
+                    if (!wet) {
+                        // Dry path delayed by the passes' ADAA delay: whole high-rate samples plus a
+                        // half-sample average, the ADAA response to a linear input.
+                        const std::size_t whole = static_cast<std::size_t>(G.halves / 2);
+                        const bool half = (G.halves & 1) != 0;
+                        constexpr std::size_t mask = 15;
+                        for (std::size_t k = 0; k < m; ++k) {
+                            G.dryHist[G.dryPos & mask] = h[k];
+                            const float a = G.dryHist[(G.dryPos - whole) & mask];
+                            P.hiDry[k] = half ? 0.5f * (a + G.dryHist[(G.dryPos - whole - 1) & mask]) : a;
+                            ++G.dryPos;
+                        }
+                    }
+                    ShaperBank& bank = P.shp[S.tier][b.index];
+                    withShaperType(G.type, [&](auto I) {
+                        auto& arr = bank.template passes<decltype(I)::value>();
+                        for (int p = 0; p < G.passes; ++p) arr[static_cast<std::size_t>(p)].process(h, m);
+                    });
+                    const float g = G.gain;
+                    if (wet) {
+                        if (g != 1.0f)
+                            for (std::size_t k = 0; k < m; ++k) h[k] *= g;
+                    } else {
+                        const float mx = G.mix, dry = 1.0f - G.mix;
+                        for (std::size_t k = 0; k < m; ++k) h[k] = g * (mx * h[k] + dry * P.hiDry[k]);
+                    }
+                }
+            });
+            break;
+        }
+        case Op::Kind::Fx:
+            switch (static_cast<BlockKind>(op.index)) {
+            case BlockKind::Flanger: P.flanger.process(data, n); break;
+            case BlockKind::RingMod: P.ring.process(data, n); break;
+            case BlockKind::Disperser: {
+                const float mx = P.disperserMix;
+                if (mx >= 1.0f) {
+                    P.disperser.process(data, n);
+                } else {
+                    std::copy_n(data, n, P.dryBuf.data());
+                    P.disperser.process(data, n);
+                    for (std::size_t k = 0; k < n; ++k) data[k] = mx * data[k] + (1.0f - mx) * P.dryBuf[k];
+                }
+                break;
+            }
+            case BlockKind::Phaser: P.phaser.process(data, n); break;
+            case BlockKind::Resonator: P.resonator.process(data, n); break;
+            case BlockKind::ReverbA:
+            case BlockKind::ReverbB: {
+                const std::size_t k = op.index == static_cast<std::uint8_t>(BlockKind::ReverbA) ? 0 : 1;
+                if (P.isPlate[k]) P.plate[k].process(data, n);
+                else P.fdn[k].process(data, n);
+                break;
+            }
+            default: break;
+            }
+            break;
+        }
+    }
+}
+
+void LayerGraph::process(const std::array<const float*, kNumSources>& sources, float* out, std::size_t n) noexcept KM_REALTIME {
+    if (!pool_) {
+        std::fill(out, out + n, 0.0f);
+        for (const float* s : sources)
+            if (s)
+                for (std::size_t i = 0; i < n; ++i) out[i] += s[i];
+        return;
+    }
+    const dsp::ScopedNoDenormals noDenormals;
+    Pool& P = *pool_;
+    std::size_t done = 0;
+    while (done < n) {
+        const std::size_t len = std::min(n - done, kChunk - static_cast<std::size_t>(P.pos % kChunk));
+        float* o = out + done;
+        std::fill(o, o + len, 0.0f);
+        for (std::size_t l = 0; l < kNumSources; ++l) {
+            if (!sources[l]) continue;
+            float* buf = P.layerBuf.data();
+            std::copy_n(sources[l] + done, len, buf);
+            runRoute(l, buf, len);
+            Align& A = P.align[l];
+            if (A.on) {
+                float* ring = P.alignBuf[l].data();
+                constexpr std::size_t mask = kMaxAlign - 1;
+                for (std::size_t k = 0; k < len; ++k) {
+                    ring[A.pos & mask] = buf[k];
+                    float y = ring[(A.pos - A.whole) & mask];
+                    ++A.pos;
+                    if (A.fracOn) {
+                        const float x = y;
+                        y = A.a * x + A.x1 - A.a * A.y1;
+                        A.x1 = x;
+                        A.y1 = y;
+                    }
+                    buf[k] = y;
+                }
+            }
+            for (std::size_t k = 0; k < len; ++k) o[k] += buf[k];
+        }
+        runRoute(static_cast<std::size_t>(Route::Bus), o, len);
+        P.pos += len;
+        done += len;
+    }
+}
+
+void LayerGraph::processChain(Route r, const float* in, float* out, std::size_t n) noexcept KM_REALTIME {
+    if (in != out) std::memmove(out, in, n * sizeof(float));
+    if (!pool_) return;
+    const dsp::ScopedNoDenormals noDenormals;
+    Pool& P = *pool_;
+    std::size_t done = 0;
+    while (done < n) {
+        const std::size_t len = std::min(n - done, kChunk - static_cast<std::size_t>(P.pos % kChunk));
+        runRoute(static_cast<std::size_t>(r), out + done, len);
+        P.pos += len;
+        done += len;
+    }
+}
+
+} // namespace km::engine

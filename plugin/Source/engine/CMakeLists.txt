@@ -8,6 +8,7 @@ add_library(km_engine STATIC
     Preset.cpp
     RenderKey.cpp
     KickVoice.cpp
+    LayerGraph.cpp
 )
 add_library(km::engine ALIAS km_engine)
 target_include_directories(km_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
