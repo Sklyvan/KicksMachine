@@ -17,6 +17,7 @@
 #include "dsp/Shapers.h"
 #include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
+#include "engine/KickVoice.h"
 
 #include <benchmark/benchmark.h>
 
@@ -27,13 +28,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <memory>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <limits>
-#include <memory>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -328,6 +329,89 @@ static void BM_RenderKick2s(benchmark::State& state) {
 }
 BENCHMARK(BM_RenderKick2s)->Unit(benchmark::kMillisecond);
 
+// KickVoice with all six layers sounding (2 s holds, 5 ms declick). Args: sample rate, quality
+// (1 = Live, 3 = Reference). BRIEF 9b: 20 instances in 64-sample blocks without dropouts.
+namespace {
+std::unique_ptr<km::engine::KickVoice> busyVoice(const benchmark::State& state) {
+    using namespace km::engine;
+    ParamValues v;
+    for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
+                   pid::Layer::Noise}) {
+        v.set(pid::layer(l, pid::LayerSlot::Enabled), 1.0f);
+        v.set(pid::layer(l, pid::LayerSlot::AmpHold), 2000.0f);
+    }
+    v.set(pid::kDeclickMs, 5.0f);
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(static_cast<double>(state.range(0)), 512, static_cast<km::dsp::RenderQuality>(state.range(1)));
+    voice->setParams(v);
+    voice->noteOn(41, 100);
+    return voice;
+}
+} // namespace
+
+// Quality arguments by name: RenderQuality's numeric values are not a stable interface (PR #15).
+constexpr int kQLive = static_cast<int>(km::dsp::RenderQuality::Live);
+constexpr int kQRef = static_cast<int>(km::dsp::RenderQuality::Reference);
+
+// One retrigger over a settled voice (two cores), then the 64-sample block that follows it. The
+// rest of the fade runs outside the timing, so every timed block has exactly the old and the new
+// core rendering: the cost of an ordinary retrigger (D-235).
+static void BM_KickVoiceRetriggerBlock64(benchmark::State& state) {
+    auto voice = busyVoice(state);
+    std::vector<float> buf(64);
+    voice->process(buf.data(), buf.size());
+    const auto fadeBlocks = static_cast<int>(0.006 * static_cast<double>(state.range(0)) / 64.0) + 1; // 5 ms declick
+    int note = 0;
+    for (auto _ : state) {
+        voice->noteOn(41 + (note++ % 12), 100);
+        voice->process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        state.PauseTiming();
+        for (int i = 0; i < fadeBlocks; ++i) voice->process(buf.data(), buf.size()); // the fade ends
+        state.ResumeTiming();
+    }
+}
+BENCHMARK(BM_KickVoiceRetriggerBlock64)
+    ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);
+
+// A retrigger on every 64-sample block, the worst case: the fade of each note-on is still running
+// when the next one arrives, so every core of the voice renders in every block (kNumCores = 3).
+static void BM_KickVoiceRetriggerStorm64(benchmark::State& state) {
+    auto voice = busyVoice(state);
+    std::vector<float> buf(64);
+    voice->process(buf.data(), buf.size());
+    int note = 0;
+    for (auto _ : state) {
+        voice->noteOn(41 + (note++ % 12), 100);
+        voice->process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+}
+BENCHMARK(BM_KickVoiceRetriggerStorm64)
+    ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);
+
+// A steady 64-sample block of a sounding voice (no note-on), for comparison.
+static void BM_KickVoiceBlock64(benchmark::State& state) {
+    auto voice = busyVoice(state);
+    std::vector<float> buf(64);
+    std::size_t done = 0;
+    const auto limit = static_cast<std::size_t>(1.5 * static_cast<double>(state.range(0)));
+    for (auto _ : state) {
+        voice->process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        done += buf.size();
+        if (done >= limit) {
+            state.PauseTiming();
+            voice->noteOn(41, 100);
+            voice->process(buf.data(), buf.size()); // finish the crossfade outside the timing
+            for (int i = 0; i < 20; ++i) voice->process(buf.data(), buf.size());
+            done = 0;
+            state.ResumeTiming();
+        }
+    }
+}
+BENCHMARK(BM_KickVoiceBlock64)
+    ->Args({48000, kQLive})->Args({48000, kQRef})->Args({192000, kQLive})->Args({192000, kQRef})->Unit(benchmark::kMicrosecond);
 // The same kick with the band-limited saw (P1-DSP-004): the worst oscillator case for a render.
 static void BM_RenderKick2sSaw(benchmark::State& state) {
     km::engine::KickRenderer k;
@@ -1280,7 +1364,6 @@ void recordVerdicts(const std::string& path, const std::vector<std::pair<std::st
 
 #include <algorithm>
 #include <chrono>
-#include <memory>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
