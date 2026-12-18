@@ -24,7 +24,8 @@ $ctestExe = Join-Path $BuildDir 'CTestTestfile.cmake'
 if (-not $SkipCpp -and (Test-Path -LiteralPath $ctestExe)) {
     Write-Step 'ctest'
     $label = if ($Full) { @() } else { @('-L', 'fast') }
-    & ctest --test-dir $BuildDir --output-on-failure --timeout 300 @label
+    $jobs = [Environment]::ProcessorCount
+    & ctest --test-dir $BuildDir --output-on-failure --timeout 300 -j $jobs @label
     if ($LASTEXITCODE -ne 0) { $failed += 'ctest' }
 } elseif (-not $SkipCpp) {
     Write-Warning 'No C++ build found; C++ tests run in CI. Build with .\scripts\build.ps1 once MSVC is installed.'
