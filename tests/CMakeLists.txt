@@ -45,6 +45,17 @@ add_executable(km_tests
     unit/test_phaser.cpp
     unit/test_resonator_bank.cpp
     unit/test_feedback_tails.cpp
+    # P3 reverbs: FDN, plate, in-loop distortion, gated reverb (P3-DSP-014 to 017, 027).
+    unit/test_fdn_reverb.cpp
+    unit/test_plate_reverb.cpp
+    unit/test_distorted_reverb.cpp
+    unit/test_distorted_reverb_aliasing.cpp
+    unit/test_gated_reverb.cpp
+    unit/test_gated_reverb_aliasing.cpp
+    unit/test_reverb_tails.cpp
+    unit/test_reverb_break_it.cpp
+    unit/test_reverb_automation.cpp
+    unit/test_band_limit.cpp
     unit/test_block_interface.cpp
     unit/test_small_signal_gain.cpp
     unit/test_adaa2_near.cpp
@@ -106,6 +117,25 @@ catch_discover_tests(km_tests
     TEST_SPEC "[perf]"
     PROPERTIES LABELS "perf" RUN_SERIAL TRUE
     DISCOVERY_MODE PRE_TEST)
+
+# Compile-fail tests (P3-DSP-015, BRIEF 6.2): an ADAA shaper must not instantiate in the feedback
+# template. Each form is built through ctest; the failing ones must stop at the FeedbackShaper
+# static_assert (matched by message), and the control variant must build. The targets are
+# EXCLUDE_FROM_ALL so the normal build never tries them. RESOURCE_LOCK keeps the nested builds
+# from running at the same time in one build tree.
+foreach(_km_form IN ITEMS adaa1 adaa2 shaper_stage control)
+    set(_km_target km_compile_fail_${_km_form})
+    add_executable(${_km_target} EXCLUDE_FROM_ALL compile_fail/feedback_shaper.cpp)
+    target_compile_definitions(${_km_target} PRIVATE KM_FEEDBACK_VARIANT_${_km_form}=1)
+    target_link_libraries(${_km_target} PRIVATE km::dsp km::options)
+    add_test(NAME compile_fail.feedback_shaper.${_km_form}
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${_km_target} --config $<CONFIG>)
+    set_tests_properties(compile_fail.feedback_shaper.${_km_form} PROPERTIES LABELS "fast" RESOURCE_LOCK km_build_tree)
+    if(NOT _km_form STREQUAL "control")
+        set_tests_properties(compile_fail.feedback_shaper.${_km_form} PROPERTIES
+            PASS_REGULAR_EXPRESSION "ADAA must not run inside a feedback loop")
+    endif()
+endforeach()
 catch_discover_tests(km_tests_refmath
     TEST_PREFIX "refmath: "
     PROPERTIES LABELS "fast"
