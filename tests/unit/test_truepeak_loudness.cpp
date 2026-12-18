@@ -594,7 +594,7 @@ TEST_CASE("true-peak meter reads what the 4x reference reads", "[p1-dsp-020][fas
         TruePeakMeter m;
         m.prepare(48000.0, 256);
         CHECK(m.peakDb() == TruePeakMeter::kFloorDb);
-        const Signal x = fs4Sine(2000, 1.0, kPi / 4.0);
+        const Signal x = faded(fs4Sine(2000, 1.0, kPi / 4.0), 200);
         m.process(x.data(), x.size());
         CHECK(std::abs(m.peakDb() - 0.0) < 0.02);
         m.reset();
@@ -735,8 +735,9 @@ TEST_CASE("limiter: input under the ceiling passes bit-exact, delayed by the dec
         REQUIRE(r.latency >= 6);
         for (std::size_t i = 0; i < x.size(); ++i) REQUIRE(r.out[i + static_cast<std::size_t>(r.latency)] == x[i]);
         CHECK(r.grDb == 0.0);
-        // True peak exactly at the ceiling is legal and passes untouched as well.
-        const Signal edge = scaled(fs4Sine(4000, 1.0, kPi / 4.0), -0.1 - 0.02);
+        // A true peak half a dB under the ceiling is legal and passes untouched as well (a limiter
+        // may keep a little internal headroom, D-252, but not half a dB of it).
+        const Signal edge = faded(scaled(fs4Sine(4000, 1.0, kPi / 4.0), -0.1 - 0.5), 300);
         const LimRun e = runLimiter(edge, sr, 64);
         for (std::size_t i = 0; i < edge.size(); ++i) REQUIRE(e.out[i + static_cast<std::size_t>(e.latency)] == edge[i]);
     }
