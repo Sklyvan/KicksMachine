@@ -2,6 +2,7 @@ include(Catch)
 
 add_executable(km_tests
     unit/test_fastmath.cpp
+    unit/test_fastmath_block.cpp
     unit/test_oscillator.cpp
     unit/test_envelope.cpp
     unit/test_shapers.cpp
@@ -35,6 +36,7 @@ add_executable(km_tests
     unit/alloc_counter.cpp
     unit/test_automation_lane.cpp
     unit/test_parametric_eq.cpp
+    unit/test_static_eq.cpp
     unit/test_numerics_p3.cpp
     # P3 SIMD layer and linear colour blocks (comb, ring mod, disperser, phaser, resonator bank).
     unit/test_simd.cpp
@@ -66,6 +68,11 @@ add_executable(km_tests
     unit/test_wavetable_osc_review.cpp
     # P1-DSP-020 true-peak limiter and loudness normaliser (D-252).
     unit/test_truepeak_loudness.cpp
+    # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
+    unit/test_repitch.cpp
+    unit/test_reprocess.cpp
+    unit/test_voice_repitch_retrigger.cpp
+    unit/test_voice_port.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)

@@ -58,3 +58,6 @@ When a sound chain puts two distortion stages in one oversampled block, the engi
 Why: every accepted chain must pass two hard requirements at once. Quality: aliasing in the kick band at least 3 dB under the -80 dBFS limit (worst accepted chain now -90.6 dBFS, measured over about 30,000 probe points and more than 600 points that run in CI). Speed: an offline 2 s kick render must fit the 120 ms share of the 150 ms budget (the costliest accepted chain measured reads 111 ms on a nearly idle machine). The old allowance for heavier chains needed 16x oversampling, which costs 148 to 217 ms per kick, over that budget.
 
 If you later decide the offline render budget can be larger (for example 250 ms instead of 150 ms per 2 s kick), heavier stacked chains could come back with 16x oversampling. That is a budget decision for you; nothing is needed now.
+## 7. Quiet machine for a reference benchmark run (optional, when asked)
+
+The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict (no other process above about 2% of a core). During the round-5 measurements a background desktop utility held about one core. Before a reference benchmark run, close background applications that use CPU (check Task Manager, sorted by CPU) and restart them afterwards. Agents never stop your processes themselves.

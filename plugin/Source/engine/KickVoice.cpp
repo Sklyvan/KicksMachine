@@ -2,6 +2,7 @@
 
 #include "dsp/Denormals.h"
 #include "dsp/FastMath.h"
+#include "dsp/FastMathBlock.h"
 #include "engine/KeyTracking.h"
 #include "engine/TempoTime.h"
 #include "engine/Velocity.h"
@@ -58,18 +59,23 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
     (void)maxBlock;                  // the voice renders in fixed kSubBlock chunks
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
     quality_ = quality;
+    kernel_ = quality == dsp::RenderQuality::Reference ? &dsp::SincKernel::reference() : &dsp::SincKernel::live();
     constexpr int sub = static_cast<int>(kSubBlock);
+    auto prepareInst = [&](LayerInst& L) {
+        L.osc.prepare(sampleRate_, sub);
+        L.pitch.prepare(sampleRate_, sub);
+        L.amp.prepare(sampleRate_, sub);
+        L.rp.setKernel(kernel_);
+    };
     for (auto& c : cores_) {
-        for (auto& l : c.layers) {
-            l.osc.prepare(sampleRate_, sub);
-            l.pitch.prepare(sampleRate_, sub);
-            l.amp.prepare(sampleRate_, sub);
-        }
+        for (auto& l : c.layers) prepareInst(l);
+        for (auto& h : c.hits) prepareInst(h);
         c.noise.amp.prepare(sampleRate_, sub);
         c.clipMain.prepare(sampleRate_, sub, quality_);
         if (usesHqSwitch(quality_)) c.clipHq.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
         c.hq = false;
         c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, pid::kOutDcHz)));
+        c.hitHist.assign(kHitHistory, 0.0f);
     }
     endFadeSamples_ = std::max(1.0, kEndFadeSeconds * sampleRate_);
     fadeBuf_.assign(static_cast<std::size_t>(std::ceil(kMaxDeclickSeconds * sampleRate_)) + 1, 0.0f);
@@ -77,11 +83,15 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
 }
 
 void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
-    for (auto& l : c.layers) {
-        l.osc.reset();
-        l.pitch.reset();
-        l.amp.reset();
-    }
+    auto resetInst = [](LayerInst& L) {
+        L.on = false;
+        L.osc.reset();
+        L.pitch.reset();
+        L.amp.reset();
+    };
+    for (auto& l : c.layers) resetInst(l);
+    for (auto& h : c.hits) resetInst(h);
+    c.noise.on = false;
     c.noise.amp.reset();
     c.noise.hpS = c.noise.lpS = 0.0f;
     c.clipMain.reset();
@@ -92,7 +102,11 @@ void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     c.fade = Core::Fade::Steady;
     c.emitted = false;
     c.fadePos = c.fadeLen = 0;
-    c.pendingPos = kSubBlock;
+    c.pendingLen = c.pendingPos = kSubBlock;
+    c.gridSounding = false;
+    c.gridPeak = 0.0f;
+    c.sharedHits = 0;
+    c.hitWritten = 0;
 }
 
 void KickVoice::reset() noexcept KM_REALTIME {
@@ -108,7 +122,7 @@ int KickVoice::activeLayerCount() const noexcept {
     const Core& c = cores_[cur_];
     if (!c.active) return 0;
     int n = 0;
-    for (const auto& L : c.layers) n += (L.on && !L.amp.finished()) ? 1 : 0;
+    for (const auto& L : c.layers) n += (L.on && (L.repitch ? L.baseEnd < 0 : !L.amp.finished())) ? 1 : 0;
     n += (c.noise.on && !c.noise.amp.finished()) ? 1 : 0;
     return n;
 }
@@ -117,6 +131,14 @@ int KickVoice::clipOversampling() const noexcept { return cores_[cur_].clip().ov
 
 dsp::RenderQuality KickVoice::clipLiveQuality() const noexcept {
     return cores_[cur_].clipMain.liveQuality(static_cast<double>(cores_[cur_].busLevel));
+}
+
+std::int64_t KickVoice::repitchBaseSamplesRendered() const noexcept {
+    const Core& c = cores_[cur_];
+    std::int64_t n = 0;
+    for (const auto& L : c.layers) n += (L.on && L.repitch) ? L.rp.baseSamplesRendered() : 0;
+    for (const auto& L : c.hits) n += (L.on && L.repitch) ? L.rp.baseSamplesRendered() : 0;
+    return n;
 }
 
 float KickVoice::currentWeight(const Core& c) noexcept KM_REALTIME {
@@ -149,15 +171,67 @@ void KickVoice::dropFades() noexcept KM_REALTIME {
     cores_[cur_].fade = Core::Fade::Steady;
 }
 
-void KickVoice::configureAmp(dsp::Envelope& env, Layer l) const noexcept KM_REALTIME {
-    const double attack = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpAttack));
-    const double hold = layerHoldSeconds(params_, l, bpm_);
-    const double decay = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpDecay));
+void KickVoice::configureAmp(dsp::Envelope& env, Layer l, double timeScale) const noexcept KM_REALTIME {
+    const double attack = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpAttack)) * timeScale;
+    const double hold = layerHoldSeconds(params_, l, bpm_) * timeScale;
+    const double decay = 0.001 * params_.get(pid::layer(l, LayerSlot::AmpDecay)) * timeScale;
     const float tension = params_.get(pid::layer(l, LayerSlot::AmpTension));
     const dsp::EnvSegment segs[] = {{attack, 1.0f, 0.0f}, {hold, 1.0f, 0.0f}, {decay, 0.0f, tension}};
     env.setStart(0.0f);
     env.setSegments(segs, 3);
     env.noteOn();
+}
+
+double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extraSemis, float gainMul,
+                                std::int64_t startAt) noexcept KM_REALTIME {
+    const auto& p = params_;
+    L.on = true;
+    L.gain = dbToGain(p.get(pid::layer(l, LayerSlot::Level))) * gainMul;
+    L.startAt = startAt;
+    L.baseRendered = 0;
+    L.baseEnd = -1;
+
+    // Render and repitch (D-080): synthesise at the base note (the layer's fixed note, where key
+    // tracking is neutral) and read back at ratio 2^(semis / 12). Semitones beyond the varispeed
+    // range move the base note instead, so the pitch is still exact. Range: -24 to +24 semitones
+    // (ratio 1/4 to 4) in Reference, -24 to +12 (1/4 to 2) live, where pitching up costs the ratio
+    // in synthesis and taps on the audio thread (D-083).
+    double ratio = 1.0;
+    double synthNote = layerBaseNote(p, l, midiNote) + extraSemis;
+    L.repitch = false;
+    // Without a kernel (prepare() never ran) a repitched layer plays at its pitch directly.
+    if (kernel_ != nullptr && p.getBool(pid::layer(l, LayerSlot::Repitch))) {
+        const double fixed = p.get(pid::layer(l, LayerSlot::FixedNote));
+        const double semis = p.get(pid::layer(l, LayerSlot::KeyTrack)) * (static_cast<double>(midiNote) - fixed) + extraSemis;
+        const double maxUp =
+            quality_ == dsp::RenderQuality::Reference ? kMaxRepitchSemitones : kMaxLiveRepitchUpSemitones;
+        const double varispeed = std::clamp(semis, -kMaxRepitchSemitones, maxUp);
+        synthNote = layerBaseNote(p, l, static_cast<int>(fixed)) + (semis - varispeed);
+        if (varispeed != 0.0) {
+            ratio = std::exp2(varispeed / 12.0);
+            L.repitch = true;
+            L.rp.start(ratio);
+        }
+    }
+    L.synthHz = std::clamp(midiNoteHz(synthNote), 1.0, 0.45 * sampleRate_);
+
+    L.osc.reset();
+    L.osc.setWaveform(waveformFor(p.getInt(pid::layer(l, LayerSlot::Waveform))));
+    L.osc.setStartPhase(p.get(pid::layer(l, LayerSlot::StartPhase)));
+    L.osc.noteOn();
+    L.pitch.reset();
+    L.pitch.setStart(p.get(pid::layer(l, LayerSlot::PitchStart)));
+    // Envelope times are stretched by the ratio in the base render, so after varispeed the pitch
+    // drop and the amplitude envelope (and with them the kick length and any beat-locked hold) are
+    // the same at every note; only the rendered waveform is repitched (D-080).
+    const dsp::EnvSegment pitchSeg{0.001 * p.get(pid::layer(l, LayerSlot::PitchTime)) * ratio, 0.0f,
+                                   p.get(pid::layer(l, LayerSlot::PitchTension))};
+    L.pitch.setSegments(&pitchSeg, 1);
+    L.pitch.noteOn();
+    L.amp.reset();
+    configureAmp(L.amp, l, ratio);
+    return 0.001 * (p.get(pid::layer(l, LayerSlot::AmpAttack)) + p.get(pid::layer(l, LayerSlot::AmpDecay))) +
+           layerHoldSeconds(p, l, bpm_);
 }
 
 void KickVoice::noteOn(int midiNote, int velocity) noexcept KM_REALTIME {
@@ -202,30 +276,49 @@ void KickVoice::noteOn(int midiNote, int velocity) noexcept KM_REALTIME {
 void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALTIME {
     const auto& p = params_;
     double lengthSec = p.get(pid::kVoiceLengthSec);
-    auto envelopeEnd = [&](Layer l) {
-        return 0.001 * p.get(pid::layer(l, LayerSlot::AmpAttack)) + layerHoldSeconds(p, l, bpm_) +
-               0.001 * p.get(pid::layer(l, LayerSlot::AmpDecay));
-    };
 
     for (std::uint32_t i = 0; i < pid::kNumOscLayers; ++i) {
         const auto l = static_cast<Layer>(i);
         auto& L = c.layers[i];
-        L.on = p.getBool(pid::layer(l, LayerSlot::Enabled));
-        L.gain = dbToGain(p.get(pid::layer(l, LayerSlot::Level)));
-        L.baseHz = std::clamp(layerHz(p, l, midiNote), 1.0, 0.45 * sampleRate_);
-        L.osc.reset();
-        L.osc.setWaveform(waveformFor(p.getInt(pid::layer(l, LayerSlot::Waveform))));
-        L.osc.setStartPhase(p.get(pid::layer(l, LayerSlot::StartPhase)));
-        L.osc.noteOn();
-        L.pitch.reset();
-        L.pitch.setStart(p.get(pid::layer(l, LayerSlot::PitchStart)));
-        const dsp::EnvSegment pitchSeg{0.001 * p.get(pid::layer(l, LayerSlot::PitchTime)), 0.0f,
-                                       p.get(pid::layer(l, LayerSlot::PitchTension))};
-        L.pitch.setSegments(&pitchSeg, 1);
-        L.pitch.noteOn();
-        L.amp.reset();
-        configureAmp(L.amp, l);
-        if (L.on && layerInBeats(p, l)) lengthSec = std::max(lengthSec, envelopeEnd(l));
+        if (!p.getBool(pid::layer(l, LayerSlot::Enabled))) {
+            L.on = false;
+            continue;
+        }
+        const double end = startInstance(L, l, midiNote, 0.0, 1.0f, 0);
+        if (layerInBeats(p, l)) lengthSec = std::max(lengthSec, end);
+    }
+
+    // Punch retrigger (D-081): hit k (1..count) starts k * offset beats after the note, the same
+    // punch with its own level and pitch offset; tempo-locked in output time, also when repitched.
+    const bool retrig = p.getBool(pid::retrig(pid::RetrigSlot::Enabled)) && c.layers[static_cast<std::size_t>(Layer::Punch)].on;
+    const int hits = retrig ? std::clamp(p.getInt(pid::retrig(pid::RetrigSlot::Count)), 1, kMaxRetriggers) : 0;
+    const double stepSec = beatsToSeconds(p.get(pid::retrig(pid::RetrigSlot::OffsetBeats)), bpm_);
+    const float hitGain = dbToGain(p.get(pid::retrig(pid::RetrigSlot::Level)));
+    const double hitSemis = p.get(pid::retrig(pid::RetrigSlot::Pitch));
+    for (int k = 0; k < kMaxRetriggers; ++k) {
+        auto& H = c.hits[static_cast<std::size_t>(k)];
+        if (k >= hits) {
+            H.on = false;
+            continue;
+        }
+        const double startSec = static_cast<double>(k + 1) * stepSec;
+        const auto startAt = std::llround(startSec * sampleRate_);
+        const double end = startInstance(H, Layer::Punch, midiNote, hitSemis, hitGain, startAt);
+        lengthSec = std::max(lengthSec, static_cast<double>(startAt) / sampleRate_ + end);
+    }
+    // Every hit is the same punch instance (same note, pitch offset, level and envelopes), only
+    // started later, so its samples by hit-local time are those of the first hit (D-084). A hit
+    // replays them while the history still holds what it reads: it starts at most kHitHistory -
+    // kSubBlock samples after the first. Start times grow with k, so the replaying hits are
+    // hits[1..sharedHits]; later ones render themselves (D-110).
+    c.hitWritten = 0;
+    c.hitAmpLen = hits > 0 ? static_cast<std::int64_t>(c.hits[0].amp.samplesToFinish()) : 0;
+    c.sharedHits = 0;
+    if (sharedHits_ && !c.hitHist.empty()) {
+        constexpr auto maxLag = static_cast<std::int64_t>(kHitHistory - kSubBlock);
+        while (c.sharedHits + 1 < static_cast<std::size_t>(hits) &&
+               c.hits[c.sharedHits + 1].startAt - c.hits[0].startAt <= maxLag)
+            ++c.sharedHits;
     }
 
     auto& N = c.noise;
@@ -238,8 +331,12 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     N.lpG = onePoleCoeff(p.get(pid::layer(Layer::Noise, LayerSlot::NoiseHighCut)), sampleRate_);
     N.hpS = N.lpS = 0.0f;
     N.amp.reset();
-    configureAmp(N.amp, Layer::Noise);
-    if (N.on && layerInBeats(p, Layer::Noise)) lengthSec = std::max(lengthSec, envelopeEnd(Layer::Noise));
+    configureAmp(N.amp, Layer::Noise, 1.0);
+    if (N.on && layerInBeats(p, Layer::Noise)) {
+        lengthSec = std::max(lengthSec, 0.001 * (p.get(pid::layer(Layer::Noise, LayerSlot::AmpAttack)) +
+                                                 p.get(pid::layer(Layer::Noise, LayerSlot::AmpDecay))) +
+                                            layerHoldSeconds(p, Layer::Noise, bpm_));
+    }
 
     const int buckets = p.getInt(pid::kVelBuckets);
     bucket_ = velocityBucket(velocity, buckets);
@@ -248,7 +345,8 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     c.clipOn = p.getBool(pid::fx(pid::Fx::BusClip, pid::kFxEnabled));
     // D-018, D-089, D-236: the bus clipper is one Tanh stage. Its live quality is the stage's own
     // verdict, liveQuality(busLevel): the level it sees is the bus peak (the sum of the enabled
-    // layer gains, an upper bound of the layer sum before the clipper) times the drive, against
+    // layer gains and of the punch retrigger hits, an upper bound of the layer sum before the
+    // clipper, D-249) times the drive, against
     // Tanh::kLiveHqSwitchLevel (+3 dB). Up to kBusPeakAllowance the peak counts as 1 (the default
     // kick sums to 1.71), above it in units of the allowance. Up to and including +3 dB of drive the
     // stage gets the largest float not above the threshold, so at exactly +3 dB it still reads Live;
@@ -257,6 +355,7 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
                   dsp::shape::Tanh::kLiveHqSwitchLevel == dsp::kLiveHqGainThreshold);
     double busPeak = (N.on ? static_cast<double>(N.gain) : 0.0);
     for (const auto& L : c.layers) busPeak += (L.on ? static_cast<double>(L.gain) : 0.0);
+    for (const auto& H : c.hits) busPeak += (H.on ? static_cast<double>(H.gain) : 0.0);
     c.busLevel = static_cast<float>(std::max(1.0, busPeak / kBusPeakAllowance));
     const float drive = clipperDrive(driveDb);
     const float ceiling = dbToGain(p.get(pid::fx(pid::Fx::BusClip, pid::kBusClipCeiling)));
@@ -292,38 +391,131 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
             c.fracOn = true;
         }
     }
+    c.layerPos = 0;
     c.renderPos = -static_cast<std::int64_t>(drop);
-    c.pendingPos = kSubBlock;
+    c.pendingLen = c.pendingPos = kSubBlock;
+    // Priming renders exactly the dropped latency samples (D-084), in chunks of at most kSubBlock
+    // on the core's 32-sample grid in layer time. When the priming ends inside a grid sub-block, the
+    // next render completes it (renderCore). Every stage runs sample by sample, so the chunk sizes
+    // do not change the samples, and lifetime decisions are taken per whole grid sub-block, so the
+    // output is the same as rendering a whole first sub-block at note-on (D-110), without the up to
+    // 31 extra samples of render in the note-on block.
     while (drop > 0) {
-        renderSubBlock(c, c.pending.data());
         const std::size_t take = std::min(drop, kSubBlock);
-        c.pendingPos = take;
+        renderSubBlock(c, c.pending.data(), take);
         drop -= take;
     }
 }
 
-void KickVoice::renderSubBlock(Core& c, float* out) noexcept KM_REALTIME {
-    constexpr std::size_t n = kSubBlock;
+void KickVoice::renderSynth(LayerInst& L, float* dst, std::size_t n) noexcept KM_REALTIME {
+    L.pitch.process(pitchBuf_.data(), n);
+    // Block forms of base * semitonesToRatio(pitch) and osc * amp * gain: the same bits, vectorised
+    // on every compiler (D-112; the exp2 itself is the D-148 block form, D-247).
+    dsp::fastmath::semitonesToRatioTimes(pitchBuf_.data(), static_cast<float>(L.synthHz), freqBuf_.data(), n);
+    L.osc.process(freqBuf_.data(), oscBuf_.data(), n);
+    L.amp.process(ampBuf_.data(), n);
+    dsp::fastmath::multiply3(oscBuf_.data(), ampBuf_.data(), L.gain, dst, n);
+    L.baseRendered += static_cast<std::int64_t>(n);
+    if (L.baseEnd < 0 && L.amp.finished()) L.baseEnd = L.baseRendered;
+}
+
+bool KickVoice::instanceDone(const LayerInst& L) const noexcept KM_REALTIME {
+    if (L.repitch) {
+        // Finished once the base envelope has ended and the kernel has read past its last sample.
+        const double halfWidth = 0.5 * static_cast<double>(kernel_->taps()) * std::max(1.0, L.rp.ratio());
+        return L.baseEnd >= 0 && L.rp.position() > static_cast<double>(L.baseEnd) + halfWidth;
+    }
+    return L.amp.finished(); // finished layers cost nothing
+}
+
+bool KickVoice::renderInstance(LayerInst& L, std::int64_t layerPos, float* out, std::size_t len) noexcept KM_REALTIME {
+    const auto n = static_cast<std::int64_t>(len);
+    if (!L.on) return false;
+    if (L.startAt >= layerPos + n) return true; // a retrigger hit still to come
+    if (instanceDone(L)) return false;
+    const auto off = static_cast<std::size_t>(std::max<std::int64_t>(0, L.startAt - layerPos));
+    const std::size_t m = len - off;
+    if (L.repitch) {
+        L.rp.process([this, &L](float* d, std::size_t k) { renderSynth(L, d, k); }, instBuf_.data(), m);
+    } else {
+        renderSynth(L, instBuf_.data(), m);
+    }
+    for (std::size_t i = 0; i < m; ++i) out[off + i] += instBuf_[i];
+    instOff_ = off;
+    instLen_ = m;
+    return true;
+}
+
+bool KickVoice::addSharedHit(const Core& c, const LayerInst& H, float* out, std::size_t len) const noexcept KM_REALTIME {
+    // The same decisions renderInstance(H) would take, from H's own hit-local time tau (the outputs
+    // it would have produced): hits[0] is ahead of H by their start difference, so it has already
+    // recorded H's samples for this sub-block.
+    const auto n = static_cast<std::int64_t>(len);
+    if (!H.on) return false;
+    if (H.startAt >= c.layerPos + n) return true; // still to come
+    const std::int64_t tau = std::max<std::int64_t>(0, c.layerPos - H.startAt);
+    const LayerInst& first = c.hits[0];
+    if (H.repitch) {
+        // instanceDone() at count = tau. If hits[0] does not know its envelope end yet, neither would
+        // H (it pulls no further ahead than hits[0] has), so H is not done.
+        const double halfWidth = 0.5 * static_cast<double>(kernel_->taps()) * std::max(1.0, H.rp.ratio());
+        if (first.baseEnd >= 0 &&
+            static_cast<double>(tau) * H.rp.ratio() > static_cast<double>(first.baseEnd) + halfWidth)
+            return false;
+    } else if (tau >= c.hitAmpLen) {
+        return false; // amp.finished() after tau samples
+    }
+    const auto off = static_cast<std::size_t>(std::max<std::int64_t>(0, H.startAt - c.layerPos));
+    // Past what hits[0] recorded (it has finished), H's samples are exact zeros: adding them changes
+    // nothing, so they are skipped.
+    const auto m = static_cast<std::size_t>(
+        std::clamp<std::int64_t>(c.hitWritten - tau, 0, static_cast<std::int64_t>(len - off)));
+    const float* hist = c.hitHist.data();
+    constexpr std::size_t mask = kHitHistory - 1;
+    for (std::size_t i = 0; i < m; ++i)
+        out[off + i] += hist[static_cast<std::size_t>(tau + static_cast<std::int64_t>(i)) & mask];
+    return true;
+}
+
+void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_REALTIME {
+    constexpr auto gridMask = static_cast<std::int64_t>(kSubBlock - 1);
     std::fill_n(out, n, 0.0f);
     if (!c.active) return;
-    if (c.renderPos >= c.lengthSamples) {
-        c.active = false;
-        return;
+    // Lifetime decisions belong to the 32-sample grid in layer time (D-110): the length check and
+    // the sub-block count at a grid start, the idle check over a whole grid sub-block.
+    if ((c.layerPos & gridMask) == 0) {
+        if (c.renderPos >= c.lengthSamples) {
+            c.active = false;
+            return;
+        }
+        ++subBlocks_;
+        c.gridSounding = false;
+        c.gridPeak = 0.0f;
     }
-    ++subBlocks_;
     bool sounding = false;
-    for (auto& L : c.layers) {
-        if (!L.on || L.amp.finished()) continue; // finished layers cost nothing
-        sounding = true;
-        L.pitch.process(pitchBuf_.data(), n);
-        const auto base = static_cast<float>(L.baseHz);
-        // base x semitonesToRatio(pitch) through the block exp2 (D-148: same bits, vectorised on MSVC too).
-        for (std::size_t i = 0; i < n; ++i) freqBuf_[i] = pitchBuf_[i] * (1.0f / 12.0f);
-        dsp::fastmath::exp2(freqBuf_.data(), freqBuf_.data(), n);
-        for (std::size_t i = 0; i < n; ++i) freqBuf_[i] = base * freqBuf_[i];
-        L.osc.process(freqBuf_.data(), oscBuf_.data(), n);
-        L.amp.process(ampBuf_.data(), n);
-        for (std::size_t i = 0; i < n; ++i) out[i] += oscBuf_[i] * ampBuf_[i] * L.gain;
+    for (auto& L : c.layers) sounding = renderInstance(L, c.layerPos, out, n) || sounding;
+    if (c.sharedHits > 0) {
+        // hits[0] renders and records by hit-local time; hits[1..sharedHits] replay it delayed, the
+        // later ones render themselves (D-084, D-110): the same values added in the same order as
+        // rendering every hit.
+        auto& first = c.hits[0];
+        instLen_ = 0;
+        sounding = renderInstance(first, c.layerPos, out, n) || sounding;
+        if (instLen_ > 0) {
+            const std::int64_t tau = c.layerPos + static_cast<std::int64_t>(instOff_) - first.startAt;
+            float* hist = c.hitHist.data();
+            constexpr std::size_t mask = kHitHistory - 1;
+            for (std::size_t i = 0; i < instLen_; ++i)
+                hist[static_cast<std::size_t>(tau + static_cast<std::int64_t>(i)) & mask] = instBuf_[i];
+            c.hitWritten = tau + static_cast<std::int64_t>(instLen_);
+        }
+        for (std::size_t k = 1; k < c.hits.size(); ++k) {
+            sounding = (k <= c.sharedHits ? addSharedHit(c, c.hits[k], out, n)
+                                          : renderInstance(c.hits[k], c.layerPos, out, n)) ||
+                       sounding;
+        }
+    } else {
+        for (auto& H : c.hits) sounding = renderInstance(H, c.layerPos, out, n) || sounding;
     }
     auto& N = c.noise;
     if (N.on && !N.amp.finished()) {
@@ -375,13 +567,15 @@ void KickVoice::renderSubBlock(Core& c, float* out) noexcept KM_REALTIME {
         }
     }
     c.renderPos += static_cast<std::int64_t>(n);
+    c.layerPos += static_cast<std::int64_t>(n);
 
-    if (!sounding) {
+    c.gridSounding = c.gridSounding || sounding;
+    if (!c.gridSounding) {
         // Every envelope has finished: once the DC blocker, the clipper's filters and the allpass
-        // have settled, the core is idle.
-        float peak = 0.0f;
-        for (std::size_t i = 0; i < n; ++i) peak = std::max(peak, std::abs(out[i]));
-        if (peak < kIdleLevel) {
+        // have settled (peak over the whole grid sub-block), the core is idle. The part of a grid
+        // sub-block rendered during the priming is never output, so only this part is cleared.
+        for (std::size_t i = 0; i < n; ++i) c.gridPeak = std::max(c.gridPeak, std::abs(out[i]));
+        if ((c.layerPos & gridMask) == 0 && c.gridPeak < kIdleLevel) {
             std::fill_n(out, n, 0.0f);
             c.active = false;
         }
@@ -391,11 +585,14 @@ void KickVoice::renderSubBlock(Core& c, float* out) noexcept KM_REALTIME {
 void KickVoice::renderCore(Core& c, float* out, std::size_t n) noexcept KM_REALTIME {
     std::size_t written = 0;
     while (written < n) {
-        if (c.pendingPos >= kSubBlock) {
-            renderSubBlock(c, c.pending.data());
+        if (c.pendingPos >= c.pendingLen) {
+            // Up to the next grid boundary: a whole sub-block, or the rest of the one the latency
+            // priming ended in.
+            c.pendingLen = kSubBlock - static_cast<std::size_t>(c.layerPos & static_cast<std::int64_t>(kSubBlock - 1));
+            renderSubBlock(c, c.pending.data(), c.pendingLen);
             c.pendingPos = 0;
         }
-        const std::size_t take = std::min(n - written, kSubBlock - c.pendingPos);
+        const std::size_t take = std::min(n - written, c.pendingLen - c.pendingPos);
         std::copy_n(c.pending.data() + c.pendingPos, take, out + written);
         c.pendingPos += take;
         written += take;
@@ -409,6 +606,25 @@ void KickVoice::processTimbre(float* out, std::size_t n) noexcept KM_REALTIME {
     cores_[cur_].emitted = cores_[cur_].emitted || n > 0;
 }
 
+void KickVoice::prefetchCore(Core& c, std::size_t n) noexcept KM_REALTIME {
+    // Repitch work ahead of need (D-084). Each instance may advance by its own n (what the next
+    // block will consume: same work, done earlier) plus a share of a core-wide extra 2 n while its
+    // lookahead fills, so a steady block costs at most its own work plus 2 n outputs' worth.
+    if (!c.active) return; // ended (idle or voice.length): nothing will be read
+    const auto own = static_cast<std::int64_t>(n);
+    auto extra = static_cast<std::int64_t>(2 * n);
+    auto run = [&](LayerInst& L) {
+        if (!L.on || !L.repitch || L.startAt >= c.layerPos || instanceDone(L)) return;
+        const std::int64_t used =
+            L.rp.prefetch([this, &L](float* d, std::size_t k) { renderSynth(L, d, k); }, own + extra);
+        extra -= std::max<std::int64_t>(0, used - own);
+    };
+    for (auto& L : c.layers) run(L);
+    for (std::size_t k = 0; k < c.hits.size(); ++k) {
+        if (k == 0 || k > c.sharedHits) run(c.hits[k]); // replaying hits have no stream of their own
+    }
+}
+
 void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
     const dsp::ScopedNoDenormals noDenormals; // also covers the gain and crossfade loops below
     std::size_t sounding = 0;
@@ -419,6 +635,9 @@ void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
         // One steady core (or silence): render straight into the output.
         renderCore(cur, out, n);
         cur.emitted = cur.emitted || n > 0;
+        // Steady blocks also do some of the current core's future repitch work, so a core has
+        // little left to do when a note-on fades it out (D-084). Crossfade blocks do none (D-248).
+        prefetchCore(cur, n);
         const float g = cur.playbackGain;
         for (std::size_t i = 0; i < n; ++i) out[i] = out[i] * g;
     } else {

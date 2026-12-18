@@ -30,6 +30,8 @@ public:
     void process(float* out, std::size_t n) noexcept;
 
     [[nodiscard]] bool finished() const noexcept { return segIndex_ >= count_; }
+    /// Samples process() still has to produce before finished() turns true (0 once it is).
+    [[nodiscard]] std::size_t samplesToFinish() const noexcept;
     /// Index of the segment the next sample belongs to; equals the segment count once finished().
     [[nodiscard]] std::size_t stage() const noexcept { return segIndex_; }
     [[nodiscard]] float value() const noexcept { return static_cast<float>(current_); }
@@ -39,6 +41,7 @@ public:
 
 private:
     void beginSegment() noexcept;
+    [[nodiscard]] std::size_t segmentLength(std::size_t i) const noexcept;
 
     std::array<EnvSegment, kMaxSegments> segs_{};
     std::size_t count_ = 0;

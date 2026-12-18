@@ -55,22 +55,6 @@ ParametricEq::Svf ParametricEq::svfCoefs(double hz, double gainDb, double q) con
     return c;
 }
 
-ParametricEq::Biquad ParametricEq::rbjCoefs(double hz, double gainDb, double q) const noexcept {
-    // Audio EQ Cookbook (R. Bristow-Johnson) peaking EQ.
-    const double A = ampFromDb(clampGain(gainDb));
-    const double w0 = 2.0 * std::numbers::pi * clampFreq(hz) / sampleRate_;
-    const double alpha = std::sin(w0) / (2.0 * clampQ(q));
-    const double cw = std::cos(w0);
-    const double a0 = 1.0 + alpha / A;
-    Biquad c;
-    c.b0 = (1.0 + alpha * A) / a0;
-    c.b1 = -2.0 * cw / a0;
-    c.b2 = (1.0 - alpha * A) / a0;
-    c.a1 = c.b1;
-    c.a2 = (1.0 - alpha / A) / a0;
-    return c;
-}
-
 void ParametricEq::setBell(std::size_t index, const BellSettings& s) noexcept {
     if (index >= kMaxBells) return;
     Bell& b = bells_[index];
@@ -85,7 +69,7 @@ void ParametricEq::setBell(std::size_t index, const BellSettings& s) noexcept {
     b.valid = true;
     if (!s.enabled) return;
     if (s.automated) b.svf = svfCoefs(s.freqHz, s.gainDb, s.q);
-    else b.bq = rbjCoefs(s.freqHz, s.gainDb, s.q);
+    else b.bq = rbjCoefs(RbjType::Peak, sampleRate_, clampFreq(s.freqHz), clampGain(s.gainDb), clampQ(s.q));
     ++updates_;
 }
 
@@ -110,7 +94,7 @@ void ParametricEq::process(float* data, std::size_t n) noexcept KM_REALTIME {
 }
 
 void ParametricEq::processStatic(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME {
-    const Biquad c = b.bq;
+    const RbjCoefs c = b.bq;
     double s1 = b.s1, s2 = b.s2;
     for (std::size_t i = 0; i < n; ++i) {
         const double x = data[i];

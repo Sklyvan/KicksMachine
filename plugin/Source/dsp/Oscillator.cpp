@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace km::dsp {
@@ -67,6 +68,12 @@ inline double residualSum(double s, const Increment& inc) noexcept {
 
 inline double wrap(double p) noexcept { return p - std::floor(p); }
 
+/// wrap() for p >= 0 (every per-sample phase step): truncation is floor there, and on the SSE2
+/// baseline it avoids a libm call per sample. Same value as wrap(p).
+inline double wrapNonNegative(double p) noexcept {
+    return p - static_cast<double>(static_cast<std::int64_t>(p));
+}
+
 /// Phase increment in cycles per sample, limited to [0, 0.5]. NaN and negative values give 0 (the
 /// phase holds): std::clamp passes NaN through, and one NaN increment left the phase NaN for good.
 inline double phaseIncrement(double cyclesPerSample) noexcept {
@@ -116,7 +123,7 @@ float Oscillator::renderSample(double dt) noexcept {
             break;
         }
     }
-    phase_ = wrap(t + dt);
+    phase_ = wrapNonNegative(t + dt); // t in [0, 1), dt in [0, 0.5]
     return static_cast<float>(y);
 }
 

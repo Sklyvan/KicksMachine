@@ -3,11 +3,13 @@ add_library(km_dsp STATIC
     Envelope.cpp
     Oscillator.cpp
     Oversampler.cpp
+    Repitch.cpp
     Wavetable.cpp
     WavetableOscillator.cpp
     DrawnCurve.cpp
     AutomationLane.cpp
     ParametricEq.cpp
+    StaticEq.cpp # P1-DSP-009 RBJ static EQ (D-245)
     # P3 SIMD layer and linear colour blocks (DECISIONS D-050 to D-056).
     Simd.cpp
     AllpassDisperser.cpp
