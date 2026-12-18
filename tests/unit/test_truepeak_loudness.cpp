@@ -630,6 +630,30 @@ TEST_CASE("limiter: 6 dB over-driven kick-like input ends at or below -0.1 dBTP"
     }
 }
 
+TEST_CASE("limiter: kick-like inputs stay within 0.2 dB of the ceiling at 16x", "[p1-dsp-020][fast]") {
+    // Orchestrator decision (D-252): the 1.25 dB blind spot of 4x detection belongs to near-Nyquist
+    // bait. On kick-like material (the over-driven cases above, the loud and clipped kicks of the
+    // adversarial list) the continuous peak, read by the 16x meter, stays within 0.2 dB of the ceiling.
+    constexpr double kKickHqSlackDb = 0.2;
+    for (double sr : kRates) {
+        const std::vector<std::pair<std::string, Signal>> kicks = {
+            {"kick 1 s +6 dB", kickSignal(sr, 1.0, 6.0)},
+            {"kick 1 s driven +6 dB into a clip at 0.999", hardClipped(scaled(kickSignal(sr, 1.0, 0.0), 6.0), 0.999)},
+            {"kick +24 dB", kickSignal(sr, 0.12, 24.0)},
+            {"kick +12 dB hard clipped at 1.0", hardClipped(kickSignal(sr, 0.12, 12.0), 1.0)},
+        };
+        for (const auto& [name, in] : kicks) {
+            for (double ceiling : {TruePeakLimiter::kDefaultCeilingDb, -3.0, 0.0}) {
+                for (std::size_t block : {std::size_t{32}, std::size_t{1024}}) {
+                    CAPTURE(sr, name, ceiling, block);
+                    const LimRun r = runLimiter(in, sr, block, ceiling);
+                    requireSafe(r.out, ceiling, kKickHqSlackDb);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("limiter: adversarial inputs never end above the ceiling", "[p1-dsp-020][fast]") {
     for (double sr : kRates) {
         const double ceiling = TruePeakLimiter::kDefaultCeilingDb;
@@ -721,6 +745,27 @@ TEST_CASE("limiter: other ceilings and linked stereo", "[p1-dsp-020][fast]") {
             CHECK(bitEqual(l, mono.out));
             REQUIRE(mono.grDb > 6.0);
         }
+    }
+}
+
+TEST_CASE("limiter: linked stereo also limits when only the right channel is hot", "[p1-dsp-020][fast]") {
+    // Break-it pass (P1-DSP-020): a detector that read only the left channel passed every stereo case
+    // above, because the left channel was always the louder one.
+    for (double sr : {44100.0, 96000.0}) {
+        const Signal hot = kickSignal(sr, 0.4, 9.0);
+        const LimRun mono = runLimiter(hot, sr, 100);
+        TruePeakLimiter lim;
+        lim.prepare(sr, 100);
+        Signal l(mono.out.size(), 0.0f), r = hot;
+        r.resize(mono.out.size(), 0.0f);
+        for (std::size_t i = 0; i < l.size(); i += 100) {
+            const std::size_t m = std::min<std::size_t>(100, l.size() - i);
+            lim.processStereo(l.data() + i, r.data() + i, m);
+        }
+        CAPTURE(sr);
+        requireSafe(r, TruePeakLimiter::kDefaultCeilingDb);
+        CHECK(bitEqual(r, mono.out)); // the mirror of the silent-right case
+        CHECK(lim.maxGainReductionDb() == mono.grDb);
     }
 }
 
@@ -1058,6 +1103,25 @@ TEST_CASE("loudness meter: the short-term rule of a kick", "[p1-dsp-020][fast]")
     }
     SECTION("a 6 dB gain change reads 6.02 LU") {
         CHECK(std::abs((measure(scaled(noise, 6.0206)) - full) - 6.0206) < 0.001);
+    }
+}
+
+TEST_CASE("loudness meter: a render that ends inside a 100 ms hop counts the partial hop", "[p1-dsp-020][fast]") {
+    // Break-it pass (P1-DSP-020): every other signal here is a whole number of hops, so a meter that
+    // dropped the last partial hop passed. kicklab's windows reach past the end (zero padded).
+    const double sr = 48000.0;
+    const Signal burst = uniformNoise(static_cast<std::size_t>(0.05 * sr), 0.3, 43);
+    for (double lead : {0.5, 0.537, 3.21}) {
+        Signal x(static_cast<std::size_t>(lead * sr), 0.0f); // silence, then the burst ends the render
+        x.insert(x.end(), burst.begin(), burst.end());
+        for (std::size_t block : {std::size_t{1}, std::size_t{999}, x.size()}) {
+            LoudnessMeter m;
+            m.prepare(sr, static_cast<int>(block));
+            for (std::size_t i = 0; i < x.size(); i += block) m.process(x.data() + i, std::min(block, x.size() - i));
+            CAPTURE(lead, block);
+            CHECK(m.shortTermMaxLufs() > -60.0);
+            CHECK(std::abs(m.shortTermMaxLufs() - refShortTermMax(x, sr)) < 0.005);
+        }
     }
 }
 
@@ -1405,5 +1469,54 @@ TEST_CASE("limiter: seeded fuzz of random mixes at random rates, ceilings and bl
         // 1.75 dB for the 16x meter here: sign-sequence mixes at +15 dB were measured 1.36 dB higher at 16x
         // than at 4x (a prototype that met the 4x bound exactly), more than the 1.25 dB of the fixed lists.
         requireSafe(run.out, ceiling, 1.75);
+    }
+}
+
+TEST_CASE("limiter: seeded fuzz, more seeds for the gain-ramp residue", "[p1-dsp-020][fuzz]") {
+    // Break-it pass (P1-DSP-020): a limiter that held its gain over only 2 samples around a 4x peak
+    // instead of the 81-tap support passed the 80 cases above (its internal headroom hid the ramp
+    // residue there) and failed on these seeds. Same generator and bounds as the case above.
+    const double rates[] = {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0};
+    const double ceilings[] = {-0.1, -0.1, -0.1, -1.0, -3.0, 0.0};
+    const std::size_t blocks[] = {1, 7, 64, 333, 1024};
+    for (std::uint32_t seed : {7u, 99u, 4242u, 12345u}) {
+        Lcg r(seed);
+        for (int c = 0; c < 200; ++c) {
+            const double sr = rates[static_cast<std::size_t>(r.range(0, 6)) % 6];
+            const double ceiling = ceilings[static_cast<std::size_t>(r.range(0, 6)) % 6];
+            const std::size_t block = blocks[static_cast<std::size_t>(r.range(0, 5)) % 5];
+            const auto n = static_cast<std::size_t>(r.range(0.05, 0.2) * sr);
+            Signal x(n, 0.0f);
+            const int parts = 1 + static_cast<int>(r.range(0, 4));
+            std::string what;
+            for (int p = 0; p < parts; ++p) {
+                const int kind = static_cast<int>(r.range(0, 5)) % 5;
+                const double amp = fromDb(r.range(-12.0, 24.0));
+                what += std::to_string(kind) + ":" + std::to_string(toDb(amp)) + " ";
+                if (kind == 0) {
+                    const double f = r.range(0.001, 0.499), ph = r.range(0.0, 2.0 * kPi);
+                    for (std::size_t i = 0; i < n; ++i) x[i] += static_cast<float>(amp * std::sin(2.0 * kPi * f * static_cast<double>(i) + ph));
+                } else if (kind == 1) {
+                    const auto a = static_cast<std::size_t>(r.range(0, 0.8) * static_cast<double>(n));
+                    const auto len = static_cast<std::size_t>(r.range(0.02, 0.3) * static_cast<double>(n));
+                    for (std::size_t i = a; i < std::min(n, a + len); ++i) x[i] += static_cast<float>(amp * r.next());
+                } else if (kind == 2) {
+                    const auto a = static_cast<std::size_t>(r.range(0, 0.9) * static_cast<double>(n));
+                    for (std::size_t i = a; i < n; ++i) x[i] += static_cast<float>(amp * 0.3);
+                } else if (kind == 3) {
+                    for (int k = 0; k < 4; ++k) {
+                        const auto a = static_cast<std::size_t>(r.range(0, 0.95) * static_cast<double>(n));
+                        x[a] += static_cast<float>(amp * (r.next() < 0 ? -1 : 1));
+                        if (a + 1 < n && r.next() < 0.0) x[a + 1] += static_cast<float>(amp * (r.next() < 0 ? -1 : 1));
+                    }
+                } else {
+                    const auto a = static_cast<std::size_t>(r.range(0, 0.7) * static_cast<double>(n));
+                    const auto len = static_cast<std::size_t>(r.range(0.02, 0.3) * static_cast<double>(n));
+                    for (std::size_t i = a; i < std::min(n, a + len); ++i) x[i] += static_cast<float>(amp * (r.next() < 0 ? -1 : 1));
+                }
+            }
+            INFO("seed " << seed << " case " << c << " sr " << sr << " ceiling " << ceiling << " block " << block << " parts " << what);
+            requireSafe(runLimiter(x, sr, block, ceiling).out, ceiling, 1.75);
+        }
     }
 }
