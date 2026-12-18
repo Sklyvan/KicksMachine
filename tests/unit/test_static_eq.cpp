@@ -1484,13 +1484,21 @@ TEST_CASE("StaticEq: process() and setBand() allocate nothing", "[p1-dsp-009][rt
     CHECK(audioThreadAllocations() - before == 0);
 }
 
+namespace {
+void* volatile gStaticEqAllocSink = nullptr; // the control's allocation escapes through this store
+} // namespace
+
 TEST_CASE("control: the allocation counter sees an allocation in the audio scope", "[p1-dsp-009][control]") {
     if (!allocCounterActive()) SKIP("allocation counter compiled out");
     const long before = audioThreadAllocations();
     std::size_t sink = 0;
     {
         AudioThreadScope audio;
+        // The pointer escapes through a volatile store: a new-expression whose result is only read and
+        // deleted may be elided ([expr.new]/10), and Apple clang does elide it (the counter read 0 on
+        // macOS CI). Same fix as the counter self-test in test_numerics_p3.cpp.
         auto* p = new std::vector<float>(1000, 1.0f);
+        gStaticEqAllocSink = p;
         sink = p->size();
         delete p;
     }
