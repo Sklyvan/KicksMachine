@@ -500,9 +500,11 @@ BENCHMARK(BM_KickVoiceBlock64)
 // in ms (every layer; 0: the defaults), the minimum peak load the configuration must reach in
 // repitch base samples per output sample (0: no check; see below), and the burst: note-ons on that
 // many consecutive blocks at the start of each interval (1: one note-on).
-// - Bursts of 2 and 3 note-ons (300 ms interval, the 1/32-beat patch, DSP review 1 of the port,
-//   D-248): two and three cores sound together with every repitched stream; gated at 5% like the
-//   others. A note-on on every block is BM_KickVoiceRetriggerStorm64 Arg 2, reported, not gated.
+// - Bursts of 2 and 3 note-ons (200 ms interval, the 1/32-beat patch, DSP review 1 and 2 of the
+//   port, D-248): two and three cores sound together with every repitched stream; gated at 5% like
+//   the others. At 300 ms the three-core blocks were under 1% of all blocks and p99 missed them;
+//   at 200 ms they reach the p99. A note-on on every block is BM_KickVoiceRetriggerStorm64 Arg 2,
+//   reported, not gated.
 // - Offset 1 (1/32 beat, 12.5 ms), hold 2000 ms: the hits share one render (D-084). Interval 53 ms
 //   is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding); 300 ms lets
 //   all 8 hits sound for the last 200 ms of each interval (full overlap).
@@ -644,8 +646,8 @@ BENCHMARK(BM_KickVoiceWorstCase)
     // No hit can share: 1 beat at 43.9 BPM, maximum hold and decay on every layer, 13 streams
     // (26 base samples per output) at the peak (D-110, D-112).
     ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {12000}, {32}, {4000}, {439}, {8000}, {26}, {1}})
-    // Bursts of 2 and 3 note-ons on consecutive blocks every 300 ms, the 1/32-beat patch (D-248).
-    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {300}, {1}, {2000}, {1500}, {0}, {0}, {2, 3}})
+    // Bursts of 2 and 3 note-ons on consecutive blocks every 200 ms, the 1/32-beat patch (D-248).
+    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {200}, {1}, {2000}, {1500}, {0}, {0}, {2, 3}})
     ->Iterations(20000)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 // The same kick with the band-limited saw (P1-DSP-004): the worst oscillator case for a render.

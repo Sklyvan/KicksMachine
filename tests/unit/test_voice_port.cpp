@@ -298,7 +298,7 @@ TEST_CASE("a reused core does not keep the bus peak of an earlier note's hits", 
 TEST_CASE("a voice that was never prepared stays safe with repitch and hits on", "[voice][port][breakit]") {
     const auto raw = std::make_unique<KickVoice>(); // never prepared: no kernel, no hit history
     raw->setParams(portSetup());
-    std::vector<float> out(4096, 1.0f);
+    std::vector<float> out(12032, 1.0f); // past the first two hits (4800 and 9600 samples at 150 BPM)
     raw->noteOn(53, 100); // 12 semitones of varispeed above the fixed note
     for (std::size_t i = 0; i < out.size(); i += 128) raw->process(out.data() + i, 128);
     CHECK(km::test::allFinite(out));
