@@ -23,6 +23,7 @@
 #include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
+#include "engine/ReferenceRenderer.h"
 
 #include <benchmark/benchmark.h>
 
@@ -2628,6 +2629,70 @@ BENCHMARK(BM_KickVoiceWorstGraph2s)
     ->Args({0, 0, 48000})->Args({0, 1, 48000})->Args({1, 0, 48000})->Args({1, 1, 48000})
     ->Args({1, 0, 192000})->Args({1, 1, 192000})
     ->Unit(benchmark::kMillisecond)->Iterations(3);
+
+/// P1-ENG-004: the reference renderer, a whole 2 s kick at 48 kHz (voice at Reference quality,
+/// normaliser, limiter, trim), against the BRIEF 9b background budget of 150 ms. Arg: 0 default
+/// preset, 1 heavy graph, 2 heavy graph normalised to -8 LUFS (the limiter takes the boost back),
+/// 3 the worst legal graph (variant 1). bestMs is the minimum over the iterations (the gate's
+/// statistic, robust on a shared machine); the default time column is the mean.
+void BM_ReferenceRenderer2s(benchmark::State& state) {
+    using km::engine::ReferenceRenderer;
+    using km::engine::RenderReport;
+    using km::engine::RenderRequest;
+    const int which = static_cast<int>(state.range(0));
+    ParamValues v;
+    if (which == 1 || which == 2) v = heavyGraphValues();
+    if (which == 3) v = worstGraphValues(1);
+    if (which == 2) {
+        v.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 1.0f);
+        v.set(pid::fx(pid::Fx::Output, 2), -8.0f); // out.targetLufs
+    }
+    v.set(pid::kVoiceLengthSec, 2.0f);
+    ReferenceRenderer rr;
+    std::vector<float> out;
+    RenderReport rep;
+    const RenderRequest rq{41, 127, 150.0, 48000.0};
+    rr.render(v, rq, out, &rep); // prepare and warm
+    double best = 1e30;
+    for (auto _ : state) {
+        const auto t0 = std::chrono::steady_clock::now();
+        rr.render(v, rq, out, &rep);
+        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        benchmark::DoNotOptimize(out.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(out.size()));
+    state.counters["bestMs"] = best;
+    state.counters["budgetMs"] = 150.0;
+    state.counters["reductionDb"] = rep.maxGainReductionDb;
+    state.counters["normGainDb"] = rep.normaliserGainDb;
+}
+BENCHMARK(BM_ReferenceRenderer2s)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->Unit(benchmark::kMillisecond)->Iterations(7);
+
+/// P1-ENG-004: the renderer's output chain alone, the true-peak limiter over 2 s of a hot kick at
+/// 48 kHz in 512-sample blocks, against the contract's 6 ms gate. bestMs as above.
+void BM_ReferenceLimiter2s(benchmark::State& state) {
+    std::vector<float> x(96000);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = 1.4f * std::sin(0.05f * static_cast<float>(i)) * std::exp(-static_cast<float>(i) * 1e-4f);
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(48000.0, 512);
+    std::vector<float> y(x.size());
+    double best = 1e30;
+    for (auto _ : state) {
+        state.PauseTiming();
+        y = x;
+        lim.reset();
+        state.ResumeTiming();
+        const auto t0 = std::chrono::steady_clock::now();
+        for (std::size_t i = 0; i < y.size(); i += 512) lim.process(y.data() + i, std::min<std::size_t>(512, y.size() - i));
+        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        benchmark::DoNotOptimize(y.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(y.size()));
+    state.counters["bestMs"] = best;
+    state.counters["budgetMs"] = 6.0;
+}
+BENCHMARK(BM_ReferenceLimiter2s)->Unit(benchmark::kMillisecond)->Iterations(20);
 } // namespace graph_bench
 
 int main(int argc, char** argv) {

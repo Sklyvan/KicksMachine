@@ -2,13 +2,17 @@
 // Target interface (BRIEF 6.4):
 //   render_cli --preset presets/zaag_01.json --note F#1 --bpm 160 --quality reference --out renders/x.wav
 // With --preset (or --voice) it renders the registry-driven KickVoice (macros applied, tempo and
-// velocity honoured); without, the P0 skeleton kick. --param-schema writes the parameter schema JSON
+// velocity honoured); without, the P0 skeleton kick. --quality reference (the default) renders through
+// the ReferenceRenderer (P1-ENG-004, D-255): the delivered kick, playback gain applied, true-peak
+// limited at --ceiling dBTP (default -0.1), the kick's own length unless --seconds pads or truncates.
+// The live qualities render the voice directly. --param-schema writes the parameter schema JSON
 // (IDs, keys, ranges, flags) for the preset fitter and the frozen snapshot; --param-attrs writes the
 // attribute pin (scale, since, step) of the parameters up to --attrs-since (default: current schema).
 
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
 #include "engine/Preset.h"
+#include "engine/ReferenceRenderer.h"
 #include "engine/WavWriter.h"
 
 #include <cctype>
@@ -43,7 +47,9 @@ std::optional<int> parseNote(std::string_view s) {
 void usage() {
     std::fprintf(stderr,
                  "usage: render_cli [--preset file.json | --voice] --note F#1 [--bpm 150] [--velocity 127]\n"
-                 "                  [--seconds 2] [--sr 48000] [--quality reference|live|livehq|eco] --out file.wav\n"
+                 "                  [--seconds 2] [--sr 48000] [--quality reference|live|livehq|eco] [--ceiling -0.1]\n"
+                 "                  --out file.wav\n"
+                 "       (reference: --seconds defaults to the kick's own length, --ceiling is in dBTP)\n"
                  "       render_cli --param-schema schema.json\n"
                  "       render_cli --param-attrs attrs.json [--attrs-since 1]\n");
 }
@@ -64,6 +70,8 @@ int main(int argc, char** argv) {
     int note = 30; // F#1
     int velocity = 127;
     double seconds = 2.0;
+    bool secondsGiven = false;
+    double ceilingDb = km::dsp::TruePeakLimiter::kDefaultCeilingDb;
     double bpm = 150.0;
     int sr = 48000;
     bool voiceMode = false;
@@ -75,7 +83,10 @@ int main(int argc, char** argv) {
             auto n = parseNote(next());
             if (!n) { usage(); return 2; }
             note = *n;
-        } else if (a == "--seconds") seconds = std::atof(std::string(next()).c_str());
+        } else if (a == "--seconds") {
+            seconds = std::atof(std::string(next()).c_str());
+            secondsGiven = true;
+        } else if (a == "--ceiling") ceilingDb = std::atof(std::string(next()).c_str());
         else if (a == "--sr") sr = std::atoi(std::string(next()).c_str());
         else if (a == "--bpm") bpm = std::atof(std::string(next()).c_str());
         else if (a == "--velocity") velocity = std::atoi(std::string(next()).c_str());
@@ -103,7 +114,9 @@ int main(int argc, char** argv) {
     if ((!schemaPath.empty() || !attrsPath.empty()) && out.empty()) return 0;
     if (out.empty() || sr < 8000 || seconds <= 0.0) { usage(); return 2; }
 
-    std::vector<float> buf(static_cast<std::size_t>(seconds * sr));
+    const bool reference = voiceMode && quality == km::dsp::RenderQuality::Reference;
+    std::vector<float> buf;
+    if (!reference) buf.assign(static_cast<std::size_t>(seconds * sr), 0.0f);
     if (voiceMode) {
         km::engine::Preset preset;
         if (!presetPath.empty()) {
@@ -116,12 +129,26 @@ int main(int argc, char** argv) {
         }
         km::engine::ParamValues effective;
         km::engine::applyMacros(preset.macros, preset.values, effective);
-        auto voice = std::make_unique<km::engine::KickVoice>();
-        voice->prepare(sr, 512, quality);
-        voice->setParams(effective);
-        voice->setTempo(bpm);
-        voice->noteOn(note, velocity);
-        voice->process(buf.data(), buf.size());
+        if (reference) {
+            km::engine::ReferenceRenderer renderer;
+            km::engine::RenderOptions options;
+            options.applyPlaybackGain = true; // the delivered kick: velocity and master gain applied
+            options.ceilingDb = ceilingDb;
+            if (!renderer.render(effective, km::engine::RenderRequest{note, velocity, bpm, static_cast<double>(sr)}, buf,
+                                 nullptr, options)) {
+                std::fprintf(stderr, "render_cli: sample rate %d is outside 8000 to 384000\n", sr);
+                return 2;
+            }
+            // An explicit --seconds pads with zeros or truncates, as before.
+            if (secondsGiven) buf.resize(static_cast<std::size_t>(seconds * sr), 0.0f);
+        } else {
+            auto voice = std::make_unique<km::engine::KickVoice>();
+            voice->prepare(sr, 512, quality);
+            voice->setParams(effective);
+            voice->setTempo(bpm);
+            voice->noteOn(note, velocity);
+            voice->process(buf.data(), buf.size());
+        }
     } else {
         km::engine::KickRenderer kick;
         kick.prepare(sr, 512);
