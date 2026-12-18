@@ -64,6 +64,8 @@ add_executable(km_tests
     unit/test_dc_blocker.cpp
     unit/test_wavetable_osc.cpp
     unit/test_wavetable_osc_review.cpp
+    # P1-DSP-020 true-peak limiter and loudness normaliser (D-252).
+    unit/test_truepeak_loudness.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
@@ -92,7 +94,7 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 # Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-175): too slow for an
 # unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]"
+    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
@@ -106,6 +108,11 @@ catch_discover_tests(km_tests
 catch_discover_tests(km_tests
     TEST_SPEC "[sweep]"
     PROPERTIES LABELS "aliasing"
+    DISCOVERY_MODE PRE_TEST)
+# Seeded fuzz suites carry the Catch tag [fuzz] and the ctest label "fuzz" (P1-DSP-020, D-252).
+catch_discover_tests(km_tests
+    TEST_SPEC "[fuzz]"
+    PROPERTIES LABELS "fuzz"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[perf]"
