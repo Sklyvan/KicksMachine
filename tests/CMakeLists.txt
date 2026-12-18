@@ -75,6 +75,7 @@ add_executable(km_tests
     unit/test_layer_graph.cpp
     unit/test_layer_graph_round1.cpp
     unit/test_layer_graph_round2.cpp
+    unit/test_layer_graph_gaps.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
