@@ -161,9 +161,12 @@ public:
     void process(float* data, std::size_t n) noexcept {
         for (int p = 0; p < passes_; ++p) chains_[static_cast<std::size_t>(p)].process(data, n);
     }
-    /// Delay of the active passes in half samples at the rate the block runs at.
+    /// Delay of the active passes in half samples at the rate the block runs at: the sum over the
+    /// active passes, since pass(p) lets each pass run its own ADAA order.
     int delayHalfSamples() const noexcept {
-        return passes_ * reprocess_detail::delayHalfSamplesOf(chains_[0]);
+        int sum = 0;
+        for (int p = 0; p < passes_; ++p) sum += reprocess_detail::delayHalfSamplesOf(chains_[static_cast<std::size_t>(p)]);
+        return sum;
     }
 
     /// One pass's sub-chain (0-based), e.g. to set its drive.
