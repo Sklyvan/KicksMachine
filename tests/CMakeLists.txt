@@ -2,6 +2,7 @@ include(Catch)
 
 add_executable(km_tests
     unit/test_fastmath.cpp
+    unit/test_fastmath_block.cpp
     unit/test_oscillator.cpp
     unit/test_envelope.cpp
     unit/test_shapers.cpp
@@ -64,6 +65,11 @@ add_executable(km_tests
     unit/test_dc_blocker.cpp
     unit/test_wavetable_osc.cpp
     unit/test_wavetable_osc_review.cpp
+    # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
+    unit/test_repitch.cpp
+    unit/test_reprocess.cpp
+    unit/test_voice_repitch_retrigger.cpp
+    unit/test_voice_port.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
