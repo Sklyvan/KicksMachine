@@ -1,0 +1,4558 @@
+{
+  "format": "kicksmachine.param-attributes",
+  "schema_version": 1,
+  "params": [
+    {
+      "id": 1,
+      "key": "master.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2,
+      "key": "vel.gainDepth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3,
+      "key": "vel.timbreDepth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4,
+      "key": "vel.buckets",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5,
+      "key": "tune.cents",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 6,
+      "key": "voice.declickMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": false
+    },
+    {
+      "id": 7,
+      "key": "voice.length",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1000,
+      "key": "tok.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1001,
+      "key": "tok.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1002,
+      "key": "tok.waveform",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1003,
+      "key": "tok.startPhase",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1004,
+      "key": "tok.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1005,
+      "key": "tok.fixedNote",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1006,
+      "key": "tok.octave",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1007,
+      "key": "tok.coarse",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": true
+    },
+    {
+      "id": 1008,
+      "key": "tok.fine",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1009,
+      "key": "tok.pitchStart",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1010,
+      "key": "tok.pitchTime",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1011,
+      "key": "tok.pitchTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1012,
+      "key": "tok.ampAttack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1013,
+      "key": "tok.ampHold",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1014,
+      "key": "tok.ampHoldBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1015,
+      "key": "tok.lengthMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1016,
+      "key": "tok.ampDecay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1017,
+      "key": "tok.ampTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1018,
+      "key": "tok.repitch",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1100,
+      "key": "tick.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1101,
+      "key": "tick.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1102,
+      "key": "tick.waveform",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1103,
+      "key": "tick.startPhase",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1104,
+      "key": "tick.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1105,
+      "key": "tick.fixedNote",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1106,
+      "key": "tick.octave",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1107,
+      "key": "tick.coarse",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": true
+    },
+    {
+      "id": 1108,
+      "key": "tick.fine",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1109,
+      "key": "tick.pitchStart",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1110,
+      "key": "tick.pitchTime",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1111,
+      "key": "tick.pitchTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1112,
+      "key": "tick.ampAttack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1113,
+      "key": "tick.ampHold",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1114,
+      "key": "tick.ampHoldBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1115,
+      "key": "tick.lengthMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1116,
+      "key": "tick.ampDecay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1117,
+      "key": "tick.ampTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1118,
+      "key": "tick.repitch",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1200,
+      "key": "punch.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1201,
+      "key": "punch.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1202,
+      "key": "punch.waveform",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1203,
+      "key": "punch.startPhase",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1204,
+      "key": "punch.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1205,
+      "key": "punch.fixedNote",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1206,
+      "key": "punch.octave",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1207,
+      "key": "punch.coarse",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": true
+    },
+    {
+      "id": 1208,
+      "key": "punch.fine",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1209,
+      "key": "punch.pitchStart",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1210,
+      "key": "punch.pitchTime",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1211,
+      "key": "punch.pitchTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1212,
+      "key": "punch.ampAttack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1213,
+      "key": "punch.ampHold",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1214,
+      "key": "punch.ampHoldBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1215,
+      "key": "punch.lengthMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1216,
+      "key": "punch.ampDecay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1217,
+      "key": "punch.ampTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1218,
+      "key": "punch.repitch",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1300,
+      "key": "tail.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1301,
+      "key": "tail.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1302,
+      "key": "tail.waveform",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1303,
+      "key": "tail.startPhase",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1304,
+      "key": "tail.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1305,
+      "key": "tail.fixedNote",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1306,
+      "key": "tail.octave",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1307,
+      "key": "tail.coarse",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": true
+    },
+    {
+      "id": 1308,
+      "key": "tail.fine",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1309,
+      "key": "tail.pitchStart",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1310,
+      "key": "tail.pitchTime",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1311,
+      "key": "tail.pitchTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1312,
+      "key": "tail.ampAttack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1313,
+      "key": "tail.ampHold",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1314,
+      "key": "tail.ampHoldBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1315,
+      "key": "tail.lengthMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1316,
+      "key": "tail.ampDecay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1317,
+      "key": "tail.ampTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1318,
+      "key": "tail.repitch",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1400,
+      "key": "rumble.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1401,
+      "key": "rumble.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1402,
+      "key": "rumble.waveform",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1403,
+      "key": "rumble.startPhase",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1404,
+      "key": "rumble.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 1405,
+      "key": "rumble.fixedNote",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1406,
+      "key": "rumble.octave",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1407,
+      "key": "rumble.coarse",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": true
+    },
+    {
+      "id": 1408,
+      "key": "rumble.fine",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1409,
+      "key": "rumble.pitchStart",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1410,
+      "key": "rumble.pitchTime",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1411,
+      "key": "rumble.pitchTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1412,
+      "key": "rumble.ampAttack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1413,
+      "key": "rumble.ampHold",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1414,
+      "key": "rumble.ampHoldBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1415,
+      "key": "rumble.lengthMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1416,
+      "key": "rumble.ampDecay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1417,
+      "key": "rumble.ampTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1418,
+      "key": "rumble.repitch",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1500,
+      "key": "noise.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1501,
+      "key": "noise.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1512,
+      "key": "noise.ampAttack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1513,
+      "key": "noise.ampHold",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1514,
+      "key": "noise.ampHoldBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1515,
+      "key": "noise.lengthMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 1516,
+      "key": "noise.ampDecay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 1517,
+      "key": "noise.ampTension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 1530,
+      "key": "noise.lowCut",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1531,
+      "key": "noise.highCut",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 1532,
+      "key": "noise.seed",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2000,
+      "key": "shpA.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2001,
+      "key": "shpA.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2002,
+      "key": "shpA.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2003,
+      "key": "shpA.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2004,
+      "key": "shpA.passes",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2005,
+      "key": "shpA.drive",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2006,
+      "key": "shpA.bias",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2007,
+      "key": "shpA.shape",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2008,
+      "key": "shpA.outGain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2009,
+      "key": "shpA.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2050,
+      "key": "shpB.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2051,
+      "key": "shpB.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2052,
+      "key": "shpB.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2053,
+      "key": "shpB.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2054,
+      "key": "shpB.passes",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2055,
+      "key": "shpB.drive",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2056,
+      "key": "shpB.bias",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2057,
+      "key": "shpB.shape",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2058,
+      "key": "shpB.outGain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2059,
+      "key": "shpB.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2100,
+      "key": "shpC.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2101,
+      "key": "shpC.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2102,
+      "key": "shpC.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2103,
+      "key": "shpC.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2104,
+      "key": "shpC.passes",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2105,
+      "key": "shpC.drive",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2106,
+      "key": "shpC.bias",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2107,
+      "key": "shpC.shape",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2108,
+      "key": "shpC.outGain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2109,
+      "key": "shpC.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2150,
+      "key": "shpD.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2151,
+      "key": "shpD.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2152,
+      "key": "shpD.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2153,
+      "key": "shpD.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2154,
+      "key": "shpD.passes",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 2155,
+      "key": "shpD.drive",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2156,
+      "key": "shpD.bias",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2157,
+      "key": "shpD.shape",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 2158,
+      "key": "shpD.outGain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 2159,
+      "key": "shpD.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3000,
+      "key": "eq01.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3001,
+      "key": "eq01.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3002,
+      "key": "eq01.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3003,
+      "key": "eq01.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3004,
+      "key": "eq01.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3005,
+      "key": "eq01.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3006,
+      "key": "eq01.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3010,
+      "key": "eq02.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3011,
+      "key": "eq02.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3012,
+      "key": "eq02.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3013,
+      "key": "eq02.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3014,
+      "key": "eq02.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3015,
+      "key": "eq02.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3016,
+      "key": "eq02.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3020,
+      "key": "eq03.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3021,
+      "key": "eq03.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3022,
+      "key": "eq03.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3023,
+      "key": "eq03.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3024,
+      "key": "eq03.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3025,
+      "key": "eq03.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3026,
+      "key": "eq03.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3030,
+      "key": "eq04.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3031,
+      "key": "eq04.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3032,
+      "key": "eq04.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3033,
+      "key": "eq04.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3034,
+      "key": "eq04.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3035,
+      "key": "eq04.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3036,
+      "key": "eq04.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3040,
+      "key": "eq05.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3041,
+      "key": "eq05.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3042,
+      "key": "eq05.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3043,
+      "key": "eq05.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3044,
+      "key": "eq05.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3045,
+      "key": "eq05.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3046,
+      "key": "eq05.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3050,
+      "key": "eq06.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3051,
+      "key": "eq06.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3052,
+      "key": "eq06.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3053,
+      "key": "eq06.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3054,
+      "key": "eq06.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3055,
+      "key": "eq06.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3056,
+      "key": "eq06.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3060,
+      "key": "eq07.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3061,
+      "key": "eq07.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3062,
+      "key": "eq07.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3063,
+      "key": "eq07.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3064,
+      "key": "eq07.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3065,
+      "key": "eq07.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3066,
+      "key": "eq07.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3070,
+      "key": "eq08.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3071,
+      "key": "eq08.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3072,
+      "key": "eq08.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3073,
+      "key": "eq08.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3074,
+      "key": "eq08.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3075,
+      "key": "eq08.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3076,
+      "key": "eq08.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3080,
+      "key": "eq09.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3081,
+      "key": "eq09.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3082,
+      "key": "eq09.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3083,
+      "key": "eq09.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3084,
+      "key": "eq09.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3085,
+      "key": "eq09.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3086,
+      "key": "eq09.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3090,
+      "key": "eq10.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3091,
+      "key": "eq10.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3092,
+      "key": "eq10.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3093,
+      "key": "eq10.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3094,
+      "key": "eq10.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3095,
+      "key": "eq10.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3096,
+      "key": "eq10.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3100,
+      "key": "eq11.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3101,
+      "key": "eq11.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3102,
+      "key": "eq11.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3103,
+      "key": "eq11.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3104,
+      "key": "eq11.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3105,
+      "key": "eq11.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3106,
+      "key": "eq11.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3110,
+      "key": "eq12.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3111,
+      "key": "eq12.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3112,
+      "key": "eq12.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3113,
+      "key": "eq12.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3114,
+      "key": "eq12.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3115,
+      "key": "eq12.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3116,
+      "key": "eq12.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3120,
+      "key": "eq13.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3121,
+      "key": "eq13.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3122,
+      "key": "eq13.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3123,
+      "key": "eq13.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3124,
+      "key": "eq13.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3125,
+      "key": "eq13.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3126,
+      "key": "eq13.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3130,
+      "key": "eq14.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3131,
+      "key": "eq14.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3132,
+      "key": "eq14.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3133,
+      "key": "eq14.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3134,
+      "key": "eq14.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3135,
+      "key": "eq14.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3136,
+      "key": "eq14.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3140,
+      "key": "eq15.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3141,
+      "key": "eq15.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3142,
+      "key": "eq15.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3143,
+      "key": "eq15.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3144,
+      "key": "eq15.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3145,
+      "key": "eq15.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3146,
+      "key": "eq15.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3150,
+      "key": "eq16.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3151,
+      "key": "eq16.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3152,
+      "key": "eq16.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3153,
+      "key": "eq16.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3154,
+      "key": "eq16.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3155,
+      "key": "eq16.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3156,
+      "key": "eq16.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3160,
+      "key": "eq17.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3161,
+      "key": "eq17.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3162,
+      "key": "eq17.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3163,
+      "key": "eq17.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3164,
+      "key": "eq17.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3165,
+      "key": "eq17.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3166,
+      "key": "eq17.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3170,
+      "key": "eq18.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3171,
+      "key": "eq18.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3172,
+      "key": "eq18.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3173,
+      "key": "eq18.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3174,
+      "key": "eq18.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3175,
+      "key": "eq18.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3176,
+      "key": "eq18.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3180,
+      "key": "eq19.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3181,
+      "key": "eq19.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3182,
+      "key": "eq19.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3183,
+      "key": "eq19.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3184,
+      "key": "eq19.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3185,
+      "key": "eq19.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3186,
+      "key": "eq19.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 3190,
+      "key": "eq20.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3191,
+      "key": "eq20.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3192,
+      "key": "eq20.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3193,
+      "key": "eq20.position",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 3194,
+      "key": "eq20.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3195,
+      "key": "eq20.gain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 3196,
+      "key": "eq20.q",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4000,
+      "key": "lane1.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4001,
+      "key": "lane1.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4002,
+      "key": "lane1.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4003,
+      "key": "lane1.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4004,
+      "key": "lane1.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4005,
+      "key": "lane1.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4006,
+      "key": "lane1.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4010,
+      "key": "lane1.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4011,
+      "key": "lane1.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4012,
+      "key": "lane1.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4013,
+      "key": "lane1.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4014,
+      "key": "lane1.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4015,
+      "key": "lane1.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4016,
+      "key": "lane1.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4017,
+      "key": "lane1.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4018,
+      "key": "lane1.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4019,
+      "key": "lane1.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4020,
+      "key": "lane1.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4021,
+      "key": "lane1.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4022,
+      "key": "lane1.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4023,
+      "key": "lane1.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4024,
+      "key": "lane1.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4050,
+      "key": "lane2.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4051,
+      "key": "lane2.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4052,
+      "key": "lane2.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4053,
+      "key": "lane2.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4054,
+      "key": "lane2.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4055,
+      "key": "lane2.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4056,
+      "key": "lane2.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4060,
+      "key": "lane2.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4061,
+      "key": "lane2.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4062,
+      "key": "lane2.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4063,
+      "key": "lane2.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4064,
+      "key": "lane2.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4065,
+      "key": "lane2.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4066,
+      "key": "lane2.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4067,
+      "key": "lane2.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4068,
+      "key": "lane2.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4069,
+      "key": "lane2.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4070,
+      "key": "lane2.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4071,
+      "key": "lane2.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4072,
+      "key": "lane2.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4073,
+      "key": "lane2.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4074,
+      "key": "lane2.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4100,
+      "key": "lane3.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4101,
+      "key": "lane3.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4102,
+      "key": "lane3.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4103,
+      "key": "lane3.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4104,
+      "key": "lane3.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4105,
+      "key": "lane3.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4106,
+      "key": "lane3.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4110,
+      "key": "lane3.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4111,
+      "key": "lane3.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4112,
+      "key": "lane3.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4113,
+      "key": "lane3.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4114,
+      "key": "lane3.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4115,
+      "key": "lane3.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4116,
+      "key": "lane3.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4117,
+      "key": "lane3.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4118,
+      "key": "lane3.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4119,
+      "key": "lane3.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4120,
+      "key": "lane3.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4121,
+      "key": "lane3.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4122,
+      "key": "lane3.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4123,
+      "key": "lane3.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4124,
+      "key": "lane3.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4150,
+      "key": "lane4.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4151,
+      "key": "lane4.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4152,
+      "key": "lane4.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4153,
+      "key": "lane4.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4154,
+      "key": "lane4.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4155,
+      "key": "lane4.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4156,
+      "key": "lane4.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4160,
+      "key": "lane4.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4161,
+      "key": "lane4.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4162,
+      "key": "lane4.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4163,
+      "key": "lane4.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4164,
+      "key": "lane4.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4165,
+      "key": "lane4.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4166,
+      "key": "lane4.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4167,
+      "key": "lane4.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4168,
+      "key": "lane4.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4169,
+      "key": "lane4.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4170,
+      "key": "lane4.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4171,
+      "key": "lane4.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4172,
+      "key": "lane4.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4173,
+      "key": "lane4.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4174,
+      "key": "lane4.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4200,
+      "key": "lane5.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4201,
+      "key": "lane5.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4202,
+      "key": "lane5.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4203,
+      "key": "lane5.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4204,
+      "key": "lane5.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4205,
+      "key": "lane5.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4206,
+      "key": "lane5.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4210,
+      "key": "lane5.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4211,
+      "key": "lane5.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4212,
+      "key": "lane5.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4213,
+      "key": "lane5.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4214,
+      "key": "lane5.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4215,
+      "key": "lane5.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4216,
+      "key": "lane5.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4217,
+      "key": "lane5.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4218,
+      "key": "lane5.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4219,
+      "key": "lane5.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4220,
+      "key": "lane5.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4221,
+      "key": "lane5.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4222,
+      "key": "lane5.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4223,
+      "key": "lane5.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4224,
+      "key": "lane5.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4250,
+      "key": "lane6.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4251,
+      "key": "lane6.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4252,
+      "key": "lane6.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4253,
+      "key": "lane6.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4254,
+      "key": "lane6.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4255,
+      "key": "lane6.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4256,
+      "key": "lane6.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4260,
+      "key": "lane6.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4261,
+      "key": "lane6.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4262,
+      "key": "lane6.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4263,
+      "key": "lane6.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4264,
+      "key": "lane6.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4265,
+      "key": "lane6.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4266,
+      "key": "lane6.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4267,
+      "key": "lane6.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4268,
+      "key": "lane6.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4269,
+      "key": "lane6.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4270,
+      "key": "lane6.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4271,
+      "key": "lane6.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4272,
+      "key": "lane6.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4273,
+      "key": "lane6.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4274,
+      "key": "lane6.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4300,
+      "key": "lane7.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4301,
+      "key": "lane7.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4302,
+      "key": "lane7.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4303,
+      "key": "lane7.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4304,
+      "key": "lane7.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4305,
+      "key": "lane7.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4306,
+      "key": "lane7.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4310,
+      "key": "lane7.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4311,
+      "key": "lane7.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4312,
+      "key": "lane7.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4313,
+      "key": "lane7.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4314,
+      "key": "lane7.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4315,
+      "key": "lane7.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4316,
+      "key": "lane7.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4317,
+      "key": "lane7.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4318,
+      "key": "lane7.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4319,
+      "key": "lane7.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4320,
+      "key": "lane7.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4321,
+      "key": "lane7.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4322,
+      "key": "lane7.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4323,
+      "key": "lane7.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4324,
+      "key": "lane7.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4350,
+      "key": "lane8.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4351,
+      "key": "lane8.target",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4352,
+      "key": "lane8.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 4353,
+      "key": "lane8.syncMode",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4354,
+      "key": "lane8.lengthMs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.1,
+      "automatable": false
+    },
+    {
+      "id": 4355,
+      "key": "lane8.lengthBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4356,
+      "key": "lane8.points",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 4360,
+      "key": "lane8.p1.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4361,
+      "key": "lane8.p1.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4362,
+      "key": "lane8.p1.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4363,
+      "key": "lane8.p2.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4364,
+      "key": "lane8.p2.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4365,
+      "key": "lane8.p2.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4366,
+      "key": "lane8.p3.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4367,
+      "key": "lane8.p3.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4368,
+      "key": "lane8.p3.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4369,
+      "key": "lane8.p4.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4370,
+      "key": "lane8.p4.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4371,
+      "key": "lane8.p4.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4372,
+      "key": "lane8.p5.time",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4373,
+      "key": "lane8.p5.value",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 4374,
+      "key": "lane8.p5.tension",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 5000,
+      "key": "flanger.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5001,
+      "key": "flanger.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5002,
+      "key": "flanger.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5003,
+      "key": "flanger.k",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5004,
+      "key": "flanger.delayMs",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5005,
+      "key": "flanger.feedback",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5006,
+      "key": "flanger.polarity",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5007,
+      "key": "flanger.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5050,
+      "key": "ring.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5051,
+      "key": "ring.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5052,
+      "key": "ring.ratio",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5053,
+      "key": "ring.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5054,
+      "key": "ring.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5100,
+      "key": "disperser.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5101,
+      "key": "disperser.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5102,
+      "key": "disperser.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5103,
+      "key": "disperser.spread",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5104,
+      "key": "disperser.stages",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5105,
+      "key": "disperser.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5150,
+      "key": "phaser.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5151,
+      "key": "phaser.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5152,
+      "key": "phaser.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5153,
+      "key": "phaser.resonance",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5154,
+      "key": "phaser.stages",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5155,
+      "key": "phaser.spread",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5156,
+      "key": "phaser.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5200,
+      "key": "resonator.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5201,
+      "key": "resonator.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5202,
+      "key": "resonator.count",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5203,
+      "key": "resonator.scale",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5204,
+      "key": "resonator.root",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5205,
+      "key": "resonator.decay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.1,
+      "automatable": true
+    },
+    {
+      "id": 5206,
+      "key": "resonator.bright",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5207,
+      "key": "resonator.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5208,
+      "key": "resonator.keyTrack",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5250,
+      "key": "vocoder.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5251,
+      "key": "vocoder.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5252,
+      "key": "vocoder.bands",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5253,
+      "key": "vocoder.carrier",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5254,
+      "key": "vocoder.release",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5255,
+      "key": "vocoder.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5300,
+      "key": "formant.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5301,
+      "key": "formant.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5302,
+      "key": "formant.shift",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5303,
+      "key": "formant.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5350,
+      "key": "revA.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5351,
+      "key": "revA.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5352,
+      "key": "revA.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5353,
+      "key": "revA.decay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5354,
+      "key": "revA.damping",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5355,
+      "key": "revA.predelay",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5356,
+      "key": "revA.size",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5357,
+      "key": "revA.mod",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 5358,
+      "key": "revA.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5400,
+      "key": "revB.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5401,
+      "key": "revB.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5402,
+      "key": "revB.type",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5403,
+      "key": "revB.decay",
+      "scale": "log",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5404,
+      "key": "revB.damping",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5405,
+      "key": "revB.predelay",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5406,
+      "key": "revB.size",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5407,
+      "key": "revB.mod",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": false
+    },
+    {
+      "id": 5408,
+      "key": "revB.mix",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5450,
+      "key": "mb.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5451,
+      "key": "mb.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5452,
+      "key": "mb.depth",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5453,
+      "key": "mb.upward",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5454,
+      "key": "mb.downward",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5455,
+      "key": "mb.time",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5456,
+      "key": "mb.lowX",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": false
+    },
+    {
+      "id": 5457,
+      "key": "mb.highX",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": false
+    },
+    {
+      "id": 5458,
+      "key": "mb.outGain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5500,
+      "key": "transient.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5501,
+      "key": "transient.route",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5502,
+      "key": "transient.attack",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5503,
+      "key": "transient.sustain",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5550,
+      "key": "widener.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5552,
+      "key": "widener.width",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 5553,
+      "key": "widener.lowBypass",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5600,
+      "key": "monoBelow.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5602,
+      "key": "monoBelow.freq",
+      "scale": "log",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5650,
+      "key": "busClip.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5652,
+      "key": "busClip.drive",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5653,
+      "key": "busClip.ceiling",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 5700,
+      "key": "out.normalise",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 5702,
+      "key": "out.targetLufs",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": false
+    },
+    {
+      "id": 5703,
+      "key": "out.dcHz",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": false
+    },
+    {
+      "id": 6000,
+      "key": "retrig.enabled",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 6001,
+      "key": "retrig.count",
+      "scale": "linear",
+      "since": 1,
+      "step": 1,
+      "automatable": false
+    },
+    {
+      "id": 6002,
+      "key": "retrig.offsetBeats",
+      "scale": "linear",
+      "since": 1,
+      "step": 1e-05,
+      "automatable": true
+    },
+    {
+      "id": 6003,
+      "key": "retrig.level",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 6004,
+      "key": "retrig.pitch",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.01,
+      "automatable": true
+    },
+    {
+      "id": 7000,
+      "key": "macro1",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7001,
+      "key": "macro2",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7002,
+      "key": "macro3",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7003,
+      "key": "macro4",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7004,
+      "key": "macro5",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7005,
+      "key": "macro6",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7006,
+      "key": "macro7",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    },
+    {
+      "id": 7007,
+      "key": "macro8",
+      "scale": "linear",
+      "since": 1,
+      "step": 0.001,
+      "automatable": true
+    }
+  ]
+}
