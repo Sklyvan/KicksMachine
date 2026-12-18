@@ -388,6 +388,8 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     c.graphOn = graphOn;
     if (graphOn) c.graph.configure(params_, curves_, desc_, midiNote);
     const double graphLatency = graphOn ? c.graph.latency() : 0.0;
+    c.graphHold = graphOn ? static_cast<std::int64_t>(c.graph.holdSamples()) : 0;
+    c.holdUntil = 0;
     std::size_t drop = 0;
     c.fracOn = false;
     c.fracX1 = c.fracY1 = 0.0f;
@@ -600,6 +602,12 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
     c.renderPos += static_cast<std::int64_t>(n);
     c.layerPos += static_cast<std::int64_t>(n);
 
+    // The graph may hold delayed signal (latency, reverb predelay, flanger delay) after the last
+    // sounding source: the core counts as sounding for holdSamples() more (D-254).
+    if (c.graphOn) {
+        if (sounding) c.holdUntil = c.layerPos + c.graphHold;
+        else if (c.layerPos < c.holdUntil) sounding = true;
+    }
     c.gridSounding = c.gridSounding || sounding;
     if (!c.gridSounding) {
         // Every envelope has finished: once the DC blocker, the clipper's filters and the allpass

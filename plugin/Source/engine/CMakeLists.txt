@@ -8,7 +8,6 @@ add_library(km_engine STATIC
     Preset.cpp
     RenderKey.cpp
     KickVoice.cpp
-    # STUB until P1-ENG-003 lands
     LayerGraph.cpp
 )
 add_library(km::engine ALIAS km_engine)

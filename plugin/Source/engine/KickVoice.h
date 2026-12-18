@@ -193,6 +193,8 @@ private:
         bool hq = false;
         LayerGraph graph;     ///< this core's block pool (P1-ENG-003)
         bool graphOn = false; ///< the note's description runs a block
+        std::int64_t graphHold = 0; ///< LayerGraph::holdSamples() of the note (D-254)
+        std::int64_t holdUntil = 0; ///< layer time until which the core counts as sounding
         dsp::DcBlocker dc;
         bool clipOn = true;
         // First-order Thiran allpass topping the clipper latency up to a whole sample.

@@ -68,6 +68,9 @@ struct GraphBlock {
     /// (vocoder, formant, multiband, transient: bit-exact pass-through, latency 0) or a shaper
     /// group dropped by the layout rule. An inactive block adds no latency and no processing.
     bool active = true;
+    /// Shaper group: the reprocess passes that run. Every pass counts as a shaper in the layout rule
+    /// (D-254); passes the rule rejects are dropped from the end (kIssueLayoutRejected). 1 otherwise.
+    std::uint8_t passes = 1;
 
     friend bool operator==(const GraphBlock&, const GraphBlock&) = default;
 };
@@ -137,10 +140,14 @@ public:
 
     /// Exact latency of the route's own chain in samples (sum of its active blocks; 0 for an empty
     /// chain), before alignment.
-    [[nodiscard]] double chainLatency(Route r) const noexcept;
+    [[nodiscard]] double chainLatency(Route r) const noexcept KM_REALTIME;
     /// Exact latency of the whole graph in samples: the largest layer chain latency of the enabled
     /// layers plus the bus chain latency. Every layer reaches the bus output this many samples late.
-    [[nodiscard]] double latency() const noexcept;
+    [[nodiscard]] double latency() const noexcept KM_REALTIME;
+    /// Samples after the last sounding source during which the graph may still hold delayed signal
+    /// (latency, reverb predelay and first arrivals, flanger delay; D-254). The voice does not go
+    /// idle before they have passed. 0 for an empty description.
+    [[nodiscard]] double holdSamples() const noexcept KM_REALTIME;
 
     /// One block of `n` samples. `sources[r]` is layer r's source (level and envelope applied) or
     /// nullptr for a layer that is off. `out` receives the bus chain output: sample k of `out` is
