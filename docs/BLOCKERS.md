@@ -2,6 +2,27 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
+## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
+Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
+- CI at fe03704: `BM_TruePeakLimiter/2` median 3742 ns; stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`) p99 4.67 us (median of runs), 4.98 us (mean).
+- Normal content, AVX2 (round 3 review, per-block minimum over 400 passes of the hot kick): p99 4.7 to 4.9 us per block. The costly blocks are where stage 1 reduces gain, not stage 2. `BM_TruePeakLimiterKickBlocks` reports p50 and p99 of the bench kick.
+- Local clang, machine loaded at 82 to 84% by other applications: median 5493 ns; back to back in one harness baseline 5.02 us, AVX2 3.94 us (min).
+Still owed: p99 on the idle reference machine (P1-ENG-004, P4-PRF). If it is over: profile stage 1 on gain-reducing blocks and `decide()`.
+
+## NOTE P1-DSP-020 cost without AVX2 (x86 SSE2 baseline, arm64)
+On x86 without AVX2 the SSE2 baseline kernels run: normal-content p99 5.8 us per block, 25 of 187 blocks over 5.333 us (round 3 review). arm64 NEON is unmeasured (universal macOS builds have no AVX2 dispatch).
+
+## NOTE P1-DSP-020 ceiling change during audio (for P1-ENG-004)
+`TruePeakLimiter::setCeilingDb` during audio can mute one 20-sample segment. The reviewer measured a kick at +6 dB moved from -0.1 to -6 dBTP: segment gains -5.5 dB, then silence, then -1.2 dB. The verification stage's invariant assumes the previous segment's gain was chosen under the same ceiling. Options:
+- never call it mid-render: set it at `reset()` or between renders;
+- switch stage 2's target only once stage 1 output under the new limit has arrived. This needs its own review.
+
+## NOTE P1-DSP-020 latency (for P1-ENG-004)
+The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz (stage 1 `A + 19` plus stage 2's 39). Engine priming and trim must use `latencySamples()`, never a constant. The contract covers 44.1 to 192 kHz; below that the latency is over 2 ms: 66 samples (2.99 ms) at 22.05 kHz and 69 samples (2.16 ms) at 32 kHz.
+
+## NOTE P1-DSP-020 gain report after a huge burst (for P1-ENG-004)
+`maxGainReductionDb()` returns +inf after a burst of 1e30: the minimum gain underflows to 0. The output stays bounded. A UI meter must clamp the value (or the engine reports a capped figure).
+
 ## BLOCKED P1-DSP-019 (live 4x at high drive)
 - **What fails:** the live default (IIR 4x + ADAA1) cannot keep sweep aliasing below -60 dBFS when a shaper is driven hard. At +12 dB drive the worst tones read hard clip -55.5, cubic -47.9 and tanh -59.9 dBFS (sine fold passes at -61.1); only fundamentals of 10 kHz and up fail (2, 3 and 1 of 27 tones). The literal 0 dBFS gate (unity drive) passes for every shaper (worst -74.8 dBFS, cubic) and is in CI.
 - **What was tried (Opus 5.5, high effort):** stronger 4x filters (6 + 4 coefficients, 96 / 132 dB): no change, so the limit is ADAA1 aliasing at 192 kHz, not filtering. 8x IIR + ADAA1 with an 80 dB first stage reaches -71.4 dBFS worst (tested, `RenderQuality::LiveHq`, 4.18 samples latency). 16x gets to -75.8 at +20 dB drive. ADAA2 is reference-only by rule (BRIEF 6.2). Python simulation and C++ agree within 0.1 dB.
