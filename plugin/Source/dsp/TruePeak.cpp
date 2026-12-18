@@ -2,6 +2,11 @@
 #include "dsp/TruePeak.h"
 
 #include "dsp/Denormals.h"
+#include "dsp/TruePeakKernels.h"
+
+#ifndef KM_SIMD_AVX2_DISPATCH
+#define KM_SIMD_AVX2_DISPATCH 0
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -76,14 +81,14 @@ const double kPhase0Gain = std::max(1.0, kInterp4.coef[0][10]);
 /// point b + 9 wholly after it as lane 19): right[p][u][g] keeps the tap when it reads a sample at or
 /// after b (g + u >= 20), left[p][u][g] when it reads one before b (g + u <= 19); else 0.
 struct SplitTaps {
-    float right[4][21][20]{};
-    float left[4][21][20]{};
+    float right[4][21][truepeak::kLanes]{};
+    float left[4][21][truepeak::kLanes]{};
 };
 SplitTaps makeSplitTaps() noexcept {
     SplitTaps t;
     for (std::size_t p = 1; p < 4; ++p)
         for (std::size_t u = 1; u <= 20; ++u)
-            for (std::size_t g = 0; g < 20; ++g) {
+            for (std::size_t g = 0; g < 20; ++g) { // lanes 20..23 stay 0
                 const auto c = static_cast<float>(kInterp4.coef[p][u]);
                 t.right[p][u][g] = g + u >= 20 ? c : 0.0f;
                 t.left[p][u][g] = g + u <= 19 ? c : 0.0f;
@@ -104,6 +109,8 @@ Taps1 makeTaps1() noexcept {
     return r;
 }
 const Taps1 kTaps1 = makeTaps1();
+
+struct BaselineTag {};
 
 } // namespace
 
@@ -224,6 +231,7 @@ void TruePeakLimiter::prepare(double sampleRate, int maxBlock) {
     dqIndex_.assign(static_cast<std::size_t>(window_) + 1, 0);
     dqValue_.assign(static_cast<std::size_t>(window_) + 1, 1.0);
     box_.assign(static_cast<std::size_t>(attack_), 0.0);
+    setSimdPath(path_);
     setCeilingDb(ceilingDb_);
     reset();
 }
@@ -289,12 +297,10 @@ void TruePeakLimiter::stage1(float* const* io, std::size_t n) noexcept KM_REALTI
         for (std::size_t p = 1; p < 4; ++p) {
             // One tap at a time across the chunk (vectorises on every compiler); each sample still
             // sums u = 1..20 in order from 0.
-            std::fill(acc, acc + n, 0.0f);
-            for (std::size_t u = 1; u <= 20; ++u) {
-                const float cu = kTaps1[p][u];
-                const float* src = lin + u;
-                for (std::size_t i = 0; i < n; ++i) acc[i] += cu * src[i];
-            }
+            if (avx2_)
+                truepeak::detail::phaseAvx2(lin, n, kTaps1[p], acc);
+            else
+                truepeak::kimpl::phase<BaselineTag>(lin, n, kTaps1[p], acc);
             for (std::size_t i = 0; i < n; ++i) peaks_[i] = std::max(peaks_[i], static_cast<double>(std::abs(acc[i])));
         }
         std::copy(lin + n, lin + n + H, lin); // keep the last 20 samples
@@ -373,20 +379,11 @@ void TruePeakLimiter::endOfSegment(std::int64_t s) noexcept KM_REALTIME {
             // (left part when g + u <= 19). Blocks skip the taps that are 0 on all four lanes; each
             // lane still sums its taps in increasing u.
             const float* zb = zbuf_[ch].data();
-            alignas(16) float accB[20] = {}, accA[20] = {};
-            for (std::size_t q = 0; q < 5; ++q) {
-                const std::size_t g0 = 4 * q;
-                for (std::size_t u = (g0 + 3 >= 19 ? 1 : 17 - g0); u <= 20; ++u) {
-                    const float* c = kSplit.right[p][u] + g0;
-                    const float* z = zb + g0 + u;
-                    for (std::size_t l = 0; l < 4; ++l) accB[g0 + l] += c[l] * z[l];
-                }
-                for (std::size_t u = 1; u + g0 <= 19; ++u) {
-                    const float* c = kSplit.left[p][u] + g0;
-                    const float* z = zb + 20 + g0 + u;
-                    for (std::size_t l = 0; l < 4; ++l) accA[g0 + l] += c[l] * z[l];
-                }
-            }
+            alignas(32) float accB[truepeak::kLanes], accA[truepeak::kLanes];
+            if (avx2_)
+                truepeak::detail::segmentAvx2(zb, kSplit.right[p][0], kSplit.left[p][0], accB, accA);
+            else
+                truepeak::kimpl::segment<BaselineTag, 4>(zb, kSplit.right[p][0], kSplit.left[p][0], accB, accA);
             const double* ha = here.a.data() + (static_cast<std::size_t>(ch) * 3 + (p - 1)) * G;
             for (std::size_t g = 0; g < G; ++g) {
                 pb[g] = static_cast<double>(accB[g]);
@@ -547,6 +544,21 @@ void TruePeakLimiter::run(float* const* io, std::size_t n) noexcept KM_REALTIME 
     stage2<Channels>(io, n);
 }
 
+void TruePeakLimiter::processVerificationOnly(float* data, std::size_t n) noexcept KM_REALTIME {
+    const ScopedNoDenormals noDenormals;
+    if (peaks_.empty()) return; // not prepared
+    for (std::size_t start = 0; start < n; start += peaks_.size()) {
+        const std::size_t m = std::min(peaks_.size(), n - start);
+        for (std::size_t i = 0; i < m; ++i) {
+            const float x = data[start + i];
+            z_[0][i] = std::isfinite(x) ? x : 0.0f;
+            g1_[i] = 1.0;
+        }
+        float* io[1] = {data + start};
+        stage2<1>(io, m);
+    }
+}
+
 void TruePeakLimiter::process(float* data, std::size_t n) noexcept KM_REALTIME {
     const ScopedNoDenormals noDenormals;
     if (peaks_.empty()) return; // not prepared
@@ -564,5 +576,23 @@ void TruePeakLimiter::processStereo(float* left, float* right, std::size_t n) no
         run<2>(io, std::min(peaks_.size(), n - start));
     }
 }
+
+void TruePeakLimiter::setSimdPath(simd::Path p) noexcept {
+    path_ = simd::resolve(p);
+    avx2_ = path_ == simd::Path::Avx2;
+}
+
+#if !KM_SIMD_AVX2_DISPATCH
+// Never selected (isAvailable(Avx2) is false); defined so the calls link.
+namespace truepeak::detail {
+void phaseAvx2(const float* lin, std::size_t n, const float* taps, float* acc) noexcept KM_REALTIME {
+    kimpl::phase<BaselineTag>(lin, n, taps, acc);
+}
+void segmentAvx2(const float* zb, const float* right, const float* left, float* accB, float* accA) noexcept KM_REALTIME {
+    kimpl::segment<BaselineTag, 4>(zb, right, left, accB, accA);
+}
+bool truePeakAvx2UnitHasAvx2() noexcept { return false; }
+} // namespace truepeak::detail
+#endif
 
 } // namespace km::dsp

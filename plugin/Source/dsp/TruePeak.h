@@ -22,6 +22,7 @@
 //     input, by construction. The stage is unity (bit-exact) wherever the first stage's output is
 //     already legal; input whose 4x peak is under the ceiling minus 0.15 dB passes bit-exact.
 #include "dsp/Realtime.h"
+#include "dsp/Simd.h"
 
 #include <array>
 #include <cstddef>
@@ -97,6 +98,9 @@ public:
     /// gains of -5.5 dB, then silence, then -1.2 dB). D-252, BLOCKERS.
     void setCeilingDb(double dbtp) noexcept;
     double ceilingDb() const noexcept { return ceilingDb_; }
+    /// Kernel path for the float sums (default: the fastest available). Every path gives the same bits.
+    void setSimdPath(simd::Path p) noexcept;
+    simd::Path simdPath() const noexcept { return path_; }
     /// Whole samples between input and output, constant, at most 2 ms (the two lookaheads).
     int latencySamples() const noexcept { return latency1_ + latency2_; }
     /// Largest gain reduction in dB (positive) applied since reset(), both stages together.
@@ -106,6 +110,11 @@ public:
     void process(float* data, std::size_t n) noexcept KM_REALTIME;
     /// In place, two channels sharing one (linked) gain.
     void processStereo(float* left, float* right, std::size_t n) noexcept KM_REALTIME;
+    /// Test hook (D-252): the verification stage alone, stage 1 bypassed. Its 4x bound holds for any
+    /// finite input by construction, so tests feed it inputs stage 1 never passes on. Output trails the
+    /// input by verificationLatencySamples(); mono only; do not mix with process() without reset().
+    void processVerificationOnly(float* data, std::size_t n) noexcept KM_REALTIME;
+    int verificationLatencySamples() const noexcept { return latency2_; }
 
 private:
     static constexpr std::size_t kStraddleGroups = 19; // groups b - 10 .. b + 8 straddle boundary b
@@ -165,8 +174,8 @@ private:
     std::vector<double> g1_;    // stage 1 gain of the chunk
 
     // Stage 2
-    // Previous and current segment of stage 1 output, then 4 zeros the masked tail lanes read.
-    alignas(16) std::array<float, 2 * kSegment + 4> zbuf_[2]{};
+    // Previous and current segment of stage 1 output, then 8 zeros the masked tail lanes read.
+    alignas(32) std::array<float, 2 * kSegment + 8> zbuf_[2]{};
     double segPeak0_ = 0.0;                       // largest |z| of the current segment
     std::vector<float> delay2_[2];
     std::vector<double> delayGain_;
@@ -181,6 +190,8 @@ private:
     double prevGain_ = 1.0;
 
     double minGain_ = 1.0;
+    simd::Path path_ = simd::Path::Avx2; // requested; resolved in prepare() and setSimdPath()
+    bool avx2_ = false;
 };
 
 } // namespace km::dsp

@@ -2296,6 +2296,55 @@ static void BM_TruePeakLimiter(benchmark::State& state) {
 }
 BENCHMARK(BM_TruePeakLimiter)->Arg(1)->Arg(2);
 
+// Worst case for the verification stage (BLOCKERS P1-DSP-020 cost): searched inputs that defeat stage 1,
+// tiled at gain 4 in both channels, so stage 2 reduces gain and decide() bisects. Thread CPU time per
+// 128-sample block at 48 kHz, linked stereo: p50, p90 and p99 against the 0.2% budget (5.33 us).
+static void BM_TruePeakLimiterStage2Active(benchmark::State& state) {
+    constexpr double kBudgetUs = 5.333;
+    constexpr std::size_t kBlock = 128;
+    static const float a[] = {-0.9f, 0.96f, -0.26f, 0.62f, 0.96f, -0.04f, -0.2f, 0.8f, -1, 1, -1, 0, -1, 1, -0.7f, 0, 0, 0, 0,
+                              0, 0, 0.5f, -1, 0.6f, 0, 0, -1, 1, -0.8f, 1, 1, -1, 1, -1, 1, -1, 1, -1};
+    static const float b[] = {1, 0, 0, 0, 1.3f, -1.9f, 1.23f, 1.95f, 0.6f, -1.1f, 1.3f, -2, 2, -1.98f, 1.98f, -1.97f, 1.98f, -1.06f, 1.3f, 0, 1, -1,
+                              0, 0, 0, 0, 0, -0.7f, 0, 0, 0, -2, 2, 2, -2, 2, -2, 2, -2, 2, -2, 0, -2};
+    std::vector<float> inL, inR;
+    for (std::size_t k = 0; inL.size() < 48000; ++k) {
+        for (std::size_t z = 0; z < 3 + (k * 7) % 23; ++z) {
+            inL.push_back(0.0f);
+            inR.push_back(0.0f);
+        }
+        const float* v = k % 2 == 0 ? b : a;
+        const std::size_t n = k % 2 == 0 ? std::size(b) : std::size(a);
+        for (std::size_t i = 0; i < n; ++i) {
+            inL.push_back(4.0f * v[i]);
+            inR.push_back(-4.0f * v[n - 1 - i]);
+        }
+    }
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(48000.0, static_cast<int>(kBlock));
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<double> times;
+    times.reserve(inL.size() / kBlock * 4);
+    for (auto _ : state) {
+        for (std::size_t pos = 0; pos + kBlock <= inL.size(); pos += kBlock) {
+            std::copy_n(inL.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, l.begin());
+            std::copy_n(inR.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, r.begin());
+            const double t0 = threadTimeNs();
+            lim.processStereo(l.data(), r.data(), kBlock);
+            times.push_back(threadTimeNs() - t0);
+            benchmark::DoNotOptimize(l.data());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const auto at = [&](double q) { return times[static_cast<std::size_t>(q * static_cast<double>(times.size() - 1))] / 1000.0; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p90_us"] = at(0.90);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = times.back() / 1000.0;
+    state.counters["budget_us"] = kBudgetUs;
+    state.counters["gr_db"] = lim.maxGainReductionDb();
+}
+BENCHMARK(BM_TruePeakLimiterStage2Active)->Iterations(3);
+
 // The 4x true-peak meter alone (what other features' tests and the UI meter use), mono, blocks of 128.
 static void BM_TruePeakMeter(benchmark::State& state) {
     km::dsp::TruePeakMeter m;
