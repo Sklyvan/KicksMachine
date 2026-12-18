@@ -1348,3 +1348,11 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** flagging every `exec` or `eval` call in fit code (a cheap tripwire, not a check of the imported name; left to review); loosening the control wording instead of counting (hides the 4 of 252); regenerating the prose from a template (the verdicts are judgements, not formulas).
 - **Why:** the evaluator showed 2 planted imports passing the checker, version 6 numbers next to version 7 tables, two failures without a BLOCKERS entry and a false zero in two documents.
 - **Revert:** `string_imports` and its helpers in `test_acc_scattering.py` and the three test blocks in `test_acc_cluster.py`; the hand-written part of the report and the D-184 entries; the two BLOCKED entries; the control counts in D-181, D-220 and the P2-ANA-019 contract.
+
+## D-246 Run ctest in parallel in the Linux sanitizer and Debug jobs
+- **Context:** the `sanitizers` job ran `ctest` with no `-j`, one test after another. On main tsan took about 31 minutes of the 45 minute limit; PR #8 adds distorted-reverb aliasing sweeps of about 150 s of single-thread Release time each, which pushed tsan past the limit (job 154707138801, run 50167669843).
+- **Decision:** `ctest -j 4` for asan and rtsan, `-j 3` for tsan (the GitHub ubuntu runner has 4 vCPUs and 16 GB), `-j "$(nproc)"` for the Debug fast job. Every label, test and `--timeout` value stays; `timeout-minutes: 45` stays.
+- **Checked:** `RUN_SERIAL` tests ([timing], [perf]) keep running alone under `-j`, ctest enforces that itself. No test under `tests/` opens files, sockets or temp paths (no fstream, filesystem, tmpnam or env paths); each ctest entry is one Catch2 test case in its own process, so no state is shared. The `avx2_symbol_isolation` tests only read built objects. tsan uses about 5 to 10x memory per process; a test process is small, so 3 fit in 16 GB with a wide margin, and 3 leaves one core free.
+- **Consequences:** wall time drops with no change in coverage.
+- **Alternatives:** raising `timeout-minutes` (hides the cost); dropping or sharding labels (loses coverage); `-j 4` for tsan (less memory margin).
+- **Revert:** remove the `-j` arguments in `.github/workflows/linux-quality.yml`.

@@ -101,6 +101,8 @@
   - `inputPeak` for `liveQuality()` is the peak at the oversampled rate (the 4x IIR upsampler overshoots a full-scale sine to 1.161), so a caller passes its base-rate peak times the overshoot;
   - the PR #7 port of `carriedHqAt` / `visitLevelAt` to this rule (the composite small-signal gain and per-shape switch levels of D-089, round 6).
 
+- CI: `ctest -j` in the Linux sanitizer and Debug jobs, tsan at `-j 3` (D-246), so tsan fits the 45 minute limit once the reverb sweeps land.
+
 ## Numbers
 - Reference machine: Intel Core i5-12400F (6P cores, 12 threads), 32 GB RAM, Windows 11 Pro.
 - Oversampling (clang 23 Release, 128-sample blocks, wall time): IIR round trip 2x / 4x / 8x 1.0 / 2.9 / 6.6 us; FIR 4x / 8x / 16x 5.2 / 7.6 / 13.1 us. One tanh stage in a NonlinearStage (D-022 session, median of 5): live 4x 6.9 us (0.26% of a core at 48 kHz), live HQ 8x 15.1 us, reference 8x + ADAA2 19.4 us (15 ms per 2 s kick; 24.2 us before D-022 in the same session; an earlier, more loaded session measured 12.2 / 22.7 / 38.4 us).
