@@ -90,6 +90,7 @@ private:
     mutable bool valid_ = false; // measured_ and gain_ match the analysis and target
     mutable double measured_ = LoudnessMeter::kFloorLufs;
     mutable double gainDb_ = 0.0;
+    mutable double gainLin_ = 1.0;
 };
 
 } // namespace km::dsp

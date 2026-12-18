@@ -17,7 +17,9 @@ inline double finiteOrZero(float v) noexcept { return std::isfinite(v) ? static_
 // LoudnessMeter
 // ---------------------------------------------------------------------------------------------
 
-void LoudnessMeter::prepare(double sampleRate, int) {
+void LoudnessMeter::prepare(double rate, int) {
+    // NaN, infinite or non-positive rates fall back to 48 kHz; others are clamped to 8 .. 768 kHz.
+    const double sampleRate = (rate > 0.0 && std::isfinite(rate)) ? std::clamp(rate, 8000.0, 768000.0) : 48000.0;
     const double pi = std::numbers::pi;
     { // pyloudnorm "high_shelf": G 4 dB, Q 1/sqrt 2, 1500 Hz (RBJ cookbook)
         const double A = std::pow(10.0, 4.0 / 40.0), w0 = 2.0 * pi * 1500.0 / sampleRate, Q = 1.0 / std::numbers::sqrt2;
@@ -149,6 +151,7 @@ void LoudnessNormaliser::refresh() const noexcept KM_REALTIME {
     if (valid_) return;
     measured_ = meter_.shortTermMaxLufs();
     gainDb_ = gainDbFor(measured_, target_);
+    gainLin_ = gainDb_ == 0.0 ? 1.0 : std::pow(10.0, gainDb_ / 20.0);
     valid_ = true;
 }
 
@@ -170,9 +173,9 @@ double LoudnessNormaliser::gainDbFor(double measuredLufs, double targetLufs) noe
 }
 
 void LoudnessNormaliser::process(float* data, std::size_t n) noexcept KM_REALTIME {
-    const double g = gainDb();
-    if (g == 0.0) return; // unity: bit-identical
-    const double lin = std::pow(10.0, g / 20.0);
+    refresh(); // once per analysis: the gain is cached with the measurement
+    if (gainDb_ == 0.0) return; // unity: bit-identical
+    const double lin = gainLin_;
     for (std::size_t i = 0; i < n; ++i) data[i] = static_cast<float>(static_cast<double>(data[i]) * lin);
 }
 
