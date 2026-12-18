@@ -25,6 +25,9 @@ add_library(km_dsp STATIC
     Reverb.cpp
     DistortedReverb.cpp
     GatedReverb.cpp
+    # P1-DSP-020 (D-252): true-peak limiter and loudness meter and normaliser (STUB until implemented).
+    TruePeak.cpp
+    Loudness.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -45,7 +48,7 @@ if(NOT CMAKE_OSX_ARCHITECTURES)
 endif()
 set(KM_AVX2_COMPILE_OPTIONS "")
 if(KM_SIMD_AVX2_DISPATCH)
-    target_sources(km_dsp PRIVATE SimdAvx2.cpp FdnAvx2.cpp)
+    target_sources(km_dsp PRIVATE SimdAvx2.cpp FdnAvx2.cpp TruePeakAvx2.cpp)
     if(MSVC)
         set(KM_AVX2_COMPILE_OPTIONS "/arch:AVX2")
     else()
@@ -53,7 +56,7 @@ if(KM_SIMD_AVX2_DISPATCH)
         # __clang_call_terminate built with AVX2 flags, shared with every other object (D-058).
         set(KM_AVX2_COMPILE_OPTIONS "-mavx2;-fno-exceptions")
     endif()
-    set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp PROPERTIES COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}")
+    set_source_files_properties(SimdAvx2.cpp FdnAvx2.cpp TruePeakAvx2.cpp PROPERTIES COMPILE_OPTIONS "${KM_AVX2_COMPILE_OPTIONS}")
     target_compile_definitions(km_dsp PRIVATE KM_SIMD_AVX2_DISPATCH=1)
 endif()
 set(KM_SIMD_AVX2_DISPATCH ${KM_SIMD_AVX2_DISPATCH} PARENT_SCOPE)

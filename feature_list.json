@@ -967,7 +967,7 @@
         "Output true peak at or below -0.1 dBTP for a 6 dB over-driven input",
         "Normaliser brings two different-level renders to the same short-term LUFS within 0.1 LU"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-001",

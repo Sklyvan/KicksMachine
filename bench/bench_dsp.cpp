@@ -11,6 +11,7 @@
 #include "dsp/DrawnCurve.h"
 #include "dsp/Envelope.h"
 #include "dsp/FastMath.h"
+#include "dsp/Loudness.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
@@ -18,6 +19,7 @@
 #include "dsp/Repitch.h"
 #include "dsp/Reprocess.h"
 #include "dsp/Shapers.h"
+#include "dsp/TruePeak.h"
 #include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
@@ -2248,6 +2250,167 @@ static void BM_GatedReverbDriveGliding(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_GatedReverbDriveGliding)->Arg(kBenchLive)->Arg(kBenchReference);
+
+// ---------------------------------------------------------------------------------------------
+// P1-DSP-020: true-peak limiter and loudness normaliser (D-252)
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+/// A loud kick-like pair (fast pitch drop, exponential decay, a noisy tok) about 9 dB over full
+/// scale, so the limiter really works; deterministic.
+std::vector<float> limiterBenchInput(std::size_t n, double sr, double phase) {
+    std::vector<float> x(n);
+    std::uint32_t s = 12345u;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        s = s * 1664525u + 1013904223u;
+        const double noise = static_cast<double>(s >> 8) / 8388608.0 - 1.0;
+        const double ph = 2.0 * std::numbers::pi * (45.0 * t + 220.0 * 0.025 * (1.0 - std::exp(-t / 0.025))) + phase;
+        x[i] = static_cast<float>(2.8 * std::exp(-t / 0.3) * std::sin(ph) + 0.6 * std::exp(-t / 0.004) * noise);
+    }
+    return x;
+}
+} // namespace
+
+// Arg: 1 mono, 2 linked stereo. 48 kHz, blocks of 128 out of a 0.5 s loud kick, cycled (budget in
+// the contract: stereo 128 within 0.2% of one core, i.e. under 5.3 us per block).
+static void BM_TruePeakLimiter(benchmark::State& state) {
+    const bool stereo = state.range(0) == 2;
+    constexpr double sr = 48000.0;
+    constexpr std::size_t kBlock = 128;
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(sr, static_cast<int>(kBlock));
+    const auto inL = limiterBenchInput(24000, sr, 0.0), inR = limiterBenchInput(24000, sr, 0.7);
+    std::vector<float> l(kBlock), r(kBlock);
+    std::size_t pos = 0;
+    for (auto _ : state) {
+        std::copy_n(inL.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, l.begin());
+        std::copy_n(inR.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, r.begin());
+        if (stereo) lim.processStereo(l.data(), r.data(), kBlock);
+        else lim.process(l.data(), kBlock);
+        benchmark::DoNotOptimize(l.data());
+        benchmark::DoNotOptimize(r.data());
+        pos = pos + 2 * kBlock > inL.size() ? 0 : pos + kBlock;
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
+}
+BENCHMARK(BM_TruePeakLimiter)->Arg(1)->Arg(2);
+
+// The bench kick in linked stereo, thread CPU time per 128-sample block: p50 and p99 against 5.33 us
+// (normal content; the costly blocks are where stage 1 reduces gain).
+static void BM_TruePeakLimiterKickBlocks(benchmark::State& state) {
+    constexpr double sr = 48000.0;
+    constexpr std::size_t kBlock = 128;
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(sr, static_cast<int>(kBlock));
+    const auto inL = limiterBenchInput(24000, sr, 0.0), inR = limiterBenchInput(24000, sr, 0.7);
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<double> times;
+    times.reserve(inL.size() / kBlock * 4);
+    for (auto _ : state) {
+        for (std::size_t pos = 0; pos + kBlock <= inL.size(); pos += kBlock) {
+            std::copy_n(inL.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, l.begin());
+            std::copy_n(inR.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, r.begin());
+            const double t0 = threadTimeNs();
+            lim.processStereo(l.data(), r.data(), kBlock);
+            times.push_back(threadTimeNs() - t0);
+            benchmark::DoNotOptimize(l.data());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const auto at = [&](double q) { return times[static_cast<std::size_t>(q * static_cast<double>(times.size() - 1))] / 1000.0; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = times.back() / 1000.0;
+    state.counters["budget_us"] = 5.333;
+}
+BENCHMARK(BM_TruePeakLimiterKickBlocks)->Iterations(3);
+
+// Worst case for the verification stage (BLOCKERS P1-DSP-020 cost): searched inputs that defeat stage 1,
+// tiled at gain 4 in both channels, so stage 2 reduces gain and decide() bisects. Thread CPU time per
+// 128-sample block at 48 kHz, linked stereo: p50, p90 and p99 against the 0.2% budget (5.33 us).
+static void BM_TruePeakLimiterStage2Active(benchmark::State& state) {
+    constexpr double kBudgetUs = 5.333;
+    constexpr std::size_t kBlock = 128;
+    static const float a[] = {-0.9f, 0.96f, -0.26f, 0.62f, 0.96f, -0.04f, -0.2f, 0.8f, -1, 1, -1, 0, -1, 1, -0.7f, 0, 0, 0, 0,
+                              0, 0, 0.5f, -1, 0.6f, 0, 0, -1, 1, -0.8f, 1, 1, -1, 1, -1, 1, -1, 1, -1};
+    static const float b[] = {1, 0, 0, 0, 1.3f, -1.9f, 1.23f, 1.95f, 0.6f, -1.1f, 1.3f, -2, 2, -1.98f, 1.98f, -1.97f, 1.98f, -1.06f, 1.3f, 0, 1, -1,
+                              0, 0, 0, 0, 0, -0.7f, 0, 0, 0, -2, 2, 2, -2, 2, -2, 2, -2, 2, -2, 0, -2};
+    std::vector<float> inL, inR;
+    for (std::size_t k = 0; inL.size() < 48000; ++k) {
+        for (std::size_t z = 0; z < 3 + (k * 7) % 23; ++z) {
+            inL.push_back(0.0f);
+            inR.push_back(0.0f);
+        }
+        const float* v = k % 2 == 0 ? b : a;
+        const std::size_t n = k % 2 == 0 ? std::size(b) : std::size(a);
+        for (std::size_t i = 0; i < n; ++i) {
+            inL.push_back(4.0f * v[i]);
+            inR.push_back(-4.0f * v[n - 1 - i]);
+        }
+    }
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(48000.0, static_cast<int>(kBlock));
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<double> times;
+    times.reserve(inL.size() / kBlock * 4);
+    for (auto _ : state) {
+        for (std::size_t pos = 0; pos + kBlock <= inL.size(); pos += kBlock) {
+            std::copy_n(inL.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, l.begin());
+            std::copy_n(inR.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, r.begin());
+            const double t0 = threadTimeNs();
+            lim.processStereo(l.data(), r.data(), kBlock);
+            times.push_back(threadTimeNs() - t0);
+            benchmark::DoNotOptimize(l.data());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const auto at = [&](double q) { return times[static_cast<std::size_t>(q * static_cast<double>(times.size() - 1))] / 1000.0; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p90_us"] = at(0.90);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = times.back() / 1000.0;
+    state.counters["budget_us"] = kBudgetUs;
+    state.counters["gr_db"] = lim.maxGainReductionDb();
+}
+BENCHMARK(BM_TruePeakLimiterStage2Active)->Iterations(3);
+
+// The 4x true-peak meter alone (what other features' tests and the UI meter use), mono, blocks of 128.
+static void BM_TruePeakMeter(benchmark::State& state) {
+    km::dsp::TruePeakMeter m;
+    m.prepare(48000.0, 128);
+    const auto in = limiterBenchInput(24000, 48000.0, 0.0);
+    std::size_t pos = 0;
+    for (auto _ : state) {
+        m.process(in.data() + pos, 128);
+        pos = pos + 256 > in.size() ? 0 : pos + 128;
+    }
+    benchmark::DoNotOptimize(m.peakLinear());
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_TruePeakMeter);
+
+// The normaliser's measure pass over a whole 2 s stereo render at 48 kHz (once per rendered kick),
+// then gainDb() and the gain applied to both channels. Items are stereo frames.
+static void BM_LoudnessNormaliserMeasure(benchmark::State& state) {
+    constexpr double sr = 48000.0;
+    const auto inL = limiterBenchInput(96000, sr, 0.0), inR = limiterBenchInput(96000, sr, 0.7);
+    std::vector<float> l(inL.size()), r(inR.size());
+    km::dsp::LoudnessNormaliser n;
+    n.prepare(sr, 4096);
+    for (auto _ : state) {
+        n.reset();
+        n.analyseStereo(inL.data(), inR.data(), inL.size());
+        std::copy(inL.begin(), inL.end(), l.begin());
+        std::copy(inR.begin(), inR.end(), r.begin());
+        n.process(l.data(), l.size());
+        n.process(r.data(), r.size());
+        benchmark::DoNotOptimize(l.data());
+        benchmark::DoNotOptimize(r.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(inL.size()));
+}
+BENCHMARK(BM_LoudnessNormaliserMeasure)->Unit(benchmark::kMicrosecond);
 
 // ---- RBJ static EQ (P1-DSP-009, D-245), 128 samples per iteration at 48 kHz. Self-contained section.
 // Arg: number of enabled bands (8: every type, the contract's budget case; 1: one peak). Items are
