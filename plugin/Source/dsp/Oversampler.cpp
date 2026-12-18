@@ -85,6 +85,7 @@ void IirHalfbandUp::setCoefs(std::span<const float> coefs) noexcept {
 void IirHalfbandUp::reset() noexcept {
     p0_.reset();
     p1_.reset();
+    count_ = 0;
 }
 
 void IirHalfbandUp::process(const float* in, std::size_t n, float* out) noexcept {
@@ -93,6 +94,10 @@ void IirHalfbandUp::process(const float* in, std::size_t n, float* out) noexcept
         const float x = in[i];
         out[2 * i] = p0_.tick(x);
         out[2 * i + 1] = p1_.tick(x);
+        if ((++count_ & 31u) == 0u) {
+            p0_.flushState();
+            p1_.flushState();
+        }
     }
 }
 
@@ -106,6 +111,7 @@ void IirHalfbandDown::reset() noexcept {
     p0_.reset();
     p1_.reset();
     prevOdd_ = 0.0f;
+    count_ = 0;
 }
 
 void IirHalfbandDown::process(const float* in, std::size_t n, float* out) noexcept {
@@ -115,6 +121,11 @@ void IirHalfbandDown::process(const float* in, std::size_t n, float* out) noexce
         const float o = in[2 * i + 1];
         out[i] = 0.5f * (p0_.tick(e) + p1_.tick(prevOdd_));
         prevOdd_ = o;
+        if ((++count_ & 31u) == 0u) {
+            p0_.flushState();
+            p1_.flushState();
+            prevOdd_ = flushTiny(prevOdd_);
+        }
     }
 }
 

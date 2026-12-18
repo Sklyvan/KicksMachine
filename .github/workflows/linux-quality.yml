@@ -68,7 +68,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: halt_on_error=1
           RTSAN_OPTIONS: halt_on_error=1
-        run: ctest --test-dir build --output-on-failure --timeout 900
+        run: ctest --test-dir build --output-on-failure --timeout 900 -j ${{ matrix.sanitizer == 'tsan' && 3 || 4 }}
 
   debug-tests:
     name: Linux Debug tests (asserts enabled)
@@ -107,7 +107,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Fast tests (asserts on)
-        run: ctest --test-dir build -L fast --output-on-failure --timeout 600
+        run: ctest --test-dir build -L fast --output-on-failure --timeout 600 -j "$(nproc)"
 
   cachegrind:
     name: Cachegrind instruction gate

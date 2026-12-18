@@ -232,6 +232,8 @@ concept StageOrderProtocol = !HasAdaaOrder<S> || requires(S& s, const S& c, cons
 /// One memoryless shaper with drive (pre-gain), output gain and a selectable ADAA order.
 /// An asymmetric shaper (Fn::kAsymmetric) is followed by a DC blocker at the stage's own rate,
 /// active once prepare() has given it that rate (NonlinearStage does).
+/// The drive is a plain pre-gain into the shaper: the ADAA state holds the driven input and the
+/// output gain does not depend on it, so it can move per sample (glideDrive, DECISIONS D-130).
 template <typename Fn>
 class ShaperStage {
     static_assert(Shape<Fn>, "a ShaperStage shape needs f, F, F2, kSmallSignalGain (slope at the origin) and "
@@ -299,9 +301,42 @@ public:
     /// (effectiveDrive<Fn>, D-019); every other shaper uses it as is. The mapping happens in the
     /// processing functions (Adaa1/Adaa2::process, processNaiveWith), so a shaper driven directly
     /// gets the same effective drive as one inside a stage; this stage forwards the nominal value.
-    void setDrive(float drive) noexcept { drive_ = drive; }
+    /// Sets the drive at once (a step). Cancels a running glide.
+    void setDrive(float drive) noexcept {
+        drive_ = target_ = drive;
+        lin_ = s1_ = s2_ = drive;
+        linLeft_ = 0;
+        gliding_ = false;
+    }
     float drive() const noexcept { return static_cast<float>(effectiveDrive<Fn>(drive_)); } ///< effective drive
     float nominalDrive() const noexcept { return drive_; } ///< as set (the D-019 thresholds read it)
+    /// Shape of glideDrive(), in samples at the rate the stage runs at: a linear ramp over
+    /// `rampSamples`, then two one-poles in series with coefficient `smoothCoeff` (0 < k <= 1; 1
+    /// turns them off). The one-poles round the ramp's corners: a linear drive ramp alone has a
+    /// slope step at each end, which a loud input turns into an audible tick (D-130).
+    void setDriveGlide(int rampSamples, double smoothCoeff) noexcept {
+        glideSamples_ = std::max(rampSamples, 0);
+        k_ = std::clamp(smoothCoeff, 1e-9, 1.0);
+    }
+    /// Moves the drive to `drive` along the glide, per sample, from wherever it is (a new target
+    /// during a glide restarts the linear part from its current value; the one-poles carry on, so
+    /// the drive stays smooth). Lands exactly on `drive`, then the fixed-drive kernel runs again.
+    /// Returns at once for the current target, so a per-block setter call costs nothing. With no
+    /// glide configured it steps like setDrive().
+    void glideDrive(float drive) noexcept {
+        if (!std::isfinite(drive) || drive == target_) return;
+        if (glideSamples_ == 0) {
+            setDrive(drive);
+            return;
+        }
+        if (!gliding_) lin_ = s1_ = s2_ = drive_;
+        target_ = drive;
+        linStep_ = (static_cast<double>(target_) - lin_) / static_cast<double>(glideSamples_);
+        linLeft_ = glideSamples_;
+        gliding_ = true;
+    }
+    float driveTarget() const noexcept { return target_; } ///< nominal, like nominalDrive()
+    bool driveGliding() const noexcept { return gliding_; }
     void setOutputGain(float gain) noexcept { gain_ = gain; }
     float outputGain() const noexcept { return gain_; }
     /// Slope of the current shaper at the origin (its current parameters, D-122).
@@ -371,9 +406,14 @@ public:
         }
     }
 
+    /// Clears the shaper state and lands the drive on its target.
     void reset() noexcept {
         adaa1_.reset();
         adaa2_.reset();
+        drive_ = target_;
+        lin_ = s1_ = s2_ = target_;
+        linLeft_ = 0;
+        gliding_ = false;
         if constexpr (kAsymmetric) dc_.reset();
     }
 
@@ -382,17 +422,60 @@ public:
 
     void process(float* data, std::size_t n) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals; // D-154 (nested inside NonlinearStage: a register read)
+        float* const block = data; // the DC blocker below runs over the whole block, glided samples too
+        const std::size_t blockSize = n;
+        if (gliding_) { // glide samples first, then the fixed-drive kernel below (unchanged)
+            std::size_t m = 0;
+            switch (order_) {
+            case AdaaOrder::None: m = processGlide(data, n, [this](double x) { return fn_.f(x); }); break;
+            case AdaaOrder::First: m = processGlide(data, n, [this](double x) { return adaa1_.tick(x); }); break;
+            case AdaaOrder::Second: m = processGlide(data, n, [this](double x) { return adaa2_.tick(x); }); break;
+            }
+            data += m;
+            n -= m;
+        }
         switch (order_) {
         case AdaaOrder::None: processNaiveWith(fn_, data, n, drive_, gain_); break;
         case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_); break;
         case AdaaOrder::Second: adaa2_.process(data, n, drive_, gain_); break;
         }
         if constexpr (kAsymmetric) {
-            if (dcActive_) dc_.process(data, n);
+            if (dcActive_) dc_.process(block, blockSize);
         }
     }
 
 private:
+    /// Next glide value; ends the glide on the sample it lands on the target.
+    double nextDrive() noexcept {
+        const double target = target_;
+        if (linLeft_ > 0) lin_ = --linLeft_ == 0 ? target : lin_ + linStep_;
+        if (k_ >= 1.0) {
+            s1_ = s2_ = lin_;
+        } else {
+            s1_ += k_ * (lin_ - s1_);
+            s2_ += k_ * (s1_ - s2_);
+        }
+        const double eps = 1e-6 * std::max(1.0, std::abs(target)); // double state: no stall above it
+        if (linLeft_ == 0 && std::abs(s1_ - target) <= eps && std::abs(s2_ - target) <= eps) {
+            lin_ = s1_ = s2_ = target;
+            drive_ = target_;
+            gliding_ = false;
+            return target;
+        }
+        drive_ = static_cast<float>(s2_);
+        return s2_;
+    }
+
+    template <typename Tick>
+    std::size_t processGlide(float* data, std::size_t n, Tick&& tick) noexcept {
+        std::size_t i = 0;
+        for (; i < n && gliding_; ++i) {
+            const double d = effectiveDrive<Fn>(nextDrive());
+            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * d) * gain_);
+        }
+        return i;
+    }
+
     static double magnitude(double v) noexcept { return v < 0.0 ? -v : v; }
     static constexpr AdaaOrder capped(AdaaOrder order, AdaaOrder highest) noexcept {
         return order < highest ? order : highest;
@@ -410,8 +493,12 @@ private:
     AdaaOrder highest_ = AdaaOrder::Second;  // set by limitOrder() from the group's filter family
     AdaaOrder order_ = AdaaOrder::First;     // what process() runs: requested_ capped by highest_
     bool locked_ = false;
-    float drive_ = 1.0f; ///< nominal
+    float drive_ = 1.0f; ///< nominal; the latest glide value while gliding
+    float target_ = 1.0f; ///< nominal glide target
     float gain_ = 1.0f;
+    double lin_ = 1.0, linStep_ = 0.0, s1_ = 1.0, s2_ = 1.0, k_ = 1.0;
+    int glideSamples_ = 0, linLeft_ = 0;
+    bool gliding_ = false;
 };
 
 template <typename S>
