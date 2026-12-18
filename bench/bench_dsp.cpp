@@ -2283,6 +2283,190 @@ static void BM_StaticEq(benchmark::State& state) {
 }
 BENCHMARK(BM_StaticEq)->Arg(8)->Arg(1);
 
+// ------------------------------------------------------------------ P1-ENG-003 layer graph (D-253)
+// A heavy, realistic graph: the four shaper groups spread over tok, punch, tail and the bus (only
+// four groups exist, so "two groups per layer" is not expressible; every layer gets bells and an
+// effect instead), twelve bells, flanger, ring, disperser, phaser, resonator and both reverbs.
+// Local numbers are information; the reference machine decides (BRIEF 9b).
+#include "engine/LayerGraph.h"
+
+namespace graph_bench {
+using namespace km::engine;
+
+ParamValues heavyGraphValues() {
+    ParamValues v;
+    for (std::uint32_t l = 0; l < 6; ++l) v.set(pid::layer(static_cast<pid::Layer>(l), pid::LayerSlot::Enabled), 1.0f);
+    auto group = [&](std::uint32_t g, Route r, int pos, int type, float driveDb, int passes) {
+        v.set(pid::shaper(g, pid::ShaperSlot::Enabled), 1.0f);
+        v.set(pid::shaper(g, pid::ShaperSlot::Route), static_cast<float>(r));
+        v.set(pid::shaper(g, pid::ShaperSlot::Position), static_cast<float>(pos));
+        v.set(pid::shaper(g, pid::ShaperSlot::Type), static_cast<float>(type));
+        v.set(pid::shaper(g, pid::ShaperSlot::Drive), driveDb);
+        v.set(pid::shaper(g, pid::ShaperSlot::Passes), static_cast<float>(passes));
+    };
+    group(0, Route::Tok, 1, 0, 9.0f, 1);    // hard clip
+    group(1, Route::Punch, 1, 1, 12.0f, 1); // tanh
+    group(2, Route::Tail, 1, 7, 6.0f, 2);   // inflator, two passes
+    group(3, Route::Bus, 2, 1, 3.0f, 1);    // tanh on the bus
+    const Route bellRoutes[12] = {Route::Tok, Route::Tok, Route::Punch, Route::Punch, Route::Tail, Route::Tail,
+                                  Route::Rumble, Route::Rumble, Route::Tick, Route::Noise, Route::Bus, Route::Bus};
+    for (std::uint32_t b = 0; b < 12; ++b) {
+        v.set(pid::bell(b, pid::BellSlot::Enabled), 1.0f);
+        v.set(pid::bell(b, pid::BellSlot::Route), static_cast<float>(bellRoutes[b]));
+        v.set(pid::bell(b, pid::BellSlot::Position), b % 2 ? 2.0f : 0.0f);
+        v.set(pid::bell(b, pid::BellSlot::Gain), b % 2 ? -3.0f : 4.0f);
+    }
+    auto effect = [&](pid::Fx f, Route r, int pos) {
+        v.set(pid::fx(f, pid::kFxEnabled), 1.0f);
+        v.set(pid::fx(f, pid::kFxRoute), static_cast<float>(r));
+        v.set(pid::fx(f, pid::kFxPosition), static_cast<float>(pos));
+    };
+    effect(pid::Fx::Flanger, Route::Tok, 3);
+    effect(pid::Fx::Disperser, Route::Punch, 3);
+    effect(pid::Fx::ReverbA, Route::Tail, 3);
+    effect(pid::Fx::Resonator, Route::Rumble, 3);
+    effect(pid::Fx::RingMod, Route::Tick, 3);
+    effect(pid::Fx::Phaser, Route::Noise, 3);
+    effect(pid::Fx::ReverbB, Route::Bus, 4);
+    return v.quantised();
+}
+
+/// The graph alone on six injected sources, 64-sample blocks at 48 kHz. Arg: 0 Live, 1 Reference.
+void BM_LayerGraphHeavy64(benchmark::State& state) {
+    const auto q = state.range(0) ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
+    constexpr double sr = 48000.0;
+    constexpr std::size_t n = 64;
+    const ParamValues v = heavyGraphValues();
+    const CurveSet curves;
+    const GraphDesc d = describeGraph(v, curves);
+    LayerGraph g;
+    g.prepare(sr, 512, q);
+    g.configure(v, curves, d, 41);
+    std::array<std::vector<float>, kNumSources> src;
+    for (std::size_t l = 0; l < kNumSources; ++l) {
+        src[l].resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+            src[l][i] = 0.3f * static_cast<float>(std::sin(2.0 * std::numbers::pi * (50.0 + 30.0 * l) * i / sr));
+    }
+    std::array<const float*, kNumSources> p{};
+    for (std::size_t l = 0; l < kNumSources; ++l) p[l] = src[l].data();
+    std::vector<float> out(n);
+    for (auto _ : state) {
+        g.process(p, out.data(), n);
+        benchmark::DoNotOptimize(out.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(n));
+    // Percent of one core = time per iteration / (64 / 48000 s) (BRIEF 9b live budget: 5 percent).
+    state.counters["latency"] = g.latency();
+}
+BENCHMARK(BM_LayerGraphHeavy64)->Arg(0)->Arg(1)->Unit(benchmark::kMicrosecond);
+
+/// A whole 2 s kick through the voice with the heavy graph (background render budget: 60 ms
+/// standard, 150 ms reference). Arg: 0 Live, 1 Reference. Also reports the prepared voice's size.
+void BM_KickVoiceHeavyGraph2s(benchmark::State& state) {
+    const auto q = state.range(0) ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
+    constexpr double sr = 48000.0;
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(sr, 512, q);
+    voice->setParams(heavyGraphValues());
+    voice->setTempo(150.0);
+    std::vector<float> out(static_cast<std::size_t>(2.0 * sr));
+    for (auto _ : state) {
+        voice->noteOn(41, 100);
+        for (std::size_t i = 0; i < out.size(); i += 64) voice->processTimbre(out.data() + i, 64);
+        benchmark::DoNotOptimize(out.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(out.size()));
+    state.counters["sizeofVoice"] = static_cast<double>(sizeof(KickVoice));
+}
+BENCHMARK(BM_KickVoiceHeavyGraph2s)->Arg(0)->Arg(1)->Unit(benchmark::kMillisecond)->Iterations(5);
+
+/// setParams (describeGraph) plus the note-on configure of the heavy graph (contract: below 30 us
+/// for describe + configure). Arg: 0 Live, 1 Reference.
+void BM_LayerGraphHandOver(benchmark::State& state) {
+    const auto q = state.range(0) ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
+    constexpr double sr = 48000.0;
+    const ParamValues v = heavyGraphValues();
+    const CurveSet curves;
+    LayerGraph g;
+    g.prepare(sr, 512, q);
+    for (auto _ : state) {
+        const GraphDesc d = describeGraph(v, curves);
+        g.configure(v, curves, d, 41);
+        benchmark::DoNotOptimize(&d);
+    }
+}
+BENCHMARK(BM_LayerGraphHandOver)->Arg(0)->Arg(1)->Unit(benchmark::kMicrosecond);
+
+/// describeGraph alone (the setParams part, change-only).
+void BM_DescribeGraph(benchmark::State& state) {
+    const ParamValues v = heavyGraphValues();
+    const CurveSet curves;
+    for (auto _ : state) {
+        const GraphDesc d = describeGraph(v, curves);
+        benchmark::DoNotOptimize(&d);
+    }
+}
+BENCHMARK(BM_DescribeGraph)->Unit(benchmark::kMicrosecond);
+
+/// Worst-case patches after D-254 (every reprocess pass counts in the layout rule). Variant 0: the
+/// requested patch, four groups (tanh and diode at +24 dB) with five passes each, which the rule cuts
+/// to one pass per group. Variant 1: the heaviest legal patch found, four groups (diode, tanh,
+/// overdrive, hard clip) at +30 dB on tok, punch, tail and the bus, so every segment runs the top
+/// Live tier, IIR 8x (16x is offline only, D-254 round 2; FIR 8x in Reference). Both keep the heavy
+/// effects of heavyGraphValues().
+ParamValues worstGraphValues(int variant) {
+    ParamValues v = heavyGraphValues();
+    const Route routes[4] = {Route::Tok, Route::Punch, Route::Tail, Route::Bus};
+    const int types[4] = {variant == 0 ? 1 : 5, variant == 0 ? 5 : 1, variant == 0 ? 1 : 4, variant == 0 ? 5 : 0};
+    for (std::uint32_t g = 0; g < 4; ++g) {
+        v.set(pid::shaper(g, pid::ShaperSlot::Route), static_cast<float>(routes[g]));
+        v.set(pid::shaper(g, pid::ShaperSlot::Type), static_cast<float>(types[g]));
+        v.set(pid::shaper(g, pid::ShaperSlot::Drive), variant == 0 ? 24.0f : 30.0f);
+        v.set(pid::shaper(g, pid::ShaperSlot::Passes), variant == 0 ? 5.0f : 1.0f);
+    }
+    return v.quantised();
+}
+
+/// A 2 s kick through the voice with a worst-case patch, timed per 64-sample block (wall clock):
+/// p50 and p99 block time and the whole render. Args: variant, quality (0 Live, 1 Reference), rate.
+void BM_KickVoiceWorstGraph2s(benchmark::State& state) {
+    const ParamValues v = worstGraphValues(static_cast<int>(state.range(0)));
+    const auto q = state.range(1) ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
+    const auto sr = static_cast<double>(state.range(2));
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(sr, 512, q);
+    voice->setParams(v);
+    voice->setTempo(150.0);
+    std::vector<float> out(static_cast<std::size_t>(2.0 * sr));
+    std::vector<double> blockUs;
+    blockUs.reserve(out.size() / 64 + 1);
+    for (auto _ : state) {
+        voice->noteOn(41, 100);
+        for (std::size_t i = 0; i < out.size(); i += 64) {
+            const auto t0 = std::chrono::steady_clock::now();
+            voice->processTimbre(out.data() + i, std::min<std::size_t>(64, out.size() - i));
+            blockUs.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+        }
+        benchmark::DoNotOptimize(out.data());
+    }
+    std::sort(blockUs.begin(), blockUs.end());
+    state.counters["p50us"] = blockUs[blockUs.size() / 2];
+    state.counters["p99us"] = blockUs[blockUs.size() * 99 / 100];
+    state.counters["blockBudgetUs"] = 64.0 / sr * 1e6 * 0.05; // 5 percent of one core
+    const GraphDesc d = describeGraph(v, CurveSet{});
+    int passes = 0;
+    for (std::size_t r = 0; r < kNumRoutes; ++r)
+        for (std::size_t i = 0; i < d.count[r]; ++i)
+            if (d.blocks[r][i].kind == BlockKind::ShaperGroup && d.blocks[r][i].active) passes += d.blocks[r][i].passes;
+    state.counters["passesRun"] = passes;
+}
+BENCHMARK(BM_KickVoiceWorstGraph2s)
+    ->Args({0, 0, 48000})->Args({0, 1, 48000})->Args({1, 0, 48000})->Args({1, 1, 48000})
+    ->Args({1, 0, 192000})->Args({1, 1, 192000})
+    ->Unit(benchmark::kMillisecond)->Iterations(3);
+} // namespace graph_bench
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.

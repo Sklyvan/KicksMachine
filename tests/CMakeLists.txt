@@ -71,6 +71,11 @@ add_executable(km_tests
     unit/test_reprocess.cpp
     unit/test_voice_repitch_retrigger.cpp
     unit/test_voice_port.cpp
+    # Layer graph (P1-ENG-003)
+    unit/test_layer_graph.cpp
+    unit/test_layer_graph_round1.cpp
+    unit/test_layer_graph_round2.cpp
+    unit/test_layer_graph_gaps.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
@@ -99,7 +104,7 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 # Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-175): too slow for an
 # unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]"
+    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
@@ -109,6 +114,10 @@ catch_discover_tests(km_tests
 catch_discover_tests(km_tests
     TEST_SPEC "[slow]"
     PROPERTIES LABELS "slow"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_tests
+    TEST_SPEC "[fuzz]"
+    PROPERTIES LABELS "fuzz"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[sweep]"

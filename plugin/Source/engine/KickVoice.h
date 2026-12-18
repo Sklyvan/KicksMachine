@@ -51,8 +51,13 @@
 // Every render core has its own hits and its own shared-hit history (D-084, D-110, D-248), so a
 // retrigger crossfade with three sounding cores keeps each core's hits exact.
 //
-// Scope: shaper groups, EQ bells, lanes and effects are defined in the registry and rendered by
-// their DSP blocks as they land (P3 parallel work); not processed here yet.
+// Layer graph (P1-ENG-003, D-253): every core owns a LayerGraph. setParams derives the graph
+// description (describeGraph); a note-on configures the core's graph with it. When the description
+// runs a block, each layer renders into its own buffer (punch hits into the punch buffer), the graph
+// runs the layer chains, aligns them, sums them in the fixed order and runs the bus chain; then the
+// DC blocker and the bus clipper follow as before, and the graph latency is dropped at note-on with
+// the clipper's. With an empty description the voice sums the layers directly, exactly as before.
+// Lanes are not processed here yet (P3).
 //
 // Real-time: prepare() allocates and touches the registry (call it off the audio thread); afterwards
 // setParams, setTempo, noteOn, reset, processTimbre and process are allocation- and lock-free, hold
@@ -68,6 +73,8 @@
 #include "dsp/Realtime.h"
 #include "dsp/Repitch.h"
 #include "dsp/Shapers.h"
+#include "engine/Curves.h"
+#include "engine/LayerGraph.h"
 #include "engine/ParamValues.h"
 
 #include <array>
@@ -184,6 +191,10 @@ private:
         ClipChain clipMain; ///< at the voice quality
         ClipChain clipHq;   ///< LiveHq, used by Eco and Live above +3 dB drive
         bool hq = false;
+        LayerGraph graph;     ///< this core's block pool (P1-ENG-003)
+        bool graphOn = false; ///< the note's description runs a block
+        std::int64_t graphHold = 0; ///< LayerGraph::holdSamples() of the note (D-254)
+        std::int64_t holdUntil = 0; ///< layer time until which the core counts as sounding
         dsp::DcBlocker dc;
         bool clipOn = true;
         // First-order Thiran allpass topping the clipper latency up to a whole sample.
@@ -247,6 +258,8 @@ private:
     void prefetchCore(Core& c, std::size_t n) noexcept KM_REALTIME;
 
     ParamValues params_;
+    CurveSet curves_{};  ///< drawn curves (not yet carried by setParams; the default set)
+    GraphDesc desc_{};   ///< describeGraph(params_), for the next note-on
     double sampleRate_ = 48000.0;
     double bpm_ = 150.0;
     dsp::RenderQuality quality_ = dsp::RenderQuality::Live;
@@ -266,6 +279,7 @@ private:
     std::array<float, kSubBlock> freqBuf_{};
     std::array<float, kSubBlock> oscBuf_{};
     std::array<float, kSubBlock> instBuf_{};
+    std::array<std::array<float, kSubBlock>, kNumSources> srcBuf_{}; ///< per-layer sources for the graph
     std::size_t instOff_ = 0; ///< renderInstance(): where instBuf_ was added in out
     std::size_t instLen_ = 0; ///< renderInstance(): samples rendered (0 if none)
 };
