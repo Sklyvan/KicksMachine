@@ -17,6 +17,10 @@
 //   ScopedNoDenormals is held by process() itself (D-154).
 // - A setBand() takes effect at the next process() call, unsmoothed, with the band's state kept: a
 //   change during sound may click and ring. Automation belongs to ParametricEq's TPT bells.
+//   Measured zipper (DSP review of PR #31, D-245): a high shelf at 8 kHz dragged from 0 to -12 dB in
+//   0.5 dB steps every 64 samples under a 60 Hz sine of 0.5 steps by 0.029 (about -31 dBFS) at each
+//   block boundary. A PR that maps a live parameter to setBand() during sound needs its own zipper test,
+//   or must change bands only at voice start or under the engine fade.
 // - One thread: setBand(), prepare(), reset() and process() are serialised by the caller.
 
 #include "dsp/RbjBiquad.h"

@@ -2011,6 +2011,40 @@ static void BM_GatedReverbDriveGliding(benchmark::State& state) {
 }
 BENCHMARK(BM_GatedReverbDriveGliding)->Arg(kBenchLive)->Arg(kBenchReference);
 
+// ---- RBJ static EQ (P1-DSP-009, D-245), 128 samples per iteration at 48 kHz. Self-contained section.
+// Arg: number of enabled bands (8: every type, the contract's budget case; 1: one peak). Items are
+// samples; per band-sample cost = time per item / bands. Target <= 4 ns per band-sample on the
+// reference machine (contract budget), judged from CI only (D-226.5).
+#include "dsp/StaticEq.h"
+
+static void BM_StaticEq(benchmark::State& state) {
+    using km::dsp::RbjType;
+    const auto bands = static_cast<std::size_t>(state.range(0));
+    km::dsp::StaticEq eq;
+    eq.prepare(48000.0, 128);
+    const RbjType types[8] = {RbjType::LowCut, RbjType::LowShelf, RbjType::Peak, RbjType::Peak,
+                              RbjType::Peak, RbjType::HighShelf, RbjType::HighCut, RbjType::Peak};
+    const float freqs[8] = {30.0f, 120.0f, 400.0f, 1200.0f, 3500.0f, 8000.0f, 16000.0f, 700.0f};
+    for (std::size_t i = 0; i < bands; ++i) {
+        km::dsp::BandSettings b;
+        b.enabled = true;
+        b.type = bands == 1 ? RbjType::Peak : types[i];
+        b.freqHz = freqs[i];
+        b.gainDb = (i % 2 == 0) ? 4.0f : -3.0f;
+        b.q = 1.5f;
+        eq.setBand(i, b);
+    }
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.8f * static_cast<float>(i % 64) / 64.0f - 0.4f;
+        eq.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+    state.counters["bands"] = static_cast<double>(bands);
+}
+BENCHMARK(BM_StaticEq)->Arg(8)->Arg(1);
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.
@@ -2078,37 +2112,3 @@ int main(int argc, char** argv) {
     }
     return km::bench::exitCode(n, worst::kReportOnly);
 }
-
-// ---- RBJ static EQ (P1-DSP-009, D-245), 128 samples per iteration at 48 kHz. Self-contained section.
-// Arg: number of enabled bands (8: every type, the contract's budget case; 1: one peak). Items are
-// samples; per band-sample cost = time per item / bands. Target <= 4 ns per band-sample on the
-// reference machine (contract budget), judged from CI only (D-226.5).
-#include "dsp/StaticEq.h"
-
-static void BM_StaticEq(benchmark::State& state) {
-    using km::dsp::RbjType;
-    const auto bands = static_cast<std::size_t>(state.range(0));
-    km::dsp::StaticEq eq;
-    eq.prepare(48000.0, 128);
-    const RbjType types[8] = {RbjType::LowCut, RbjType::LowShelf, RbjType::Peak, RbjType::Peak,
-                              RbjType::Peak, RbjType::HighShelf, RbjType::HighCut, RbjType::Peak};
-    const float freqs[8] = {30.0f, 120.0f, 400.0f, 1200.0f, 3500.0f, 8000.0f, 16000.0f, 700.0f};
-    for (std::size_t i = 0; i < bands; ++i) {
-        km::dsp::BandSettings b;
-        b.enabled = true;
-        b.type = bands == 1 ? RbjType::Peak : types[i];
-        b.freqHz = freqs[i];
-        b.gainDb = (i % 2 == 0) ? 4.0f : -3.0f;
-        b.q = 1.5f;
-        eq.setBand(i, b);
-    }
-    std::vector<float> buf(128);
-    for (auto _ : state) {
-        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = 0.8f * static_cast<float>(i % 64) / 64.0f - 0.4f;
-        eq.process(buf.data(), buf.size());
-        benchmark::DoNotOptimize(buf.data());
-    }
-    state.SetItemsProcessed(state.iterations() * 128);
-    state.counters["bands"] = static_cast<double>(bands);
-}
-BENCHMARK(BM_StaticEq)->Arg(8)->Arg(1);
