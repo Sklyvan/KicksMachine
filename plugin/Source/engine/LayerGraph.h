@@ -1,0 +1,146 @@
+#pragma once
+// LayerGraph (P1-ENG-003, docs/contracts/P1-ENG-003.md, D-253).
+//
+// *** STUB ***  Written with the failing acceptance tests (tests/unit/test_layer_graph.cpp). The
+// types and signatures below are the contract's API; the bodies in LayerGraph.cpp are placeholders
+// (an empty description, a pass-through graph) so that the tests compile and fail for the right
+// reason. The dsp-engineer replaces LayerGraph.cpp and wires KickVoice to it. Nothing in the
+// voice uses this file yet.
+//
+// What it is: the routing of the registry's chain blocks. Every shaper group, EQ bell and routable
+// effect has a `route` (tok, tick, punch, tail, rumble, noise, bus) and a `position` (D-061). A
+// GraphDesc is that routing, sorted, validated and capped: one ordered chain per route. A layer is
+// its source (the voice's oscillator or noise instance, with level and envelope) followed by its
+// chain; the bus sums the six layer outputs in a fixed order, runs the bus chain, and hands the
+// result to the voice's bus clipper and DC blocker.
+
+#include "dsp/NonlinearStage.h"
+#include "dsp/Realtime.h"
+#include "engine/Curves.h"
+#include "engine/ParamValues.h"
+#include "engine/Preset.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace km::engine {
+
+/// Same order as the registry's route choice list: "tok", "tick", "punch", "tail", "rumble", "noise", "bus".
+enum class Route : std::uint8_t { Tok = 0, Tick, Punch, Tail, Rumble, Noise, Bus };
+inline constexpr std::size_t kNumRoutes = 7;
+inline constexpr std::size_t kNumSources = 6; ///< routes Tok..Noise carry a source; Bus does not
+/// Longest chain of one route. A route that receives more blocks keeps the first kMaxChainBlocks in
+/// chain order (GraphIssue::ChainTooLong).
+inline constexpr std::size_t kMaxChainBlocks = 16;
+
+/// Declaration order is the tie-break of D-061: equal positions run in ascending stable ID, and the
+/// IDs sort shaper groups (2000..), EQ bells (3000..), then effects by pid::Fx (5000 + 50 * Fx).
+enum class BlockKind : std::uint8_t {
+    ShaperGroup = 0, ///< index 0..3 (shpA..shpD)
+    EqBell,          ///< index 0..19 (eq01..eq20)
+    Flanger,
+    RingMod,
+    Disperser,
+    Phaser,
+    Resonator,
+    Vocoder,
+    Formant,
+    ReverbA,
+    ReverbB,
+    Multiband,
+    Transient,
+};
+
+struct GraphBlock {
+    BlockKind kind = BlockKind::ShaperGroup;
+    std::uint8_t index = 0; ///< shaper group or bell number; 0 for an effect
+    /// False for a block kept in the chain but not run: a reserved block whose DSP has not landed
+    /// (vocoder, formant, multiband, transient: bit-exact pass-through, latency 0) or a shaper
+    /// group dropped by the layout rule. An inactive block adds no latency and no processing.
+    bool active = true;
+
+    friend bool operator==(const GraphBlock&, const GraphBlock&) = default;
+};
+
+/// Bit set in GraphDesc::issues.
+enum GraphIssue : std::uint32_t {
+    kIssueNone = 0,
+    kIssueChainTooLong = 1u << 0,        ///< a route had more than kMaxChainBlocks enabled blocks; the last were dropped
+    kIssueLayoutRejected = 1u << 1,      ///< a run of shaper groups failed the layout rule; the last groups of it are inactive
+    kIssueReservedBlock = 1u << 2,       ///< an enabled reserved block is passed through
+};
+
+/// The sorted, validated routing. Trivially copyable (plain arrays), no allocation.
+struct GraphDesc {
+    std::array<std::uint8_t, kNumRoutes> count{};
+    std::array<std::array<GraphBlock, kMaxChainBlocks>, kNumRoutes> blocks{};
+    std::uint32_t issues = kIssueNone;
+
+    [[nodiscard]] std::size_t size(Route r) const noexcept { return count[static_cast<std::size_t>(r)]; }
+    [[nodiscard]] const GraphBlock& at(Route r, std::size_t i) const noexcept {
+        return blocks[static_cast<std::size_t>(r)][i];
+    }
+    /// Blocks of the route that are run (active).
+    [[nodiscard]] std::size_t activeCount(Route r) const noexcept {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < size(r); ++i) n += at(r, i).active ? 1u : 0u;
+        return n;
+    }
+};
+
+/// STUB: returns an empty description. Pure function of the snapshot: the enabled blocks of each
+/// route, sorted by (position, stable ID), capped, validated. No allocation, no locks, no I/O.
+[[nodiscard]] GraphDesc describeGraph(const ParamValues& values, const CurveSet& curves) noexcept KM_REALTIME;
+
+struct GraphLoadResult {
+    bool ok = false;
+    std::string error;
+    std::vector<std::string> warnings;
+};
+
+/// STUB: fails. Loads a preset-format JSON description (D-064, tolerant) and its graph. On failure
+/// `preset` and `desc` are unchanged. Control side only (allocates).
+GraphLoadResult loadGraphJson(std::string_view json, Preset& preset, GraphDesc& desc);
+
+/// The runtime graph. STUB: a pass-through that ignores every description.
+class LayerGraph {
+public:
+    /// Control side: allocates the block pool, the delay lines and the oversamplers.
+    void prepare(double sampleRate, int maxBlock, dsp::RenderQuality quality);
+    void reset() noexcept KM_REALTIME;
+
+    /// Audio side, between sub-blocks or at note-on: takes the description and the block settings
+    /// from a snapshot already quantised to display resolution (ParamValues::quantised()).
+    /// Allocation-free. Blocks whose membership or settings changed restart from a zero state.
+    void configure(const ParamValues& quantised, const CurveSet& curves, const GraphDesc& desc,
+                   int midiNote) noexcept KM_REALTIME;
+
+    /// Exact latency of the route's own chain in samples (sum of its active blocks; 0 for an empty
+    /// chain), before alignment.
+    [[nodiscard]] double chainLatency(Route r) const noexcept;
+    /// Exact latency of the whole graph in samples: the largest layer chain latency of the enabled
+    /// layers plus the bus chain latency. Every layer reaches the bus output this many samples late.
+    [[nodiscard]] double latency() const noexcept;
+
+    /// One block of `n` samples. `sources[r]` is layer r's source (level and envelope applied) or
+    /// nullptr for a layer that is off. `out` receives the bus chain output: sample k of `out` is
+    /// the result of input sample k - latency(). Sources and out may not alias.
+    void process(const std::array<const float*, kNumSources>& sources, float* out, std::size_t n) noexcept KM_REALTIME;
+
+    /// Diagnostics and tests: one route's chain alone, no alignment delay, no sum. `in` and `out`
+    /// may alias. Routes Tok..Bus.
+    void processChain(Route r, const float* in, float* out, std::size_t n) noexcept KM_REALTIME;
+
+    /// Number of active blocks of the route in the current description.
+    [[nodiscard]] std::size_t activeBlocks(Route r) const noexcept;
+
+private:
+    int maxBlock_ = 0;
+    GraphDesc desc_{};
+};
+
+} // namespace km::engine
