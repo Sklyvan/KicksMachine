@@ -33,9 +33,9 @@ void runChain(Stage* st, float* data, std::size_t n) noexcept KM_REALTIME {
         for (std::size_t k = 0; k < N; ++k) {
             Stage& b = s[k];
             const double y = b.b0 * x + b.s1;
-            double n1 = b.b1 * x - b.a1 * y + b.s2;
+            double n1 = (b.b1 * x + b.s2) - b.a1 * y; // the state term first: shorter dependency on y
             double n2 = b.b2 * x - b.a2 * y;
-            if (std::abs(n1) < T && std::abs(n2) < T) {
+            if (std::abs(n1) < T && std::abs(n2) < T) { // predictable: off the state's dependency chain
                 n1 = 0.0;
                 n2 = 0.0;
             }

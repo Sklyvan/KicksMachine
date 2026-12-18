@@ -1255,6 +1255,26 @@ TEST_CASE("StaticEq: a band that is enabled again starts from a clean state", "[
     }
 }
 
+TEST_CASE("StaticEq: the chain stays in double between bands", "[p1-dsp-009][limits]") {
+    // D-245 update: process() keeps the signal in double from band to band and rounds to float once,
+    // at the output. A +36 dB, Q 40 peak followed by the -36 dB peak at the same frequency is the
+    // identity analytically (the second band's poles are the first band's zeros, zero initial states).
+    // A 1 kHz sine of 0.5 reaches 31.5 between the bands. In double the output equals the input up to
+    // the one output rounding (measured 1e-11); rounding to float after the first band leaves that
+    // rounding noise (float steps of 2e-6 at 31.5, white) in the output (measured 1.1e-6).
+    for (const double fs : {48000.0, 192000.0}) {
+        const std::vector<BandSettings> pair{band(RbjType::Peak, 1000.0, 36.0, 40.0), band(RbjType::Peak, 1000.0, -36.0, 40.0)};
+        std::vector<float> x(static_cast<std::size_t>(fs));
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / fs));
+        const auto y = runWhole(fs, pair, x);
+        const float diff = maxAbsDiff(x, y);
+        INFO("fs " << fs << ": max |y - x| " << diff);
+        CHECK(diff < 1e-7f);
+        CHECK(peakAbs(runWhole(fs, {pair[0]}, x)) > 10.0f); // control: the first band alone lifts the sine by 36 dB
+    }
+}
+
 TEST_CASE("StaticEq: 0 dB peak and shelves are transparent", "[p1-dsp-009][limits]") {
     for (const double fs : {44100.0, 192000.0}) {
         for (const RbjType t : {RbjType::Peak, RbjType::LowShelf, RbjType::HighShelf}) {
