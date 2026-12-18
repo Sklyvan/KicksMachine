@@ -1770,6 +1770,7 @@ TEST_CASE("limiter: every kernel path gives the same bits", "[p1-dsp-020][fast]"
             lim.setSimdPath(path);
             lim.prepare(sr, 64);
             REQUIRE(lim.simdPath() == path);
+            CHECK(lim.usesAvx2Kernels() == (path == km::dsp::simd::Path::Avx2));
             Signal l = in, r(in.rbegin(), in.rend());
             const std::size_t n = in.size() + static_cast<std::size_t>(lim.latencySamples()) + 64;
             l.resize(n, 0.0f);
@@ -1864,6 +1865,23 @@ TEST_CASE("limiter: the verification stage alone bounds inputs stage 1 never pas
                     requireTruePeak(verifyOnly(lim, spikeThenNyquist(ceiling, spike, amp, n)), ceiling);
                 }
             }
+        }
+    }
+    // Found by the round 3 review (units of the ceiling): a deep gain on segment 0, then partial sums of
+    // opposite sign across boundary 1. Evaluator mutant M2 (the shortcut without the previous-gain test)
+    // reads +2.93 dB here at -0.1 dB.
+    static const double kM2[] = {-200, 200, -200, 200, -200, -85.192, 152.54, -40.534, -70.414, -0.078, 0.984, 0.984, -0.984, 0.984,
+                                 -0.984, 0.984, -0.984, 0.984, -0.961, 0.692, 0.778, 0.69, -0.955, 0.984, -0.984, 0.984, -0.984,
+                                 0.984, -0.984, 0.956, -0.69, -0.775, -0.697, 0.974, -0.984, 0.984, -0.984, 0.984, -0.901, 0.682};
+    for (double sr : {44100.0, 48000.0}) {
+        for (double ceiling : {-0.1, -3.0}) {
+            INFO("M2 input sr " << sr << " ceiling " << ceiling);
+            Signal z;
+            for (double v : kM2) z.push_back(static_cast<float>(v * fromDb(ceiling)));
+            TruePeakLimiter lim;
+            lim.setCeilingDb(ceiling);
+            lim.prepare(sr, 64);
+            requireTruePeak(verifyOnly(lim, z), ceiling);
         }
     }
     for (const auto& v : {kSearchedA, kSearchedB}) {

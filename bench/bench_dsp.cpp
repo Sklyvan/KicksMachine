@@ -2296,6 +2296,36 @@ static void BM_TruePeakLimiter(benchmark::State& state) {
 }
 BENCHMARK(BM_TruePeakLimiter)->Arg(1)->Arg(2);
 
+// The bench kick in linked stereo, thread CPU time per 128-sample block: p50 and p99 against 5.33 us
+// (normal content; the costly blocks are where stage 1 reduces gain).
+static void BM_TruePeakLimiterKickBlocks(benchmark::State& state) {
+    constexpr double sr = 48000.0;
+    constexpr std::size_t kBlock = 128;
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(sr, static_cast<int>(kBlock));
+    const auto inL = limiterBenchInput(24000, sr, 0.0), inR = limiterBenchInput(24000, sr, 0.7);
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<double> times;
+    times.reserve(inL.size() / kBlock * 4);
+    for (auto _ : state) {
+        for (std::size_t pos = 0; pos + kBlock <= inL.size(); pos += kBlock) {
+            std::copy_n(inL.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, l.begin());
+            std::copy_n(inR.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, r.begin());
+            const double t0 = threadTimeNs();
+            lim.processStereo(l.data(), r.data(), kBlock);
+            times.push_back(threadTimeNs() - t0);
+            benchmark::DoNotOptimize(l.data());
+        }
+    }
+    std::sort(times.begin(), times.end());
+    const auto at = [&](double q) { return times[static_cast<std::size_t>(q * static_cast<double>(times.size() - 1))] / 1000.0; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = times.back() / 1000.0;
+    state.counters["budget_us"] = 5.333;
+}
+BENCHMARK(BM_TruePeakLimiterKickBlocks)->Iterations(3);
+
 // Worst case for the verification stage (BLOCKERS P1-DSP-020 cost): searched inputs that defeat stage 1,
 // tiled at gain 4 in both channels, so stage 2 reduces gain and decide() bisects. Thread CPU time per
 // 128-sample block at 48 kHz, linked stereo: p50, p90 and p99 against the 0.2% budget (5.33 us).

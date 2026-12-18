@@ -3,13 +3,14 @@
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
-Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004, evaluator).
-Now (AVX2 dispatch for both float kernels, D-252):
-- Local, clang Release, i5-12400F loaded at 82 to 84% by other applications: `BM_TruePeakLimiter/2` over 25 repetitions min 4447 ns, median 5493 ns, p90 6540 ns. Back to back in one harness: baseline path 5.02 us, AVX2 3.94 us (min).
-- CI, GCC on the 4-vCPU bench runner (cfe73c4): `BM_TruePeakLimiter/2` median 4698 ns (88% of the budget, 0.176% of a core), mono 2845 ns.
-- Stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`, searched inputs x4, 24 dB of reduction, thread CPU time per block, 3 runs of 375 blocks): p50 3.8 us, p90 4.0 us, p99 4.2 us (best run) to 6.0 us (median run), max 6 to 26 us on the loaded machine.
-- CI, stage 2 acting on every segment: p50 5.0 us, p90 5.3 us, p99 5.4 us (median of 3 runs; mean 6.1 us), so the adversarial worst case sits at the budget.
-Open: the local median under load is not the 4.3 us target, and the stage-2-active p99 is at the budget; the idle reference machine (P1-ENG-004, P4-PRF) decides. If it stays over: profile `decide()` (bisection of up to 40 steps per segment) and the per-sample output loop.
+Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
+- CI at fe03704: `BM_TruePeakLimiter/2` median 3742 ns; stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`) p99 4.67 us (median of runs), 4.98 us (mean).
+- Normal content, AVX2 (round 3 review, per-block minimum over 400 passes of the hot kick): p99 4.7 to 4.9 us per block. The costly blocks are where stage 1 reduces gain, not stage 2. `BM_TruePeakLimiterKickBlocks` reports p50 and p99 of the bench kick.
+- Local clang, machine loaded at 82 to 84% by other applications: median 5493 ns; back to back in one harness baseline 5.02 us, AVX2 3.94 us (min).
+Still owed: p99 on the idle reference machine (P1-ENG-004, P4-PRF). If it is over: profile stage 1 on gain-reducing blocks and `decide()`.
+
+## NOTE P1-DSP-020 cost without AVX2 (x86 SSE2 baseline, arm64)
+On x86 without AVX2 the SSE2 baseline kernels run: normal-content p99 5.8 us per block, 25 of 187 blocks over 5.333 us (round 3 review). arm64 NEON is unmeasured (universal macOS builds have no AVX2 dispatch).
 
 ## NOTE P1-DSP-020 ceiling change during audio (for P1-ENG-004)
 `TruePeakLimiter::setCeilingDb` during audio can mute one 20-sample segment. The reviewer measured a kick at +6 dB moved from -0.1 to -6 dBTP: segment gains -5.5 dB, then silence, then -1.2 dB. The verification stage's invariant assumes the previous segment's gain was chosen under the same ceiling. Options:

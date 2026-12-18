@@ -99,8 +99,11 @@ public:
     void setCeilingDb(double dbtp) noexcept;
     double ceilingDb() const noexcept { return ceilingDb_; }
     /// Kernel path for the float sums (default: the fastest available). Every path gives the same bits.
+    /// Not thread-safe: call before prepare() or between blocks, on the thread that calls process().
     void setSimdPath(simd::Path p) noexcept;
     simd::Path simdPath() const noexcept { return path_; }
+    /// True when the AVX2 kernels run (the resolved path is AVX2).
+    bool usesAvx2Kernels() const noexcept { return avx2_; }
     /// Whole samples between input and output, constant, at most 2 ms (the two lookaheads).
     int latencySamples() const noexcept { return latency1_ + latency2_; }
     /// Largest gain reduction in dB (positive) applied since reset(), both stages together.
