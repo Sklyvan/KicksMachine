@@ -322,3 +322,33 @@ TEST_CASE("Bitcrusher setBits clamps to 1 to 24 bits, not to the 8 bits of the C
     CHECK(viaCharacter.f(0.001) == 0.0); // 8 bits: half step 1 / 256
     CHECK(viaCharacter.f(0.005) == 1.0 / 128.0);
 }
+
+TEST_CASE("Reprocess reports the group delay when passes run different ADAA orders", "[followup][reprocess][mixed]") {
+    // pass(p) is public, so passes can differ in order. delayHalfSamples() must still be the sum.
+    struct Mix {
+        int passes;
+        AdaaOrder orders[5];
+    };
+    using O = AdaaOrder;
+    const Mix mixes[] = {{2, {O::First, O::Second}},
+                         {2, {O::Second, O::First}},
+                         {2, {O::None, O::First}},
+                         {3, {O::First, O::None, O::Second}},
+                         {5, {O::Second, O::First, O::First, O::None, O::Second}}};
+    for (const Mix& m : mixes) {
+        TanhReprocess r;
+        r.setPasses(m.passes);
+        int sum = 0;
+        for (int p = 0; p < m.passes; ++p) {
+            r.pass(p).setOrder(m.orders[p]);
+            sum += static_cast<int>(m.orders[p]);
+        }
+        const double measured = measuredDelaySamples(r);
+        INFO(m.passes << " passes, orders " << static_cast<int>(m.orders[0]) << static_cast<int>(m.orders[1]) << ": reported "
+                      << r.delayHalfSamples() << " half samples, measured " << measured << " samples (" << 2.0 * measured
+                      << " half samples), sum of orders " << sum);
+        CHECK(std::abs(2.0 * measured - sum) < 0.04); // the measurement agrees with the sum of the orders
+        CHECK(r.delayHalfSamples() == sum);
+    }
+}
+
