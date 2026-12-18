@@ -1016,7 +1016,7 @@
         "Unit test builds each layer from a JSON description and renders finite output",
         "Bus receives the sum and applies its own chain (verified by gain-only chain test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-004",
