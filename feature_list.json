@@ -42,7 +42,7 @@
         "CMake configure shows GIT_TAG as a 40-character hex hash",
         "docs/DECISIONS.md records the JUCE version choice and how to revert"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-BLD-004",
@@ -102,7 +102,7 @@
         "build.ps1 -Config Release exits 0 where MSVC is present",
         "build.ps1 -DspOnly exits 0 without MSVC-only targets"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-HAR-003",
@@ -132,7 +132,7 @@
         "bench.ps1 produces build/bench.json parseable by json.load with a 'benchmarks' array",
         "Output includes the machine description for the recorded reference machine"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-REL-001",
@@ -162,7 +162,7 @@
         "git check-ignore -v confirms each listed path and a sample .wav outside tests/fixtures are ignored",
         "A .wav under tests/fixtures is NOT ignored"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-DOC-001",
@@ -207,7 +207,7 @@
         "All four artefacts exist under repo root or .github/",
         "CODEOWNERS reports no errors via the GitHub codeowners errors API after push"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-HAR-005",
@@ -297,7 +297,7 @@
         "Template present and referenced from CLAUDE.md",
         "Template contains the four required fields"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-DOC-008",
