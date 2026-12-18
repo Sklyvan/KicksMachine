@@ -21,7 +21,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
 
-from kicklab.features.loudness import loudness_features  # noqa: E402
+from kicklab.features.loudness import loudness_features
 
 SR = 48000
 
@@ -33,12 +33,21 @@ def _noise(seconds: float, amp: float = 0.3, seed: int = 5) -> np.ndarray:
 
 def test_fixture_header_is_current() -> None:
     gen = REPO / "tools" / "dsp_design" / "design_loudness_reference.py"
-    done = subprocess.run([sys.executable, "-I", str(gen), "--check"], capture_output=True, text=True, check=False)
-    assert done.returncode == 0, "tests/fixtures/LoudnessReference.h is stale: rerun the generator"
+    done = subprocess.run(
+        [sys.executable, "-I", str(gen), "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, (
+        "tests/fixtures/LoudnessReference.h is stale: rerun the generator"
+    )
 
 
 def test_header_has_no_em_dash_and_no_audio_values() -> None:
-    text = (REPO / "tests" / "fixtures" / "LoudnessReference.h").read_text(encoding="utf-8")
+    text = (REPO / "tests" / "fixtures" / "LoudnessReference.h").read_text(
+        encoding="utf-8"
+    )
     assert "\u2014" not in text
     assert len(text) < 20_000  # recipes and a few numbers, never samples
 
@@ -59,13 +68,18 @@ def test_short_term_is_the_maximum_over_windows() -> None:
     full = loudness_features(x.astype(np.float64), SR)["lufs_short_term_max"]
     early = x.copy()
     early[round(6.55 * SR) : round(6.55 * SR) + len(burst)] = 0.0
-    assert full > loudness_features(early.astype(np.float64), SR)["lufs_short_term_max"] + 6.0
+    assert (
+        full
+        > loudness_features(early.astype(np.float64), SR)["lufs_short_term_max"] + 6.0
+    )
 
 
 def test_stereo_channels_add_in_power() -> None:
     x = _noise(2.0)
     mono = loudness_features(x.astype(np.float64), SR)["lufs_short_term_max"]
-    dual = loudness_features(np.stack([x, x], axis=1).astype(np.float64), SR)["lufs_short_term_max"]
+    dual = loudness_features(np.stack([x, x], axis=1).astype(np.float64), SR)[
+        "lufs_short_term_max"
+    ]
     assert dual - mono == pytest.approx(10 * math.log10(2.0), abs=1e-6)
 
 
@@ -88,11 +102,16 @@ def test_kicklab_k_weighting_is_within_0_05_db_of_bs1770_4_biquads() -> None:
     from scipy.signal import freqz
 
     official = [
-        ([1.53512485958697, -2.69169618940638, 1.19839281085285], [1.0, -1.69065929318241, 0.73248077421585]),
+        (
+            [1.53512485958697, -2.69169618940638, 1.19839281085285],
+            [1.0, -1.69065929318241, 0.73248077421585],
+        ),
         ([1.0, -2.0, 1.0], [1.0, -1.99004745483398, 0.99007225036621]),
     ]
     mine = [(s.b, s.a) for s in pyln.Meter(SR)._filters.values()]
-    freqs = np.array([20.0, 38.0, 100.0, 500.0, 1000.0, 2000.0, 4000.0, 10000.0, 16000.0])
+    freqs = np.array(
+        [20.0, 38.0, 100.0, 500.0, 1000.0, 2000.0, 4000.0, 10000.0, 16000.0]
+    )
     w = 2 * np.pi * freqs / SR
 
     def gain(stages: list) -> np.ndarray:
