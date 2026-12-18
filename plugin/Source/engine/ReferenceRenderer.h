@@ -11,11 +11,13 @@
 // in it is real-time safe by design, but after a first render it allocates nothing more for an
 // equal or shorter kick at the same rate (contract section 6).
 //
-// STUB (P1-ENG-004): this file and ReferenceRenderer.cpp are the API the tests are written against.
-// The stub renders the voice at Reference quality and nothing else: no limiter, no normaliser, no
-// latency trim, length voice.length only, no length for beat-held layers or retrigger hits. The
-// dsp-engineer replaces the body and keeps the declarations (additions are allowed, renames are
-// not). Remove this paragraph then.
+// Length: KickVoice::lengthSamples() (voice.length, extended by beat-held layers and retrigger hits).
+// The voice is driven for length + limiter latency samples, so no tail is cut, and the first
+// latencySamples() outputs are dropped: the onset stays on sample 0. The normaliser is two-pass
+// (analyse the whole timbre, one gainDb(), then multiply), so nothing iterates. The ceiling is set
+// once per render after limiter.reset() (BLOCKERS P1-DSP-020). options.blockSize is only the chunk
+// the voice, the meter and the limiter are driven with; it never reaches the sound (D-255).
+// Not copyable, not thread-safe: one renderer per render thread.
 
 #include "dsp/Loudness.h"
 #include "dsp/TruePeak.h"
