@@ -58,6 +58,7 @@ add_executable(km_tests
     unit/test_reverb_automation.cpp
     unit/test_band_limit.cpp
     unit/test_block_interface.cpp
+    unit/test_test_utils.cpp
     unit/test_small_signal_gain.cpp
     unit/test_adaa2_near.cpp
     unit/test_bench_gate.cpp
