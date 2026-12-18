@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <numbers>
 #include <vector>
 
@@ -126,6 +127,111 @@ inline std::vector<std::size_t> sweepBins(double sr, std::size_t n) {
         bins.push_back(b);
     }
     return bins;
+}
+
+// ---- Signal generators, spectral distance and synthetic fixtures (P0-HAR-013) ----
+
+/// `n` samples of amplitude * sin(2 pi f t + phase) at sample rate `sr`.
+inline std::vector<float> sine(double freqHz, double sr, std::size_t n, double amplitude = 1.0,
+                               double phase = 0.0) {
+    std::vector<float> x(n);
+    for (std::size_t i = 0; i < n; ++i)
+        x[i] = static_cast<float>(amplitude * std::sin(2.0 * std::numbers::pi * freqHz * static_cast<double>(i) / sr + phase));
+    return x;
+}
+
+/// Exponential (log) sine sweep from f0 to f1 over `n` samples (phase accumulated analytically,
+/// so the instantaneous frequency is exactly f0 * (f1 / f0)^(i / (n - 1))).
+inline std::vector<float> logSweep(double f0, double f1, double sr, std::size_t n, double amplitude = 1.0) {
+    std::vector<float> x(n);
+    const double dur = static_cast<double>(n > 1 ? n - 1 : 1) / sr;
+    const double k = std::log(f1 / f0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double phase = 2.0 * std::numbers::pi * f0 * dur / k * (std::exp(k * t / dur) - 1.0);
+        x[i] = static_cast<float>(amplitude * std::sin(phase));
+    }
+    return x;
+}
+
+/// Linear sine sweep from f0 to f1 over `n` samples.
+inline std::vector<float> linSweep(double f0, double f1, double sr, std::size_t n, double amplitude = 1.0) {
+    std::vector<float> x(n);
+    const double dur = static_cast<double>(n > 1 ? n - 1 : 1) / sr;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double phase = 2.0 * std::numbers::pi * (f0 * t + 0.5 * (f1 - f0) * t * t / dur);
+        x[i] = static_cast<float>(amplitude * std::sin(phase));
+    }
+    return x;
+}
+
+/// True when the signal contains a NaN or an infinity.
+inline bool hasNanOrInf(const std::vector<float>& x) { return !allFinite(x); }
+
+/// DC offset (mean) of the signal.
+inline double dcOffset(const std::vector<float>& x) { return mean(x); }
+
+/// Multi-resolution spectral distance of two signals (the usual multi-resolution STFT loss, as a
+/// plain number): for each frame size the mean over Hann-windowed frames (hop = size / 2) of the
+/// spectral convergence ||A - B|| / ||A|| plus the mean absolute log10 magnitude difference over the
+/// bins; the result is the mean over the sizes. Zero for identical signals, grows with any
+/// spectral difference. Signals of different length are compared over the shorter one.
+inline double multiResSpectralDistance(const std::vector<float>& a, const std::vector<float>& b,
+                                       const std::vector<std::size_t>& sizes = {256, 1024, 4096}) {
+    const std::size_t len = std::min(a.size(), b.size());
+    double total = 0.0;
+    std::size_t used = 0;
+    for (const std::size_t n : sizes) {
+        if (len < n) continue;
+        double conv = 0.0, logDiff = 0.0;
+        std::size_t frames = 0;
+        for (std::size_t start = 0; start + n <= len; start += n / 2) {
+            std::vector<std::complex<double>> fa(n), fb(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const double w = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n));
+                fa[i] = a[start + i] * w;
+                fb[i] = b[start + i] * w;
+            }
+            fftInPlace(fa);
+            fftInPlace(fb);
+            double num = 0.0, den = 0.0, ld = 0.0;
+            for (std::size_t k = 0; k <= n / 2; ++k) {
+                const double ma = std::abs(fa[k]), mb = std::abs(fb[k]);
+                num += (ma - mb) * (ma - mb);
+                den += ma * ma;
+                ld += std::abs(std::log10(ma + 1e-9) - std::log10(mb + 1e-9));
+            }
+            conv += std::sqrt(num) / std::max(std::sqrt(den), 1e-12);
+            logDiff += ld / static_cast<double>(n / 2 + 1);
+            ++frames;
+        }
+        total += (conv + logDiff) / static_cast<double>(frames);
+        ++used;
+    }
+    return used > 0 ? total / static_cast<double>(used) : 0.0;
+}
+
+/// Deterministic synthetic fixture: a kick-like signal (exponential pitch drop from `startHz` to
+/// `endHz`, exponential amplitude decay, optional short noise click from a fixed-seed generator).
+/// Built from formulas only, so it never depends on any recorded audio.
+inline std::vector<float> syntheticKickFixture(double sr, double seconds, double startHz = 180.0,
+                                               double endHz = 50.0, double decaySeconds = 0.25,
+                                               double clickAmount = 0.2) {
+    const auto n = static_cast<std::size_t>(sr * seconds);
+    std::vector<float> x(n);
+    double phase = 0.0;
+    std::uint32_t seed = 0x1234ABCDu;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double f = endHz + (startHz - endHz) * std::exp(-t / 0.03);
+        phase += 2.0 * std::numbers::pi * f / sr;
+        seed = seed * 1664525u + 1013904223u;
+        const double noise = static_cast<double>(seed >> 8) / static_cast<double>(1u << 24) * 2.0 - 1.0;
+        const double click = clickAmount * noise * std::exp(-t / 0.002);
+        x[i] = static_cast<float>(std::exp(-t / decaySeconds) * std::sin(phase) + click);
+    }
+    return x;
 }
 
 } // namespace km::test
