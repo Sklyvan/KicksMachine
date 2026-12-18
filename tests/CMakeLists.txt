@@ -10,6 +10,23 @@ add_executable(km_tests
     unit/test_adaa2.cpp
     unit/test_nonlinear_stage.cpp
     unit/test_aliasing.cpp
+    # Parameters, presets, macros, velocity, tempo and key tracking (P3 plugin-engineer)
+    unit/test_param_registry.cpp
+    unit/test_param_schema_freeze.cpp
+    unit/test_preset_io.cpp
+    unit/test_macros.cpp
+    unit/test_velocity.cpp
+    unit/test_tempo_relative.cpp
+    unit/test_key_tracking.cpp
+    unit/test_voice_lifecycle.cpp
+    unit/test_voice_aliasing.cpp
+    unit/test_voice_aliasing_sweep.cpp
+    unit/test_voice_realtime.cpp
+    unit/test_voice_crossfade.cpp
+    unit/test_voice_aliasing_stacked.cpp
+    unit/test_render_key_coverage.cpp
+    unit/test_registry_block_ranges.cpp
+    unit/test_break_it.cpp
     unit/test_waveshapers.cpp
     unit/test_aliasing_p3.cpp
     unit/test_aliasing_kick_band.cpp
@@ -39,6 +56,8 @@ add_executable(km_tests
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
+# Protected golden files (tests/golden/, D-009): read-only inputs of the snapshot tests.
+target_compile_definitions(km_tests PRIVATE KM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
 # std::thread in the resonator bank hand-off tests (D-176).
 find_package(Threads REQUIRED)
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
