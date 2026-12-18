@@ -18,7 +18,7 @@ constexpr int kPrepareBlock = 512;
 /// Scratch reserved at prepare(): a 2 s kick, the default length, plus the limiter latency.
 constexpr double kReserveSeconds = 2.0;
 
-bool rateSupported(double sr) noexcept { return sr >= 8000.0 && sr <= 384000.0; } // NaN fails both
+bool rateSupported(double sr) noexcept { return sr >= 44100.0 && sr <= 384000.0; } // NaN fails both (D-257)
 
 double clampCeiling(double db) noexcept {
     if (std::isnan(db)) return dsp::TruePeakLimiter::kDefaultCeilingDb;

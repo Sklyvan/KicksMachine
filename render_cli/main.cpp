@@ -86,7 +86,12 @@ int main(int argc, char** argv) {
         } else if (a == "--seconds") {
             seconds = std::atof(std::string(next()).c_str());
             secondsGiven = true;
-        } else if (a == "--ceiling") ceilingDb = std::atof(std::string(next()).c_str());
+        } else if (a == "--ceiling") {
+            const std::string v(next());
+            char* end = nullptr;
+            ceilingDb = std::strtod(v.c_str(), &end);
+            if (v.empty() || end == v.c_str() || *end != '\0') { usage(); return 2; }
+        }
         else if (a == "--sr") sr = std::atoi(std::string(next()).c_str());
         else if (a == "--bpm") bpm = std::atof(std::string(next()).c_str());
         else if (a == "--velocity") velocity = std::atoi(std::string(next()).c_str());
@@ -112,7 +117,7 @@ int main(int argc, char** argv) {
         !writeText(attrsPath, km::engine::schemaAttributesJson(registry, static_cast<std::uint16_t>(attrsSince))))
         return 1;
     if ((!schemaPath.empty() || !attrsPath.empty()) && out.empty()) return 0;
-    if (out.empty() || sr < 8000 || seconds <= 0.0) { usage(); return 2; }
+    if (out.empty() || sr < 44100 || seconds <= 0.0) { usage(); return 2; }
 
     const bool reference = voiceMode && quality == km::dsp::RenderQuality::Reference;
     std::vector<float> buf;
@@ -136,7 +141,7 @@ int main(int argc, char** argv) {
             options.ceilingDb = ceilingDb;
             if (!renderer.render(effective, km::engine::RenderRequest{note, velocity, bpm, static_cast<double>(sr)}, buf,
                                  nullptr, options)) {
-                std::fprintf(stderr, "render_cli: sample rate %d is outside 8000 to 384000\n", sr);
+                std::fprintf(stderr, "render_cli: sample rate %d is outside 44100 to 384000\n", sr);
                 return 2;
             }
             // An explicit --seconds pads with zeros or truncates, as before.
