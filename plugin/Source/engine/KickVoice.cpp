@@ -199,7 +199,8 @@ double KickVoice::startInstance(LayerInst& L, Layer l, int midiNote, double extr
     double ratio = 1.0;
     double synthNote = layerBaseNote(p, l, midiNote) + extraSemis;
     L.repitch = false;
-    if (p.getBool(pid::layer(l, LayerSlot::Repitch))) {
+    // Without a kernel (prepare() never ran) a repitched layer plays at its pitch directly.
+    if (kernel_ != nullptr && p.getBool(pid::layer(l, LayerSlot::Repitch))) {
         const double fixed = p.get(pid::layer(l, LayerSlot::FixedNote));
         const double semis = p.get(pid::layer(l, LayerSlot::KeyTrack)) * (static_cast<double>(midiNote) - fixed) + extraSemis;
         const double maxUp =

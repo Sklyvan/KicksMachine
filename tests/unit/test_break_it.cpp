@@ -332,10 +332,11 @@ TEST_CASE("every supported sample rate renders a finite kick", "[breakit][voice]
 TEST_CASE("a voice that was never prepared or was re-prepared stays safe", "[breakit][voice]") {
     // Never prepared: no crash, finite output.
     {
-        KickVoice raw;
+        // On the heap: a KickVoice is about 0.8 MB, close to MSVC's 1 MB default stack.
+        const auto raw = std::make_unique<KickVoice>();
         std::vector<float> out(256, 1.0f);
-        raw.noteOn(41, 100);
-        raw.process(out.data(), out.size());
+        raw->noteOn(41, 100);
+        raw->process(out.data(), out.size());
         CHECK(finiteAndBounded(out));
     }
     // prepare() again at another rate after playing: nothing of the old state survives.

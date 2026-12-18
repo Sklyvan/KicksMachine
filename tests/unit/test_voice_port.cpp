@@ -213,3 +213,93 @@ TEST_CASE("the bus clipper's 4x / 8x choice counts the retrigger hits in the bus
     CHECK(plain->clipLiveQuality() == km::dsp::RenderQuality::Live);
     CHECK(plain->clipOversampling() == 4);
 }
+
+namespace {
+/// Hits that replay inside a fade (DSP review 1 of the port): 8 hits 1/32 beat apart at 999 BPM
+/// (90 samples at 48 kHz) and a 5 ms declick (240 samples), so every core's replayed hits sound
+/// while the other cores fade. Above 375 BPM 1/32 beat is shorter than a 5 ms declick.
+ParamValues fastHitSetup() {
+    ParamValues v = portSetup();
+    v.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
+    v.set(pid::retrig(pid::RetrigSlot::OffsetBeats), 0.03125f);
+    v.set(pid::kDeclickMs, 5.0f);
+    return v;
+}
+
+/// Note 41, then note-ons `gaps[i]` samples after the previous one (the first 200 samples in);
+/// three gaps that add up to less than the fade make a third retrigger inside one fade (a steal).
+Played playFast(const std::vector<std::size_t>& gaps, std::size_t block, bool sharedHits) {
+    const ParamValues v = fastHitSetup();
+    Played r;
+    auto voice = makeVoice(v, sharedHits);
+    voice->setTempo(999.0);
+    voice->noteOn(41, 127);
+    r.firstNoteOn = r.lastNoteOn = 0;
+    const int notes[] = {46, 43, 38, 44, 39};
+    for (std::size_t k = 0; k < gaps.size(); ++k) {
+        pull(*voice, r.x, gaps[k], block);
+        r.lastNoteOn = r.x.size();
+        voice->noteOn(notes[k % 5], 127);
+    }
+    pull(*voice, r.x, 3000, block);
+    return r;
+}
+} // namespace
+
+TEST_CASE("retrigger hits that replay inside a fade stay exact on every core", "[voice][port][crossfade][retrigger]") {
+    const ParamValues v = fastHitSetup();
+    for (const std::vector<std::size_t>& gaps :
+         {std::vector<std::size_t>{200, 60}, {200, 30, 30, 30}, {200, 100, 100, 100}, {150, 90, 45, 1, 300}}) {
+        INFO("first gap " << gaps[0] << ", " << gaps.size() << " note-ons after the first");
+        const Played ref = playFast(gaps, 64, true);
+        REQUIRE(km::test::allFinite(ref.x));
+        CHECK(playFast(gaps, 64, false).x == ref.x); // shared hits equal rendering every hit
+        for (std::size_t block : {std::size_t{1}, std::size_t{17}, std::size_t{61}, std::size_t{1031}}) {
+            INFO("block " << block);
+            CHECK(playFast(gaps, block, true).x == ref.x);
+        }
+        // After the last fade: the last note alone, its hits included, bit for bit.
+        auto fresh = makeVoice(v);
+        fresh->setTempo(999.0);
+        const int notes[] = {46, 43, 38, 44, 39}; // as in playFast()
+        fresh->noteOn(notes[(gaps.size() - 1) % 5], 127);
+        std::vector<float> f;
+        pull(*fresh, f, 3000);
+        std::size_t mismatches = 0;
+        for (std::size_t i = 241; i < 3000; ++i) mismatches += ref.x[ref.lastNoteOn + i] != f[i] ? 1u : 0u;
+        CHECK(mismatches == 0);
+    }
+}
+
+TEST_CASE("a reused core does not keep the bus peak of an earlier note's hits", "[voice][port][clip]") {
+    ParamValues hits;
+    hits.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
+    hits.set(pid::retrig(pid::RetrigSlot::Count), 8.0f);
+    hits.set(pid::retrig(pid::RetrigSlot::Level), 0.0f);
+    hits.set(pid::retrig(pid::RetrigSlot::OffsetBeats), 0.0625f);
+    hits.set(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive), 0.0f); // as in the case above
+    ParamValues plain = hits;
+    plain.set(pid::retrig(pid::RetrigSlot::Enabled), 0.0f);
+    auto voice = makeVoice(hits);
+    voice->noteOn(41, 127); // core 0, with hits
+    CHECK(voice->clipOversampling() == 8);
+    std::vector<float> x;
+    pull(*voice, x, 2000);
+    voice->setParams(plain);
+    for (int k = 0; k < 3; ++k) { // cores 1, 0, 1: core 0 is reused without hits
+        voice->noteOn(41, 127);
+        INFO("note-on " << k << " without hits");
+        CHECK(voice->clipLiveQuality() == km::dsp::RenderQuality::Live);
+        CHECK(voice->clipOversampling() == 4);
+        pull(*voice, x, 2000);
+    }
+}
+
+TEST_CASE("a voice that was never prepared stays safe with repitch and hits on", "[voice][port][breakit]") {
+    const auto raw = std::make_unique<KickVoice>(); // never prepared: no kernel, no hit history
+    raw->setParams(portSetup());
+    std::vector<float> out(4096, 1.0f);
+    raw->noteOn(53, 100); // 12 semitones of varispeed above the fixed note
+    for (std::size_t i = 0; i < out.size(); i += 128) raw->process(out.data() + i, 128);
+    CHECK(km::test::allFinite(out));
+}
