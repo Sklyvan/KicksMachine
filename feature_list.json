@@ -797,7 +797,7 @@
         "Frequency response at 20 log-spaced points matches analytic RBJ within 0.05 dB",
         "Impulse response decays below -120 dB with no NaN"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-010",
