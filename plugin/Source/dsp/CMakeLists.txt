@@ -8,7 +8,7 @@ add_library(km_dsp STATIC
     DrawnCurve.cpp
     AutomationLane.cpp
     ParametricEq.cpp
-    StaticEq.cpp # STUB until P1-DSP-009 is implemented (docs/contracts/P1-DSP-009.md)
+    StaticEq.cpp # P1-DSP-009 RBJ static EQ (D-245)
     # P3 SIMD layer and linear colour blocks (DECISIONS D-050 to D-056).
     Simd.cpp
     AllpassDisperser.cpp

@@ -14,6 +14,7 @@
 // mid-kick. process() sets FTZ/DAZ (ScopedNoDenormals): every bell is a feedback path.
 // Parameter ranges: 10 Hz to 0.49 fs, Q 0.1 to 40, gain -36 to +36 dB (clamped).
 
+#include "dsp/RbjBiquad.h"
 #include "dsp/Realtime.h"
 
 #include <array>
@@ -56,14 +57,11 @@ private:
     struct Svf {
         double a1 = 1.0, a2 = 0.0, a3 = 0.0, m1 = 0.0; // TPT bell coefficients
     };
-    struct Biquad {
-        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0; // normalised by a0
-    };
     struct Bell {
         BellSettings settings{};
         bool valid = false; ///< coefficients computed for `settings`
         Svf svf{};
-        Biquad bq{};
+        RbjCoefs bq{}; ///< static bell: rbjCoefs(RbjType::Peak, ...) of the clamped values (D-245)
         double s1 = 0.0, s2 = 0.0; ///< biquad state (TDF2) or SVF ic1eq / ic2eq
         const float* modFreq = nullptr;
         const float* modGain = nullptr;
@@ -72,7 +70,6 @@ private:
 
     double clampFreq(double hz) const noexcept;
     Svf svfCoefs(double hz, double gainDb, double q) const noexcept;
-    Biquad rbjCoefs(double hz, double gainDb, double q) const noexcept;
     void processStatic(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME;
     void processSvf(Bell& b, const Svf& c, float* data, std::size_t n) noexcept KM_REALTIME;
     void processSvfModulated(Bell& b, float* data, std::size_t n) noexcept KM_REALTIME;
