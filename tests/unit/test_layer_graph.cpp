@@ -425,8 +425,8 @@ TEST_CASE("loadGraphJson takes the preset format and tolerates unknown and out-o
     CHECK(l.preset.values.get(pid::shaper(0, pid::ShaperSlot::Position)) == 0.0f);
     checkDescInvariants(l.desc);
     CHECK(l.desc.size(Route::Tail) >= 1);
-    // Route given as an index: 3 is the tail, 99 saturates into 0..6, -1 too.
-    for (const char* idx : {"3", "99", "-1", "1e999", "2.6"}) {
+    // Route given as an index: 3 is the tail, 99 and 1e300 saturate into 0..6, -1 too.
+    for (const char* idx : {"3", "99", "-1", "1e300", "-1e300", "2.6"}) {
         INFO("route index " << idx);
         const auto j = loadOk(std::string(R"({"format":"kicksmachine.preset","schema_version":2,"params":{"shpA.enabled":true,"shpA.route":)") + idx + "}}");
         checkDescInvariants(j.desc);
@@ -447,6 +447,7 @@ TEST_CASE("loadGraphJson rejects malformed and foreign input and leaves its targ
     // ... and none of these changes it.
     std::vector<std::string> bad{"", "{", "null", "[]", "42", "\"x\"", R"({"format":"other","params":{}})", R"({"params":{}})",
                                  std::string(200, '['), good.substr(0, good.size() / 2),
+                                 R"({"format":"kicksmachine.preset","schema_version":2,"params":{"shpA.route":1e999,"shpA.drive":-1e999}})",
                                  R"({"format":"kicksmachine.preset","schema_version":2,"metadata":{"name":"C:\\Users\\someone\\kick.wav"},"params":{}})",
                                  std::string(1100000, ' ') + good};
     for (std::size_t cut = 1; cut < good.size(); cut += 37) bad.push_back(good.substr(0, cut)); // truncations
@@ -675,15 +676,16 @@ TEST_CASE("handing over a new graph mid-note allocates nothing on the audio thre
         after = runGraph(*rig.graph, p, 8192, {64});
         CHECK(km::test::allFinite(after));
         CHECK(maxAbsDiff(before, after) > 1e-2f);
-        // The counter itself works (control): a std::vector grown inside the scope is counted.
+        // The counter itself works (control): an array allocated inside the scope is counted.
         if (km::test::allocCounterActive()) {
             const long a0 = km::test::audioThreadAllocations();
             {
                 km::test::AudioThreadScope scope;
-                std::vector<float> grow(1000);
-                grow[0] = 1.0f;
-                volatile float sink = grow[0];
-                (void)sink;
+                // The pointer escapes through a volatile store so that the compiler cannot elide the pair.
+                static float* volatile escape;
+                escape = new float[1000];
+                escape[0] = 1.0f;
+                delete[] escape;
             }
             CHECK(km::test::audioThreadAllocations() > a0);
         }
@@ -903,12 +905,17 @@ TEST_CASE("a new description handed to a sounding voice allocates nothing and pl
         for (std::size_t i = 0; i < second.size(); i += 64) voice->process(second.data() + i, 64);
         // The kick that follows the hand-over is the heavy one, from its first sample on.
         CHECK(km::test::allFinite(second));
-        CHECK(maxAbsDiff(first, second) > 1e-2f);
+        auto diffFrom = [](const std::vector<float>& a, const std::vector<float>& b, std::size_t from) {
+            float m = 0.0f;
+            for (std::size_t i = from; i < std::min(a.size(), b.size()); ++i) m = std::max(m, std::abs(a[i] - b[i]));
+            return m;
+        };
+        CHECK(diffFrom(first, second, 400) > 1e-2f); // past the retrigger fade, which would count the old kick
         // After the 5 ms retrigger fade (240 samples at most) the kick is exactly a fresh heavy kick (D-235).
         const auto fresh = renderVoice(heavy, sr, q, second.size());
         CHECK(std::equal(second.begin() + 400, second.end(), fresh.begin() + 400));
         // ... and it is not the light one: the fresh light kick differs from it.
-        CHECK(maxAbsDiff(renderVoice(plain, sr, q, second.size()), second) > 1e-2f);
+        CHECK(diffFrom(renderVoice(plain, sr, q, second.size()), second, 400) > 1e-2f);
     }
 }
 
