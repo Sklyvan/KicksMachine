@@ -61,3 +61,12 @@ If you later decide the offline render budget can be larger (for example 250 ms 
 ## 7. Quiet machine for a reference benchmark run (optional, when asked)
 
 The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict (no other process above about 2% of a core). During the round-5 measurements a background desktop utility held about one core. Before a reference benchmark run, close background applications that use CPU (check Task Manager, sorted by CPU) and restart them afterwards. Agents never stop your processes themselves.
+
+## 8. Repository creation (record, no action)
+
+The GitHub repository already exists. For the record, it was created as a public repository with `main` as the default branch (replace `OWNER` with the GitHub account or organisation; needs `gh auth login` first):
+
+```powershell
+git branch -M main
+gh repo create OWNER/KicksMachine --public --source . --remote origin --push
+```
