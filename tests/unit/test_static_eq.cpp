@@ -408,7 +408,8 @@ Result measure(Engine engine, double fs, const std::vector<BandSettings>& bands,
         const double f = static_cast<double>(st.bins[j]) * fs / static_cast<double>(o.M);
         const double ana = toDb(std::abs(analyticSeries(truth, fs, f)));
         const double meas = toDb(std::abs(y[st.bins[j]] / X[j]));
-        const double err = std::abs(meas - ana);
+        double err = std::abs(meas - ana);
+        if (std::isnan(err)) err = std::numeric_limits<double>::infinity(); // a NaN output must not read as 0 dB error
         ++res.points;
         if (err > res.maxErrDb) {
             res.maxErrDb = err;
@@ -1562,7 +1563,9 @@ TEST_CASE("StaticEq: after a storm of changes the block settles to the last sett
             finite = finite && allFinite(x);
             for (const float v : x) peak = std::max(peak, std::abs(static_cast<double>(v)));
         }
-        CHECK(finite);
+        // REQUIRE, not CHECK: a non-finite storm peak would make the derived silence length below
+        // infinite (log of 0), so a broken block would hang here instead of failing.
+        REQUIRE(finite);
         const std::vector<BandSettings> fin{band(RbjType::Peak, 1000.0, 6.0, 2.0), band(RbjType::LowShelf, 200.0, -4.0, 1.0),
                                             band(RbjType::HighCut, 12000.0, 0.0, 0.707)};
         for (std::size_t i = 0; i < StaticEq::kMaxBands; ++i)
@@ -1579,6 +1582,14 @@ TEST_CASE("StaticEq: after a storm of changes the block settles to the last sett
         for (const float v : z) silent = silent && v == 0.0f;
         CHECK(finite);
         CHECK(silent);
+        // Settled to the last settings: the states are exactly zero now, so the block filters a probe
+        // bit for bit like a fresh block with the same settings (a pass-through block would not).
+        StaticEq fresh;
+        configure(fresh, fs, fin, 64);
+        const auto probe = noise(8192, 0.5f, 33);
+        const auto yp = runBlocks(eq, probe, 64);
+        CHECK(maxAbsDiff(yp, probe) > 1e-3f);
+        CHECK(bitEqual(yp, runBlocks(fresh, probe, 64)));
     }
 }
 
