@@ -10,11 +10,13 @@
 #include "dsp/DrawnCurve.h"
 #include "dsp/Envelope.h"
 #include "dsp/FastMath.h"
+#include "dsp/Loudness.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Shapers.h"
+#include "dsp/TruePeak.h"
 #include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
@@ -2010,6 +2012,88 @@ static void BM_GatedReverbDriveGliding(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_GatedReverbDriveGliding)->Arg(kBenchLive)->Arg(kBenchReference);
+
+// ---------------------------------------------------------------------------------------------
+// P1-DSP-020: true-peak limiter and loudness normaliser (D-252)
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+/// A loud kick-like pair (fast pitch drop, exponential decay, a noisy tok) about 9 dB over full
+/// scale, so the limiter really works; deterministic.
+std::vector<float> limiterBenchInput(std::size_t n, double sr, double phase) {
+    std::vector<float> x(n);
+    std::uint32_t s = 12345u;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        s = s * 1664525u + 1013904223u;
+        const double noise = static_cast<double>(s >> 8) / 8388608.0 - 1.0;
+        const double ph = 2.0 * std::numbers::pi * (45.0 * t + 220.0 * 0.025 * (1.0 - std::exp(-t / 0.025))) + phase;
+        x[i] = static_cast<float>(2.8 * std::exp(-t / 0.3) * std::sin(ph) + 0.6 * std::exp(-t / 0.004) * noise);
+    }
+    return x;
+}
+} // namespace
+
+// Arg: 1 mono, 2 linked stereo. 48 kHz, blocks of 128 out of a 0.5 s loud kick, cycled (budget in
+// the contract: stereo 128 within 0.2% of one core, i.e. under 5.3 us per block).
+static void BM_TruePeakLimiter(benchmark::State& state) {
+    const bool stereo = state.range(0) == 2;
+    constexpr double sr = 48000.0;
+    constexpr std::size_t kBlock = 128;
+    km::dsp::TruePeakLimiter lim;
+    lim.prepare(sr, static_cast<int>(kBlock));
+    const auto inL = limiterBenchInput(24000, sr, 0.0), inR = limiterBenchInput(24000, sr, 0.7);
+    std::vector<float> l(kBlock), r(kBlock);
+    std::size_t pos = 0;
+    for (auto _ : state) {
+        std::copy_n(inL.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, l.begin());
+        std::copy_n(inR.begin() + static_cast<std::ptrdiff_t>(pos), kBlock, r.begin());
+        if (stereo) lim.processStereo(l.data(), r.data(), kBlock);
+        else lim.process(l.data(), kBlock);
+        benchmark::DoNotOptimize(l.data());
+        benchmark::DoNotOptimize(r.data());
+        pos = pos + 2 * kBlock > inL.size() ? 0 : pos + kBlock;
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
+}
+BENCHMARK(BM_TruePeakLimiter)->Arg(1)->Arg(2);
+
+// The 4x true-peak meter alone (what other features' tests and the UI meter use), mono, blocks of 128.
+static void BM_TruePeakMeter(benchmark::State& state) {
+    km::dsp::TruePeakMeter m;
+    m.prepare(48000.0, 128);
+    const auto in = limiterBenchInput(24000, 48000.0, 0.0);
+    std::size_t pos = 0;
+    for (auto _ : state) {
+        m.process(in.data() + pos, 128);
+        pos = pos + 256 > in.size() ? 0 : pos + 128;
+    }
+    benchmark::DoNotOptimize(m.peakLinear());
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_TruePeakMeter);
+
+// The normaliser's measure pass over a whole 2 s stereo render at 48 kHz (once per rendered kick),
+// then gainDb() and the gain applied to both channels. Items are stereo frames.
+static void BM_LoudnessNormaliserMeasure(benchmark::State& state) {
+    constexpr double sr = 48000.0;
+    const auto inL = limiterBenchInput(96000, sr, 0.0), inR = limiterBenchInput(96000, sr, 0.7);
+    std::vector<float> l(inL.size()), r(inR.size());
+    km::dsp::LoudnessNormaliser n;
+    n.prepare(sr, 4096);
+    for (auto _ : state) {
+        n.reset();
+        n.analyseStereo(inL.data(), inR.data(), inL.size());
+        std::copy(inL.begin(), inL.end(), l.begin());
+        std::copy(inR.begin(), inR.end(), r.begin());
+        n.process(l.data(), l.size());
+        n.process(r.data(), r.size());
+        benchmark::DoNotOptimize(l.data());
+        benchmark::DoNotOptimize(r.data());
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(inL.size()));
+}
+BENCHMARK(BM_LoudnessNormaliserMeasure)->Unit(benchmark::kMicrosecond);
 
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
