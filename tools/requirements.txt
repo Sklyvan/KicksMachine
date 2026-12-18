@@ -10,7 +10,7 @@ matplotlib==3.11.2
 pyloudnorm==0.2.0
 cma==4.6.0
 pytest==9.2.0
-ruff==0.17.6
+ruff==0.17.7
 soxr==1.2.0
 scikit-learn==1.9.1
 # Tests only: cross-check of the built-in target schema validator (kicklab/targets_schema.py).
