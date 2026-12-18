@@ -143,6 +143,45 @@ TEST_CASE("automated bell sweep 200 to 900 Hz in 50 ms has no clicks and is stab
     }
 }
 
+TEST_CASE("the same sweep stepped once per block (no lane modulation) has no clicks either", "[eq][p3][zipper][followup]") {
+    // The case above feeds a per-sample frequency buffer (setModulation). The other path of
+    // P3-DSP-003 is the per-block one: the control side calls setBell() with the swept frequency once
+    // per block and the coefficients move once per block (the bell stays automated, an SVF).
+    for (double fs : {48000.0, 192000.0}) {
+        for (std::size_t block : {std::size_t{32}, std::size_t{64}}) {
+            for (int kind = 0; kind < 2; ++kind) { // 0: DC 0.5, 1: 50 Hz sine at 0.5
+                std::vector<float> in(static_cast<std::size_t>(0.2 * fs));
+                for (std::size_t i = 0; i < in.size(); ++i)
+                    in[i] = kind == 0 ? 0.5f : static_cast<float>(0.5 * std::sin(2.0 * kPi * 50.0 * static_cast<double>(i) / fs));
+                ParametricEq eq;
+                eq.prepare(fs, static_cast<int>(block));
+                BellSettings b;
+                b.enabled = true;
+                b.automated = true;
+                b.gainDb = 12.0f;
+                b.q = 2.0f;
+                const double sweepSamples = 0.05 * fs;
+                std::size_t blocks = 0;
+                std::vector<float> out = in;
+                for (std::size_t i = 0; i < out.size(); i += block) {
+                    const double t = std::min(1.0, static_cast<double>(i) / sweepSamples);
+                    b.freqHz = static_cast<float>(200.0 + 700.0 * t);
+                    eq.setBell(0, b);
+                    eq.process(out.data() + i, std::min(block, out.size() - i));
+                    ++blocks;
+                }
+                INFO("fs " << fs << " block " << block << (kind == 0 ? " DC" : " 50 Hz") << ": max step " << maxStep(out)
+                           << " (input " << maxStep(in) << "), coefficient updates " << eq.coefficientUpdates() << " in " << blocks
+                           << " blocks");
+                CHECK(km::test::allFinite(out));
+                CHECK(maxStep(out) < 0.02);
+                CHECK(km::test::peakAbs(out) < 1.0f);
+                CHECK(eq.coefficientUpdates() <= blocks); // once per block, never per sample
+            }
+        }
+    }
+}
+
 TEST_CASE("automated bell survives extreme sweeps", "[eq][p3]") {
     // 20 Hz to 0.49 fs and back in 5 ms, Q 20, +24 dB, full-scale noise: finite and bounded.
     const std::array<LaneBreakpoint, 3> sweep{{{0.0f, 20.0f, 0.5f}, {0.5f, 90000.0f, -0.5f}, {1.0f, 20.0f, 0.0f}}};

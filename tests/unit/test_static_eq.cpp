@@ -1749,7 +1749,7 @@ TEST_CASE("StaticEq: after a storm of changes the block settles to the last sett
     }
 }
 
-TEST_CASE("StaticEq: DC settles to the analytic DC gain and a low cut ends at exact zero", "[p1-dsp-009][dc]") {
+TEST_CASE("StaticEq: DC settles to the analytic DC gain and a low cut ends below 1e-9 (numerical zero)", "[p1-dsp-009][dc][followup]") {
     const double fs = 48000.0;
     const std::array<BandSettings, 5> bands{band(RbjType::Peak, 100.0, 12.0, 5.0), band(RbjType::LowShelf, 80.0, 9.0, 0.7),
                                             band(RbjType::HighShelf, 6000.0, -9.0, 1.0), band(RbjType::LowCut, 20.0, 0.0, 0.707),
