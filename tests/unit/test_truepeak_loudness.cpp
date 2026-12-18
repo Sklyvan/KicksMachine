@@ -1520,3 +1520,141 @@ TEST_CASE("limiter: seeded fuzz, more seeds for the gain-ramp residue", "[p1-dsp
         }
     }
 }
+
+namespace {
+/// Finite, and the 81-tap 4x true peak at most the ceiling (the hard contract bound).
+void requireTruePeak(const Signal& out, double ceilingDb) {
+    REQUIRE(km::test::allFinite(out));
+    const double tp = toDb(bsTruePeak(out));
+    CAPTURE(tp, ceilingDb, toDb(hqTruePeak(out)));
+    REQUIRE(tp <= ceilingDb + kSlackDb);
+}
+
+Signal withLead(const std::vector<float>& v, std::size_t lead, double gain = 1.0) {
+    Signal x(lead, 0.0f);
+    for (float s : v) x.push_back(static_cast<float>(static_cast<double>(s) * gain));
+    return x;
+}
+
+// Inputs found by a greedy search in the first DSP review of P1-DSP-020: a deeper requirement 10 to 25
+// samples after a binding 4x point made the gain ramp across that point's support, which left the
+// output 0.034 dB (A) and 0.087 dB (B) above the ceiling at 44.1 kHz.
+const std::vector<float> kSearchedA = {-0.9f, 0.96f, -0.26f, 0.62f, 0.96f, -0.04f, -0.2f, 0.8f, -1, 1, -1, 0, -1,
+                                       1,     -0.7f, 0,      0,     0,     0,      0,    0,   0.5f, -1, 0.6f, 0, 0,
+                                       -1,    1,     -0.8f,  1,     1,     -1,     1,    -1,  1,   -1, 1,    -1};
+const std::vector<float> kSearchedB = {1,     0, 0,     0,     1.3f, -1.9f, 1.23f, 1.95f, 0.6f, -1.1f, 1.3f,
+                                       -2,    2, -1.98f, 1.98f, -1.97f, 1.98f, -1.06f, 1.3f, 0,     1,     -1,
+                                       0,     0, 0,     0,     0,    -0.7f, 0,     0,     0,    -2,    2,
+                                       2,     -2, 2,    -2,    2,    -2,    2,     -2,    0,    -2};
+} // namespace
+
+TEST_CASE("limiter: the searched inputs of the first review stay at or below the ceiling", "[p1-dsp-020][fast]") {
+    for (double sr : {44100.0, 48000.0}) {
+        for (double ceiling : {-0.1, -3.0, -12.0}) {
+            for (std::size_t lead : {std::size_t{0}, std::size_t{57}, std::size_t{1000}}) {
+                for (std::size_t block : {std::size_t{1}, std::size_t{64}}) {
+                    for (double gain : {1.0, 0.5, 8.0}) {
+                        INFO("sr " << sr << " ceiling " << ceiling << " lead " << lead << " block " << block << " gain " << gain);
+                        INFO("vector A");
+                        requireTruePeak(runLimiter(withLead(kSearchedA, lead, gain), sr, block, ceiling).out, ceiling);
+                        INFO("vector B");
+                        requireTruePeak(runLimiter(withLead(kSearchedB, lead, gain), sr, block, ceiling).out, ceiling);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("limiter: seeded greedy search for an input that ends above the ceiling", "[p1-dsp-020][fuzz]") {
+    // The review's search (P1-DSP-020, round 1): random 96-sample inputs after 40 zeros, mutated one
+    // move at a time and kept when the 4x excess of the output does not drop. It found 0.11 dB over
+    // the ceiling against the first design; the bound must hold for whatever it finds.
+    constexpr std::size_t kLen = 96, kLead = 40;
+    constexpr int kIters = 6000;
+    std::uint32_t seed = 1;
+    for (double sr : {44100.0, 48000.0}) {
+        for (double amp : {1.0, 2.0, 4.0, 16.0}) {
+            for (double ceiling : {-0.1, -12.0}) {
+                Lcg r(seed);
+                const int init = static_cast<int>(seed % 4u);
+                ++seed;
+                auto clampA = [amp](double v) { return static_cast<float>(std::clamp(v, -amp, amp)); };
+                auto sign = [&r] { return r.next() < 0.0 ? -1.0 : 1.0; };
+                Signal x(kLead + kLen, 0.0f);
+                for (std::size_t i = 0; i < kLen; ++i) {
+                    double v = 0.0;
+                    if (init == 0) v = amp * r.next();
+                    else if (init == 1) v = (i < 48 ? amp / 8.0 : amp) * sign();
+                    else if (init == 2) v = (i < 40 ? amp / 16.0 : i < 60 ? amp / 4.0 : amp) * ((i & 1u) != 0u ? 1.0 : -1.0);
+                    else v = amp * std::pow(2.0, -6.0 * r.range(0.0, 1.0)) * sign();
+                    x[kLead + i] = clampA(v);
+                }
+                auto excess = [&](const Signal& s) { return toDb(bsTruePeak(runLimiter(s, sr, 256, ceiling).out)) - ceiling; };
+                double best = excess(x);
+                for (int it = 0; it < kIters; ++it) {
+                    Signal y = x;
+                    const std::size_t i = kLead + static_cast<std::size_t>(r.range(0.0, static_cast<double>(kLen))) % kLen;
+                    const int move = static_cast<int>(r.range(0.0, 7.0)) % 7;
+                    if (move == 0) {
+                        y[i] = clampA(amp * r.next());
+                    } else if (move == 1) {
+                        y[i] = clampA(amp * std::pow(2.0, -static_cast<int>(r.range(0.0, 7.0))) * sign());
+                    } else if (move == 2) {
+                        y[i] = -y[i];
+                    } else if (move == 3 || move == 4) {
+                        const double scales[] = {0.3, 0.05, 0.005, 0.0005};
+                        const double sc = scales[static_cast<std::size_t>(r.range(0.0, 4.0)) % 4];
+                        y[i] = clampA(y[i] + r.next() * sc * std::max(std::abs(static_cast<double>(y[i])), 0.01 * amp));
+                    } else if (move == 5) {
+                        const auto len = 1 + static_cast<std::size_t>(r.range(0.0, 20.0));
+                        const double fac = std::pow(2.0, r.next());
+                        for (std::size_t j = i; j < std::min(kLead + kLen, i + len); ++j) y[j] = clampA(y[j] * fac);
+                    } else {
+                        const std::size_t j = kLead + static_cast<std::size_t>(r.range(0.0, static_cast<double>(kLen))) % kLen;
+                        std::swap(y[i], y[j]);
+                    }
+                    const double v = excess(y);
+                    if (v >= best) {
+                        best = v;
+                        x = y;
+                    }
+                }
+                INFO("sr " << sr << " amplitude " << amp << " ceiling " << ceiling << " init " << init << " best excess " << best << " dB");
+                requireTruePeak(runLimiter(x, sr, 256, ceiling).out, ceiling);
+                requireTruePeak(runLimiter(x, sr, 1, ceiling).out, ceiling);
+            }
+        }
+    }
+}
+
+TEST_CASE("limiter and loudness: a non-positive or non-finite sample rate falls back to a usable one", "[p1-dsp-020][fast]") {
+    const double bad[] = {0.0, -44100.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                          -std::numeric_limits<double>::infinity()};
+    const Signal kick = scaled(kickSignal(48000.0, 0.5, 0.0), 6.0);
+    for (double sr : bad) {
+        INFO("sample rate " << sr);
+        TruePeakLimiter lim;
+        lim.prepare(sr, 64);
+        CHECK(lim.latencySamples() > 0);
+        CHECK(lim.latencySamples() <= 96); // 2 ms at the 48 kHz fallback
+        Signal out = kick;
+        out.resize(kick.size() + static_cast<std::size_t>(lim.latencySamples()) + 64, 0.0f);
+        for (std::size_t i = 0; i < out.size(); i += 64) lim.process(out.data() + i, std::min<std::size_t>(64, out.size() - i));
+        requireTruePeak(out, TruePeakLimiter::kDefaultCeilingDb);
+
+        TruePeakMeter meter;
+        meter.prepare(sr, 64);
+        meter.process(kick.data(), kick.size());
+        CHECK(std::isfinite(meter.peakDb()));
+
+        LoudnessNormaliser norm;
+        norm.prepare(sr, 64);
+        norm.analyse(kick.data(), kick.size());
+        CHECK(std::isfinite(norm.measuredLufs()));
+        CHECK(std::isfinite(norm.gainDb()));
+        Signal y = kick;
+        norm.process(y.data(), y.size());
+        CHECK(km::test::allFinite(y));
+    }
+}
