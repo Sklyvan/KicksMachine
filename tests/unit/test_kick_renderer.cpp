@@ -892,10 +892,12 @@ TEST_CASE("kick length: voice.length, held layers and retrigger hits, tails are 
     }
 }
 
-TEST_CASE("every supported rate renders; a rate outside 8 kHz to 384 kHz is refused", "[p1-eng-004][fast][rates]") {
+TEST_CASE("every supported rate renders; a rate outside 44.1 kHz to 384 kHz is refused", "[p1-eng-004][fast][rates]") {
     using namespace re4;
+    // D-257: the voice's domain. Its DC blocker is asserted for 44.1 kHz and up and the limiter's
+    // latency is over 2 ms below it; lower host rates are the plugin's business (resample or refuse).
     const ParamValues v = valuesOf({num("voice.length", 0.5)});
-    for (const double sr : {8000.0, 22050.0, 44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
+    for (const double sr : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0, 384000.0}) {
         const Got got = renderFresh(v, Combo{41, 127, sr, 150.0});
         INFO("rate " << sr);
         REQUIRE(got.ok);
@@ -905,7 +907,7 @@ TEST_CASE("every supported rate renders; a rate outside 8 kHz to 384 kHz is refu
         CHECK(truePeakDb4x(got.x, sr) <= -0.1 + 0.001);
     }
     const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
-    for (const double sr : {nan, inf, -inf, 0.0, -48000.0, 7999.0, 384001.0, 1e12}) {
+    for (const double sr : {nan, inf, -inf, 0.0, -48000.0, 8000.0, 22050.0, 32000.0, 44099.9, 384001.0, 1e12}) {
         ReferenceRenderer rr;
         std::vector<float> out(7, 1.0f);
         RenderReport rep;
@@ -975,6 +977,35 @@ TEST_CASE("requests out of range clamp like the voice and extreme parameters giv
             CHECK(sameBits(renderFresh(e, kCombos[0], o2), got));
         }
     }
+}
+
+// ---- the report caps the limiter's gain reduction (BLOCKERS P1-DSP-020: +inf after a huge burst) ----
+
+TEST_CASE("the report caps the limiter's gain reduction at 120 dB", "[p1-eng-004][fast][report]") {
+    using namespace re4;
+    // A legal preset (review of PR #35): the bus clipper off, +12 dB master gain and twelve +30 dB bells
+    // at 87.31 Hz on the bus put the limiter's raw reading at 356.79 dB (the minimum gain underflows).
+    KVs kv{num("voice.length", 0.5), on("busClip.enabled", false), num("master.gain", 12.0)};
+    for (int i = 1; i <= 12; ++i) {
+        char q[16];
+        std::snprintf(q, sizeof q, "eq%02d.q", i);
+        kv = cat(kv, bell(i, "bus", 5, 87.31, 30.0));
+        kv.push_back(num(q, 2.0));
+    }
+    const ParamValues v = valuesOf(kv);
+    RenderOptions o;
+    o.applyPlaybackGain = true;
+    const Got got = renderFresh(v, Combo{41, 127, 48000.0, 150.0}, o);
+    REQUIRE(got.ok);
+    INFO("reduction " << got.r.maxGainReductionDb);
+    CHECK(got.r.maxGainReductionDb == RenderReport::kMaxReportedReductionDb);
+    CHECK(std::isfinite(got.r.maxGainReductionDb));
+    CHECK(km::test::allFinite(got.x));
+    CHECK(km::test::peakAbs(got.x) > 0.0f); // the kick is there, not a muted buffer
+    CHECK(truePeakDb4x(got.x, 48000.0) <= -0.1 + 0.001);
+    // Control: the cap is not a constant. A tame kick reports its own small reduction, under the cap.
+    const Got tame = renderFresh(valuesOf({num("voice.length", 0.5)}), Combo{41, 127, 48000.0, 150.0});
+    CHECK(tame.r.maxGainReductionDb < RenderReport::kMaxReportedReductionDb);
 }
 
 // ---- off the audio thread, but no per-render allocation after the first ----
@@ -1151,6 +1182,13 @@ TEST_CASE("the reference render of the default preset matches its golden file", 
 
 // ---- budget: BRIEF 9b, background reference render of a 2 s kick under 150 ms ----
 
+namespace re4 {
+/// Wall-clock gates are hard in normal builds and report-only where the allocation counter is compiled
+/// out (ASan, TSan, MSan, RTSan: the instrumented code runs several times slower), the same detection
+/// the allocation case uses. The thresholds are not loosened.
+bool timingGatesHard() { return km::test::allocCounterActive(); }
+} // namespace re4
+
 TEST_CASE("a 2 s reference kick at 48 kHz renders within the 150 ms reference budget", "[p1-eng-004][perf]") {
     using namespace re4;
     const auto presets = grid(2.0);
@@ -1167,7 +1205,11 @@ TEST_CASE("a 2 s reference kick at 48 kHz renders within the 150 ms reference bu
             best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         }
         INFO("preset " << presets[idx].name << " best of 7: " << best << " ms, limiter reduction " << rep.maxGainReductionDb << " dB");
-        CHECK(best < 150.0);
+        if (timingGatesHard()) {
+            CHECK(best < 150.0);
+        } else {
+            WARN("instrumented build: report only, " << presets[idx].name << " best of 7 " << best << " ms (gate 150 ms)");
+        }
     }
     // The limiter and the normaliser are a small part of it: the output chain of a 2 s kick costs
     // less than 6 ms (the P1-DSP-020 budget is 0.2 percent of a core, 4 ms per 2 s at 48 kHz mono).
@@ -1184,7 +1226,11 @@ TEST_CASE("a 2 s reference kick at 48 kHz renders within the 150 ms reference bu
         best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     INFO("limiter over 2 s of a limited kick: " << best << " ms");
-    CHECK(best < 6.0);
+    if (timingGatesHard()) {
+        CHECK(best < 6.0);
+    } else {
+        WARN("instrumented build: report only, limiter over 2 s " << best << " ms (gate 6 ms)");
+    }
 }
 
 // ---- seeded fuzz over the whole registry ----
