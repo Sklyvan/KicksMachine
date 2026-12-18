@@ -74,6 +74,7 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
         c.clipMain.prepare(sampleRate_, sub, quality_);
         if (usesHqSwitch(quality_)) c.clipHq.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
         c.hq = false;
+        c.graph.prepare(sampleRate_, sub, quality_);
         c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, pid::kOutDcHz)));
         c.hitHist.assign(kHitHistory, 0.0f);
     }
@@ -96,6 +97,8 @@ void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     c.noise.hpS = c.noise.lpS = 0.0f;
     c.clipMain.reset();
     c.clipHq.reset();
+    c.graph.reset();
+    c.graphOn = false;
     c.dc.reset();
     c.fracX1 = c.fracY1 = 0.0f;
     c.active = false;
@@ -114,7 +117,10 @@ void KickVoice::reset() noexcept KM_REALTIME {
     cur_ = 0;
 }
 
-void KickVoice::setParams(const ParamValues& values) noexcept KM_REALTIME { params_.assignQuantised(values); }
+void KickVoice::setParams(const ParamValues& values) noexcept KM_REALTIME {
+    params_.assignQuantised(values);
+    desc_ = describeGraph(params_, curves_);
+}
 
 void KickVoice::setTempo(double bpm) noexcept KM_REALTIME { bpm_ = quantiseBpm(bpm); }
 
@@ -376,11 +382,17 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
 
     // Latency compensation: drop whole samples and top a fractional IIR latency up to the next
     // whole sample with a Thiran allpass (delay d in [0.5, 1.5), its best-conditioned range).
+    // The layer graph (D-253) is configured for this note; its latency adds to the clipper's.
+    bool graphOn = false;
+    for (std::size_t r = 0; r < kNumRoutes; ++r) graphOn = graphOn || desc_.activeCount(static_cast<Route>(r)) > 0;
+    c.graphOn = graphOn;
+    if (graphOn) c.graph.configure(params_, curves_, desc_, midiNote);
+    const double graphLatency = graphOn ? c.graph.latency() : 0.0;
     std::size_t drop = 0;
     c.fracOn = false;
     c.fracX1 = c.fracY1 = 0.0f;
-    if (c.clipOn) {
-        const double latency = clip.latencyExact();
+    if (c.clipOn || graphLatency > 0.0) {
+        const double latency = (c.clipOn ? clip.latencyExact() : 0.0) + graphLatency;
         const double whole = std::round(latency);
         if (std::abs(latency - whole) < 1e-6) {
             drop = static_cast<std::size_t>(whole);
@@ -493,14 +505,25 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
         c.gridPeak = 0.0f;
     }
     bool sounding = false;
-    for (auto& L : c.layers) sounding = renderInstance(L, c.layerPos, out, n) || sounding;
+    // Graph on: every layer renders into its own source buffer (hits into the punch's); off: all
+    // into out, the original sum.
+    std::array<float*, kNumSources> dst{};
+    for (std::size_t l = 0; l < kNumSources; ++l) {
+        dst[l] = out;
+        if (c.graphOn) {
+            dst[l] = srcBuf_[l].data();
+            std::fill_n(dst[l], n, 0.0f);
+        }
+    }
+    float* const punchDst = dst[static_cast<std::size_t>(Layer::Punch)];
+    for (std::size_t l = 0; l < c.layers.size(); ++l) sounding = renderInstance(c.layers[l], c.layerPos, dst[l], n) || sounding;
     if (c.sharedHits > 0) {
         // hits[0] renders and records by hit-local time; hits[1..sharedHits] replay it delayed, the
         // later ones render themselves (D-084, D-110): the same values added in the same order as
         // rendering every hit.
         auto& first = c.hits[0];
         instLen_ = 0;
-        sounding = renderInstance(first, c.layerPos, out, n) || sounding;
+        sounding = renderInstance(first, c.layerPos, punchDst, n) || sounding;
         if (instLen_ > 0) {
             const std::int64_t tau = c.layerPos + static_cast<std::int64_t>(instOff_) - first.startAt;
             float* hist = c.hitHist.data();
@@ -510,14 +533,15 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
             c.hitWritten = tau + static_cast<std::int64_t>(instLen_);
         }
         for (std::size_t k = 1; k < c.hits.size(); ++k) {
-            sounding = (k <= c.sharedHits ? addSharedHit(c, c.hits[k], out, n)
-                                          : renderInstance(c.hits[k], c.layerPos, out, n)) ||
+            sounding = (k <= c.sharedHits ? addSharedHit(c, c.hits[k], punchDst, n)
+                                          : renderInstance(c.hits[k], c.layerPos, punchDst, n)) ||
                        sounding;
         }
     } else {
-        for (auto& H : c.hits) sounding = renderInstance(H, c.layerPos, out, n) || sounding;
+        for (auto& H : c.hits) sounding = renderInstance(H, c.layerPos, punchDst, n) || sounding;
     }
     auto& N = c.noise;
+    float* const noiseDst = dst[static_cast<std::size_t>(Layer::Noise)];
     if (N.on && !N.amp.finished()) {
         sounding = true;
         N.amp.process(ampBuf_.data(), n);
@@ -534,13 +558,20 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
             const float v2 = (hp - N.lpS) * N.lpG;
             const float lp = v2 + N.lpS;
             N.lpS = lp + v2;
-            out[i] += lp * ampBuf_[i] * N.gain;
+            noiseDst[i] += lp * ampBuf_[i] * N.gain;
         }
+    }
+    if (c.graphOn) {
+        std::array<const float*, kNumSources> src{};
+        for (std::size_t l = 0; l < pid::kNumOscLayers; ++l)
+            if (c.layers[l].on) src[l] = dst[l];
+        if (N.on) src[static_cast<std::size_t>(Layer::Noise)] = dst[static_cast<std::size_t>(Layer::Noise)];
+        c.graph.process(src, out, n);
     }
     // DC blocker before the final clipper (BRIEF 6.3): the clipper then bounds the output to the ceiling.
     c.dc.process(out, n);
-    if (c.clipOn) {
-        c.clip().process(out, n);
+    if (c.clipOn) c.clip().process(out, n);
+    {
         if (c.fracOn) {
             const float a = c.fracA;
             float x1 = c.fracX1, y1 = c.fracY1;

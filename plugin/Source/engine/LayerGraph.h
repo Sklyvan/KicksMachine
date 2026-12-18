@@ -1,11 +1,16 @@
 #pragma once
 // LayerGraph (P1-ENG-003, docs/contracts/P1-ENG-003.md, D-253).
 //
-// *** STUB ***  Written with the failing acceptance tests (tests/unit/test_layer_graph.cpp). The
-// types and signatures below are the contract's API; the bodies in LayerGraph.cpp are placeholders
-// (an empty description, a pass-through graph) so that the tests compile and fail for the right
-// reason. The dsp-engineer replaces LayerGraph.cpp and wires KickVoice to it. Nothing in the
-// voice uses this file yet.
+// Tests: tests/unit/test_layer_graph.cpp ([p1-eng-003]). KickVoice owns one LayerGraph per render
+// core and runs it when the description has an active block (an empty description keeps the
+// voice's original summing path, bit for bit).
+//
+// Block pool (contract section 7, D-253): prepare() allocates every block that can exist: per
+// shaper group the eleven shaper types x five reprocess passes at the oversampled rate (Main, and
+// Hq where the quality switches), the twenty bells at the base rate and at the Main and Hq high
+// rates, four segment oversampler pairs, the five colour effects, both reverb types for reverb A
+// and B, and the alignment delay lines. A description only selects, orders and configures them.
+// Shaper types are selected at runtime (one switch per group and sub-block, never per sample).
 //
 // What it is: the routing of the registry's chain blocks. Every shaper group, EQ bell and routable
 // effect has a `route` (tok, tick, punch, tail, rumble, noise, bus) and a `position` (D-061). A
@@ -23,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -92,7 +98,7 @@ struct GraphDesc {
     }
 };
 
-/// STUB: returns an empty description. Pure function of the snapshot: the enabled blocks of each
+/// Pure function of the snapshot: the enabled blocks of each
 /// route, sorted by (position, stable ID), capped, validated. No allocation, no locks, no I/O.
 [[nodiscard]] GraphDesc describeGraph(const ParamValues& values, const CurveSet& curves) noexcept KM_REALTIME;
 
@@ -102,13 +108,23 @@ struct GraphLoadResult {
     std::vector<std::string> warnings;
 };
 
-/// STUB: fails. Loads a preset-format JSON description (D-064, tolerant) and its graph. On failure
+/// Loads a preset-format JSON description (D-064, tolerant) and its graph. On failure
 /// `preset` and `desc` are unchanged. Control side only (allocates).
 GraphLoadResult loadGraphJson(std::string_view json, Preset& preset, GraphDesc& desc);
 
-/// The runtime graph. STUB: a pass-through that ignores every description.
+/// The runtime graph.
 class LayerGraph {
 public:
+    /// Internal processing grid: every call is cut at multiples of kChunk samples of graph time.
+    static constexpr std::size_t kChunk = 32;
+    /// Longest alignment delay in samples (whole part); larger differences are clamped.
+    static constexpr std::size_t kMaxAlign = 4096;
+
+    LayerGraph();
+    ~LayerGraph();
+    LayerGraph(const LayerGraph&) = delete;
+    LayerGraph& operator=(const LayerGraph&) = delete;
+
     /// Control side: allocates the block pool, the delay lines and the oversamplers.
     void prepare(double sampleRate, int maxBlock, dsp::RenderQuality quality);
     void reset() noexcept KM_REALTIME;
@@ -138,8 +154,21 @@ public:
     /// Number of active blocks of the route in the current description.
     [[nodiscard]] std::size_t activeBlocks(Route r) const noexcept;
 
+    /// True when the current description runs at least one block (the voice skips the graph otherwise).
+    [[nodiscard]] bool hasActiveBlocks() const noexcept;
+    /// Heap bytes held by the prepared pool (diagnostics, the memory report of the PR).
+    [[nodiscard]] std::size_t heapBytes() const noexcept;
+    /// Oversampling factor of the route's first segment (0 if none), for tests and diagnostics.
+    [[nodiscard]] int segmentFactor(Route r) const noexcept;
+
+    struct Pool; ///< the block pool, defined in LayerGraph.cpp
+
 private:
-    int maxBlock_ = 0;
+    void runRoute(std::size_t r, float* data, std::size_t n) noexcept KM_REALTIME;
+
+    std::unique_ptr<Pool> pool_;
+    double sampleRate_ = 48000.0;
+    dsp::RenderQuality quality_ = dsp::RenderQuality::Live;
     GraphDesc desc_{};
 };
 
