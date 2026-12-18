@@ -1695,3 +1695,199 @@ TEST_CASE("limiter: an unusable sample rate gives the latency of the 48 kHz fall
         CHECK(lim.latencySamples() == 75);
     }
 }
+
+namespace {
+/// Inputs that keep the verification stage busy: the searched vectors tiled with short gaps.
+Signal stage2Busy(double gain, std::size_t repeats) {
+    Signal x;
+    for (std::size_t k = 0; k < repeats; ++k) {
+        const auto& v = (k % 2 == 0) ? kSearchedB : kSearchedA;
+        const Signal part = withLead(v, 3 + (k * 7) % 23, gain);
+        x.insert(x.end(), part.begin(), part.end());
+    }
+    return x;
+}
+} // namespace
+
+TEST_CASE("limiter: reset during heavy verification-stage limiting gives a new instance, bit for bit", "[p1-dsp-020][fast]") {
+    // Evaluator mutants M9 to M14: the witness, boundaries, previous gain, gain report, delayed gains
+    // and segments must all be cleared by reset().
+    for (double sr : {44100.0, 48000.0}) {
+        for (bool stereo : {false, true}) {
+            INFO("sr " << sr << " stereo " << stereo);
+            const Signal heavy = stage2Busy(16.0, 40);
+            const Signal second = stage2Busy(1.5, 30);
+            TruePeakLimiter used, fresh;
+            used.prepare(sr, 64);
+            fresh.prepare(sr, 64);
+            // Stop in the middle of heavy limiting (not on a block or segment boundary).
+            Signal h = heavy, hr(heavy.rbegin(), heavy.rend());
+            const std::size_t stop = heavy.size() / 2 + 13;
+            for (std::size_t i = 0; i < stop; i += 64) {
+                const std::size_t k = std::min<std::size_t>(64, stop - i);
+                if (stereo) used.processStereo(h.data() + i, hr.data() + i, k);
+                else used.process(h.data() + i, k);
+            }
+            const double grHeavy = used.maxGainReductionDb();
+            REQUIRE(grHeavy > 20.0);
+            used.reset();
+            Signal su = second, sf = second, ru(second.rbegin(), second.rend()), rf = ru;
+            const std::size_t n = second.size();
+            su.resize(n + 128, 0.0f);
+            sf.resize(n + 128, 0.0f);
+            ru.resize(n + 128, 0.0f);
+            rf.resize(n + 128, 0.0f);
+            for (std::size_t i = 0; i < su.size(); i += 64) {
+                const std::size_t k = std::min<std::size_t>(64, su.size() - i);
+                if (stereo) {
+                    used.processStereo(su.data() + i, ru.data() + i, k);
+                    fresh.processStereo(sf.data() + i, rf.data() + i, k);
+                } else {
+                    used.process(su.data() + i, k);
+                    fresh.process(sf.data() + i, k);
+                }
+            }
+            CHECK(bitEqual(su, sf));
+            if (stereo) CHECK(bitEqual(ru, rf));
+            CHECK(used.maxGainReductionDb() == fresh.maxGainReductionDb());
+            CHECK(fresh.maxGainReductionDb() < grHeavy - 6.0); // a kept minimum gain would show
+        }
+    }
+}
+
+TEST_CASE("limiter: every kernel path gives the same bits", "[p1-dsp-020][fast]") {
+    // The float sums run on the scalar, baseline or AVX2 path (D-050, D-252); the output must not
+    // depend on which one the CPU gets.
+    const double sr = 44100.0;
+    std::vector<Signal> inputs = {stage2Busy(4.0, 12), scaled(kickSignal(sr, 0.4, 0.0), 6.0), withLead(kSearchedB, 57)};
+    for (const auto& [name, x] : adversarialInputs(sr)) inputs.push_back(x);
+    for (const Signal& in : inputs) {
+        Signal ref;
+        for (km::dsp::simd::Path path : km::dsp::simd::kAllPaths) {
+            if (!km::dsp::simd::isAvailable(path)) continue;
+            INFO("path " << km::dsp::simd::name(path));
+            TruePeakLimiter lim;
+            lim.setSimdPath(path);
+            lim.prepare(sr, 64);
+            REQUIRE(lim.simdPath() == path);
+            Signal l = in, r(in.rbegin(), in.rend());
+            const std::size_t n = in.size() + static_cast<std::size_t>(lim.latencySamples()) + 64;
+            l.resize(n, 0.0f);
+            r.resize(n, 0.0f);
+            for (std::size_t i = 0; i < n; i += 64) lim.processStereo(l.data() + i, r.data() + i, std::min<std::size_t>(64, n - i));
+            l.insert(l.end(), r.begin(), r.end());
+            if (ref.empty()) ref = l;
+            else CHECK(bitEqual(l, ref));
+        }
+    }
+}
+
+TEST_CASE("normaliser: the cached gain follows a new target and new analysis", "[p1-dsp-020][fast]") {
+    // Evaluator mutants N1 to N3: the gain is cached until setTargetLufs, analyse or analyseStereo.
+    const double sr = 48000.0;
+    const Signal quiet = scaled(kickSignal(sr, 1.0, 0.0), -12.0);
+    const Signal loud = scaled(kickSignal(sr, 1.0, 0.0), 0.0);
+    LoudnessNormaliser n;
+    n.prepare(sr, 512);
+    n.setTargetLufs(-8.0);
+    n.analyse(quiet.data(), quiet.size());
+    const double m1 = n.measuredLufs(), g1 = n.gainDb();
+    CHECK(g1 == LoudnessNormaliser::gainDbFor(m1, -8.0));
+    n.setTargetLufs(-14.0);
+    CHECK(n.gainDb() == LoudnessNormaliser::gainDbFor(m1, -14.0));
+    CHECK(n.gainDb() != g1);
+    n.analyse(loud.data(), loud.size()); // more of the render, louder: the maximum moves up
+    const double m2 = n.measuredLufs();
+    CHECK(m2 > m1 + 6.0);
+    CHECK(n.gainDb() == LoudnessNormaliser::gainDbFor(m2, -14.0));
+    LoudnessNormaliser s;
+    s.prepare(sr, 512);
+    s.analyseStereo(quiet.data(), quiet.data(), quiet.size());
+    const double ms1 = s.measuredLufs(), gs1 = s.gainDb();
+    s.analyseStereo(loud.data(), loud.data(), loud.size());
+    CHECK(s.measuredLufs() > ms1 + 6.0);
+    CHECK(s.gainDb() != gs1);
+    CHECK(s.gainDb() == LoudnessNormaliser::gainDbFor(s.measuredLufs(), s.targetLufs()));
+}
+
+TEST_CASE("normaliser: a gain of a few thousandths of a dB is applied, not skipped", "[p1-dsp-020][fast]") {
+    // Evaluator mutant N6: only exactly 0 dB is unity.
+    const double sr = 48000.0;
+    const Signal x = sineAt(static_cast<std::size_t>(0.5 * sr), sr, 100.0, 0.3); // about -22.5 LUFS
+    for (double delta : {0.005, -0.005, 0.0004}) {
+        INFO("delta " << delta);
+        LoudnessNormaliser n;
+        n.prepare(sr, 512);
+        n.analyse(x.data(), x.size());
+        n.setTargetLufs(n.measuredLufs() + delta);
+        REQUIRE(std::abs(n.gainDb() - delta) < 1e-9);
+        Signal y = x;
+        n.process(y.data(), y.size());
+        CHECK_FALSE(bitEqual(x, y));
+        const double lin = std::pow(10.0, n.gainDb() / 20.0);
+        std::size_t peak = 0;
+        for (std::size_t i = 0; i < x.size(); ++i)
+            if (std::abs(x[i]) > std::abs(x[peak])) peak = i;
+        CHECK(y[peak] == static_cast<float>(static_cast<double>(x[peak]) * lin));
+    }
+}
+
+namespace {
+/// Verification stage alone (stage 1 bypassed) on z, with the stage's latency flushed.
+Signal verifyOnly(TruePeakLimiter& lim, Signal z, std::size_t block = 64) {
+    z.resize(z.size() + static_cast<std::size_t>(lim.verificationLatencySamples()) + 64, 0.0f);
+    for (std::size_t i = 0; i < z.size(); i += block) lim.processVerificationOnly(z.data() + i, std::min(block, z.size() - i));
+    return z;
+}
+/// A spike that forces a deep gain on segment 0, then a Nyquist run whose partial sums across the next
+/// boundary nearly cancel at gain 1 but not at the deep gain on the left.
+Signal spikeThenNyquist(double ceilingDb, double spike, double amp, int n) {
+    const double c = fromDb(ceilingDb);
+    Signal z(static_cast<std::size_t>(n) + 1, 0.0f);
+    z[0] = static_cast<float>(spike * c);
+    for (int i = 1; i <= n; ++i) z[static_cast<std::size_t>(i)] = static_cast<float>(((i & 1) ? -amp : amp) * c);
+    return z;
+}
+} // namespace
+
+TEST_CASE("limiter: the verification stage alone bounds inputs stage 1 never passes on", "[p1-dsp-020][fast]") {
+    // D-252: the bound of stage 2 holds for any finite input. Evaluator mutant M7 (the previous gain
+    // never updated) reads +1.7 dB here: the left boundary is judged at gain 1 instead of the deep gain.
+    for (double ceiling : {-0.1, -3.0}) {
+        for (double spike : {30.0, 8.0}) {
+            for (double amp : {0.9, 0.95}) {
+                for (int n : {40, 200}) {
+                    INFO("ceiling " << ceiling << " spike " << spike << " amp " << amp << " n " << n);
+                    TruePeakLimiter lim;
+                    lim.setCeilingDb(ceiling);
+                    lim.prepare(48000.0, 64);
+                    requireTruePeak(verifyOnly(lim, spikeThenNyquist(ceiling, spike, amp, n)), ceiling);
+                }
+            }
+        }
+    }
+    for (const auto& v : {kSearchedA, kSearchedB}) {
+        TruePeakLimiter lim;
+        lim.prepare(44100.0, 64);
+        Signal z = withLead(v, 7, 8.0);
+        requireTruePeak(verifyOnly(lim, z, 17), lim.ceilingDb());
+    }
+}
+
+TEST_CASE("limiter: reset of the verification stage gives a new instance, bit for bit", "[p1-dsp-020][fast]") {
+    // Evaluator mutant M9 (reset keeps the witness): through process() segment 0 is always stage 1
+    // delay (zeros), so the witness of segment 0 is never used; the stage alone reaches it.
+    Signal heavy(400);
+    for (std::size_t i = 0; i < heavy.size(); ++i)
+        heavy[i] = static_cast<float>((i % 3 == 0 ? 6.0 : -5.0) * (std::sin(0.37 * static_cast<double>(i)) + 1.2));
+    const std::vector<Signal> seconds = {spikeThenNyquist(-0.1, 30.0, 0.95, 60), withLead(kSearchedB, 0, 3.0), withLead(kSearchedA, 0, 6.0),
+                                         stage2Busy(4.0, 4)};
+    for (const Signal& second : seconds) {
+        TruePeakLimiter used, fresh;
+        used.prepare(48000.0, 64);
+        fresh.prepare(48000.0, 64);
+        verifyOnly(used, heavy);
+        used.reset();
+        CHECK(bitEqual(verifyOnly(used, second), verifyOnly(fresh, second)));
+    }
+}

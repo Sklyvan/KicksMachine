@@ -2,17 +2,13 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
-## OPEN P1-DSP-020 cost (true-peak limiter over the 0.2% budget)
-Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core):
-- CI, GCC 15 (bench job on 6669c7d): 7551 ns, 0.283% of a core.
-- Local, clang Release, loaded machine: min of 40 repetitions 6228 ns, median 8823 ns (review round 2).
-- The 5160 ns that D-252 quotes was not reproduced.
-
-This blocks the wiring in P1-ENG-004 and P4-PRF:
-- P1-ENG-004 must show the BRIEF 9b engine lines with the limiter in the path, measured on the idle reference machine.
-- P4-PRF must measure p99 on an input that makes stage 2 act (`decide()` can bisect up to 40 times per segment).
-
-Fix candidates: the AVX2 dispatch unit (D-050) for the two float kernels (lane-wise arithmetic, so output stays bit-identical), and profiling stage 2 under GCC. The GCC variant run in D-252 shows stage 2 at about 3.7 us there, against about 2 us under clang.
+## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
+Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004, evaluator).
+Now (AVX2 dispatch for both float kernels, D-252):
+- Local, clang Release, i5-12400F loaded at 82 to 84% by other applications: `BM_TruePeakLimiter/2` over 25 repetitions min 4447 ns, median 5493 ns, p90 6540 ns. Back to back in one harness: baseline path 5.02 us, AVX2 3.94 us (min).
+- CI GCC: see the bench job of this head (PR #32).
+- Stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`, searched inputs x4, 24 dB of reduction, thread CPU time per block, 3 runs of 375 blocks): p50 3.8 us, p90 4.0 us, p99 4.2 us (best run) to 6.0 us (median run), max 6 to 26 us on the loaded machine.
+Open: the local median under load is not the 4.3 us target; the idle reference machine (P1-ENG-004, P4-PRF) decides. If it stays over: profile `decide()` (bisection of up to 40 steps per segment) and the per-sample output loop.
 
 ## NOTE P1-DSP-020 ceiling change during audio (for P1-ENG-004)
 `TruePeakLimiter::setCeilingDb` during audio can mute one 20-sample segment. The reviewer measured a kick at +6 dB moved from -0.1 to -6 dBTP: segment gains -5.5 dB, then silence, then -1.2 dB. The verification stage's invariant assumes the previous segment's gain was chosen under the same ceiling. Options:
@@ -20,7 +16,10 @@ Fix candidates: the AVX2 dispatch unit (D-050) for the two float kernels (lane-w
 - switch stage 2's target only once stage 1 output under the new limit has arrived. This needs its own review.
 
 ## NOTE P1-DSP-020 latency (for P1-ENG-004)
-The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz (stage 1 `A + 19` plus stage 2's 39). Engine priming and trim must use `latencySamples()`, never a constant.
+The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz (stage 1 `A + 19` plus stage 2's 39). Engine priming and trim must use `latencySamples()`, never a constant. The contract covers 44.1 to 192 kHz; below that the latency is over 2 ms: 66 samples (2.99 ms) at 22.05 kHz and 69 samples (2.16 ms) at 32 kHz.
+
+## NOTE P1-DSP-020 gain report after a huge burst (for P1-ENG-004)
+`maxGainReductionDb()` returns +inf after a burst of 1e30: the minimum gain underflows to 0. The output stays bounded. A UI meter must clamp the value (or the engine reports a capped figure).
 
 ## BLOCKED P1-DSP-019 (live 4x at high drive)
 - **What fails:** the live default (IIR 4x + ADAA1) cannot keep sweep aliasing below -60 dBFS when a shaper is driven hard. At +12 dB drive the worst tones read hard clip -55.5, cubic -47.9 and tanh -59.9 dBFS (sine fold passes at -61.1); only fundamentals of 10 kHz and up fail (2, 3 and 1 of 27 tones). The literal 0 dBFS gate (unity drive) passes for every shaper (worst -74.8 dBFS, cubic) and is in CI.
