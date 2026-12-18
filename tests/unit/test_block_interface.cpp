@@ -18,6 +18,7 @@
 #include "dsp/RingModulator.h"
 #include "dsp/Shapers.h"
 #include "dsp/StaticEq.h"
+#include "dsp/WavetableOscillator.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -103,8 +104,12 @@ static_assert(DspBlock<RingModulator> && km::test::BufferProcess<RingModulator>)
 // P1-DSP-009: the RBJ static EQ, buffer form.
 static_assert(DspBlock<StaticEq> && km::test::BufferProcess<StaticEq>);
 
+// P1-DSP-005: the wavetable oscillator is a modulated generator like Oscillator.
+static_assert(DspBlock<WavetableOscillator>);
+
 // The forms are distinct: each block matches the form its header documents.
 static_assert(km::test::GeneratorProcess<Oscillator> && !km::test::BufferProcess<Oscillator>);
+static_assert(km::test::GeneratorProcess<WavetableOscillator> && !km::test::BufferProcess<WavetableOscillator>);
 static_assert(km::test::HighRateHostProcess<Oversampler> && !km::test::BufferProcess<Oversampler>);
 static_assert(km::test::BufferProcess<NonlinearStage<ShaperStage<shape::Tanh>>>);
 
