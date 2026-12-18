@@ -984,7 +984,7 @@ TEST_CASE("requests out of range clamp like the voice and extreme parameters giv
 TEST_CASE("the report caps the limiter's gain reduction at 120 dB", "[p1-eng-004][fast][report]") {
     using namespace re4;
     // A legal preset (review of PR #35): the bus clipper off, +12 dB master gain and twelve +30 dB bells
-    // at 87.31 Hz on the bus put the limiter's raw reading at 356.79 dB (the minimum gain underflows).
+    // at 87.31 Hz on the bus put the limiter's raw reading at about 362 dB (finite, far over the cap).
     KVs kv{num("voice.length", 0.5), on("busClip.enabled", false), num("master.gain", 12.0)};
     for (int i = 1; i <= 12; ++i) {
         char q[16];
@@ -1050,9 +1050,13 @@ TEST_CASE("after a first render a renderer allocates nothing for an equal or sho
         {
             b = km::test::audioThreadAllocations();
             const km::test::AudioThreadScope scope;
-            auto* leak = new std::array<char, 4096>;
+            // The pointer escapes through a volatile store so that the compiler cannot elide the pair
+            // (AppleClang 17 removed it, as in test_layer_graph.cpp).
+            static std::array<char, 4096>* volatile escape;
+            escape = new std::array<char, 4096>;
+            (*escape)[0] = 1;
             a = km::test::audioThreadAllocations();
-            delete leak;
+            delete escape;
         }
         CHECK(a - b >= 1);
     }
