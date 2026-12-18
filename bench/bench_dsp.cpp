@@ -2408,6 +2408,62 @@ void BM_DescribeGraph(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_DescribeGraph)->Unit(benchmark::kMicrosecond);
+
+/// Worst-case patches after D-254 (every reprocess pass counts in the layout rule). Variant 0: the
+/// requested patch, four groups (tanh and diode at +24 dB) with five passes each, which the rule cuts
+/// to one pass per group. Variant 1: the heaviest legal patch found, four groups (diode, tanh,
+/// overdrive, hard clip) at +30 dB on tok, punch, tail and the bus, so every segment runs the Live
+/// 16x tier (8x FIR in Reference). Both keep the heavy effects of heavyGraphValues().
+ParamValues worstGraphValues(int variant) {
+    ParamValues v = heavyGraphValues();
+    const Route routes[4] = {Route::Tok, Route::Punch, Route::Tail, Route::Bus};
+    const int types[4] = {variant == 0 ? 1 : 5, variant == 0 ? 5 : 1, variant == 0 ? 1 : 4, variant == 0 ? 5 : 0};
+    for (std::uint32_t g = 0; g < 4; ++g) {
+        v.set(pid::shaper(g, pid::ShaperSlot::Route), static_cast<float>(routes[g]));
+        v.set(pid::shaper(g, pid::ShaperSlot::Type), static_cast<float>(types[g]));
+        v.set(pid::shaper(g, pid::ShaperSlot::Drive), variant == 0 ? 24.0f : 30.0f);
+        v.set(pid::shaper(g, pid::ShaperSlot::Passes), variant == 0 ? 5.0f : 1.0f);
+    }
+    return v.quantised();
+}
+
+/// A 2 s kick through the voice with a worst-case patch, timed per 64-sample block (wall clock):
+/// p50 and p99 block time and the whole render. Args: variant, quality (0 Live, 1 Reference), rate.
+void BM_KickVoiceWorstGraph2s(benchmark::State& state) {
+    const ParamValues v = worstGraphValues(static_cast<int>(state.range(0)));
+    const auto q = state.range(1) ? km::dsp::RenderQuality::Reference : km::dsp::RenderQuality::Live;
+    const auto sr = static_cast<double>(state.range(2));
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(sr, 512, q);
+    voice->setParams(v);
+    voice->setTempo(150.0);
+    std::vector<float> out(static_cast<std::size_t>(2.0 * sr));
+    std::vector<double> blockUs;
+    blockUs.reserve(out.size() / 64 + 1);
+    for (auto _ : state) {
+        voice->noteOn(41, 100);
+        for (std::size_t i = 0; i < out.size(); i += 64) {
+            const auto t0 = std::chrono::steady_clock::now();
+            voice->processTimbre(out.data() + i, std::min<std::size_t>(64, out.size() - i));
+            blockUs.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+        }
+        benchmark::DoNotOptimize(out.data());
+    }
+    std::sort(blockUs.begin(), blockUs.end());
+    state.counters["p50us"] = blockUs[blockUs.size() / 2];
+    state.counters["p99us"] = blockUs[blockUs.size() * 99 / 100];
+    state.counters["blockBudgetUs"] = 64.0 / sr * 1e6 * 0.05; // 5 percent of one core
+    const GraphDesc d = describeGraph(v, CurveSet{});
+    int passes = 0;
+    for (std::size_t r = 0; r < kNumRoutes; ++r)
+        for (std::size_t i = 0; i < d.count[r]; ++i)
+            if (d.blocks[r][i].kind == BlockKind::ShaperGroup && d.blocks[r][i].active) passes += d.blocks[r][i].passes;
+    state.counters["passesRun"] = passes;
+}
+BENCHMARK(BM_KickVoiceWorstGraph2s)
+    ->Args({0, 0, 48000})->Args({0, 1, 48000})->Args({1, 0, 48000})->Args({1, 1, 48000})
+    ->Args({1, 0, 192000})->Args({1, 1, 192000})
+    ->Unit(benchmark::kMillisecond)->Iterations(3);
 } // namespace graph_bench
 
 int main(int argc, char** argv) {
