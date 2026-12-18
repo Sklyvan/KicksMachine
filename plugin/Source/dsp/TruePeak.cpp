@@ -287,22 +287,13 @@ void TruePeakLimiter::stage1(float* const* io, std::size_t n) noexcept KM_REALTI
             peaks_[i] = ch == 0 ? v : std::max(peaks_[i], v);
         }
         for (std::size_t p = 1; p < 4; ++p) {
-            std::size_t i0 = 0;
-            // Eight samples at a time with the sums in registers, then the rest one at a time; each
-            // sample sums u = 1..20 in the same order either way.
-            for (; i0 + 8 <= n; i0 += 8) {
-                float s8[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                for (std::size_t u = 1; u <= 20; ++u) {
-                    const float cu = kTaps1[p][u];
-                    const float* src = lin + i0 + u;
-                    for (std::size_t l = 0; l < 8; ++l) s8[l] += cu * src[l];
-                }
-                for (std::size_t l = 0; l < 8; ++l) acc[i0 + l] = s8[l];
-            }
-            for (std::size_t i = i0; i < n; ++i) {
-                float sum = 0.0f;
-                for (std::size_t u = 1; u <= 20; ++u) sum += kTaps1[p][u] * lin[i + u];
-                acc[i] = sum;
+            // One tap at a time across the chunk (vectorises on every compiler); each sample still
+            // sums u = 1..20 in order from 0.
+            std::fill(acc, acc + n, 0.0f);
+            for (std::size_t u = 1; u <= 20; ++u) {
+                const float cu = kTaps1[p][u];
+                const float* src = lin + u;
+                for (std::size_t i = 0; i < n; ++i) acc[i] += cu * src[i];
             }
             for (std::size_t i = 0; i < n; ++i) peaks_[i] = std::max(peaks_[i], static_cast<double>(std::abs(acc[i])));
         }
