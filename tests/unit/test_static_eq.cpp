@@ -1288,6 +1288,60 @@ TEST_CASE("StaticEq: a band that is enabled again starts from a clean state", "[
     }
 }
 
+TEST_CASE("StaticEq: a band disabled across prepare() is recomputed for the new rate when enabled again",
+          "[p1-dsp-009][limits][updates]") {
+    // Contract items 4 and 5: prepare() recomputes enabled bands only, and enabling a band counts one
+    // computation even when its values did not change (evaluation of PR #31: re-enabling without a
+    // recompute kept the old rate's coefficients and no other test saw it).
+    for (const RbjType t : kTypes) {
+        const BandSettings on = band(t, 1000.0, 9.0, 2.0);
+        StaticEq eq;
+        configure(eq, 48000.0, {on});
+        BandSettings off = on;
+        off.enabled = false;
+        eq.setBand(0, off);
+        eq.prepare(96000.0, 512);
+        const auto before = eq.coefficientUpdates();
+        eq.setBand(0, on);
+        INFO(typeName(t));
+        CHECK(eq.coefficientUpdates() - before == 1);
+        StaticEq fresh;
+        configure(fresh, 96000.0, {on});
+        std::vector<float> x(4000, 0.0f), y(4000, 0.0f);
+        x[100] = y[100] = 0.5f;
+        eq.process(x.data(), x.size());
+        fresh.process(y.data(), y.size());
+        CHECK(bitEqual(x, y));
+    }
+}
+
+TEST_CASE("StaticEq: values set while a band is disabled are kept for a later non-finite field",
+          "[p1-dsp-009][limits][nonfinite]") {
+    // Contract items 2 and 4: a change of a disabled band computes nothing but is stored; a non-finite
+    // field later keeps that stored value (evaluation of PR #31: dropping the values of a disabled
+    // band passed every other test).
+    for (const RbjType t : kTypes) {
+        StaticEq eq;
+        eq.prepare(48000.0, 512);
+        const auto before = eq.coefficientUpdates();
+        eq.setBand(0, band(t, 500.0, -12.0, 4.0, false));
+        CHECK(eq.coefficientUpdates() == before);
+        BandSettings again = band(t, 500.0, -12.0, 4.0);
+        again.freqHz = kFltNaN;
+        again.gainDb = std::numeric_limits<float>::infinity();
+        again.q = -std::numeric_limits<float>::infinity();
+        eq.setBand(0, again);
+        StaticEq fresh;
+        configure(fresh, 48000.0, {band(t, 500.0, -12.0, 4.0)});
+        std::vector<float> x(4000, 0.0f), y(4000, 0.0f);
+        x[100] = y[100] = 0.5f;
+        eq.process(x.data(), x.size());
+        fresh.process(y.data(), y.size());
+        INFO(typeName(t));
+        CHECK(bitEqual(x, y));
+    }
+}
+
 TEST_CASE("StaticEq: the chain stays in double between bands", "[p1-dsp-009][limits]") {
     // D-245 update: process() keeps the signal in double from band to band and rounds to float once,
     // at the output. A +36 dB, Q 40 peak followed by the -36 dB peak at the same frequency is the
