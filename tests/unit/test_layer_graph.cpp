@@ -195,19 +195,75 @@ float maxAbsDiff(const std::vector<float>& a, const std::vector<float>& b) {
     return m;
 }
 
-/// Delay in samples of a response h to an impulse at `at`, from the phase slope between two low
-/// frequencies (group delay at about 250 Hz). Exact for pure and fractional delays.
-double measuredDelay(const std::vector<float>& h, double sr, std::size_t at) {
+/// Group delay in samples of h, from the phase slope between 100 and 400 Hz (about 250 Hz), measured
+/// from sample `ref`. The slope is only unambiguous while the delay it sees is below sr / 600
+/// (the 300 Hz spacing wraps at one period): 73 samples at 44.1 kHz, so a bare slope cannot see a
+/// delay of 64 + 98.4 samples (that wrap is the old estimator's bug, kept as `ref = 0` in the control).
+double phaseSlopeDelay(const std::vector<float>& h, double sr, std::size_t ref) {
     auto dft = [&](double f) {
         std::complex<double> acc{};
         const double w = 2.0 * std::numbers::pi * f / sr;
-        for (std::size_t i = 0; i < h.size(); ++i) acc += static_cast<double>(h[i]) * std::polar(1.0, -w * static_cast<double>(i));
+        for (std::size_t i = 0; i < h.size(); ++i)
+            acc += static_cast<double>(h[i]) * std::polar(1.0, -w * (static_cast<double>(i) - static_cast<double>(ref)));
         return std::pair{acc, w};
     };
     const auto [h1, w1] = dft(100.0);
     const auto [h2, w2] = dft(400.0);
-    const double dphi = std::arg(h2 / h1);
-    return -dphi / (w2 - w1) - static_cast<double>(at);
+    return static_cast<double>(ref) - std::arg(h2 / h1) / (w2 - w1);
+}
+
+/// Delay in samples of a response h to an impulse at `at`, for any delay up to the length of h.
+/// Coarse: the integer position of the largest |sample| (the peak of a delayed impulse is within a
+/// sample of its delay, even through half-band and Thiran filters). Fine: the phase slope of the
+/// response measured from that sample, whose residual is then far inside the sr / 600 wrap limit.
+/// Exact for pure and fractional delays (control below: 0.005 samples out to 4200 samples).
+double measuredDelay(const std::vector<float>& h, double sr, std::size_t at) {
+    std::size_t peak = 0;
+    float best = 0.0f;
+    for (std::size_t i = 0; i < h.size(); ++i)
+        if (std::abs(h[i]) > best) {
+            best = std::abs(h[i]);
+            peak = i;
+        }
+    return phaseSlopeDelay(h, sr, peak) - static_cast<double>(at);
+}
+
+/// A unit impulse delayed by `delay` samples as a Blackman-windowed sinc of half-width 64: unity
+/// gain at DC, delay exact to better than 1e-4 samples at 100 to 400 Hz. Needs delay >= 65 to be causal.
+std::vector<float> sincDelayedImpulse(std::size_t n, double delay) {
+    constexpr double hw = 64.0;
+    std::vector<float> h(n, 0.0f);
+    const auto lo = static_cast<std::ptrdiff_t>(std::floor(delay - hw)), hi = static_cast<std::ptrdiff_t>(std::ceil(delay + hw));
+    std::vector<double> t;
+    double sum = 0.0;
+    for (auto i = lo; i <= hi; ++i) {
+        const double x = static_cast<double>(i) - delay;
+        double v = 0.0;
+        if (std::abs(x) < hw) {
+            const double s = x == 0.0 ? 1.0 : std::sin(std::numbers::pi * x) / (std::numbers::pi * x);
+            v = s * (0.42 + 0.5 * std::cos(std::numbers::pi * x / hw) + 0.08 * std::cos(2.0 * std::numbers::pi * x / hw));
+        }
+        t.push_back(v);
+        sum += v;
+    }
+    for (auto i = lo; i <= hi; ++i)
+        if (i >= 0 && static_cast<std::size_t>(i) < n) h[static_cast<std::size_t>(i)] = static_cast<float>(t[static_cast<std::size_t>(i - lo)] / sum);
+    return h;
+}
+
+/// A unit impulse delayed by `delay` >= 0.5 samples: whole samples plus a first-order Thiran allpass
+/// whose own delay d lies in [0.5, 1.5), the construction the graph aligns with (contract section 5).
+/// Its group delay equals `delay` at DC and within 1e-3 samples at 100 to 400 Hz.
+std::vector<float> thiranDelayedImpulse(std::size_t n, double delay) {
+    const double whole = std::max(0.0, std::floor(delay - 0.5)), d = delay - whole;
+    const double a = (1.0 - d) / (1.0 + d);
+    std::vector<float> h(n, 0.0f);
+    double v = a;
+    for (std::size_t k = 0; k < 200 && static_cast<std::size_t>(whole) + k < n; ++k) {
+        h[static_cast<std::size_t>(whole) + k] = static_cast<float>(v);
+        v = k == 0 ? 1.0 - a * a : -a * v;
+    }
+    return h;
 }
 
 // ---------------------------------------------------------------- voice helpers
@@ -586,6 +642,43 @@ TEST_CASE("the bus chain sees the sum of the layers, not each layer", "[p1-eng-0
     }
 }
 
+TEST_CASE("the delay estimator reads known whole and fractional delays out to beyond the longest chain", "[p1-eng-003][fast][graph][latency][control]") {
+    // Control for the alignment case below. Delays from 0 to 4200 samples (the graph aligns at most
+    // kMaxAlign - 1 = 4095 whole samples, plus a fraction and the chain latency itself), the
+    // response length covering the delay, at the three rates of the alignment case.
+    double worst = 0.0;
+    int wrapped = 0, total = 0;
+    for (double sr : {44100.0, 48000.0, 192000.0})
+        for (double whole : {0.0, 1.0, 7.0, 64.0, 98.0, 147.0, 160.0, 162.0, 330.0, 1000.0, 2048.0, 4095.0, 4200.0})
+            for (double frac : {0.0, 0.05, 0.25, 0.4, 0.5, 0.6, 0.75, 0.95}) {
+                const double delay = whole + frac;
+                std::vector<std::vector<float>> responses;
+                const std::size_t n = static_cast<std::size_t>(whole) + 256;
+                if (frac == 0.0) responses.push_back(unitImpulse(n, static_cast<std::size_t>(whole), 1.0f));
+                if (delay >= 0.5 && frac != 0.0) responses.push_back(thiranDelayedImpulse(n, delay));
+                if (delay >= 65.0) responses.push_back(sincDelayedImpulse(n, delay));
+                for (const auto& h : responses) {
+                    const double d = measuredDelay(h, sr, 0);
+                    const double err = std::abs(d - delay);
+                    INFO("rate " << sr << " delay " << delay << " measured " << d);
+                    CHECK(err < 0.005);
+                    worst = std::max(worst, err);
+                    // The impulse can sit anywhere: `at` is subtracted exactly.
+                    CHECK(std::abs(measuredDelay(h, sr, 64) - (delay - 64.0)) < 0.005);
+                    // The bare two-frequency slope (the old estimator) must wrap beyond sr / 600, else
+                    // this control would not be testing what it was added for.
+                    ++total;
+                    if (std::abs(phaseSlopeDelay(h, sr, 0) - delay) > 1.0) {
+                        ++wrapped;
+                        CHECK(delay > sr / 600.0 - 1.0);
+                    }
+                }
+            }
+    INFO("worst error " << worst << " samples, bare slope wrapped in " << wrapped << " of " << total);
+    CHECK(wrapped > 50);
+    CHECK(worst < 0.005);
+}
+
 TEST_CASE("layers whose chains have different latencies stay sample-aligned at the bus", "[p1-eng-003][fast][graph][latency]") {
     // Tok: nothing. Tick: a flat bell (no latency). Punch: tanh shaper. Tail: tanh with three
     // reprocess passes (more delay). Rumble: hard clipper. Noise: nothing. Bus: a shaper too.
@@ -870,6 +963,37 @@ TEST_CASE("a reverb on the bus rings on after the layer envelopes have ended", "
         for (std::size_t i = 0; i < n; i += 64) voice->process(x.data() + i, std::min<std::size_t>(64, n - i));
         CHECK(voice->isActive());
     }
+}
+
+TEST_CASE("a core reused by later note-ons plays the same note bit for bit like a fresh voice", "[p1-eng-003][fast][voice][repeatability]") {
+    // A long, wet reverb in a layer chain or on the bus, both reverb types. Seven note-ons of one
+    // note, 4800 samples apart, cycle all three cores several times; each retrigger lands while the
+    // previous note's reverb is still ringing, so a core reconfigured without clearing the reverb
+    // would carry that tail into the new note. After the 10 ms crossfade the output must equal a
+    // fresh voice's, bit for bit.
+    constexpr std::size_t period = 4800, from = 480, block = 64;
+    for (const char* type : {"fdn", "plate"})
+        for (const char* route : {"tok", "bus"})
+            for (RenderQuality q : kQualities) {
+                INFO(type << " reverb on " << route << ", " << qname(q));
+                const double sr = 48000.0;
+                const ParamValues v = valuesOf(presetJson(
+                    cat(allLayers(), cat(effect("revA", route, 1), {str("revA.type", type), num("revA.decay", 3.0), num("revA.mix", 0.8), num("voice.length", 3.0)}))));
+                const auto fresh = renderVoice(v, sr, q, period, block);
+                REQUIRE(km::test::peakAbs(fresh) > 0.1f);
+                auto voice = makeVoice(v, sr, q);
+                for (int k = 0; k < 7; ++k) {
+                    INFO("note-on " << k);
+                    voice->noteOn(41, 100);
+                    std::vector<float> out(period, 0.0f);
+                    for (std::size_t i = 0; i < period; i += block) voice->process(out.data() + i, block);
+                    CHECK(std::equal(out.begin() + from, out.end(), fresh.begin() + from));
+                    // The control: the tail that the next note-on lands on is really there.
+                    float tail = 0.0f;
+                    for (std::size_t i = period - 480; i < period; ++i) tail = std::max(tail, std::abs(out[i]));
+                    CHECK(tail > 1e-3f);
+                }
+            }
 }
 
 TEST_CASE("a new description handed to a sounding voice allocates nothing and plays from the next note", "[p1-eng-003][fast][voice][realtime]") {
