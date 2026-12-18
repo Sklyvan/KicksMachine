@@ -379,10 +379,16 @@ static void BM_RenderKick2s(benchmark::State& state) {
 BENCHMARK(BM_RenderKick2s)->Unit(benchmark::kMillisecond);
 
 // KickVoice with all six layers sounding (2 s holds, 5 ms declick). Args: sample rate, quality
-// (1 = Live, 3 = Reference). BRIEF 9b: 20 instances in 64-sample blocks without dropouts.
+// (kQLive, kQRef below). BRIEF 9b: 20 instances in 64-sample blocks without dropouts.
 namespace {
-/// heavy: every tonal layer repitched (key track 1) and 4 punch retriggers at 1/16 (P3-DSP-021/022).
-std::unique_ptr<km::engine::KickVoice> busyVoice(const benchmark::State& state, bool heavy = false) {
+/// Patch levels of the voice benchmarks. 1 (heavy): every tonal layer repitched (key track 1) and 4
+/// punch retriggers at 1/4 beat (P3-DSP-021/022). 2 (gate patch): the patch of
+/// BM_KickVoiceWorstCase, every tonal layer repitched from fixed note 41 and played on note 65
+/// (+24 st, live varispeeds +12, D-083), 8 punch retriggers at 1/32 beat, 150 BPM (D-248).
+int busyNote(int level, int k) { return level == 2 ? 65 : 41 + (k % 12); }
+
+std::unique_ptr<km::engine::KickVoice> busyVoice(const benchmark::State& state, int level = 0) {
+    const bool heavy = level != 0;
     using namespace km::engine;
     ParamValues v;
     for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
@@ -392,18 +398,20 @@ std::unique_ptr<km::engine::KickVoice> busyVoice(const benchmark::State& state, 
         if (heavy && l != pid::Layer::Noise) {
             v.set(pid::layer(l, pid::LayerSlot::Repitch), 1.0f);
             v.set(pid::layer(l, pid::LayerSlot::KeyTrack), 1.0f);
+            if (level == 2) v.set(pid::layer(l, pid::LayerSlot::FixedNote), 41.0f);
         }
     }
     if (heavy) {
         v.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
-        v.set(pid::retrig(pid::RetrigSlot::Count), 4.0f);
-        v.set(pid::retrig(pid::RetrigSlot::OffsetBeats), 0.25f);
+        v.set(pid::retrig(pid::RetrigSlot::Count), level == 2 ? 8.0f : 4.0f);
+        v.set(pid::retrig(pid::RetrigSlot::OffsetBeats), level == 2 ? 1.0f / 32.0f : 0.25f);
     }
     v.set(pid::kDeclickMs, 5.0f);
     auto voice = std::make_unique<KickVoice>();
     voice->prepare(static_cast<double>(state.range(0)), 512, static_cast<km::dsp::RenderQuality>(state.range(1)));
     voice->setParams(v);
-    voice->noteOn(41, 100);
+    voice->setTempo(150.0);
+    voice->noteOn(busyNote(level, 0), 100);
     return voice;
 }
 } // namespace
@@ -417,7 +425,7 @@ constexpr int kQRef = static_cast<int>(km::dsp::RenderQuality::Reference);
 // core rendering: the cost of an ordinary retrigger (D-235).
 // Arg 2 (heavy, optional): all tonal layers repitched plus 4 punch retriggers (P3-DSP-021/022).
 static void BM_KickVoiceRetriggerBlock64(benchmark::State& state) {
-    auto voice = busyVoice(state, state.range(2) != 0);
+    auto voice = busyVoice(state, static_cast<int>(state.range(2)));
     std::vector<float> buf(64);
     voice->process(buf.data(), buf.size());
     const auto fadeBlocks = static_cast<int>(0.006 * static_cast<double>(state.range(0)) / 64.0) + 1; // 5 ms declick
@@ -440,13 +448,16 @@ BENCHMARK(BM_KickVoiceRetriggerBlock64)
 // when the next one arrives, so every core of the voice renders in every block (kNumCores = 3).
 // Arg 2 (heavy): all tonal layers repitched plus 4 punch retriggers, so each note-on also misses
 // the cache with the repitch and retrigger setup on every core (P3-DSP-021/022, D-248).
+// Arg 2 = 2: the gate patch of BM_KickVoiceWorstCase, a note-on on every block (750 per second at
+// 48 kHz). Reported, not gated: the 5% budget applies to musical use (D-248, BLOCKERS P4 note).
 static void BM_KickVoiceRetriggerStorm64(benchmark::State& state) {
-    auto voice = busyVoice(state, state.range(2) != 0);
+    const int level = static_cast<int>(state.range(2));
+    auto voice = busyVoice(state, level);
     std::vector<float> buf(64);
     voice->process(buf.data(), buf.size());
     int note = 0;
     for (auto _ : state) {
-        voice->noteOn(41 + (note++ % 12), 100);
+        voice->noteOn(busyNote(level, note++), 100);
         voice->process(buf.data(), buf.size());
         benchmark::DoNotOptimize(buf.data());
     }
@@ -454,11 +465,12 @@ static void BM_KickVoiceRetriggerStorm64(benchmark::State& state) {
 BENCHMARK(BM_KickVoiceRetriggerStorm64)
     ->Args({48000, kQLive, 0})->Args({48000, kQRef, 0})->Args({192000, kQLive, 0})->Args({192000, kQRef, 0})
     ->Args({48000, kQLive, 1})->Args({48000, kQRef, 1})->Args({192000, kQLive, 1})->Args({192000, kQRef, 1})
+    ->Args({48000, kQLive, 2})->Args({192000, kQLive, 2})
     ->Unit(benchmark::kMicrosecond);
 
 // A steady 64-sample block of a sounding voice (no note-on), for comparison.
 static void BM_KickVoiceBlock64(benchmark::State& state) {
-    auto voice = busyVoice(state, state.range(2) != 0);
+    auto voice = busyVoice(state, static_cast<int>(state.range(2)));
     std::vector<float> buf(64);
     std::size_t done = 0;
     const auto limit = static_cast<std::size_t>(1.5 * static_cast<double>(state.range(0)));
@@ -485,8 +497,12 @@ BENCHMARK(BM_KickVoiceBlock64)
 // every layer held, so up to 13 repitched instances overlap, plus a second core during the 5 ms
 // crossfade after each note-on. Args: sample rate, quality, host block size, note-on interval in
 // ms, retrigger offset in 1/32 beats, amp hold in ms (every layer), tempo in 1/10 BPM, amp decay
-// in ms (every layer; 0: the defaults), and the minimum peak load the configuration must reach in
-// repitch base samples per output sample (0: no check; see below).
+// in ms (every layer; 0: the defaults), the minimum peak load the configuration must reach in
+// repitch base samples per output sample (0: no check; see below), and the burst: note-ons on that
+// many consecutive blocks at the start of each interval (1: one note-on).
+// - Bursts of 2 and 3 note-ons (300 ms interval, the 1/32-beat patch, DSP review 1 of the port,
+//   D-248): two and three cores sound together with every repitched stream; gated at 5% like the
+//   others. A note-on on every block is BM_KickVoiceRetriggerStorm64 Arg 2, reported, not gated.
 // - Offset 1 (1/32 beat, 12.5 ms), hold 2000 ms: the hits share one render (D-084). Interval 53 ms
 //   is the review probe (a note-on every 2560 samples at 48 kHz, about 4 hits sounding); 300 ms lets
 //   all 8 hits sound for the last 200 ms of each interval (full overlap).
@@ -527,6 +543,7 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     const double bpm = 0.1 * static_cast<double>(state.range(6));
     const auto decayMs = static_cast<float>(state.range(7));
     const double minPeakLoad = static_cast<double>(state.range(8));
+    const auto burst = static_cast<std::size_t>(state.range(9));
     const auto blocksPerNote = std::max<std::size_t>(1, (interval + block / 2) / block);
     ParamValues p;
     for (auto l : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Rumble,
@@ -559,7 +576,7 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     std::int64_t windowBase = 0;
     std::size_t windowLen = 0;
     for (std::size_t b = 0; b < 2 * blocksPerNote; ++b) {
-        if (b % blocksPerNote == 0) {
+        if (b % blocksPerNote < burst) {
             voice->noteOn(65, 100);
             windowBase = voice->repitchBaseSamplesRendered();
             windowLen = 0;
@@ -589,7 +606,7 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     std::size_t b = 0;
     for (auto _ : state) {
         const auto t0 = km::bench::threadTicks();
-        if (b == 0) voice->noteOn(65, 100);
+        if (b < burst) voice->noteOn(65, 100);
         voice->process(buf.data(), block);
         const auto t1 = km::bench::threadTicks();
         benchmark::DoNotOptimize(buf.data());
@@ -618,15 +635,17 @@ static void BM_KickVoiceWorstCase(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_KickVoiceWorstCase)
-    ->ArgsProduct({{48000, 192000}, {kQLive}, {64, 128}, {53, 300}, {1}, {2000}, {1500}, {0}, {0}})
-    ->Args({48000, kQRef, 64, 300, 1, 2000, 1500, 0, 0})->Args({192000, kQRef, 64, 300, 1, 2000, 1500, 0, 0})
+    ->ArgsProduct({{48000, 192000}, {kQLive}, {64, 128}, {53, 300}, {1}, {2000}, {1500}, {0}, {0}, {1}})
+    ->Args({48000, kQRef, 64, 300, 1, 2000, 1500, 0, 0, 1})->Args({192000, kQRef, 64, 300, 1, 2000, 1500, 0, 0, 1})
     // Hits beyond the shared-hit history render themselves (D-110): 1/2 beat and 1 beat apart.
-    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {2400}, {16}, {4000}, {1500}, {0}, {0}})
-    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {3600}, {32}, {4000}, {1500}, {0}, {0}})
-    ->Args({192000, kQLive, 64, 2400, 16, 4000, 1500, 0, 0})->Args({192000, kQLive, 64, 3600, 32, 4000, 1500, 0, 0})
+    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {2400}, {16}, {4000}, {1500}, {0}, {0}, {1}})
+    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {3600}, {32}, {4000}, {1500}, {0}, {0}, {1}})
+    ->Args({192000, kQLive, 64, 2400, 16, 4000, 1500, 0, 0, 1})->Args({192000, kQLive, 64, 3600, 32, 4000, 1500, 0, 0, 1})
     // No hit can share: 1 beat at 43.9 BPM, maximum hold and decay on every layer, 13 streams
     // (26 base samples per output) at the peak (D-110, D-112).
-    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {12000}, {32}, {4000}, {439}, {8000}, {26}})
+    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {12000}, {32}, {4000}, {439}, {8000}, {26}, {1}})
+    // Bursts of 2 and 3 note-ons on consecutive blocks every 300 ms, the 1/32-beat patch (D-248).
+    ->ArgsProduct({{48000}, {kQLive}, {64, 128}, {300}, {1}, {2000}, {1500}, {0}, {0}, {2, 3}})
     ->Iterations(20000)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 // The same kick with the band-limited saw (P1-DSP-004): the worst oscillator case for a render.
