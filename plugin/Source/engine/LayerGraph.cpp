@@ -166,13 +166,13 @@ void walkShaper(const S& s, Walk& w, bool countIt) noexcept {
 }
 
 /// L1 norm (sum of |h[n]|) of a biquad's impulse response: the largest output peak for any input
-/// bounded by 1. The first kHead samples exactly, then a closed-form bound of the tail from the
+/// bounded by 1. The first kHead (32) samples exactly, then a closed-form bound of the tail from the
 /// poles: the free response of the recursion from the state at kHead. For complex poles r e^(+-jt)
 /// the tail is 2 Re(w p^n), at most 2 |w| / (1 - r); for real poles u1 p1^n + u2 p2^n, at most
 /// |u1| / (1 - |p1|) + |u2| / (1 - |p2|); always also at most (|y[m]| + |a2 y[m-1]|) times the L1
 /// norm of the all-pole response, which is at most 1 / ((1 - |p1|)(1 - |p2|)). The smaller is taken.
 double biquadL1(const dsp::RbjCoefs& c) noexcept {
-    constexpr int kHead = 128;
+    constexpr int kHead = 32;
     double s1 = 0.0, s2 = 0.0, sum = 0.0, y = 0.0, yPrev = 0.0;
     for (int n = 0; n < kHead; ++n) {
         const double x = n == 0 ? 1.0 : 0.0;
