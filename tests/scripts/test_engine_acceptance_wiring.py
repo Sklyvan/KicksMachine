@@ -27,7 +27,9 @@ def test_corpus_defines_and_render_cli_dependency():
 
 
 def _memcheck_block() -> str:
-    m = re.search(r"if\(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE\)(.*)", CMAKE, re.S)
+    m = re.search(
+        r"if\(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE\)(.*)", CMAKE, re.DOTALL
+    )
     assert m, "the memcheck guard is missing"
     return m.group(1)
 
@@ -39,7 +41,9 @@ def test_memcheck_only_on_linux_with_valgrind_and_no_sanitizer():
     # nothing of memcheck is registered outside the guard
     guard = CMAKE.index("if(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE)")
     pattern = r"(NAME memcheck|_name memcheck)"
-    assert len(re.findall(pattern, CMAKE)) == len(re.findall(pattern, CMAKE[guard:])) > 0
+    assert (
+        len(re.findall(pattern, CMAKE)) == len(re.findall(pattern, CMAKE[guard:])) > 0
+    )
 
 
 def test_memcheck_flags_label_and_cases():
@@ -49,8 +53,13 @@ def test_memcheck_flags_label_and_cases():
     assert "--errors-for-leak-kinds=none" in block
     assert 'LABELS "memcheck"' in block and "TIMEOUT 60" in block
     assert '"fast"' not in block
-    for case in ("all_layers_default:reference", "heavy_drive_chain:reference", "normalise_boost:reference",
-                 "silent_layers_off:reference", "heavy_drive_chain:live"):
+    for case in (
+        "all_layers_default:reference",
+        "heavy_drive_chain:reference",
+        "normalise_boost:reference",
+        "silent_layers_off:reference",
+        "heavy_drive_chain:live",
+    ):
         assert case in block, case
     assert "--note F1" in block
     assert "memcheck.selftest" in block and "WILL_FAIL TRUE" in block

@@ -27,14 +27,19 @@ FILES = {
 
 
 def _km_tests_sources() -> str:
-    m = re.search(r"add_executable\(km_tests\b(.*?)\n\)", CMAKE, re.S)
+    m = re.search(r"add_executable\(km_tests\b(.*?)\n\)", CMAKE, re.DOTALL)
     assert m, "add_executable(km_tests ...) not found"
     return m.group(1)
 
 
 def _fast_spec() -> str:
-    m = re.search(r'catch_discover_tests\(km_tests\s+TEST_SPEC\s+"([^"]*)"\s+PROPERTIES\s+LABELS\s+"fast"\s+DISCOVERY', CMAKE)
-    assert m, 'the catch_discover_tests(km_tests TEST_SPEC "..." PROPERTIES LABELS "fast") call not found'
+    m = re.search(
+        r'catch_discover_tests\(km_tests\s+TEST_SPEC\s+"([^"]*)"\s+PROPERTIES\s+LABELS\s+"fast"\s+DISCOVERY',
+        CMAKE,
+    )
+    assert m, (
+        'the catch_discover_tests(km_tests TEST_SPEC "..." PROPERTIES LABELS "fast") call not found'
+    )
     return m.group(1)
 
 
@@ -75,19 +80,21 @@ def test_block_independence_cases_are_fast_and_visible():
 
 def test_other_new_cases_are_fast_except_the_one_fuzz_case():
     fuzz = []
-    for f in FILES:
+    for f, feature in FILES.items():
         for name, tags in _cases(f):
             if "fuzz" in tags:
                 fuzz.append(name)
-                assert FILES[f] in tags
+                assert feature in tags
                 continue
-            assert "fast" in tags and FILES[f] in tags, (f, name)
+            assert "fast" in tags and feature in tags, (f, name)
             assert not (tags & FORBIDDEN_TAGS), (f, name, tags & FORBIDDEN_TAGS)
     assert len(fuzz) == 1, fuzz
 
 
 def test_block_independence_covers_the_nine_sizes_of_the_acceptance_text():
-    text = (REPO / "tests" / "unit" / "test_block_independence.cpp").read_text(encoding="utf-8")
+    text = (REPO / "tests" / "unit" / "test_block_independence.cpp").read_text(
+        encoding="utf-8"
+    )
     m = re.search(r"kSizes\{([^}]*)\}", text)
     assert m
     sizes = [int(s) for s in m.group(1).split(",")]
