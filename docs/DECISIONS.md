@@ -1956,6 +1956,11 @@ Format: decision, alternatives, why, how to revert. Newest last.
   - In the renderer, it would break the bit-equal last sample against `processTimbre()` that this round asks for (`asym_diode_dc` ends on -0.0f).
   - In the voice's end fade, it is one op on the audio thread but changes voice bits that `layer_graph_default_voice.json` hashes on the generating build.
   - Left for a decision with the next voice golden regeneration.
+- **Live DC flag strengthened (review round 3, PR #40):** `[!shouldfail]` needs only one failing check, so a flag over all 114 combinations would stop guarding the 93 that pass. The file now has two cases:
+  - A strict case, `[p4-eng-001][fast]` with no may-fail tag, on every corpus entry, note and quality that passes today (93, and any real preset added later by default).
+  - The `[!shouldfail]` case on only the 21 combinations that fail today, listed by fixture, note and quality: `asym_diode_dc`, `effects_all_on` and `reverb_fdn_long` at F1 and C2, and `heavy_drive_chain` at C2, each at Eco, Live and LiveHq.
+  - A guard checks that the list names real corpus combinations and that the two cases cover the corpus times notes times qualities.
+  The threshold is unchanged. This is a strengthening.
 - **Review round 2 (PR #40), no sound change:**
   - Allocation (finding A): the undo copy `kept` is reserved for the whole scratch next to `scratch.resize(total)`. A kick over 2 s used to allocate on its first DC pass. The allocation case now renders a clean 4 s kick, then a 4 s `asym_diode_dc`-like kick at C1 and -6 dBTP that takes a pass, on the same renderer: 0 allocations. It showed 1 on c64fbb4.
   - Test power (finding B): the pass loop moved to `engine/DcPasses.h` (`dcpass::run`, the limiter step as a callable), so a stub limiter drives the undo branch, which no legal render reaches. Tests: a pass that makes DC worse is undone bit for bit and not counted; the gate is pinned by `asym_diode_dc` F1 at -0.1 dBTP (3.07e-4 after the first limiter, 1 pass, under 1e-6 delivered); `dcPasses` is asserted in every new case and carried by the chain oracle.
