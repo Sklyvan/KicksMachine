@@ -81,18 +81,20 @@ def probe_kick(
     f_end: float = 55.0,
     punch_ms: float = BOUNDARY_MS,
     lead_ms: float = 10.0,
+    phase0: float = 0.0,
 ) -> np.ndarray:
     """Kick with a 10 ms noise tok and a punch/tail boundary at ``punch_ms``, at any rate.
 
     The pitch falls from 220 Hz to ``f_end`` (log: linear in semitones; lin: linear in Hz) and holds
     from ``punch_ms`` on. ``mode="slope"``: the punch decays with ``tau_punch`` and the tail with
     ``tau_tail`` from the level reached; ``mode="step"``: a flat punch that steps by ``step_db``.
+    ``phase0`` is the phase of the body at the first sample.
     """
     n = int(0.7 * sr)
     ms = np.arange(n) / sr * 1000.0
     u = np.clip(ms / punch_ms, 0.0, 1.0)
     freq = 220.0 * (f_end / 220.0) ** u if ramp == "log" else 220.0 + (f_end - 220.0) * u
-    phase = 2 * np.pi * np.cumsum(freq) / sr
+    phase = phase0 + 2 * np.pi * np.cumsum(freq) / sr
     if mode == "slope":
         amp = np.where(
             ms < punch_ms,
@@ -321,19 +323,26 @@ def test_settle_time_refuses_a_track_with_a_stray_pair_of_crossings() -> None:
     assert np.isnan(segment.settle_time(t2, d2, 2))
 
 
-def test_a_fine_scan_minimum_on_the_edge_of_the_scan_is_not_sharp() -> None:
+def test_a_fine_scan_minimum_on_the_edge_of_the_scan_is_not_sharp(monkeypatch: pytest.MonkeyPatch) -> None:
     """A stray crossing pair late in the track misleads the coarse scan; the edge answer must not count.
 
     -60 dBFS noise (the grid's seed) on a slowly decaying h2loud kick at 44.1 kHz puts a stray pair
     of crossings near 475 ms. The coarse scan of the raw crossings then lands near 158 ms, the fine
-    scan (25 ms either side) cannot reach 120 ms and its best break is its first one.
+    scan (25 ms either side) cannot reach 120 ms and its best break is its first one. With a single
+    fine scan that edge answer must have an infinite width; the rescans of D-274 then reach the true
+    break, which must be sharp.
     """
     sr = 44100
     x = grid_kick(sr, "h2loud", "lin", "step_0db", "noise_-60dbfs")
     t, d = _crossings(x, sr)
-    when, _, _, _, width = segment._fit_sweep_end(t, d, 4)
+    with monkeypatch.context() as patch:
+        patch.setattr(segment, "SWEEP_FINE_RECENTRE", 1)
+        when, _, _, _, width = segment._fit_sweep_end(t, d, 4)
     assert abs(when - BOUNDARY_MS) > TOL_MS
     assert width == np.inf
+    when, _, _, _, width = segment._fit_sweep_end(t, d, 4)
+    assert when == pytest.approx(BOUNDARY_MS, abs=TOL_MS)
+    assert width <= segment.SWEEP_MAX_WIDTH_MS
     assert segment.segment(x, sr).boundary_ms == pytest.approx(BOUNDARY_MS, abs=TOL_MS)
 
 
@@ -376,3 +385,86 @@ def test_pattern_and_settle_helpers_on_empty_and_tiny_tracks() -> None:
     t = np.array([20.0, 30.0, 40.0])
     assert np.isnan(segment.settle_time(t, np.array([1.0, -1.0, 1.0]), 4))
     assert segment.segment(np.zeros(48000), 48000).boundary_source in {"flux_knee", "knee", "level_drop"}
+
+
+# --------------------------------------------------------------------------- noise seeds and start phases
+# PR #41 evaluation round 1: the grid above uses one noise realisation (seed 7) and start phase 0. The
+# asym body with a punch decaying at tau 80 ms read 18.7 ms under other seeds and phases (D-274).
+
+START_PHASES = [0.0, 0.5, 1.6, 2.7, 3.8, 4.9, 6.0]
+NOISE_SEEDS = range(30)
+
+
+def noisy_kick(sr: int, body: str, ramp: str, mode: str, seed: int, phase0: float) -> np.ndarray:
+    """A grid kick at start phase ``phase0`` with -60 dBFS Gaussian noise of ``seed``."""
+    x = probe_kick(sr, body, ramp, phase0=phase0, **MODES[mode])
+    return x + 1e-3 * np.random.default_rng(seed).standard_normal(len(x))
+
+
+def _check_noisy(sr: int, body: str, ramp: str, mode: str, seed: int, phase0: float) -> None:
+    seg = segment.segment(noisy_kick(sr, body, ramp, mode, seed, phase0), sr)
+    assert seg.boundary_ms == pytest.approx(BOUNDARY_MS, abs=TOL_MS)
+
+
+@pytest.mark.parametrize("phase0", START_PHASES)
+@pytest.mark.parametrize("seed", NOISE_SEEDS)
+def test_asym_slow_punch_under_noise_for_30_seeds_and_7_start_phases(seed: int, phase0: float) -> None:
+    """Acceptance family of the evaluator's miss: asym, log ramp, punch tau 80 ms, -60 dBFS, 48 kHz."""
+    _check_noisy(48000, "asym", "log", "slope_tau80", seed, phase0)
+
+
+NOISY_FULL = [
+    (sr, body, ramp, mode, seed, START_PHASES[seed % 7])
+    for sr, body, ramp, mode, seed in itertools.product(RATES, BODIES, RAMPS, MODES, NOISE_SEEDS)
+]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("sr", "body", "ramp", "mode", "seed", "phase0"), NOISY_FULL)
+def test_noise_family_of_the_grid_for_30_seeds_across_7_start_phases(
+    sr: int, body: str, ramp: str, mode: str, seed: int, phase0: float
+) -> None:
+    """Every rate, body, ramp and mode at -60 dBFS: 30 noise seeds, start phases cycling over 7."""
+    _check_noisy(sr, body, ramp, mode, seed, phase0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("sr", "body", "ramp", "mode", "perturbation"), FULL_GRID)
+def test_boundary_full_grid_at_a_start_phase_per_probe(
+    sr: int, body: str, ramp: str, mode: str, perturbation: str
+) -> None:
+    """The 2016-probe grid with the body starting at one of 7 phases (boundary only, see BLOCKERS NOTE)."""
+    index = FULL_GRID.index((sr, body, ramp, mode, perturbation))
+    f_end = {"tail_45hz": 45.0, "tail_65hz": 65.0}.get(perturbation, 55.0)
+    x = probe_kick(sr, body, ramp, f_end=f_end, phase0=START_PHASES[index % 7], **MODES[mode])
+    if perturbation == "noise_-60dbfs":
+        x = x + 1e-3 * np.random.default_rng(index).standard_normal(len(x))
+    elif perturbation == "dc_0.01":
+        x = x + 0.01
+    elif perturbation == "one_nan":
+        x = x.copy()
+        x[int(0.25 * sr)] = np.nan
+    assert segment.segment(x, sr).boundary_ms == pytest.approx(BOUNDARY_MS, abs=TOL_MS)
+
+
+def test_a_misled_coarse_scan_is_rescanned_around_the_fine_answer() -> None:
+    """A stray pair near 491 ms sends the coarse scan to 153 ms; the fine scan (128 to 178 ms) then put a
+    clean-looking kink at 129.2 ms, 1 ms inside its edge. Scanning again around it finds 120 ms (D-274)."""
+    sr = 48000
+    x = probe_kick(sr, "asym", "lin", mode="step", step_db=0.0, phase0=0.5, lead_ms=7.0)
+    x = x + 1e-3 * np.random.default_rng(2).standard_normal(len(x))
+    assert segment.segment(x, sr).boundary_ms == pytest.approx(BOUNDARY_MS, abs=TOL_MS)
+
+
+def test_a_pattern_holds_under_noise_jitter_but_not_when_it_is_the_wrong_one() -> None:
+    """Noise at the quiet end jitters crossings by a few hundredths of a radian; a wrong pattern leaves
+    far more, which the pattern twice as long removes (D-274)."""
+    x = noisy_kick(48000, "asym", "log", "slope_tau80", 18, 0.0)
+    xs = segment.sanitise(x, 48000)
+    on = segment.find_onset(xs)
+    t, d = segment._zero_crossings(segment.limited_track(xs[on : on + int(0.53 * 48000)], 48000), 48000)
+    keep = (t >= 16.0) & (t <= 500.0)
+    assert segment.pattern_holds(t[keep], d[keep], 2)
+    t, d = _crossings(probe_kick(48000, "h2loud"), 48000)
+    assert not segment.pattern_holds(t, d, 2)
+    assert segment.pattern_holds(t, d, 4)

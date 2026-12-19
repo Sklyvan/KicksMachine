@@ -66,6 +66,7 @@ SWEEP_CAPTURE_WIN_MS = 50.0  # window of the spread of the limited track: a cycl
 SWEEP_CAPTURE_MIN = 0.7  # spread below which the limiter is not held by a tone (tone 0.95, noise 0.1)
 SWEEP_PERIODS = (2, 4, 6)  # crossing patterns tried in turn: 2, 4 and 6 crossings per cycle (D-270)
 SWEEP_PERIOD_GAIN = 0.5  # a longer pattern replaces a shorter one only when it halves the phase error
+SWEEP_FINE_RECENTRE = 3  # fine scans, each centred on the last answer while it sits near an edge
 SETTLE_SEMITONES = 1.0  # a sweep has settled once it stays within one semitone of its end (as the pitch)
 SETTLE_MIN_DROP = 2.0  # semitones the track must fall from its start for a settle time to exist
 SETTLE_END_MS = 60.0  # the end pitch is the median over this last stretch of the track
@@ -519,7 +520,7 @@ def sweep_end(x: np.ndarray, sr: int, onset: int, t_lo_ms: float, t_hi_ms: float
             if keep.sum() > t_end_ms - t_lo_ms:
                 continue  # more than 500 crossings per second on average: not the track of a kick body
             tk, dk = t[keep], direction[keep]
-            if period > 2 and _end_pattern_rms(tk, dk, 2) <= SETTLE_PATTERN_RAD:
+            if period > 2 and pattern_holds(tk, dk, 2):
                 continue  # these crossings already repeat every 2: a longer pattern adds only terms
             when, clarity, fit_rms, track_rms, width = _fit_sweep_end(tk, dk, period)
             clear = _is_clear(when, clarity, fit_rms, min_clarity) and width <= SWEEP_MAX_WIDTH_MS
@@ -563,6 +564,21 @@ def _end_pattern_rms(t: np.ndarray, direction: np.ndarray, period: int) -> float
     return float(np.sqrt(np.mean((phase - basis @ coef) ** 2)))
 
 
+def pattern_holds(t: np.ndarray, direction: np.ndarray, period: int) -> bool:
+    """Whether the crossings at the end of a track repeat every ``period`` (D-274).
+
+    A wrong pattern leaves a phase error of 0.2 to 0.4 rad that a pattern twice as long removes
+    (0.36 rad to none for a second harmonic 6 dB above the fundamental read with a pattern of 2).
+    Noise jitters the crossings of a quiet tail by a few hundredths of a radian, and a longer
+    pattern does not remove that. So a pattern holds when its error is at most 0.03 rad, or at most
+    0.1 rad and not halved by the pattern of twice its length.
+    """
+    rms = _end_pattern_rms(t, direction, period)
+    if rms <= SETTLE_PATTERN_RAD:
+        return True
+    return bool(rms <= SWEEP_FIT_RAD and rms < _end_pattern_rms(t, direction, 2 * period) / SWEEP_PERIOD_GAIN)
+
+
 def settle_time(t: np.ndarray, direction: np.ndarray, period: int) -> float:
     """Time at which a falling crossing track settles within one semitone of its end.
 
@@ -575,8 +591,8 @@ def settle_time(t: np.ndarray, direction: np.ndarray, period: int) -> float:
     sweep that ends without a kink (an exponential fall), which :func:`sweep_end` cannot place; it
     needs no level and so does not move with a tremolo.
 
-    The track is only used when ``period`` is its pattern (see :func:`_end_pattern_rms`, at most
-    0.03 rad) and when it has no stray crossing: a pair of crossings added by noise cuts the spans
+    The track is only used when ``period`` is its pattern (see :func:`pattern_holds`) and when it
+    has no stray crossing: a pair of crossings added by noise cuts the spans
     that contain it by a fraction of a cycle, while a sweep changes them smoothly, so no span may
     differ from the running median of its neighbours by more than 10 percent.
 
@@ -595,7 +611,7 @@ def settle_time(t: np.ndarray, direction: np.ndarray, period: int) -> float:
         Settle time in ms, or NaN when the track is not clean, falls by less than two semitones,
         does not start above that, or has not settled 60 ms before its end.
     """
-    if len(t) < 3 * period + 3 or _end_pattern_rms(t, direction, period) > SETTLE_PATTERN_RAD:
+    if len(t) < 3 * period + 3 or not pattern_holds(t, direction, period):
         return float("nan")
     raw = t[period:] - t[:-period]
     mid = 0.5 * (t[period:] + t[:-period])
@@ -773,10 +789,11 @@ def _fit_sweep_end(
     the distance from the answer to the furthest break whose squared error is within the 3 sigma
     band of the smallest one (``1 + 9 / degrees of freedom`` times it). With phase noise the
     flexible sweep model fits a break one cycle late nearly as well, and the width is then about
-    a cycle; a clean kink has a width under a millisecond. A minimum on the first or last break of
-    the fine scan has an infinite width: the true minimum lies outside, where a stray crossing far
-    from the sweep end has sent the coarse scan. ``period`` is the length of the crossing pattern
-    (see :func:`_phase_kink_sse`).
+    a cycle; a clean kink has a width under a millisecond. A stray crossing far from the sweep end
+    can send the coarse scan tens of milliseconds away, so a fine answer within 5 ms of an edge of
+    its scan is scanned again around itself (up to three scans); a minimum still on the first or
+    last break has an infinite width: the true minimum lies outside. ``period`` is the length of the
+    crossing pattern (see :func:`_phase_kink_sse`).
     """
     none = (float("nan"), 0.0, float("nan"), float("nan"), float("inf"))
     if len(t) < SWEEP_MIN_CROSSINGS:
@@ -787,15 +804,23 @@ def _fit_sweep_end(
     sse, _ = _phase_kink_sse(t, direction, grid, SWEEP_COARSE_ORDER, 100.0, period)
     coarse = float(grid[int(np.argmin(sse))])
     track_rms = float(np.sqrt(sse.min() / len(t)))
-    local = (t >= coarse - SWEEP_FINE_PRE_MS) & (t <= coarse + SWEEP_FINE_POST_MS)
-    tl, dl = t[local], direction[local]
-    if len(tl) < SWEEP_MIN_CROSSINGS:
-        return none
-    fine = np.arange(max(coarse - SWEEP_FINE_SPAN_MS, tl[2]), min(coarse + SWEEP_FINE_SPAN_MS, tl[-3]), 0.5)
-    if len(fine) == 0:
-        return none
-    sse, _ = _phase_kink_sse(tl, dl, fine, SWEEP_FINE_ORDER, 50.0, period)
-    k = int(np.argmin(sse))
+    centre = coarse
+    for _ in range(SWEEP_FINE_RECENTRE):
+        local = (t >= centre - SWEEP_FINE_PRE_MS) & (t <= centre + SWEEP_FINE_POST_MS)
+        tl, dl = t[local], direction[local]
+        if len(tl) < SWEEP_MIN_CROSSINGS:
+            return none
+        fine = np.arange(
+            max(centre - SWEEP_FINE_SPAN_MS, tl[2]), min(centre + SWEEP_FINE_SPAN_MS, tl[-3]), 0.5
+        )
+        if len(fine) == 0:
+            return none
+        sse, _ = _phase_kink_sse(tl, dl, fine, SWEEP_FINE_ORDER, 50.0, period)
+        k = int(np.argmin(sse))
+        near_edge = min(fine[k] - fine[0], fine[-1] - fine[k]) < SWEEP_MAX_WIDTH_MS
+        if not near_edge or abs(fine[k] - centre) < 0.5:
+            break
+        centre = float(fine[k])  # the coarse scan was misled: scan again around the fine answer (D-274)
     fit_rms = float(np.sqrt(sse[k] / len(tl)))
     # pattern offsets, slope, sweep terms and the break
     dof = max(len(tl) - (2 + period + SWEEP_FINE_ORDER), 1)
