@@ -146,7 +146,8 @@ TEST_CASE("the live voice path keeps the invariants", "[p1-eng-008][fast][invari
                 INFO("L=" << L << " peak=" << peak << " dc=" << dc << " tailRms=" << s.finalWindowRmsDb << " tailPeak=" << s.peakDb);
                 CHECK(inv::allFinite(x));
                 CHECK(peak <= static_cast<double>(km::engine::kSafetyCeiling)); // runaway guard, legal settings may exceed 1.0
-                CHECK(dc < inv::kDcLimit * std::max(1.0, peak));
+                // The DC assertion of this path moved, unchanged, to the P4-ENG-001 case in
+                // test_live_voice_dc_p4.cpp ([!shouldfail], Joan approved 2026-12-19, D-265).
                 CHECK(s.ok());
                 if (e.silentByDesign()) CHECK(peak == 0.0);
                 else CHECK(peak > 1e-3);

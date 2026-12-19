@@ -4,6 +4,7 @@
 
 #include "dsp/Denormals.h"
 #include "dsp/WindowedDc.h"
+#include "engine/DcPasses.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 
 #include <algorithm>
@@ -18,13 +19,9 @@ constexpr std::uint32_t kOutTargetLufsSlot = 2;
 /// Internal block of the voice, meter and limiter preparation (any n is accepted by each).
 constexpr int kPrepareBlock = 512;
 /// Scratch reserved at prepare(): a 2 s kick, the default length, plus the limiter latency once per
-/// limiter pass (1 + kDcPasses, D-265).
+/// limiter pass (1 + dcpass::kMaxPasses, D-265).
 constexpr double kReserveSeconds = 2.0;
-/// D-265: at most this many post-limiter DC passes (WindowedDc removal, then the limiter again),
-/// run only while the D-260 reading of the limited kick is at or above kDcTarget, and kept only when
-/// they lower it.
-constexpr int kDcPasses = 3;
-constexpr double kDcTarget = 2.5e-4;
+constexpr int kDcPasses = dcpass::kMaxPasses; ///< D-265 step 4b, engine/DcPasses.h
 
 bool rateSupported(double sr) noexcept { return sr >= 44100.0 && sr <= 384000.0; } // NaN fails both (D-257)
 
@@ -97,6 +94,9 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
     const auto lat = static_cast<std::size_t>(latency);
     const std::size_t total = n + (1 + kDcPasses) * lat;
     m.scratch.resize(total);
+    // The undo copy of the D-265 DC passes grows with the scratch, never inside a pass (review
+    // round 2 of PR #40, finding A: a kick over 2 s allocated on its first pass).
+    if (m.kept.capacity() < total) m.kept.reserve(total);
     std::fill(m.scratch.begin(), m.scratch.end(), 0.0f);
     float* const w = m.scratch.data();
     Impl::inChunks(total, chunk, [&](std::size_t i, std::size_t k) { voice.processTimbre(w + i, k); });
@@ -139,31 +139,23 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
 
     // 4b. DC after the limiter (D-265). Where the limiter reduces gain, its gain riding on an
     // asymmetric waveform makes DC again (heavy_drive_chain: up to 3.6e-3 after 1b). Read it as the
-    // contract does (D-260, dsp::WindowedDc) on the limited kick; only at kDcTarget or above, remove
+    // contract does (D-260, dsp::WindowedDc) on the limited kick; only at dcpass::kTarget or above, remove
     // exactly that reading with a smooth window shaped correction (no fundamental in it) and run the
     // limiter again from reset, so it stays last and the ceiling holds. A pass is kept only when it
     // lowers the reading, otherwise the kick before it is restored and the passes end. A render whose
     // limiter does not reduce gain, or whose reading is under the target, is the single limiter's.
     // The correction lives at the output's scale, so it also works when the input was 1e17.
-    if (reductionDb > 0.0) {
-        double dc = dsp::WindowedDc::read(w + start, n, m.sr);
-        for (int pass = 0; pass < kDcPasses && std::abs(dc) >= kDcTarget; ++pass) {
-            m.kept.assign(w + start, w + start + n); // within the reserved capacity (scratch rule)
-            dsp::WindowedDc::remove(w + start, n, m.sr, endFade, dc);
-            m.limiter.reset();
-            m.limiter.setCeilingDb(rep.ceilingDb);
-            Impl::inChunks(total - start, chunk, [&](std::size_t i, std::size_t k) { m.limiter.process(w + start + i, k); });
-            const double next = dsp::WindowedDc::read(w + start + lat, n, m.sr);
-            if (!(std::abs(next) < std::abs(dc))) { // not lowered: keep the kick before this pass
-                std::copy(m.kept.begin(), m.kept.end(), w + start);
-                break;
-            }
-            reductionDb = std::max(reductionDb, m.limiter.maxGainReductionDb());
-            start += lat;
-            dc = next;
-            ++rep.dcPasses;
-        }
-    }
+    // The loop is dcpass::run (engine/DcPasses.h), given the real limiter step; `kept` has capacity
+    // for the whole scratch (reserved above), so a pass never allocates.
+    const dcpass::Result dcr = dcpass::run(w, start, n, lat, m.sr, endFade, reductionDb, m.kept, [&](std::size_t from) {
+        m.limiter.reset();
+        m.limiter.setCeilingDb(rep.ceilingDb);
+        Impl::inChunks(total - from, chunk, [&](std::size_t i, std::size_t k) { m.limiter.process(w + from + i, k); });
+        return m.limiter.maxGainReductionDb();
+    });
+    start = dcr.start;
+    reductionDb = dcr.reductionDb;
+    rep.dcPasses = dcr.passes;
     rep.maxGainReductionDb = std::min(reductionDb, RenderReport::kMaxReportedReductionDb);
 
     // 5. Drop the limiter latency: the onset is on sample 0, like the bare voice's.

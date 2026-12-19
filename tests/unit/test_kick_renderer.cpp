@@ -409,6 +409,7 @@ double shortTermLufs(const std::vector<float>& x, double sr) {
 struct Oracle {
     std::vector<float> x;
     double measuredLufs = km::dsp::LoudnessMeter::kFloorLufs, gainDb = 0.0, reductionDb = 0.0;
+    int dcPasses = 0; ///< D-265 DC passes kept
 };
 
 /// The chain of the contract written out with the public blocks, from the voice at `quality`.
@@ -480,6 +481,7 @@ Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double 
                 }
                 reduction = std::max(reduction, lim.maxGainReductionDb());
                 limiterLatency += static_cast<std::size_t>(lat);
+                ++o.dcPasses;
                 dc = next;
             }
         }
@@ -676,6 +678,7 @@ TEST_CASE("the output is the voice at Reference quality through normaliser, play
         CHECK(got.r.measuredLufs == want.measuredLufs);
         CHECK(got.r.normaliserGainDb == want.gainDb);
         CHECK(got.r.maxGainReductionDb == want.reductionDb);
+        CHECK(got.r.dcPasses == want.dcPasses);
         CHECK(got.r.normalised == v.getBool(pid::fx(pid::Fx::Output, pid::kFxEnabled)));
 
         // Controls: every part of the chain is needed, so each wrong version differs.
@@ -1088,6 +1091,38 @@ TEST_CASE("after a first render a renderer allocates nothing for an equal or sho
     CHECK(allOk);
     CHECK(after - before == 0);
     CHECK(sameBits(out, ref)); // and the last one is the render it should be
+    // Review round 2 of PR #40, finding A: a kick longer than the 2 s reserve that takes a D-265 DC
+    // pass, after a render of the same length that takes none, allocates nothing either (the pass
+    // keeps a copy of the kick to undo it; that copy grows with the scratch).
+    {
+        const KVs longKick{num("voice.length", 4.0), on("tok.enabled"), on("tick.enabled", false), on("punch.enabled"),
+                           on("tail.enabled", false), on("rumble.enabled", false), on("noise.enabled", false)};
+        const ParamValues clean = valuesOf(cat(longKick, {num("tok.ampDecay", 4000.0), num("punch.ampDecay", 4000.0)}));
+        const ParamValues dcKick = valuesOf(cat(longKick, {num("tok.ampDecay", 4000.0), num("punch.ampDecay", 4000.0),
+                                                           on("shpA.enabled"), str("shpA.route", "punch"), num("shpA.position", 0.0),
+                                                           str("shpA.type", "diode"), num("shpA.drive", 30.0), num("shpA.bias", 0.7),
+                                                           on("shpB.enabled"), str("shpB.route", "bus"), num("shpB.position", 0.0),
+                                                           str("shpB.type", "hard"), num("shpB.drive", 12.0)}));
+        ReferenceRenderer fresh;
+        RenderOptions lo;
+        lo.ceilingDb = -6.0;
+        RenderReport cleanRep, dcRep;
+        REQUIRE(fresh.render(clean, RenderRequest{24, 127, 150.0, 48000.0}, out, &cleanRep, lo));
+        REQUIRE(cleanRep.lengthSamples == 192000);
+        REQUIRE(cleanRep.dcPasses == 0);
+        long b = 0, a = 0;
+        bool ok = true;
+        {
+            b = km::test::audioThreadAllocations();
+            const km::test::AudioThreadScope scope;
+            ok = fresh.render(dcKick, RenderRequest{24, 127, 150.0, 48000.0}, out, &dcRep, lo);
+            a = km::test::audioThreadAllocations();
+        }
+        CHECK(ok);
+        CHECK(dcRep.lengthSamples == 192000);
+        CHECK(dcRep.dcPasses >= 1); // precondition: the pass that keeps a copy ran
+        CHECK(a - b == 0);
+    }
     // Control: the counter counts (an allocation inside the scope is seen).
     {
         long b = 0, a = 0;
