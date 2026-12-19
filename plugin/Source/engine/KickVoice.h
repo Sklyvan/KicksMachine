@@ -121,6 +121,10 @@ public:
     void process(float* out, std::size_t n) noexcept KM_REALTIME;
 
     [[nodiscard]] float playbackGain() const noexcept { return playbackGain_; }
+    /// Length of the current note in samples as noteOn computed it: voice.length extended by
+    /// beat-held layer envelopes and retrigger hits (the output after it is silence). 0 before the
+    /// first noteOn. Read-only; the reference renderer sizes its render with it (P1-ENG-004).
+    [[nodiscard]] std::int64_t lengthSamples() const noexcept { return cores_[cur_].lengthSamples; }
     [[nodiscard]] int timbreBucket() const noexcept { return bucket_; }
     /// True while the current note sounds or an older one is still fading out.
     [[nodiscard]] bool isActive() const noexcept {

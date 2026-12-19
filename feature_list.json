@@ -1034,7 +1034,7 @@
         "tests/unit/test_kick_renderer.cpp: two runs are bit-identical",
         "Rendering with host blocks of 32 and 1024 yields bit-identical output"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-005",
