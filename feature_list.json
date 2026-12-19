@@ -1430,7 +1430,7 @@
         "Synthetic kick with known 10 ms tok and 120 ms punch boundary recovered within 5 ms",
         "Hard-cut gate classified as hard cut and natural decay as natural on two fixtures"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-014",
