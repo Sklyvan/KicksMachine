@@ -109,8 +109,14 @@ target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_T
 # Long numerical grids carry the Catch tag [slow] and the ctest label "slow" (D-175): too slow for an
 # unoptimised Debug build; every CI job without a label filter runs them.
 catch_discover_tests(km_tests
-    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
+    TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]~[fuzz]~[threads]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+# Tests that start a thread to exchange data with the audio thread carry the Catch tag [threads] and the
+# extra ctest label "threads" (D-301): the TSan job runs `ctest -L threads` only. They stay "fast" too.
+catch_discover_tests(km_tests
+    TEST_SPEC "[threads]~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
+    PROPERTIES LABELS "fast;threads"
     DISCOVERY_MODE PRE_TEST)
 catch_discover_tests(km_tests
     TEST_SPEC "[timing]"
