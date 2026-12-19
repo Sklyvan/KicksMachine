@@ -387,7 +387,7 @@
         "pytest in tests/scripts plants each violation type in a temp repo and the scan exits nonzero for every one",
         "python scripts/privacy_scan.py --all exits 0 on the repo"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-003",
