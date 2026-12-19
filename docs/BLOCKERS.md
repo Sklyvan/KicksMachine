@@ -229,7 +229,8 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Notch and band-pass bell types pass through (reserved, `kIssueReservedBlock`), as do vocoder, formant, multiband and transient. The fitter must hold these at their defaults until their mapping lands.
 
 
-## BLOCKED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)
+## RESOLVED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)
+- **Resolved for the rendered products by D-265 (option A):** an offline zero-phase 12 Hz subsonic removal in `ReferenceRenderer`, before the normaliser and after the limiter where it reduced gain. Worst DC 3.4e-4 over the 19 fixtures, products A and B, 44.1 to 192 kHz; the fuzz case passes. The live voice keeps the defect: see BLOCKED P4-ENG-001 below. History below.
 - **What fails:** "DC after 100 ms below 1e-3" (D-260, Blackman-Harris weighted mean from 100 ms to L) on the delivered and cached kick and on the live voice: `asym_diode_dc` 0.024 to 0.029 (every note, 44.1 to 96 kHz), `effects_all_on` 0.0016 to 0.0122, `reverb_fdn_long` 0.006 to 0.014, `heavy_drive_chain` 0.0011 to 0.0077, `retrig_hits_repitch` 0.0013 (A1) and 0.0024 (C2 at 60 BPM), fuzz seed 1 iteration 3 0.0021. The live voice reads the same values (it is the same voice before the limiter).
 - **The meter is sound:** decaying sines fitted to each failing tail (43.6 to 98 Hz, the measured decay) read at most 2.4e-5; each render high-passed at 25 Hz (zero phase) reads at most 2.3e-4. The readings are real content below about 13 Hz (4 / T).
 - **Cause (taps before and after the voice's DC blocker and bus clipper, F1 to G2):** the bus clipper (tanh, default +6 dB, ceiling -1 dB) is the main source. Its input after the 7 Hz blocker reads 1.9e-5 to 2.3e-3 (5.1e-3 on `effects_all_on` F1, the phaser below); its output reads 1.3e-3 to 0.030, and an ideal `0.891 tanh(2 x)` on the same input reproduces the output DC to 3 digits (0.02937 against 0.02934 on `asym_diode_dc` F1). A symmetric clipper fed a fundamental with its second harmonic makes a constant cubic term, (3/4) a^2 b cos(phi), that follows the envelope (on `asym_diode_dc` it rises from 0.004 at 100 ms to 0.05 at 300 ms). Second source: the phaser of `effects_all_on` (resonance 0.95, 12 stages, 1 Hz loop high-pass, D-058) rings near 5 Hz at up to 0.15 before the clipper (5e-3 on its own at F1; disabling it cuts content below 15 Hz from 0.099 to 0.011 RMS). `asym_diode_dc`'s `shpA.bias` is inert (NOTE P6 above): the fixture's DC comes from the diode's shape, not its bias.
@@ -240,3 +241,22 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - C. Keep the voice as it is and state the DC rule for the signal before the final clipper (BRIEF 6.3 wording): a contract change (test-engineer and planner), not an engine fix.
   - Separately, the phaser's near-5 Hz resonance is a P3 phaser defect worth fixing at its cause (a steeper loop high-pass or a high-pass at its output), whatever is chosen above.
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
+
+## BLOCKED P4-ENG-001 live voice DC after the bus clipper
+- **What fails:** "the live voice path keeps the invariants" (`tests/unit/test_render_invariants.cpp`, P1-ENG-008 file), on its DC check only (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
+  - `asym_diode_dc` 0.026 to 0.029;
+  - `effects_all_on` 4.3e-3 (F1) and 1.2e-2 (C2);
+  - `heavy_drive_chain` 7.3e-3 (C2);
+  - `reverb_fdn_long` 6.0e-3.
+  Every other live invariant passes. The rendered products pass since D-265.
+- **Causes:**
+  - Bus clipper intermodulation: tanh, default +6 dB, ceiling -1 dB. A fundamental with its second harmonic gives a constant cubic term (3/4) a^2 b cos(phi) that follows the envelope; an ideal `0.891 tanh(2 x)` reproduces the output DC to 3 digits.
+  - Phaser ringing: resonance 0.95, 12 stages, 1 Hz loop high-pass (D-058). It rings near 5 Hz at up to 0.15 before the clipper.
+  - Both come after the voice's one-pole DC blocker.
+- **Rejected filters (BLOCKERS P1-ENG-008 history):**
+  - A one-pole 5, 7 or 10 Hz blocker after the clipper: worst 1.1e-3 to 3.8e-3, and its recovery tail worsens `retrig_hits_repitch`.
+  - A third-order Butterworth high-pass at 15 Hz: voice DC 6.1e-4, but its 40 to 70 degree phase at the fundamental tilts clipped flat tops (peaks 0.89 to 1.42, 2.06 on `heavy_drive_chain`).
+  - Second and fourth-order 10 to 20 Hz variants: the same peak rise.
+  - The zero-phase filter of D-265 cannot run in a voice: it reads the whole kick.
+- **Option B (open):** a causal 15 Hz high-pass in the voice plus headroom for its overshoot before the bus clipper's ceiling (a lower clip ceiling or an output trim). It passes the live voice but changes the waveform of every clipped kick, and live and reference then differ by the D-265 baseline. Fixing the phaser at its cause (a steeper loop high-pass or a high-pass at its output) removes the `effects_all_on` share whatever is chosen.
+- **Flag (not applied):** the orchestrator chose to move this DC check into its own `[!shouldfail]` case named after P4-ENG-001, with the same threshold, so that removing the tag would be the unblock check. `tests/scripts/test_block_independence_in_fast_suite.py` forbids `!shouldfail` in that file and requires every case there to carry `p1-eng-008`, so the split was stopped and reported, not worked around (D-265). Until the orchestrator decides, the live case stays red on DC only.

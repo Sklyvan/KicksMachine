@@ -4,16 +4,19 @@
 // the KickVoice at RenderQuality::Reference (FIR half-band oversampling, ADAA2, 64 to 128 tap
 // repitch kernel, reference reprocess) followed by the output chain of BRIEF 6.1:
 //
-//   voice timbre -> [normaliser gain, whole render, out.normalise] -> [x playback gain, option]
-//                -> true-peak limiter (always) -> drop the limiter latency
+//   voice timbre -> zero-phase subsonic removal (D-265) -> [normaliser gain, whole render,
+//   out.normalise] -> [x playback gain, option]
+//                -> true-peak limiter (always; where it reduces gain, the zero-phase subsonic
+//                   removal again on its output and the limiter once more, D-265) -> drop the latency
 //
 // It runs off the audio thread (cache fills, offline bounce, render_cli, preset fitting); nothing
 // in it is real-time safe by design, but after a first render it allocates nothing more for an
 // equal or shorter kick at the same rate (contract section 6).
 //
 // Length: KickVoice::lengthSamples() (voice.length, extended by beat-held layers and retrigger hits).
-// The voice is driven for length + limiter latency samples, so no tail is cut, and the first
-// latencySamples() outputs are dropped: the onset stays on sample 0. The normaliser is two-pass
+// The voice is driven for length + twice the limiter latency samples, so no tail is cut, and the
+// limiter latency is dropped once per limiter pass (two where it reduced gain, D-265): the onset
+// stays on sample 0. The normaliser is two-pass
 // (analyse the whole timbre, one gainDb(), then multiply), so nothing iterates. The ceiling is set
 // once per render after limiter.reset() (BLOCKERS P1-DSP-020). options.blockSize is only the chunk
 // the voice, the meter and the limiter are driven with; it never reaches the sound (D-255).
@@ -57,7 +60,7 @@ struct RenderReport {
     static constexpr double kMaxReportedReductionDb = 120.0;
 
     std::int64_t lengthSamples = 0;  ///< samples delivered (equals out.size())
-    int latencySamples = 0;          ///< the limiter's latencySamples() that was trimmed
+    int latencySamples = 0;          ///< the limiter's latencySamples(), trimmed once per limiter pass
     double ceilingDb = 0.0;          ///< the ceiling actually used (after clamping)
     bool normalised = false;         ///< out.normalise was on
     double measuredLufs = dsp::LoudnessMeter::kFloorLufs; ///< short-term max of the timbre, only when normalised

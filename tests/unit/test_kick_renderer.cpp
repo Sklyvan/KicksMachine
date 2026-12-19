@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "dsp/Loudness.h"
 #include "dsp/TruePeak.h"
+#include "dsp/ZeroPhaseSubsonic.h"
 #include "engine/Json.h"
 #include "engine/KickVoice.h"
 #include "engine/Preset.h"
@@ -411,6 +412,9 @@ struct Oracle {
 
 /// The chain of the contract written out with the public blocks, from the voice at `quality`.
 /// `length` is the kick length the renderer reported (tested separately against voice.length).
+/// D-265: the zero-phase subsonic removal runs on the timbre before the gains, and where the limiter
+/// reduces gain, up to 3 more times on its output while the subsonic peak left after 100 ms is at
+/// least 1e-4, each followed by a limiter pass from reset (one more latency trim each).
 /// `limiterFirst` swaps the gain and the limiter (a deliberately wrong order, for the controls);
 /// `limit` false leaves the limiter out; `trim` false leaves its latency in.
 Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double ceilingDb, bool applyPlayback,
@@ -429,8 +433,14 @@ Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double 
     lim.setCeilingDb(ceilingDb);
     const int lat = lim.latencySamples();
     const auto n = static_cast<std::size_t>(length);
-    std::vector<float> w(n + static_cast<std::size_t>(lat), 0.0f);
+    constexpr int kDcPasses = 3;
+    std::vector<float> w(n + (1 + kDcPasses) * static_cast<std::size_t>(lat), 0.0f);
     for (std::size_t i = 0; i < w.size(); i += 512) voice->processTimbre(w.data() + i, std::min<std::size_t>(512, w.size() - i));
+    const double endFade = std::max(1.0, KickVoice::kEndFadeSeconds * c.sampleRate);
+    km::dsp::ZeroPhaseSubsonic subsonic;
+    subsonic.prepare(c.sampleRate, n);
+    subsonic.process(w.data(), n, n, endFade);
+    std::size_t limiterLatency = static_cast<std::size_t>(lat);
     auto gainStage = [&] {
         if (v.getBool(pid::fx(pid::Fx::Output, pid::kFxEnabled))) {
             km::dsp::LoudnessNormaliser norm;
@@ -450,7 +460,18 @@ Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double 
     auto limitStage = [&] {
         if (!limit) return;
         for (std::size_t i = 0; i < w.size(); i += 512) lim.process(w.data() + i, std::min<std::size_t>(512, w.size() - i));
-        o.reductionDb = std::min(lim.maxGainReductionDb(), RenderReport::kMaxReportedReductionDb);
+        double reduction = lim.maxGainReductionDb();
+        for (int pass = 0; pass < kDcPasses && reduction > 0.0; ++pass) {
+            subsonic.lowPass(w.data() + limiterLatency, n);
+            if (subsonic.lowPassPeak() < 1e-4) break;
+            subsonic.subtractLowPass(w.data() + limiterLatency, n, n, endFade);
+            lim.reset();
+            lim.setCeilingDb(ceilingDb);
+            for (std::size_t i = limiterLatency; i < w.size(); i += 512) lim.process(w.data() + i, std::min<std::size_t>(512, w.size() - i));
+            reduction = std::max(reduction, lim.maxGainReductionDb());
+            limiterLatency += static_cast<std::size_t>(lat);
+        }
+        o.reductionDb = std::min(reduction, RenderReport::kMaxReportedReductionDb);
     };
     if (limiterFirst) {
         limitStage();
@@ -459,7 +480,7 @@ Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double 
         gainStage();
         limitStage();
     }
-    const std::size_t skip = trim && limit ? static_cast<std::size_t>(lat) : 0u;
+    const std::size_t skip = trim && limit ? limiterLatency : 0u;
     o.x.assign(w.begin() + static_cast<std::ptrdiff_t>(skip), w.begin() + static_cast<std::ptrdiff_t>(skip + n));
     return o;
 }
