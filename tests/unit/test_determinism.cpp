@@ -32,6 +32,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <new>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -382,24 +383,27 @@ TEST_CASE("the poison hook fills new blocks and can be turned off", "[p1-eng-005
         return;
     }
     {
+        // Direct calls to the replaceable allocation functions: unlike new-expressions they may not
+        // be elided ([expr.new]/14), so the bytes read below really come from the hooked operator new
+        // (Apple clang elided a scoped new/delete pair and the reads saw unfilled memory).
         HeapFill fill(0xFF);
-        auto* a = new float[64];
-        auto* b = new float;
-        struct alignas(64) Wide {
-            float v[16];
-        };
-        auto* c = new Wide;
+        void* a = ::operator new[](64 * sizeof(float));
+        void* b = ::operator new(sizeof(float));
+        constexpr std::size_t kWide = 64;
+        void* c = ::operator new(16 * sizeof(float), std::align_val_t{kWide});
         std::uint32_t wa = 0, wb = 0, wc = 0;
-        std::memcpy(&wa, &a[63], 4);
+        std::memcpy(&wa, static_cast<const unsigned char*>(a) + 63 * sizeof(float), 4);
         std::memcpy(&wb, b, 4);
-        std::memcpy(&wc, &c->v[15], 4);
+        std::memcpy(&wc, static_cast<const unsigned char*>(c) + 15 * sizeof(float), 4);
         CHECK(wa == 0xFFFFFFFFu);
         CHECK(wb == 0xFFFFFFFFu);
         CHECK(wc == 0xFFFFFFFFu);
-        CHECK(std::isnan(a[0]));
-        delete[] a;
-        delete b;
-        delete c;
+        float a0 = 0.0f;
+        std::memcpy(&a0, a, sizeof(float));
+        CHECK(std::isnan(a0));
+        ::operator delete[](a);
+        ::operator delete(b);
+        ::operator delete(c, std::align_val_t{kWide});
     }
     SUCCEED();
 }
