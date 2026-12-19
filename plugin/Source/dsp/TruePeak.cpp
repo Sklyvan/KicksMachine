@@ -274,7 +274,9 @@ void TruePeakLimiter::setCeilingDb(double dbtp) noexcept {
 }
 
 double TruePeakLimiter::maxGainReductionDb() const noexcept {
-    return minGain_ < 1.0 ? -20.0 * std::log10(minGain_) : 0.0;
+    // A gain that rounded to 0 (past ~320 dB of reduction the deficit 1 - g has no bits left for g)
+    // reports the smallest normal double, about 6153 dB, a number and never inf or NaN (D-266).
+    return minGain_ < 1.0 ? -20.0 * std::log10(std::max(minGain_, std::numeric_limits<double>::min())) : 0.0;
 }
 
 // Stage 1: the smoothing limiter. Writes the chunk's output to z_ and its gains to g1_.
@@ -341,7 +343,8 @@ void TruePeakLimiter::stage1(float* const* io, std::size_t n) noexcept KM_REALTI
         boxNonZero_ += (d != 0.0 ? 1 : 0) - (old != 0.0 ? 1 : 0);
         boxSum_ += d - old;
         if (boxNonZero_ == 0) boxSum_ = 0.0; // exact unity again, no rounding residue
-        const double g = boxSum_ == 0.0 ? 1.0 : 1.0 - boxSum_ / static_cast<double>(attack_);
+        // Never below 0: past ~300 dB of reduction 1 - sum / attack rounds a step under 0 (D-266).
+        const double g = boxSum_ == 0.0 ? 1.0 : std::max(0.0, 1.0 - boxSum_ / static_cast<double>(attack_));
         g1_[i] = g;
 
         for (int ch = 0; ch < Channels; ++ch) {
