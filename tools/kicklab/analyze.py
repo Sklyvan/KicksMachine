@@ -25,7 +25,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 8  # bump when per-file rules change: older rows re-run (8: D-270 to D-273)
+FEATURE_VERSION = 9  # bump when per-file rules change: older rows re-run (8: D-270 to D-273; 9: D-277, D-278)
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0
@@ -119,7 +119,13 @@ def analyze_signal(
     )
     end_ms = min(seg.useful_ms, PITCH_MAX_MS)
     pitch = track_pitch(
-        mono, sr, onset, onset + int(end_ms * sr / 1000), seg.tok_ms, seg.boundary_ms, use_pesto=use_pesto
+        mono,
+        sr,
+        onset,
+        onset + int(end_ms * sr / 1000),
+        seg.tok_region_ms,
+        seg.boundary_ms,
+        use_pesto=use_pesto,
     )
     out |= pitch.features
     out["pitch_midi_arr"] = pitch.midi.astype(np.float32)
@@ -131,14 +137,16 @@ def analyze_signal(
         # envelope corner was clear, so flux and knee read the level, which a tremolo moves (D-271)
         seg.boundary_ms = float(
             np.clip(
-                np.median([seg.boundary_flux_ms, seg.boundary_knee_ms, settle]), seg.tok_ms, seg.useful_ms
+                np.median([seg.boundary_flux_ms, seg.boundary_knee_ms, settle]),
+                seg.tok_region_ms,
+                seg.useful_ms,
             )
         )
         out["seg_boundary_ms"] = seg.boundary_ms
     tail_start = max(seg.boundary_ms, settle if np.isfinite(settle) else 0.0)
     tail_start = min(tail_start, max(seg.useful_ms - 50.0, seg.boundary_ms))
     tail_f0 = pitch.features["pitch_tail_hz"]
-    out |= spectral.spectrum_over_time(mono, sr, onset, seg.tok_ms, seg.boundary_ms, seg.useful_ms)
+    out |= spectral.spectrum_over_time(mono, sr, onset, seg.tok_region_ms, seg.boundary_ms, seg.useful_ms)
     harm, profile = spectral.harmonic_features(mono, sr, onset, pitch.midi, tail_start, seg.useful_ms)
     out |= harm
     out["harm_profile_arr"] = profile.astype(np.float32)

@@ -24,6 +24,10 @@ TOK_MIN_MS, TOK_MAX_MS = 1.0, 30.0
 TOK_FLUX_REL = 0.2
 TOK_HP_HZ = 1000.0
 TOK_DROP_DB = 12.0
+TOK_STEP_FLOOR_DB = 2.0  # smallest step of the click above the body's own high band that is measured
+TOK_CLICK_FRAMES = 4  # last frames of the click whose median is its level at a candidate end
+TOK_BODY_MS = 10  # frames after a candidate end whose loudest is the body's high-band ceiling
+TOK_HOLD_FRAMES = 5  # frames that must all stay below the threshold for the click to have ended
 BOUNDARY_FLUX_REL = 0.15
 BOUNDARY_MAX_MS = 500.0
 BOUNDARY_AGREE_MS = 40.0
@@ -38,6 +42,9 @@ KNEE_STEP_MIN_FRAMES = 8  # frames wholly on each side of a break
 HOLD_DROP_DB = 6.0
 RELEASE_DROP_DB = 40.0
 HARD_CUT_DB_PER_MS = 1.0
+RELEASE_LOOKBACK_MS = 40.0  # level of the hold read on the samples before its end
+RELEASE_LOOKAHEAD_MS = 10.0  # samples read after the frame envelope's release end
+GATE_MIN_TAIL_MS = 30.0  # shortest stretch the gate type is read on
 NATURAL_R2 = 0.9
 NATURAL_HOLD_RATIO = 0.4
 DC_FLAT_REL = 1e-3  # a stretch counts as silent when it stays within -60 dB of the largest excursion
@@ -83,6 +90,9 @@ class Segments:
     peak_db: float
     tok_ms: float
     tok_contrast_db: float
+    tok_step_db: float  # step of the click above the body's high band; below the floor the tok is NaN
+    tok_status: str  # measured, capped (30 ms or longer), low_contrast (NaN) or short (input under 12 ms)
+    tok_region_ms: float  # always finite: the tok/punch split used by the other features
     attack_ms: float
     boundary_ms: float
     boundary_flux_ms: float
@@ -235,28 +245,100 @@ def flux_times_ms(n: int, hop: int, nfft: int, sr: int) -> np.ndarray:
     return (np.arange(n) * hop - nfft / 2) * 1000.0 / sr
 
 
-def _tok(x: np.ndarray, sr: int, onset: int) -> tuple[float, float]:
-    """Tok length and prominence from the high band (above 1 kHz) envelope.
+class Tok(NamedTuple):
+    """Tok reading: ``ms`` is NaN unless ``status`` is ``measured``, ``capped`` or ``short``."""
 
-    The tok ends when the 1 ms RMS of the high band falls 12 dB below its peak in the first 10 ms
-    (30 ms when it never does: no distinct tok). The contrast is that peak minus the median high
-    band level between 30 and 60 ms.
+    ms: float
+    contrast_db: float
+    step_db: float
+    status: str
+    region_ms: float
+    split_ms: float  # the 12 dB rule of D-180 alone; the boundary search starts from it (D-277)
+
+
+def _tok(x: np.ndarray, sr: int, onset: int) -> Tok:
+    """Tok length from the high band (above 1 kHz) envelope, against the body's own high band (D-277).
+
+    The 1 ms RMS of the high band (2 ms windows) peaks in the first 10 ms. The tok ends at the first
+    frame 12 dB below that peak (the rule of D-180) when the next ``TOK_BODY_MS`` frames all stay
+    below that level too: the click fell 12 dB and the body is quieter. Otherwise the 12 dB point
+    was a dip of a body with a high band of its own (edges of a square or clipped body ripple from
+    frame to frame) or was never reached, and the end is read against the body: at each candidate
+    end ``i`` up to 30 ms the click level is the median of its last ``TOK_CLICK_FRAMES`` frames and
+    the body level the loudest of the next ``TOK_BODY_MS`` (its ceiling, read right after the click,
+    so a body that is brighter early on is not underestimated). The step is the largest
+    click-minus-body difference over the candidates; the tok ends at the first frame after which
+    ``TOK_HOLD_FRAMES`` frames all stay below the higher of the peak minus 12 dB and the body ceiling
+    plus half the step (hysteresis: a dip inside a noisy click does not end it). Below a step of
+    ``TOK_STEP_FLOOR_DB`` the click cannot be told from the body: ``ms`` is NaN and ``status`` is
+    ``low_contrast``. A click that never falls back within 30 ms reads 30 ms (``capped``).
+    ``region_ms`` is always finite: the end used to split the tok from the punch downstream.
+    ``split_ms`` is the 12 dB rule alone, where the boundary search starts.
+    ``step_db`` is the step, or for the 12 dB rule the peak minus the body ceiling after the end.
+    ``contrast_db`` is the peak minus the median high band level between 30 and 60 ms (D-180).
     """
     sos = butter(4, TOK_HP_HZ, btype="high", fs=sr, output="sos")
     seg = x[onset : onset + int(0.07 * sr)]
     if len(seg) < int(0.012 * sr):
-        return TOK_MAX_MS, float("nan")
+        return Tok(TOK_MAX_MS, float("nan"), float("nan"), "short", TOK_MAX_MS, TOK_MAX_MS)
     hp = sosfiltfilt(sos, seg)
     hop = int(sr / 1000)
     env = frame_rms_db(hp, hop, 2 * hop)
     t = np.arange(len(env)) + 1.0
-    first = t <= 10.0
-    k = int(np.argmax(np.where(first, env, -np.inf)))
-    drop = np.nonzero((env < env[k] - TOK_DROP_DB) & (t > t[k]))[0]
-    tok = float(np.clip(t[drop[0]] if len(drop) else TOK_MAX_MS, TOK_MIN_MS, TOK_MAX_MS))
+    k = int(np.argmax(np.where(t <= 10.0, env, -np.inf)))
     late = (t >= 30) & (t <= 60)
     contrast = float(env[k] - np.median(env[late])) if late.any() else float("nan")
-    return tok, contrast
+    drop = np.nonzero((env < env[k] - TOK_DROP_DB) & (t > t[k]))[0]
+    split = float(np.clip(t[drop[0]] if len(drop) else TOK_MAX_MS, TOK_MIN_MS, TOK_MAX_MS))
+    if len(drop) and t[drop[0]] <= TOK_MAX_MS:
+        after = env[drop[0] : drop[0] + TOK_BODY_MS]
+        if len(after) == TOK_BODY_MS and after.max() < env[k] - TOK_DROP_DB:
+            # the 12 dB rule holds: the click fell 12 dB and the body stays below that for 10 ms
+            return Tok(split, contrast, float(env[k] - after.max()), "measured", split, split)
+    step, body = float("-inf"), float("nan")
+    for i in range(k + 1, min(int(TOK_MAX_MS), len(env) - TOK_BODY_MS)):
+        here = float(np.median(env[max(k, i - TOK_CLICK_FRAMES) : i]) - env[i : i + TOK_BODY_MS].max())
+        if here > step:
+            step, body = here, float(env[i : i + TOK_BODY_MS].max())
+    if not np.isfinite(step):
+        return Tok(TOK_MAX_MS, contrast, float("nan"), "short", TOK_MAX_MS, split)
+    thr = max(float(env[k]) - TOK_DROP_DB, body + 0.5 * max(step, 0.0))
+    below = env < thr
+    end = TOK_MAX_MS
+    for i in range(k + 1, len(env) - TOK_HOLD_FRAMES + 1):
+        if below[i : i + TOK_HOLD_FRAMES].all():
+            end = float(t[i])
+            break
+    end = float(np.clip(end, TOK_MIN_MS, TOK_MAX_MS))
+    if step < TOK_STEP_FLOOR_DB:
+        return Tok(float("nan"), contrast, step, "low_contrast", end, split)
+    return Tok(end, contrast, step, "capped" if end >= TOK_MAX_MS else "measured", end, split)
+
+
+def release_from_samples(x: np.ndarray, sr: int, onset: int, hold_end_ms: float, rel_end_ms: float) -> float:
+    """Release time (ms) from 6 dB to 46 dB below the level at the end of the hold, read on samples.
+
+    The level ``L`` is the largest absolute sample in the ``RELEASE_LOOKBACK_MS`` before the hold end
+    of the frame envelope. The release ends at the last sample at or above ``L`` - 46 dB, at most
+    ``RELEASE_LOOKAHEAD_MS`` after the frame envelope's release end, and starts at the last sample
+    before that at or above ``L`` - 6 dB. A cut inside a cycle of the tail is resolved to the part of a
+    half cycle where the waveform is below half its peak. NaN when the stretch is empty or silent.
+    """
+    ms = sr / 1000.0
+    lo = onset + round(float(hold_end_ms - RELEASE_LOOKBACK_MS) * ms)
+    mid = onset + round(float(hold_end_ms) * ms)
+    hi = onset + round(float(rel_end_ms + RELEASE_LOOKAHEAD_MS) * ms)
+    lo, mid, hi = max(lo, 0), min(max(mid, 0), len(x)), min(hi, len(x))
+    if mid - lo < 2 or hi - mid < 2:
+        return float("nan")
+    a = np.abs(x[lo:hi])
+    level = float(a[: mid - lo].max())
+    if level <= 0.0:
+        return float("nan")
+    loud = np.nonzero(a >= level * 10 ** (-(HOLD_DROP_DB + RELEASE_DROP_DB) / 20))[0]
+    end = int(loud[-1]) + 1
+    start = np.nonzero(a[:end] >= level * 10 ** (-HOLD_DROP_DB / 20))[0]
+    return float(max(end - int(start[-1]), 1) / ms)
 
 
 def _kneedle(t: np.ndarray, y: np.ndarray) -> float:
@@ -876,7 +958,10 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     fpk = int(np.argmax(np.where(early, flux, -1)))
     below = np.nonzero((flux < TOK_FLUX_REL * flux[fpk]) & (np.arange(len(flux)) > fpk) & (flux_t > 0))[0]
     attack_ms = float(np.clip(flux_t[below[0]] if len(below) else TOK_MAX_MS, TOK_MIN_MS, TOK_MAX_MS))
-    tok_ms, tok_contrast = _tok(x, sr, onset)
+    tok = _tok(x, sr, onset)
+    # the boundary search starts after the tok of the 12 dB rule, as before D-277: the boundary
+    # grid was accepted with it, and on real kicks the adaptive end moved 51 of 198 boundaries
+    tok_ms = tok.split_ms
 
     lim = min(BOUNDARY_MAX_MS, useful_ms)
     hop5 = int(5 * ms)
@@ -933,7 +1018,9 @@ def segment(x: np.ndarray, sr: int) -> Segments:
         combined, source = min(b_flux, b_knee), "flux_knee"
     boundary = float(np.clip(combined, tok_ms, max(tok_ms, useful_ms)))
 
-    tail = (env_t >= boundary) & (env_t <= useful_ms)
+    # the gate is read on the tail, and on at least the last GATE_MIN_TAIL_MS when the boundary
+    # lands on the cut itself (a kick with no hold after its sweep, D-278)
+    tail = (env_t >= min(boundary, useful_ms - GATE_MIN_TAIL_MS)) & (env_t <= useful_ms)
     hold_ms = release_ms = 0.0
     slope = 0.0
     r2 = float("nan")
@@ -950,6 +1037,10 @@ def segment(x: np.ndarray, sr: int) -> Segments:
         drop = (tmax - HOLD_DROP_DB) - (te[after[0]] if len(after) else te[-1])
         release_ms = float(max(rel_end - hold_end, 5.0))
         slope = float(max(drop, 0.0) / release_ms)
+        fine = release_from_samples(x, sr, onset, hold_end, rel_end)
+        if np.isfinite(fine):
+            release_ms = fine  # the 10 ms frames cap the slope near 1 dB/ms (D-278)
+            slope = (RELEASE_DROP_DB) / release_ms
         if truncated:
             slope = max(slope, HARD_CUT_DB_PER_MS * 10)
         fit_t, fit_e = tt[imax:], te[imax:]
@@ -968,8 +1059,11 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     return Segments(
         onset=onset,
         peak_db=peak_db,
-        tok_ms=tok_ms,
-        tok_contrast_db=tok_contrast,
+        tok_ms=tok.ms,
+        tok_contrast_db=tok.contrast_db,
+        tok_step_db=tok.step_db,
+        tok_status=tok.status,
+        tok_region_ms=tok.region_ms,
         attack_ms=attack_ms,
         boundary_ms=boundary,
         boundary_flux_ms=b_flux,
