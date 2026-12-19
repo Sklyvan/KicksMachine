@@ -509,7 +509,7 @@
         "Eleven SKILL.md files exist with name and description frontmatter",
         "CLAUDE.md mentions the athagoras-active-customer-check policy"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-CI-001",
@@ -526,7 +526,7 @@
         "Workflow run on a PR is green on both matrix legs",
         "Artifacts per platform exist with retention-days 7"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-CI-002",
@@ -571,7 +571,7 @@
         "workflow_dispatch run completes green",
         "gh-pages branch contains benchmark history data after the first run"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-CI-005",
@@ -586,7 +586,7 @@
         "Workflow green on main",
         "A PR with a planted absolute drive path fails the check"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-CI-006",
