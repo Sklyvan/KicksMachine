@@ -16,6 +16,17 @@ Write-Step 'Privacy scan'
 & $VenvPython (Join-Path $RepoRoot 'scripts\privacy_scan.py') --all
 if ($LASTEXITCODE -ne 0) { $failed += 'privacy' }
 
+Write-Step 'Feature list schema'
+& $VenvPython (Join-Path $RepoRoot 'scripts\check_feature_list.py')
+if ($LASTEXITCODE -ne 0) { $failed += 'feature_list' }
+
+& git -C $RepoRoot rev-parse --verify --quiet origin/main *> $null
+if ($LASTEXITCODE -eq 0) {
+    Write-Step 'PROGRESS.md updated in flip commits'
+    & $VenvPython (Join-Path $RepoRoot 'scripts\check_progress_updated.py') --repo $RepoRoot 'origin/main..HEAD'
+    if ($LASTEXITCODE -ne 0) { $failed += 'progress' }
+}
+
 Write-Step 'pytest'
 & $VenvPython -m pytest -q (Join-Path $RepoRoot 'tools\kicklab\tests') (Join-Path $RepoRoot 'tests\scripts')
 if ($LASTEXITCODE -ne 0) { $failed += 'pytest' }
