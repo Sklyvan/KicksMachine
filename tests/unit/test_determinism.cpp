@@ -403,3 +403,33 @@ TEST_CASE("the poison hook fills new blocks and can be turned off", "[p1-eng-005
     }
     SUCCEED();
 }
+
+// ------------------------------------------------------------------------------------------------ reset
+
+TEST_CASE("a voice reset in the middle of a loud kick leaves no state behind", "[p1-eng-005][fast][reset]") {
+    // The reference renderer calls voice.reset() before every render and the plugin resets on transport
+    // stop and on a sample rate change. A delay line, ring or filter that reset() forgets would carry the
+    // end of the cut kick into the next one. The first note is cut at 3001 samples (inside the loud part).
+    const double sr = 48000.0;
+    for (const auto& e : corpus()) {
+        for (const auto q : {RenderQuality::Reference, RenderQuality::Live}) {
+            INFO("entry " << e.name << " quality " << qualityName(q));
+            auto fresh = makeVoice(e.effective, q, kG2, 100, 150.0, sr);
+            const auto n = static_cast<std::size_t>(fresh->lengthSamples());
+            std::vector<float> want(n, 0.0f);
+            fresh->process(want.data(), n);
+
+            auto used = makeVoice(e.effective, q, kF1, 127, 150.0, sr);
+            std::vector<float> scrap(3001, 0.0f);
+            used->process(scrap.data(), scrap.size());
+            used->reset();
+            used->setParams(e.effective);
+            used->setTempo(150.0);
+            used->noteOn(kG2, 100);
+            std::vector<float> got(n, 0.0f);
+            used->process(got.data(), n);
+            INFO("first difference " << firstDifference(want, got));
+            CHECK(sameBytes(want, got));
+        }
+    }
+}
