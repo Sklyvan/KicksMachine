@@ -252,7 +252,7 @@
         "scripts/check_feature_list.py exits 0 on the committed file",
         "Validator fails when a depends_on id is unknown, an id is duplicated or the file contains U+2014 (pytest in tests/scripts)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-DOC-005",
@@ -267,7 +267,7 @@
         "File has the five headings",
         "A hook script test asserts PROGRESS.md is modified in any commit that flips a feature"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-DOC-006",
@@ -387,7 +387,7 @@
         "pytest in tests/scripts plants each violation type in a temp repo and the scan exits nonzero for every one",
         "python scripts/privacy_scan.py --all exits 0 on the repo"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-003",
