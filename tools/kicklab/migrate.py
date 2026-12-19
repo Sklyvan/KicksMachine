@@ -34,7 +34,14 @@ from kicklab.anon import (
     write_id_overrides,
     write_label_paths,
 )
-from kicklab.config import ensure_writable, is_inside_library, library_root, private_dir, private_docs_dir
+from kicklab.config import (
+    LibraryWriteError,
+    ensure_writable,
+    is_inside_library,
+    library_root,
+    private_dir,
+    private_docs_dir,
+)
 from kicklab.scan import edge_hash, fs_path, full_hash, scan_library
 
 LOG = logging.getLogger("kicklab.migrate")
@@ -315,7 +322,7 @@ def _write_report(result: MatchResult, matched_paths: dict[str, str]) -> None:
     ensure_writable(docs / REPORT).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def run_migrate(workers: int = 16) -> int:
+def _run_migrate(workers: int) -> int:
     """Re-scan the configured root read-only and keep the old ids for moved files.
 
     Returns
@@ -385,3 +392,12 @@ def run_migrate(workers: int = 16) -> int:
         match.counts(),
     )
     return 0
+
+
+def run_migrate(workers: int = 16) -> int:
+    """Run :func:`_run_migrate`; a write that would land inside the library exits 2 (message has no path)."""
+    try:
+        return _run_migrate(workers)
+    except LibraryWriteError:
+        LOG.error("refusing to write inside the read-only reference library")
+        return 2

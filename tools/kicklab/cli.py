@@ -236,11 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         from kicklab.migrate import run_migrate
 
-        try:
-            return run_migrate(args.workers)
-        except LibraryWriteError as exc:
-            LOG.error("%s", exc)
-            return 2
+        return run_migrate(args.workers)
     if args.command == "classify":
         return run_classify()
     if args.command == "analyze":

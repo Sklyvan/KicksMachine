@@ -416,3 +416,21 @@ def test_scan_without_migration_is_unchanged(layout: Layout) -> None:
     table = pd.read_parquet(layout.private / "id_map.parquet")
     salt = anon.load_or_create_salt(layout.private)
     assert list(table["id"]) == anon.assign_ids(list(table["relpath"]), salt)
+
+
+def test_migrate_turns_a_library_write_into_exit_2_without_a_path(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from kicklab import migrate
+    from kicklab.config import LibraryWriteError
+
+    _migration_library(layout)
+    assert main(["scan"]) == 0
+
+    def refuse(path: Path) -> None:
+        raise LibraryWriteError(str(layout.root))
+
+    monkeypatch.setattr(migrate, "_backup", refuse)
+    with caplog.at_level(logging.ERROR, logger="kicklab"):
+        assert main(["migrate"]) == 2
+    assert str(layout.root) not in caplog.text and "read-only" in caplog.text
