@@ -3,6 +3,7 @@
 #include "engine/ReferenceRenderer.h"
 
 #include "dsp/Denormals.h"
+#include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 
 #include <algorithm>
@@ -19,10 +20,11 @@ constexpr int kPrepareBlock = 512;
 /// Scratch reserved at prepare(): a 2 s kick, the default length, plus the limiter latency once per
 /// limiter pass (1 + kDcPasses, D-265).
 constexpr double kReserveSeconds = 2.0;
-/// D-265: at most this many post-limiter DC passes (zero-phase subsonic removal, then the limiter
-/// again), each run only while the subsonic peak left after 100 ms is at or above kDcResidual.
+/// D-265: at most this many post-limiter DC passes (WindowedDc removal, then the limiter again),
+/// run only while the D-260 reading of the limited kick is at or above kDcTarget, and kept only when
+/// they lower it.
 constexpr int kDcPasses = 3;
-constexpr double kDcResidual = 1e-4;
+constexpr double kDcTarget = 2.5e-4;
 
 bool rateSupported(double sr) noexcept { return sr >= 44100.0 && sr <= 384000.0; } // NaN fails both (D-257)
 
@@ -40,6 +42,7 @@ struct ReferenceRenderer::Impl {
     dsp::LoudnessNormaliser normaliser;
     dsp::ZeroPhaseSubsonic subsonic; ///< D-265: zero-phase DC and subsonic removal of the timbre
     std::vector<float> scratch; ///< voice output of length + latency; grows only for a longer kick
+    std::vector<float> kept; ///< the best limited kick so far in the D-265 DC passes
 
     void prepare(double rate) {
         sr = rate;
@@ -50,6 +53,7 @@ struct ReferenceRenderer::Impl {
         const auto reserve = static_cast<std::size_t>(std::llround(kReserveSeconds * rate)) +
                              (1 + kDcPasses) * static_cast<std::size_t>(limiter.latencySamples());
         if (scratch.capacity() < reserve) scratch.reserve(reserve);
+        if (kept.capacity() < reserve) kept.reserve(reserve);
         subsonic.prepare(rate, reserve);
     }
 
@@ -134,23 +138,31 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
     std::size_t start = lat; // the onset of the delivered kick in scratch
 
     // 4b. DC after the limiter (D-265). Where the limiter reduces gain, its gain riding on an
-    // asymmetric waveform makes DC again (heavy_drive_chain: 1.7e-3 after 1b). Take the zero-phase
-    // low-pass of the limited kick off it, as in 1b, then run the limiter again from reset, so it
-    // stays last and the ceiling holds: it only touches the peaks the subtraction moved, by about the
-    // size of that DC, so the DC its own gain riding makes is smaller; repeat while the subsonic peak
-    // is at or above kDcResidual, at most kDcPasses times. The correction lives at the output's
-    // scale, so it also works when the input was 1e17 (on the limiter input it is lost to float
-    // rounding there). A render without gain reduction is not touched (its output is the delayed
-    // input, already clean from 1b).
-    for (int pass = 0; pass < kDcPasses && reductionDb > 0.0; ++pass) {
-        m.subsonic.lowPass(w + start, n);
-        if (m.subsonic.lowPassPeak() < kDcResidual) break;
-        m.subsonic.subtractLowPass(w + start, n, n, endFade);
-        m.limiter.reset();
-        m.limiter.setCeilingDb(rep.ceilingDb);
-        Impl::inChunks(total - start, chunk, [&](std::size_t i, std::size_t k) { m.limiter.process(w + start + i, k); });
-        reductionDb = std::max(reductionDb, m.limiter.maxGainReductionDb());
-        start += lat;
+    // asymmetric waveform makes DC again (heavy_drive_chain: up to 3.6e-3 after 1b). Read it as the
+    // contract does (D-260, dsp::WindowedDc) on the limited kick; only at kDcTarget or above, remove
+    // exactly that reading with a smooth window shaped correction (no fundamental in it) and run the
+    // limiter again from reset, so it stays last and the ceiling holds. A pass is kept only when it
+    // lowers the reading, otherwise the kick before it is restored and the passes end. A render whose
+    // limiter does not reduce gain, or whose reading is under the target, is the single limiter's.
+    // The correction lives at the output's scale, so it also works when the input was 1e17.
+    if (reductionDb > 0.0) {
+        double dc = dsp::WindowedDc::read(w + start, n, m.sr);
+        for (int pass = 0; pass < kDcPasses && std::abs(dc) >= kDcTarget; ++pass) {
+            m.kept.assign(w + start, w + start + n); // within the reserved capacity (scratch rule)
+            dsp::WindowedDc::remove(w + start, n, m.sr, endFade, dc);
+            m.limiter.reset();
+            m.limiter.setCeilingDb(rep.ceilingDb);
+            Impl::inChunks(total - start, chunk, [&](std::size_t i, std::size_t k) { m.limiter.process(w + start + i, k); });
+            const double next = dsp::WindowedDc::read(w + start + lat, n, m.sr);
+            if (!(std::abs(next) < std::abs(dc))) { // not lowered: keep the kick before this pass
+                std::copy(m.kept.begin(), m.kept.end(), w + start);
+                break;
+            }
+            reductionDb = std::max(reductionDb, m.limiter.maxGainReductionDb());
+            start += lat;
+            dc = next;
+            ++rep.dcPasses;
+        }
     }
     rep.maxGainReductionDb = std::min(reductionDb, RenderReport::kMaxReportedReductionDb);
 

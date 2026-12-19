@@ -3,6 +3,7 @@
 #include "TestUtils.h"
 #include "dsp/Loudness.h"
 #include "dsp/TruePeak.h"
+#include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 #include "engine/Json.h"
 #include "engine/KickVoice.h"
@@ -412,14 +413,16 @@ struct Oracle {
 
 /// The chain of the contract written out with the public blocks, from the voice at `quality`.
 /// `length` is the kick length the renderer reported (tested separately against voice.length).
-/// D-265: the zero-phase subsonic removal runs on the timbre before the gains, and where the limiter
-/// reduces gain, up to 3 more times on its output while the subsonic peak left after 100 ms is at
-/// least 1e-4, each followed by a limiter pass from reset (one more latency trim each).
+/// D-265: the zero-phase subsonic removal runs on the timbre before the gains (`subsonic` false
+/// leaves it out: with `limit` false too that is the bare voice). Where the limiter reduces gain and
+/// the D-260 reading of its output (dsp::WindowedDc) is at least 2.5e-4, up to 3 passes remove that
+/// reading and run the limiter again from reset (one more latency trim each); a pass that does not
+/// lower the reading is undone and ends the passes.
 /// `limiterFirst` swaps the gain and the limiter (a deliberately wrong order, for the controls);
 /// `limit` false leaves the limiter out; `trim` false leaves its latency in.
 Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double ceilingDb, bool applyPlayback,
               RenderQuality quality = RenderQuality::Reference, bool limiterFirst = false, bool limit = true,
-              bool trim = true) {
+              bool trim = true, bool subsonicStage = true) {
     using namespace km::engine;
     Oracle o;
     auto voice = std::make_unique<KickVoice>();
@@ -439,7 +442,7 @@ Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double 
     const double endFade = std::max(1.0, KickVoice::kEndFadeSeconds * c.sampleRate);
     km::dsp::ZeroPhaseSubsonic subsonic;
     subsonic.prepare(c.sampleRate, n);
-    subsonic.process(w.data(), n, n, endFade);
+    if (subsonicStage) subsonic.process(w.data(), n, n, endFade);
     std::size_t limiterLatency = static_cast<std::size_t>(lat);
     auto gainStage = [&] {
         if (v.getBool(pid::fx(pid::Fx::Output, pid::kFxEnabled))) {
@@ -461,15 +464,24 @@ Oracle oracle(const ParamValues& v, const Combo& c, std::int64_t length, double 
         if (!limit) return;
         for (std::size_t i = 0; i < w.size(); i += 512) lim.process(w.data() + i, std::min<std::size_t>(512, w.size() - i));
         double reduction = lim.maxGainReductionDb();
-        for (int pass = 0; pass < kDcPasses && reduction > 0.0; ++pass) {
-            subsonic.lowPass(w.data() + limiterLatency, n);
-            if (subsonic.lowPassPeak() < 1e-4) break;
-            subsonic.subtractLowPass(w.data() + limiterLatency, n, n, endFade);
-            lim.reset();
-            lim.setCeilingDb(ceilingDb);
-            for (std::size_t i = limiterLatency; i < w.size(); i += 512) lim.process(w.data() + i, std::min<std::size_t>(512, w.size() - i));
-            reduction = std::max(reduction, lim.maxGainReductionDb());
-            limiterLatency += static_cast<std::size_t>(lat);
+        if (reduction > 0.0) {
+            double dc = km::dsp::WindowedDc::read(w.data() + limiterLatency, n, c.sampleRate);
+            for (int pass = 0; pass < kDcPasses && std::abs(dc) >= 2.5e-4; ++pass) {
+                const std::vector<float> before(w.begin() + static_cast<std::ptrdiff_t>(limiterLatency),
+                                                w.begin() + static_cast<std::ptrdiff_t>(limiterLatency + n));
+                km::dsp::WindowedDc::remove(w.data() + limiterLatency, n, c.sampleRate, endFade, dc);
+                lim.reset();
+                lim.setCeilingDb(ceilingDb);
+                for (std::size_t i = limiterLatency; i < w.size(); i += 512) lim.process(w.data() + i, std::min<std::size_t>(512, w.size() - i));
+                const double next = km::dsp::WindowedDc::read(w.data() + limiterLatency + static_cast<std::size_t>(lat), n, c.sampleRate);
+                if (!(std::abs(next) < std::abs(dc))) {
+                    std::copy(before.begin(), before.end(), w.begin() + static_cast<std::ptrdiff_t>(limiterLatency));
+                    break;
+                }
+                reduction = std::max(reduction, lim.maxGainReductionDb());
+                limiterLatency += static_cast<std::size_t>(lat);
+                dc = next;
+            }
         }
         o.reductionDb = std::min(reduction, RenderReport::kMaxReportedReductionDb);
     };
@@ -712,11 +724,22 @@ TEST_CASE("the onset is on sample 0 with the limiter latency trimmed", "[p1-eng-
             REQUIRE(km::test::peakAbs(got.x) > 0.05f);
             CHECK(got.r.maxGainReductionDb == 0.0); // precondition: the limiter is at unity here
             // The renderer's onset equals the voice's own (which compensates its clipper latency).
-            const Oracle bare = oracle(v, c, got.r.lengthSamples, -0.1, false, RenderQuality::Reference, false, false);
+            const Oracle bare = oracle(v, c, got.r.lengthSamples, -0.1, false, RenderQuality::Reference, false, false, true, false);
             CHECK(onset(got.x) == onset(bare.x));
             CHECK(onset(got.x) <= 1);
-            // At unity the limiter is a pure delay: after the trim the two are the same bits.
-            CHECK(sameBits(got.x, bare.x));
+            // At unity the limiter is a pure delay: after the trim the output is the voice after the
+            // zero-phase subsonic stage (D-265), bit for bit.
+            const Oracle unlimited = oracle(v, c, got.r.lengthSamples, -0.1, false, RenderQuality::Reference, false, false);
+            CHECK(sameBits(got.x, unlimited.x));
+            // Against the real voice (processTimbre): sample 0 and the last sample are its bits, and
+            // the first 1 ms moves by at most 1e-4 (the stage's onset ramp; 2.6e-5 measured, D-265).
+            REQUIRE(got.x.size() == bare.x.size());
+            CHECK(std::memcmp(&got.x.front(), &bare.x.front(), sizeof(float)) == 0);
+            CHECK(std::memcmp(&got.x.back(), &bare.x.back(), sizeof(float)) == 0);
+            double firstMs = 0.0;
+            for (std::size_t i = 0; i < static_cast<std::size_t>(0.001 * sr); ++i)
+                firstMs = std::max(firstMs, static_cast<double>(std::abs(got.x[i] - bare.x[i])));
+            CHECK(firstMs <= 1e-4);
             // Control: untrimmed, the onset sits `latencySamples()` later.
             const Oracle late = oracle(v, c, got.r.lengthSamples, -0.1, false, RenderQuality::Reference, false, true, false);
             CHECK(onset(late.x) == onset(got.x) + static_cast<std::size_t>(got.r.latencySamples));
@@ -759,7 +782,7 @@ TEST_CASE("the output true peak is at most the ceiling plus 0.001 dB on the 4x m
                 CHECK(truePeakDb8x(got.x) <= ceiling + 0.3); // second opinion, no shared code
                 CHECK(km::test::allFinite(got.x));
                 // Control: without the limiter the same kick is well over this ceiling.
-                const Oracle bare = oracle(v, c, got.r.lengthSamples, ceiling, true, RenderQuality::Reference, false, false);
+                const Oracle bare = oracle(v, c, got.r.lengthSamples, ceiling, true, RenderQuality::Reference, false, false, true, false);
                 CHECK(truePeakDb4x(bare.x, c.sampleRate) > ceiling + 2.0);
                 CHECK(got.r.maxGainReductionDb > 2.0);
             }
@@ -872,7 +895,7 @@ TEST_CASE("kick length: voice.length, held layers and retrigger hits, tails are 
         const ParamValues v = valuesOf({num("voice.length", 4.0), num("tail.ampDecay", 3000.0), num("tail.ampTension", 0.0), num("tok.level", -60.0)});
         const Combo c = kCombos[0];
         const Got got = renderFresh(v, c);
-        const Oracle bare = oracle(v, c, got.r.lengthSamples, -0.1, false, RenderQuality::Reference, false, false);
+        const Oracle bare = oracle(v, c, got.r.lengthSamples, -0.1, false, RenderQuality::Reference, false, false, true, false);
         REQUIRE(got.x.size() == 192000);
         auto rms = [](const std::vector<float>& x, std::size_t a, std::size_t b) {
             double s = 0.0;

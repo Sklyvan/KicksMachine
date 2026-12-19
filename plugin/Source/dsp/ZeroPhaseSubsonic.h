@@ -70,7 +70,8 @@ public:
         subtractLowPass(x, n, end, fadeSamples);
     }
 
-    /// The zero-phase low-pass of src[0, n) into the work space (read by subtractLowPass).
+    /// The zero-phase low-pass of src[0, n) into the work space (read by subtractLowPass); non-finite
+    /// samples of src count as 0.
     void lowPass(const float* src, std::size_t n) noexcept {
         assert(work_.size() >= n + pad_);
         lpCount_ = 0;
@@ -80,7 +81,11 @@ public:
         // Forward pass over the buffer and its zero pad.
         double s1 = 0.0, s2 = 0.0;
         for (std::size_t i = 0; i < m; ++i) {
-            const double in = i < n ? static_cast<double>(src[i]) : 0.0;
+            // A non-finite sample counts as 0 here, for the estimate only: it would otherwise spread
+            // through both passes into every sample of the kick (the limiter later zeroes that one
+            // sample, as it always did).
+            const double v = i < n ? static_cast<double>(src[i]) : 0.0;
+            const double in = std::isfinite(v) ? v : 0.0;
             const double y = b0_ * in + s1;
             s1 = b1_ * in - a1_ * y + s2;
             s2 = b2_ * in - a2_ * y;
@@ -112,14 +117,6 @@ public:
             if (g == 0.0) continue; // dst keeps its exact value (and the sign of a zero)
             dst[i] = static_cast<float>(static_cast<double>(dst[i]) - g * w[i]);
         }
-    }
-
-    /// max |lp(i)| over [fadeIn, last lowPass length): the subsonic content left after the onset ramp,
-    /// where the DC rule applies.
-    double lowPassPeak() const noexcept {
-        double p = 0.0;
-        for (std::size_t i = fadeIn_; i < lpCount_; ++i) p = std::max(p, std::abs(work_[i]));
-        return p;
     }
 
     std::size_t padSamples() const noexcept { return pad_; }

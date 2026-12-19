@@ -20,6 +20,7 @@
 #include "dsp/Reprocess.h"
 #include "dsp/Shapers.h"
 #include "dsp/TruePeak.h"
+#include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 #include "dsp/Waveshapers.h"
 #include "engine/KickRenderer.h"
@@ -2719,6 +2720,31 @@ void BM_ZeroPhaseSubsonic2s(benchmark::State& state) {
     state.counters["bestMs"] = best;
 }
 BENCHMARK(BM_ZeroPhaseSubsonic2s)->Unit(benchmark::kMillisecond)->Iterations(20);
+
+/// D-265: one post-limiter DC pass of the reference renderer without its limiter run: the D-260
+/// reading, the window-shaped removal and the reading again, over a 2 s kick at 48 kHz.
+void BM_WindowedDc2s(benchmark::State& state) {
+    std::vector<float> x(96000);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = 0.9f * std::sin(0.0057f * static_cast<float>(i)) * std::exp(-static_cast<float>(i) * 3e-5f) + 0.003f;
+    std::vector<float> y(x.size());
+    double best = 1e30, sink = 0.0;
+    for (auto _ : state) {
+        state.PauseTiming();
+        y = x;
+        state.ResumeTiming();
+        const auto t0 = std::chrono::steady_clock::now();
+        const double dc = km::dsp::WindowedDc::read(y.data(), y.size(), 48000.0);
+        km::dsp::WindowedDc::remove(y.data(), y.size(), 48000.0, 240.0, dc);
+        sink += km::dsp::WindowedDc::read(y.data(), y.size(), 48000.0);
+        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        benchmark::DoNotOptimize(y.data());
+    }
+    benchmark::DoNotOptimize(sink);
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(y.size()));
+    state.counters["bestMs"] = best;
+}
+BENCHMARK(BM_WindowedDc2s)->Unit(benchmark::kMillisecond)->Iterations(20);
 } // namespace graph_bench
 
 int main(int argc, char** argv) {

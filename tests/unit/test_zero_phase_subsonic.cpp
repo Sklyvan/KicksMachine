@@ -139,3 +139,20 @@ TEST_CASE("zero-phase subsonic: deterministic, reusable, and no allocation in pr
     fresh.process(c.data(), c.size(), c.size(), 240.0);
     CHECK(std::memcmp(a.data(), c.data(), a.size() * sizeof(float)) == 0);
 }
+
+TEST_CASE("zero-phase subsonic: one non-finite sample stays local, the rest is the result for a 0 there", "[p1-eng-008][fast]") {
+    // Review round 1 of PR #40, finding 7: a NaN read unchecked spread through both passes into every
+    // sample. The low-pass estimate counts it as 0; the sample itself stays non-finite for the limiter.
+    const double sr = 48000.0;
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                            -std::numeric_limits<float>::infinity()}) {
+        std::vector<float> x = offsetSine(sr, 1.0, 0.2, 0.6, 50.0), zeroed = x;
+        x[20000] = bad;
+        zeroed[20000] = 0.0f;
+        run(x, sr, 240.0);
+        run(zeroed, sr, 240.0);
+        CHECK(!std::isfinite(x[20000]));
+        x[20000] = zeroed[20000];
+        CHECK(std::memcmp(x.data(), zeroed.data(), x.size() * sizeof(float)) == 0);
+    }
+}

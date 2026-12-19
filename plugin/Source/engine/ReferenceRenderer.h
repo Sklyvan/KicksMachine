@@ -6,18 +6,20 @@
 //
 //   voice timbre -> zero-phase subsonic removal (D-265) -> [normaliser gain, whole render,
 //   out.normalise] -> [x playback gain, option]
-//                -> true-peak limiter (always; where it reduces gain, the zero-phase subsonic
-//                   removal again on its output and the limiter once more, D-265) -> drop the latency
+//                -> true-peak limiter (always) -> [DC passes, D-265: where the limiter reduced gain and
+//                   its output reads D-260 DC of 2.5e-4 or more, remove that reading and limit again,
+//                   at most 3, a pass that does not lower it undone] -> drop the latency
 //
 // It runs off the audio thread (cache fills, offline bounce, render_cli, preset fitting); nothing
 // in it is real-time safe by design, but after a first render it allocates nothing more for an
 // equal or shorter kick at the same rate (contract section 6).
 //
 // Length: KickVoice::lengthSamples() (voice.length, extended by beat-held layers and retrigger hits).
-// The voice is driven for length + twice the limiter latency samples, so no tail is cut, and the
-// limiter latency is dropped once per limiter pass (two where it reduced gain, D-265): the onset
-// stays on sample 0. The normaliser is two-pass
-// (analyse the whole timbre, one gainDb(), then multiply), so nothing iterates. The ceiling is set
+// The voice is driven for length + 4 limiter latencies (the first limiter pass plus at most 3 D-265
+// DC passes), so no tail is cut and the length never depends on the passes, and the limiter latency
+// is dropped once per limiter pass kept: the onset stays on sample 0. The normaliser is two-pass
+// (analyse the whole timbre, one gainDb(), then multiply) and never iterates; the only iteration is
+// the D-265 DC passes after the limiter, at most 3 and only where it made DC. The ceiling is set
 // once per render after limiter.reset() (BLOCKERS P1-DSP-020). options.blockSize is only the chunk
 // the voice, the meter and the limiter are driven with; it never reaches the sound (D-255).
 // Not copyable, not thread-safe: one renderer per render thread.
@@ -67,6 +69,7 @@ struct RenderReport {
     double normaliserGainDb = 0.0;   ///< applied gain, 0 when off
     double maxGainReductionDb = 0.0; ///< limiter, 0 to kMaxReportedReductionDb
     double playbackGain = 1.0;       ///< the voice's velocity x master gain (linear), applied or not
+    int dcPasses = 0;                ///< post-limiter DC passes kept (D-265), 0 to 3
 
     friend bool operator==(const RenderReport&, const RenderReport&) = default;
 };

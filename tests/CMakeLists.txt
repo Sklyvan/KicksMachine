@@ -70,6 +70,8 @@ add_executable(km_tests
     # P1-DSP-020 true-peak limiter and loudness normaliser (D-252).
     unit/test_truepeak_loudness.cpp
     unit/test_zero_phase_subsonic.cpp
+    unit/test_reference_dc_passes.cpp
+    unit/test_windowed_dc.cpp
     # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
     unit/test_repitch.cpp
     unit/test_reprocess.cpp
