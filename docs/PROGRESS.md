@@ -10,6 +10,14 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- P1-ENG-008 review round 2 (PR #40, D-265 updated, D-266 corrected):
+  - The post-limiter DC passes now read DC as the contract does (new block `dsp::WindowedDc`). They run only where it is at least 2.5e-4, remove exactly that with a window-shaped correction, and undo a pass that does not lower it.
+  - Limited renders changed by the passes: 49 of 176 (was 164 of 176). Worst fundamental change -0.24 dB (was -2.2 dB). The D-260 reading never rises (rose in 8). Worst delivered DC 3.4e-4.
+  - Contract P1-ENG-004 amended, and the oracle's `bare` is the real voice again, with renderer-level checks against it.
+  - A non-finite sample no longer spreads through the zero-phase low-pass.
+  - New tests: `test_reference_dc_passes.cpp` (written first, all 3 fail on 7f57666) and `test_windowed_dc.cpp`.
+  - All four golden cases still move (evaluator regenerates). The live DC case stays as it is (Joan's decision).
+  - Local clang: fast 691 of 693 (live DC, golden), aliasing, fuzz and slow 96 of 96, pytest tests/scripts 264, break-it 2508 renders 0 differences.
 - P1-ENG-008 DC after 100 ms, option A (D-265) and limiter report fix (D-266), same branch, `KM_DSP_VERSION` 5:
   - `ReferenceRenderer` removes DC and subsonic content with an offline zero-phase 12 Hz low-pass subtraction (new block `dsp::ZeroPhaseSubsonic`), before the normaliser, and again after the limiter while the limiter reduced gain (at most 3 passes, the limiter stays last).
   - Delivered DC: worst 3.4e-4, was 0.029.

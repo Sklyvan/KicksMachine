@@ -258,5 +258,11 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - A third-order Butterworth high-pass at 15 Hz: voice DC 6.1e-4, but its 40 to 70 degree phase at the fundamental tilts clipped flat tops (peaks 0.89 to 1.42, 2.06 on `heavy_drive_chain`).
   - Second and fourth-order 10 to 20 Hz variants: the same peak rise.
   - The zero-phase filter of D-265 cannot run in a voice: it reads the whole kick.
+- **Live against reference (review round 1 finding 3, PR #40):** step 1b of D-265 moves the reference waveform after 100 ms, against the live voice, by:
+  - 6.0e-3 on `layer_tail_sine_beats` F1, inside the BRIEF 6 item 3 equivalence figure (peak sample difference under -40 dBFS, 0.01, on clean layers);
+  - 1.4e-2 on `layer_rumble_fixed_c1`, outside it;
+  - 1.8e-2 on `all_layers_default` F1, outside it.
+
+  Where the limiter works, the D-265 DC passes add their correction on top: at most 2.3e-4 per pass, at most 2 passes in the corpus. P4 must either apply an equivalent stage before the live against reference comparison or state the exclusion in its equivalence contract.
 - **Option B (open):** a causal 15 Hz high-pass in the voice plus headroom for its overshoot before the bus clipper's ceiling (a lower clip ceiling or an output trim). It passes the live voice but changes the waveform of every clipped kick, and live and reference then differ by the D-265 baseline. Fixing the phaser at its cause (a steeper loop high-pass or a high-pass at its output) removes the `effects_all_on` share whatever is chosen.
 - **Flag (not applied):** the orchestrator chose to move this DC check into its own `[!shouldfail]` case named after P4-ENG-001, with the same threshold, so that removing the tag would be the unblock check. `tests/scripts/test_block_independence_in_fast_suite.py` forbids `!shouldfail` in that file and requires every case there to carry `p1-eng-008`, so the split was stopped and reported, not worked around (D-265). Until the orchestrator decides, the live case stays red on DC only.
