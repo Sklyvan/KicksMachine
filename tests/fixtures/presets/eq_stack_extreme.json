@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "eq_stack_extreme",
+    "style": "zaag",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Twelve +30 dB bells (Q 2) at 87.31 Hz on the bus, bus clipper off, master +12 dB: the 120 dB report cap case."
   },
   "macros": [],

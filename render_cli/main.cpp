@@ -1,6 +1,7 @@
 // render_cli: offline renderer.
 // Target interface (BRIEF 6.4):
 //   render_cli --preset presets/zaag_01.json --note F#1 --bpm 160 --quality reference --out renders/x.wav
+//   render_cli --batch list.json
 // With --preset (or --voice) it renders the registry-driven KickVoice (macros applied, tempo and
 // velocity honoured); without, the P0 skeleton kick. --quality reference (the default) renders through
 // the ReferenceRenderer (P1-ENG-004, D-255): the delivered kick, playback gain applied, true-peak
@@ -8,40 +9,140 @@
 // The live qualities render the voice directly. --param-schema writes the parameter schema JSON
 // (IDs, keys, ranges, flags) for the preset fitter and the frozen snapshot; --param-attrs writes the
 // attribute pin (scale, since, step) of the parameters up to --attrs-since (default: current schema).
+//
+// P1-ENG-009 (docs/contracts/P1-ENG-009.md):
+// - D-281: the output is a 44 byte header mono float32 WAV, written to <out>.part and renamed over
+//   <out>, so a failed run leaves <out> as it was. An --out inside KICKLAB_LIBRARY_ROOT (the read-only
+//   reference library) or equal to the input preset is refused. At most 2^27 samples.
+// - D-282: numbers are parsed whole and refused outside their range, never clamped.
+// - D-283: --batch list.json renders a list ({"format":"kicksmachine.render_batch","version":1,
+//   "defaults":{...},"entries":[...]}): the whole list is validated first (exit 2, nothing written),
+//   then the entries render in order with one reused renderer; a failed entry is reported as
+//   "entries[i]: reason" and the others still render (exit 1). Last stdout line:
+//   "render_cli: batch rendered K of N".
+// Exit codes: 0 done, 1 runtime failure (unreadable preset, cannot write), 2 usage or invalid input.
 
+#include "engine/Json.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
 #include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
 #include "engine/WavWriter.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cwctype>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
+
+namespace fs = std::filesystem;
+namespace json = km::engine::json;
 
 namespace {
 
-/// Parses "F#1", "Bb2", "C-1" or a MIDI number. C4 = 60.
+constexpr std::size_t kMaxSamples = std::size_t{1} << 27; // 512 MB of float32
+constexpr std::size_t kMaxBatchBytes = std::size_t{1} << 20;
+constexpr std::size_t kMaxBatchEntries = 10000;
+constexpr const char* kBatchFormat = "kicksmachine.render_batch";
+
+enum Exit { kOk = 0, kRuntime = 1, kUsage = 2 };
+
+// ------------------------------------------------------------------------------- strict parsing
+
+/// A decimal number, whole text: optional sign, digits with an optional fraction, optional exponent.
+/// No spaces, no "nan" or "inf", no hex, no locale separators; finite after conversion.
+std::optional<double> parseNumber(std::string_view s) {
+    std::size_t i = 0;
+    auto digits = [&] {
+        const std::size_t from = i;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+        return i - from;
+    };
+    if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+    std::size_t mantissa = digits();
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        mantissa += digits();
+    }
+    if (mantissa == 0) return std::nullopt;
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+        if (digits() == 0) return std::nullopt;
+    }
+    if (i != s.size()) return std::nullopt;
+    const std::string text(s);
+    char* end = nullptr;
+    const double d = std::strtod(text.c_str(), &end); // the C locale: no setlocale call in this program
+    if (end != text.c_str() + text.size() || !std::isfinite(d)) return std::nullopt;
+    return d;
+}
+
+/// A whole number: optional minus sign and at most 9 digits, inside [lo, hi].
+std::optional<int> parseInt(std::string_view s, int lo, int hi) {
+    std::size_t i = 0;
+    const bool negative = !s.empty() && s[0] == '-';
+    if (negative) ++i;
+    if (i == s.size() || s.size() - i > 9) return std::nullopt;
+    long long v = 0;
+    for (; i < s.size(); ++i) {
+        if (s[i] < '0' || s[i] > '9') return std::nullopt;
+        v = v * 10 + (s[i] - '0');
+    }
+    if (negative) v = -v;
+    if (v < lo || v > hi) return std::nullopt;
+    return static_cast<int>(v);
+}
+
+std::optional<double> parseInRange(std::string_view s, double lo, double hi) {
+    const auto d = parseNumber(s);
+    if (!d || *d < lo || *d > hi) return std::nullopt;
+    return d;
+}
+
+/// A MIDI number 0 to 127, or a letter A to G (either case), an optional '#', 's' (sharp) or 'b'
+/// (flat), then a whole octave -1 to 9 and nothing else; the note must land in 0 to 127. C4 = 60.
 std::optional<int> parseNote(std::string_view s) {
     if (s.empty()) return std::nullopt;
-    if (std::isdigit(static_cast<unsigned char>(s[0]))) return std::atoi(std::string(s).c_str());
+    if ((s[0] >= '0' && s[0] <= '9') || s[0] == '-') return parseInt(s, 0, 127);
     static constexpr int kSemis[] = {9, 11, 0, 2, 4, 5, 7}; // A B C D E F G
     const char letter = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     if (letter < 'A' || letter > 'G') return std::nullopt;
     int semi = kSemis[letter - 'A'];
     std::size_t i = 1;
-    if (i < s.size() && (s[i] == '#' || s[i] == 's')) { ++semi; ++i; }
-    else if (i < s.size() && s[i] == 'b') { --semi; ++i; }
-    if (i >= s.size()) return std::nullopt;
-    const int octave = std::atoi(std::string(s.substr(i)).c_str());
-    return (octave + 1) * 12 + semi;
+    if (i < s.size() && (s[i] == '#' || s[i] == 's')) {
+        ++semi;
+        ++i;
+    } else if (i < s.size() && s[i] == 'b') {
+        --semi;
+        ++i;
+    }
+    const auto octave = parseInt(s.substr(i), -1, 9);
+    if (!octave) return std::nullopt;
+    const int note = (*octave + 1) * 12 + semi;
+    if (note < 0 || note > 127) return std::nullopt;
+    return note;
+}
+
+std::optional<km::dsp::RenderQuality> parseQuality(std::string_view q) {
+    if (q == "reference") return km::dsp::RenderQuality::Reference;
+    if (q == "live") return km::dsp::RenderQuality::Live;
+    if (q == "livehq") return km::dsp::RenderQuality::LiveHq;
+    if (q == "eco") return km::dsp::RenderQuality::Eco;
+    return std::nullopt;
 }
 
 void usage() {
@@ -50,8 +151,186 @@ void usage() {
                  "                  [--seconds 2] [--sr 48000] [--quality reference|live|livehq|eco] [--ceiling -0.1]\n"
                  "                  --out file.wav\n"
                  "       (reference: --seconds defaults to the kick's own length, --ceiling is in dBTP)\n"
+                 "       ranges: --bpm 20 to 999, --velocity 1 to 127, --sr 44100 to 384000, --seconds over 0 to 600,\n"
+                 "               --ceiling -12 to 0, --note 0 to 127 or C-1 to G9; at most 2^27 samples\n"
+                 "       render_cli --batch list.json\n"
                  "       render_cli --param-schema schema.json\n"
                  "       render_cli --param-attrs attrs.json [--attrs-since 1]\n");
+}
+
+int refuse(const std::string& why) {
+    std::fprintf(stderr, "render_cli: %s\n", why.c_str());
+    usage();
+    return kUsage;
+}
+
+// ----------------------------------------------------------------------------- paths and safety
+
+/// Absolute, with the existing part resolved (links, case on Windows) and the rest normalised
+/// lexically, so "lib/sub/../x.wav" is inside "lib" and "lib/../x.wav" is not.
+fs::path normalFull(const fs::path& p) {
+    std::error_code ec;
+    fs::path a = fs::absolute(p, ec);
+    if (ec) a = p;
+    fs::path w = fs::weakly_canonical(a, ec);
+    if (ec) w = a;
+    w = w.lexically_normal();
+    if (!w.has_filename() && w.has_parent_path() && w != w.root_path()) w = w.parent_path();
+    return w;
+}
+
+/// One path element for comparison: case folded on Windows (NTFS ignores case).
+fs::path::string_type foldElement(const fs::path& e) {
+    fs::path::string_type s = e.native();
+#if defined(_WIN32)
+    for (auto& c : s) c = static_cast<wchar_t>(std::towlower(static_cast<wint_t>(c)));
+#endif
+    return s;
+}
+
+std::vector<fs::path::string_type> elements(const fs::path& p) {
+    std::vector<fs::path::string_type> out;
+    for (const auto& e : normalFull(p))
+        if (!e.empty()) out.push_back(foldElement(e));
+    return out;
+}
+
+/// The comparison key of a path (duplicate outs and outs that name an input, in a batch).
+fs::path::string_type pathKey(const fs::path& p) {
+    fs::path::string_type key;
+    for (const auto& e : elements(p)) {
+        key += e;
+        key += static_cast<fs::path::value_type>(0x1f);
+    }
+    return key;
+}
+
+/// A path for a message (UTF-8, never throws on characters outside the ANSI code page).
+std::string show(const fs::path& p) {
+    const auto u = p.u8string();
+    return {u.begin(), u.end()};
+}
+
+bool samePath(const fs::path& a, const fs::path& b) {
+    std::error_code ec;
+    if (fs::exists(a, ec) && fs::exists(b, ec) && fs::equivalent(a, b, ec) && !ec) return true;
+    return elements(a) == elements(b);
+}
+
+/// The reference library root (KICKLAB_LIBRARY_ROOT), if set and not blank.
+std::optional<fs::path> libraryRoot() {
+    const char* v = std::getenv("KICKLAB_LIBRARY_ROOT");
+    if (!v) return std::nullopt;
+    std::string s(v);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    std::size_t first = 0;
+    while (first < s.size() && std::isspace(static_cast<unsigned char>(s[first]))) ++first;
+    s.erase(0, first);
+    if (s.empty()) return std::nullopt;
+    return fs::path(s);
+}
+
+bool insideLibrary(const fs::path& out) {
+    const auto root = libraryRoot();
+    if (!root) return false;
+    const auto r = elements(*root);
+    const auto o = elements(out);
+    return !r.empty() && o.size() >= r.size() && std::equal(r.begin(), r.end(), o.begin());
+}
+
+/// Why `out` may not be written (empty when it may): the library and the input checks of D-281.
+std::string outRefusal(const fs::path& out, const fs::path* preset) {
+    if (insideLibrary(out)) return "--out " + show(out) + " is inside KICKLAB_LIBRARY_ROOT (the reference library is read-only)";
+    if (preset && !preset->empty() && samePath(out, *preset)) return "--out " + show(out) + " is the input preset";
+    return {};
+}
+
+/// Writes the WAV to <out>.part and renames it over <out>. "" or the reason it failed; on failure
+/// <out> is untouched and no .part is left.
+std::string writeAtomically(const fs::path& out, const std::vector<float>& samples, int sr) {
+    std::error_code ec;
+    if (fs::is_directory(out, ec)) return show(out) + " is a directory";
+    fs::path part = out;
+    part += ".part";
+    if (fs::is_directory(part, ec)) return show(part) + " is a directory";
+    if (!km::engine::writeWavFloat(part, samples, 1, sr)) {
+        fs::remove(part, ec);
+        return "cannot write " + show(part);
+    }
+    fs::rename(part, out, ec);
+    if (ec) {
+        std::error_code ignored;
+        fs::remove(part, ignored);
+        return "cannot replace " + show(out) + ": " + ec.message();
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------------- one render
+
+struct Job {
+    fs::path preset;      ///< empty: --voice defaults (voiceMode) or the skeleton
+    bool voiceMode = false;
+    int note = 30;        // F#1
+    int velocity = 127;
+    double bpm = 150.0;
+    int sr = 48000;
+    km::dsp::RenderQuality quality = km::dsp::RenderQuality::Reference;
+    double seconds = 2.0;
+    bool secondsGiven = false;
+    double ceilingDb = km::dsp::TruePeakLimiter::kDefaultCeilingDb;
+    fs::path out;
+};
+
+bool reference(const Job& j) { return j.voiceMode && j.quality == km::dsp::RenderQuality::Reference; }
+
+/// The input checks that need no file: the sample count of an explicit or live length.
+std::string lengthRefusal(const Job& j) {
+    if (reference(j) && !j.secondsGiven) return {}; // the kick's own length, bounded by the voice
+    const double n = std::floor(j.seconds * static_cast<double>(j.sr));
+    if (n < 1.0) return "--seconds gives no sample at this rate";
+    if (n > static_cast<double>(kMaxSamples)) return "--seconds times --sr is more than 2^27 samples";
+    return {};
+}
+
+/// Renders one job into `buf`. Returns "" or the runtime reason (exit 1).
+std::string renderJob(const Job& j, km::engine::ReferenceRenderer& renderer, std::vector<float>& buf, const std::string& warnPrefix) {
+    buf.clear();
+    if (!reference(j)) buf.assign(static_cast<std::size_t>(j.seconds * j.sr), 0.0f);
+    if (!j.voiceMode) {
+        km::engine::KickRenderer kick;
+        kick.prepare(j.sr, 512);
+        kick.noteOn(j.note);
+        kick.process(buf.data(), buf.size());
+        return {};
+    }
+    km::engine::Preset preset;
+    if (!j.preset.empty()) {
+        const auto r = km::engine::loadPresetFile(j.preset, preset);
+        for (const auto& w : r.warnings) std::fprintf(stderr, "render_cli: warning: %s%s\n", warnPrefix.c_str(), w.c_str());
+        if (!r.ok) return "cannot load preset " + show(j.preset) + ": " + r.error;
+    }
+    km::engine::ParamValues effective;
+    km::engine::applyMacros(preset.macros, preset.values, effective);
+    if (reference(j)) {
+        km::engine::RenderOptions options;
+        options.applyPlaybackGain = true; // the delivered kick: velocity and master gain applied
+        options.ceilingDb = j.ceilingDb;
+        if (!renderer.render(effective, km::engine::RenderRequest{j.note, j.velocity, j.bpm, static_cast<double>(j.sr)}, buf, nullptr,
+                             options))
+            return "the reference renderer refused sample rate " + std::to_string(j.sr);
+        // An explicit --seconds pads with zeros or truncates, as before.
+        if (j.secondsGiven) buf.resize(static_cast<std::size_t>(j.seconds * j.sr), 0.0f);
+        if (buf.size() > kMaxSamples) return "the kick is longer than 2^27 samples";
+        return {};
+    }
+    auto voice = std::make_unique<km::engine::KickVoice>();
+    voice->prepare(j.sr, 512, j.quality);
+    voice->setParams(effective);
+    voice->setTempo(j.bpm);
+    voice->noteOn(j.note, j.velocity);
+    voice->process(buf.data(), buf.size());
+    return {};
 }
 
 bool writeText(const std::string& path, const std::string& text) {
@@ -61,108 +340,264 @@ bool writeText(const std::string& path, const std::string& text) {
     return false;
 }
 
+// --------------------------------------------------------------------------------------- batch
+
+bool isOption(const std::string& k) {
+    return k == "bpm" || k == "velocity" || k == "quality" || k == "sample_rate" || k == "ceiling_db" || k == "seconds";
+}
+
+/// Applies one optional key of a batch entry or of "defaults" to `j`; "" or the reason it is invalid.
+std::string applyOption(Job& j, const std::string& key, const json::Value& v) {
+    if (key == "quality") {
+        const auto q = v.isString() ? parseQuality(v.asString()) : std::nullopt;
+        if (!q) return "\"quality\" must be reference, live, livehq or eco";
+        j.quality = *q;
+        return {};
+    }
+    if (!v.isNumber()) return "\"" + key + "\" must be a number";
+    const double d = v.asNumber();
+    if (key == "bpm") {
+        if (!(d >= 20.0 && d <= 999.0)) return "\"bpm\" must be 20 to 999";
+        j.bpm = d;
+    } else if (key == "velocity") {
+        if (!(d >= 1.0 && d <= 127.0) || d != std::floor(d)) return "\"velocity\" must be a whole number 1 to 127";
+        j.velocity = static_cast<int>(d);
+    } else if (key == "sample_rate") {
+        if (!(d >= 44100.0 && d <= 384000.0) || d != std::floor(d)) return "\"sample_rate\" must be a whole number 44100 to 384000";
+        j.sr = static_cast<int>(d);
+    } else if (key == "ceiling_db") {
+        if (!(d >= -12.0 && d <= 0.0)) return "\"ceiling_db\" must be -12 to 0";
+        j.ceilingDb = d == 0.0 ? 0.0 : d;
+    } else if (key == "seconds") {
+        if (!(d > 0.0 && d <= 600.0)) return "\"seconds\" must be over 0 and at most 600";
+        j.seconds = d;
+        j.secondsGiven = true;
+    }
+    return {};
+}
+
+int runBatch(const fs::path& listPath) {
+    auto invalid = [](const std::string& why) {
+        std::fprintf(stderr, "render_cli: invalid batch list: %s\n", why.c_str());
+        return kUsage;
+    };
+    std::error_code ec;
+    if (!fs::is_regular_file(listPath, ec)) return invalid("cannot read " + show(listPath));
+    if (fs::file_size(listPath, ec) > kMaxBatchBytes || ec) return invalid("the list is larger than 1 MiB");
+    std::string text;
+    {
+        std::ifstream f(listPath, std::ios::binary);
+        if (!f) return invalid("cannot read " + show(listPath));
+        text.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    if (text.size() > kMaxBatchBytes) return invalid("the list is larger than 1 MiB");
+    if (text.size() >= 3 && text.compare(0, 3, "\xEF\xBB\xBF") == 0) return invalid("the list starts with a byte order mark");
+    json::Value root;
+    json::ParseOptions strict;
+    strict.rejectDuplicateKeys = true; // a key given twice is a typo nobody sees; refuse it
+    if (const auto r = json::parse(text, root, strict); !r.ok)
+        return invalid("not JSON at byte " + std::to_string(r.offset) + ": " + r.error);
+    if (!root.isObject()) return invalid("the list is not a JSON object");
+    for (std::size_t i = 0; i < root.size(); ++i) {
+        const auto& k = root.keyAt(i);
+        if (k != "format" && k != "version" && k != "defaults" && k != "entries") return invalid("unknown key \"" + k + "\"");
+    }
+    const auto* format = root.get("format");
+    if (!format || !format->isString() || format->asString() != kBatchFormat)
+        return invalid(std::string("\"format\" must be \"") + kBatchFormat + "\"");
+    const auto* version = root.get("version");
+    if (!version || !version->isNumber() || version->asNumber() != 1.0) return invalid("\"version\" must be 1");
+    const auto* entries = root.get("entries");
+    if (!entries || !entries->isArray() || entries->size() == 0) return invalid("\"entries\" must be a non-empty array");
+    if (entries->size() > kMaxBatchEntries) return invalid("more than 10000 entries");
+
+    Job defaults;
+    defaults.voiceMode = true;
+    if (const auto* d = root.get("defaults")) {
+        if (!d->isObject()) return invalid("\"defaults\" must be an object");
+        for (std::size_t i = 0; i < d->size(); ++i) {
+            const auto& k = d->keyAt(i);
+            if (!isOption(k)) return invalid("defaults: unknown key \"" + k + "\"");
+            if (auto e = applyOption(defaults, k, d->valueAt(i)); !e.empty()) return invalid("defaults: " + e);
+        }
+    }
+
+    // Validate every entry before anything renders.
+    const fs::path base = normalFull(listPath).parent_path();
+    auto resolve = [&](const std::string& p) {
+        const fs::path path(p);
+        return path.is_absolute() ? path : base / path;
+    };
+    std::vector<Job> jobs;
+    jobs.reserve(entries->size());
+    for (std::size_t i = 0; i < entries->size(); ++i) {
+        const std::string at = "entries[" + std::to_string(i) + "]: ";
+        const json::Value& e = entries->at(i);
+        if (!e.isObject()) return invalid(at + "not an object");
+        Job j = defaults;
+        for (std::size_t k = 0; k < e.size(); ++k) {
+            const auto& key = e.keyAt(k);
+            const json::Value& v = e.valueAt(k);
+            if (key == "preset") {
+                if (!v.isString() || v.asString().empty()) return invalid(at + "\"preset\" must be a non-empty path");
+                j.preset = resolve(v.asString());
+            } else if (key == "out") {
+                if (!v.isString() || v.asString().empty()) return invalid(at + "\"out\" must be a non-empty path");
+                j.out = resolve(v.asString());
+            } else if (key == "note") {
+                std::optional<int> n;
+                if (v.isString()) n = parseNote(v.asString());
+                else if (v.isNumber() && v.asNumber() >= 0.0 && v.asNumber() <= 127.0 && v.asNumber() == std::floor(v.asNumber()))
+                    n = static_cast<int>(v.asNumber());
+                if (!n) return invalid(at + "\"note\" must be a MIDI note 0 to 127 or a name C-1 to G9");
+                j.note = *n;
+            } else if (isOption(key)) {
+                if (auto err = applyOption(j, key, v); !err.empty()) return invalid(at + err);
+            } else {
+                return invalid(at + "unknown key \"" + key + "\"");
+            }
+        }
+        if (!e.get("preset") || !e.get("note") || !e.get("out")) return invalid(at + "\"preset\", \"note\" and \"out\" are required");
+        if (auto err = lengthRefusal(j); !err.empty()) return invalid(at + err);
+        jobs.push_back(std::move(j));
+    }
+    // Keys of the normalised paths (the existing part resolved, case folded on Windows): an out may not
+    // name the list, a listed preset or another out. Sets keep a 10000 entry list linear.
+    const auto listKey = pathKey(listPath);
+    std::set<fs::path::string_type> presets, outs;
+    for (const Job& j : jobs) presets.insert(pathKey(j.preset));
+    for (std::size_t i = 0; i < jobs.size(); ++i) {
+        const std::string at = "entries[" + std::to_string(i) + "]: ";
+        const Job& j = jobs[i];
+        if (auto err = outRefusal(j.out, nullptr); !err.empty()) return invalid(at + err);
+        const auto key = pathKey(j.out);
+        if (key == listKey) return invalid(at + "\"out\" is the batch list itself");
+        if (presets.count(key)) return invalid(at + "\"out\" is a preset of the list");
+        if (!outs.insert(key).second) return invalid(at + "\"out\" " + show(j.out) + " is listed twice");
+    }
+
+    // Render in order, with one renderer; a failed entry does not stop the others.
+    km::engine::ReferenceRenderer renderer;
+    std::vector<float> buf;
+    std::size_t rendered = 0;
+    for (std::size_t i = 0; i < jobs.size(); ++i) {
+        const std::string at = "entries[" + std::to_string(i) + "]: ";
+        std::string err = renderJob(jobs[i], renderer, buf, show(jobs[i].preset) + ": ");
+        if (err.empty()) err = writeAtomically(jobs[i].out, buf, jobs[i].sr);
+        if (err.empty()) ++rendered;
+        else std::fprintf(stderr, "render_cli: %s%s\n", at.c_str(), err.c_str());
+    }
+    std::fflush(stderr);
+    std::fprintf(stdout, "render_cli: batch rendered %zu of %zu\n", rendered, jobs.size());
+    std::fflush(stdout);
+    return rendered == jobs.size() ? kOk : kRuntime;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string out, presetPath, schemaPath, attrsPath;
+    Job job;
+    std::string schemaPath, attrsPath, batchPath;
+    bool outGiven = false;
     int attrsSince = km::engine::kParamSchemaVersion;
-    auto quality = km::dsp::RenderQuality::Reference;
-    int note = 30; // F#1
-    int velocity = 127;
-    double seconds = 2.0;
-    bool secondsGiven = false;
-    double ceilingDb = km::dsp::TruePeakLimiter::kDefaultCeilingDb;
-    double bpm = 150.0;
-    int sr = 48000;
-    bool voiceMode = false;
+    int renderFlags = 0; // flags that only make sense for a single render (not with --batch)
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
-        auto next = [&]() -> std::string_view { return i + 1 < argc ? std::string_view(argv[++i]) : std::string_view{}; };
-        if (a == "--out") out = std::string(next());
-        else if (a == "--note") {
-            auto n = parseNote(next());
-            if (!n) { usage(); return 2; }
-            note = *n;
+        const bool takesValue = a == "--out" || a == "--note" || a == "--seconds" || a == "--ceiling" || a == "--sr" || a == "--bpm" ||
+                                a == "--velocity" || a == "--preset" || a == "--param-schema" || a == "--param-attrs" ||
+                                a == "--attrs-since" || a == "--quality" || a == "--batch";
+        if (!takesValue && a != "--voice") return refuse("unknown argument '" + std::string(a) + "'");
+        if (takesValue && i + 1 >= argc) return refuse(std::string(a) + " needs a value");
+        const std::string_view v = takesValue ? std::string_view(argv[++i]) : std::string_view{};
+        const std::string bad = std::string(a) + " '" + std::string(v) + "' is not valid";
+        if (a == "--out") {
+            if (v.empty()) return refuse("--out needs a path");
+            job.out = fs::path(std::string(v));
+            outGiven = true;
+        } else if (a == "--note") {
+            const auto n = parseNote(v);
+            if (!n) return refuse(bad + " (0 to 127, or a letter A to G, optional #, s or b, octave -1 to 9)");
+            job.note = *n;
+            ++renderFlags;
         } else if (a == "--seconds") {
-            seconds = std::atof(std::string(next()).c_str());
-            secondsGiven = true;
+            const auto d = parseNumber(v);
+            if (!d || !(*d > 0.0) || *d > 600.0) return refuse(bad + " (over 0 to 600)");
+            job.seconds = *d;
+            job.secondsGiven = true;
+            ++renderFlags;
         } else if (a == "--ceiling") {
-            const std::string v(next());
-            char* end = nullptr;
-            ceilingDb = std::strtod(v.c_str(), &end);
-            if (v.empty() || end == v.c_str() || *end != '\0') { usage(); return 2; }
+            const auto d = parseInRange(v, -12.0, 0.0);
+            if (!d) return refuse(bad + " (-12 to 0 dBTP)");
+            job.ceilingDb = *d == 0.0 ? 0.0 : *d;
+            ++renderFlags;
+        } else if (a == "--sr") {
+            const auto n = parseInt(v, 44100, 384000);
+            if (!n) return refuse(bad + " (a whole number 44100 to 384000)");
+            job.sr = *n;
+            ++renderFlags;
+        } else if (a == "--bpm") {
+            const auto d = parseInRange(v, 20.0, 999.0);
+            if (!d) return refuse(bad + " (20 to 999)");
+            job.bpm = *d;
+            ++renderFlags;
+        } else if (a == "--velocity") {
+            const auto n = parseInt(v, 1, 127);
+            if (!n) return refuse(bad + " (a whole number 1 to 127)");
+            job.velocity = *n;
+            ++renderFlags;
+        } else if (a == "--preset") {
+            if (v.empty()) return refuse("--preset needs a path");
+            job.preset = fs::path(std::string(v));
+            job.voiceMode = true;
+            ++renderFlags;
+        } else if (a == "--voice") {
+            job.voiceMode = true;
+            ++renderFlags;
+        } else if (a == "--param-schema") {
+            schemaPath = std::string(v);
+        } else if (a == "--param-attrs") {
+            attrsPath = std::string(v);
+        } else if (a == "--attrs-since") {
+            const auto n = parseInt(v, 1, km::engine::kParamSchemaVersion);
+            if (!n) return refuse(bad);
+            attrsSince = *n;
+        } else if (a == "--quality") {
+            const auto q = parseQuality(v);
+            if (!q) return refuse(bad + " (reference, live, livehq or eco)");
+            job.quality = *q;
+            ++renderFlags;
+        } else if (a == "--batch") {
+            if (v.empty()) return refuse("--batch needs a path");
+            batchPath = std::string(v);
         }
-        else if (a == "--sr") sr = std::atoi(std::string(next()).c_str());
-        else if (a == "--bpm") bpm = std::atof(std::string(next()).c_str());
-        else if (a == "--velocity") velocity = std::atoi(std::string(next()).c_str());
-        else if (a == "--preset") { presetPath = std::string(next()); voiceMode = true; }
-        else if (a == "--voice") voiceMode = true;
-        else if (a == "--param-schema") schemaPath = std::string(next());
-        else if (a == "--param-attrs") attrsPath = std::string(next());
-        else if (a == "--attrs-since") attrsSince = std::atoi(std::string(next()).c_str());
-        else if (a == "--quality") {
-            const auto q = next();
-            if (q == "reference") quality = km::dsp::RenderQuality::Reference;
-            else if (q == "live") quality = km::dsp::RenderQuality::Live;
-            else if (q == "livehq") quality = km::dsp::RenderQuality::LiveHq;
-            else if (q == "eco") quality = km::dsp::RenderQuality::Eco;
-            else { usage(); return 2; }
-        }
-        else { usage(); return 2; }
+    }
+
+    if (!batchPath.empty()) {
+        if (renderFlags > 0 || outGiven || !schemaPath.empty() || !attrsPath.empty())
+            return refuse("--batch takes no other argument: the list holds the renders");
+        return runBatch(fs::path(batchPath));
     }
 
     const auto& registry = km::engine::ParamRegistry::instance();
-    if (!schemaPath.empty() && !writeText(schemaPath, km::engine::schemaSnapshotJson(registry))) return 1;
+    if (!schemaPath.empty() && !writeText(schemaPath, km::engine::schemaSnapshotJson(registry))) return kRuntime;
     if (!attrsPath.empty() &&
         !writeText(attrsPath, km::engine::schemaAttributesJson(registry, static_cast<std::uint16_t>(attrsSince))))
-        return 1;
-    if ((!schemaPath.empty() || !attrsPath.empty()) && out.empty()) return 0;
-    if (out.empty() || sr < 44100 || seconds <= 0.0) { usage(); return 2; }
+        return kRuntime;
+    if ((!schemaPath.empty() || !attrsPath.empty()) && !outGiven) return kOk;
+    if (!outGiven) return refuse("--out is required");
+    if (auto err = lengthRefusal(job); !err.empty()) return refuse(err);
+    if (auto err = outRefusal(job.out, &job.preset); !err.empty()) {
+        std::fprintf(stderr, "render_cli: %s\n", err.c_str());
+        return kUsage;
+    }
 
-    const bool reference = voiceMode && quality == km::dsp::RenderQuality::Reference;
+    km::engine::ReferenceRenderer renderer;
     std::vector<float> buf;
-    if (!reference) buf.assign(static_cast<std::size_t>(seconds * sr), 0.0f);
-    if (voiceMode) {
-        km::engine::Preset preset;
-        if (!presetPath.empty()) {
-            const auto r = km::engine::loadPresetFile(presetPath, preset);
-            for (const auto& w : r.warnings) std::fprintf(stderr, "render_cli: warning: %s\n", w.c_str());
-            if (!r.ok) {
-                std::fprintf(stderr, "render_cli: cannot load preset: %s\n", r.error.c_str());
-                return 1;
-            }
-        }
-        km::engine::ParamValues effective;
-        km::engine::applyMacros(preset.macros, preset.values, effective);
-        if (reference) {
-            km::engine::ReferenceRenderer renderer;
-            km::engine::RenderOptions options;
-            options.applyPlaybackGain = true; // the delivered kick: velocity and master gain applied
-            options.ceilingDb = ceilingDb;
-            if (!renderer.render(effective, km::engine::RenderRequest{note, velocity, bpm, static_cast<double>(sr)}, buf,
-                                 nullptr, options)) {
-                std::fprintf(stderr, "render_cli: sample rate %d is outside 44100 to 384000\n", sr);
-                return 2;
-            }
-            // An explicit --seconds pads with zeros or truncates, as before.
-            if (secondsGiven) buf.resize(static_cast<std::size_t>(seconds * sr), 0.0f);
-        } else {
-            auto voice = std::make_unique<km::engine::KickVoice>();
-            voice->prepare(sr, 512, quality);
-            voice->setParams(effective);
-            voice->setTempo(bpm);
-            voice->noteOn(note, velocity);
-            voice->process(buf.data(), buf.size());
-        }
-    } else {
-        km::engine::KickRenderer kick;
-        kick.prepare(sr, 512);
-        kick.noteOn(note);
-        kick.process(buf.data(), buf.size());
+    std::string err = renderJob(job, renderer, buf, "");
+    if (err.empty()) err = writeAtomically(job.out, buf, job.sr);
+    if (!err.empty()) {
+        std::fprintf(stderr, "render_cli: %s\n", err.c_str());
+        return kRuntime;
     }
-    if (!km::engine::writeWavFloat(out, buf, 1, sr)) {
-        std::fprintf(stderr, "render_cli: cannot write %s\n", out.c_str());
-        return 1;
-    }
-    return 0;
+    return kOk;
 }

@@ -353,8 +353,24 @@ def build() -> list[Case]:
     case(
         "macro_name_33_characters",
         long_macro,
-        why="the macro name maximum plus one",
+        why="over the macro name maximum",
         **inv_ok,
+    )
+    cut_macro = o.with_macros(1, 1)
+    cut_macro["macros"][0]["name"] = "m" * 25
+    case(
+        "macro_name_25_characters",
+        cut_macro,
+        why="kMacroNameLength plus one: the loader cuts it to 24 without a warning",
+        **inv_ok,
+    )
+    fit_macro = o.with_macros(1, 1)
+    fit_macro["macros"][0]["name"] = "m" * 24
+    case(
+        "macro_name_24_characters",
+        fit_macro,
+        why="the macro name maximum, kMacroNameLength",
+        **v_ok,
     )
     bad_unicode_tag = edit(metadata__tags=["\u00e4"])
     case("tag_non_ascii", bad_unicode_tag, why="outside the tag alphabet", **inv_ok)

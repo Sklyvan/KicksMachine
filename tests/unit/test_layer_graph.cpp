@@ -947,7 +947,9 @@ TEST_CASE("the default voice golden compares through the shared harness", "[p1-h
     INFO("tolerances: " << tolerances.error);
     REQUIRE(tolerances.ok);
     const g::Tolerance tol = tolerances.forFile("layer_graph_default_voice.json");
-    CHECK(tol.maxAbs <= static_cast<double>(kLibmTolerance)); // never looser than the constant it replaces
+    // Never looser than the constant it replaces, compared at the constant's float precision: the file holds
+    // 2e-4 (test_golden_harness pins it), and the double 2e-4 is 5e-12 above the float 2e-4f.
+    CHECK(static_cast<float>(tol.maxAbs) <= kLibmTolerance);
 
     std::vector<g::Render> renders;
     for (const auto& c : kGoldenCases) {

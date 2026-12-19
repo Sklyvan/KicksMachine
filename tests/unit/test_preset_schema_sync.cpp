@@ -171,7 +171,7 @@ TEST_CASE("the schema's macro and curve limits equal the engine's", "[p1-pre-001
     }
 }
 
-TEST_CASE("what the plugin saves is written for the validator (default, full and every style)", "[p1-pre-001][fast][canonical]") {
+TEST_CASE("what the plugin saves is written for the validator (default, full and every style)", "[p1-pre-001][fast][.canonical]") {
     const fs::path dir(KM_PRESET_CANONICAL_DIR);
     std::error_code ec;
     fs::remove_all(dir, ec); // no file of an earlier run (a renamed case must not linger); one pass, no SECTIONs

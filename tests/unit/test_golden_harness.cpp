@@ -168,10 +168,18 @@ Verdict cmp(const fs::path& file, const std::vector<Render>& renders, const std:
 // ------------------------------------------------------------------------------------------ hash
 
 TEST_CASE("FNV-1a 64 matches the published vectors and hashes the little-endian float bytes", "[p1-har-001][fast]") {
-    CHECK(fnv1a64Hex("", 0) == "cbf29ce484222325");
-    CHECK(fnv1a64Hex("a", 1) == "af63dc4c8601ec8c");
-    CHECK(fnv1a64Hex("foobar", 6) == "85944171f73967e8");
-    CHECK(fnv1a64Hex(std::vector<float>{}) == "cbf29ce484222325");
+    // The published vectors pin the algorithm (the same loop, from the standard offset basis).
+    CHECK(fnv1a64Hex("", 0, kFnvStandardBasis) == "cbf29ce484222325");
+    CHECK(fnv1a64Hex("a", 1, kFnvStandardBasis) == "af63dc4c8601ec8c");
+    CHECK(fnv1a64Hex("foobar", 6, kFnvStandardBasis) == "85944171f73967e8");
+    // The golden hash starts from the basis the committed files were made with, 1469598103934665603
+    // (the standard one with its last digit lost, D-300): with the standard basis no committed hash
+    // would ever match. The empty input is the basis itself.
+    CHECK(kFnvStandardBasis == 0xcbf29ce484222325ull);
+    CHECK(kFnvGoldenBasis == 1469598103934665603ull);
+    CHECK(fnv1a64Hex("", 0) == "14650fb0739d0383");
+    CHECK(fnv1a64Hex(std::vector<float>{}) == "14650fb0739d0383");
+    CHECK(fnv1a64Hex("a", 1) != fnv1a64Hex("a", 1, kFnvStandardBasis));
 
     // The float form is the byte form of the same memory, and the committed files depend on it: an
     // independent FNV loop over the 4 bytes of each float (the loop the existing tests used).

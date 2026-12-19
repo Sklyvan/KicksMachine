@@ -5592,7 +5592,7 @@
    "id": "macro_name_33_characters",
    "validator": "invalid",
    "loader": "ok",
-   "why": "the macro name maximum plus one",
+   "why": "over the macro name maximum",
    "document": {
     "format": "kicksmachine.preset",
     "schema_version": 2,
@@ -5606,6 +5606,66 @@
     "macros": [
      {
       "name": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "targets": [
+       {
+        "param": "master.gain",
+        "from": -48.0,
+        "to": 12.0,
+        "curve": 0.0
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "macro_name_25_characters",
+   "validator": "invalid",
+   "loader": "ok",
+   "why": "kMacroNameLength plus one: the loader cuts it to 24 without a warning",
+   "document": {
+    "format": "kicksmachine.preset",
+    "schema_version": 2,
+    "metadata": {
+     "name": "Test kick",
+     "style": "zaag",
+     "family": "rawstyle",
+     "verified": false
+    },
+    "params": {},
+    "macros": [
+     {
+      "name": "mmmmmmmmmmmmmmmmmmmmmmmmm",
+      "targets": [
+       {
+        "param": "master.gain",
+        "from": -48.0,
+        "to": 12.0,
+        "curve": 0.0
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "macro_name_24_characters",
+   "validator": "valid",
+   "loader": "ok",
+   "why": "the macro name maximum, kMacroNameLength",
+   "document": {
+    "format": "kicksmachine.preset",
+    "schema_version": 2,
+    "metadata": {
+     "name": "Test kick",
+     "style": "zaag",
+     "family": "rawstyle",
+     "verified": false
+    },
+    "params": {},
+    "macros": [
+     {
+      "name": "mmmmmmmmmmmmmmmmmmmmmmmm",
       "targets": [
        {
         "param": "master.gain",

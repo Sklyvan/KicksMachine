@@ -855,7 +855,10 @@ def test_macro_counts_and_target_counts(tmp_path: Path) -> None:
 def test_macro_names_and_target_fields(tmp_path: Path) -> None:
     for name, ok in (
         ("a", True),
-        ("n" * 32, True),
+        # kMacroNameLength is 24 (D-287): the loader cuts a longer name silently, so the cap is 24, not 32.
+        ("n" * 24, True),
+        ("n" * 25, False),
+        ("n" * 32, False),
         ("n" * 33, False),
         ("", False),
         (5, False),
