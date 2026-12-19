@@ -1,0 +1,24 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "layer_punch_triangle_repitch",
+    "description": "Punch layer alone, triangle, repitched, 60 semitone sweep in 8 ms."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.3,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": true,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "punch.waveform": "triangle",
+    "punch.repitch": true,
+    "punch.pitchStart": 60.0,
+    "punch.pitchTime": 8.0,
+    "punch.pitchTension": 0.9,
+    "punch.ampDecay": 200.0
+  }
+}

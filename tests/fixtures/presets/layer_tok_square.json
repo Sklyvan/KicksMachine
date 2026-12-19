@@ -1,0 +1,25 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "layer_tok_square",
+    "description": "Tok layer alone, square wave (hard edges, strong harmonics)."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.3,
+    "tok.enabled": true,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "tok.waveform": "square",
+    "tok.keyTrack": 1.0,
+    "tok.level": -6.0,
+    "tok.pitchStart": 12.0,
+    "tok.pitchTime": 40.0,
+    "tok.ampHold": 40.0,
+    "tok.ampDecay": 150.0
+  }
+}

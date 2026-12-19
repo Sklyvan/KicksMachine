@@ -1,0 +1,24 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "layer_noise_seeded",
+    "description": "Noise layer alone, seed 65535, 20 Hz to 20 kHz: the only random source of the engine."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.3,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": true,
+    "noise.seed": 65535,
+    "noise.lowCut": 20.0,
+    "noise.highCut": 20000.0,
+    "noise.level": -3.0,
+    "noise.ampHold": 20.0,
+    "noise.ampDecay": 250.0
+  }
+}

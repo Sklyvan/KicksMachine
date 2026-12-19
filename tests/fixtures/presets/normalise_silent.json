@@ -1,0 +1,20 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "normalise_silent",
+    "description": "Every layer off with out.normalise on: the loudness meter reads silence."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.25,
+    "out.normalise": true,
+    "out.targetLufs": -8.0,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false
+  }
+}
