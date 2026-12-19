@@ -1522,7 +1522,7 @@
         "Square wave fixture has odd/even ratio above 10 and saw fixture below 2",
         "Injected narrow bell at 700 Hz appears in the top resonant peaks"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-020",
@@ -1552,7 +1552,7 @@
         "Two-hit fixture with 1/16 spacing at 160 BPM detects offset within 2 ms and relative level within 1 dB",
         "Beat ratio is null when BPM unknown"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-022",
@@ -1597,7 +1597,7 @@
         "Fixture mono below 150 Hz and wide above yields crossover within 20 Hz",
         "Mono file gives side/mid at -inf (or floor) in all bands"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-025",
