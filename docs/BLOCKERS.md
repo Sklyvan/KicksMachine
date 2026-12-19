@@ -243,7 +243,7 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
 ## BLOCKED P4-ENG-001 live voice DC after the bus clipper
-- **What fails:** "the live voice path keeps the invariants" (`tests/unit/test_render_invariants.cpp`, P1-ENG-008 file), on its DC check only (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
+- **What fails:** the live-path DC check, formerly in "the live voice path keeps the invariants" (P1-ENG-008), now the flagged case below (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
   - `asym_diode_dc` 0.026 to 0.029;
   - `effects_all_on` 4.3e-3 (F1) and 1.2e-2 (C2);
   - `heavy_drive_chain` 7.3e-3 (C2);
@@ -263,6 +263,6 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - 1.4e-2 on `layer_rumble_fixed_c1`, outside it;
   - 1.8e-2 on `all_layers_default` F1, outside it.
 
-  Where the limiter works, the D-265 DC passes add their correction on top: at most 2.3e-4 per pass, at most 2 passes in the corpus. P4 must either apply an equivalent stage before the live against reference comparison or state the exclusion in its equivalence contract.
+  Where the limiter works, the D-265 DC passes change the kick on top of that (corrected in review round 2: 2.3e-4 is the final reading, not the change). The correction peaks at 1.39 times the reading before the pass, and the limiter then works on it. Largest sample change against the single-limiter chain: 1.8e-2 on `heavy_drive_chain` C1 at the default -0.1 dBTP, 4.2e-3 at C2, and 4.8e-2 on `asym_diode_dc` C1 at -6 dBTP. At most 2 passes in the corpus. P4 must either apply an equivalent stage before the live against reference comparison or state the exclusion in its equivalence contract.
 - **Option B (open):** a causal 15 Hz high-pass in the voice plus headroom for its overshoot before the bus clipper's ceiling (a lower clip ceiling or an output trim). It passes the live voice but changes the waveform of every clipped kick, and live and reference then differ by the D-265 baseline. Fixing the phaser at its cause (a steeper loop high-pass or a high-pass at its output) removes the `effects_all_on` share whatever is chosen.
-- **Flag (not applied):** the orchestrator chose to move this DC check into its own `[!shouldfail]` case named after P4-ENG-001, with the same threshold, so that removing the tag would be the unblock check. `tests/scripts/test_block_independence_in_fast_suite.py` forbids `!shouldfail` in that file and requires every case there to carry `p1-eng-008`, so the split was stopped and reported, not worked around (D-265). Until the orchestrator decides, the live case stays red on DC only.
+- **Flag (applied, Joan approved on 2026-12-19, D-265):** this DC check moved, unchanged, into its own case "BLOCKED P4-ENG-001 live voice DC after the bus clipper" in `tests/unit/test_live_voice_dc_p4.cpp`, tagged `[p4-eng-001][fast][!shouldfail]`. Same corpus, notes, qualities and threshold (1e-3 x max(1, peak)); every other live invariant stays in the P1-ENG-008 case. It is the BRIEF 13.6 "behind a flag" step: it runs in the fast suite, turns red the moment the defect is fixed, and **removing the tag is the P4-ENG-001 unblock check**.
