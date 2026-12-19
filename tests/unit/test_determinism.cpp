@@ -383,27 +383,42 @@ TEST_CASE("the poison hook fills new blocks and can be turned off", "[p1-eng-005
         return;
     }
     {
-        // Direct calls to the replaceable allocation functions: unlike new-expressions they may not
-        // be elided ([expr.new]/14), so the bytes read below really come from the hooked operator new
-        // (Apple clang elided a scoped new/delete pair and the reads saw unfilled memory).
+        // Each pointer escapes through a volatile sink, so the compiler cannot elide the scoped
+        // new/delete pairs ([expr.new]/14) and the bytes read below really come from the hooked
+        // operator new (Apple clang elided them and the reads saw unfilled memory).
+        [[maybe_unused]] static void* volatile sink = nullptr;
         HeapFill fill(0xFF);
-        void* a = ::operator new[](64 * sizeof(float));
-        void* b = ::operator new(sizeof(float));
-        constexpr std::size_t kWide = 64;
-        void* c = ::operator new(16 * sizeof(float), std::align_val_t{kWide});
-        std::uint32_t wa = 0, wb = 0, wc = 0;
-        std::memcpy(&wa, static_cast<const unsigned char*>(a) + 63 * sizeof(float), 4);
-        std::memcpy(&wb, b, 4);
-        std::memcpy(&wc, static_cast<const unsigned char*>(c) + 15 * sizeof(float), 4);
+        auto* a = new float[64];
+        sink = a;
+        auto* b = new float;
+        sink = b;
+        struct alignas(64) Wide {
+            float v[16];
+        };
+        auto* c = new Wide;
+        sink = c;
+        // Volatile byte reads: the optimiser may not fold a load from fresh memory to an arbitrary value.
+        const auto load4 = [](const void* p) {
+            const auto* bytes = static_cast<const volatile unsigned char*>(p);
+            std::uint32_t w = 0;
+            for (int i = 0; i < 4; ++i)
+                w |= static_cast<std::uint32_t>(bytes[i]) << (8 * i);
+            return w;
+        };
+        const std::uint32_t wa = load4(&a[63]);
+        const std::uint32_t wb = load4(b);
+        const std::uint32_t wc = load4(&c->v[15]);
         CHECK(wa == 0xFFFFFFFFu);
         CHECK(wb == 0xFFFFFFFFu);
         CHECK(wc == 0xFFFFFFFFu);
+        const std::uint32_t w0 = load4(a);
         float a0 = 0.0f;
-        std::memcpy(&a0, a, sizeof(float));
+        std::memcpy(&a0, &w0, sizeof(float));
         CHECK(std::isnan(a0));
-        ::operator delete[](a);
-        ::operator delete(b);
-        ::operator delete(c, std::align_val_t{kWide});
+        delete[] a;
+        delete b;
+        delete c;
+        sink = nullptr;
     }
     SUCCEED();
 }
