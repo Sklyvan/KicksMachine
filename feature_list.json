@@ -2029,7 +2029,7 @@
         "Repitched 1 kHz sine up one octave has aliased energy below -80 dBFS (reference) and -60 dBFS (live)",
         "Pitch error under 1 cent across 24 semitones"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-022",
@@ -2045,7 +2045,7 @@
         "Second hit appears at the programmed offset within 1 sample at 160 BPM",
         "Level and pitch offsets verified by spectral analysis within 0.5 dB and 5 cents"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-023",
@@ -2093,7 +2093,7 @@
         "Note F1 renders tail fundamental 43.65 Hz within 5 cents",
         "Range test for notes 24..72 has no NaN"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-ENG-001",
