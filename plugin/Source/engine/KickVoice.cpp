@@ -602,12 +602,14 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
         }
     }
 
-    // voice.length: linear fade over the last kEndFadeSeconds, exactly zero from the length on.
+    // voice.length: linear fade over the last kEndFadeSeconds that is exactly zero on the kick's last
+    // sample (length - 1) and from there on, so the delivered buffer of `length` samples ends on zero
+    // (D-263; it used to reach zero one sample after the buffer, leaving 1 / 240 of the tail).
     const auto fadeStart = static_cast<double>(c.lengthSamples) - endFadeSamples_;
     if (static_cast<double>(c.renderPos + static_cast<std::int64_t>(n)) > fadeStart) {
         for (std::size_t i = 0; i < n; ++i) {
             const double remaining =
-                static_cast<double>(c.lengthSamples - (c.renderPos + static_cast<std::int64_t>(i)));
+                static_cast<double>(c.lengthSamples - 1 - (c.renderPos + static_cast<std::int64_t>(i)));
             const double g = std::clamp(remaining / endFadeSamples_, 0.0, 1.0);
             out[i] = static_cast<float>(static_cast<double>(out[i]) * g);
         }
@@ -692,8 +694,11 @@ void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
         // Steady blocks also do some of the current core's future repitch work, so a core has
         // little left to do when a note-on fades it out (D-084). Crossfade blocks do none (D-248).
         prefetchCore(cur, n);
+        // 0 + x g, as the crossfade path below adds every core to a zeroed buffer: a -0.0f sample
+        // (the end fade times a negative tail) leaves both paths as +0.0f, so which path a block
+        // takes, and with it the host block size, cannot change a bit (D-264).
         const float g = cur.playbackGain;
-        for (std::size_t i = 0; i < n; ++i) out[i] = out[i] * g;
+        for (std::size_t i = 0; i < n; ++i) out[i] = 0.0f + out[i] * g;
     } else {
         // Crossfade: every sounding core renders a chunk at a time and is added at its weight.
         std::fill_n(out, n, 0.0f);
