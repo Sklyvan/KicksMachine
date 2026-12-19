@@ -26,7 +26,12 @@ DEFAULT_RANGE = "origin/main..HEAD"
 
 def _git(repo: str, *args: str) -> str:
     proc = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8"
+        ["git", *args],
+        check=False,
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     if proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {proc.stderr.strip()}")
@@ -36,6 +41,7 @@ def _git(repo: str, *args: str) -> str:
 def _passes(repo: str, rev: str) -> dict[str, bool]:
     proc = subprocess.run(
         ["git", "show", f"{rev}:{FEATURES}"],
+        check=False,
         cwd=repo,
         capture_output=True,
         text=True,
@@ -44,7 +50,9 @@ def _passes(repo: str, rev: str) -> dict[str, bool]:
     if proc.returncode != 0:
         return {}
     try:
-        return {f["id"]: bool(f.get("passes")) for f in json.loads(proc.stdout)["features"]}
+        return {
+            f["id"]: bool(f.get("passes")) for f in json.loads(proc.stdout)["features"]
+        }
     except (ValueError, KeyError, TypeError):
         return {}
 
@@ -63,8 +71,14 @@ def violations(repo: str, rev_range: str) -> list[tuple[str, list[str]]]:
     out = []
     for commit in _git(repo, "rev-list", "--reverse", rev_range).split():
         changed = _git(
-            repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m",
-            "--first-parent", commit,
+            repo,
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "-m",
+            "--first-parent",
+            commit,
         ).split()
         if FEATURES not in changed or PROGRESS in changed:
             continue

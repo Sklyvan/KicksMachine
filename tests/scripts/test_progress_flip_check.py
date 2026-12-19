@@ -38,6 +38,7 @@ def commit(repo: Path, msg: str) -> str:
 def check(repo: Path, rev_range: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--repo", str(repo), rev_range],
+        check=False,
         capture_output=True,
         text=True,
     )

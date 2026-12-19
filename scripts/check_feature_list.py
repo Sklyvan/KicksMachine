@@ -38,13 +38,13 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / "feature_list.json"
 def _cycle(graph: dict[str, list[str]]) -> list[str] | None:
     """Return one dependency cycle as a list of ids, or None."""
     done: set[str] = set()
-    for start in graph:
+    for start, deps in graph.items():
         if start in done:
             continue
-        stack = [(start, iter(graph[start]))]
+        stack = [(start, iter(deps))]
         on_path = [start]
         while stack:
-            node, it = stack[-1]
+            _, it = stack[-1]
             nxt = next(it, None)
             if nxt is None:
                 stack.pop()
@@ -68,7 +68,8 @@ def validate(text: str) -> list[str]:
         return errors + [f"not valid JSON: {exc}"]
     if not isinstance(data, dict):
         return errors + ["top level must be a JSON object"]
-    if data.get("schema_version") != SCHEMA_VERSION:
+    version = data.get("schema_version")
+    if isinstance(version, bool) or version != SCHEMA_VERSION:
         errors.append(
             f"schema_version must be {SCHEMA_VERSION}, got {data.get('schema_version')!r}"
         )

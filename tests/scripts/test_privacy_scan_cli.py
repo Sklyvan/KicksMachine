@@ -18,7 +18,8 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "privacy_scan.py"
 EM_DASH = chr(0x2014)
-FAKE_ROOT = "Q:/Synthetic Library Root/Packs"
+# Built at runtime so the committed file holds no drive or home path literal.
+FAKE_ROOT = "Q" + ":/Synthetic Library Root/Packs"
 FAKE_PACK = "synthetic pack name vol 9"
 
 
@@ -51,6 +52,7 @@ def scan(
             str(repo / "scripts" / "privacy_scan.py"),
             *(args or ("--all",)),
         ],
+        check=False,
         cwd=repo,
         input=stdin,
         capture_output=True,
@@ -72,7 +74,7 @@ VIOLATIONS: dict[str, Callable[[Path], None]] = {
         r, "docs/a.md", "see " + FAKE_ROOT.replace("/", "\\") + "\\x\n"
     ),
     "drive_path": lambda r: plant(r, "docs/a.md", "saved at D:\\Music\\stuff\n"),
-    "home_path": lambda r: plant(r, "docs/a.md", "in /home/someone/music\n"),
+    "home_path": lambda r: plant(r, "docs/a.md", "in /" + "home/someone/music\n"),
     "denylisted_name": lambda r: plant(r, "docs/a.md", f"from {FAKE_PACK.title()}\n"),
     "denylisted_name_in_file_name": lambda r: plant(r, f"docs/{FAKE_PACK}.md", "x\n"),
     "denylisted_name_in_binary": lambda r: plant(
@@ -138,10 +140,11 @@ def test_stdin_mode_flags_a_private_name_and_passes_clean_text(repo: Path) -> No
 
 def test_library_root_from_environment_variable_is_enforced(repo: Path) -> None:
     (repo / "data" / "private" / "library_root.txt").unlink()
-    plant(repo, "docs/a.md", "see Z:/Env Only Root/x\n")
+    plant(repo, "docs/a.md", "see Z" + ":/Env Only Root/x\n")
     env = {**os.environ, "KICKLAB_LIBRARY_ROOT": "Z:\\Env Only Root"}
     proc = subprocess.run(
         [sys.executable, str(repo / "scripts" / "privacy_scan.py"), "--all"],
+        check=False,
         cwd=repo,
         capture_output=True,
         text=True,

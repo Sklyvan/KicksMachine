@@ -19,7 +19,10 @@ EM_DASH = chr(0x2014)
 
 def run(path: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True
+        [sys.executable, str(SCRIPT), str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
     )
 
 
@@ -29,7 +32,11 @@ def load() -> dict:
 
 def test_real_file_passes_with_default_path() -> None:
     proc = subprocess.run(
-        [sys.executable, str(SCRIPT)], cwd=ROOT, capture_output=True, text=True
+        [sys.executable, str(SCRIPT)],
+        check=False,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -116,6 +123,38 @@ def test_each_violation_fails(tmp_path: Path, name: str) -> None:
     proc = run(bad)
     assert proc.returncode == 1
     assert expected in proc.stderr
+
+
+def _sized(n: int) -> dict:
+    data = load()
+    template = copy.deepcopy(data["features"][0])
+    template["depends_on"] = []
+    data["features"] = [
+        {**copy.deepcopy(template), "id": f"F-{i:03d}"} for i in range(n)
+    ]
+    return data
+
+
+@pytest.mark.parametrize(
+    ("count", "ok"), [(199, False), (200, True), (280, True), (281, False)]
+)
+def test_feature_count_bounds(tmp_path: Path, count: int, ok: bool) -> None:
+    path = tmp_path / "feature_list.json"
+    path.write_text(json.dumps(_sized(count)), encoding="utf-8")
+    proc = run(path)
+    assert (proc.returncode == 0) is ok, proc.stderr
+    if not ok:
+        assert "feature count" in proc.stderr
+
+
+def test_boolean_schema_version_fails(tmp_path: Path) -> None:
+    data = load()
+    data["schema_version"] = True
+    path = tmp_path / "feature_list.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    proc = run(path)
+    assert proc.returncode == 1
+    assert "schema_version" in proc.stderr
 
 
 def test_em_dash_fails(tmp_path: Path) -> None:
