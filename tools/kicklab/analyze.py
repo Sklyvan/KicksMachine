@@ -25,7 +25,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 7  # bump when per-file rules change: older rows re-run (7: D-217 to D-221)
+FEATURE_VERSION = 8  # bump when per-file rules change: older rows re-run (8: D-270 to D-273)
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0
@@ -125,8 +125,10 @@ def analyze_signal(
     out["pitch_midi_arr"] = pitch.midi.astype(np.float32)
     out["pitch_conf_arr"] = pitch.confidence.astype(np.float32)
     settle = pitch.features.get("pitch_settle_ms", np.nan)
-    if np.isfinite(settle):
-        # final punch/tail boundary: median of flux, envelope knee and pitch settle times
+    if np.isfinite(settle) and seg.boundary_source != "settle":
+        # final punch/tail boundary: median of flux, envelope knee and pitch settle times. A boundary
+        # that segment read as the settle time of the body's phase is kept: it was taken because no
+        # envelope corner was clear, so flux and knee read the level, which a tremolo moves (D-271)
         seg.boundary_ms = float(
             np.clip(
                 np.median([seg.boundary_flux_ms, seg.boundary_knee_ms, settle]), seg.tok_ms, seg.useful_ms
