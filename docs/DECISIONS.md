@@ -1861,8 +1861,8 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Why:** valgrind needs no rebuild and catches the same class of bug on the render path; the poison test catches uninitialised state on Windows too.
 - **How to revert:** remove the label, the job and the poison case; the acceptance item reopens.
 
-## D-259 Engine test corpus: 18 synthetic parameter fixtures plus every plugin preset
-- **Decision:** engine-wide tests (P1-ENG-005, 006, 008 and later) iterate `tests/fixtures/presets/*.json` (18 synthetic parameter states: single layers, silent and normaliser edges, heavy drive, asymmetric DC, long reverbs, retrigger, early decay, extreme EQ, all effects) plus every `plugin/presets/*.json` found at run time, through `tests/PresetCorpus.h`. The fixture count is pinned.
+## D-259 Engine test corpus: 19 synthetic parameter fixtures plus every plugin preset
+- **Decision:** engine-wide tests (P1-ENG-005, 006, 008 and later) iterate `tests/fixtures/presets/*.json` (19 synthetic parameter states: single layers, silent and normaliser edges, heavy drive, asymmetric DC, long reverbs, retrigger, early decay, extreme EQ, all effects) plus every `plugin/presets/*.json` found at run time, through `tests/PresetCorpus.h`. The fixture count is pinned.
 - **Alternatives:** wait for fitted presets (blocks P1 on P6); the default state only (misses drive, reverb and DC stress).
 - **Why:** no style presets exist yet; parameter JSON only, no audio, so rule 1 holds; real presets join automatically.
 - **How to revert:** delete the fixtures and the helper; the tests fall back to plugin presets only.
