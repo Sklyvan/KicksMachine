@@ -1854,3 +1854,27 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** a rate-aware DC blocker bound down to 8 kHz (changes a P1-DSP block and its tests for rates no feature needs, and the limiter would still exceed 2 ms); keeping 8 kHz and skipping the case in Debug (a skipped test, rule 8); clamping a low rate to 44.1 kHz (silently renders at a rate the caller did not ask for).
 - **Tests (written first):** `test_kick_renderer.cpp` "every supported rate renders; a rate outside 44.1 kHz to 384 kHz is refused" fails on cbe66e9 at 8000, 22050, 32000 and 44099.9 (accepted there). Also in the review round: the perf gates are report-only where the allocation counter is compiled out (sanitizer builds, the same detection as the allocation case) and hard elsewhere, thresholds unchanged; the case "the report caps the limiter's gain reduction at 120 dB" passes on cbe66e9 and fails on the scratch mutant without the cap (reading 362.09 dB).
 - **Revert:** restore the 8000 lower bound in `rateSupported`, the contract section 3 text and the rates case; the Debug job then aborts again in `DcBlocker`.
+
+## D-258 P1-ENG-005: valgrind memcheck plus a heap and stack poison test instead of MSan
+- **Decision:** the "no uninitialised read" half of P1-ENG-005 is met by a ctest label `memcheck` (valgrind memcheck over `render_cli` on four corpus fixtures and one Live run, plus a `WILL_FAIL` self-test on a deliberate uninitialised probe), registered only on Linux with valgrind found and no sanitizer build, and run by a `memcheck` job in `linux-quality.yml`. Locally, a poison test fills fresh heap with 0xFF and 0x5A (hook in `alloc_counter.cpp`) and dirties the stack, and requires identical output.
+- **Alternatives:** MSan (needs an instrumented libc++ build of every dependency, large CI cost); no check (acceptance item unmet).
+- **Why:** valgrind needs no rebuild and catches the same class of bug on the render path; the poison test catches uninitialised state on Windows too.
+- **How to revert:** remove the label, the job and the poison case; the acceptance item reopens.
+
+## D-259 Engine test corpus: 18 synthetic parameter fixtures plus every plugin preset
+- **Decision:** engine-wide tests (P1-ENG-005, 006, 008 and later) iterate `tests/fixtures/presets/*.json` (18 synthetic parameter states: single layers, silent and normaliser edges, heavy drive, asymmetric DC, long reverbs, retrigger, early decay, extreme EQ, all effects) plus every `plugin/presets/*.json` found at run time, through `tests/PresetCorpus.h`. The fixture count is pinned.
+- **Alternatives:** wait for fitted presets (blocks P1 on P6); the default state only (misses drive, reverb and DC stress).
+- **Why:** no style presets exist yet; parameter JSON only, no audio, so rule 1 holds; real presets join automatically.
+- **How to revert:** delete the fixtures and the helper; the tests fall back to plugin presets only.
+
+## D-260 Render invariant definitions (P1-ENG-008)
+- **Decision:** "after the kick ends" means after `RenderReport::lengthSamples`; silence is checked on a 300 ms continuation of the bare voice (last 100 ms RMS below -90 dBFS, no sample above -80 dBFS). DC is a Blackman-Harris weighted mean from 100 ms to the end, below 1e-3. The 1.0 bound applies to the limited products (delivered and cache); the live voice is bounded by `kSafetyCeiling`.
+- **Alternatives:** plain mean for DC (biased by the tail's last cycle); bound 1.0 on the unlimited voice (it is not specified to be limited).
+- **Why:** makes the BRIEF wording testable without loosening it. When an invariant breaks, the cause is fixed, never the threshold.
+- **How to revert:** edit the definitions here and in `tests/RenderInvariants.h`.
+
+## D-261 Block-size independence means the host timeline is cut at event samples (P1-ENG-006)
+- **Decision:** the test host splits each buffer at note-on samples and processes the rest in the host's block size; output must be bit-identical to one whole-buffer call for sizes 1, 7, 32, 64, 128, 333, 512, 2048, 4096 and irregular seeded patterns with zero-length calls. Parameter automation is out of scope here (gain steps per 32-sample sub-block by design, P1-ENG-001).
+- **Alternatives:** events quantised to block starts (then the output legitimately depends on block size).
+- **Why:** it is what a sample-accurate host does and what the engine already promises.
+- **How to revert:** delete this entry and `tests/HostSim.h`.
