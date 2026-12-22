@@ -2182,6 +2182,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Context:** automation lanes are not run by the voice; the gated and distorted reverbs are not wired into the layer graph; several saved parameters are not rendered (shaper bias and shape, drawn curves, phaser spread, reverb size and mod, notch and band-pass bells); multiband, transient, vocoder and formant are pass-through. No feature id covers this, and `feature_list.json` has 2 free ids under the 280 cap.
 - **Decision:** use one free id for an engine-wiring feature, added with its contract when the planner writes it. The cap in `scripts/check_feature_list.py` stays. Until it lands, milestone presets avoid the unwired parts (D-412).
 
+## D-394 The kicklab tests run on every core in CI (pytest-xdist)
+- **Decision:** `python.yml` runs `pytest -n auto --dist worksteal` with `pytest-xdist` pinned in `tools/requirements.txt`, and one numeric-library thread per worker. No test is dropped, split off or changed; the 20 minute limit stays. `--durations=25` prints the slowest tests so growth is visible.
+- **Why:** the serial run reached 17.5 to 19.8 minutes against the 20 minute limit, and PR #58 passed it with no failure.
+- **Alternatives:** split the job by test directory (more runner jobs, and jobs already queue); raise the timeout (does not shorten anything).
+- **Revert:** drop the arguments, the `env` block and the pin.
+
 ## D-415 The live renderer is the voice at the live qualities
 - **Decision:** no new class: the live renderer (P4-ENG-001) is `KickVoice` at Eco, Live and LiveHq. The 32-stage disperser cap of BRIEF 6.1 is enforced for live qualities with a warning bit. Limiter and normaliser sit outside the voice. Milestone presets keep `out.normalise` off and at most 32 disperser stages. Detail: `docs/contracts/P4-ENG-001.md`.
 
