@@ -87,27 +87,20 @@ recorded tags only, until the other tags are recorded. Tables are exact everywhe
 does not render, so a change confined to one of these passes it and needs a bump by hand:
 - Blocks the voice does not render yet: vocoder, formant, multiband, transient, widener, mono below
   and the eight automation lanes (the coverage cases assert they leave the render unchanged).
-- Reserved choice values: the `wavetable` and `slice` waveforms (they fall back to sine) and the
-  `notch` and `bandPass` bell types (an enabled one is a bell that is off). Asserted equal to their
-  fallback, so the case fails when one lands.
+- Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine) and the `notch`
+  and `bandPass` bell types (an enabled one is off). Asserted equal to their fallback.
 - Shaper parameters the layer graph does not read yet: Character (`shpX.shape`) and Bias. Every
-  shaper runs its defaults: the waveshaper's tanh curve only (its atan, algebraic, cubic and hard
-  clip curves are not rendered; the atan and algebraic tables are hashed), the diode at asymmetry 0.5
-  (the `setAsymmetry` mapping is not rendered, the reviewer's mutant M3 is equivalent today), the
-  inflator at curve 0 and full effect, the wavefolder at softness 0.5, the bitcrusher at 8 bits.
-  Every shaper group of every kick variant holds Character 0.25 and Bias 0.2, away from the defaults,
-  so a landing with a mapping that keeps today's sound at the default still moves the recorded
-  renders. The coverage case also renders each of the three shaper-type variants (all eleven types)
-  with Character 0.95 and with Bias -0.7 and asserts both equal the recorded render, so it names the
-  slot that landed.
-- Resonator scales without a registry name: `kPhrygian`, `kMajorPentatonic` and `kWholeTone` in
-  `dsp/ResonatorBank.cpp` (`engine/LayerGraph.cpp` maps the six registry names to five tables). No
-  parameter reaches them, so a change there moves no render. A new registry scale fails the choice
-  coverage check until a kick variant selects it.
-- Continuous parameters are rendered at one value each per kick variant: code reached only in other
-  ranges is not seen, notably the 16x tier above +24.1 dB drive (D-019), sample rates other than
-  44.1 and 48 kHz, notes and velocities other than the one of the kicks (note 45, velocity 60, 150
-  BPM), and the ADAA near-region fallbacks only where the signal happens to reach them.
+  shaper runs its defaults: the waveshaper's tanh curve only (atan, algebraic, cubic and hard clip
+  are not rendered; the atan and algebraic tables are hashed), the diode at asymmetry 0.5 (mutant M3
+  on `setAsymmetry` is equivalent today), the inflator at curve 0 and full effect, the wavefolder at
+  softness 0.5, the bitcrusher at 8 bits. The kicks hold Character 0.25 and Bias 0.2, not the
+  defaults, so a landing moves the renders; the coverage case renders all eleven types at Character
+  0.95 and at Bias -0.7 and asserts both unchanged, which names the slot that landed.
+- `kPhrygian`, `kMajorPentatonic` and `kWholeTone` (`dsp/ResonatorBank.cpp`): no registry scale maps
+  to them (`engine/LayerGraph.cpp`), so a change there moves no render.
+- Continuous parameters at one value per kick variant: code reached only in other ranges is not
+  seen, notably the 16x tier above +24.1 dB drive (D-019), rates other than 44.1 and 48 kHz, other
+  notes and velocities (note 45, velocity 60, 150 BPM), ADAA near-region fallbacks the signal misses.
 - Anything outside `KickVoice` and `ReferenceRenderer`: the plugin's processBlock and playback
   gain, the render cache.
 
