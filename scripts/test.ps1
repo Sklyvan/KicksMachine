@@ -28,6 +28,10 @@ if ($LASTEXITCODE -eq 0) {
     if ($LASTEXITCODE -ne 0) { $failed += 'progress' }
 }
 
+Write-Step 'Plugin glue'
+& $VenvPython (Join-Path $RepoRoot 'scripts\check_plugin_glue.py')
+if ($LASTEXITCODE -ne 0) { $failed += 'plugin_glue' }
+
 Write-Step 'pytest'
 & $VenvPython -m pytest -q (Join-Path $RepoRoot 'tools\kicklab\tests') (Join-Path $RepoRoot 'tests\scripts')
 if ($LASTEXITCODE -ne 0) { $failed += 'pytest' }

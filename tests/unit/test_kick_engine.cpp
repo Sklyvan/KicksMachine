@@ -97,7 +97,7 @@ TEST_CASE("the facade output is the live voice through the limiter", "[p5-plg-00
     REQUIRE(host.prepared);
     const int latency = host.engine->latencySamples();
     CHECK(latency == limiterLatency(kSr));
-    CHECK(latency == 75); // D-421
+    CHECK(latency == 75); // D-421; the voice primes its own latency away, so D-313's 6 is not added
     CHECK(host.engine->isIdle());
 
     const std::int64_t length = kickLength(ParamValues{});
