@@ -221,7 +221,11 @@ GOLDEN_WRITE_VERBS = re.compile(
     r"set-itemproperty|export-csv|export-clixml|"
     r"writealltext|writeallbytes|writealllines|appendalltext|write_text|write_bytes|shutil|"
     r"os\.(?:remove|rename|replace|unlink|rmdir|makedirs|mkdir)|"
-    r"git\s+(?:checkout|restore|rm|mv|reset|clean|stash|apply|am|cherry-pick|revert|merge|pull|switch))\b"
+    # Downloaders and archive extractors that take an output path, PowerShell aliases, cmake -E.
+    r"curl|wget|invoke-webrequest|iwr|tar|unzip|7z|expand-archive|sc|ac|ni|ri|mi|cpi|rni|cmake\s+-e|"
+    # Git commands that rewrite the tree, also after global options such as "git -C . checkout".
+    r"git(?:\s+(?:-[cC]\s+\S+|--\S+))*\s+"
+    r"(?:checkout|restore|rm|mv|reset|clean|stash|apply|am|cherry-pick|revert|merge|pull|switch))\b"
     r"|\bopen\s*\(",
     re.IGNORECASE,
 )

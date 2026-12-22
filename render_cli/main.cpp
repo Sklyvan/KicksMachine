@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwctype>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -117,7 +118,9 @@ std::optional<double> parseInRange(std::string_view s, double lo, double hi) {
 /// (flat), then a whole octave -1 to 9 and nothing else; the note must land in 0 to 127. C4 = 60.
 std::optional<int> parseNote(std::string_view s) {
     if (s.empty()) return std::nullopt;
-    if ((s[0] >= '0' && s[0] <= '9') || s[0] == '-') return parseInt(s, 0, 127);
+    // No leading zero and no sign: "030", "-0" and "F#01" are not the spellings of a note (D-330).
+    auto plain = [](std::string_view t) { return !t.empty() && t[0] != '-' && !(t.size() > 1 && t[0] == '0'); };
+    if ((s[0] >= '0' && s[0] <= '9') || s[0] == '-') return plain(s) ? parseInt(s, 0, 127) : std::nullopt;
     static constexpr int kSemis[] = {9, 11, 0, 2, 4, 5, 7}; // A B C D E F G
     const char letter = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     if (letter < 'A' || letter > 'G') return std::nullopt;
@@ -130,7 +133,9 @@ std::optional<int> parseNote(std::string_view s) {
         --semi;
         ++i;
     }
-    const auto octave = parseInt(s.substr(i), -1, 9);
+    const std::string_view octaveText = s.substr(i);
+    if (octaveText != "-1" && !plain(octaveText)) return std::nullopt;
+    const auto octave = parseInt(octaveText, -1, 9);
     if (!octave) return std::nullopt;
     const int note = (*octave + 1) * 12 + semi;
     if (note < 0 || note > 127) return std::nullopt;
@@ -184,6 +189,9 @@ fs::path::string_type foldElement(const fs::path& e) {
     fs::path::string_type s = e.native();
 #if defined(_WIN32)
     for (auto& c : s) c = static_cast<wchar_t>(std::towlower(static_cast<wint_t>(c)));
+    // Win32 drops trailing dots and spaces from a name, so "a.wav." and "a.wav " open "a.wav" (D-330).
+    if (s != L"." && s != L"..")
+        while (s.size() > 1 && (s.back() == L'.' || s.back() == L' ')) s.pop_back();
 #endif
     return s;
 }
@@ -424,9 +432,20 @@ int runBatch(const fs::path& listPath) {
 
     // Validate every entry before anything renders.
     const fs::path base = normalFull(listPath).parent_path();
-    auto resolve = [&](const std::string& p) {
-        const fs::path path(p);
-        return path.is_absolute() ? path : base / path;
+    // The list is UTF-8: a path is built from UTF-8, not from the narrow (ANSI code page on Windows)
+    // string, so a non-ASCII name lands where the list says. A NUL or other control character would cut
+    // or bend the name the OS sees (past the duplicate checks), so it is refused, as is a name the
+    // platform cannot convert (D-330).
+    auto resolve = [&](const std::string& p) -> std::optional<fs::path> {
+        if (p.empty()) return std::nullopt;
+        for (const char c : p)
+            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return std::nullopt;
+        try {
+            const fs::path path(std::u8string(p.begin(), p.end()));
+            return path.is_absolute() ? path : base / path;
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
     };
     std::vector<Job> jobs;
     jobs.reserve(entries->size());
@@ -439,11 +458,13 @@ int runBatch(const fs::path& listPath) {
             const auto& key = e.keyAt(k);
             const json::Value& v = e.valueAt(k);
             if (key == "preset") {
-                if (!v.isString() || v.asString().empty()) return invalid(at + "\"preset\" must be a non-empty path");
-                j.preset = resolve(v.asString());
+                const auto path = v.isString() ? resolve(v.asString()) : std::nullopt;
+                if (!path) return invalid(at + "\"preset\" must be a non-empty path without control characters");
+                j.preset = *path;
             } else if (key == "out") {
-                if (!v.isString() || v.asString().empty()) return invalid(at + "\"out\" must be a non-empty path");
-                j.out = resolve(v.asString());
+                const auto path = v.isString() ? resolve(v.asString()) : std::nullopt;
+                if (!path) return invalid(at + "\"out\" must be a non-empty path without control characters");
+                j.out = *path;
             } else if (key == "note") {
                 std::optional<int> n;
                 if (v.isString()) n = parseNote(v.asString());
