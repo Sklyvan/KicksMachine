@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -36,8 +38,23 @@ def test_bad_partitions_fail():
     assert ctest_shards.partition_errors([], [[], []])  # nothing selected
 
 
-def test_fixture_setup_tests_are_counted_once(tmp_path, capsys):
+def _ctest_dir() -> Path:
+    """Folder of ctest: on PATH (CI runners), else the pinned one in the project venv. The stop hook
+    runs pytest without either activated, and a worktree has its venv in the main checkout."""
+    found = shutil.which("ctest")
+    if found:
+        return Path(found).parent
+    for base in (REPO, *REPO.parents):
+        for sub in ("Scripts", "bin"):
+            folder = base / "tools" / ".venv" / sub
+            if shutil.which("ctest", path=str(folder)):
+                return folder
+    raise AssertionError("ctest not found on PATH or in tools/.venv")
+
+
+def test_fixture_setup_tests_are_counted_once(tmp_path, capsys, monkeypatch):
     """A setup test that ctest adds to a second shard is not an overlap of the slices."""
+    monkeypatch.setenv("PATH", f"{_ctest_dir()}{os.pathsep}{os.environ['PATH']}")
     lines = []
     for name in ("setup", "b", "c", "needs"):
         lines.append(f'add_test({name} "cmake" "-E" "true")')
