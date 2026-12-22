@@ -2053,3 +2053,18 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Worker pool:** `aliasedPerTone()` and the aliasing grids split independent renders over one pool (`onWorkersWithState` in `tests/KickBandTone.h`; `aliasedPerTone()` and the reverse-pair grid had their own copies of the loop and now use it). The sweeps are the tests that exhaust the budget and are not labelled `threads`, so `tests/unit/test_worker_pool.cpp` drives the pool on a tiny grid under TSan and compares every result with a serial run, bit for bit.
 - **ASan and RTSan:** unchanged, no test skipped. ASan peaked at 24 minutes of 45 (-j 4), RTSan at 13, so both keep about 2x headroom; no timeout change.
 - **Revert:** the `KM_REGISTER_THREADS_TESTS` block in `tests/CMakeLists.txt`, the `[threads]` tags, `tests/unit/test_worker_pool.cpp` and the `-L threads` term in `linux-quality.yml`.
+
+## D-321 The stop hook checks only what the change touched, once per state
+- **Decision:** `Stop` and `SubagentStop` run in the stopping agent's own checkout (the payload's cwd), on the files its branch changes against `origin/main` plus uncommitted and untracked files. The privacy scan covers those files with the project's denylists. `pytest tests/scripts` runs on any change. The kicklab unit tests, plus any changed `test_acc_*` file, run when `tools/` changed. `ctest -L fast -j 6` runs when C++ sources, tests or build files changed, with the portable toolchain first on PATH. A state that already passed (same HEAD, diff and untracked stamps) is not checked again. The checks share a 270 s budget inside the hook's 300 s timeout.
+- **Why:** the old hook ran the whole privacy scan, all of pytest (the kicklab acceptance suite alone takes about 10 minutes) and the fast C++ suite on the main checkout at every stop. It ran past its 300 s timeout, so it delayed every stop and checked nothing; it also tested the main checkout instead of the agent's worktree, and ran ctest without the toolchain on PATH.
+- **Measured:** this change (hook plus docs) 37 s on the first stop and 0 s on the next one; kicklab unit tests 25 s, `tests/scripts` 34 s, fast ctest at `-j 6` 43 s.
+- **Not weakened:** CI still runs every suite in full on every PR, and nothing merges without it. Tests: `tests/scripts/test_stop_hook.py`.
+- **Alternatives:** raise the timeout (slower stops); drop the stop hook (no local gate).
+- **How to revert:** restore the previous `stop()` in `.claude/hooks/policy.py` and delete the test file.
+
+## D-322 Up to 6 parallel worktrees (Joan, 2026-12-22)
+- **Decision:** BRIEF 13 and CLAUDE.md allow 6 parallel worktrees instead of 3, with at most one touching the parameter schema at a time. Joan approved it for a period with a larger token budget.
+- **Why:** more features in flight; the original reason for the cap (merge conflicts on the parameter schema) is kept as its own rule.
+- **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
+- **How to revert:** set both texts back to 3.
+
