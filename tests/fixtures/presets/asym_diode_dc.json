@@ -1,0 +1,29 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "asym_diode_dc",
+    "description": "Biased diode shaper at +30 dB on the punch layer, summed into a +12 dB hard clip on the bus and the bus clipper: an asymmetric stage that makes DC (BLOCKERS P3-DSP-027). Both shapers sit in one chain only through the sum: a corner-shaped diode followed by a hard clip in one segment is refused by the layout rule."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.4,
+    "tok.enabled": true,
+    "tick.enabled": false,
+    "punch.enabled": true,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "shpA.enabled": true,
+    "shpA.route": "punch",
+    "shpA.position": 0,
+    "shpA.type": "diode",
+    "shpA.drive": 30.0,
+    "shpA.bias": 0.7,
+    "shpB.enabled": true,
+    "shpB.route": "bus",
+    "shpB.position": 0,
+    "shpB.type": "hard",
+    "shpB.drive": 12.0
+  }
+}
