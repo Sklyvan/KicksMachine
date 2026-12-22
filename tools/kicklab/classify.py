@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -311,15 +312,26 @@ def _empty_classified(scan: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFrame:
-    """Classify every scanned file and attach ids, pitched-copy groups, duplicates and weights."""
+def classify_library(
+    scan: pd.DataFrame,
+    rules: Rules,
+    salt: str,
+    overrides: Mapping[str, str] | None = None,
+    label_paths: Mapping[str, str] | None = None,
+) -> pd.DataFrame:
+    """Classify every scanned file and attach ids, pitched-copy groups, duplicates and weights.
+
+    ``overrides`` fixes the id of moved files and ``label_paths`` gives the path a moved file is
+    classified from (both from ``kicklab migrate``). The ``relpath`` column always holds the real path.
+    """
     if scan.empty:
         return _empty_classified(scan)
-    rows = [
-        classify_name(rules, rel, dur) for rel, dur in zip(scan["relpath"], scan["duration"], strict=True)
-    ]
+    real = scan["relpath"].reset_index(drop=True)
+    labelled = real.map(label_paths).fillna(real) if label_paths else real
+    rows = [classify_name(rules, rel, dur) for rel, dur in zip(labelled, scan["duration"], strict=True)]
     frame = pd.concat([scan.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
-    frame["id"] = assign_ids(frame["relpath"], salt)
+    frame["id"] = assign_ids(real, salt, overrides)
+    frame["relpath"] = labelled  # everything below reads the label path
     frame["pack"] = frame["relpath"].str.split("/").str[0]
     frame.loc[~frame["relpath"].str.contains("/"), "pack"] = ""
     long_full = frame["category"].eq("full_kick") & (frame["duration"] > LONG_FULL_KICK_S)
@@ -329,6 +341,7 @@ def classify_library(scan: pd.DataFrame, rules: Rules, salt: str) -> pd.DataFram
     frame = apply_style_overrides(frame, rules, load_style_overrides())
     frame = assign_groups(frame)
     frame = assign_duplicates(frame)
+    frame["relpath"] = real
     frame["is_kick"] = frame["state"].eq("kick")
     LOG.info("classified %d files, %d kicks", len(frame), int(frame["is_kick"].sum()))
     return frame
