@@ -2304,6 +2304,31 @@
       "passes": false
     },
     {
+      "id": "P4-ENG-003",
+      "phase": "P4",
+      "area": "engine",
+      "priority": 2,
+      "depends_on": [
+        "P4-ENG-001",
+        "P1-ENG-003",
+        "P1-ENG-011",
+        "P3-DSP-002",
+        "P3-DSP-003",
+        "P3-DSP-005",
+        "P3-DSP-015",
+        "P3-DSP-016",
+        "P3-PAR-002"
+      ],
+      "description": "Engine wiring of everything that is saved and keyed but not rendered: automation lanes run by the voice, the gated and the distorted reverb reachable from the layer graph, shaper bias and character, drawn curves, phaser spread, reverb size and modulation, notch and band-pass bells. Reserved blocks without DSP stay flagged pass-through.",
+      "acceptance_tests": [
+        "Every keyed parameter outside the reserved blocks changes the cacheable render in at least one corpus state (exact-list test)",
+        "A lane on a layer level reproduces its breakpoint curve within 0.1 dB with no sample step above 0.01, and a beat-synced lane follows the tempo within 1 sample",
+        "Gated and distorted reverb render through the layer graph in live and reference quality inside the aliasing gates (-60 and -80 dBFS) and the render invariants",
+        "With lanes off and the new blocks at defaults every corpus render is bit-identical to the render before the change; the live path stays allocation-free"
+      ],
+      "passes": false
+    },
+    {
       "id": "P4-HAR-001",
       "phase": "P4",
       "area": "harness",
