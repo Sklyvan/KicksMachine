@@ -40,6 +40,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -248,8 +250,26 @@ std::string num(const std::string& key, double v) {
 std::string flag(const std::string& key, bool on) { return "\"" + key + "\": " + (on ? "true" : "false"); }
 std::string str(const std::string& key, const std::string& v) { return "\"" + key + "\": \"" + v + "\""; }
 
-/// Every source, shaper group, EQ bell and effect of the voice and the layer graph, on one kick.
-std::string allBlocksPreset() {
+/// The shaper types of the four groups per kick variant (registry names, ParamRegistry.cpp
+/// kShaperTypes). Variant 0 is the all-blocks kick; 1 and 2 render the other seven types in the same
+/// slots, so every type runs outside its linear range in one case (review F1). shpA reprocesses
+/// (two passes), so it holds a monotone saturator in every variant (the layout rule, D-211, D-254).
+constexpr std::array<std::array<const char*, 4>, 3> kShaperSets{{{"tanh", "waveshaper", "overdrive", "sinefold"},
+                                                                {"cubic", "hard", "diode", "inflator"},
+                                                                {"halfsine", "wavefolder", "bitcrusher", "tanh"}}};
+/// The kick variants. 0: every block on. 1 and 2: the other shaper types and choice values the
+/// all-blocks kick does not select. 3 to 5: the remaining resonator scales. 6: every shaper at 0 dB
+/// drive, so the Live and Eco tiers keep their own factors (4x and 2x): at the drives of the other
+/// variants every live group switches to 8x (D-018), and a Live render equals the LiveHq one.
+constexpr std::size_t kKicks = 7;
+constexpr std::array<const char*, kKicks> kKickNames{
+    "all blocks",           "shaper types 2",          "shaper types 3", "resonator scale minor",
+    "resonator scale harmonicMinor", "resonator scale pentatonic", "low drive"};
+constexpr std::size_t kLowDrive = 6;
+
+/// Every source, shaper group, EQ bell and effect of the voice and the layer graph, on one kick;
+/// `variant` (0 to kKicks - 1) swaps shaper types and choice values, see kShaperSets and kKickNames.
+std::string allBlocksPreset(std::size_t variant = 0) {
     std::vector<std::string> p{
         num("voice.length", 0.5), num("vel.timbreDepth", 0.5), flag("busClip.enabled", true),
         flag("out.normalise", true), num("out.targetLufs", -8.0),
@@ -276,19 +296,29 @@ std::string allBlocksPreset() {
         num("revA.decay", 0.8), num("revA.mix", 0.25),
         flag("revB.enabled", true), str("revB.route", "punch"), num("revB.position", 6), str("revB.type", "plate"),
         num("revB.decay", 0.6), num("revB.mix", 0.25)};
-    // The four shaper groups: tanh and waveshaper tables, a reprocessed group, a fold.
+    // The four shaper groups: tanh and waveshaper tables, a reprocessed group, a fold (variant 0).
     struct Shaper {
-        const char *key, *route, *type;
+        const char *key, *route;
         double drive;
         int passes;
     };
-    for (const Shaper& s : {Shaper{"shpA", "tail", "tanh", 6.0, 2}, Shaper{"shpB", "punch", "waveshaper", 12.0, 1},
-                            Shaper{"shpC", "bus", "overdrive", 6.0, 1}, Shaper{"shpD", "tok", "sinefold", 9.0, 1}}) {
+    const auto& types = kShaperSets[variant < kShaperSets.size() ? variant : 0];
+    const double driveScale = variant == kLowDrive ? 0.0 : 1.0;
+    const Shaper shapers[] = {{"shpA", "tail", 6.0 * driveScale, 2}, {"shpB", "punch", 12.0 * driveScale, 1},
+                              {"shpC", "bus", 6.0 * driveScale, 1}, {"shpD", "tok", 9.0 * driveScale, 1}};
+    for (std::size_t g = 0; g < 4; ++g) {
+        const Shaper& s = shapers[g];
         const std::string k = s.key;
-        p.insert(p.end(), {flag(k + ".enabled", true), str(k + ".route", s.route), str(k + ".type", s.type),
+        p.insert(p.end(), {flag(k + ".enabled", true), str(k + ".route", s.route), str(k + ".type", types[g]),
                            num(k + ".position", 1), num(k + ".drive", s.drive), num(k + ".passes", s.passes),
                            num(k + ".bias", 0.2)});
     }
+    // Choice values the all-blocks kick leaves at one value (the coverage case below lists them).
+    if (variant == 1)
+        p.insert(p.end(), {str("tail.lengthMode", "beats"), num("tail.ampHoldBeats", 0.125),
+                           str("flanger.polarity", "negative"), str("resonator.scale", "chromatic")});
+    static const char* const kScaleOf[kKicks] = {nullptr, nullptr, "major", "minor", "harmonicMinor", "pentatonic", nullptr};
+    if (variant < kKicks && kScaleOf[variant]) p.push_back(str("resonator.scale", kScaleOf[variant]));
     // The twenty EQ bells, every bell type the graph runs (notch and bandPass are reserved, see the
     // coverage case below), spread over every route.
     static const char* const kRoutes[] = {"tok", "tick", "punch", "tail", "rumble", "noise", "bus"};
@@ -323,31 +353,65 @@ struct Kick {
     CurveSet curves;
 };
 
-const Kick& kick() {
-    static const Kick k = [] {
-        Kick x;
-        Preset preset;
-        x.load = loadPreset(allBlocksPreset(), preset);
-        applyMacros(preset.macros, preset.values, x.effective);
-        x.curves = preset.curves;
-        return x;
+const std::array<Kick, kKicks>& kicks() {
+    static const std::array<Kick, kKicks> all = [] {
+        std::array<Kick, kKicks> out;
+        for (std::size_t i = 0; i < kKicks; ++i) {
+            Preset preset;
+            out[i].load = loadPreset(allBlocksPreset(i), preset);
+            applyMacros(preset.macros, preset.values, out[i].effective);
+            out[i].curves = preset.curves;
+        }
+        return out;
     }();
-    return k;
+    return all;
 }
 
+/// The all-blocks kick (variant 0).
+const Kick& kick() { return kicks()[0]; }
+
+/// One render of the fingerprint. Reference is the ReferenceRenderer (limiter, normaliser, trim);
+/// the other qualities are the KickVoice at that quality.
 struct RenderCase {
     const char* name;
     double rate;
-    bool reference;
+    RenderQuality quality;
+    std::size_t kick; ///< index into kicks()
 };
-constexpr std::array<RenderCase, 4> kCases{{{"all blocks, live, 48000", 48000.0, false},
-                                            {"all blocks, reference, 48000", 48000.0, true},
-                                            {"all blocks, live, 44100", 44100.0, false},
-                                            {"all blocks, reference, 44100", 44100.0, true}}};
+/// The first four are the cases of the first record; the rest cover the other qualities (Eco,
+/// LiveHq), the other shaper types (live: ADAA1, reference: ADAA2), the other resonator scales and
+/// the Live and Eco tiers at their own factors (low drive).
+constexpr std::array<RenderCase, 15> kCases{{
+    {"all blocks, live, 48000", 48000.0, RenderQuality::Live, 0},
+    {"all blocks, reference, 48000", 48000.0, RenderQuality::Reference, 0},
+    {"all blocks, live, 44100", 44100.0, RenderQuality::Live, 0},
+    {"all blocks, reference, 44100", 44100.0, RenderQuality::Reference, 0},
+    {"all blocks, eco, 48000", 48000.0, RenderQuality::Eco, 0},
+    {"all blocks, live hq, 48000", 48000.0, RenderQuality::LiveHq, 0},
+    {"shaper types 2, live, 48000", 48000.0, RenderQuality::Live, 1},
+    {"shaper types 2, reference, 48000", 48000.0, RenderQuality::Reference, 1},
+    {"shaper types 3, live, 48000", 48000.0, RenderQuality::Live, 2},
+    {"shaper types 3, reference, 48000", 48000.0, RenderQuality::Reference, 2},
+    {"resonator scale minor, live, 48000", 48000.0, RenderQuality::Live, 3},
+    {"resonator scale harmonicMinor, live, 48000", 48000.0, RenderQuality::Live, 4},
+    {"resonator scale pentatonic, live, 48000", 48000.0, RenderQuality::Live, 5},
+    {"low drive, live, 48000", 48000.0, RenderQuality::Live, kLowDrive},
+    {"low drive, eco, 48000", 48000.0, RenderQuality::Eco, kLowDrive},
+}};
 
-std::vector<float> renderLive(const ParamValues& v, double rate) {
+const char* qualityName(RenderQuality q) {
+    switch (q) {
+    case RenderQuality::Eco: return "eco";
+    case RenderQuality::Live: return "live";
+    case RenderQuality::LiveHq: return "liveHq";
+    case RenderQuality::Reference: return "reference";
+    }
+    return "unknown";
+}
+
+std::vector<float> renderLive(const ParamValues& v, double rate, RenderQuality quality = RenderQuality::Live) {
     auto voice = std::make_unique<KickVoice>();
-    voice->prepare(rate, 512, RenderQuality::Live);
+    voice->prepare(rate, 512, quality);
     voice->setParams(v);
     voice->setTempo(kBpm);
     voice->noteOn(kNote, kVelocity);
@@ -356,13 +420,18 @@ std::vector<float> renderLive(const ParamValues& v, double rate) {
     return x;
 }
 
-std::vector<float> renderReference(double rate, RenderReport* report = nullptr) {
+std::vector<float> renderReference(double rate, RenderReport* report = nullptr, std::size_t kickIndex = 0) {
     ReferenceRenderer r;
     std::vector<float> x;
     RenderOptions o;
     o.ceilingDb = kCeilingDb;
-    if (!r.render(kick().effective, RenderRequest{kNote, kVelocity, kBpm, rate}, x, report, o)) x.clear();
+    if (!r.render(kicks()[kickIndex].effective, RenderRequest{kNote, kVelocity, kBpm, rate}, x, report, o)) x.clear();
     return x;
+}
+
+std::vector<float> renderCase(const RenderCase& c) {
+    return c.quality == RenderQuality::Reference ? renderReference(c.rate, nullptr, c.kick)
+                                                 : renderLive(kicks()[c.kick].effective, c.rate, c.quality);
 }
 
 struct Rendered {
@@ -381,7 +450,7 @@ const Fingerprint& fingerprint() {
         Fingerprint x;
         x.tables = tableHashes();
         for (std::size_t c = 0; c < kCases.size(); ++c) {
-            const auto a = kCases[c].reference ? renderReference(kCases[c].rate) : renderLive(kick().effective, kCases[c].rate);
+            const auto a = renderCase(kCases[c]);
             x.renders[c].length = a.size();
             x.renders[c].hash = fnv1a(a.data(), a.size() * sizeof(float));
             for (std::size_t i = 0; i < a.size(); i += kStride) x.renders[c].samples.push_back(a[i]);
@@ -430,7 +499,7 @@ json::Value makeRecord(const fs::path& goldenDir, const Fingerprint& f, std::int
         json::Value e = json::Value::object();
         e.set("name", kCases[c].name);
         e.set("rate", kCases[c].rate);
-        e.set("quality", kCases[c].reference ? "reference" : "live");
+        e.set("quality", qualityName(kCases[c].quality));
         e.set("length", static_cast<double>(f.renders[c].length));
         json::Value hashes = keep ? *previous->get("renders")->at(c).get("hashes") : json::Value::object();
         hashes.set(tag, f.renders[c].hash);
@@ -470,7 +539,7 @@ std::vector<std::string> compareFingerprint(const json::Value& record, const Fin
     }
     const json::Value* renders = record.get("renders");
     if (!renders || !renders->isArray() || renders->size() != kCases.size()) {
-        errors.push_back(problem(kRecordName, "\"renders\" must hold the four cases"));
+        errors.push_back(problem(kRecordName, "\"renders\" must hold the " + std::to_string(kCases.size()) + " cases"));
         return errors;
     }
     for (std::size_t c = 0; c < kCases.size(); ++c) {
@@ -572,6 +641,39 @@ struct PlantedGolden {
                fileHash(dir / "b_render.json") + "\"}}";
     }
 };
+
+/// The block switches of blocks the voice does not render yet (the coverage cases below).
+const std::set<std::string>& notRenderedSwitches() {
+    static const std::set<std::string> s{"vocoder.enabled", "formant.enabled",   "mb.enabled",    "transient.enabled",
+                                         "widener.enabled", "monoBelow.enabled", "lane1.enabled", "lane2.enabled",
+                                         "lane3.enabled",   "lane4.enabled",     "lane5.enabled", "lane6.enabled",
+                                         "lane7.enabled",   "lane8.enabled"};
+    return s;
+}
+
+std::size_t paramIndex(std::string_view key) {
+    const auto i = ParamRegistry::instance().indexOf(key);
+    INFO("parameter " << key);
+    REQUIRE(i.has_value());
+    return *i;
+}
+
+/// The choice index of `name` in the choice parameter `key`.
+float choiceOf(std::string_view key, std::string_view name) {
+    const auto& c = ParamRegistry::instance()[paramIndex(key)].choices;
+    const auto it = std::find(c.begin(), c.end(), name);
+    INFO("choice " << name << " of " << key);
+    REQUIRE(it != c.end());
+    return static_cast<float>(it - c.begin());
+}
+
+/// Largest absolute sample difference; infinity for buffers of different length.
+float maxDiff(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) return std::numeric_limits<float>::infinity();
+    float worst = 0.0f;
+    for (std::size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::abs(a[i] - b[i]));
+    return worst;
+}
 
 bool mentions(const std::vector<std::string>& errors, const std::string& file) {
     return std::any_of(errors.begin(), errors.end(), [&](const std::string& e) {
@@ -707,10 +809,7 @@ TEST_CASE("the all-blocks kick of the DSP fingerprint runs every block", "[p1-en
     REQUIRE(base.size() == 24000u);
     // Turning any block off must be audible in the fingerprint, except for blocks the voice does not
     // render yet. When one of those lands this fails: add it to the kick and take it off the list.
-    const std::set<std::string> notRendered{"vocoder.enabled", "formant.enabled",   "mb.enabled",    "transient.enabled",
-                                            "widener.enabled", "monoBelow.enabled", "lane1.enabled", "lane2.enabled",
-                                            "lane3.enabled",   "lane4.enabled",     "lane5.enabled", "lane6.enabled",
-                                            "lane7.enabled",   "lane8.enabled"};
+    const std::set<std::string>& notRendered = notRenderedSwitches();
     const auto& reg = ParamRegistry::instance();
     int blocks = 0;
     for (std::size_t i = 0; i < reg.size(); ++i) {
@@ -741,6 +840,162 @@ TEST_CASE("the all-blocks kick of the DSP fingerprint runs every block", "[p1-en
         reserved.set(eq01(pid::BellSlot::Type), type);
         reserved.set(eq01(pid::BellSlot::Gain), 9.0f);
         CHECK(renderLive(reserved, 48000.0) == without);
+    }
+}
+
+// Review F1: a block switch moving the render does not show that every value of a choice moves it.
+// These checks fail when a shaper type, waveform, quality or choice value exists that no fingerprint
+// case renders, so a change to its DSP could pass the fingerprint without a bump.
+TEST_CASE("the fingerprint cases render every shaper type and waveform and quality and choice value", "[p1-eng-011][fast]") {
+    const auto& reg = ParamRegistry::instance();
+    const auto& all = kicks();
+    constexpr double kRate = 48000.0;
+
+    std::array<std::vector<float>, kKicks> live;
+    for (std::size_t k = 0; k < kKicks; ++k) {
+        INFO("kick variant " << kKickNames[k] << ": " << all[k].load.error << " " << joined(all[k].load.warnings));
+        REQUIRE(all[k].load.ok);
+        REQUIRE(all[k].load.warnings.empty());
+        const GraphDesc desc = describeGraph(all[k].effective.quantised(), all[k].curves);
+        CHECK((desc.issues & (kIssueChainTooLong | kIssueLayoutRejected)) == 0u);
+        live[k] = renderLive(all[k].effective, kRate);
+        REQUIRE(live[k].size() == 24000u);
+        // Each variant changes what it says it changes: no two variants sound alike.
+        for (std::size_t j = 0; j < k; ++j) {
+            INFO("against " << kKickNames[j]);
+            CHECK(live[k] != live[j]);
+        }
+    }
+
+    // Every quality and every kick variant has a case. RenderQuality is Live, Eco, LiveHq, Reference
+    // (0 to 3, dsp/NonlinearStage.h); a new quality must get a case here.
+    STATIC_REQUIRE(static_cast<int>(RenderQuality::Reference) == 3);
+    for (int q = 0; q <= 3; ++q) {
+        INFO("quality " << qualityName(static_cast<RenderQuality>(q)));
+        CHECK(std::any_of(kCases.begin(), kCases.end(), [&](const RenderCase& c) { return static_cast<int>(c.quality) == q; }));
+    }
+    for (std::size_t k = 0; k < kKicks; ++k) {
+        INFO("kick variant " << kKickNames[k]);
+        CHECK(std::any_of(kCases.begin(), kCases.end(), [&](const RenderCase& c) { return c.kick == k; }));
+    }
+    // Each live quality runs its own oversampling in a recorded case: at low drive the Eco, Live and
+    // LiveHq renders differ pairwise (at the drives of the other variants Live switches every group to
+    // 8x and equals LiveHq, so a change of the 4x path would not show there).
+    {
+        const auto eco = renderLive(all[kLowDrive].effective, kRate, RenderQuality::Eco);
+        const auto hq = renderLive(all[kLowDrive].effective, kRate, RenderQuality::LiveHq);
+        CHECK(live[kLowDrive] != hq);
+        CHECK(live[kLowDrive] != eco);
+        CHECK(eco != hq);
+        for (const RenderQuality q : {RenderQuality::Live, RenderQuality::Eco}) {
+            INFO("low drive at " << qualityName(q));
+            CHECK(std::any_of(kCases.begin(), kCases.end(),
+                              [&](const RenderCase& c) { return c.kick == kLowDrive && c.quality == q; }));
+        }
+    }
+
+    // Every choice value of every rendered block is selected by at least one kick variant, except the
+    // reserved values the voice does not render yet (asserted equal to their fallback below). Choice
+    // lists are told apart by their values, so a list shared by many parameters (routes) counts once.
+    const std::set<std::string> reserved{"wavetable", "slice", "notch", "bandPass"};
+    std::map<std::vector<std::string>, std::pair<std::string, std::set<long>>> used;
+    for (std::size_t i = 0; i < reg.size(); ++i) {
+        const ParamSpec& spec = reg[i];
+        if (spec.type != ParamType::Choice) continue;
+        const std::string block = spec.key.substr(0, spec.key.find('.'));
+        if (notRenderedSwitches().count(block + ".enabled")) continue;
+        auto& entry = used[spec.choices];
+        if (entry.first.empty()) entry.first = spec.key;
+        for (const Kick& k : all) entry.second.insert(std::lround(k.effective.at(i)));
+    }
+    for (const auto& [choices, entry] : used)
+        for (std::size_t c = 0; c < choices.size(); ++c) {
+            INFO("choice \"" << choices[c] << "\" of " << entry.first << " (and every parameter with the same list)");
+            CHECK((entry.second.count(static_cast<long>(c)) == 1 || reserved.count(choices[c]) == 1));
+        }
+    const auto shaperTypes = reg[paramIndex("shpA.type")].choices;
+    CHECK(shaperTypes.size() == 11u);
+    CHECK(used.at(shaperTypes).second.size() == shaperTypes.size()); // none reserved
+
+    // Reserved waveforms fall back to sine (KickVoice.cpp waveformFor). When this fails the waveform
+    // has landed: select it in a kick variant and take it off `reserved`.
+    static const char* const kOscLayers[] = {"tok", "tick", "punch", "tail", "rumble"};
+    const auto withWaveform = [&](const char* name) {
+        ParamValues v = kick().effective;
+        for (const char* l : kOscLayers) v.setAt(paramIndex(std::string(l) + ".waveform"), choiceOf("tail.waveform", name));
+        return renderLive(v, kRate);
+    };
+    const auto sine = withWaveform("sine");
+    CHECK(withWaveform("wavetable") == sine);
+    CHECK(withWaveform("slice") == sine);
+    // Each layer's waveform is read: another waveform on one layer moves the render.
+    for (const char* l : kOscLayers) {
+        INFO("layer " << l);
+        ParamValues v = kick().effective;
+        const std::size_t w = paramIndex(std::string(l) + ".waveform");
+        v.setAt(w, v.at(w) == choiceOf("tail.waveform", "sine") ? choiceOf("tail.waveform", "saw") : choiceOf("tail.waveform", "sine"));
+        CHECK(renderLive(v, kRate) != live[0]);
+    }
+
+    // Each group's type is read, and each type runs outside its linear range: one dB less drive and
+    // one dB more output gain gives the same samples through a linear curve, and audibly different
+    // ones through a curve that bends where the case drives it. Measured at LiveHq, a fixed 8x: the
+    // Live and Eco tiers switch to 8x by drive and level (D-018, D-089), which moves samples through a
+    // linear curve too. The oversampling, ADAA and DC filters are linear; drive stays at or below
+    // +12 dB, where folding shapers map it 1:1 (D-019) and no group reaches 16x.
+    constexpr float kNonlinear = 1e-3f;
+    static const char* const kGroups[] = {"shpA", "shpB", "shpC", "shpD"};
+    for (std::size_t k = 0; k < kShaperSets.size(); ++k) {
+        const auto hq = renderLive(all[k].effective, kRate, RenderQuality::LiveHq);
+        for (std::size_t g = 0; g < 4; ++g) {
+            const std::string key = kGroups[g];
+            INFO("kick variant " << kKickNames[k] << ", " << key << " = " << kShaperSets[k][g]);
+            const std::size_t type = paramIndex(key + ".type");
+            REQUIRE(shaperTypes[static_cast<std::size_t>(std::lround(all[k].effective.at(type)))] == kShaperSets[k][g]);
+            ParamValues other = all[k].effective;
+            other.setAt(type, std::string(kShaperSets[k][g]) == "hard" ? choiceOf("shpA.type", "tanh") : choiceOf("shpA.type", "hard"));
+            CHECK(renderLive(other, kRate) != live[k]);
+
+            ParamValues trimmed = all[k].effective;
+            const std::size_t drive = paramIndex(key + ".drive"), out = paramIndex(key + ".outGain");
+            REQUIRE(trimmed.at(drive) <= 12.0f);
+            trimmed.setAt(drive, trimmed.at(drive) - 1.0f);
+            trimmed.setAt(out, trimmed.at(out) + 1.0f);
+            const float moved = maxDiff(renderLive(trimmed, kRate, RenderQuality::LiveHq), hq);
+            INFO("largest difference " << moved);
+            CHECK(moved > kNonlinear);
+        }
+    }
+    // Control: the same trim on a hard clipper that stays below its corner (the tick layer, -12 dB,
+    // at +1 dB drive) leaves the render within rounding, so the check above measures the curve.
+    {
+        ParamValues lin = all[1].effective;
+        lin.setAt(paramIndex("shpB.route"), choiceOf("shpB.route", "tick"));
+        lin.setAt(paramIndex("shpB.drive"), 1.0f);
+        ParamValues trimmed = lin;
+        trimmed.setAt(paramIndex("shpB.drive"), 0.0f);
+        trimmed.setAt(paramIndex("shpB.outGain"), 1.0f);
+        const float moved = maxDiff(renderLive(trimmed, kRate, RenderQuality::LiveHq), renderLive(lin, kRate, RenderQuality::LiveHq));
+        INFO("largest difference of the linear control " << moved);
+        CHECK(moved < 0.1f * kNonlinear);
+        // The control is not vacuous: the clipper on the tick layer is in the render.
+        ParamValues off = lin;
+        off.setAt(paramIndex("shpB.enabled"), 0.0f);
+        CHECK(maxDiff(renderLive(off, kRate, RenderQuality::LiveHq), renderLive(lin, kRate, RenderQuality::LiveHq)) > kNonlinear);
+    }
+
+    // Character and bias are not read by the graph yet (LayerGraph.cpp reads type, drive, passes,
+    // mix and output gain), so every shaper runs its default parameters: the diode at asymmetry 0.5,
+    // the waveshaper's tanh curve, the inflator at curve 0 and full effect, the wavefolder at softness
+    // 0.5, the bitcrusher at 8 bits. When this fails they have landed: give the kick variants values
+    // away from the defaults and add mutants of the parameter mapping (docs/DSP_VERSION.md).
+    {
+        ParamValues v = kick().effective;
+        for (const char* g : kGroups) {
+            v.setAt(paramIndex(std::string(g) + ".shape"), 0.95f);
+            v.setAt(paramIndex(std::string(g) + ".bias"), -0.7f);
+        }
+        CHECK(renderLive(v, kRate) == live[0]);
     }
 }
 
