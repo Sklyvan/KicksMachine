@@ -2104,18 +2104,18 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Revert:** the report file.
 
 ## D-401 Privacy scan output is safe for public logs
-- **Decision:** no finding quotes the matched text (paths, names, attribution lines): it names the rule and the line. A file path that would itself be a finding (library root, private name, id map path, home or drive path) is printed as `<redacted path sha256:...>`, the first 12 hex digits of the SHA-256 of the repo-relative path. Read warnings print the exception type only. Limit: CI has no denylist, so there a path holding a private name cannot be recognised (it is already public in the tree by then).
+- **Decision:** no finding quotes the matched text (paths, names, attribution lines): it names the rule and the line. A file path that would itself be a finding (library root, private name, id map path, home or drive path) is printed as `<redacted path ...>`, a hash salted per run (an unsalted one would let a short name be guessed); findings of one file share it. Read warnings print the exception type only. Limit: CI has no denylist, so there a path holding a private name cannot be recognised (it is already public in the tree by then).
 - **Revert:** `_path_label` and the finding details in `scripts/privacy_scan.py`.
 
-## D-402 Denylist names match whole words in text
-- **Decision:** where an entry starts or ends with a letter or digit, the text next to it must not be one (`_`, `-` and punctuation separate words). Entries with a slash or a file extension match anywhere. Binary data keeps plain substring matching: the byte before a serialised string is often its length and can read as a letter, and word boundaries there would miss real leaks. Text is case folded and NFC composed.
-- **Trade-off:** a private name glued to other letters or digits in text (`name2`, CamelCase) is no longer caught. A name that is a common phrase still matches that phrase: reword it.
-- **Revert:** `Denylist.occurs_in_text`.
+## D-402 Denylist names match anywhere; only short ones need word boundaries
+- **Decision:** a name of 6 or more characters, one with a digit, or one that looks like a file name or path matches as a plain substring, so it is found when glued to other letters or digits (`name2`, CamelCase). The few shorter names must not touch a letter or digit where they start or end with one (`_`, `-` and punctuation separate words), because they occur inside ordinary words. Text and binary views are also searched percent-decoded. Binary data always uses substring matching: the byte before a serialised string is often its length and can read as a letter. Text is case folded and NFC composed.
+- **Trade-off:** a short name glued to other letters is not caught. A longer name that is a common phrase, or sits inside one, is still flagged: reword it. Word boundaries for every name were tried and rejected in review: they lost glued and encoded names that the substring scan caught.
+- **Revert:** `Denylist.occurs_in_text`, `_with_decoded`.
 
 ## D-403 Binary gaps closed
 - **Decision:** a drive path's first folder may start with `! ( [ # @ &` (false hits on random data: 18 against 17 before, per 256 MiB). Binary blobs are decoded as UTF-8 and as UTF-16LE at both alignments before names are compared, so non-ASCII capitals fold. A file with a NUL byte anywhere gets the binary checks too, on top of the text checks when the first 8 KiB have none. Not covered: UTF-16 without any zero byte (no ASCII character at all), UTF-16 big-endian, legacy code pages.
 - **Revert:** `BINARY_DRIVE_RE`, `binary_name_findings`.
 
 ## D-404 `--all` is indexed and also scans new files; small guard fixes
-- **Decision:** names are looked up through word and prefix indexes, so `--all` takes about 3 s instead of 90 s with the real denylist. It covers tracked files and untracked files that are not ignored; `data/private/` is skipped when untracked even without a `.gitignore`. `install_vst3.ps1` escapes its printed paths with `EscapeSingleQuotedStringContent`. `test_agents.py` also pins `background` and catches any wording that grants a builder the `passes` flip.
+- **Decision:** names are looked up through word and prefix indexes, so `--all` takes a few seconds instead of 90 s with the real denylist. It covers tracked files and untracked files that are not ignored; `data/private/` is skipped when untracked even without a `.gitignore`. `install_vst3.ps1` escapes its printed paths with `EscapeSingleQuotedStringContent`. `test_agents.py` also pins `background` and catches any wording that grants a builder the `passes` flip.
 - **Revert:** `repo_files`, the two scripts.

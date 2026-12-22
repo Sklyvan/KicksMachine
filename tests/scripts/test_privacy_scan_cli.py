@@ -8,6 +8,7 @@ location, so the temp repo is fully isolated from the real one. All names and pa
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -223,3 +224,15 @@ def test_all_scans_a_tracked_file_inside_an_ignored_folder(repo: Path) -> None:
     plant(repo, ".gitignore", "build/\n")
     plant(repo, "build/forced.md", "saved at D:" + "\\Music\\stuff\n")
     assert scan(repo, "--all").returncode != 0
+
+
+def test_redacted_labels_are_salted_per_run(repo: Path) -> None:
+    """An unsalted hash of a short private path could be guessed."""
+    plant(repo, f"docs/{FAKE_PACK}.md", "x\n")
+
+    def labels() -> set[str]:
+        return set(re.findall(r"<redacted path [^>]*>", scan(repo, "--all").stderr))
+
+    first, second = labels(), labels()
+    assert len(first) == 1 and len(second) == 1
+    assert first != second

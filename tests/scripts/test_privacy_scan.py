@@ -466,44 +466,94 @@ def test_a_clean_file_path_is_still_printed() -> None:
 
 # --- word boundaries (D-402) --------------------------------------------------------------------
 
-WORDS = ["plorp k", "zorvex", "!brackle pack", "quillo (vip)"]
+# Short entries (under 6 characters, no digit) need word boundaries; all others match anywhere.
+SHORT = ["plo", "vexu", "!zqa", "q (v)"]
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "the value is splorp kind of",
-        "plorp keg if needed",
-        "zorvexian",
-        "prezorvex",
-        "zorvex2",
-        "a!brackle packs",
+        "the value is splo in time",
+        "plod",
+        "xplo",
+        "plo2",
+        "2plo",
+        "vexus",
+        "a!zqab",
+        "xq (v)",
     ],
 )
-def test_a_name_inside_ordinary_words_is_not_flagged(text: str) -> None:
-    assert ps.scan_text(text, "x", None, WORDS) == []
+def test_a_short_name_inside_other_text_is_not_flagged(text: str) -> None:
+    assert ps.scan_text(text, "x", None, SHORT) == []
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "plorp k",
-        "see Plorp K.",
-        "(ZORVEX)",
-        "foo_zorvex_bar",
-        "foo-zorvex-bar",
-        "docs/zorvex/readme",
-        "zorvex.md",
-        "01.zorvex",
-        "x\\Zorvex\\y",
-        "prezorvex then zorvex",
-        "from !Brackle Pack, ok",
-        "from a!brackle pack",
-        "[Quillo (VIP)]x",
+        "plo",
+        "see Plo.",
+        "(VEXU)",
+        "foo_plo_bar",
+        "foo-plo-bar",
+        "docs/plo/readme",
+        "plo.md",
+        "01.plo",
+        "x\\Plo\\y",
+        "from !zqa, ok",
+        "from a!zqa",
+        "[Q (V)]x",
+        "see%20plo%20now",
     ],
 )
-def test_a_name_at_word_boundaries_is_flagged(text: str) -> None:
-    assert "private-name" in rules(ps.scan_text(text, "x", None, WORDS))
+def test_a_short_name_at_word_boundaries_is_flagged(text: str) -> None:
+    assert "private-name" in rules(ps.scan_text(text, "x", None, SHORT))
+
+
+# One occurrence per case: a second, clean occurrence would hide a miss.
+GLUED = [
+    "zorbpack2025",
+    "v2zorbpack",
+    "mypackzorbpack",
+    "zorbpackkit",
+    "KicksZorbpack",
+    "xzorbpack.txt",
+    "%20zorbpack",
+    "%2Fzorbpack%2F",
+    "%5Azorbpack",
+    "zorb%70ack",
+]
+
+
+@pytest.mark.parametrize("text", GLUED)
+def test_a_glued_or_encoded_name_is_flagged(text: str) -> None:
+    for found in (
+        ps.scan_text(text, "x", None, ["zorbpack"]),
+        ps.scan_file("docs/a.md", text.encode(), None, ["zorbpack"]),
+        ps.scan_file(f"docs/{text}.md", b"ok", None, ["zorbpack"]),
+    ):
+        assert "private-name" in rules(found), text
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("zq7", "abzq7cd"),
+        ("plorp k", "splorp kind"),
+        ("zorb pack", "x/Zorb%20Pack2"),
+        ("m\u00fasica", "xM%C3%9Asica"),
+    ],
+)
+def test_long_or_numbered_names_match_anywhere(name: str, text: str) -> None:
+    assert "private-name" in rules(ps.scan_text(text, "x", None, [name]))
+
+
+def test_percent_encoded_library_root_and_binary_name_are_flagged() -> None:
+    encoded = "x:/fake%20library%20&%20co/packs%20%5B2024%5D/a"
+    assert "library-root" in rules(ps.scan_text(encoded, "x", ROOT, []))
+    blob = b"\x00file:///zorb%20pack\x00"
+    assert "private-name-binary" in rules(
+        ps.scan_file("plugin/Resources/x.bin", blob, None, ["zorb pack"])
+    )
 
 
 @pytest.mark.parametrize(
@@ -512,10 +562,6 @@ def test_a_name_at_word_boundaries_is_flagged(text: str) -> None:
 def test_file_names_and_paths_match_as_plain_substrings(entry: str) -> None:
     text = "prefix" + entry.upper() + "suffix"
     assert "private-name" in rules(ps.scan_text(text, "x", None, [entry]))
-
-
-def test_a_version_number_is_not_a_file_extension() -> None:
-    assert ps.scan_text("subzorvex v1.5x", "x", None, ["zorvex v1.5"]) == []
 
 
 def test_non_ascii_names_match_across_case_and_unicode_form() -> None:

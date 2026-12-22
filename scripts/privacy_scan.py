@@ -27,10 +27,11 @@ instead of silently passing with weaker checks. When the file does not exist
 paths (the denylist and library root checks still cover them).
 
 Output is safe for public CI logs (D-401): a finding never quotes the matched text, and a file path
-that itself holds private data is printed as ``<redacted path sha256:...>`` (the first 12 hex digits
-of the SHA-256 of the repo-relative path, so it can be looked up locally).
+that itself holds private data is printed as ``<redacted path ...>``, a hash salted per run so a
+short private name cannot be guessed from it.
 
-Denylist names match whole words only, except entries that look like a file name or path (D-402).
+Denylist names match anywhere, also percent-encoded. Only short names without a digit must stand as
+whole words (D-402).
 
 Usage
 -----
@@ -48,6 +49,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import struct
 import subprocess
 import sys
@@ -56,6 +58,7 @@ import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 LOG = logging.getLogger("privacy_scan")
 
@@ -69,8 +72,12 @@ IDMAP_FILE = PRIVATE_DIR / "id_map.parquet"
 IDMAP_MIN_LEN = 12
 # Paths are looked up by their first IDMAP_PREFIX characters, then compared in full.
 IDMAP_PREFIX = 10
+# Denylist names shorter than this and without a digit only match as whole words.
+SHORT_NAME_LEN = 6
 # Binary files are probed for denylist names by this many first characters.
 NAME_PREFIX = 4
+# Redacted path labels only need to be stable within one run.
+_PATH_SALT = secrets.token_bytes(16)
 
 AUDIO_EXTENSIONS = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".aac"}
 FIXTURE_PREFIX = "tests/fixtures/"
@@ -236,33 +243,51 @@ _PATH_LIKE_RE = re.compile(
 )
 
 
+def _matches_anywhere(name: str) -> bool:
+    return (
+        len(name) >= SHORT_NAME_LEN
+        or any(c.isdigit() for c in name)
+        or _PATH_LIKE_RE.search(name) is not None
+        or _WORD_RE.search(name) is None
+    )
+
+
+def _with_decoded(norm_text: str) -> tuple[str, ...]:
+    """The normalised text, plus its percent-decoded form when that differs."""
+    if "%" not in norm_text:
+        return (norm_text,)
+    decoded = _normalise(unquote(norm_text))
+    return (norm_text,) if decoded == norm_text else (norm_text, decoded)
+
+
 class Denylist:
     """The private names, indexed for both matching modes (D-402).
 
-    In text a name must not touch a letter or digit where it starts or ends with one; file names and
-    paths match anywhere. Binary data is searched by plain substring, because the byte before a
-    serialised string is often its length and can read as a letter.
+    Names match anywhere, so one glued to other letters or digits is still found. A short name without
+    a digit would then match inside ordinary words: in text it must not touch a letter or digit where
+    it starts or ends with one. Binary data is always searched by plain substring, because the byte
+    before a serialised string is often its length and can read as a letter.
     """
 
     def __init__(self, names: Iterable[str]) -> None:
         normalised = {_normalise(n) for n in names} - {""}
-        self._anywhere: list[str] = []
-        # First word of the name -> (characters before that word, name length) -> names.
+        anywhere = {n for n in normalised if _matches_anywhere(n)}
+        # A wider key than for binaries: text is probed in bulk and common prefixes are frequent.
+        self._anywhere = SubstringIndex(anywhere, SHORT_NAME_LEN)
+        # First word of a short name -> (characters before that word, name length) -> names.
         self._by_word: dict[str, dict[tuple[int, int], set[str]]] = {}
-        for name in normalised:
+        for name in normalised - anywhere:
             first = _WORD_RE.search(name)
-            if first is None or _PATH_LIKE_RE.search(name):
-                self._anywhere.append(name)
-            else:
-                shapes = self._by_word.setdefault(first.group(), {})
-                shapes.setdefault((first.start(), len(name)), set()).add(name)
+            assert first is not None  # names without a word match anywhere
+            shapes = self._by_word.setdefault(first.group(), {})
+            shapes.setdefault((first.start(), len(name)), set()).add(name)
         self._binary = SubstringIndex(normalised, NAME_PREFIX)
 
     def __len__(self) -> int:
         return len(self._binary)
 
     def occurs_in_text(self, norm_text: str) -> bool:
-        if any(name in norm_text for name in self._anywhere):
+        if self._anywhere.occurs_in(norm_text):
             return True
         lookup = self._by_word.get
         size = len(norm_text)
@@ -344,9 +369,9 @@ def scan_text(
 ) -> list[Finding]:
     """Scan one text blob and return every violation found."""
     findings: list[Finding] = []
-    norm = _normalise(text)
+    norms = _with_decoded(_normalise(text))
 
-    if library_root and _normalise(library_root) in norm:
+    if library_root and any(_normalise(library_root) in n for n in norms):
         findings.append(
             Finding(location, "library-root", "contains the private library root")
         )
@@ -365,7 +390,7 @@ def scan_text(
         findings.append(Finding(location, "home-path", f"user home path at {where}"))
 
     names = denylist if isinstance(denylist, Denylist) else Denylist(denylist)
-    if names.occurs_in_text(norm):
+    if any(names.occurs_in_text(n) for n in norms):
         findings.append(
             Finding(
                 location,
@@ -374,7 +399,7 @@ def scan_text(
             )
         )
 
-    if relpaths is not None and relpaths.occurs_in(norm):
+    if relpaths is not None and any(relpaths.occurs_in(n) for n in norms):
         # Never echo the path itself.
         findings.append(
             Finding(
@@ -512,8 +537,8 @@ def _path_label(
     )
     if not found:
         return rel_path, []
-    digest = hashlib.sha256(rel_path.encode("utf-8", "replace")).hexdigest()[:12]
-    label = f"<redacted path sha256:{digest}>"
+    salted = _PATH_SALT + rel_path.encode("utf-8", "replace")
+    label = f"<redacted path {hashlib.sha256(salted).hexdigest()[:12]}>"
     private = {"library-root", "private-name", "id-map-path"}
     return label, [Finding(label, f.rule, f.detail) for f in found if f.rule in private]
 
@@ -533,7 +558,7 @@ def binary_name_findings(
     root = _normalise(library_root) if library_root else None
     if not root and not names:
         return []
-    for view in _decoded_views(data):
+    for view in (v for raw in _decoded_views(data) for v in _with_decoded(raw)):
         if (root and root in view) or names.occurs_in_binary(view):
             return [
                 Finding(
