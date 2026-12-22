@@ -2103,6 +2103,11 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** a log entry keeps what was known when it was taken; the report is the current source of numbers. `.claude/skills/kick-style-knowledge` still quotes version 7 values (tok, gate type) and needs the same refresh before presets are fitted.
 - **Revert:** the report file.
 
+## D-400 Test processes open no Windows error dialogs
+- **Context:** on the desktop machine, crashing test processes and ones started without the toolchain DLLs opened modal boxes, each blocking until closed by hand. CI is not affected.
+- **Decision:** (1) the stop hook and `scripts/test.ps1` set the Windows error mode (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`, `SEM_NOOPENFILEERRORBOX`) before spawning, so children inherit it; (2) `km_tests` and `km_tests_refmath` set it for themselves in a static initialiser and turn off the `abort()` and CRT assert boxes, with Catch2's main unchanged; (3) llvm-mingw builds link `km_tests`, `km_tests_refmath` and `render_cli` statically, the only way to cover a binary started by hand without the toolchain on PATH. The registry is not changed; the optional `DontShowUI` setting is in `docs/FOR_JOAN.md`.
+- **Revert:** the commit.
+
 ## D-401 Privacy scan output is safe for public logs
 - **Decision:** no finding quotes the matched text (paths, names, attribution lines): it names the rule and the line. A file path that would itself be a finding (library root, private name, id map path, home or drive path) is printed as `<redacted path ...>`, a hash salted per run (an unsalted one would let a short name be guessed); findings of one file share it. Read warnings print the exception type only. Limit: CI has no denylist, so there a path holding a private name cannot be recognised (it is already public in the tree by then).
 - **Revert:** `_path_label` and the finding details in `scripts/privacy_scan.py`.
