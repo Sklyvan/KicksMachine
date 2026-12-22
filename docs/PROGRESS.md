@@ -141,6 +141,7 @@
 4. Branch ruleset on `main` once all required checks are green.
 5. D-152 follow-up: a report-only `km_bench` run on the macOS arm64 runner, so the cost of `-ffp-contract=off` on arm64 is measured (no CI job benchmarks arm64 today).
 6. D-165 follow-up: `bench.yml` time. `BM_WorstCaseKick2s` grew to 757 cases (156 new multi-shaper cases at 16x); scaled from the local pass (661 s to 1044 s) the report-only CI run takes about 47 min, over the 45 min timeout. The PR #7 round-6 review recommends a report-only gate with 3 iterations, or listed cases skipped on CI, in its own job.
+7. P1-PRE-001 (D-331, PR #49): `python.yml` runs `pytest tools/kicklab/tests tests/scripts` with no C++ build, so `tests/scripts/test_preset_agreement.py` fails there by design (render_cli absent means fail, never skip). ctest runs it on all three OSes with render_cli built (`preset_agreement`, label fast). Add `--ignore=tests/scripts/test_preset_agreement.py` to that pytest step, with a comment naming the ctest test.
 
 ## Queued for bench code owners (DSP PRs)
 - `bench/bench_dsp.cpp` `main()`: honour `KM_BENCH_REPORT_ONLY=1` (set by `bench.yml`, D-140): print the budget verdicts but exit 0. Without the variable keep exiting 1 when a gated benchmark is over budget (reference machine, local runs).
