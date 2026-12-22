@@ -2,6 +2,22 @@
 
 Things only a listener can judge, most urgent first. Renders go to `renders/` (git-ignored); never commit audio.
 
+## Milestone presets (D-412)
+Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one needs a yes or no: does it sound like its style? If yes, set `"verified": true` in its metadata (or ask for it); if no, write what is wrong (punch, tail tone, length, loudness). Measured descriptors against the style targets are in the PR that added them. Common to all: none has even harmonics yet (the live DC rule of the bus clipper, BLOCKERS P4-ENG-001), and each layer has one distortion stage only, so the first 100 ms are less bright than the library median. Re-listen after P4-ENG-001 merges: its high-pass changes every clipped waveform. Commands from the repo root after `.\scripts\build.ps1`:
+
+1. **Euphoric** (`euphoric_01.json`, 150 BPM). Listen for a clean, warm front and a tonal tail that follows the note.
+   `build\render_cli\render_cli.exe --preset plugin\presets\euphoric_01.json --note F#1 --bpm 150 --quality reference --out renders\euphoric_01_F#1.wav`
+2. **Raw** (`raw_01.json`, 160 BPM). Listen for a heavier, darker tail after a long pitch drop; turn the Growl macro (300 to 900 Hz bell) in the plugin.
+   `build\render_cli\render_cli.exe --preset plugin\presets\raw_01.json --note F#1 --bpm 160 --quality reference --out renders\raw_01_F#1.wav`
+3. **Zaag** (`zaag_01.json`, 160 BPM). Listen for a saturated, "cutting metal" tail with little sub and a hard cut at one beat. The tail source is a square (a hard-clipped saw is close to one); judge whether it lacks the saw's edge.
+   `build\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav`
+4. **Gabber** (`gabber_01.json`, 175 BPM). Listen for one long 909-style kick overdriven towards a square, mono and bouncy.
+   `build\render_cli\render_cli.exe --preset plugin\presets\gabber_01.json --note F#1 --bpm 175 --quality reference --out renders\gabber_01_F#1.wav`
+5. **Frenchcore** (`frenchcore_01.json`, 200 BPM). Listen for half punch, half buzzing bass; the tail is held 1.25 beats, so it gets shorter at higher tempo (try `--bpm 190` and `--bpm 210`).
+   `build\render_cli\render_cli.exe --preset plugin\presets\frenchcore_01.json --note F#1 --bpm 200 --quality reference --out renders\frenchcore_01_F#1.wav`
+6. **Uptempo** (`uptempo_01.json`, 200 BPM). Played on D2 to A#2, the tail sounds an octave lower (F#2 gives an F#1 tail). Listen for a minimal, rough kick with a sine sub under the distorted tail.
+   `build\render_cli\render_cli.exe --preset plugin\presets\uptempo_01.json --note F#2 --bpm 200 --quality reference --out renders\uptempo_01_F#2.wav`
+
 ## Eco quality (IIR 2x + ADAA1), D-151
 Eco is outside the -60 dBFS live aliasing gate and stays out of every default; only an explicit user choice selects it. Its aliasing is measurable (worst tone of the 1 to 20 kHz sweep at 0 dBFS):
 - drive 4 (+12 dB), every base shaper: HardClip -30.4, Tanh -32.6, Cubic -28.4, SineFold -25.8, Overdrive -27.2 dBFS;

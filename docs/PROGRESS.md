@@ -1,6 +1,7 @@
 # Progress
 
 ## Now
+- **Milestone presets (lane D, D-412), in progress:** six hand-written presets in `plugin/presets/` (Euphoric, Raw, Zaag, Gabber, Frenchcore, Uptempo), `"verified": false`, under the plan section 4 authoring rules. Each was rendered at F#1 and F1 (Uptempo at F#2 and F2) in reference and live quality and read with kicklab against `data/targets/`; length, pitch and tail centroid sit inside the target IQR on most. Known gaps: no even harmonics while the bus clipper makes live DC (P4-ENG-001), too little brightness in the first 100 ms with one distortion stage per layer, true peak held at -0.1 dBTP by the limiter. Fast ctest 702 of 702, pytest tests/scripts 448. Open: Joan's listening check (`docs/LISTENING_TODO.md`), a re-read after P4-ENG-001, and the fitted variations of P6-PRE (features stay false).
 - **Phase:** P0 done (harness merged). P2 Milestone 1 (kicklab scan and classify, PR #2) has the gaps of its retroactive contracts closed (D-023, D-024) and waits for the evaluator and green CI. In parallel and still open: P2 Milestone 2 (PR #4), the P1 oversampling branch (PR #3) and the P3 engine and DSP branches (PRs #5 to #9).
 
 ## Next
