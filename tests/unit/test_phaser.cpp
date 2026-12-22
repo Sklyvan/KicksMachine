@@ -1,7 +1,10 @@
 // Phaser (feature P3-DSP-009): notch positions for a 6-stage chain, stability at maximum
 // resonance, robustness. BRIEF 6.1, DECISIONS D-054.
 #include "dsp/Phaser.h"
+#include "PresetCorpus.h"
+#include "RenderHelpers.h"
 #include "ResponseUtils.h"
+#include "SubsonicMeter.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -252,4 +255,31 @@ TEST_CASE("Phaser: non-finite parameters are ignored, NaN input does not latch",
     p->reset();
     auto fresh = make(48000.0, 6, 700.0f, 0.8f);
     CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*p, in, 64)) == 0.0f);
+}
+
+TEST_CASE("Phaser: no ringing below 15 Hz on the bus of effects_all_on", "[phaser][p4-eng-001][fast]") {
+    // P4-ENG-001 row 5, the block alone: the bus signal the phaser of that fixture gets (every later
+    // bus block and the bus clipper off), through a Phaser with the fixture's settings. The loop
+    // high-pass at 1 Hz (D-058) lets the loop ring near 5 Hz at resonance 0.95 and 12 stages. What the
+    // input itself holds below 15 Hz is taken out first, so the output reading is the phaser's own.
+    namespace eng = km::engine;
+    const CorpusEntry* e = findEntry("effects_all_on");
+    REQUIRE(e != nullptr);
+    const auto fx = [](eng::pid::Fx f, std::uint32_t slot) { return eng::pid::fx(f, slot); };
+    const eng::ParamValues p = e->effective.quantised();
+    eng::ParamValues bus = e->effective;
+    for (const auto f : {eng::pid::Fx::Phaser, eng::pid::Fx::Resonator, eng::pid::Fx::ReverbB, eng::pid::Fx::BusClip})
+        bus.set(fx(f, eng::pid::kFxEnabled), 0.0f);
+    for (int note : {29, 36}) {
+        auto x = renderLive(bus, RenderQuality::Live, note, 127, 150.0, 48000.0, 512);
+        const auto low = subsonicPart(x, 48000.0, 25.0);
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(static_cast<double>(x[i]) - low[i]);
+        auto ph = make(48000.0, p.getInt(fx(eng::pid::Fx::Phaser, 4)), p.get(fx(eng::pid::Fx::Phaser, 2)),
+                       p.get(fx(eng::pid::Fx::Phaser, 3)), p.get(fx(eng::pid::Fx::Phaser, 6)));
+        const auto y = processChunked(*ph, x, 64);
+        const double in = subsonicRms(x, 48000.0), out = subsonicRms(y, 48000.0);
+        INFO("note " << note << ": below 15 Hz in " << in << " out " << out);
+        CHECK(in <= 0.02); // control: the input is clean
+        CHECK(out <= 0.02);
+    }
 }

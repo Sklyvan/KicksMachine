@@ -108,3 +108,60 @@ TEST_CASE("BLOCKED P4-ENG-001 live voice DC after the bus clipper", "[p4-eng-001
         checkLiveDc(*e, c.note, c.quality);
     }
 }
+
+// ------------------------------------------------------------------------------------------------
+// P4-ENG-001 rows 3 and 4 (docs/contracts/P4-ENG-001.md), written before the fix. They add to the
+// two cases above and change nothing in them. When the strict case below is green, the contract's
+// unblock step removes kKnownFailing, the [!shouldfail] case and the row 4 guard together
+// (tests/scripts/test_no_shouldfail.py stays red until the tag is gone).
+
+namespace {
+
+struct LiveDc {
+    double dc = 0.0;
+    double peak = 0.0;
+    [[nodiscard]] bool ok() const { return dc < inv::kDcLimit * std::max(1.0, peak); } // the unchanged rule
+};
+
+LiveDc readLiveDc(const CorpusEntry& e, int note, RenderQuality q) {
+    const std::vector<float> kick = renderLive(e.effective, q, note, 127, 150.0, kSr, 512);
+    return LiveDc{inv::dcAfter100ms(kick, kSr), inv::maxAbs(kick)};
+}
+
+} // namespace
+
+TEST_CASE("the live voice makes no DC on any corpus entry or plugin preset", "[p4-eng-001][fast][live-dc]") {
+    // Row 3: no list and no flag. 19 fixtures x 2 notes x 3 qualities = 114, plus 6 per plugin preset.
+    std::size_t checked = 0, presets = 0;
+    for (const auto& e : corpus()) {
+        presets += e.fixture ? 0u : 1u;
+        for (const auto q : kQualities)
+            for (const int note : kNotes) {
+                const LiveDc r = readLiveDc(e, note, q);
+                INFO("entry " << e.name << " quality " << qualityName(q) << " note " << note << " dc=" << r.dc
+                              << " peak=" << r.peak);
+                CHECK(r.ok());
+                ++checked;
+            }
+    }
+    CHECK(presets >= 6); // the milestone presets of D-412 are part of the rule
+    CHECK(checked == (kExpectedFixtureCount + presets) * kNotes.size() * kQualities.size());
+}
+
+TEST_CASE("every listed combination still fails on its own", "[p4-eng-001][fast][live-dc]") {
+    // Row 4: [!shouldfail] needs only one failing check, so a partial fix (the phaser alone, say) would
+    // go unnoticed. A listed combination that passes must leave kKnownFailing, which puts it in the
+    // strict case at the top. The list can only shrink.
+    std::size_t failing = 0;
+    for (const Combo& c : kKnownFailing) {
+        const CorpusEntry* e = findEntry(c.entry);
+        REQUIRE(e != nullptr);
+        const LiveDc r = readLiveDc(*e, c.note, c.quality);
+        INFO("listed " << c.entry << " quality " << qualityName(c.quality) << " note " << c.note << " dc=" << r.dc
+                       << " peak=" << r.peak << ": it passes now, take it off the list");
+        CHECK_FALSE(r.ok());
+        failing += r.ok() ? 0u : 1u;
+    }
+    CHECK(failing == kKnownFailing.size());
+    CHECK(kKnownFailing.size() <= 21);
+}
