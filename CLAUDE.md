@@ -55,12 +55,12 @@ Push a branch, open a PR, watch with `gh pr checks --watch`. The repo uses SHA-2
 ## Picking up work (every session)
 1. `pwd` is the repo root. Read `docs/PROGRESS.md`, then `git log --oneline -20`.
 2. Run `.\scripts\init.ps1`.
-3. Pick the highest-priority feature with `passes: false` whose dependencies pass (phase order P0 to P8).
+3. Pick the next feature with `passes: false` whose dependencies pass, in the order of `docs/PLAN_USABLE_PLUGIN.md` (Windows first, usable plugin first, D-405, D-406); after that milestone, phase order P0 to P8. macOS-only work waits for the milestone.
 4. One feature per iteration: planner contract (`docs/contracts/<id>.md`), failing tests, implement, review, evaluate, commit, update progress (D-226):
    - test-engineer writes the acceptance tests first, with adversarial fixtures not shaped like the design.
    - Implementer runs a break-it pass with reviewer-style probes before requesting review.
    - 1 to 3 features per PR, merged as soon as they pass.
-   - At most 3 review rounds, then the conservative fallback plus a BLOCKERS entry.
+   - At most 3 review rounds, then the conservative fallback plus a BLOCKERS entry. Code that never runs on the audio thread (tools, scripts, docs, CI) gets one review round; the evaluator may run in parallel with that review (D-407).
 5. Max 6 parallel worktrees, at most one of them touching the parameter schema at a time (D-322). Worktrees branch from `main`. Orchestrator merges explicitly after evaluator pass + green CI.
 
 ## Skills (`.claude/skills/`)
