@@ -240,6 +240,20 @@ MUTANTS: tuple[Mutant, ...] = (
         "void prepare(double sampleRate, double cutoffHz = 7.0) noexcept {",
         "void prepare(double sampleRate, double cutoffHz = 7.5) noexcept {",
     ),
+    # The band-limit filter before the clippers (#51, P3-DSP-026): one coefficient of its generated
+    # table (the table hash and the renders), and the section recursion outside the table (renders only).
+    Mutant(
+        "bus-band-limit-table",
+        f"{SRC}/dsp/BusBandLimitCoeffs.h",
+        "0.32513550734039026",
+        "0.32523550734039026",
+    ),
+    Mutant(
+        "bus-band-limit-section",
+        f"{SRC}/dsp/BusBandLimit.h",
+        "s[k][1] = c[k][2] * v - c[k][4] * y;",
+        "s[k][1] = c[k][2] * v - 1.001 * c[k][4] * y;",
+    ),
 )
 
 # Changes the fingerprint cannot see because no parameter reaches the code: they move no render, so
