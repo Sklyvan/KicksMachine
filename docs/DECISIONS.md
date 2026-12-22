@@ -2082,3 +2082,14 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+## D-340 Style targets and report regenerated at feature version 9 after the library reorganisation
+- **Context:** `data/targets` and the report still held the version 7 numbers (D-229, D-273), and the library had been reorganised (D-294, D-295).
+- **Decision:** the whole cache (20548 contents) was recomputed at version 9 (4 silent failures, the same count as before), the 23 accepted mix estimates were re-extracted at the current analyzers, 4 new embeddings were added, and the targets, report tables and plots were regenerated. Styles, weights and file counts of every target are unchanged, so every shift comes from the analyzers and not from the migration. 6 analysed contents have new ids (the reorganised library holds different files).
+- **Shifts and their cause:** tok length (D-277: median 18 to 8 ms, no value for 24 percent of full kicks, two new keys `seg_tok_region_ms` and `seg_tok_step_db`), gate type (D-278: hard cut 52 to 57 percent), punch and tok spectrum (the punch window starts earlier), color pitch fits (8 fitted drops instead of 2, tail A#1 instead of G#3, harmonic-to-inharmonic 12.3 to 6.4 dB), pitch at 30 ms in several styles. Pitch tail, drop share, settle and time constant of the styles with many kicks moved by a few percent at most.
+- **Weak spot:** the pitch track of the barrel mix estimates (one track) is sparse: its two large estimates read F1 and F#1 where version 7 read G#1, and their harmonic and FM values moved with it. Barrel's tail note, harmonic and modulation targets are not reliable for fitting; its verdict stays "Refined, weak".
+- **Revert:** restore `data/targets`, `docs/02_analysis_report.md` and `docs/img` from the previous commit.
+
+## D-341 Report prose follows version 9, D-184 stays the version 7 record
+- **Decision:** every number in the hand-written part of `docs/02_analysis_report.md` was re-read from the version 9 data (the recomputation scripts first reproduced the version 7 numbers from the version 7 cache). D-184 is left as written: its verdict words still match the report and the targets, but its numbers are those of version 7. One verdict of the anatomy table moved: "Tok 5 to 15 ms" from Refined to Confirmed, refined.
+- **Why:** a log entry keeps what was known when it was taken; the report is the current source of numbers. `.claude/skills/kick-style-knowledge` still quotes version 7 values (tok, gate type) and needs the same refresh before presets are fitted.
+- **Revert:** the report file.
