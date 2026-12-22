@@ -1,6 +1,7 @@
 ---
 name: test-engineer
 description: Writes failing tests and golden fixtures first and owns tolerance metrics. Never edits plugin/Source.
+tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill
 model: sonnet
 effort: high
 isolation: worktree

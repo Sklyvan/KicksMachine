@@ -1,6 +1,7 @@
 ---
 name: ui-engineer
 description: Builds the editor, theme object and PNG mockups per BRIEF 12, after the parameter schema is frozen.
+tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill
 model: sonnet
 effort: high
 isolation: worktree

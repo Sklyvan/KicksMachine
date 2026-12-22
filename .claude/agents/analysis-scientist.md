@@ -1,6 +1,7 @@
 ---
 name: analysis-scientist
 description: Builds and runs kicklab (scan, classify, analyze, targets) on the read-only reference library and produces anonymised style targets and the analysis report.
+tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill
 model: sonnet
 effort: high
 isolation: worktree

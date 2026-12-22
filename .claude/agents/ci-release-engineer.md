@@ -1,6 +1,7 @@
 ---
 name: ci-release-engineer
 description: Owns GitHub Actions workflows, installers, packaging and signing scaffolding. The only agent allowed to edit .github/workflows.
+tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill
 model: sonnet
 effort: medium
 isolation: worktree

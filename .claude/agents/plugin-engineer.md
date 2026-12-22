@@ -1,6 +1,7 @@
 ---
 name: plugin-engineer
 description: Implements the JUCE wrapper, parameters, state, render cache and threading.
+tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill
 model: opus
 effort: high
 isolation: worktree
