@@ -319,3 +319,76 @@ def test_windows_path_inside_a_json_string_is_flagged() -> None:
         ps.scan_file("data/targets/x.json", named, None, DENY)
     )
     assert isinstance(ps.scan_file("data/targets/x.json", b"{not json", None, []), list)
+
+
+# --- paths inside binary blobs (P0-PRV-003) -----------------------------------------------------
+# Paths are assembled at run time from parts so each form is explicit and synthetic.
+
+BACK = "\\"
+DRIVE = "Q" + ":" + BACK
+POSIX_TAIL = "someone/Secret Vol/a.fxp"
+BINARY_PATHS = {
+    "windows-backslash": DRIVE + r"Synthetic Packs\Secret Vol\a.fxp",
+    "windows-forward": "Q" + ":/Synthetic Packs/Secret Vol/a.fxp",
+    "windows-short-folder": DRIVE + r"ab\a.fxp",
+    "windows-two-words": DRIVE + "My Secret",
+    "windows-non-ascii": DRIVE + "M\u00fasica" + BACK + "a.fxp",
+    "windows-user": "C" + DRIVE[1:] + r"Users\someone\a.fxp",
+    "posix-macos": "/Users/" + POSIX_TAIL,
+    "posix-linux": "/home/" + POSIX_TAIL,
+}
+PATH_RULES = {"absolute-path-binary", "home-path-binary"}
+
+
+def _blob(path: str, encoding: str, prefix: bytes = b"\x00\x01\xfe") -> bytes:
+    return prefix + path.encode(encoding) + b"\x00\x00\x02"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+@pytest.mark.parametrize("form", sorted(BINARY_PATHS))
+def test_path_inside_a_binary_blob_is_detected(form: str, encoding: str) -> None:
+    for prefix in (b"\x00\x01\xfe", b"\x00\x01\xfe\x07"):  # even and odd UTF-16 offset
+        found = ps.scan_file(
+            "plugin/Resources/x.bin",
+            _blob(BINARY_PATHS[form], encoding, prefix),
+            None,
+            [],
+        )
+        assert rules(found) & PATH_RULES, (form, encoding, prefix)
+        text = " ".join(str(f) for f in found).lower()
+        for private in ("secret", "synthetic", "someone", "sica", "a.fxp"):
+            assert private not in text  # nothing from the matched path is echoed
+
+
+def test_path_after_a_length_byte_that_is_a_letter_is_detected() -> None:
+    """Binary formats put a length byte before a string, and it can be an ASCII letter."""
+    blob = b"\x00A" + BINARY_PATHS["windows-backslash"].encode() + b"\x00"
+    assert "absolute-path-binary" in rules(
+        ps.scan_file("plugin/Resources/x.bin", blob, None, [])
+    )
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+def test_documented_install_location_inside_a_binary_is_allowed(encoding: str) -> None:
+    path = "C" + DRIVE[1:] + r"Program Files\Common Files\VST3"
+    assert ps.scan_file("plugin/Resources/x.bin", _blob(path, encoding), None, []) == []
+
+
+def test_binary_noise_and_urls_are_not_paths() -> None:
+    import random
+
+    noise = random.Random(7).randbytes(4 * 1024 * 1024)
+    assert ps.scan_file("plugin/Resources/noise.bin", b"\x00" + noise, None, []) == []
+    harmless = (
+        b"\x00https://example.org/a\x00sha256:abcdef\x00a:\\\x00x:/\x00/home/\x00"
+    )
+    assert ps.scan_file("plugin/Resources/x.bin", harmless, None, []) == []
+
+
+def test_binary_path_scan_is_fast() -> None:
+    import time
+
+    blob = (b"\x00" * 1000 + b"Q\x00:\x00 text : / \x00") * 8000  # about 8 MB
+    start = time.perf_counter()
+    assert ps.scan_file("plugin/Resources/big.bin", blob, None, []) == []
+    assert time.perf_counter() - start < 5
