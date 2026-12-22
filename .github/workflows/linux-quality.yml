@@ -19,14 +19,41 @@ env:
   MIN_CLANG: "20"
 
 jobs:
+  changes:
+    name: linux quality changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cpp: ${{ steps.filter.outputs.cpp }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: Detect what this change needs (D-390; only pull requests can skip)
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_changes.py --event "$EVENT" --base "$BASE" >> "$GITHUB_OUTPUT"
+
   sanitizers:
-    name: Linux sanitizers (${{ matrix.sanitizer }})
+    name: Linux sanitizers (${{ matrix.sanitizer }} ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        sanitizer: [asan, tsan, rtsan]
+        # Shard i of N runs ctest -I i,,N (every Nth test). Each job proves the slices of its list are
+        # disjoint and complete (D-391); tests/scripts/test_ctest_shards.py checks every i is listed.
+        include:
+          - { sanitizer: asan, shard: 1, shards: 3 }
+          - { sanitizer: asan, shard: 2, shards: 3 }
+          - { sanitizer: asan, shard: 3, shards: 3 }
+          - { sanitizer: tsan, shard: 1, shards: 1 }
+          - { sanitizer: rtsan, shard: 1, shards: 2 }
+          - { sanitizer: rtsan, shard: 2, shards: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -62,6 +89,10 @@ jobs:
           done
       - name: Build
         run: cmake --build build --parallel
+      - name: Prove the shards cover every test exactly once
+        run: >
+          python scripts/ctest_shards.py --test-dir build --shards ${{ matrix.shards }}
+          ${{ matrix.sanitizer == 'tsan' && '--label threads' || '' }}
       - name: Test under ${{ matrix.sanitizer }}
         env:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
@@ -69,12 +100,20 @@ jobs:
           TSAN_OPTIONS: halt_on_error=1
           RTSAN_OPTIONS: halt_on_error=1
         # TSan runs the tests that start threads (label "threads", D-320); ASan, UBSan and RTSan run everything.
-        run: ctest --test-dir build --output-on-failure --timeout 900 --no-tests=error -j ${{ matrix.sanitizer == 'tsan' && 3 || 4 }} ${{ matrix.sanitizer == 'tsan' && '-L threads' || '' }}
+        run: ctest --test-dir build --output-on-failure --timeout 900 --no-tests=error -I ${{ matrix.shard }},,${{ matrix.shards }} -j ${{ matrix.sanitizer == 'tsan' && 3 || 4 }} ${{ matrix.sanitizer == 'tsan' && '-L threads' || '' }}
 
   debug-tests:
-    name: Linux Debug tests (asserts enabled)
+    name: Linux Debug tests (asserts enabled ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: 1, shards: 2 }
+          - { shard: 2, shards: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -107,11 +146,15 @@ jobs:
           done
       - name: Build
         run: cmake --build build --parallel
+      - name: Prove the shards cover every test exactly once
+        run: python scripts/ctest_shards.py --test-dir build --shards ${{ matrix.shards }} --label fast
       - name: Fast tests (asserts on)
-        run: ctest --test-dir build -L fast --output-on-failure --timeout 600 -j "$(nproc)"
+        run: ctest --test-dir build -L fast --output-on-failure --timeout 600 --no-tests=error -I ${{ matrix.shard }},,${{ matrix.shards }} -j "$(nproc)"
 
   cachegrind:
     name: Cachegrind instruction gate
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -143,6 +186,8 @@ jobs:
 
   memcheck:
     name: Valgrind memcheck (render_cli)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -187,18 +232,22 @@ jobs:
 
   linux-quality-result:
     name: linux quality result
-    needs: [sanitizers, debug-tests, cachegrind, memcheck]
+    needs: [changes, sanitizers, debug-tests, cachegrind, memcheck]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require all quality jobs to succeed
+      - name: Require all quality jobs to succeed (skipped only when the change filter said so)
         shell: bash
         env:
+          CHANGES: ${{ needs.changes.result }}
+          CPP: ${{ needs.changes.outputs.cpp }}
           SAN: ${{ needs.sanitizers.result }}
           DBG: ${{ needs.debug-tests.result }}
           CG: ${{ needs.cachegrind.result }}
           MC: ${{ needs.memcheck.result }}
         run: |
-          echo "sanitizers=$SAN debug=$DBG cachegrind=$CG memcheck=$MC"
-          [ "$SAN" = "success" ] && [ "$DBG" = "success" ] && [ "$CG" = "success" ] && [ "$MC" = "success" ]
+          echo "changes=$CHANGES cpp=$CPP sanitizers=$SAN debug=$DBG cachegrind=$CG memcheck=$MC"
+          [ "$CHANGES" = "success" ] || exit 1
+          want=success; [ "$CPP" != "false" ] || want=skipped
+          for r in "$SAN" "$DBG" "$CG" "$MC"; do [ "$r" = "$want" ] || exit 1; done

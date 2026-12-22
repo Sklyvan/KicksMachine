@@ -2082,6 +2082,29 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+
+## D-390 Pull requests that touch no C++ input skip the C++ jobs (P0-CI)
+- **Decision:** `scripts/ci_changes.py` decides for `ci`, `linux-quality`, `codeql` and `python`. Only a pull request can skip: pushes to `main`, the schedule and manual runs run everything. C++ is skipped only when every changed path is on a safe list (`docs/`, `*.md` outside `.github/`, `feature_list.json`, `data/targets/`, `tools/` Python outside `tools/kicklab/native/`, `tools/requirements.txt`, `tests/scripts/` except `test_preset_agreement.py`, `preset_oracle.py` and `conftest.py`, which ctest runs); `scripts/` and `tools/config/` always run C++ because ctest reads files there; an unknown path, an empty diff, a git error or a failed detection job runs everything. The diff is taken with `--no-renames`, so moving a source into `docs/` still counts.
+- **Required checks:** the aggregates `ci result`, `linux quality result` and `python result` accept `skipped` only when the detection job said so, and require `success` otherwise. `CodeQL (c-cpp)` is a matrix job: skipping it at job level would report the unexpanded name and leave the required check missing, so the job runs and its steps are skipped. No workflow-level `paths:` filter on a required check.
+- **macOS (D-405, Windows first):** on pull requests the build matrix holds Windows only; macOS builds on pushes to `main`, nightly at 03:00 UTC and on manual runs, where its failure fails `ci result`.
+- **Why:** docs-only and evaluator-verdict PRs waited about 20 minutes for builds and sanitizers that could not fail because of them.
+- **Revert:** restore the four workflows and delete the script and its tests.
+
+## D-391 ASan, RTSan and the Debug tests run in parallel shards (P0-CI)
+- **Decision:** ASan 3 shards, RTSan 2, Debug 2, TSan 1. Shard `i` of `N` runs `ctest -I i,,N`, every `N`th test of the selected list. The list order is stable across runners because Catch2's discovery script asks for `--order lex`. Each job first runs `scripts/ctest_shards.py`, which fails unless the `N` slices of `ctest -N` are non-empty, disjoint and add up to the full list; `tests/scripts/test_ctest_shards.py` checks that the workflow matrix holds every `i` from 1 to `N`. No label or test is dropped, and each shard passes `--no-tests=error`. The check lists with `-FA .`: in a real run ctest adds the setup test of a required fixture to every shard that needs it, which is intended.
+- **Why:** the build takes about 25 s with sccache and the tests take 8 to 20 minutes, so splitting the tests divides almost the whole job. The Debug job has one test of about 10 minutes, so more than 2 shards would gain nothing.
+- **Cost:** more runner jobs per C++ pull request (public repository, no minute budget).
+- **Revert:** the matrices, the `-I` terms and the check steps in `linux-quality.yml`.
+
+## D-392 The automation lane denormal test runs serially (extends D-128)
+- **Decision:** `automation lane tail has no denormal cost` gets the `[timing]` tag, so it is registered with `RUN_SERIAL` under the `fast` label like the other thread-timing tests. Its bound (ratio below 1.5) is unchanged. The other timing tests named as flaky under `ctest -j` (10 s tails, thread CPU time, reverb, feedback and ring modulator tails) already carry `[timing]` or `[perf]` and so already ran alone.
+- **Limit:** `RUN_SERIAL` only keeps a test apart from other tests of the same ctest run. Load from other programs on the machine can still skew these timings.
+- **Revert:** remove the tag.
+
+## D-393 The python workflow leaves preset agreement to ctest (with D-331)
+- **Decision:** the `pytest` step of `python.yml` passes `--ignore=tests/scripts/test_preset_agreement.py`. The test needs a built `render_cli`; ctest runs it as `preset_agreement` in the Windows, macOS and Linux C++ jobs, and `ci_changes.py` counts it, its oracle and `tools/config/preset.schema.json` as C++ inputs. pytest accepts an `--ignore` for a file that does not exist, so the order of the two merges does not matter.
+- **Revert:** drop the argument once the python jobs build `render_cli`.
+
 ## D-395 Paths inside binary files are matched more strictly than in text (P0-PRV-003)
 The privacy scan looks for drive and home paths in binary blobs, as UTF-8 and UTF-16LE. Compressed data contains random short matches, so a drive path needs a first folder of 4 or more name characters, or of 2 or more followed by a separator. A backslash path may follow any byte (serialised strings carry a length byte that can be a letter); a forward-slash one may not follow a word character (URLs, hashes). Findings never echo the path. Not covered: a bare drive plus one short file name (under 4 characters), and UTF-16 big-endian. Measured: random data gives a false hit about once per 64 MiB.
 
