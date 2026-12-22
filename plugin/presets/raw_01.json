@@ -7,7 +7,7 @@
     "family": "rawstyle",
     "verified": false,
     "author": "KicksMachine",
-    "description": "Triangle tail with a long pitch drop, a boost near 450 Hz before an overdrive shaper, low-passed; a loud sine punch on the same drop through overdrive and a static flanger used as a filter; hard bus clip. Growl moves the boost bell from 300 to 900 Hz.",
+    "description": "Triangle tail with a long pitch drop, a boost near 450 Hz before an overdrive shaper, low-passed; a loud sine punch on the same drop through a hard clipper and a static flanger used as a filter; bus clip last. Growl moves the boost bell from 300 to 900 Hz.",
     "tags": ["rawstyle", "raw", "milestone"]
   },
   "macros": [
@@ -39,13 +39,13 @@
         {
           "param": "shpA.drive",
           "from": 0,
-          "to": 22,
+          "to": 13.5,
           "curve": 0
         },
         {
           "param": "busClip.drive",
           "from": 0,
-          "to": 14,
+          "to": 9.5,
           "curve": 0
         }
       ]
@@ -56,7 +56,7 @@
         {
           "param": "eq02.gain",
           "from": 0,
-          "to": 12,
+          "to": 11,
           "curve": 0
         }
       ]
@@ -192,7 +192,7 @@
     "shpA.position": 1,
     "shpA.type": "overdrive",
     "shpA.passes": 1,
-    "shpA.drive": 11,
+    "shpA.drive": 10.8,
     "shpA.bias": 0,
     "shpA.shape": 0.5,
     "shpA.outGain": 0,
@@ -239,7 +239,7 @@
     "eq02.route": "tail",
     "eq02.position": 0,
     "eq02.freq": 450,
-    "eq02.gain": 9,
+    "eq02.gain": 8.998,
     "eq02.q": 1.5,
     "eq03.enabled": true,
     "eq03.type": "lowCut",
@@ -636,7 +636,7 @@
     "monoBelow.enabled": true,
     "monoBelow.freq": 200,
     "busClip.enabled": true,
-    "busClip.drive": 7,
+    "busClip.drive": 7.6,
     "busClip.ceiling": -0.3,
     "out.normalise": false,
     "out.targetLufs": -8,
@@ -648,8 +648,8 @@
     "retrig.pitch": 0,
     "macro1": 1,
     "macro2": 0.25,
-    "macro3": 0.5,
-    "macro4": 0.75,
+    "macro3": 0.8,
+    "macro4": 0.818,
     "macro5": 0.35,
     "macro6": 0,
     "macro7": 0,

@@ -7,7 +7,7 @@
     "family": "rawstyle",
     "verified": false,
     "author": "KicksMachine",
-    "description": "Saw tail into a hard clipper with a mid boost before it and twelve static bells after it hunting harmonics; a short sine punch as its own layer; hard cut at one beat.",
+    "description": "Square tail into a hard clipper with a mid boost before it, and eleven static bells and a high shelf after it hunting harmonics; a short sine punch as its own layer; hard cut at one beat.",
     "tags": ["rawstyle", "zaag", "milestone"]
   },
   "macros": [
@@ -17,7 +17,7 @@
         {
           "param": "tail.level",
           "from": -15,
-          "to": 9,
+          "to": 0,
           "curve": 0
         }
       ]
@@ -27,14 +27,8 @@
       "targets": [
         {
           "param": "shpA.drive",
-          "from": 0,
-          "to": 20,
-          "curve": 0
-        },
-        {
-          "param": "busClip.drive",
-          "from": 0,
-          "to": 22.5,
+          "from": 6,
+          "to": 16.5,
           "curve": 0
         }
       ]
@@ -68,7 +62,7 @@
         {
           "param": "eq01.gain",
           "from": 0,
-          "to": 8,
+          "to": 5.5,
           "curve": 0
         }
       ]
@@ -79,7 +73,7 @@
         {
           "param": "eq02.gain",
           "from": 0,
-          "to": 10,
+          "to": 6,
           "curve": 0
         }
       ]
@@ -90,7 +84,7 @@
         {
           "param": "eq13.gain",
           "from": 0,
-          "to": 20,
+          "to": 10.5,
           "curve": 0
         }
       ]
@@ -215,7 +209,7 @@
     "shpA.position": 1,
     "shpA.type": "hard",
     "shpA.passes": 1,
-    "shpA.drive": 16,
+    "shpA.drive": 14.4,
     "shpA.bias": 0,
     "shpA.shape": 0.5,
     "shpA.outGain": -3,
@@ -255,14 +249,14 @@
     "eq01.route": "tail",
     "eq01.position": 0,
     "eq01.freq": 800,
-    "eq01.gain": 4,
+    "eq01.gain": 3.9985,
     "eq01.q": 0.8,
     "eq02.enabled": true,
     "eq02.type": "bell",
     "eq02.route": "tail",
     "eq02.position": 2,
     "eq02.freq": 46,
-    "eq02.gain": 2,
+    "eq02.gain": 1.998,
     "eq02.q": 2,
     "eq03.enabled": true,
     "eq03.type": "bell",
@@ -339,13 +333,13 @@
     "eq13.route": "tail",
     "eq13.position": 2,
     "eq13.freq": 600,
-    "eq13.gain": 10,
+    "eq13.gain": 9.996,
     "eq13.q": 0.707,
     "eq14.enabled": true,
     "eq14.type": "highCut",
     "eq14.route": "tail",
     "eq14.position": 3,
-    "eq14.freq": 7000,
+    "eq14.freq": 4000,
     "eq14.gain": 0,
     "eq14.q": 0.707,
     "eq15.enabled": true,
@@ -659,7 +653,7 @@
     "monoBelow.enabled": true,
     "monoBelow.freq": 200,
     "busClip.enabled": true,
-    "busClip.drive": 18,
+    "busClip.drive": 12.5,
     "busClip.ceiling": -0.3,
     "out.normalise": false,
     "out.targetLufs": -8,
@@ -669,12 +663,12 @@
     "retrig.offsetBeats": 0.25,
     "retrig.level": -6,
     "retrig.pitch": 0,
-    "macro1": 0.625,
+    "macro1": 1,
     "macro2": 0.8,
     "macro3": 0.5,
-    "macro4": 0.5,
-    "macro5": 0.2,
-    "macro6": 0.5,
+    "macro4": 0.727,
+    "macro5": 0.333,
+    "macro6": 0.952,
     "macro7": 0,
     "macro8": 0
   }

@@ -7,7 +7,7 @@
     "family": "uptempo",
     "verified": false,
     "author": "KicksMachine",
-    "description": "Played on D2 to A#2, the tail sounds an octave lower. Sine sub, a sine punch layer and a triangle tail layer; maximum bass boost at the kick frequency into a hard clipper, soft clip last.",
+    "description": "Played on D2 to A#2, the tail sounds an octave lower. Sine sub, a sine punch layer and a triangle tail layer; maximum bass boost at the kick frequency into a hard clipper, mid bell after it, soft clip last.",
     "tags": ["uptempo", "milestone"]
   },
   "macros": [
@@ -39,13 +39,13 @@
         {
           "param": "shpA.drive",
           "from": 0,
-          "to": 18,
+          "to": 19,
           "curve": 0
         },
         {
           "param": "busClip.drive",
           "from": 0,
-          "to": 15,
+          "to": 9,
           "curve": 0
         }
       ]
@@ -56,7 +56,7 @@
         {
           "param": "eq01.gain",
           "from": 0,
-          "to": 15,
+          "to": 14.5,
           "curve": 0
         }
       ]
@@ -139,7 +139,7 @@
     "punch.ampTension": 0.5,
     "punch.repitch": false,
     "tail.enabled": true,
-    "tail.level": -3,
+    "tail.level": -12,
     "tail.waveform": "triangle",
     "tail.startPhase": 0,
     "tail.keyTrack": 1,
@@ -192,7 +192,7 @@
     "shpA.position": 1,
     "shpA.type": "hard",
     "shpA.passes": 1,
-    "shpA.drive": 9,
+    "shpA.drive": 15.96,
     "shpA.bias": 0,
     "shpA.shape": 0.5,
     "shpA.outGain": 0,
@@ -232,7 +232,7 @@
     "eq01.route": "tail",
     "eq01.position": 0,
     "eq01.freq": 46,
-    "eq01.gain": 12,
+    "eq01.gain": 12.006,
     "eq01.q": 1.5,
     "eq02.enabled": true,
     "eq02.type": "highCut",
@@ -636,7 +636,7 @@
     "monoBelow.enabled": true,
     "monoBelow.freq": 200,
     "busClip.enabled": true,
-    "busClip.drive": 7.5,
+    "busClip.drive": 7.56,
     "busClip.ceiling": -0.3,
     "out.normalise": false,
     "out.targetLufs": -8,
@@ -648,8 +648,8 @@
     "retrig.pitch": 0,
     "macro1": 0.8,
     "macro2": 0.5,
-    "macro3": 0.5,
-    "macro4": 0.8,
+    "macro3": 0.84,
+    "macro4": 0.828,
     "macro5": 0.533,
     "macro6": 0,
     "macro7": 0,

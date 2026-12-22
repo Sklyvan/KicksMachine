@@ -7,7 +7,7 @@
     "family": "hardcore",
     "verified": false,
     "author": "KicksMachine",
-    "description": "Single long 909-style sine with a pitch drop, overdriven towards a square and low-passed.",
+    "description": "Single long 909-style sine with a pitch drop, driven through overdrive towards a square and low-passed.",
     "tags": ["hardcore", "gabber", "milestone"]
   },
   "macros": [
@@ -39,7 +39,7 @@
         {
           "param": "shpA.drive",
           "from": 0,
-          "to": 25,
+          "to": 24,
           "curve": 0
         }
       ]
@@ -175,7 +175,7 @@
     "shpA.position": 0,
     "shpA.type": "overdrive",
     "shpA.passes": 1,
-    "shpA.drive": 20,
+    "shpA.drive": 19.992,
     "shpA.bias": 0,
     "shpA.shape": 0.5,
     "shpA.outGain": 0,
@@ -631,7 +631,7 @@
     "retrig.pitch": 0,
     "macro1": 0.6,
     "macro2": 0.5,
-    "macro3": 0.8,
+    "macro3": 0.833,
     "macro4": 0.5,
     "macro5": 0,
     "macro6": 0,
