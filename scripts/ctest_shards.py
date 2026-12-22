@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 _LINE = re.compile(r"^\s*Test\s+#(\d+):")
 
@@ -45,6 +47,15 @@ def partition_errors(full: list[int], shards: list[list[int]]) -> list[str]:
     return errors
 
 
+def ctest_command() -> str:
+    """ctest on PATH, else the one the venv's cmake package installs next to this interpreter."""
+    found = shutil.which("ctest")
+    if found:
+        return found
+    beside = shutil.which("ctest", path=str(Path(sys.executable).parent))
+    return beside or "ctest"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--test-dir", required=True)
@@ -54,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # -FA: without it ctest adds the setup tests of required fixtures to every shard that needs one,
     # which is right when the shard runs but would count them twice here.
-    base = ["ctest", "--test-dir", args.test_dir, "-N", "-FA", "."]
+    base = [ctest_command(), "--test-dir", args.test_dir, "-N", "-FA", "."]
     if args.label:
         base += ["-L", args.label]
 
