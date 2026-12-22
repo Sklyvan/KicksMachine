@@ -206,6 +206,13 @@ else()
 endif()
 set_tests_properties(compile_fail.dsp_version.missing PROPERTIES
     PASS_REGULAR_EXPRESSION "KM_DSP_VERSION is not defined")
+# Review N1: km::engine alone carries the version, so a consumer that links only km::engine (the
+# plugin target) builds a source that includes engine/RenderKey.h.
+add_executable(km_compile_dsp_version_engine_only EXCLUDE_FROM_ALL compile_fail/dsp_version_define.cpp)
+target_link_libraries(km_compile_dsp_version_engine_only PRIVATE km::engine)
+add_test(NAME compile_fail.dsp_version.engine_only
+         COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target km_compile_dsp_version_engine_only --config $<CONFIG>)
+set_tests_properties(compile_fail.dsp_version.engine_only PROPERTIES LABELS "fast" RESOURCE_LOCK km_build_tree)
 catch_discover_tests(km_tests_refmath
     TEST_PREFIX "refmath: "
     PROPERTIES LABELS "fast"
