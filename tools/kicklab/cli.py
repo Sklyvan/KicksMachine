@@ -41,6 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("info", help="show configuration (library root is private and never committed)")
     scan = sub.add_parser("scan", help="scan the library (read-only), cache to data/private/scan.parquet")
     scan.add_argument("--workers", type=int, default=16, help="I/O threads")
+    mig = sub.add_parser(
+        "migrate", help="re-scan a reorganised library and keep the anonymised ids of moved files"
+    )
+    mig.add_argument("--workers", type=int, default=16, help="I/O threads")
     sub.add_parser("classify", help="classify scanned files by name and write the private report")
     ana = sub.add_parser("analyze", help="per-file features of unique kicks (resumable, cached privately)")
     ana.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="processes")
@@ -79,7 +83,7 @@ def run_scan(workers: int) -> int:
 
 
 def _run_scan(workers: int) -> int:
-    from kicklab.anon import build_denylist, id_map, load_or_create_salt, write_denylist
+    from kicklab.anon import build_denylist, id_map, load_id_overrides, load_or_create_salt, write_denylist
     from kicklab.scan import scan_library
 
     root = library_root()
@@ -93,7 +97,9 @@ def _run_scan(workers: int) -> int:
     start = time.monotonic()
     result = scan_library(root, private / "scan.parquet", workers=workers)
     salt = load_or_create_salt(private)
-    id_map(result.table["relpath"], salt).to_parquet(ensure_writable(private / "id_map.parquet"), index=False)
+    id_map(result.table["relpath"], salt, load_id_overrides(private)).to_parquet(
+        ensure_writable(private / "id_map.parquet"), index=False
+    )
     write_denylist(
         build_denylist(result.table["relpath"], _generic_words()), private / "privacy_denylist.txt"
     )
@@ -130,7 +136,7 @@ def _generic_words() -> list[str]:
 
 def run_classify() -> int:
     """Classify the cached scan and write ``classified.parquet`` plus the private report."""
-    from kicklab.anon import load_or_create_salt
+    from kicklab.anon import load_id_overrides, load_label_paths, load_or_create_salt
     from kicklab.classify import classify_library, load_rules
     from kicklab.report import build_report
 
@@ -142,7 +148,13 @@ def run_classify() -> int:
         LOG.error("no scan cache: run `kicklab scan` first")
         return 2
     rules = load_rules()
-    frame = classify_library(pd.read_parquet(scan_path), rules, load_or_create_salt(private))
+    frame = classify_library(
+        pd.read_parquet(scan_path),
+        rules,
+        load_or_create_salt(private),
+        load_id_overrides(private),
+        load_label_paths(private),
+    )
     frame.to_parquet(ensure_writable(private / "classified.parquet"), index=False)
     other_path = private / "scan_other_files.json"
     other = json.loads(other_path.read_text(encoding="utf-8")) if other_path.is_file() else {}
@@ -221,6 +233,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "scan":
         return run_scan(args.workers)
+    if args.command == "migrate":
+        from kicklab.migrate import run_migrate
+
+        return run_migrate(args.workers)
     if args.command == "classify":
         return run_classify()
     if args.command == "analyze":

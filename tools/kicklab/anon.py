@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import pandas as pd
@@ -47,16 +47,42 @@ def make_id(relpath: str, salt: str, length: int = ID_HEX_LEN) -> str:
     return f"ref_{digest[:length]}"
 
 
-def assign_ids(relpaths: Iterable[str], salt: str) -> list[str]:
+def assign_ids(relpaths: Iterable[str], salt: str, overrides: Mapping[str, str] | None = None) -> list[str]:
     """Return one id per path, lengthening on the (unlikely) collision.
 
     Collisions are resolved in sorted path order, so a path gets the same id whatever order the
     caller passes the paths in (the id map and the classified table must always agree).
+
+    Parameters
+    ----------
+    relpaths : Iterable of str
+        Library-relative paths (forward slashes).
+    salt : str
+        Private id salt.
+    overrides : Mapping of str to str, optional
+        Fixed ids for some paths (see ``kicklab migrate``). They win over the derived id and are
+        reserved first, so no other path can take one of them.
+
+    Raises
+    ------
+    ValueError
+        If two paths carry the same override id.
     """
     rels = list(relpaths)
-    seen: dict[str, str] = {}
+    unique = sorted(set(rels))
     chosen: dict[str, str] = {}
-    for rel in sorted(set(rels)):
+    seen: dict[str, str] = {}
+    for rel in unique:
+        fixed = (overrides or {}).get(rel)
+        if fixed is None:
+            continue
+        if fixed in seen:
+            raise ValueError("two paths carry the same override id")
+        chosen[rel] = fixed
+        seen[fixed] = rel
+    for rel in unique:
+        if rel in chosen:
+            continue
         length = ID_HEX_LEN
         ident = make_id(rel, salt, length)
         while seen.get(ident, rel) != rel:
@@ -67,10 +93,57 @@ def assign_ids(relpaths: Iterable[str], salt: str) -> list[str]:
     return [chosen[rel] for rel in rels]
 
 
-def id_map(relpaths: Iterable[str], salt: str) -> pd.DataFrame:
+def id_map(relpaths: Iterable[str], salt: str, overrides: Mapping[str, str] | None = None) -> pd.DataFrame:
     """Return the private ``id`` to ``relpath`` mapping."""
     rels = list(relpaths)
-    return pd.DataFrame({"id": assign_ids(rels, salt), "relpath": rels})
+    return pd.DataFrame({"id": assign_ids(rels, salt, overrides), "relpath": rels})
+
+
+OVERRIDES_FILE = "id_overrides.parquet"
+
+
+LABEL_PATHS_FILE = "label_paths.parquet"
+
+
+def load_label_paths(private: Path) -> dict[str, str]:
+    """Return the ``relpath`` to label path map written by ``kicklab migrate`` (empty when absent).
+
+    A moved file is classified from its label path (its path before the reorganisation), so its
+    style and role labels do not change with the new folder names. Delete the file to classify
+    from the real paths.
+    """
+    return _read_pairs(private / LABEL_PATHS_FILE, "relpath", "label_path")
+
+
+def write_label_paths(paths: Mapping[str, str], private: Path) -> None:
+    """Write the label path map atomically (private, git-ignored)."""
+    _write_pairs(private / LABEL_PATHS_FILE, paths, "relpath", "label_path")
+
+
+def _read_pairs(path: Path, key: str, value: str) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    frame = pd.read_parquet(path)
+    return dict(zip(frame[key], frame[value], strict=True))
+
+
+def _write_pairs(path: Path, pairs: Mapping[str, str], key: str, value: str) -> None:
+    ensure_writable(path)
+    frame = pd.DataFrame({key: list(pairs), value: list(pairs.values())})
+    frame = frame.sort_values(key, ignore_index=True)
+    tmp = path.with_suffix(".tmp")
+    frame.to_parquet(tmp, index=False)
+    tmp.replace(path)
+
+
+def load_id_overrides(private: Path) -> dict[str, str]:
+    """Return the ``relpath`` to id overrides written by ``kicklab migrate`` (empty when absent)."""
+    return _read_pairs(private / OVERRIDES_FILE, "relpath", "id")
+
+
+def write_id_overrides(overrides: Mapping[str, str], private: Path) -> None:
+    """Write the override map atomically (private, git-ignored)."""
+    _write_pairs(private / OVERRIDES_FILE, overrides, "relpath", "id")
 
 
 def is_distinctive(name: str, generic: frozenset[str], min_len: int = MIN_ENTRY_LEN) -> bool:
