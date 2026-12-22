@@ -2082,3 +2082,10 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+
+## D-370 DSP version: what the P1-ENG-011 acceptance tests fix beyond the contract
+- **Decision:** `scripts/check_dsp_version.py --repo DIR --base REV` compares the working tree with the merge base and needs the standard library only; exit 0 or 1, other codes when the base cannot be read. A change of the record needs no bump only when it adds: a platform tag to a render, or a `golden_files` entry for a golden file the base does not have. Any other changed or removed value in the record, in `tolerances.json` or in a golden file with render hashes needs a higher `KM_DSP_VERSION`.
+- **Why:** the contract fails on any record change without a bump, but D-369 has the evaluator add Linux and macOS tags after merge and P1-HAR-001 will add golden files; neither changes a sound.
+- **Key overload:** `makeRenderKey(effective, ctx, out, std::int64_t dspVersion)`; the guard message in `RenderKey.h` is `KM_DSP_VERSION is not defined`.
+- **Alternatives:** bump for every added tag (invalidates every cache for nothing); leave the record outside the check (a hash could be edited by hand).
+- **How to revert:** drop the two additive cases from the script and their tests in `tests/scripts/test_check_dsp_version.py`.
