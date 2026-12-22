@@ -198,7 +198,8 @@ TEST_CASE("the allocation counter sees plain and over-aligned allocations", "[nu
     CHECK(km::test::audioThreadAllocations() - before == 4);
 }
 
-TEST_CASE("automation lane tail has no denormal cost", "[numerics][p3][denormal]") {
+// Runs serially under ctest (D-392): it compares timings.
+TEST_CASE("automation lane tail has no denormal cost", "[numerics][p3][denormal][timing]") {
     // Lanes carry no feedback state; the envelope recursion decays at most to e^-10 of its range.
     const std::array<LaneBreakpoint, 3> bps{{{0.0f, 1.0f, 1.0f}, {0.5f, 1.0e-30f, -1.0f}, {1.0f, 0.0f, 0.0f}}};
     AutomationLane lane;

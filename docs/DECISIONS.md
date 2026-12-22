@@ -2082,6 +2082,29 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+
+## D-390 Pull requests that touch no C++ input skip the C++ jobs (P0-CI)
+- **Decision:** `scripts/ci_changes.py` decides for `ci`, `linux-quality`, `codeql` and `python`. Only a pull request can skip: pushes to `main`, the schedule and manual runs run everything. C++ is skipped only when every changed path is on a safe list (`docs/`, `*.md` outside `.github/`, `feature_list.json`, `data/targets/`, `tools/` Python outside `tools/kicklab/native/`, `tools/requirements.txt`, `tests/scripts/` except `test_preset_agreement.py`, `preset_oracle.py` and `conftest.py`, which ctest runs); `scripts/` and `tools/config/` always run C++ because ctest reads files there; an unknown path, an empty diff, a git error or a failed detection job runs everything. The diff is taken with `--no-renames`, so moving a source into `docs/` still counts.
+- **Required checks:** the aggregates `ci result`, `linux quality result` and `python result` accept `skipped` only when the detection job said so, and require `success` otherwise. `CodeQL (c-cpp)` is a matrix job: skipping it at job level would report the unexpanded name and leave the required check missing, so the job runs and its steps are skipped. No workflow-level `paths:` filter on a required check.
+- **macOS (D-405, Windows first):** on pull requests the build matrix holds Windows only; macOS builds on pushes to `main`, nightly at 03:00 UTC and on manual runs, where its failure fails `ci result`.
+- **Why:** docs-only and evaluator-verdict PRs waited about 20 minutes for builds and sanitizers that could not fail because of them.
+- **Revert:** restore the four workflows and delete the script and its tests.
+
+## D-391 ASan, RTSan and the Debug tests run in parallel shards (P0-CI)
+- **Decision:** ASan 3 shards, RTSan 2, Debug 2, TSan 1. Shard `i` of `N` runs `ctest -I i,,N`, every `N`th test of the selected list. The list order is stable across runners because Catch2's discovery script asks for `--order lex`. Each job first runs `scripts/ctest_shards.py`, which fails unless the `N` slices of `ctest -N` are non-empty, disjoint and add up to the full list; `tests/scripts/test_ctest_shards.py` checks that the workflow matrix holds every `i` from 1 to `N`. No label or test is dropped, and each shard passes `--no-tests=error`. The check lists with `-FA .`: in a real run ctest adds the setup test of a required fixture to every shard that needs it, which is intended.
+- **Why:** the build takes about 25 s with sccache and the tests take 8 to 20 minutes, so splitting the tests divides almost the whole job. The Debug job has one test of about 10 minutes, so more than 2 shards would gain nothing.
+- **Cost:** more runner jobs per C++ pull request (public repository, no minute budget).
+- **Revert:** the matrices, the `-I` terms and the check steps in `linux-quality.yml`.
+
+## D-392 The automation lane denormal test runs serially (extends D-128)
+- **Decision:** `automation lane tail has no denormal cost` gets the `[timing]` tag, so it is registered with `RUN_SERIAL` under the `fast` label like the other thread-timing tests. Its bound (ratio below 1.5) is unchanged. The other timing tests named as flaky under `ctest -j` (10 s tails, thread CPU time, reverb, feedback and ring modulator tails) already carry `[timing]` or `[perf]` and so already ran alone.
+- **Limit:** `RUN_SERIAL` only keeps a test apart from other tests of the same ctest run. Load from other programs on the machine can still skew these timings.
+- **Revert:** remove the tag.
+
+## D-393 The python workflow leaves preset agreement to ctest (with D-331)
+- **Decision:** the `pytest` step of `python.yml` passes `--ignore=tests/scripts/test_preset_agreement.py`. The test needs a built `render_cli`; ctest runs it as `preset_agreement` in the Windows, macOS and Linux C++ jobs, and `ci_changes.py` counts it, its oracle and `tools/config/preset.schema.json` as C++ inputs. pytest accepts an `--ignore` for a file that does not exist, so the order of the two merges does not matter.
+- **Revert:** drop the argument once the python jobs build `render_cli`.
+
 ## D-395 Paths inside binary files are matched more strictly than in text (P0-PRV-003)
 The privacy scan looks for drive and home paths in binary blobs, as UTF-8 and UTF-16LE. Compressed data contains random short matches, so a drive path needs a first folder of 4 or more name characters, or of 2 or more followed by a separator. A backslash path may follow any byte (serialised strings carry a length byte that can be a letter); a forward-slash one may not follow a word character (URLs, hashes). Findings never echo the path. Not covered: a bare drive plus one short file name (under 4 characters), and UTF-16 big-endian. Measured: random data gives a false hit about once per 64 MiB.
 
@@ -2124,3 +2147,37 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-404 `--all` is indexed and also scans new files; small guard fixes
 - **Decision:** names are looked up through word and prefix indexes, so `--all` takes a few seconds instead of 90 s with the real denylist. It covers tracked files and untracked files that are not ignored; `data/private/` is skipped when untracked even without a `.gitignore`. `install_vst3.ps1` escapes its printed paths with `EscapeSingleQuotedStringContent`. `test_agents.py` also pins `background` and catches any wording that grants a builder the `passes` flip.
 - **Revert:** `repo_files`, the two scripts.
+
+## D-405 Windows first: macOS leaves the PR gate until the plugin works on Windows
+- **Context:** Joan asked on 2026-12-22 to make the plan Windows first. The macOS build job takes about 24 min per CI round and GitHub had no macOS runner several times, which forced full re-runs. Only a handful of features are macOS-specific.
+- **Decision (Joan, 2026-12-22):** the macOS build stops being part of the PR gate. It still runs on every push to `main` and on a nightly schedule, so a portability break surfaces within a day. macOS-only features (macOS pluginval, packaging, notarization, the macOS part of the release) wait until the usable-plugin milestone (D-406) is reached. Linux jobs keep a second compiler and standard library in the PR gate.
+- **Revert:** put the macOS job back into the aggregate check of `ci.yml` for pull requests.
+
+## D-406 Usable plugin first
+- **Context:** in phase order, Joan could not load the plugin until P4 and P5 were done, and those had not started.
+- **Decision (Joan, 2026-12-22):** work follows `docs/PLAN_USABLE_PLUGIN.md`: the shortest dependency-correct path to a VST3 that Joan can load in Ableton Live on Windows, play from MIDI, pick and tweak style presets, save and restore, with pluginval strictness 10 passing on Windows. Remaining P2 analysis features, P3 blocks no milestone preset needs, extra preset families and UI polish come after it. Features already in flight are finished.
+- **Revert:** CLAUDE.md "Picking up work" step 3 back to phase order.
+
+## D-407 Lighter process for code that never runs on the audio thread
+- **Decision:** tools, scripts, docs and CI changes get one review round instead of up to three, and the evaluator may run in parallel with that review. DSP and audio-thread code keeps the full process (dsp-architect-reviewer, up to 3 rounds, evaluator after approval). Tests stay the source of truth (rule 8 unchanged).
+- **Why:** most of today's latency was review rounds and CI waits on low-risk changes; the expensive bugs live in audio-thread code.
+- **Revert:** CLAUDE.md step 4 back to "at most 3 review rounds" for every change.
+
+## D-410 Milestone features follow the plan order and pass on merit when only a listed dependency is open (PD-1)
+- **Context:** `feature_list.json` makes P4-ENG-001 depend on P3-DSP-013 (formant shifter), which depends on P3-DSP-012, although no milestone preset uses formants. Read strictly, the whole plugin would wait on them.
+- **Decision:** milestone features are built in the order of `docs/PLAN_USABLE_PLUGIN.md`. The evaluator may flip a feature PASS on merit when its own acceptance tests pass and the only open item is a listed dependency the milestone does not use (the D-153 precedent applied to P4 and P5); the evaluation names that dependency. The formant features land in wave 4.
+- **Revert:** strict dependency order, formants first.
+
+## D-411 Interim editor from stock JUCE widgets (PD-2)
+- **Decision:** until the designed UI (P7) exists, an interim editor built from stock JUCE widgets in the palette colours ships with P5-PRE-001 and P5-PAR-004, so Joan can pick presets and move macros. It claims no P7 feature.
+- **Revert:** delete it when P7-UI-004 lands.
+
+## D-412 Milestone presets are hand-written and marked unverified (PD-3)
+- **Decision:** the six milestone presets (Euphoric, Raw, Zaag, Gabber, Frenchcore, Uptempo) are hand-written under the authoring rules in section 4 of the plan (no automation lanes, no pass-through blocks, shaper argument at most 16) and carry `"verified": false` until Joan's listening check. CMA-ES fitting comes after the milestone; the P6-PRE features stay false until their fitted variations exist.
+
+## D-413 One background render thread per instance until the shared pool (PD-4)
+- **Decision:** until P4-CCH-008, each plugin instance owns one background render thread at below-normal priority, behind the interface the shared process-wide pool will implement, so the pool can replace it without touching callers.
+
+## D-414 One new feature for the engine wiring gaps (PD-5)
+- **Context:** automation lanes are not run by the voice; the gated and distorted reverbs are not wired into the layer graph; several saved parameters are not rendered (shaper bias and shape, drawn curves, phaser spread, reverb size and mod, notch and band-pass bells); multiband, transient, vocoder and formant are pass-through. No feature id covers this, and `feature_list.json` has 2 free ids under the 280 cap.
+- **Decision:** use one free id for an engine-wiring feature, added with its contract when the planner writes it. The cap in `scripts/check_feature_list.py` stays. Until it lands, milestone presets avoid the unwired parts (D-412).
