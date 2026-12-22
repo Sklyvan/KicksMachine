@@ -76,17 +76,29 @@ private:
     static constexpr double kTiny = 1e-30;
 
     void run(float* data, std::size_t n) noexcept KM_REALTIME {
+        // Coefficients and state go to plain local arrays once per call: in an unoptimised build
+        // every std::array subscript is a function call, about 60 per sample here (95 against 38 ns
+        // per sample at -O0, 7.5 against 6.3 at -O2). The arithmetic and its order are unchanged.
+        double c[kSections][5];
+        double s[kSections][2];
+        for (std::size_t k = 0; k < kSections; ++k) {
+            for (std::size_t j = 0; j < 5; ++j) c[k][j] = busbandlimit::kSections[k][j];
+            s[k][0] = s_[k][0];
+            s[k][1] = s_[k][1];
+        }
         for (std::size_t i = 0; i < n; ++i) {
             double v = static_cast<double>(data[i]);
             for (std::size_t k = 0; k < kSections; ++k) {
-                const auto& c = busbandlimit::kSections[k];
-                auto& s = s_[k];
-                const double y = c[0] * v + s[0];
-                s[0] = c[1] * v - c[3] * y + s[1];
-                s[1] = c[2] * v - c[4] * y;
+                const double y = c[k][0] * v + s[k][0];
+                s[k][0] = c[k][1] * v - c[k][3] * y + s[k][1];
+                s[k][1] = c[k][2] * v - c[k][4] * y;
                 v = y;
             }
             data[i] = static_cast<float>(v);
+        }
+        for (std::size_t k = 0; k < kSections; ++k) {
+            s_[k][0] = s[k][0];
+            s_[k][1] = s[k][1];
         }
     }
     void flushState() noexcept KM_REALTIME {
