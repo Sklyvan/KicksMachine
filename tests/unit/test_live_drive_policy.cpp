@@ -177,9 +177,14 @@ TEST_CASE("live policy: switching tiers on the audio thread allocates nothing", 
     {
         const long before = km::test::audioThreadAllocations();
         const km::test::AudioThreadScope audio;
-        auto* p = new int[4];
-        delete[] p;
-        REQUIRE(km::test::audioThreadAllocations() > before);
+        // The pointer escapes through a volatile store so that the compiler cannot elide the pair
+        // (AppleClang 17 removed it, as in test_kick_renderer.cpp and test_layer_graph.cpp).
+        static int* volatile escape;
+        escape = new int[4];
+        escape[0] = 1;
+        const long after = km::test::audioThreadAllocations();
+        delete[] escape;
+        REQUIRE(after > before);
     }
     for (const RenderQuality q : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq}) {
         std::vector<ParamValues> patches;
