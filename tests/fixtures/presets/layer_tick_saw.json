@@ -1,0 +1,24 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "layer_tick_saw",
+    "description": "Tick layer alone, saw click: 3 ms decay, a 48 semitone drop in 1.5 ms."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.25,
+    "tok.enabled": false,
+    "tick.enabled": true,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "tick.waveform": "saw",
+    "tick.keyTrack": 1.0,
+    "tick.level": -3.0,
+    "tick.pitchStart": 48.0,
+    "tick.pitchTime": 1.5,
+    "tick.ampDecay": 3.0
+  }
+}
