@@ -13,6 +13,7 @@
 //    peak refined by a parabola fitted to the points within 3 dB of the maximum;
 //  - harmonic source: DTFT at k f0 divided by the source's harmonic amplitude, least-squares fit
 //    (in dB) of two resonances, one per formant, each a two-pole with its zero pair.
+//  - band-envelope distance (P3-DSP-013 frozen metric): see bandEnvelopeDistanceDb.
 
 #include "AllocCounter.h"
 #include "ResponseUtils.h"
@@ -161,6 +162,25 @@ inline Fixture sawVowelA(double f0, double sr, std::size_t n) {
 inline Fixture softA55(double sr, std::size_t n) {
     return makeFixture(harmonicSource(55.0, sr, n, Harmonics::Soft), vowelA(), sr);
 }
+
+// The five frozen signals of P3-DSP-013.
+inline Fixture a110(double sr, std::size_t n) { return sawVowelA(110.0, sr, n); }
+inline Fixture i150(double sr, std::size_t n) {
+    return makeFixture(harmonicSource(150.0, sr, n, Harmonics::Saw), vowel(300.0, 2300.0, 3000.0), sr);
+}
+inline Fixture punch55(double sr, std::size_t n) {
+    return makeFixture(harmonicSource(55.0, sr, n, Harmonics::Saw), oneBell(1500.0, 3.0), sr);
+}
+/// Pulse train at 80 Hz through a one-pole low-pass at 1 kHz, formants at 500
+/// and 1500 Hz.
+inline Fixture pulse80(double sr, std::size_t n) {
+    auto x = harmonicSource(80.0, sr, n, Harmonics::Pulse);
+    const double g = 1.0 - std::exp(-2.0 * std::numbers::pi * 1000.0 / sr);
+    double s = 0.0;
+    for (double& v : x) v = s += g * (v - s);
+    return makeFixture(std::move(x), twoBells(500.0, 1500.0), sr);
+}
+inline Fixture noise900x2400(double sr, std::size_t n) { return makeFixture(noiseSource(n, 9u), twoBells(900.0, 2400.0), sr); }
 
 // ---- kick ----
 
@@ -491,6 +511,46 @@ inline double spuriousDb(const std::vector<float>& x, std::size_t from, std::siz
         (std::abs(f - tone) <= 10.0 ? in : out) += std::norm(a[k]);
     }
     return 10.0 * std::log10(out / std::max(in, 1e-30) + 1e-30);
+}
+
+// ---- P3-DSP-013 frozen metric ----
+
+/// Power in 1/6-octave bands from 80 Hz to 10 kHz of x from 0.25 s to the end
+/// (one Hann window, zero-padded).
+inline std::vector<double> sixthOctaveBandPower(const std::vector<float>& x, double sr) {
+    const std::size_t from = samples(0.25, sr), count = x.size() - from, nfft = std::bit_ceil(count);
+    std::vector<std::complex<double>> a(nfft);
+    for (std::size_t i = 0; i < count; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(count));
+        a[i] = static_cast<double>(x[from + i]) * w;
+    }
+    fftInPlace(a);
+    std::vector<double> bands(static_cast<std::size_t>(std::floor(6.0 * std::log2(10000.0 / 80.0))), 0.0);
+    for (std::size_t k = 1; k <= nfft / 2; ++k) {
+        const double f = static_cast<double>(k) * sr / static_cast<double>(nfft);
+        if (f < 80.0) continue;
+        const auto b = static_cast<std::size_t>(6.0 * std::log2(f / 80.0));
+        if (b < bands.size()) bands[b] += std::norm(a[k]);
+    }
+    return bands;
+}
+
+/// Band-envelope distance in dB of y from ref (contract P3-DSP-013, D-505):
+/// per-band level difference, mean difference removed, bands more than 50 dB
+/// below the loudest reference band ignored, RMS over the rest. Pass ref with
+/// its latency already removed.
+inline double bandEnvelopeDistanceDb(const std::vector<float>& y, const std::vector<float>& ref, double sr) {
+    const auto py = sixthOctaveBandPower(y, sr), pr = sixthOctaveBandPower(ref, sr);
+    const double top = *std::max_element(pr.begin(), pr.end());
+    std::vector<double> d;
+    for (std::size_t b = 0; b < pr.size(); ++b)
+        if (pr[b] > top * 1e-5) d.push_back(10.0 * std::log10((py[b] + 1e-30) / pr[b]));
+    if (d.empty()) return 1e9;
+    double m = 0.0, s = 0.0;
+    for (double v : d) m += v;
+    m /= static_cast<double>(d.size());
+    for (double v : d) s += (v - m) * (v - m);
+    return std::sqrt(s / static_cast<double>(d.size()));
 }
 
 // ---- signal comparisons ----
