@@ -107,7 +107,9 @@ def check(root: Path) -> list[str]:
         with_strings = code_only(text, keep_strings=True)
         code = code_only(text)
 
-        def report(position: int, message: str) -> None:
+        def report(
+            position: int, message: str, where: str = where, code: str = code
+        ) -> None:
             violations.append(f"{where}:{line_of(code, position)}: {message}")
 
         for match in INCLUDE.finditer(with_strings):

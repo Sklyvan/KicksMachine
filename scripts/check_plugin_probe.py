@@ -132,7 +132,7 @@ def load(path: Path) -> dict:
     encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
     value = json.loads(raw.decode(encoding))
     if not isinstance(value, dict):
-        raise ValueError("not a JSON object")
+        raise TypeError("not a JSON object")
     return value
 
 
