@@ -2131,6 +2131,23 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** (1) the stop hook and `scripts/test.ps1` set the Windows error mode (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`, `SEM_NOOPENFILEERRORBOX`) before spawning, so children inherit it; (2) `km_tests` and `km_tests_refmath` set it for themselves in a static initialiser and turn off the `abort()` and CRT assert boxes, with Catch2's main unchanged; (3) llvm-mingw builds link `km_tests`, `km_tests_refmath` and `render_cli` statically, the only way to cover a binary started by hand without the toolchain on PATH. The registry is not changed; the optional `DontShowUI` setting is in `docs/FOR_JOAN.md`.
 - **Revert:** the commit.
 
+## D-401 Privacy scan output is safe for public logs
+- **Decision:** no finding quotes the matched text (paths, names, attribution lines): it names the rule and the line. A file path that would itself be a finding (library root, private name, id map path, home or drive path) is printed as `<redacted path ...>`, a hash salted per run (an unsalted one would let a short name be guessed); findings of one file share it. Read warnings print the exception type only. Limit: CI has no denylist, so there a path holding a private name cannot be recognised (it is already public in the tree by then).
+- **Revert:** `_path_label` and the finding details in `scripts/privacy_scan.py`.
+
+## D-402 Denylist names match anywhere; only short ones need word boundaries
+- **Decision:** a name of 6 or more characters, one with a digit, or one that looks like a file name or path matches as a plain substring, so it is found when glued to other letters or digits (`name2`, CamelCase). The few shorter names must not touch a letter or digit where they start or end with one (`_`, `-` and punctuation separate words), because they occur inside ordinary words. Text and binary views are also searched percent-decoded. Binary data always uses substring matching: the byte before a serialised string is often its length and can read as a letter. Text is case folded and NFC composed.
+- **Trade-off:** a short name glued to other letters is not caught. A longer name that is a common phrase, or sits inside one, is still flagged: reword it. Word boundaries for every name were tried and rejected in review: they lost glued and encoded names that the substring scan caught.
+- **Revert:** `Denylist.occurs_in_text`, `_with_decoded`.
+
+## D-403 Binary gaps closed
+- **Decision:** a drive path's first folder may start with `! ( [ # @ &` (false hits on random data: 18 against 17 before, per 256 MiB). Binary blobs are decoded as UTF-8 and as UTF-16LE at both alignments before names are compared, so non-ASCII capitals fold. A file with a NUL byte anywhere gets the binary checks too, on top of the text checks when the first 8 KiB have none. Not covered: UTF-16 without any zero byte (no ASCII character at all), UTF-16 big-endian, legacy code pages.
+- **Revert:** `BINARY_DRIVE_RE`, `binary_name_findings`.
+
+## D-404 `--all` is indexed and also scans new files; small guard fixes
+- **Decision:** names are looked up through word and prefix indexes, so `--all` takes a few seconds instead of 90 s with the real denylist. It covers tracked files and untracked files that are not ignored; `data/private/` is skipped when untracked even without a `.gitignore`. `install_vst3.ps1` escapes its printed paths with `EscapeSingleQuotedStringContent`. `test_agents.py` also pins `background` and catches any wording that grants a builder the `passes` flip.
+- **Revert:** `repo_files`, the two scripts.
+
 ## D-405 Windows first: macOS leaves the PR gate until the plugin works on Windows
 - **Context:** Joan asked on 2026-12-22 to make the plan Windows first. The macOS build job takes about 24 min per CI round and GitHub had no macOS runner several times, which forced full re-runs. Only a handful of features are macOS-specific.
 - **Decision (Joan, 2026-12-22):** the macOS build stops being part of the PR gate. It still runs on every push to `main` and on a nightly schedule, so a portability break surfaces within a day. macOS-only features (macOS pluginval, packaging, notarization, the macOS part of the release) wait until the usable-plugin milestone (D-406) is reached. Linux jobs keep a second compiler and standard library in the PR gate.
