@@ -58,7 +58,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: which step differed and how (missing hit, late, cut off, different tone).
 - [ ] **6. Export.**
   Available from: checkpoint A.
-  1. Switch to Arrangement view (Tab), drag over four bars of kicks to select them, then export (File, Export Audio/Video) as WAV at 48 kHz. Session view clips are not in the export, so the file would be silent. Drag the file onto a new audio track and turn Warp off in its clip view, so Live does not stretch it.
+  1. Switch to Arrangement view (Tab), drag over four bars of kicks to select them, then export (File, Export Audio/Video) as WAV at 48 kHz. Use clips in the Arrangement; if the Back to Arrangement button is lit, click it first, or a playing Session clip replaces the Arrangement clips in the export. Drag the file onto a new audio track and turn Warp off in its clip view, so Live does not stretch it.
   2. Play the file and the MIDI track one at a time and compare sound and timing.
   3. Change the buffer size (samples per request from Live; Settings, Audio, maybe under Hardware Setup) and export again.
 
