@@ -190,6 +190,7 @@ WARP_OCTAVE_SLACK_ST = 3.0  # a step this close to an octave past the expected o
 WARP_OCTAVE_SLOPE_ST = 6.0  # largest rise per frame (towards the onset) carried into the expectation
 FIT_MIN_FRAMES = 6
 FIT_MAX_TAU_MS = 1000.0
+_DIFF_STEP = float(np.finfo(np.float64).eps ** 0.5)  # relative step of the forward differences
 FIT_SETTLE_SLACK_MS = 50.0
 FIT_CURV_GAIN = 0.75  # free curvature kept only if it cuts the RMS error to this fraction
 FIT_CURV_MIN_CENTS = 3.0  # ... and by at least this many cents
@@ -1407,6 +1408,32 @@ def envelope_model(t: np.ndarray, end: float, drop: float, tau: float, curv: flo
     return end + drop * np.exp(-((np.maximum(t, 0.0) / tau) ** curv))
 
 
+def _forward_jacobian(
+    fun: Callable[[np.ndarray], np.ndarray],
+    p: np.ndarray,
+    f0: np.ndarray,
+    lo: np.ndarray,
+    hi: np.ndarray,
+) -> np.ndarray:
+    """Forward differences of ``fun`` at ``p``, step for step what SciPy's ``"2-point"`` does.
+
+    The same numbers (the fit has near-equal local minima, so a different derivative changes some
+    curves) without the generic machinery around them, which cost a sixth of every fit. ``f0`` is
+    ``fun(p)``; a step that would leave ``[lo, hi]`` turns around.
+    """
+    h = _DIFF_STEP * np.where(p >= 0, 1.0, -1.0) * np.maximum(1.0, np.abs(p))
+    below, above = p - lo, hi - p
+    fits = np.abs(h) <= np.maximum(below, above)
+    h = np.where(((p + h < lo) | (p + h > hi)) & fits, -h, h)
+    h = np.where(fits, h, np.where(above >= below, above, -below))
+    jac = np.empty((len(f0), len(p)), order="F")  # the layout changes the solver's rounding
+    for i in range(len(p)):
+        q = p.copy()
+        q[i] += h[i]
+        jac[:, i] = (fun(q) - f0) / (q[i] - p[i])
+    return jac
+
+
 def _fit_stretched(
     t: np.ndarray, m: np.ndarray, free_curvature: bool, loss: str = "linear", min_drop: float = -12.0
 ) -> tuple[np.ndarray, float] | None:
@@ -1432,8 +1459,18 @@ def _fit_stretched(
         def resid(p: np.ndarray) -> np.ndarray:
             return envelope_model(t, p[0], p[1], p[2], p[3] if free_curvature else 1.0) - m
 
+        lower, upper = np.array(lo), np.array(hi)
+
+        def jac(
+            p: np.ndarray,
+            resid: Callable[[np.ndarray], np.ndarray] = resid,
+            lower: np.ndarray = lower,
+            upper: np.ndarray = upper,
+        ) -> np.ndarray:
+            return _forward_jacobian(resid, p, resid(p), lower, upper)
+
         try:
-            res = least_squares(resid, x0=x0, bounds=(lo, hi), loss=loss, f_scale=0.3, x_scale="jac")
+            res = least_squares(resid, x0=x0, jac=jac, bounds=(lo, hi), loss=loss, f_scale=0.3, x_scale="jac")
         except ValueError:
             continue
         if res.cost < best_cost:
