@@ -22,6 +22,7 @@ KicksMachine is AGPL-3.0-only (see `LICENSE`). Every third-party component is li
 | pyloudnorm | 0.2.0 | MIT | loudness | no |
 | cma | 4.6.0 | BSD-3-Clause | preset fitting | no |
 | pytest | 9.2.0 | MIT | tests (also in requirements-build.txt for the ctest preset checks) | no |
+| pytest-xdist | 3.8.0 | MIT | tests (parallel run) | no |
 | ruff | 0.17.7 | MIT | lint and format | no |
 | soxr | 1.2.0 | LGPL-2.1-or-later | resampling (offline analysis only, not linked into the plugin) | no |
 | scikit-learn | 1.9.1 | BSD-3-Clause | clustering | no |

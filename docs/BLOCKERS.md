@@ -282,3 +282,8 @@ Round 3 was the last review round; its one blocking finding took the conservativ
 - **Validation time of lists that cannot succeed:** past 8 missing levels each folder falls back to `weakly_canonical` with nothing cached above it, and below a level that answers an error other than "not found" the walk asks about every level. Lists of many missing deep folders validate slower than round 2 (8000 missing folders of depth 31: 10.2 s against 2.5 s; 8000 outs below a junction loop: 70 s against 43 s). They all fail anyway (render_cli creates no folders).
 - **Ancestor cache:** caching the ancestor where the 8 level walk gives up would restore the round 2 times for the previous item.
 Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
+
+## NOTE render-key coverage test runs close to its time limit (for the test-engineer)
+- **What:** `every parameter that changes the render changes the key, and a parameter outside the key changes neither` (`tests/unit/test_render_key_coverage.cpp`) took 587 s in the Linux Debug job against `ctest --timeout 600`. It grows with every new parameter.
+- **Done for now:** its own ctest `TIMEOUT` of 1200 s (`tests/CMakeLists.txt`). No assertion changed.
+- **To do (test-engineer):** split it into several test cases (by parameter group, keeping the check that every parameter is covered exactly once), then remove the override.
