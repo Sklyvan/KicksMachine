@@ -17,6 +17,21 @@ function Invoke-Native([string]$What, [scriptblock]$Command) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
 }
 
+# A crashing test, or one that cannot load a DLL, must end with an exit code and not a modal box
+# (D-400). Sets the Windows error mode of this PowerShell process; ctest and the test binaries
+# inherit it.
+function Disable-ErrorDialogs {
+    if ($env:OS -ne 'Windows_NT') { return }
+    if (-not ('Km.ErrorMode' -as [type])) {
+        Add-Type -Namespace Km -Name ErrorMode -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);
+[DllImport("kernel32.dll")] public static extern uint GetErrorMode();
+'@
+    }
+    # SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
+    [void][Km.ErrorMode]::SetErrorMode([Km.ErrorMode]::GetErrorMode() -bor 0x8003)
+}
+
 function Initialize-Venv {
     if (-not (Test-Path -LiteralPath $VenvPython)) {
         Write-Step 'Creating Python 3.12 venv in tools\.venv'

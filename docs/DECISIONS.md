@@ -2082,6 +2082,15 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+## D-395 Paths inside binary files are matched more strictly than in text (P0-PRV-003)
+The privacy scan looks for drive and home paths in binary blobs, as UTF-8 and UTF-16LE. Compressed data contains random short matches, so a drive path needs a first folder of 4 or more name characters, or of 2 or more followed by a separator. A backslash path may follow any byte (serialised strings carry a length byte that can be a letter); a forward-slash one may not follow a word character (URLs, hashes). Findings never echo the path. Not covered: a bare drive plus one short file name (under 4 characters), and UTF-16 big-endian. Measured: random data gives a false hit about once per 64 MiB.
+
+## D-396 Builder agents list their tools explicitly (P0-HAR-011)
+BRIEF 13.3 gives the six builder roles "all" tools, but an omitted `tools:` field also grants every connected external MCP server, which would let a builder send project data to outside services. They now list every built-in tool a builder uses: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill (keeps the organisation-required skill callable), Monitor and ToolSearch (wait on long builds and analyses), TaskStop, WebFetch, WebSearch and NotebookEdit. MCP connector tools are left out on purpose. Add a tool to the list when a role needs it.
+
+## D-397 Test switch for the install script (P0-REL-001)
+CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME_NOT_ADMIN=1` as a normal user. The switch can only remove rights, never add them.
+
 ## D-340 Style targets and report regenerated at feature version 9 after the library reorganisation
 - **Context:** `data/targets` and the report still held the version 7 numbers (D-229, D-273), and the library had been reorganised (D-294, D-295).
 - **Decision:** the whole cache (20548 contents) was recomputed at version 9 (4 silent failures, the same count as before), the 23 accepted mix estimates were re-extracted at the current analyzers, 4 new embeddings were added, and the targets, report tables and plots were regenerated. Styles, weights and file counts of every target are unchanged, so every shift comes from the analyzers and not from the migration. 6 analysed contents have new ids (the reorganised library holds different files).
@@ -2133,3 +2142,7 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Decision:** `LayerGraph` builds the LiveHq tier for Eco as well as Live, so an Eco group above its switch point runs IIR 8x like Live (2x below it), as the voice clipper already did (D-018). `GatedReverb`, which is prepared for the top of its drive range, takes the Live factor in Eco (8x). Graph group drives use the bus clipper's tie rule (D-232): up to and including +3 dB the linear drive is the largest float not above `kLiveHqGainThreshold`, so a slope-1 group at exactly +3.0 dB fed full scale stays at 4x (Live) or 2x (Eco). `NonlinearStage::qualitySettings*` keep Eco at 2x (pinned by existing tests); the engine applies the switch.
 - **Why:** P3-ENG-AA01 policy table: Eco switches at the same point, and the tie holds for every live group, not only the voice clipper. Memory: the Eco graph pool now also holds the 8x tier.
 - **How to revert:** `P.switches = quality == Live`; drop the Eco branch in `GatedReverb::prepare` and `groupDrive`.
+## D-400 Test processes open no Windows error dialogs
+- **Context:** on the desktop machine, crashing test processes and ones started without the toolchain DLLs opened modal boxes, each blocking until closed by hand. CI is not affected.
+- **Decision:** (1) the stop hook and `scripts/test.ps1` set the Windows error mode (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`, `SEM_NOOPENFILEERRORBOX`) before spawning, so children inherit it; (2) `km_tests` and `km_tests_refmath` set it for themselves in a static initialiser and turn off the `abort()` and CRT assert boxes, with Catch2's main unchanged; (3) llvm-mingw builds link `km_tests`, `km_tests_refmath` and `render_cli` statically, the only way to cover a binary started by hand without the toolchain on PATH. The registry is not changed; the optional `DontShowUI` setting is in `docs/FOR_JOAN.md`.
+- **Revert:** the commit.

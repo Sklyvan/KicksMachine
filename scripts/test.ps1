@@ -7,6 +7,7 @@
 #>
 param([switch]$Full, [switch]$SkipCpp)
 . "$PSScriptRoot\_common.ps1"
+Disable-ErrorDialogs
 Initialize-Venv
 # This script collects failures by exit code; stderr output from the tools must not abort it.
 $ErrorActionPreference = 'Continue'

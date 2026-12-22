@@ -147,7 +147,7 @@
         "Running without admin prints the exact elevated command and exits nonzero without copying",
         "Script contains no hard-coded user paths (privacy scan clean)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-001",
@@ -192,7 +192,7 @@
         "README contains sections What it is, Build, Licence and a sentence stating no samples are included",
         "No em dash and no absolute paths in README (privacy scan)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-DOC-003",
@@ -402,7 +402,7 @@
         "A planted path string inside a binary blob under plugin/ is detected by test",
         "Scan reads its denylist from data/private (git-ignored) and still passes when it is absent"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-PRV-004",
@@ -494,7 +494,7 @@
         "tests/scripts/test_agents.py checks 11 files with frontmatter fields effort and tools",
         "Only the evaluator agent definition permits flipping passes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P0-HAR-012",
