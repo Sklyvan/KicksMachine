@@ -4421,7 +4421,7 @@
         "Reported plugin latency is identical for eco, default and HQ modes and for any drive setting",
         "Benchmark: live renderer with three driven shaper groups stays under 5 percent of one core at 48 kHz / 128"
       ],
-      "passes": false
+      "passes": true
     }
   ]
 }
