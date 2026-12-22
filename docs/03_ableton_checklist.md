@@ -35,7 +35,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: the beta version, any crash report, and whether Live 12 does the same (the beta may be at fault).
 - [ ] **3. MIDI clip in key: the tail follows the note.**
   Available from: checkpoint A.
-  1. Load the Euphoric preset, set 150 BPM and create a MIDI clip (a block of notes on the timeline).
+  1. In the plugin window, choose Euphoric from the preset drop-down at the top. Set 150 BPM and create a MIDI clip (a block of notes on the timeline).
   2. Draw F1, A1, C2 one bar apart. Live names octaves one lower, so in its piano roll draw F0, A0, C1 (MIDI notes 29, 33, 36).
   3. Put Live's Tuner effect after KicksMachine and play the clip.
 
@@ -43,7 +43,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: the preset, the note drawn and what the Tuner or your ears got.
 - [ ] **4. Tempo changes.**
   Available from: checkpoint A.
-  1. Load the Frenchcore preset (its tail length is set in beats) and loop a clip with one note per bar.
+  1. Choose Frenchcore from the preset drop-down at the top of the plugin window (its tail length is set in beats) and loop a clip with one note per bar.
   2. While it plays, change the tempo from 150 to 200 BPM, then to 100.
 
   Expected: from the next hit the tail is shorter in time at 200 and longer at 100. No click, cut-off or stuck sound.
@@ -58,7 +58,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: which step differed and how (missing hit, late, cut off, different tone).
 - [ ] **6. Export.**
   Available from: checkpoint A.
-  1. Export four bars (File, Export Audio/Video) as WAV at 48 kHz and drag the file onto a new audio track.
+  1. Switch to Arrangement view (Tab), drag over four bars of kicks to select them, then export (File, Export Audio/Video) as WAV at 48 kHz. Session view clips are not in the export, so the file would be silent. Drag the file onto a new audio track and turn Warp off in its clip view, so Live does not stretch it.
   2. Play the file and the MIDI track one at a time and compare sound and timing.
   3. Change the buffer size (samples per request from Live; Settings, Audio, maybe under Hardware Setup) and export again.
 
@@ -66,7 +66,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: both buffer sizes and what differs.
 - [ ] **7. Save and reload the set.**
   Available from: the milestone.
-  1. Pick another preset, move two macro knobs (one knob that moves several settings) and listen.
+  1. Choose another preset from the preset drop-down at the top of the plugin window, move two macro knobs (one knob that moves several settings) and listen.
   2. Save the set, quit Live, reopen the set.
   3. Play it, then change the buffer size and play again.
 
@@ -86,14 +86,14 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   2. Add one instance, one kick per beat at 150 BPM, looped; read the meter after a few bars.
   3. Duplicate the track (Ctrl+D) up to 20 instances and read it again.
 
-  Expected: one instance barely moves the meter; 20 instances play without crackles or dropouts. Budgets, as context only: cached playback (a stored kick replayed) under 0.3 percent of one core, live (computed on the fly) under 5 percent.
+  Expected: one instance raises the meter by at most 5 points over the baseline; with 20 instances the meter stays below 50 percent and you hear no crackles or dropouts. Budgets, as context only: cached playback (a stored kick replayed) under 0.3 percent of one core, live (computed on the fly) under 5 percent.
   If not, note: the three readings, the preset and your processor model. The meter is not the Task Manager figure.
 - [ ] **10. CPU at 48 kHz and 64 samples.**
   Available from: checkpoint A.
   1. Keep the set from item 9 and set the buffer to 64.
   2. Read the CPU meter with one instance (one kick per beat at 150 BPM), then with 20 instances.
 
-  Expected: as in item 9 (budgets: cached under 0.3 percent, live under 5 percent of one core), no crackles.
+  Expected: as in item 9: one instance at most 5 points over the baseline, 20 instances below 50 percent (budgets: cached under 0.3 percent, live under 5 percent of one core), no crackles.
   If not, note: both readings, and whether it was fine at 128.
 
 ## Known behaviour, not a bug

@@ -73,6 +73,7 @@ RESULT_COLUMNS = ["date", "build", "live version", "item", "pass or fail", "note
 ALLOWED_SLASH_TEXT = (
     r"C:\Program Files\Common Files\VST3",
     "Export Audio/Video",
+    "and/or",
 )
 MAX_LINES = 120  # "under 120 lines"
 
@@ -169,8 +170,12 @@ def check_template(text: str) -> list[str]:
                 problems.append(f"{_label(number)}: the box is checked")
             if sum(1 for line in body if STEP.match(line)) < 2:
                 problems.append(f"{_label(number)}: fewer than two numbered steps")
-            if not any(line.strip().startswith("Expected:") for line in body):
-                problems.append(f"{_label(number)}: no 'Expected:' line")
+            if not any(
+                line.strip().startswith("Expected:")
+                and line.strip()[len("Expected:") :].strip()
+                for line in body
+            ):
+                problems.append(f"{_label(number)}: no 'Expected:' line with a result")
             if not any(line.strip().startswith("If not, note:") for line in body):
                 problems.append(f"{_label(number)}: no 'If not, note:' line")
 
@@ -354,6 +359,10 @@ CONTROLS: dict[str, tuple[Callable[[str], str], str]] = {
     ),
     "data row in Results": (_with_result_row, "Results"),
     "missing Expected": (lambda t: _in_item(t, 9, "Expected:", "Result:"), "item 9"),
+    "empty Expected": (
+        lambda t: re.sub(r"(?m)^(\s*Expected:).*$", r"\1", t, count=1),
+        "item 1",
+    ),
     "missing failure note": (
         lambda t: _in_item(t, 2, "If not, note:", "Also:"),
         "item 2",
