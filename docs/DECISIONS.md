@@ -2045,3 +2045,18 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Cost:** `segment()` on the 25 synthetic kicks of D-273, two runs each against 9bbba4d under the same load: overall median 44 and 49 ms against 42 and 45 ms (the candidate scan of the tok and the sample-level release).
 - **Suites:** default 3494 passed, 18550 skipped (slow), 574 s; slow files (`test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`) 19773 passed, 980 s; no boundary test changed.
 - **Revert:** the version line; the test file.
+
+## D-321 The stop hook checks only what the change touched, once per state
+- **Decision:** `Stop` and `SubagentStop` run in the stopping agent's own checkout (the payload's cwd), on the files its branch changes against `origin/main` plus uncommitted and untracked files. The privacy scan covers those files with the project's denylists. `pytest tests/scripts` runs on any change. The kicklab unit tests, plus any changed `test_acc_*` file, run when `tools/` changed. `ctest -L fast -j 6` runs when C++ sources, tests or build files changed, with the portable toolchain first on PATH. A state that already passed (same HEAD, diff and untracked stamps) is not checked again. The checks share a 270 s budget inside the hook's 300 s timeout.
+- **Why:** the old hook ran the whole privacy scan, all of pytest (the kicklab acceptance suite alone takes about 10 minutes) and the fast C++ suite on the main checkout at every stop. It ran past its 300 s timeout, so it delayed every stop and checked nothing; it also tested the main checkout instead of the agent's worktree, and ran ctest without the toolchain on PATH.
+- **Measured:** this change (hook plus docs) 37 s on the first stop and 0 s on the next one; kicklab unit tests 25 s, `tests/scripts` 34 s, fast ctest at `-j 6` 43 s.
+- **Not weakened:** CI still runs every suite in full on every PR, and nothing merges without it. Tests: `tests/scripts/test_stop_hook.py`.
+- **Alternatives:** raise the timeout (slower stops); drop the stop hook (no local gate).
+- **How to revert:** restore the previous `stop()` in `.claude/hooks/policy.py` and delete the test file.
+
+## D-322 Up to 6 parallel worktrees (Joan, 2026-12-22)
+- **Decision:** BRIEF 13 and CLAUDE.md allow 6 parallel worktrees instead of 3, with at most one touching the parameter schema at a time. Joan approved it for a period with a larger token budget.
+- **Why:** more features in flight; the original reason for the cap (merge conflicts on the parameter schema) is kept as its own rule.
+- **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
+- **How to revert:** set both texts back to 3.
+

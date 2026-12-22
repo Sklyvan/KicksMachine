@@ -61,7 +61,7 @@ Push a branch, open a PR, watch with `gh pr checks --watch`. The repo uses SHA-2
    - Implementer runs a break-it pass with reviewer-style probes before requesting review.
    - 1 to 3 features per PR, merged as soon as they pass.
    - At most 3 review rounds, then the conservative fallback plus a BLOCKERS entry.
-5. Max 3 parallel worktrees. Worktrees branch from `main`. Orchestrator merges explicitly after evaluator pass + green CI.
+5. Max 6 parallel worktrees, at most one of them touching the parameter schema at a time (D-322). Worktrees branch from `main`. Orchestrator merges explicitly after evaluator pass + green CI.
 
 ## Skills (`.claude/skills/`)
 `juce-cmake-build`, `dsp-block-template`, `realtime-safety-checklist`, `kick-style-knowledge`, `render-and-compare`, `benchmark-and-profile`, `release-checklist`, `adaa-and-oversampling-rules`, `cache-equivalence-testing`, `feature-contract-template`, `ableton-host-quirks`. Organisation policy: keep `athagoras-active-customer-check` enabled when installed.
