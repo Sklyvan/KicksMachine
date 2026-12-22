@@ -626,6 +626,9 @@ TEST_CASE("a batch compares paths by the folder they name, loopback shares inclu
         const fs::path dirAlias = loopbackShare(w.dir.path(), host);
         INFO("alias " << dirAlias.string());
         if (dirAlias.empty() || !fs::is_directory(dirAlias, ec)) {
+            // On a CI runner this is a failure: these are the only tests of D-333, and a runner image change
+            // must not turn them off without a red job (review round 2 of PR #49).
+            if (onCiRunner()) FAIL("the loopback share " << dirAlias.string() << " is not reachable on this CI runner: the D-333 case cannot run");
             WARN("the loopback share " << dirAlias.string() << " is not reachable here (no Server service or no administrator): case not run");
             continue;
         }

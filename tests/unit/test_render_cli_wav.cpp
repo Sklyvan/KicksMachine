@@ -610,6 +610,9 @@ TEST_CASE("a loopback share spelling of a path inside the library root is refuse
         const fs::path alias = loopbackShare(lib, host);
         INFO("alias " << alias.string());
         if (alias.empty() || !fs::is_directory(alias, ec)) {
+            // On a CI runner this is a failure: these are the only tests of D-333, and a runner image change
+            // must not turn them off without a red job (review round 2 of PR #49).
+            if (onCiRunner()) FAIL("the loopback share " << alias.string() << " is not reachable on this CI runner: the D-333 case cannot run");
             WARN("the loopback share " << alias.string() << " is not reachable here (no Server service or no administrator): case not run");
             continue;
         }

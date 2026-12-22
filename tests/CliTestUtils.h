@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <set>
@@ -153,6 +154,13 @@ inline std::string deepPath(std::size_t n, const std::string& leaf) {
 /// Debug build, and still fails a walk that asks the OS about every level of the path (4.9 s at 15000
 /// levels there).
 inline constexpr double kDeepPathSeconds = 3.0;
+
+/// True on a GitHub Actions runner, where a case that cannot run must fail rather than warn: a runner
+/// image change must not silently turn a test off.
+inline bool onCiRunner() {
+    const char* v = std::getenv("GITHUB_ACTIONS");
+    return v != nullptr && std::string(v) == "true";
+}
 
 /// The last non-empty line of the combined output.
 inline std::string lastLine(const std::string& output) {
