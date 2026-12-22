@@ -17,6 +17,7 @@
 
 #include "dsp/BandLimitCoeffs.h"
 #include "dsp/BlepTables.h"
+#include "dsp/BusBandLimitCoeffs.h"
 #include "dsp/HalfbandCoeffs.h"
 #include "dsp/TanhTables.h"
 #include "dsp/WaveshaperTables.h"
@@ -213,6 +214,7 @@ std::vector<TableHash> tableHashes() {
     namespace th = km::dsp::tanh_tables;
     namespace ws = km::dsp::waveshaper_tables;
     namespace bd = km::dsp::bandlimit;
+    namespace bb = km::dsp::busbandlimit;
     return {KM_TABLE("HalfbandCoeffs.h", hb::kFirStage1),     KM_TABLE("HalfbandCoeffs.h", hb::kFirStage2),
             KM_TABLE("HalfbandCoeffs.h", hb::kFirStage3),     KM_TABLE("HalfbandCoeffs.h", hb::kFirStage4),
             KM_TABLE("HalfbandCoeffs.h", hb::kIir2xStage1),   KM_TABLE("HalfbandCoeffs.h", hb::kIir4xStage1),
@@ -231,7 +233,7 @@ std::vector<TableHash> tableHashes() {
             KM_TABLE("WaveshaperTables.h", ws::Algebraic::kCentre),
             KM_TABLE("WaveshaperTables.h", ws::Algebraic::kF2),
             KM_TABLE("WaveshaperTables.h", ws::Algebraic::kF),
-            KM_TABLE("BandLimitCoeffs.h", bd::kSections)};
+            KM_TABLE("BandLimitCoeffs.h", bd::kSections),     KM_TABLE("BusBandLimitCoeffs.h", bb::kSections)};
 }
 #undef KM_TABLE
 
@@ -1025,6 +1027,37 @@ TEST_CASE("the DSP fingerprint matches the golden record", "[p1-eng-011][golden]
     for (const auto& n : notes) WARN(n);
     INFO(joined(errors));
     CHECK(errors.empty());
+}
+
+// The band-limit filter before the clippers (P3-DSP-026, BusBandLimit.h) reads its coefficients from a
+// generated header. Its table is fingerprinted: one coefficient moved by a single ulp changes the hash
+// and the record comparison names the table.
+TEST_CASE("the band-limit coefficient table is in the fingerprint and a moved coefficient changes its hash",
+          "[p1-eng-011][fast]") {
+    const std::string name = "BusBandLimitCoeffs.h:kSections";
+    const Fingerprint& f = fingerprint();
+    const auto it = std::find_if(f.tables.begin(), f.tables.end(), [&](const TableHash& t) { return t.name == name; });
+    REQUIRE(it != f.tables.end());
+    const auto& table = km::dsp::busbandlimit::kSections;
+    CHECK(it->hash == fnv1a(&table, sizeof(table)));
+    for (std::size_t s = 0; s < table.size(); ++s)
+        for (std::size_t c = 0; c < table[s].size(); ++c) {
+            INFO("section " << s << ", coefficient " << c);
+            auto moved = table;
+            moved[s][c] = std::nextafter(moved[s][c], 2.0);
+            CHECK(fnv1a(&moved, sizeof(moved)) != it->hash);
+        }
+
+    const PlantedGolden g("bus_bandlimit");
+    const json::Value clang = makeRecord(g.dir, f, 41, "windows-x64-clang", nullptr);
+    const json::Value both = makeRecord(g.dir, f, 41, "windows-x64-msvc", &clang);
+    std::vector<std::string> notes;
+    REQUIRE(compareFingerprint(both, f, "windows-x64-clang", notes).empty());
+    auto moved = table;
+    moved[2][1] = std::nextafter(moved[2][1], 2.0);
+    Fingerprint other = f;
+    other.tables[static_cast<std::size_t>(it - f.tables.begin())].hash = fnv1a(&moved, sizeof(moved));
+    CHECK(mentions(compareFingerprint(both, other, "windows-x64-clang", notes), name));
 }
 
 TEST_CASE("the fingerprint comparison sees a moved table, render or platform hash", "[p1-eng-011][fast]") {
