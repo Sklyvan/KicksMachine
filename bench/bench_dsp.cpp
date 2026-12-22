@@ -2695,6 +2695,126 @@ void BM_ReferenceLimiter2s(benchmark::State& state) {
 BENCHMARK(BM_ReferenceLimiter2s)->Unit(benchmark::kMillisecond)->Iterations(20);
 } // namespace graph_bench
 
+// ------------------------------------------------------------------ P3-ENG-AA01 and P3-DSP-026
+// Gated on the reference machine, report only with KM_BENCH_REPORT_ONLY=1 (D-140): the voice with
+// three driven groups at 8x (median at most 133 us per 128-sample block, 5% of the period), and the
+// bus band-limiter alone (at most 8 us per block, 0.3% of a core at 48 kHz).
+#if __has_include("dsp/BusBandLimit.h")
+#include "dsp/BusBandLimit.h"
+#define KM_HAS_BUS_BANDLIMIT 1
+#else
+#define KM_HAS_BUS_BANDLIMIT 0
+#endif
+
+namespace aa01_bench {
+using namespace km::engine;
+std::atomic<int> overBudget{0};
+std::atomic<int> configErrors{0}; ///< a tier or block the case needs is missing: always fails
+constexpr std::size_t kBlock = 128;
+constexpr double kRate = 48000.0;
+
+/// Tanh on tok, diode on tail, hard clip on the bus, all +12 dB, rich layers on, bus clipper on.
+ParamValues threeGroupValues() {
+    ParamValues v;
+    for (std::uint32_t l = 0; l < 6; ++l) {
+        v.set(pid::layer(static_cast<pid::Layer>(l), pid::LayerSlot::Enabled), 1.0f);
+        v.set(pid::layer(static_cast<pid::Layer>(l), pid::LayerSlot::AmpHold), 2000.0f);
+    }
+    v.set(pid::layer(pid::Layer::Tail, pid::LayerSlot::Waveform), 2.0f);  // saw
+    v.set(pid::layer(pid::Layer::Punch, pid::LayerSlot::Waveform), 3.0f); // square
+    const auto group = [&](std::uint32_t g, Route r, int type) {
+        v.set(pid::shaper(g, pid::ShaperSlot::Enabled), 1.0f);
+        v.set(pid::shaper(g, pid::ShaperSlot::Route), static_cast<float>(r));
+        v.set(pid::shaper(g, pid::ShaperSlot::Type), static_cast<float>(type));
+        v.set(pid::shaper(g, pid::ShaperSlot::Drive), 12.0f);
+    };
+    group(0, Route::Tok, 1);
+    group(1, Route::Tail, 5);
+    group(2, Route::Bus, 0);
+    v.set(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive), 12.0f);
+    return v;
+}
+} // namespace aa01_bench
+
+static void BM_LiveThreeDrivenGroups(benchmark::State& state) {
+    using namespace aa01_bench;
+    const ParamValues v = threeGroupValues();
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kRate, static_cast<int>(kBlock), km::dsp::RenderQuality::Live);
+    voice->setParams(v);
+    voice->noteOn(41, 100);
+    auto graph = std::make_unique<LayerGraph>();
+    graph->prepare(kRate, 32, km::dsp::RenderQuality::Live);
+    const ParamValues q = v.quantised();
+    const CurveSet curves;
+    graph->configure(q, curves, describeGraph(q, curves), 41);
+    if (graph->segmentFactor(Route::Tok) != 8 || graph->segmentFactor(Route::Tail) != 8 ||
+        graph->segmentFactor(Route::Bus) != 8 || voice->clipOversampling() != 8) {
+        state.SkipWithError("a driven group or the bus clipper does not run at 8x in Live");
+        configErrors.fetch_add(1);
+        return;
+    }
+    std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(1u << 20);
+    (void)km::bench::ticksPerMicrosecond(); // calibrate outside the timed region
+    std::size_t b = 0;
+    for (auto _ : state) {
+        const auto t0 = km::bench::threadTicks();
+        if (b == 0) voice->noteOn(41, 100);
+        voice->process(buf.data(), kBlock);
+        const auto t1 = km::bench::threadTicks();
+        benchmark::DoNotOptimize(buf.data());
+        const double t = km::bench::ticksToMicroseconds(t0, t1);
+        state.SetIterationTime(t * 1e-6);
+        if (us.size() < us.capacity()) us.push_back(t);
+        if (++b == 150) b = 0; // a new note every 0.4 s
+    }
+    const double p50 = km::bench::percentile(us, 50.0);
+    state.counters["p50_us"] = p50;
+    state.counters["p99_us"] = km::bench::percentile(us, 99.0);
+    state.counters["budget_us"] = 133.0;
+    if (us.size() >= 500 && p50 > 133.0) {
+        state.SkipWithError("three driven groups over 133 us per 128-sample block (median)");
+        overBudget.fetch_add(1);
+    }
+}
+BENCHMARK(BM_LiveThreeDrivenGroups)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
+static void BM_BusBandlimit(benchmark::State& state) {
+    using namespace aa01_bench;
+#if KM_HAS_BUS_BANDLIMIT
+    km::dsp::BusBandLimit filter;
+    filter.prepare(kRate, static_cast<int>(kBlock));
+    std::vector<float> in(kBlock), buf(kBlock);
+    for (std::size_t i = 0; i < kBlock; ++i) in[i] = static_cast<float>(i % 17) / 17.0f - 0.5f;
+    std::vector<double> us;
+    us.reserve(1u << 20);
+    (void)km::bench::ticksPerMicrosecond();
+    for (auto _ : state) {
+        buf = in;
+        const auto t0 = km::bench::threadTicks();
+        filter.process(buf.data(), buf.size());
+        const auto t1 = km::bench::threadTicks();
+        benchmark::DoNotOptimize(buf.data());
+        const double t = km::bench::ticksToMicroseconds(t0, t1);
+        state.SetIterationTime(t * 1e-6);
+        if (us.size() < us.capacity()) us.push_back(t);
+    }
+    const double p50 = km::bench::percentile(us, 50.0);
+    state.counters["p50_us"] = p50;
+    state.counters["budget_us"] = 8.0;
+    if (us.size() >= 500 && p50 > 8.0) {
+        state.SkipWithError("bus band-limiter over 0.3% of a core at 48 kHz, 128-sample blocks");
+        overBudget.fetch_add(1);
+    }
+#else
+    state.SkipWithError("dsp/BusBandLimit.h does not exist (P3-DSP-026)");
+    configErrors.fetch_add(1);
+#endif
+}
+BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.
@@ -2764,10 +2884,19 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase run(s) over the live budget (D-083)%s\n", v,
                      worst::kReportOnly ? ", report only (KM_BENCH_REPORT_ONLY=1)" : "");
     }
+    if (const int c = aa01_bench::configErrors.load(); c > 0) {
+        std::fprintf(stderr, "km_bench: %d P3-ENG-AA01 / P3-DSP-026 case(s) without the tier or block they measure\n", c);
+        return 1;
+    }
+    const int aa = aa01_bench::overBudget.load();
+    if (aa > 0) {
+        std::fprintf(stderr, "km_bench: %d P3-ENG-AA01 / P3-DSP-026 case(s) over budget%s\n", aa,
+                     worst::kReportOnly ? ", report only (KM_BENCH_REPORT_ONLY=1)" : "");
+    }
     const int n = worst::overBudget.load();
     if (n > 0) {
         std::fprintf(stderr, "km_bench: %d reference case(s) over the %.0f ms shaper share (D-022)%s\n", n,
                      worst::kShaperShareMs, worst::kReportOnly ? ", report only (KM_BENCH_REPORT_ONLY=1)" : "");
     }
-    return km::bench::exitCode(n + voiceworst::overBudget.load(), worst::kReportOnly);
+    return km::bench::exitCode(n + aa + voiceworst::overBudget.load(), worst::kReportOnly);
 }

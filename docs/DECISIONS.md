@@ -1920,3 +1920,8 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Cost:** `segment()` on the 25 synthetic kicks of D-273, two runs each against 9bbba4d under the same load: overall median 44 and 49 ms against 42 and 45 ms (the candidate scan of the tok and the sample-level release).
 - **Suites:** default 3494 passed, 18550 skipped (slow), 574 s; slow files (`test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`) 19773 passed, 980 s; no boundary test changed.
 - **Revert:** the version line; the test file.
+
+## D-350 P3-DSP-026 acceptance tests: the 44.1 kHz gate band and the block interface
+- **Context:** contract section 2 leaves 44.1 kHz to "gated if it passes, else reported". A prototype with a filter to the spec passes at 44.1 kHz up to 0.4167 fs (Live about -64 dBFS, Reference about -92) and fails up to 20 kHz (about -40 to -47), from the clipper harmonics of P3-DSP-026C.
+- **Decision:** the rich-layer cases gate 44.1 kHz up to 0.4167 fs and report the 20 kHz reading without gating it. The tests name the filter `km::dsp::BusBandLimit` in `dsp/BusBandLimit.h` (`prepare(sampleRate, maxBlock)`, `reset()`, `process(float*, n)`, `latencyExact()` = DC group delay in base samples).
+- **Revert:** change `band` in `tests/unit/test_voice_aliasing_rich_layers.cpp`; rename in `test_bus_bandlimit.cpp`, `test_live_reported_latency.cpp` and `bench/bench_dsp.cpp`.
