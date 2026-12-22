@@ -2307,3 +2307,29 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
+
+## D-510 P1-DSP-008: the 0.5 ms attack is the punch amplitude attack
+- **Decision:** BRIEF 4 "0.5 ms attack, ~290 ms decay to coarse pitch" is read as amplitude attack 0.5 ms (`ampAttack`, already the punch default) and one falling pitch segment of 290 ms (`pitchTime`). No rising pitch segment is added.
+- **Why:** `KickVoice::startInstance` runs one pitch segment from `pitchStart` to 0. A second, rising one needs `KickVoice` and schema changes, a sound change owned by another lane.
+- **Revert:** a schema feature that adds a pitch attack time, with a `KM_DSP_VERSION` bump.
+
+## D-511 P1-DSP-008: forms are parameter settings and test tables
+- **Decision:** the punch form (`ampAttack` 0.5 ms, `pitchTime` 290 ms) and the tail form (`pitchStart` = start note C4 to C5 minus hold note F1 to C2, `pitchTime` 100 to 200 ms, hold on the key) are existing parameter settings. The feature adds `tests/unit/test_pitch_envelope_forms.cpp` only: no product code, no sound change, no `KM_DSP_VERSION` bump. Every row is a guard expected to pass on main. If a measurement misses, the feature stops and the reading is reported; no tolerance, detector or matrix is changed to pass.
+- **Why:** both forms are expressible today; the open part was the proof by measurement.
+
+## D-512 P1-DSP-008: measurement protocol
+- **Decision:** solo sine through `engine::ReferenceRenderer`, limiter and DC passes asserted idle. Start frequency is read twice: model-free (half-cycle frequencies extrapolated to t = 0, mild forms) and by a phase fit with the programmed time and tension (every form). Fall time, hold windows, a detector self-check on a signal synthesised without `km::dsp`, mutant rejection, and the pitch settings of every shipped preset read from its file complete the set (rows in the contract).
+- **Why:** the pitch moves several semitones per period, so one crossing cannot give the start frequency; guard tests need their own proof that they can fail.
+
+## D-513 P3-PRF-001: block inventory rule
+- **Decision:** `bench/check_inventory.py` (stdlib only) maps every `plugin/Source/dsp/*.h` that declares a `process` or `process<Suffix>` function to registered benchmarks, or exempts it with a reason; the blocks named by the feature are never exempt. A mapped benchmark sets `SetItemsProcessed` (items are samples), has no time gate of its own and is not `BM_WorstCaseKick2s`. `--json` mode reports time per sample as 1e9 / `items_per_second` and fails when a mapped benchmark is absent or has no clean run; an errored argument variant next to a clean one passes and is printed.
+- **Why:** the benchmarks exist, nothing kept them complete; SIMD variants skip with an error on some CPUs, so "any errored run fails" would be machine dependent.
+- **Revert:** remove the checker and its tests.
+
+## D-514 P3-PRF-001: the Cachegrind baseline is the CI-measured count
+- **Decision:** `bench/instructions_baseline.json` holds 99082223 instructions for the unchanged `km_instr` workload, the count CI printed on two main commits (check runs 158114764138 and 157894521139, GCC 15.2, ubuntu-26.04), with provenance and the workload's SHA-256 in the file. It is regenerated only from a CI log, when the workload or the toolchain changes; a local count is never committed.
+- **Why:** instruction counts depend on compiler and image; development machines differ from the runner.
+- **Known limit:** `km_instr` runs only the P0 seed `KickRenderer`, so the gate does not see a regression in blocks that path does not use. A per-block workload needs its counts from a CI run first: follow-up, not part of P3-PRF-001.
+
+## D-515 P3-PRF-001: the gate script stays as it is
+- **Decision:** `bench/cachegrind_gate.py` is unchanged. Its float comparison also fails at exactly +10% for some exact pairs (1100 against 1000); that tie cannot occur with the committed baseline (its +10% is not an integer), so it is recorded and not changed.
