@@ -11,10 +11,18 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 _LINE = re.compile(r"^\s*Test\s+#(\d+):")
+
+
+def find_ctest() -> str:
+    """``ctest`` from PATH, else the one installed beside this interpreter (the venv)."""
+    beside = str(Path(sys.executable).parent)
+    return shutil.which("ctest") or shutil.which("ctest", path=beside) or "ctest"
 
 
 def parse_listing(text: str) -> list[int]:
@@ -54,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # -FA: without it ctest adds the setup tests of required fixtures to every shard that needs one,
     # which is right when the shard runs but would count them twice here.
-    base = ["ctest", "--test-dir", args.test_dir, "-N", "-FA", "."]
+    base = [find_ctest(), "--test-dir", args.test_dir, "-N", "-FA", "."]
     if args.label:
         base += ["-L", args.label]
 
