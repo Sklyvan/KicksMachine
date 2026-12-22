@@ -109,6 +109,14 @@ jobs:
           PY
           git status --porcelain --untracked-files=all -- tests/golden | tee "$WORK/golden-status.txt"
           test ! -s "$WORK/golden-status.txt"
+      # A second way to fetch the file where artifact storage cannot be reached: decode the block
+      # between the markers (base64 of gzip) and compare the SHA-256.
+      - name: Print the record into the log
+        run: |
+          sha256sum "$WORK/dsp_version.json" | cut -d' ' -f1 | sed 's/^/record sha256 /'
+          echo "-----BEGIN DSP RECORD-----"
+          gzip -9 -n -c "$WORK/dsp_version.json" | base64 -w 160
+          echo "-----END DSP RECORD-----"
       - name: Upload the record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
