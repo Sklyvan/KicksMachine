@@ -170,6 +170,10 @@ TRACK_ITER = 25
 TRACK_TRUST_ST = 2.5  # farthest the refinement may move a node from the seed ...
 TRACK_TRUST_EARLY_ST = 8.0  # ... and before the first frame, where the seed is extrapolated
 TRACK_CONVERGED_ST = 0.01
+# a track this far from clean after this many steps is dropped (it never becomes usable)
+TRACK_GIVE_UP_STEP = 3
+TRACK_GIVE_UP_RMS_CENTS = 20.0
+TRACK_GIVE_UP_WORST_CENTS = 100.0
 TRACK_SMOOTH = 0.005  # weight of the sparse second-difference penalty (piecewise linear sweeps)
 TRACK_CORNER_ST = 0.005  # second differences far above this are corners
 TRACK_INNER = 4  # reweighting passes of that penalty per measurement
@@ -488,11 +492,13 @@ def _cycle_mismatch(y: np.ndarray, start_ms: float, frames_ms: np.ndarray) -> np
     half = offsets.shape[-1] // 2
     steps = np.rint(offsets * (fs / 1000.0)).astype(np.int32)  # nearest sample of the fine copy
     out = np.full((len(frames_ms), len(cands)), 2.0)
+    at = np.empty_like(steps)  # reused: two arrays of this size per frame cost more than the sums
+    s = np.empty(steps.shape, dtype=np.float32)
     for i, t in enumerate(frames_ms):
-        at = steps + np.int32(round((t - start_ms) * fs / 1000.0))
+        np.add(steps, np.int32(round((t - start_ms) * fs / 1000.0)), out=at)
         at -= np.minimum(at[..., :1], 0)
         ok = valid & (at[..., -1] < n)
-        s = yu.take(at, mode="clip")
+        yu.take(at, mode="clip", out=s)
         s -= s.mean(axis=-1, keepdims=True)  # one common mean: a ramp is not periodic
         u, v = s[..., :half], s[..., half:]
         d = 1.0 - np.einsum("ijk,ijk->ij", u, v) / np.sqrt(
@@ -587,6 +593,7 @@ def _seed_track(y: np.ndarray, start_ms: float, enough: float) -> tuple[np.ndarr
     return frames[good], cands[path[good]], sub
 
 
+@lru_cache(maxsize=128)
 def _line_filter(period: int) -> np.ndarray:
     """Low-pass that keeps one demodulated harmonic line, ``TRACK_FILTER_PERIODS`` periods long."""
     n = int(TRACK_FILTER_PERIODS * period) | 1
@@ -620,7 +627,7 @@ def _phase_pitch(y: np.ndarray, warp: Warp, period: int, sub: int = 1) -> tuple[
     lead = _periodic_lead(yw, PYIN_SR, f_ref, TRACK_FILTER_PERIODS)
     yy = np.concatenate([lead, yw])
     h = np.arange(1, max(1, min(TRACK_MAX_HARM, int(TRACK_MAX_HARM_HZ / f_ref))) + 1)[:, None]
-    carrier = np.exp(-2j * np.pi * ((h * np.arange(len(yy))) % period) / period)
+    carrier = np.exp(-2j * np.pi * np.arange(period) / period)[(h * np.arange(len(yy))) % period]
     z = fftconvolve(yy[None, :] * carrier, taps[None, :], mode="valid", axes=1)
     prod = z[:, 1:] * np.conj(z[:, :-1])
     weight = np.abs(prod) * h
@@ -708,7 +715,7 @@ def _phase_residual(
 
 def _refine_track(
     y: np.ndarray, start_ms: float, nodes: np.ndarray, m: np.ndarray, sub: int, trust: np.ndarray
-) -> np.ndarray:
+) -> np.ndarray | None:
     """Correct the node curve ``m`` (MIDI) until the warped copy shows no phase advance.
 
     What one frame measures is the model error seen through the line filter, so the correction
@@ -716,15 +723,22 @@ def _refine_track(
     (trend filtering by reweighting): between equally good fits it takes the one with the fewest
     corners. No node moves more than ``trust`` semitones from where it started: on a real kick
     the phase of a stretch that is not periodic is noise, and must not carry the curve away.
+
+    None when after ``TRACK_GIVE_UP_STEP`` steps the residual is still far from what
+    :func:`_track_is_better` accepts: most real kicks, which the track never describes.
     """
     low = np.maximum(m - trust, hz_to_midi(FMIN))
     high = np.minimum(m + trust, hz_to_midi(FMAX))
     diff = np.diff(np.eye(len(nodes)), 2, axis=0)
-    for _ in range(TRACK_ITER):
+    for step in range(TRACK_ITER):
         model = _node_model(nodes, m)
         tm, resid, weight = _phase_residual(y, start_ms, model, nodes[-1], sub)
         if len(tm) == 0:
             break
+        if step == TRACK_GIVE_UP_STEP:
+            worst, rms = _residual_stats(resid, weight)
+            if rms > TRACK_GIVE_UP_RMS_CENTS or worst > TRACK_GIVE_UP_WORST_CENTS:
+                return None
         offset = (nodes[None, :] - tm[:, None]) * model(tm)[:, None] / (1000.0 * sub)  # in filter periods
         kernel = np.interp(offset, *_line_kernel(), left=0.0, right=0.0)
         # at high pitch the nodes are periods apart and a frame between them may see only the
@@ -804,8 +818,8 @@ def _track_warp(
 ) -> tuple[Warp, np.ndarray, int] | None:
     """The frame-wise measured track: ``(warp, its node times, sub)``, or None.
 
-    None when fewer than ``WARP_MIN_FRAMES`` frames are periodic. ``sub`` as in
-    :func:`_seed_track`.
+    None when fewer than ``WARP_MIN_FRAMES`` frames are periodic, or when the refinement gives
+    up (:func:`_refine_track`). ``sub`` as in :func:`_seed_track`.
     """
     tail = np.nan_to_num(np.asarray(x[int(TRACK_START_MS / 1000.0 * sr) :], dtype=np.float64))
     limited = _hard_limited_share(tail, sr) >= TRACK_LIMITED_SHARE
@@ -821,7 +835,10 @@ def _track_warp(
     seed[early] += np.clip(slope, -0.5, 0.0) * (nodes[early] - frames[0])
     trust = np.where(early, TRACK_TRUST_EARLY_ST, TRACK_TRUST_ST)
     seed = np.clip(seed, hz_to_midi(FMIN), hz_to_midi(FMAX))
-    model = _node_model(nodes, _refine_track(y, start_ms, nodes, seed, sub, trust))
+    refined = _refine_track(y, start_ms, nodes, seed, sub, trust)
+    if refined is None:
+        return None
+    model = _node_model(nodes, refined)
     end = start_ms + len(y) / PYIN_SR * 1000.0
     span = np.arange(start_ms, max(float(t_frames[-1]), end, start_ms + HOP_MS), 1.0)
     f_ref = snap_f_ref(float(np.min(model(span))))
