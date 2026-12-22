@@ -33,6 +33,8 @@ permissions:
 env:
   FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
   SCCACHE_GHA_ENABLED: "true"
+  # A cache outage must not fail a build: sccache then compiles locally.
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
   # Google Benchmark filters match the full benchmark name, e.g. BM_WorstCaseKick2s/3/2/5/1/iterations:11
   # (case / drive / input / reference). Arguments are case, drive index, input, reference flag.
   GATE_NAME: "BM_WorstCaseKick2s"
