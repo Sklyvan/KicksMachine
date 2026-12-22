@@ -436,15 +436,13 @@ def errored(name: str, ips: object = None) -> dict:
 
 
 def aggregate(name: str, kind: str, ips: float) -> dict:
-    return bench_run(
-        name,
-        ips,
-        name=f"{name}_{kind}",
-        run_type="aggregate",
-        repetitions=5,
-        aggregate_name=kind,
-        aggregate_unit="percentage" if kind == "cv" else "time",
-    )
+    return bench_run(name, ips) | {
+        "name": f"{name}_{kind}",
+        "run_type": "aggregate",
+        "repetitions": 5,
+        "aggregate_name": kind,
+        "aggregate_unit": "percentage" if kind == "cv" else "time",
+    }
 
 
 def aggregates(name: str, kinds: tuple[str, ...]) -> list[dict]:
