@@ -38,6 +38,11 @@ SOURCE = """#include "plugin/PluginProcessor.h"
 
 P::P() { log_.push_back("outside processBlock, std::exp2 is fine in a string: std::sin("); }
 
+void P::prepareToPlay(double sampleRate, int maxBlock) {
+    engine_.prepare(sampleRate, maxBlock);
+    setLatencySamples(engine_.latencySamples());
+}
+
 void P::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
     juce::ScopedNoDenormals noDenormals;
     double bpm = 0.0;
@@ -110,6 +115,7 @@ def test_each_planted_line_fails(tmp_path: Path, line: str) -> None:
         "mono_.resize(size);",
         "auto* p = new float[16];",
         "juce::MidiBuffer copy;",
+        "setLatencySamples(engine_.latencySamples());",
         'juce::String name = "x";',
         "const auto message = meta.getMessage();",
         "if (auto* again = getPlayHead()) {}",
@@ -123,6 +129,7 @@ def test_process_block_rules(tmp_path: Path, line: str) -> None:
     "before, after",
     [
         ("    juce::ScopedNoDenormals noDenormals;\n", ""),
+        ("    setLatencySamples(engine_.latencySamples());\n", ""),
         ("meta.samplePosition", "0"),
         ("meta.data[0], meta.data[1], meta.data[2]", "0x90, 29, 127"),
         ("getPlayHead()", "nullptr"),

@@ -10,6 +10,7 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - ``processBlock`` flushes denormals, holds no container that can grow and copies no MIDI message
   (``juce::MidiMessage`` allocates for messages over 8 bytes);
 - the play head is read in one place, and note-ons carry their velocity and sample offset;
+- the latency is reported to the host, and never from ``processBlock``;
 - the plugin does not link ``juce_dsp``.
 
 Usage
@@ -98,7 +99,7 @@ def check(root: Path) -> list[str]:
     includes_engine = False
     block_definitions = 0
     play_head_reads = 0
-    offset_seen = velocity_seen = False
+    offset_seen = velocity_seen = latency_seen = False
 
     for path in files:
         where = path.relative_to(root).as_posix()
@@ -131,12 +132,15 @@ def check(root: Path) -> list[str]:
 
         play_head_reads += len(re.findall(r"\bgetPlayHead\s*\(", code))
         offset_seen = offset_seen or "samplePosition" in code
+        latency_seen = latency_seen or "setLatencySamples" in code
         velocity_seen = velocity_seen or VELOCITY.search(code) is not None
 
         for start, parameters, body in function_bodies(code, PROCESS_BLOCK):
             if "MidiBuffer" not in parameters:
                 continue
             block_definitions += 1
+            if "setLatencySamples" in body:
+                report(start, "processBlock changes the reported latency")
             if "ScopedNoDenormals" not in body:
                 report(start, "processBlock has no ScopedNoDenormals")
             for match in GROWS.finditer(body):
@@ -159,6 +163,8 @@ def check(root: Path) -> list[str]:
         violations.append(
             f"{glue}: the play head must be read in one place, found {play_head_reads}"
         )
+    if not latency_seen:
+        violations.append(f"{glue}: the latency is never reported to the host")
     if not offset_seen:
         violations.append(f"{glue}: note-ons do not carry their sample offset")
     if not velocity_seen:
