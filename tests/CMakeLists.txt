@@ -32,6 +32,7 @@ add_executable(km_tests
     unit/test_aliasing_p3.cpp
     unit/test_aliasing_kick_band.cpp
     unit/test_aliasing_multi_shaper_grid.cpp
+    unit/test_worker_pool.cpp
     unit/test_drawn_curve.cpp
     unit/alloc_counter.cpp
     unit/test_automation_lane.cpp
@@ -113,11 +114,17 @@ catch_discover_tests(km_tests
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
 # Tests that start a thread to exchange data with the audio thread carry the Catch tag [threads] and the
-# extra ctest label "threads" (D-301): the TSan job runs `ctest -L threads` only. They stay "fast" too.
+# extra ctest label "threads" (D-320): the TSan job runs `ctest -L threads` only. They stay "fast" too.
+# The two labels are set after discovery, from the test list: Catch2's discovery script splits a list
+# value in PROPERTIES, so LABELS "fast;threads" there drops the second label and SKIP_RETURN_CODE.
 catch_discover_tests(km_tests
     TEST_SPEC "[threads]~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
-    PROPERTIES LABELS "fast;threads"
+    TEST_LIST km_threads_tests
+    PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/km_threads_labels.cmake"
+    "if(km_threads_tests)\n  set_tests_properties(\${km_threads_tests} PROPERTIES LABELS \"fast;threads\")\nendif()\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/km_threads_labels.cmake")
 catch_discover_tests(km_tests
     TEST_SPEC "[timing]"
     PROPERTIES LABELS "fast" RUN_SERIAL TRUE
