@@ -21,6 +21,9 @@ env:
   FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
   SCCACHE_GHA_ENABLED: "true"
   PLUGINVAL_VERSION: v1.0.4
+  # The aliasing tests write their worst figure per gated block here (P3-DSP-026). Absolute,
+  # because ctest runs each case from the build tree.
+  KM_AA_SUMMARY_DIR: ${{ github.workspace }}/aa-summary
 
 jobs:
   changes:
@@ -91,6 +94,17 @@ jobs:
         run: cmake --build build --parallel
       - name: Tests (unit, golden, tolerance, aliasing)
         run: ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml
+      - name: Aliasing figures in the job summary
+        if: always()
+        shell: bash
+        run: |
+          cd "$KM_AA_SUMMARY_DIR" 2>/dev/null || { echo "no aliasing figures were written"; exit 0; }
+          {
+            echo "### Aliasing, worst figure per gated block (${{ matrix.key }})"
+            echo "| block | mode | drive dB | worst dBFS | limit dBFS | result |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+            cat ./*.md
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Render smoke test
         shell: bash
         run: |
