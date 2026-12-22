@@ -24,9 +24,10 @@ _NOT_CPP = re.compile(
     | feature_list\.json
     | data/targets/.*
     | tools/(?!kicklab/native/).*\.py
-    | tools/config/.*
+    | tools/config/[^/]*\.(yaml|md)
     | tools/(pyproject\.toml|requirements\.txt|requirements-external\.txt)
-    | tests/scripts/.*
+    # ctest runs preset_agreement and its oracle (D-287, D-331), so they are C++ inputs.
+    | tests/scripts/(?!(test_preset_agreement|preset_oracle|conftest)\.py$).*
     """
 )
 

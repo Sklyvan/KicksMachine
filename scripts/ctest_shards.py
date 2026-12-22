@@ -52,7 +52,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--label", default="")
     args = ap.parse_args(argv)
 
-    base = ["ctest", "--test-dir", args.test_dir, "-N"]
+    # -FA: without it ctest adds the setup tests of required fixtures to every shard that needs one,
+    # which is right when the shard runs but would count them twice here.
+    base = ["ctest", "--test-dir", args.test_dir, "-N", "-FA", "."]
     if args.label:
         base += ["-L", args.label]
 

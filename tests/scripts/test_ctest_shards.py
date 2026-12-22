@@ -36,6 +36,18 @@ def test_bad_partitions_fail():
     assert ctest_shards.partition_errors([], [[], []])  # nothing selected
 
 
+def test_fixture_setup_tests_are_counted_once(tmp_path, capsys):
+    """A setup test that ctest adds to a second shard is not an overlap of the slices."""
+    lines = []
+    for name in ("setup", "b", "c", "needs"):
+        lines.append(f'add_test({name} "cmake" "-E" "true")')
+    lines.append("set_tests_properties(setup PROPERTIES FIXTURES_SETUP f)")
+    lines.append("set_tests_properties(needs PROPERTIES FIXTURES_REQUIRED f)")
+    (tmp_path / "CTestTestfile.cmake").write_text("\n".join(lines), encoding="utf-8")
+    assert ctest_shards.main(["--test-dir", str(tmp_path), "--shards", "2"]) == 0
+    assert "tests: 4, shards: [2, 2]" in capsys.readouterr().out
+
+
 def _sanitizer_job() -> dict:
     text = (REPO / ".github" / "workflows" / "linux-quality.yml").read_text(
         encoding="utf-8"

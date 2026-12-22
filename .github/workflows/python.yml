@@ -57,7 +57,12 @@ jobs:
           python -m ruff check tools scripts tests/scripts
           python -m ruff format --check tools scripts tests/scripts
       - name: pytest
-        run: python -m pytest -q tools/kicklab/tests tests/scripts
+        # test_preset_agreement.py needs a built render_cli (D-331). ctest runs it as
+        # preset_agreement in the Windows, macOS and Linux C++ jobs, and ci_changes.py counts it as
+        # a C++ input, so it is left out here.
+        run: >
+          python -m pytest -q tools/kicklab/tests tests/scripts
+          --ignore=tests/scripts/test_preset_agreement.py
 
   python-result:
     name: python result
