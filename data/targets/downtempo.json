@@ -66,6 +66,8 @@
    "seg_tail_decay_r2",
    "seg_tok_contrast_db",
    "seg_tok_ms",
+   "seg_tok_region_ms",
+   "seg_tok_step_db",
    "seg_useful_ms",
    "spec_centroid_tok_hz",
    "spec_flatness_tok",
@@ -266,14 +268,14 @@
    "weighted_n": 0.5
   },
   "comb_strength": {
-   "median": 5.68,
+   "median": 5.66,
    "iqr": [
     4.782,
-    6.577
+    6.538
    ],
    "p05_p95": [
     4.782,
-    6.577
+    6.538
    ],
    "n": 2,
    "weighted_n": 0.5
@@ -281,11 +283,11 @@
   "fm_depth_cents": {
    "median": 253.5,
    "iqr": [
-    13.57,
+    13.58,
     493.4
    ],
    "p05_p95": [
-    13.57,
+    13.58,
     493.4
    ],
    "n": 2,
@@ -424,11 +426,11 @@
   "pitch_end_hz": {
    "median": 44.74,
    "iqr": [
-    41.12,
+    41.11,
     48.36
    ],
    "p05_p95": [
-    41.12,
+    41.11,
     48.36
    ],
    "n": 2,
@@ -448,40 +450,40 @@
    "weighted_n": 1.0
   },
   "pitch_first_above_tail_st": {
-   "median": 6.635,
+   "median": 6.506,
    "iqr": [
-    0.6064,
+    0.3492,
     12.66
    ],
    "p05_p95": [
-    0.6064,
+    0.3492,
     12.66
    ],
    "n": 2,
    "weighted_n": 1.0
   },
   "pitch_first_ms": {
-   "median": 50.0,
+   "median": 52.5,
    "iqr": [
     40.0,
-    60.0
+    65.0
    ],
    "p05_p95": [
     40.0,
-    60.0
+    65.0
    ],
    "n": 2,
    "weighted_n": 1.0
   },
   "pitch_fit_frames": {
-   "median": 82.5,
+   "median": 82.0,
    "iqr": [
     72.0,
-    93.0
+    92.0
    ],
    "p05_p95": [
     72.0,
-    93.0
+    92.0
    ],
    "n": 2,
    "weighted_n": 1.0
@@ -500,33 +502,33 @@
    "weighted_n": 1.0
   },
   "pitch_fit_rmse_cents": {
-   "median": 163.1,
+   "median": 163.2,
    "iqr": [
-    4.116,
+    4.35,
     322.1
    ],
    "p05_p95": [
-    4.116,
+    4.35,
     322.1
    ],
    "n": 2,
    "weighted_n": 1.0
   },
   "pitch_midi_100ms": {
-   "median": 30.83,
+   "median": 30.82,
    "iqr": [
-    27.94,
+    27.91,
     33.73
    ],
    "p05_p95": [
-    27.94,
+    27.91,
     33.73
    ],
    "n": 2,
    "weighted_n": 1.0
   },
   "pitch_midi_200ms": {
-   "median": 27.55,
+   "median": 27.54,
    "iqr": [
     27.13,
     27.96
@@ -578,13 +580,13 @@
    "weighted_n": 1.0
   },
   "pitch_settle_ms": {
-   "median": 92.73,
+   "median": 91.83,
    "iqr": [
-    54.66,
+    52.86,
     130.8
    ],
    "p05_p95": [
-    54.66,
+    52.86,
     130.8
    ],
    "n": 2,
@@ -669,13 +671,13 @@
    "weighted_n": 1.0
   },
   "pitch_tau_ms": {
-   "median": 23.75,
+   "median": 23.54,
    "iqr": [
-    12.78,
+    12.36,
     34.71
    ],
    "p05_p95": [
-    12.78,
+    12.36,
     34.71
    ],
    "n": 2,
@@ -890,14 +892,14 @@
    "weighted_n": 0.5
   },
   "spec_centroid_punch_hz": {
-   "median": 442.0,
+   "median": 444.8,
    "iqr": [
-    71.49,
-    812.5
+    76.73,
+    812.9
    ],
    "p05_p95": [
-    71.49,
-    812.5
+    76.73,
+    812.9
    ],
    "n": 2,
    "weighted_n": 0.5
@@ -916,14 +918,14 @@
    "weighted_n": 0.5
   },
   "spec_flatness_punch": {
-   "median": 0.003199,
+   "median": 0.003193,
    "iqr": [
-    0.000201,
-    0.006198
+    0.0002295,
+    0.006157
    ],
    "p05_p95": [
-    0.000201,
-    0.006198
+    0.0002295,
+    0.006157
    ],
    "n": 2,
    "weighted_n": 0.5
@@ -942,13 +944,13 @@
    "weighted_n": 0.5
   },
   "spec_rolloff_punch_hz": {
-   "median": 751.6,
+   "median": 755.5,
    "iqr": [
-    76.35,
+    83.78,
     1427.0
    ],
    "p05_p95": [
-    76.35,
+    83.78,
     1427.0
    ],
    "n": 2,
