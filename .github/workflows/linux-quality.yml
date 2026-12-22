@@ -68,7 +68,8 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: halt_on_error=1
           RTSAN_OPTIONS: halt_on_error=1
-        run: ctest --test-dir build --output-on-failure --timeout 900 -j ${{ matrix.sanitizer == 'tsan' && 3 || 4 }}
+        # TSan runs the tests that start threads (label "threads", D-320); ASan, UBSan and RTSan run everything.
+        run: ctest --test-dir build --output-on-failure --timeout 900 --no-tests=error -j ${{ matrix.sanitizer == 'tsan' && 3 || 4 }} ${{ matrix.sanitizer == 'tsan' && '-L threads' || '' }}
 
   debug-tests:
     name: Linux Debug tests (asserts enabled)
