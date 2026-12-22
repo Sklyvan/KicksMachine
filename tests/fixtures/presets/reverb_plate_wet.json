@@ -1,0 +1,24 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "reverb_plate_wet",
+    "description": "Reverb B (plate) on the tok layer, 100 percent wet, decay 8 s, tok alone."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.3,
+    "tok.enabled": true,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "revB.enabled": true,
+    "revB.route": "tok",
+    "revB.position": 0,
+    "revB.type": "plate",
+    "revB.decay": 8.0,
+    "revB.mix": 1.0
+  }
+}

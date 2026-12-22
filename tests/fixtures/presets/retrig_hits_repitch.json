@@ -1,0 +1,33 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "retrig_hits_repitch",
+    "description": "Eight punch retrigger hits at 1/32 beat, every layer key tracked and repitched (far beyond the varispeed range at low notes)."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.4,
+    "tok.enabled": true,
+    "tick.enabled": true,
+    "punch.enabled": true,
+    "tail.enabled": true,
+    "rumble.enabled": true,
+    "noise.enabled": false,
+    "tok.repitch": true,
+    "tick.repitch": true,
+    "punch.repitch": true,
+    "tail.repitch": true,
+    "rumble.repitch": true,
+    "tok.keyTrack": 1.0,
+    "tick.keyTrack": 1.0,
+    "punch.keyTrack": 1.0,
+    "tail.keyTrack": 1.0,
+    "rumble.keyTrack": 1.0,
+    "retrig.enabled": true,
+    "retrig.count": 8,
+    "retrig.offsetBeats": 0.03125,
+    "retrig.level": -6.0,
+    "retrig.pitch": 5.0
+  }
+}

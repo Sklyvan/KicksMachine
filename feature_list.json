@@ -1049,7 +1049,7 @@
         "Test runs 20 renders across threads and processes: all SHA-256 identical",
         "MSan or valgrind run over a render reports no uninitialised read"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-006",
@@ -1064,7 +1064,7 @@
         "Catch2 test renders a preset at sizes {1,7,32,64,128,333,512,2048,4096} and requires bit-identical output",
         "Test is in the fast suite"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-007",
@@ -1094,7 +1094,7 @@
         "Catch2 test over all presets and notes F1, A1, C2, G2 asserts max abs below 1.0 and DC below 1e-3 after 100 ms",
         "Final 100 ms RMS below -90 dBFS after the kick ends"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-ENG-009",
