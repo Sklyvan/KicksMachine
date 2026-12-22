@@ -30,10 +30,11 @@ Time warp (shared by the three trackers)
        the demodulated harmonic lines are the measurement kernel, and an L1 penalty on the
        second differences keeps straight stretches and corners.
     3. *Choice.* The track replaces the formula only when its own warped copy shows that it
-       explains the signal (small phase residual) and the formula is visibly wrong against it:
-       a clearly larger residual, or the two curves apart where the tail is audible. A noisy or
-       layered real kick mostly keeps the formula, but noise in a quiet release can still tip
-       the choice (docs/BLOCKERS.md).
+       explains the signal (small phase residual) and the formula is visibly wrong against it
+       somewhere audible: a larger residual, or the two curves apart. The track was fitted to
+       the residual, so that alone proves nothing on noise: the audio itself must also repeat
+       clearly better, period to period, when warped by the track. A noisy or layered kick
+       therefore keeps the formula.
 
     ``pitch_warp_mode`` records which model ran (:data:`WARP_MODES`).
 
@@ -172,14 +173,13 @@ TRACK_CONVERGED_ST = 0.01
 TRACK_SMOOTH = 0.005  # weight of the sparse second-difference penalty (piecewise linear sweeps)
 TRACK_CORNER_ST = 0.005  # second differences far above this are corners
 TRACK_INNER = 4  # reweighting passes of that penalty per measurement
-# step 3: the fitted formula replaces the track only where it explains the phase data as well
+# step 3: the track replaces the fitted formula only where the formula is shown to be wrong
 RESIDUAL_MIN_WEIGHT = 0.1  # frames quieter than this do not take part in the worst residual
 TRACK_CLEAN_RMS_CENTS = 3.5  # the track replaces the formula only if its own residual is this small
 TRACK_CLEAN_WORST_CENTS = 20.0
-FORMULA_FAIL_FACTOR = 2.0  # ... and the formula's level-weighted RMS residual is above this times it
-FORMULA_FAIL_RMS_CENTS = 4.0  # ... and by at least this much
-FORMULA_FAIL_EXCESS_CENTS = 10.0  # ... or one frame whose residual exceeds the track's by this,
-FORMULA_FAIL_APART_CENTS = 30.0  # ... or the two curves part by this where the tail is audible
+FORMULA_FAIL_EXCESS_CENTS = 10.0  # ... and at some frame the formula's residual exceeds its by this,
+FORMULA_FAIL_APART_CENTS = 30.0  # ... or the two curves part by this where the tail is audible,
+FORMULA_FAIL_REPEAT = 2.0  # ... and there the audio repeats this much better under the track
 WARP_MAX_RMSE_ST = 0.5  # fallback model: beyond this the formula gives way to a smoothed curve
 WARP_OCTAVE_SLACK_ST = 3.0  # a step this close to an octave past the expected one is an octave flip
 WARP_OCTAVE_SLOPE_ST = 6.0  # largest rise per frame (towards the onset) carried into the expectation
@@ -639,6 +639,45 @@ def _solve_banded_spd(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return solveh_banded(ab, b)
 
 
+def _residual_warp(
+    model: Callable[[np.ndarray], np.ndarray], start_ms: float, end_ms: float
+) -> tuple[Warp, int]:
+    """The warp by ``model`` whose ``f_ref`` has a whole number of samples, and that number."""
+    low = float(np.min(model(np.arange(start_ms, end_ms + 1.0, 1.0))))
+    period = int(np.clip(np.ceil(PYIN_SR / low), 4, PYIN_SR // FMIN))
+    return Warp(model=model, f_ref=PYIN_SR / period, start_ms=start_ms), period
+
+
+def _repetition_mismatch(
+    y: np.ndarray,
+    start_ms: float,
+    model: Callable[[np.ndarray], np.ndarray],
+    end_ms: float,
+    sub: int,
+    tm: np.ndarray,
+) -> np.ndarray:
+    """Share of the power that does not repeat after one period of the copy warped by ``model``.
+
+    One value per time of ``tm``, over two periods around it but nothing before
+    ``TRACK_START_MS`` (neither model is checked there); NaN where there is no signal.
+    Unlike the phase residual this is not what the track was fitted to: noise raises it alike
+    for both models, and only a model that follows the pitch better lowers it.
+    """
+    warp, period = _residual_warp(model, start_ms, end_ms)
+    yw, t, u = warp.apply(y, PYIN_SR)
+    lag = period * sub
+    if len(yw) <= lag:
+        return np.full(len(tm), np.nan)
+    diff = np.concatenate([[0.0], np.cumsum((yw[lag:] - yw[:-lag]) ** 2)])
+    power = np.concatenate([[0.0], np.cumsum(yw[lag:] ** 2 + yw[:-lag] ** 2)])
+    first = np.interp(tm, t, u) * (PYIN_SR / 1000.0) - lag / 2 - period
+    lowest = np.interp(TRACK_START_MS, t, u) * (PYIN_SR / 1000.0)
+    a = np.clip(np.rint(np.maximum(first, lowest)).astype(int), 0, len(diff) - 1)
+    b = np.clip(np.rint(first + 2 * period).astype(int), 0, len(diff) - 1)
+    total = power[b] - power[a]
+    return np.where(total > 0, (diff[b] - diff[a]) / np.where(total > 0, total, 1.0), np.nan)
+
+
 def _phase_residual(
     y: np.ndarray, start_ms: float, model: Callable[[np.ndarray], np.ndarray], end_ms: float, sub: int = 1
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -649,9 +688,7 @@ def _phase_residual(
     """
     none = np.zeros(0), np.zeros(0), np.zeros(0)
     end = start_ms + len(y) / PYIN_SR * 1000.0
-    low = float(np.min(model(np.arange(start_ms, end_ms + 1.0, 1.0))))
-    period = int(np.clip(np.ceil(PYIN_SR / low), 4, PYIN_SR // FMIN))
-    warp = Warp(model=model, f_ref=PYIN_SR / period, start_ms=start_ms)
+    warp, period = _residual_warp(model, start_ms, end_ms)
     f_w, amp, centre, t, u = _phase_pitch(y, warp, period, sub)
     if len(f_w) == 0:
         return none
@@ -664,7 +701,7 @@ def _phase_residual(
     tm, uk = tm[ok], uk[ok]
     resid = 12.0 * np.log2(np.clip(np.interp(uk, centre, f_w) * period / PYIN_SR, 0.6, 1.6))
     level = np.interp(uk, centre, amp)
-    weight = np.clip(level / (0.1 * np.percentile(level, 75) + 1e-12), 0.02, 1.0)
+    weight = np.clip(level / (0.1 * np.percentile(level, 75) + 1e-30), 0.02, 1.0)  # any level
     return tm, resid, weight
 
 
@@ -792,29 +829,31 @@ def _track_is_better(
     """Whether the track replaces the formula: only if the signal shows that the formula is wrong.
 
     Both models are judged by what their warped copy still shows of a pitch error. The track
-    must leave a small one (the signal is periodic enough to be tracked at all) and the formula
-    a clearly larger one. A second tone usually fails the first condition. Noise need not: the
-    track is fitted to it (known limit, docs/BLOCKERS.md).
+    must leave a small one (the signal is periodic enough to be tracked at all), and at some
+    audible frame the formula's must be larger or the two curves far apart. The track was
+    fitted to that residual, so on noise it always looks good there; the frame therefore only
+    counts if the audio itself also repeats clearly better under the track.
     """
     tm, resid_t, weight_t = _phase_residual(y, start_ms, track.model, end_ms, sub)
-    tm_f, resid_f, weight_f = _phase_residual(y, start_ms, formula.model, end_ms, sub)
+    tm_f, resid_f, _ = _phase_residual(y, start_ms, formula.model, end_ms, sub)
     if len(tm) == 0 or len(tm_f) == 0:
         return False
     worst_t, rms_t = _residual_stats(resid_t, weight_t)
     if not (rms_t <= TRACK_CLEAN_RMS_CENTS and worst_t <= TRACK_CLEAN_WORST_CENTS):
         return False
-    _, rms_f = _residual_stats(resid_f, weight_f)
     # frame by frame: a release that is noisy for both models does not count against the formula
-    heard = weight_t >= RESIDUAL_MIN_WEIGHT
-    both = np.abs(np.interp(tm[heard], tm_f, resid_f)) - np.abs(resid_t[heard])
-    excess = SEMITONE_CENTS * float(both.max()) if heard.any() else 0.0
+    excess = SEMITONE_CENTS * (np.abs(np.interp(tm, tm_f, resid_f)) - np.abs(resid_t))
     # a corner narrower than the line filter hardly shows in the residual, only between the curves
-    apart = 1200.0 * np.abs(np.log2(formula.model(tm[heard]) / track.model(tm[heard])))
-    return (
-        rms_f > max(FORMULA_FAIL_FACTOR * rms_t, rms_t + FORMULA_FAIL_RMS_CENTS)
-        or excess > FORMULA_FAIL_EXCESS_CENTS
-        or bool(np.max(apart, initial=0.0) > FORMULA_FAIL_APART_CENTS)
+    apart = 1200.0 * np.abs(np.log2(formula.model(tm) / track.model(tm)))
+    suspect = (weight_t >= RESIDUAL_MIN_WEIGHT) & (
+        (excess > FORMULA_FAIL_EXCESS_CENTS) | (apart > FORMULA_FAIL_APART_CENTS)
     )
+    if not suspect.any():
+        return False
+    at = tm[suspect]
+    by_formula = _repetition_mismatch(y, start_ms, formula.model, end_ms, sub, at)
+    by_track = _repetition_mismatch(y, start_ms, track.model, end_ms, sub, at)
+    return bool(np.any(by_formula > FORMULA_FAIL_REPEAT * by_track))
 
 
 def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTEXT_MS) -> Warp:
