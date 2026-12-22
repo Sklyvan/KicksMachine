@@ -10,6 +10,14 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- P3-DSP-026 and P3-ENG-AA01 implemented (branch feat/p3-aa-gate, D-310 to D-313, D-355 to D-357, `KM_DSP_VERSION` 6):
+  - `dsp::BusBandLimit`: elliptic order 9, 0.05 dB to 0.375 fs, 100 dB from 0.4167 fs, DC delay 1.26 samples at every rate. Before the bus clipper, and before each route's first shaper segment in the layer graph.
+  - After the clipper: the same filter again in Reference, a Nyquist zero in the live tiers (the clipper path's own floor above 0.4167 fs).
+  - Eco follows the live switch in graph groups and the gated reverb; graph group drives keep 4x at exactly +3 dB like the bus clipper.
+  - `KickVoice::reportedLatencySamples()`: 6 samples at every rate in every live mode, 52 in Reference. P5-PLG-003 forwards 0 while the voice primes (D-313).
+  - Rich-layer sweep, worst: Live 48 kHz -63.2 dBFS (was -41.5), Reference 48 kHz -92.3 (was -44.4); tok-chain tanh +12 dB -76.2 Live and -96.0 Reference.
+  - Local clang: ctest 849 of 851 (the two golden files that move with the version: `layer_graph_default_voice.json` and `reference_renderer_default.json`, evaluator recalibrates); pytest tests/scripts 339 of 341 (`test_ci_aliasing_summary.py` needs the `ci.yml` step, ci-release-engineer).
+  - Bench (local, loaded machine, median of 5): `BM_BusBandlimit` 0.70 us per 128-sample block (budget 8); `BM_LiveThreeDrivenGroups` p50 67.2 us, p99 106 us (budget 133 p50); reference default 2 s kick best 7.4 ms (6.1 before, PROGRESS P1-ENG-004).
 - P1-ENG-008 review round 2 (PR #40, D-265 updated, D-266 corrected):
   - The post-limiter DC passes now read DC as the contract does (new block `dsp::WindowedDc`). They run only where it is at least 2.5e-4, remove exactly that with a window-shaped correction, and undo a pass that does not lower it.
   - Limited renders changed by the passes: 49 of 176 (was 164 of 176). Worst fundamental change -0.24 dB (was -2.2 dB). The D-260 reading never rises (rose in 8). Worst delivered DC 3.4e-4.
