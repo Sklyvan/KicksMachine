@@ -158,3 +158,24 @@ def test_findings_do_not_echo_the_private_name(repo: Path) -> None:
     proc = scan(repo, "--all")
     assert proc.returncode != 0
     assert FAKE_PACK not in (proc.stdout + proc.stderr).lower()
+
+
+def test_path_planted_in_a_binary_under_plugin_fails_the_scan(repo: Path) -> None:
+    """P0-PRV-003 acceptance: a path string inside a binary blob under plugin/ is detected."""
+    target = repo / "plugin" / "Resources" / "blob.bin"
+    target.parent.mkdir(parents=True)
+    planted = "Q" + ":\\Some Folder\\preset.fxp"
+    target.write_bytes(b"\x00\x01" + planted.encode("utf-16-le") + b"\x00\x00")
+    _git(repo, "add", "-A")
+    result = scan(repo)
+    assert result.returncode == 1
+    output = result.stdout + result.stderr
+    assert "absolute-path-binary" in output
+    assert "Some Folder" not in output
+
+
+def test_scan_passes_without_the_private_folder(repo: Path) -> None:
+    """P0-PRV-003 acceptance: the denylist is optional (CI and fresh clones have none)."""
+    shutil.rmtree(repo / "data")
+    _git(repo, "add", "-A")
+    assert scan(repo).returncode == 0

@@ -15,9 +15,23 @@ param([string]$Source)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 
-$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Error 'Run this script from an elevated PowerShell (Run as administrator).'
+# KM_INSTALL_ASSUME_NOT_ADMIN=1 is for tests on elevated CI runners: it can only take rights away.
+$isAdmin = $false
+if ($env:KM_INSTALL_ASSUME_NOT_ADMIN -ne '1') {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+if (-not $isAdmin) {
+    # An elevated shell starts in another folder, so print absolute, single-quoted paths.
+    $command = "powershell -ExecutionPolicy Bypass -File '$($PSCommandPath.Replace("'", "''"))'"
+    if ($Source) {
+        $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Source)
+        $command += " -Source '$($full.Replace("'", "''"))'"
+    }
+    Write-Host 'Nothing was copied: installing into the system VST3 folder needs administrator rights.'
+    Write-Host 'Open PowerShell with "Run as administrator" and run:'
+    Write-Host ''
+    Write-Host "  $command"
     exit 1
 }
 

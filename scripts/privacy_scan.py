@@ -5,7 +5,8 @@ Fails (exit code 1) when a committed or staged file, or a text given on stdin,
 contains any of the following:
 
 * the reference library root path,
-* an absolute drive path (``C:\\...``, ``D:/...``) or a user home path,
+* an absolute drive path (``C:\\...``, ``D:/...``) or a user home path, in text files and as
+  UTF-8 or UTF-16LE strings inside binary files,
 * a pack, folder or file name from the private library scan
   (``data/private/privacy_denylist.txt``, written by ``kicklab scan``),
 * a full relative path from the private id map (``data/private/id_map.parquet``,
@@ -100,6 +101,26 @@ ATTRIBUTION_RES = (
 )
 
 BINARY_SNIFF_BYTES = 8192
+
+# Paths inside binary blobs (D-395). Compressed data holds random short matches, so more is asked
+# of a match than in text: a first folder of 4 or more name characters (or two words), or any folder
+# of 2 or more characters closed by a separator. The pattern starts with a literal, which keeps the
+# search fast on large files.
+_UTF8_MULTIBYTE = (
+    rb"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}"
+)
+_WORD_UNIT = rb"(?:[A-Za-z0-9_.$~-]|" + _UTF8_MULTIBYTE + rb")"
+_NAME_UNIT = rb"(?:[A-Za-z0-9 _.$~()\[\]&'+,;=@#!{}%^-]|" + _UTF8_MULTIBYTE + rb")"
+BINARY_DRIVE_RE = re.compile(
+    rb":[\\/](?![\\/])(?:"
+    + (_WORD_UNIT + rb"{4,}|")
+    + (_WORD_UNIT + rb"{2,} " + _WORD_UNIT + rb"{2,}|")
+    + (_WORD_UNIT + _NAME_UNIT + rb"+[\\/])")
+    + (rb"(?:" + _NAME_UNIT + rb"|[\\/])*")
+)
+BINARY_HOME_RE = re.compile(HOME_PATH_RE.pattern.encode("ascii"))
+# Runs of UTF-16LE code units below U+0100: enough for any drive letter or home folder prefix.
+UTF16_RUN_RE = re.compile(rb"(?:[\x20-\x7e\xa0-\xff]\x00){4,}")
 
 
 @dataclass(frozen=True)
@@ -330,6 +351,56 @@ def _is_binary(data: bytes) -> bool:
     return b"\x00" in data[:BINARY_SNIFF_BYTES]
 
 
+def _binary_views(data: bytes) -> list[bytes]:
+    """The blob itself, plus the UTF-8 form of its UTF-16LE strings (one per line)."""
+    views = [data]
+    # A path needs ":" plus separator, or "/" plus a folder name: skip the walk when neither is there.
+    markers = (b":\x00\\\x00", b":\x00/\x00", b"/\x00U\x00", b"/\x00h\x00")
+    if any(marker in data for marker in markers):
+        runs = (m.group(0)[::2] for m in UTF16_RUN_RE.finditer(data))
+        views.append(b"\n".join(r.decode("latin-1").encode("utf-8") for r in runs))
+    return views
+
+
+def _has_drive_path(view: bytes) -> bool:
+    for match in BINARY_DRIVE_RE.finditer(view):
+        start = match.start() - 1
+        if start < 0 or not view[start : start + 1].isalpha():
+            continue
+        # Before "C:/" a word character means a URL or hash. Before "C:\" it can be the length
+        # byte of a serialised string, so it is not held against the match.
+        before = view[max(start - 1, 0) : start]
+        if match.group(0)[1:2] == b"/" and (before.isalnum() or before == b"_"):
+            continue
+        path = view[start : match.end()].decode("utf-8", errors="replace")
+        if not _is_allowed_path(path):
+            return True
+    return False
+
+
+def binary_path_findings(data: bytes, location: str) -> list[Finding]:
+    """Drive and home paths stored as strings in a binary blob. The path is never echoed."""
+    views = _binary_views(data)
+    findings = []
+    if any(_has_drive_path(v) for v in views):
+        findings.append(
+            Finding(
+                location,
+                "absolute-path-binary",
+                "binary resource contains an absolute drive path",
+            )
+        )
+    if any(BINARY_HOME_RE.search(v) for v in views):
+        findings.append(
+            Finding(
+                location,
+                "home-path-binary",
+                "binary resource contains a user home path",
+            )
+        )
+    return findings
+
+
 def scan_file(
     rel_path: str,
     data: bytes,
@@ -381,6 +452,7 @@ def scan_file(
                         )
                     )
                     return findings
+        findings.extend(binary_path_findings(data, rel_path))
         if data.startswith(PNG_SIGNATURE):
             # PNG text metadata (often deflate-compressed) is decoded and scanned like text.
             for kind, text in png_text_chunks(data):
