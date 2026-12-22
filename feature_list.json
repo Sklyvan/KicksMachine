@@ -2208,7 +2208,7 @@
         "ctest -L aliasing lists one test per nonlinear block, all passing",
         "Each test reports the measured dBFS value into the CI job summary"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-026B",
