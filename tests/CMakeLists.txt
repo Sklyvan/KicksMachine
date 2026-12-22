@@ -110,6 +110,8 @@ add_executable(km_tests
     unit/test_preset_schema_sync.cpp
     # Evaluator acceptance over the real preset files (P3-PRE-001, P3-PAR-003).
     unit/test_preset_corpus_contract.cpp
+    # P1-DSP-008: the punch and tail pitch envelope forms measured on the reference render (D-510 to D-512).
+    unit/test_pitch_envelope_forms.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
