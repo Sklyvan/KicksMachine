@@ -211,6 +211,14 @@ def test_ci_runs_the_check_against_the_base_with_full_history() -> None:
         assert checkouts and checkouts[0].get("with", {}).get("fetch-depth") == 0, (
             f"job {name} needs fetch-depth: 0 to see the base"
         )
+        # On a pull request the base is the first parent of the checked-out merge commit. The
+        # event's base SHA can be older, and then a version bump that landed on main in between
+        # would pass a change that never bumped.
+        assert "BASE=HEAD^1" in step["run"]
+        assert "!= pull_request" in step["run"], (
+            "only other events may use another base"
+        )
+        assert "pull_request.base" not in str(step), "the event's base SHA can be stale"
 
 
 def test_ci_smoke_step_asks_render_cli_for_the_version() -> None:

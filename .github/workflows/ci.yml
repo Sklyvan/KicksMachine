@@ -51,10 +51,16 @@ jobs:
           fetch-depth: 0
       - name: Compare with the base
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        # Nightly and manual runs have no base: compare with the previous commit.
+          BEFORE: ${{ github.event.before }}
+        # On a pull request HEAD is the merge commit, so HEAD^1 is exactly what the run merges into.
+        # The base SHA of the event can be older than that, which would count main's own version
+        # bumps as the pull request's. A push compares with the commit before it; nightly and manual
+        # runs have none and compare with the previous commit.
         run: |
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=HEAD~1
+          BASE=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE=$BEFORE
+          fi
           python3 -I -S scripts/check_dsp_version.py --repo . --base "$BASE"
 
   build:
