@@ -38,7 +38,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <climits>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -235,6 +237,27 @@ std::string show(const fs::path& p) {
     return {u.begin(), u.end()};
 }
 
+#if !defined(_WIN32) && !defined(PATH_MAX)
+#define PATH_MAX 4096
+#endif
+/// The longest spelling of a path the system opens or creates: 32767 UTF-16 units on Windows, PATH_MAX
+/// bytes less the terminating NUL elsewhere (4095 on Linux, 1023 on macOS). A longer spelling fails in
+/// the OS whatever it names, so the checks never resolve it folder by folder (D-335).
+#if defined(_WIN32)
+constexpr std::size_t kMaxPathLength = 32767;
+#else
+constexpr std::size_t kMaxPathLength = PATH_MAX - 1;
+#endif
+
+bool overPathLimit(const fs::path& p) { return p.native().size() > kMaxPathLength; }
+
+/// The start of a long path for a message.
+std::string showStart(const fs::path& p) {
+    constexpr std::size_t kShown = 80;
+    if (p.native().size() <= kShown) return show(p);
+    return show(fs::path(p.native().substr(0, kShown))) + "...";
+}
+
 /// The identity of an existing file or folder: its volume and file index, as fs::equivalent compares
 /// them. "" when it does not exist, cannot be opened or reports no file index (some network file
 /// systems answer 0 for every file, which would make every path the same). Two spellings of one folder
@@ -260,25 +283,37 @@ std::string fileIdentity(const fs::path& p) {
 #endif
 }
 
+/// True when nothing exists at `p`: not found, or a name too long for the system (nothing can exist
+/// there). Another error (access denied, a share that does not answer) counts as existing, so a walk
+/// goes on past it, as it did before (D-335).
+bool missing(const fs::path& p) {
+    std::error_code ec;
+    const auto type = fs::status(p, ec).type();
+    return type == fs::file_type::not_found || ec == std::errc::filename_too_long;
+}
+
 /// Compares paths by what they name. The key of a path is the identity of the path itself when it
-/// exists (a hard link or another spelling of an input is the input), else of its nearest existing
-/// ancestor followed by the rest of the name, case folded on Windows; a path with no existing ancestor
-/// keeps its whole normalised name. Both spellings of one path exist or do not, so their keys take the
-/// same form. Identities are cached: the outs of a 10000 entry list in one folder open that folder once.
+/// exists (a hard link or another spelling of an input is the input), else the key of its parent folder
+/// followed by its name, case folded on Windows; the root of a path with no identity keeps its normalised
+/// name. Both spellings of one path exist or do not, so their keys take the same form.
+///
+/// No walk recurses or asks the OS about every level of a path (D-335). A path and its parent folder are
+/// looked at directly; the parent folder is resolved once (folder(), levels()) and cached: the outs of a
+/// 10000 entry list in one folder resolve that folder once. A path of 15000 missing folders costs a
+/// bounded number of calls to the OS beyond its existing part, and memory linear in its length.
 class PathIndex {
 public:
     using Key = fs::path::string_type;
 
-    /// normalFull(p), cached by spelling. A path that does not exist is its parent's normal form plus
-    /// its name, as weakly_canonical builds it, so the folder of 10000 new outs is resolved once and a
-    /// preset that many entries name once. A path that exists is resolved whole (a link is followed).
+    /// normalFull(p), cached by spelling. A path that does not exist is the normal form of its folder
+    /// plus its name. A path that exists is resolved whole (a link is followed).
     const fs::path& normal(const fs::path& p) {
         if (const auto it = normals_.find(p.native()); it != normals_.end()) return it->second;
         std::error_code ec;
         const fs::path parent = p.parent_path();
         fs::path n;
         if (fs::exists(p, ec) || !p.has_filename() || parent.empty() || parent == p) n = normalFull(p);
-        else n = tidyNormal(normal(parent) / p.filename());
+        else n = tidyNormal(folder(parent) / p.filename());
         return normals_.emplace(p.native(), std::move(n)).first->second;
     }
 
@@ -289,55 +324,123 @@ public:
         return it->second;
     }
 
-    /// The key of a path that normal() returned.
-    Key key(const fs::path& n) {
-        std::vector<Key> rest;
-        fs::path at = n;
-        Key k;
-        for (;;) {
-            if (const std::string& id = identity(at); !id.empty()) {
-                k = Key(id.begin(), id.end());
-                break;
+    /// The identities of the levels of `n` (normalised) from its root down, as far as the OS is asked:
+    /// the root first, then one per element of n.relative_path(). The walk stops after a missing level
+    /// whose parent exists, since nothing exists below a missing name in a normalised path (it holds no
+    /// ".."), or after a missing level deeper than the server and share prefix of a network path
+    /// (\\?\UNC\server\share), whose top levels can answer "not found" while the share exists. The
+    /// pointers stay valid as long as the index.
+    std::vector<const std::string*> levels(const fs::path& n) {
+        constexpr std::size_t kPrefixLevels = 3;
+        std::vector<const std::string*> ids;
+        fs::path at = n.root_path();
+        ids.push_back(&identity(at));
+        bool aboveExists = !ids.back()->empty() || !missing(at);
+        for (const auto& e : n.relative_path()) {
+            if (e.empty()) continue;
+            at /= e;
+            const std::string& id = identity(at);
+            ids.push_back(&id);
+            if (!id.empty()) {
+                aboveExists = true;
+                continue;
             }
-            const fs::path up = at.parent_path();
-            if (up == at || at.filename().empty()) { // no existing ancestor: the normalised name
-                for (const auto& e : foldedElements(at)) {
-                    k += e;
-                    k += sep();
-                }
-                break;
-            }
-            rest.push_back(foldElement(at.filename()));
-            at = up;
+            const bool exists = !missing(at);
+            if (!exists && (aboveExists || ids.size() - 1 > kPrefixLevels)) break;
+            aboveExists = exists;
         }
-        for (auto it = rest.rbegin(); it != rest.rend(); ++it) {
-            k += sep();
-            k += *it;
-        }
-        return k;
+        return ids;
     }
 
-    /// True when the path `n` (from normal()) is the root folder or lies under it: by name (the folded
-    /// elements `rootElements`, so a root that does not exist yet still counts) or by the identity
-    /// `rootId` of any existing ancestor (another spelling of the root).
-    bool inside(const fs::path& n, const std::vector<Key>& rootElements, const std::string& rootId) {
-        const auto o = foldedElements(n);
-        const auto& r = rootElements;
-        if (!r.empty() && o.size() >= r.size() && std::equal(r.begin(), r.end(), o.begin())) return true;
-        if (rootId.empty()) return false;
-        for (fs::path at = n;;) {
-            if (identity(at) == rootId) return true;
-            const fs::path up = at.parent_path();
-            if (up == at || at.filename().empty()) return false;
-            at = up;
+    /// The key of a path that normal() returned, cached.
+    const Key& key(const fs::path& n) {
+        if (const auto it = keys_.find(n.native()); it != keys_.end()) return it->second;
+        Key k;
+        if (const std::string& id = identity(n); !id.empty()) {
+            k.assign(id.begin(), id.end());
+        } else if (const fs::path up = n.parent_path(); up == n || !n.has_filename()) {
+            k = rootKey(n);
+        } else {
+            auto it = keys_.find(up.native());
+            if (it == keys_.end()) it = keys_.emplace(up.native(), keyFromTop(up)).first;
+            k = it->second;
+            k += sep();
+            k += foldElement(n.filename());
         }
+        return keys_.emplace(n.native(), std::move(k)).first->second;
     }
 
 private:
     static fs::path::value_type sep() { return static_cast<fs::path::value_type>(0x1f); }
 
+    /// normalFull(d) for the folder of a path that does not exist, cached: the folder of 10000 new outs
+    /// is resolved once. A loop walks up at most kUpLevels levels to a cached or existing ancestor,
+    /// resolves it once, appends the names below it and normalises once; past that, weakly_canonical
+    /// resolves the folder from the root down. So the OS is asked a bounded number of times about the
+    /// missing levels, however deep the path (D-335).
+    const fs::path& folder(const fs::path& d) {
+        if (const auto it = normals_.find(d.native()); it != normals_.end()) return it->second;
+        constexpr std::size_t kUpLevels = 8;
+        std::vector<fs::path> names; // the names below the ancestor that ends the walk, d's own first
+        fs::path at = d;
+        std::optional<fs::path> base;
+        std::error_code ec;
+        while (names.size() < kUpLevels) {
+            if (!names.empty())
+                if (const auto it = normals_.find(at.native()); it != normals_.end()) {
+                    base = it->second;
+                    break;
+                }
+            fs::path up = at.parent_path();
+            if (fs::exists(at, ec) || !at.has_filename() || up.empty() || up == at) {
+                base = normalFull(at);
+                if (!names.empty()) normals_.emplace(at.native(), *base);
+                break;
+            }
+            names.push_back(at.filename());
+            at = std::move(up);
+        }
+        fs::path n;
+        if (base) {
+            for (auto it = names.rbegin(); it != names.rend(); ++it) *base /= *it;
+            n = tidyNormal(std::move(*base));
+        } else {
+            n = normalFull(d);
+        }
+        return normals_.emplace(d.native(), std::move(n)).first->second;
+    }
+
+    /// The key of a root (or of a path with no parent), which has no identity: its normalised name.
+    static Key rootKey(const fs::path& n) {
+        Key k;
+        for (const auto& e : foldedElements(n)) {
+            k += e;
+            k += sep();
+        }
+        return k;
+    }
+
+    /// key(n) built from the root of `n` down: the key of each level is its identity, or the key of the
+    /// level above plus its name. Below the levels the OS was asked about, the rest are names.
+    Key keyFromTop(const fs::path& n) {
+        const auto ids = levels(n);
+        Key k = ids.front()->empty() ? rootKey(n.root_path()) : Key(ids.front()->begin(), ids.front()->end());
+        std::size_t i = 0;
+        for (const auto& e : n.relative_path()) {
+            if (e.empty()) continue;
+            if (++i < ids.size() && !ids[i]->empty()) {
+                k.assign(ids[i]->begin(), ids[i]->end());
+                continue;
+            }
+            k += sep();
+            k += foldElement(e);
+        }
+        return k;
+    }
+
     std::map<Key, fs::path> normals_;
     std::map<Key, std::string> identities_;
+    std::map<Key, Key> keys_;
 };
 
 /// The reference library root (KICKLAB_LIBRARY_ROOT), if set and not blank.
@@ -374,14 +477,22 @@ public:
         }
     }
 
-    void addInput(const fs::path& p, const std::string& what) { inputs_.try_emplace(index_.key(index_.normal(p)), what); }
+    /// Registers an input. A spelling over kMaxPathLength opens nothing, so it can be no written file:
+    /// it is left out, and loading it fails with a message as before.
+    void addInput(const fs::path& p, const std::string& what) {
+        if (overPathLimit(p)) return;
+        inputs_.try_emplace(index_.key(index_.normal(p)), what);
+    }
 
     /// "" or why `p` (`what` in messages, written by `who` in a batch) may not be written.
     std::string addWrite(const fs::path& p, const std::string& what, const std::string& who = {}) {
+        if (overPathLimit(p))
+            return what + " " + showStart(p) + " has " + std::to_string(p.native().size()) + " characters, more than the " +
+                   std::to_string(kMaxPathLength) + " of a path on this system";
         const fs::path& n = index_.normal(p);
-        if (hasRoot_ && index_.inside(n, rootElements_, rootId_))
+        if (hasRoot_ && insideRoot(n))
             return what + " " + show(p) + " is inside KICKLAB_LIBRARY_ROOT (the reference library is read-only)";
-        const auto k = index_.key(n);
+        const auto& k = index_.key(n);
         if (const auto in = inputs_.find(k); in != inputs_.end()) return what + " " + show(p) + " is " + in->second;
         const auto [it, added] = writes_.try_emplace(k, who + what + " " + show(p));
         if (!added) return what + " " + show(p) + " is also written as " + it->second;
@@ -389,10 +500,42 @@ public:
     }
 
 private:
+    /// True when the path `n` (from normal()) is the root folder or lies under it: by name (the folded
+    /// elements of the root, so a root that does not exist yet still counts) or by the identity of any
+    /// existing ancestor (another spelling of the root).
+    bool insideRoot(const fs::path& n) {
+        const auto o = foldedElements(n);
+        const auto& r = rootElements_;
+        if (!r.empty() && o.size() >= r.size() && std::equal(r.begin(), r.end(), o.begin())) return true;
+        if (rootId_.empty()) return false;
+        return insideRootById(n);
+    }
+
+    /// The identity half of insideRoot: the path itself, then its parent folder, whose answer is cached
+    /// and found from the root down, stopping at the first missing folder (D-335).
+    bool insideRootById(const fs::path& n) {
+        if (const auto it = insideById_.find(n.native()); it != insideById_.end()) return it->second;
+        bool inside = index_.identity(n) == rootId_;
+        if (const fs::path up = n.parent_path(); !inside && up != n && n.has_filename()) {
+            auto it = insideById_.find(up.native());
+            if (it == insideById_.end()) it = insideById_.emplace(up.native(), insideFromTop(up)).first;
+            inside = it->second;
+        }
+        return insideById_.emplace(n.native(), inside).first->second;
+    }
+
+    /// True when the root of `n` or a level below it that the OS was asked about has the identity of the
+    /// library root.
+    bool insideFromTop(const fs::path& n) {
+        const auto ids = index_.levels(n);
+        return std::any_of(ids.begin(), ids.end(), [&](const std::string* id) { return *id == rootId_; });
+    }
+
     PathIndex& index_;
     bool hasRoot_ = false;
     std::vector<PathIndex::Key> rootElements_; ///< the folded elements of the normalised root
     std::string rootId_;                       ///< its identity ("" when it does not exist)
+    std::map<PathIndex::Key, bool> insideById_;    ///< normal form -> under the root by identity
     std::map<PathIndex::Key, std::string> inputs_; ///< key -> what the input is, for the message
     std::map<PathIndex::Key, std::string> writes_; ///< key -> the first write that names it
 };
