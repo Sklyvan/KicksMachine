@@ -2,6 +2,18 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
+## RESOLVED the kicklab CI job did not fit its 20 minute timeout (P2-ANA-014, 015, PR #58)
+- **Was:** with the new acceptance tests both jobs were cancelled at 20 min with no failure (main then took 10.5 min on windows and 13.7 min on ubuntu).
+- **Fixed by:** D-394 (#64, merged): pytest runs on every core (`pytest-xdist`). No test was weakened.
+
+## OPEN P2-ANA-014 noise in the release can make the measured track win over a formula that is right
+- **Found:** writing the warp-mode tests of the PR #58 fix round. Synthetic only.
+- **Signal:** the exponential sweeps `stretched_tau20` and `stretched_tau40_curv2` of `test_acc_pitch_families.py` (sine) plus Gaussian noise at -20, -30 or -40 dBFS RMS (kick peak 0.8). At 48 kHz 5 of the 6 choose the track.
+- **Effect:** worst accepted consensus frame before 375 ms, track chosen against formula forced (main's warp), 48 kHz, in cents: tau20 74 against 28, 51 against 33, 35 against 21; curv2 95 against 26 (-20 dBFS), 24 against 25 (-40 dBFS). At 44.1 and 96 kHz up to 221 against 52. The same flip happens with a -20 dB inharmonic tone on a tanh body at 96 kHz (not at 48 kHz, the rate the analysis uses).
+- **Cause:** the track is refined to minimise its own phase residual, so it stays "clean" on noise, and the worst-frame and curves-apart rules of `_track_is_better` then count release frames (340 to 400 ms) that are mostly noise.
+- **Not changed here:** the choice rule is a pitch-tracking design question (Opus) and any change needs the parity of D-361 again. The mode tests (`test_acc_pitch_warp_choice.py`) assert clean and layered sweeps, not noisy ones.
+- **To try:** a higher level floor for the two frame-wise rules, or require the formula's level-weighted RMS residual to be worse as well before the curves-apart rule counts.
+
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
 Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
 - CI at fe03704: `BM_TruePeakLimiter/2` median 3742 ns; stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`) p99 4.67 us (median of runs), 4.98 us (mean).
@@ -165,7 +177,8 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Real kicks (198 sampled full kicks, read-only, D-279):** boundaries of `segment` against main: 185 within 1 ms, 12 moved by more than 5 ms. Tok: 41 not measurable (36 read the 30 ms cap before), 55 of 157 measured shorter by more than 5 ms (median 14 to 9 ms). Gate: 15 `gated_fade` to `hard_cut`. `FEATURE_VERSION` is 9; `data/targets` and the report keep version 7 numbers until the next `kicklab analyze` and targets run.
 - **Blocks:** P2-ANA-013 stays `passes: false` until the evaluator re-runs it; P2-ANA-014, 015, 016, 019, 021 and 024 wait for that flip (014 to 016 also have their own entries below).
 
-## BLOCKED P2-ANA-015 (SHS reads the octave on a steady, heavily clipped tail)
+## RESOLVED P2-ANA-015 (SHS read the octave on a steady, heavily clipped tail): evaluator pending
+- **Fix:** period doubling on a hard-limited copy (D-362), on the warp of D-360. Asserted range and counts in D-363; real kicks at par (D-361). The history below is kept.
 - **What fails:** the acceptance "heavily clipped synthetic tonal tail fundamental recovered within 30 cents where pYIN fails". Fixture of `test_acc_pitch_families.py`: `0.8 clip(drive (sin 2 phi + mix sin(phi + 0.3)))`, f0 40 to 70 Hz. Steady tail, **drive 16, mix 0.15: SHS reads the octave (1200.0 to 1200.2 cents) in 18 of 18 cases** (every f0 of the grid at 44.1, 48 and 96 kHz), with 100 percent of the tail frames voiced, and pYIN fails there too, so the criterion applies. After an exponential sweep the error is 1201.6 to 1203.2 cents, and a log sweep reads the octave as well. The evaluator's probe had 486 cases (drive 4, 8, 16; mix 0.15, 0.2, 0.25; steady, exponential and log sweeps; three rates). Where pYIN does not fail (mix 0.25, drive 16, after an exponential sweep) SHS is at 41.5 to 43.2 cents, and after log sweeps at 1095 to 1215 cents; those are not covered by the criterion and the second one is the warp blocker in the entry below.
 - **Cause, as far as known:** the fundamental line is 22.4 dB below the octave line, the same level as for drive 8 with mix 0.15, which passes, so the line ratio alone does not explain it. D-217 documents mix 0.12 as the limit of this fixture and fixed the steady tail at octave mix 0.22 to 0.3; this case is mix 0.15 at a heavier clip, inside the stated working range. Hypothesis, not traced: the heavier clip changes the harmonic series of the octave line enough that the odd-against-even test of the octave check (D-217, -30 dB) no longer moves the pick down.
 - **What was tried:** D-217 (octave check on peaks, bounded refinement, seed octave fold; Fable 5.2, high effort, after Opus 5.5). The steady drive-16 case was in neither D-217 nor the entry below, which covers SHS on corner sweeps only (up to 243 cents).
@@ -173,7 +186,8 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Blocks:** P2-ANA-015 itself (`passes: false`). It adds to P2-ANA-014 and 016 behind P2-ANA-017 and everything that waits for it (018, 022, 023, 025, 027, 028, 029, P2-DOC-002), so clearing 014 and 016 alone would not release them.
 - **What would unblock it:** a period-doubling check that does not depend on the line ratio: for a pick f, compare the autocorrelation of the hard-limited signal at lag 1/f and at lag 2/f (the cycles of the fixture alternate because of the fundamental term, so lag 2/f should be clearly higher whatever the clip) and move the pick down an octave when the doubled lag wins. Untested. It must also be judged on real kicks (accepted frames and files with a tail pitch at par with the committed code, as for the entry below).
 
-## BLOCKED P2-ANA-014, P2-ANA-015, P2-ANA-016 (pitch trackers on sweeps the warp model cannot describe) and P2-ANA-017 (consensus shares the error)
+## BLOCKED P2-ANA-016 (PESTO on sweeps the warp model cannot describe) and P2-ANA-017 (consensus shares the error); P2-ANA-014 and 015 parts resolved, evaluator pending
+- **Update (P2-ANA-014, 015):** where the formula is shown to be wrong the warp now follows a measured track (D-360), and pYIN and SHS meet 20 and 30 cents on the families below and on new shapes. Real kicks at par (D-361). PESTO (016) and the consensus (017) read the same warp and were not re-judged here. The history below is kept.
 - **What fails:** each tracker alone must stay within 20 (pYIN), 30 (SHS) and 50 (PESTO) cents. On sweeps outside the stretched-exponential family of the shared warp model they do not (48 kHz, confident frames from 30 to 375 ms, worst cents, sine / tanh; the same within 1 cent at 44.1 and 96 kHz for the sine):
   - linear in semitones over 100 ms then flat: pYIN 134.2 / 134.5, SHS 121.4 / 120.8, PESTO 135.8 / 130.9;
   - linear in semitones over 150 ms then flat: pYIN 145.7 / 16.1 (on 38 frames), SHS 109.4 / 1669.4 (an octave error on single frames), PESTO 127.8 / 346.4;

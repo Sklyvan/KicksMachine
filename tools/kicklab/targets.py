@@ -68,6 +68,7 @@ META_COLUMNS = frozenset(
         "channels",
         "pitch_trackers",
         "pitch_trackers_used",
+        "pitch_warp_mode",
         "bpm_used",
         # mix estimate bookkeeping
         "drop",

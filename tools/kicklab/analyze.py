@@ -25,7 +25,7 @@ import pandas as pd
 
 LOG = logging.getLogger("kicklab.analyze")
 
-FEATURE_VERSION = 9  # bump when per-file rules change: older rows re-run (8: D-270 to D-273; 9: D-277, D-278)
+FEATURE_VERSION = 10  # bump when per-file rules change: older rows re-run (9: D-277, D-278; 10: D-360)
 KICK_MAX_S = 3.0
 LOOP_MAX_S = 16.0
 PITCH_MAX_MS = 1500.0

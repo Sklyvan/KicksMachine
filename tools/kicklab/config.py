@@ -29,8 +29,14 @@ def private_docs_dir() -> Path:
     return Path(env).parent.parent / "docs" / "private" if env else REPO_ROOT / "docs" / "private"
 
 
-def library_root() -> Path | None:
+def library_root(private: Path | None = None) -> Path | None:
     """Return the reference library root, or ``None`` if it is not configured.
+
+    Parameters
+    ----------
+    private : Path, optional
+        Private data directory whose ``library_root.txt`` is read when the environment variable
+        is not set (default: :func:`private_dir`).
 
     Returns
     -------
@@ -40,7 +46,7 @@ def library_root() -> Path | None:
     env = os.environ.get("KICKLAB_LIBRARY_ROOT", "").strip()
     if env:
         return Path(env)
-    cfg = private_dir() / "library_root.txt"
+    cfg = (private or private_dir()) / "library_root.txt"
     if cfg.is_file():
         value = cfg.read_text(encoding="utf-8").strip()
         return Path(value) if value else None
@@ -51,9 +57,12 @@ class LibraryWriteError(RuntimeError):
     """Raised when something would be written inside the read-only reference library."""
 
 
-def is_inside_library(path: Path) -> bool:
-    """Return True if ``path`` lies inside the read-only library (writes there are forbidden)."""
-    root = library_root()
+def is_inside_library(path: Path, root: Path | None = None) -> bool:
+    """Return True if ``path`` lies inside the read-only library (writes there are forbidden).
+
+    ``root`` is for a caller that found the library elsewhere than :func:`library_root`.
+    """
+    root = root or library_root()
     if root is None:
         return False
     try:
@@ -63,7 +72,7 @@ def is_inside_library(path: Path) -> bool:
     return True
 
 
-def ensure_writable(path: Path) -> Path:
+def ensure_writable(path: Path, root: Path | None = None) -> Path:
     """Return ``path`` unchanged, or raise if it lies inside the library.
 
     Every kicklab write goes through this check (BRIEF 0.2). The message carries no path
@@ -73,6 +82,8 @@ def ensure_writable(path: Path) -> Path:
     ----------
     path : Path
         File or directory kicklab is about to create or overwrite.
+    root : Path, optional
+        Library root to check against (default: :func:`library_root`).
 
     Returns
     -------
@@ -84,6 +95,6 @@ def ensure_writable(path: Path) -> Path:
     LibraryWriteError
         If ``path`` is the library root or below it.
     """
-    if is_inside_library(path):
+    if is_inside_library(path, root):
         raise LibraryWriteError("refusing to write inside the read-only reference library")
     return path

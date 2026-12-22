@@ -2168,6 +2168,42 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** a log entry keeps what was known when it was taken; the report is the current source of numbers. `.claude/skills/kick-style-knowledge` still quotes version 7 values (tok, gate type) and needs the same refresh before presets are fitted.
 - **Revert:** the report file.
 
+## D-360 Pitch warp: one formula by default, a measured track where the formula is shown to be wrong (P2-ANA-014)
+- **Decision:** `estimate_warp` first builds the shipped warp unchanged (pYIN seed, stretched-exponential fit, refits on the phase of the fundamental). A frame-wise track is then measured next to it: per 10 ms frame and candidate pitch (20 cent steps) two blocks of two cycles one cycle apart are correlated on sample times that follow a set of chirp rates, a path search picks one candidate per frame, and the 5 ms node curve is corrected from the phase advance of every harmonic line (filter taps as measurement kernel, L1 penalty on second differences, no node more than 2.5 semitones from the seed, 8 before the first frame). The track replaces the formula only if its own residual is at most 3.5 cents RMS and 20 cents worst and the formula is visibly wrong against it (RMS above twice the track's and at least 4 cents more, or one frame's residual more than 10 cents above the track's, or the two curves more than 30 cents apart where the tail is audible: a corner narrower than the line filter shows only there). `pitch_warp_mode` says which ran (0 flat, 1 formula, 2 track). `FEATURE_VERSION` 10.
+- **Deviation from the proposed D-360 (track always, formula only when too few frames):** built and measured first. On 300 real kicks it moved the tail note of 18.7 percent of files by more than 50 cents and left 8.3 percent of files under 0.8 of main's accepted frames (limits 3 and 5 percent): many real tails are not periodic enough for a free curve. With the formula as the default both are inside the limits (D-361), and all stretched-exponential fixtures use the formula while every non-exponential sweep of the default test grid uses the track.
+- **Known limit:** noise in a quiet release can make the track win over a formula that is right (`docs/BLOCKERS.md`, OPEN P2-ANA-014 noise). The mode choice is asserted on clean and layered sweeps in `test_acc_pitch_warp_choice.py`.
+- **Also found:** trackers read the warped copy with long windows, so a wrong warp does bias their output; the earlier module note saying it only costs resolution was wrong and is removed.
+- **Revert:** `estimate_warp` back to `_formula_warp` alone and `FEATURE_VERSION` 9.
+
+## D-361 Parity on real kicks: result (P2-ANA-014, 015)
+- **Method:** `python -m kicklab.experiments.pitch_parity` (read-only, not in CI): 300 full kicks, seeded, taken in turn from every style, segmented once and tracked by the pitch module of `origin/main` and the new one. The arbiter is the phase slope of the strongest tail partial (no pitch tracker), compared ignoring octaves. SHS octaves are judged frame by frame against what the other trackers of the same side agree on (pYIN and PESTO both voiced and within 50 cents): an octave error is a frame where SHS is within 50 cents of one or more whole octaves from it, and a new side without a judged frame fails. Per-file table in `docs/private/`.
+- **Correction (PR #58 review):** the first run compared SHS with the accepted consensus, which includes SHS, so no frame could count and its "SHS frames an octave from the consensus 0 to 0" said nothing. The numbers below are from the re-run.
+- **Result (299 readable):** files with a tail pitch 256 to 257; accepted frames per file, median ratio 1.00, files under 0.8: 0 percent; tail note moved by more than 50 cents: 1.3 percent; median distance to the arbiter 17.2 to 17.6 cents (allowed +2); SHS octave errors 24 of 16176 judged frames to 22 of 16183 (SHS below the reference 20 to 18, above 4 to 4); voiced SHS frames, median ratio 1.00. All criteria pass.
+- **Limit:** the reference is not ground truth: where pYIN and PESTO share an octave error it counts against SHS, and frames where they disagree are not judged.
+
+## D-362 SHS octave decision by period doubling (P2-ANA-015)
+- **Decision:** after the odd-against-even check, SHS moves a pick `f` down to `f/2` when the hard-limited copy (1.5 kHz low-pass, gain 8, clip at 1) repeats at two periods of `f` with at most a fifth of the mismatch at one period (and one period is not already under 0.01). A real tone at `f` repeats equally well at both, so it stays.
+- **Revert:** the `_doubled_period` call in `_shs_pass`.
+
+## D-363 What "heavily clipped" covers (P2-ANA-015)
+- **Decision:** asserted range: drive 4 to 32, octave mix 0.15 to 0.30, f0 40 to 70 Hz, steady or after an exponential or log sweep, at 44.1, 48 and 96 kHz. Below 0.15 nothing is claimed; printed by `test_weak_fundamental_is_reported_not_asserted`: at mix 0.10 and 0.12, drive 8 and 16, SHS read the fundamental in 24 of 24 cases.
+
+## D-386 The track follows the octave a tracker hears on a hard-limited tail
+- **Decision:** the path search penalises a candidate whose 2x, 3x or 4x multiple already explains the signal (mismatch at most 0.09). When the signal is hard-limited (median share of samples within 1 dB of the 30 ms block peak at least 0.5; a sine has 0.3) the bound is 0.15, so on a clipped tail that is mostly an octave layer the warp follows the layer, as the shipped warp does; the octave decision is made by SHS (D-362). Without this pYIN reads the fundamental on the acceptance fixture and the existing "where pYIN fails" test no longer describes anything. The threshold is narrow against a sine with a second harmonic 12 dB up (mismatch about 0.11), which is why it depends on limiting.
+- **Revert:** `TRACK_ENOUGH_LIMITED` = `TRACK_ENOUGH`.
+
+## D-387 One octave for the whole track
+- **Decision:** the seed of the track is folded against the local slope (a frame about an octave from where its later neighbours point moves by an octave) and then shifted to the octave most frames were picked in. The formula warp keeps the shipped fold.
+
+## D-388 A lone odd harmonic has to sit where the even harmonics put it (P2-ANA-015)
+- **Decision:** in the odd-against-even octave check, when one harmonic above the first holds at least 90 percent of the odd power, it counts only if a spectral peak lies within 30 cents of that multiple of the spacing read from the strongest even line. A partial at 2.41 x the pitch then no longer passes for the fifth harmonic of half the pitch (read 30.6 Hz for a 62 Hz tone on main). The first version applied the peak test to every odd harmonic and moved too many tail notes on real kicks (4.7 percent of files); with this form the parity of D-361 passes.
+- **Revert:** the `SHS_LONE_SHARE` block in `_harm_power`.
+
+## D-389 Pitch tracking runtime: measured, over the per-fixture median budget, not tuned here (P2-ANA-014, 015)
+- **Measured (development machine with other work running):** `track_pitch` on 16 fixtures of 600 ms: median 1.2 to 1.3 s, max 1.5 to 1.6 s (main: 1.0 to 1.2 and 1.5 to 1.8; budget 1.0 and 1.5). The SHS octave decision is a few ms (budget 0.1 s). On 150 real kicks with 3 workers: 1.1 to 1.4 files per second against 1.6 to 2.2 on main, about 4 to 5 with 11 workers if it scaled linearly (budget 4; not measured at 11).
+- **Decision:** ship as is. Most of the time is the unchanged formula warp and the neural tracker; the measured track adds roughly a tenth of a second on a fixture and more on long files.
+- **Revert:** not applicable.
+
 ## D-350 P3-DSP-026 acceptance tests: the 44.1 kHz gate band and the block interface
 - **Context:** contract section 2 leaves 44.1 kHz to "gated if it passes, else reported". A prototype with a filter to the spec passes at 44.1 kHz up to 0.4167 fs (Live about -64 dBFS, Reference about -92) and fails up to 20 kHz (about -40 to -47), from the clipper harmonics of P3-DSP-026C.
 - **Decision:** the rich-layer cases gate 44.1 kHz up to 0.4167 fs and report the 20 kHz reading without gating it. The tests name the filter `km::dsp::BusBandLimit` in `dsp/BusBandLimit.h` (`prepare(sampleRate, maxBlock)`, `reset()`, `process(float*, n)`, `latencyExact()` = DC group delay in base samples).

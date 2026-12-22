@@ -91,3 +91,14 @@ def test_pyin_raw_lifts_fmin_so_that_two_periods_fit_the_frame() -> None:
         voiced = f0[np.isfinite(f0)]
         assert len(voiced) > 0
         assert np.all(np.abs(1200 * np.log2(voiced / 300.0)) < 50)
+
+
+@pytest.mark.parametrize(("f0", "start_ms"), [(400.0, 17.3), (400.0, 22.4), (500.0, 18.0), (700.0, 16.1)])
+def test_a_high_pitch_with_an_off_grid_analysis_start_does_not_raise(f0: float, start_ms: float) -> None:
+    """A tok of 17.3 ms puts the track nodes off the frame grid; some frames then see only the
+    negative side lobes of the line filter, which made the refinement solve a singular system."""
+    t = np.arange(int(0.3 * SR)) / SR
+    x = 0.6 * np.sin(2 * np.pi * f0 * t)
+    res = pt.track_pitch(x, SR, 0, len(x), start_ms, 120.0, use_pesto=False)
+    got = res.raw["pyin"][np.isfinite(res.raw["pyin"])]
+    assert len(got) > 20 and np.abs(1200 * np.log2(got / f0)).max() < 20.0
