@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import NamedTuple
 
 import numpy as np
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import median_filter, uniform_filter1d
 from scipy.signal import butter, fftconvolve, sosfiltfilt
 
 from kicklab.features.loudness import power_db
@@ -24,6 +24,10 @@ TOK_MIN_MS, TOK_MAX_MS = 1.0, 30.0
 TOK_FLUX_REL = 0.2
 TOK_HP_HZ = 1000.0
 TOK_DROP_DB = 12.0
+TOK_STEP_FLOOR_DB = 2.0  # smallest step of the click above the body's own high band that is measured
+TOK_CLICK_FRAMES = 4  # last frames of the click whose median is its level at a candidate end
+TOK_BODY_MS = 10  # frames after a candidate end whose loudest is the body's high-band ceiling
+TOK_HOLD_FRAMES = 5  # frames that must all stay below the threshold for the click to have ended
 BOUNDARY_FLUX_REL = 0.15
 BOUNDARY_MAX_MS = 500.0
 BOUNDARY_AGREE_MS = 40.0
@@ -38,6 +42,9 @@ KNEE_STEP_MIN_FRAMES = 8  # frames wholly on each side of a break
 HOLD_DROP_DB = 6.0
 RELEASE_DROP_DB = 40.0
 HARD_CUT_DB_PER_MS = 1.0
+RELEASE_LOOKBACK_MS = 40.0  # level of the hold read on the samples before its end
+RELEASE_LOOKAHEAD_MS = 10.0  # samples read after the frame envelope's release end
+GATE_MIN_TAIL_MS = 30.0  # shortest stretch the gate type is read on
 NATURAL_R2 = 0.9
 NATURAL_HOLD_RATIO = 0.4
 DC_FLAT_REL = 1e-3  # a stretch counts as silent when it stays within -60 dB of the largest excursion
@@ -64,6 +71,15 @@ SWEEP_BAND_F = (
 SWEEP_MAX_WIDTH_MS = 5.0  # furthest break inside that band for the answer to count
 SWEEP_CAPTURE_WIN_MS = 50.0  # window of the spread of the limited track: a cycle of a 20 Hz tone
 SWEEP_CAPTURE_MIN = 0.7  # spread below which the limiter is not held by a tone (tone 0.95, noise 0.1)
+SWEEP_PERIODS = (2, 4, 6)  # crossing patterns tried in turn: 2, 4 and 6 crossings per cycle (D-270)
+SWEEP_PERIOD_GAIN = 0.5  # a longer pattern replaces a shorter one only when it halves the phase error
+SWEEP_FINE_RECENTRE = 3  # fine scans, each centred on the last answer while it sits near an edge
+SETTLE_SEMITONES = 1.0  # a sweep has settled once it stays within one semitone of its end (as the pitch)
+SETTLE_MIN_DROP = 2.0  # semitones the track must fall from its start for a settle time to exist
+SETTLE_END_MS = 60.0  # the end pitch is the median over this last stretch of the track
+SETTLE_PATTERN_RAD = 0.03  # largest phase error of the crossing pattern at the steady end of the track
+SETTLE_STRAY_REL = 0.1  # largest log deviation of a pattern span from its running median (no stray crossing)
+SETTLE_KINK_RATIO = 1.1  # a fitted break this close after the settle time is the end of a blurred ramp
 
 
 @dataclass
@@ -74,10 +90,14 @@ class Segments:
     peak_db: float
     tok_ms: float
     tok_contrast_db: float
+    tok_step_db: float  # step of the click above the body's high band; below the floor the tok is NaN
+    tok_status: str  # measured, capped (30 ms or longer), low_contrast (NaN) or short (input under 12 ms)
+    tok_region_ms: float  # always finite: the tok/punch split used by the other features
     attack_ms: float
     boundary_ms: float
     boundary_flux_ms: float
     boundary_knee_ms: float
+    boundary_source: str  # sweep_end, level_drop, knee, settle or flux_knee: the cue that set the boundary
     useful_ms: float
     hold_ms: float
     release_ms: float
@@ -225,28 +245,100 @@ def flux_times_ms(n: int, hop: int, nfft: int, sr: int) -> np.ndarray:
     return (np.arange(n) * hop - nfft / 2) * 1000.0 / sr
 
 
-def _tok(x: np.ndarray, sr: int, onset: int) -> tuple[float, float]:
-    """Tok length and prominence from the high band (above 1 kHz) envelope.
+class Tok(NamedTuple):
+    """Tok reading: ``ms`` is NaN unless ``status`` is ``measured``, ``capped`` or ``short``."""
 
-    The tok ends when the 1 ms RMS of the high band falls 12 dB below its peak in the first 10 ms
-    (30 ms when it never does: no distinct tok). The contrast is that peak minus the median high
-    band level between 30 and 60 ms.
+    ms: float
+    contrast_db: float
+    step_db: float
+    status: str
+    region_ms: float
+    split_ms: float  # the 12 dB rule of D-180 alone; the boundary search starts from it (D-277)
+
+
+def _tok(x: np.ndarray, sr: int, onset: int) -> Tok:
+    """Tok length from the high band (above 1 kHz) envelope, against the body's own high band (D-277).
+
+    The 1 ms RMS of the high band (2 ms windows) peaks in the first 10 ms. The tok ends at the first
+    frame 12 dB below that peak (the rule of D-180) when the next ``TOK_BODY_MS`` frames all stay
+    below that level too: the click fell 12 dB and the body is quieter. Otherwise the 12 dB point
+    was a dip of a body with a high band of its own (edges of a square or clipped body ripple from
+    frame to frame) or was never reached, and the end is read against the body: at each candidate
+    end ``i`` up to 30 ms the click level is the median of its last ``TOK_CLICK_FRAMES`` frames and
+    the body level the loudest of the next ``TOK_BODY_MS`` (its ceiling, read right after the click,
+    so a body that is brighter early on is not underestimated). The step is the largest
+    click-minus-body difference over the candidates; the tok ends at the first frame after which
+    ``TOK_HOLD_FRAMES`` frames all stay below the higher of the peak minus 12 dB and the body ceiling
+    plus half the step (hysteresis: a dip inside a noisy click does not end it). Below a step of
+    ``TOK_STEP_FLOOR_DB`` the click cannot be told from the body: ``ms`` is NaN and ``status`` is
+    ``low_contrast``. A click that never falls back within 30 ms reads 30 ms (``capped``).
+    ``region_ms`` is always finite: the end used to split the tok from the punch downstream.
+    ``split_ms`` is the 12 dB rule alone, where the boundary search starts.
+    ``step_db`` is the step, or for the 12 dB rule the peak minus the body ceiling after the end.
+    ``contrast_db`` is the peak minus the median high band level between 30 and 60 ms (D-180).
     """
     sos = butter(4, TOK_HP_HZ, btype="high", fs=sr, output="sos")
     seg = x[onset : onset + int(0.07 * sr)]
     if len(seg) < int(0.012 * sr):
-        return TOK_MAX_MS, float("nan")
+        return Tok(TOK_MAX_MS, float("nan"), float("nan"), "short", TOK_MAX_MS, TOK_MAX_MS)
     hp = sosfiltfilt(sos, seg)
     hop = int(sr / 1000)
     env = frame_rms_db(hp, hop, 2 * hop)
     t = np.arange(len(env)) + 1.0
-    first = t <= 10.0
-    k = int(np.argmax(np.where(first, env, -np.inf)))
-    drop = np.nonzero((env < env[k] - TOK_DROP_DB) & (t > t[k]))[0]
-    tok = float(np.clip(t[drop[0]] if len(drop) else TOK_MAX_MS, TOK_MIN_MS, TOK_MAX_MS))
+    k = int(np.argmax(np.where(t <= 10.0, env, -np.inf)))
     late = (t >= 30) & (t <= 60)
     contrast = float(env[k] - np.median(env[late])) if late.any() else float("nan")
-    return tok, contrast
+    drop = np.nonzero((env < env[k] - TOK_DROP_DB) & (t > t[k]))[0]
+    split = float(np.clip(t[drop[0]] if len(drop) else TOK_MAX_MS, TOK_MIN_MS, TOK_MAX_MS))
+    if len(drop) and t[drop[0]] <= TOK_MAX_MS:
+        after = env[drop[0] : drop[0] + TOK_BODY_MS]
+        if len(after) == TOK_BODY_MS and after.max() < env[k] - TOK_DROP_DB:
+            # the 12 dB rule holds: the click fell 12 dB and the body stays below that for 10 ms
+            return Tok(split, contrast, float(env[k] - after.max()), "measured", split, split)
+    step, body = float("-inf"), float("nan")
+    for i in range(k + 1, min(int(TOK_MAX_MS), len(env) - TOK_BODY_MS)):
+        here = float(np.median(env[max(k, i - TOK_CLICK_FRAMES) : i]) - env[i : i + TOK_BODY_MS].max())
+        if here > step:
+            step, body = here, float(env[i : i + TOK_BODY_MS].max())
+    if not np.isfinite(step):
+        return Tok(TOK_MAX_MS, contrast, float("nan"), "short", TOK_MAX_MS, split)
+    thr = max(float(env[k]) - TOK_DROP_DB, body + 0.5 * max(step, 0.0))
+    below = env < thr
+    end = TOK_MAX_MS
+    for i in range(k + 1, len(env) - TOK_HOLD_FRAMES + 1):
+        if below[i : i + TOK_HOLD_FRAMES].all():
+            end = float(t[i])
+            break
+    end = float(np.clip(end, TOK_MIN_MS, TOK_MAX_MS))
+    if step < TOK_STEP_FLOOR_DB:
+        return Tok(float("nan"), contrast, step, "low_contrast", end, split)
+    return Tok(end, contrast, step, "capped" if end >= TOK_MAX_MS else "measured", end, split)
+
+
+def release_from_samples(x: np.ndarray, sr: int, onset: int, hold_end_ms: float, rel_end_ms: float) -> float:
+    """Release time (ms) from 6 dB to 46 dB below the level at the end of the hold, read on samples.
+
+    The level ``L`` is the largest absolute sample in the ``RELEASE_LOOKBACK_MS`` before the hold end
+    of the frame envelope. The release ends at the last sample at or above ``L`` - 46 dB, at most
+    ``RELEASE_LOOKAHEAD_MS`` after the frame envelope's release end, and starts at the last sample
+    before that at or above ``L`` - 6 dB. A cut inside a cycle of the tail is resolved to the part of a
+    half cycle where the waveform is below half its peak. NaN when the stretch is empty or silent.
+    """
+    ms = sr / 1000.0
+    lo = onset + round(float(hold_end_ms - RELEASE_LOOKBACK_MS) * ms)
+    mid = onset + round(float(hold_end_ms) * ms)
+    hi = onset + round(float(rel_end_ms + RELEASE_LOOKAHEAD_MS) * ms)
+    lo, mid, hi = max(lo, 0), min(max(mid, 0), len(x)), min(hi, len(x))
+    if mid - lo < 2 or hi - mid < 2:
+        return float("nan")
+    a = np.abs(x[lo:hi])
+    level = float(a[: mid - lo].max())
+    if level <= 0.0:
+        return float("nan")
+    loud = np.nonzero(a >= level * 10 ** (-(HOLD_DROP_DB + RELEASE_DROP_DB) / 20))[0]
+    end = int(loud[-1]) + 1
+    start = np.nonzero(a[:end] >= level * 10 ** (-HOLD_DROP_DB / 20))[0]
+    return float(max(end - int(start[-1]), 1) / ms)
 
 
 def _kneedle(t: np.ndarray, y: np.ndarray) -> float:
@@ -393,19 +485,35 @@ def _zero_crossings(y: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     return (idx + frac) * 1000.0 / sr, np.where(step > 0, 1.0, -1.0)
 
 
+def _pattern_columns(direction: np.ndarray, period: int) -> list[np.ndarray]:
+    """Offset columns of a crossing pattern that repeats every ``period`` crossings.
+
+    A constant and the rising/falling sign span the offsets of a pattern of period 2 (crossings
+    alternate in direction); each further index ``j`` of a longer period adds the indicator of
+    ``k mod period == j``.
+    """
+    k = np.arange(len(direction))
+    return [np.ones_like(direction), direction] + [
+        (k % period == j).astype(np.float64) for j in range(2, period)
+    ]
+
+
 def _phase_kink_sse(
-    t: np.ndarray, direction: np.ndarray, grid: np.ndarray, order: int, scale_ms: float
+    t: np.ndarray, direction: np.ndarray, grid: np.ndarray, order: int, scale_ms: float, period: int = 2
 ) -> tuple[np.ndarray, float]:
     """Squared phase error of the "sweep until T, steady after" model for each ``T`` in ``grid``.
 
-    Successive zero crossings are half a cycle apart, so crossing ``k`` has phase ``k * pi``
-    whatever the waveform and its level. A steady tone is a straight line in time; a sweep that
-    ends at ``T`` adds a smooth term in ``h = max(T - t, 0)`` that starts with ``h ** 2`` (the
-    frequency is continuous, its slope is not). A rising/falling offset absorbs an asymmetric
-    waveform. Returns the error per candidate and the error of the straight line alone.
+    Successive zero crossings of a sine are half a cycle apart, so crossing ``k`` has phase
+    ``k * pi`` whatever its level. A steady tone is a straight line in time; a sweep that ends at
+    ``T`` adds a smooth term in ``h = max(T - t, 0)`` that starts with ``h ** 2`` (the frequency is
+    continuous, its slope is not). A body of fixed shape crosses zero at the same points of every
+    cycle, so its crossings are a pattern that repeats every ``period`` crossings (2 for a body
+    with two crossings per cycle, 4 when a louder second harmonic adds two more): one offset per
+    position in the pattern absorbs the uneven spacing (see :func:`_pattern_columns`). Returns the
+    error per candidate and the error of the straight line alone.
     """
     phase = np.pi * np.arange(len(t))
-    base = np.column_stack([np.ones_like(t), t / scale_ms, direction])
+    base = np.column_stack([t / scale_ms, *_pattern_columns(direction, period)])
     coef, *_ = np.linalg.lstsq(base, phase, rcond=None)
     sse_line = float(np.sum((phase - base @ coef) ** 2))
     sse = np.empty(len(grid))
@@ -425,6 +533,7 @@ class SweepEnd(NamedTuple):
     fit_rms_rad: float
     clear: bool
     width_ms: float = float("nan")
+    settle_ms: float = float("nan")
 
 
 def sweep_end(x: np.ndarray, sr: int, onset: int, t_lo_ms: float, t_hi_ms: float) -> SweepEnd:
@@ -454,6 +563,12 @@ def sweep_end(x: np.ndarray, sr: int, onset: int, t_lo_ms: float, t_hi_ms: float
     of the noise floor. It needs a kink three times as large, because the ringing of the filter
     after the onset bends the phase of a steady tone by up to 0.015 rad.
 
+    Each view is read as a crossing pattern of 2 per cycle first, then of 4 and 6 (a louder second
+    or third harmonic, see :func:`_phase_kink_sse`), the longer ones only on crossings that do not
+    already repeat every 2. When no answer is clear, ``settle_ms`` carries the time the track
+    settles within one semitone of its end (see :func:`settle_time`), from the shortest pattern
+    and first view that hold.
+
     Parameters
     ----------
     x : np.ndarray
@@ -472,29 +587,133 @@ def sweep_end(x: np.ndarray, sr: int, onset: int, t_lo_ms: float, t_hi_ms: float
         against a smooth curve with the same number of terms (0 for a steady tone, 0 or less for a
         sweep that is still running at the end of the range); ``fit_rms_rad``: the RMS error left;
         ``width_ms``: how far from the answer a break can lie and still fit within 3 sigma;
-        ``clear``: whether the answer counts. The time is NaN (clarity 0, not clear) when there
-        are too few crossings.
+        ``clear``: whether the answer counts; ``settle_ms``: see above (NaN when clear). The time
+        is NaN (clarity 0, not clear) when there are too few crossings.
     """
     best = SweepEnd(float("nan"), 0.0, float("nan"), False)
     seg = np.asarray(x[onset : onset + int((t_hi_ms + 30.0) * sr / 1000)], dtype=np.float64)
     if len(seg) < int(0.05 * sr) or not np.any(seg):
         return best
-    for body, min_clarity, t_end_ms in _sweep_views(seg, sr, t_lo_ms, t_hi_ms):
-        t, direction = _zero_crossings(body, sr)
-        keep = (t >= t_lo_ms) & (t <= t_end_ms)
-        if keep.sum() > t_end_ms - t_lo_ms:
-            continue  # more than 500 crossings per second on average: not the track of a kick body
-        when, clarity, fit_rms, track_rms, width = _fit_sweep_end(t[keep], direction[keep])
-        clear = _is_clear(when, clarity, fit_rms, min_clarity) and width <= SWEEP_MAX_WIDTH_MS
-        found = SweepEnd(when, clarity, fit_rms, clear, width)
-        # clean near the answer and over the whole range: a glitch elsewhere (a pair of crossings
-        # added by noise or by the ringing of a resampler) sends the coarse scan to the wrong place
-        raw_is_clean = body is seg and np.isfinite(when) and max(fit_rms, track_rms) <= SWEEP_CLEAR_RAD
-        if found.clear or raw_is_clean:
-            return found
-        if np.isfinite(when) and (not np.isfinite(best.time_ms) or fit_rms < best.fit_rms_rad):
-            best = found
-    return best
+    best_period, settle = SWEEP_PERIODS[0], float("nan")
+    for period in SWEEP_PERIODS:
+        for body, min_clarity, t_end_ms in _sweep_views(seg, sr, t_lo_ms, t_hi_ms, period):
+            t, direction = _zero_crossings(body, sr)
+            keep = (t >= t_lo_ms) & (t <= t_end_ms)
+            if keep.sum() > t_end_ms - t_lo_ms:
+                continue  # more than 500 crossings per second on average: not the track of a kick body
+            tk, dk = t[keep], direction[keep]
+            if period > 2 and pattern_holds(tk, dk, 2):
+                continue  # these crossings already repeat every 2: a longer pattern adds only terms
+            when, clarity, fit_rms, track_rms, width = _fit_sweep_end(tk, dk, period)
+            clear = _is_clear(when, clarity, fit_rms, min_clarity) and width <= SWEEP_MAX_WIDTH_MS
+            # a stray pair of crossings shifts a longer pattern by half its length (a pattern of 2
+            # stays aligned), and the sweep terms near the answer can absorb that: the whole track
+            # must fit
+            clear = clear and (period == 2 or track_rms <= SWEEP_FIT_RAD)
+            # clean near the answer and over the whole range: a glitch elsewhere (a pair of crossings
+            # added by noise or by the ringing of a resampler) sends the coarse scan to the wrong place
+            clean = np.isfinite(when) and max(fit_rms, track_rms) <= SWEEP_CLEAR_RAD
+            if not clear and not np.isfinite(settle):
+                settle = settle_time(tk, dk, period)  # the shortest pattern and first view that hold
+            found = SweepEnd(when, clarity, fit_rms, clear, width)
+            if found.clear:
+                return found
+            if body is seg and clean:
+                return found._replace(settle_ms=settle)
+            # a longer pattern has more offsets and always fits a little better: it must halve the error
+            gain = 1.0 if period == best_period else SWEEP_PERIOD_GAIN
+            if np.isfinite(when) and (not np.isfinite(best.time_ms) or fit_rms < gain * best.fit_rms_rad):
+                best, best_period = found, period
+    return best._replace(settle_ms=settle)
+
+
+def _end_pattern_rms(t: np.ndarray, direction: np.ndarray, period: int) -> float:
+    """RMS phase error of a slowly gliding tone with a crossing pattern of ``period`` on ``t``.
+
+    Fitted on the crossings of the last 120 ms: offset per pattern position, slope and curvature.
+    A body whose pattern is longer than ``period`` leaves a large error (0.36 rad for a second
+    harmonic 6 dB above the fundamental read with a pattern of 2), the right one about none.
+    """
+    if len(t) == 0:
+        return float("inf")
+    end = t >= t[-1] - 2.0 * SETTLE_END_MS
+    if end.sum() < 2 * period + 4:
+        return float("inf")
+    te = t[end] - t[end].mean()
+    basis = np.column_stack([te, te**2, *_pattern_columns(direction[end], period)])
+    phase = np.pi * np.arange(int(end.sum()))
+    coef, *_ = np.linalg.lstsq(basis, phase, rcond=None)
+    return float(np.sqrt(np.mean((phase - basis @ coef) ** 2)))
+
+
+def pattern_holds(t: np.ndarray, direction: np.ndarray, period: int) -> bool:
+    """Whether the crossings at the end of a track repeat every ``period`` (D-274).
+
+    A wrong pattern leaves a phase error of 0.2 to 0.4 rad that a pattern twice as long removes
+    (0.36 rad to none for a second harmonic 6 dB above the fundamental read with a pattern of 2).
+    Noise jitters the crossings of a quiet tail by a few hundredths of a radian, and a longer
+    pattern does not remove that. So a pattern holds when its error is at most 0.03 rad, or at most
+    0.1 rad and not halved by the pattern of twice its length.
+    """
+    rms = _end_pattern_rms(t, direction, period)
+    if rms <= SETTLE_PATTERN_RAD:
+        return True
+    return bool(rms <= SWEEP_FIT_RAD and rms < _end_pattern_rms(t, direction, 2 * period) / SWEEP_PERIOD_GAIN)
+
+
+def settle_time(t: np.ndarray, direction: np.ndarray, period: int) -> float:
+    """Time at which a falling crossing track settles within one semitone of its end.
+
+    A body of fixed shape repeats its crossing pattern every ``period`` crossings, so the time one
+    pattern takes is a whole number of cycles whatever the shape, and its ratio to the same span at
+    the end of the track is the ratio of the frequencies. The end frequency is the median over the
+    last 60 ms; the spans are median-filtered over three patterns. The settle time is where the
+    frequency last comes down through one semitone above the end (interpolated between pattern
+    centres), as ``pitch_settle_ms`` defines it for the pitch track. This is the boundary of a
+    sweep that ends without a kink (an exponential fall), which :func:`sweep_end` cannot place; it
+    needs no level and so does not move with a tremolo.
+
+    The track is only used when ``period`` is its pattern (see :func:`pattern_holds`) and when it
+    has no stray crossing: a pair of crossings added by noise cuts the spans
+    that contain it by a fraction of a cycle, while a sweep changes them smoothly, so no span may
+    differ from the running median of its neighbours by more than 10 percent.
+
+    Parameters
+    ----------
+    t : np.ndarray
+        Crossing times in ms (ascending).
+    direction : np.ndarray
+        Their directions (+1 rising, -1 falling).
+    period : int
+        Crossings per repeat of the pattern.
+
+    Returns
+    -------
+    float
+        Settle time in ms, or NaN when the track is not clean, falls by less than two semitones,
+        does not start above that, or has not settled 60 ms before its end.
+    """
+    if len(t) < 3 * period + 3 or not pattern_holds(t, direction, period):
+        return float("nan")
+    raw = t[period:] - t[:-period]
+    mid = 0.5 * (t[period:] + t[:-period])
+    if not np.all(raw > 0):
+        return float("nan")
+    span = median_filter(raw, size=3 * period, mode="nearest")
+    if np.abs(np.log(raw / span)).max() > SETTLE_STRAY_REL:
+        return float("nan")
+    end = mid >= mid[-1] - SETTLE_END_MS
+    if end.sum() < 3:
+        return float("nan")
+    semis = 12.0 * np.log2(np.median(span[end]) / span)
+    if semis[0] < SETTLE_MIN_DROP:
+        return float("nan")
+    above = np.nonzero(semis > SETTLE_SEMITONES)[0]
+    i = int(above[-1])
+    if i + 1 >= len(mid) or mid[i + 1] > mid[-1] - SETTLE_END_MS:
+        return float("nan")
+    frac = (semis[i] - SETTLE_SEMITONES) / (semis[i] - semis[i + 1])
+    return float(mid[i] + frac * (mid[i + 1] - mid[i]))
 
 
 def _tail_offset(seg: np.ndarray, sr: int) -> float:
@@ -549,7 +768,7 @@ def hard_limit(y: np.ndarray) -> np.ndarray:
     return out
 
 
-def limited_track(y: np.ndarray, sr: int) -> np.ndarray:
+def limited_track(y: np.ndarray, sr: int, cutoff_hz: float = SWEEP_BAND_HZ[1]) -> np.ndarray:
     """``y`` hard-limited (see :func:`hard_limit`), then low-passed at 300 Hz with zero phase.
 
     The limited signal is padded with silence, not with a mirror image of itself, so the filter
@@ -561,6 +780,9 @@ def limited_track(y: np.ndarray, sr: int) -> np.ndarray:
         Body of the kick (finite samples).
     sr : int
         Sample rate in Hz.
+    cutoff_hz : float
+        Low-pass corner. A body with four crossings per cycle needs its second harmonic, so
+        :func:`sweep_end` raises the corner with the length of the crossing pattern.
 
     Returns
     -------
@@ -571,7 +793,7 @@ def limited_track(y: np.ndarray, sr: int) -> np.ndarray:
     if len(y) == 0:
         return np.zeros(0)
     pad = int(SWEEP_CAPTURE_WIN_MS * sr / 1000)
-    low = butter(4, SWEEP_BAND_HZ[1], btype="low", fs=sr, output="sos")
+    low = butter(4, min(cutoff_hz, 0.45 * sr), btype="low", fs=sr, output="sos")
     return sosfiltfilt(low, np.pad(hard_limit(y), pad), padtype=None)[pad:-pad]
 
 
@@ -608,13 +830,13 @@ def capture_end_ms(track: np.ndarray, sr: int, t_lo_ms: float, t_hi_ms: float) -
 
 
 def _sweep_views(
-    seg: np.ndarray, sr: int, t_lo_ms: float, t_hi_ms: float
+    seg: np.ndarray, sr: int, t_lo_ms: float, t_hi_ms: float, period: int = 2
 ) -> Iterator[tuple[np.ndarray, float, float]]:
     """Versions of the body tried in turn by :func:`sweep_end`: ``(body, clarity needed, range end)``.
 
     The raw body; the body centred on :func:`_tail_offset` when that offset is not negligible;
     the :func:`limited_track` of the (centred) body, over the range in which a tone holds the
-    limiter (see :func:`capture_end_ms`).
+    limiter (see :func:`capture_end_ms`), low-passed at 300 Hz times half the pattern length.
     """
     yield seg, SWEEP_CLEAR_RAD, t_hi_ms
     offset = _tail_offset(seg, sr)
@@ -622,7 +844,7 @@ def _sweep_views(
     if abs(offset) > DC_FLAT_REL * np.abs(seg).max():
         centred = seg - offset
         yield centred, SWEEP_CLEAR_RAD, t_hi_ms
-    track = limited_track(centred, sr)
+    track = limited_track(centred, sr, SWEEP_BAND_HZ[1] * period / 2)
     yield track, SWEEP_CLEAR_FILTERED_RAD, capture_end_ms(track, sr, t_lo_ms, t_hi_ms)
 
 
@@ -638,7 +860,9 @@ def _is_clear(time_ms: float, clarity_rad: float, fit_rms_rad: float, min_clarit
     return bool(clarity_rad >= max(min_clarity_rad, SWEEP_CLEAR_RATIO * fit_rms_rad))
 
 
-def _fit_sweep_end(t: np.ndarray, direction: np.ndarray) -> tuple[float, float, float, float, float]:
+def _fit_sweep_end(
+    t: np.ndarray, direction: np.ndarray, period: int = 2
+) -> tuple[float, float, float, float, float]:
     """Coarse then fine scan of the kink model.
 
     Returns ``(time_ms, clarity_rad, fit_rms_rad, track_rms_rad, width_ms)``. ``fit_rms_rad`` is
@@ -647,7 +871,11 @@ def _fit_sweep_end(t: np.ndarray, direction: np.ndarray) -> tuple[float, float, 
     the distance from the answer to the furthest break whose squared error is within the 3 sigma
     band of the smallest one (``1 + 9 / degrees of freedom`` times it). With phase noise the
     flexible sweep model fits a break one cycle late nearly as well, and the width is then about
-    a cycle; a clean kink has a width under a millisecond.
+    a cycle; a clean kink has a width under a millisecond. A stray crossing far from the sweep end
+    can send the coarse scan tens of milliseconds away, so a fine answer within 5 ms of an edge of
+    its scan is scanned again around itself (up to three scans); a minimum still on the first or
+    last break has an infinite width: the true minimum lies outside. ``period`` is the length of the
+    crossing pattern (see :func:`_phase_kink_sse`).
     """
     none = (float("nan"), 0.0, float("nan"), float("nan"), float("inf"))
     if len(t) < SWEEP_MIN_CROSSINGS:
@@ -655,24 +883,37 @@ def _fit_sweep_end(t: np.ndarray, direction: np.ndarray) -> tuple[float, float, 
     grid = np.arange(t[3], t[-4], SWEEP_COARSE_STEP_MS)
     if len(grid) == 0:
         return none
-    sse, _ = _phase_kink_sse(t, direction, grid, SWEEP_COARSE_ORDER, 100.0)
+    sse, _ = _phase_kink_sse(t, direction, grid, SWEEP_COARSE_ORDER, 100.0, period)
     coarse = float(grid[int(np.argmin(sse))])
     track_rms = float(np.sqrt(sse.min() / len(t)))
-    local = (t >= coarse - SWEEP_FINE_PRE_MS) & (t <= coarse + SWEEP_FINE_POST_MS)
-    tl, dl = t[local], direction[local]
-    if len(tl) < SWEEP_MIN_CROSSINGS:
-        return none
-    fine = np.arange(max(coarse - SWEEP_FINE_SPAN_MS, tl[2]), min(coarse + SWEEP_FINE_SPAN_MS, tl[-3]), 0.5)
-    if len(fine) == 0:
-        return none
-    sse, _ = _phase_kink_sse(tl, dl, fine, SWEEP_FINE_ORDER, 50.0)
-    k = int(np.argmin(sse))
+    centre = coarse
+    for _ in range(SWEEP_FINE_RECENTRE):
+        local = (t >= centre - SWEEP_FINE_PRE_MS) & (t <= centre + SWEEP_FINE_POST_MS)
+        tl, dl = t[local], direction[local]
+        if len(tl) < SWEEP_MIN_CROSSINGS:
+            return none
+        fine = np.arange(
+            max(centre - SWEEP_FINE_SPAN_MS, tl[2]), min(centre + SWEEP_FINE_SPAN_MS, tl[-3]), 0.5
+        )
+        if len(fine) == 0:
+            return none
+        sse, _ = _phase_kink_sse(tl, dl, fine, SWEEP_FINE_ORDER, 50.0, period)
+        k = int(np.argmin(sse))
+        near_edge = min(fine[k] - fine[0], fine[-1] - fine[k]) < SWEEP_MAX_WIDTH_MS
+        if not near_edge or abs(fine[k] - centre) < 0.5:
+            break
+        centre = float(fine[k])  # the coarse scan was misled: scan again around the fine answer (D-274)
     fit_rms = float(np.sqrt(sse[k] / len(tl)))
-    dof = max(len(tl) - (4 + SWEEP_FINE_ORDER), 1)  # offset, slope, direction, sweep terms and the break
+    # pattern offsets, slope, sweep terms and the break
+    dof = max(len(tl) - (2 + period + SWEEP_FINE_ORDER), 1)
     width = float(np.abs(fine[sse <= sse[k] * (1.0 + SWEEP_BAND_F / dof)] - fine[k]).max())
+    if k in (0, len(fine) - 1):
+        width = float("inf")  # the minimum lies beyond the fine scan: the coarse scan was misled (D-272)
     # the same number of terms without a kink: a sweep that is still running, or a steady tone
     u = (tl - tl.mean()) / 50.0
-    smooth = np.column_stack([np.ones_like(u), u, dl] + [u**p for p in range(2, 2 + SWEEP_FINE_ORDER)])
+    smooth = np.column_stack(
+        [u, *_pattern_columns(dl, period)] + [u**p for p in range(2, 2 + SWEEP_FINE_ORDER)]
+    )
     phase = np.pi * np.arange(len(tl))
     coef, *_ = np.linalg.lstsq(smooth, phase, rcond=None)
     smooth_rms = float(np.sqrt(np.mean((phase - smooth @ coef) ** 2)))
@@ -689,7 +930,9 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     a clear sweep end it is the envelope corner when it has a clear one: a level drop of at least
     0.5 dB (the end of a gated punch layer, see :func:`level_drop`) or else a decay that slows down
     (broken-stick fit on a 1 ms grid, see :func:`_broken_stick`), within the first 60 % of the
-    analysed range. Without either it averages the flux criterion (smoothed flux stays
+    analysed range. Without either, a sweep that falls without a kink ends where its crossing track
+    settles within one semitone (see :func:`settle_time`; a fitted break up to 1.1 times that time
+    is taken instead). Without any of these it averages the flux criterion (smoothed flux stays
     below 15 % of its maximum) and the Kneedle knee, or takes the earlier of the two when they are
     more than 40 ms apart.
 
@@ -715,7 +958,10 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     fpk = int(np.argmax(np.where(early, flux, -1)))
     below = np.nonzero((flux < TOK_FLUX_REL * flux[fpk]) & (np.arange(len(flux)) > fpk) & (flux_t > 0))[0]
     attack_ms = float(np.clip(flux_t[below[0]] if len(below) else TOK_MAX_MS, TOK_MIN_MS, TOK_MAX_MS))
-    tok_ms, tok_contrast = _tok(x, sr, onset)
+    tok = _tok(x, sr, onset)
+    # the boundary search starts after the tok of the 12 dB rule, as before D-277: the boundary
+    # grid was accepted with it, and on real kicks the adaptive end moved 51 of 198 boundaries
+    tok_ms = tok.split_ms
 
     lim = min(BOUNDARY_MAX_MS, useful_ms)
     hop5 = int(5 * ms)
@@ -750,20 +996,31 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     step_t, step_env, share = drop_envelope(x, sr, onset)
     step_sel = (step_t >= max(KNEE_STEP_MIN_MS, tok_ms + KNEE_STEP_WIN_MS / 2)) & (step_t <= lim)
     drop_t, drop_db, drop_rms = level_drop(step_t[step_sel], step_env[step_sel], share, KNEE_MAX_REL * lim)
+    knee_source = "knee"
     if is_clear_drop(drop_db, drop_rms):
         b_knee, knee_clarity = drop_t, max(knee_clarity, KNEE_CLEAR_DB)  # a drop is the sharper corner
+        knee_source = "level_drop"
     sweep = sweep_end(x, sr, onset, tok_ms + SWEEP_MARGIN_MS, lim)
     if sweep.clear:
-        combined = sweep.time_ms  # the sweep end does not depend on how large the level change is
+        combined, source = sweep.time_ms, "sweep_end"  # does not depend on the size of the level change
     elif knee_clarity >= KNEE_CLEAR_DB:
-        combined = b_knee  # a clear envelope corner beats a flux that is blind to a low pitch sweep ending
+        # a clear envelope corner beats a flux that is blind to a low pitch sweep ending
+        combined, source = b_knee, knee_source
+    elif np.isfinite(sweep.settle_ms):
+        # a sweep that is not clear: an exponential fall has no kink and its fitted break lands at
+        # 1.2 times the settle time or later; a ramp whose kink noise has blurred ends just after
+        # its settle time (a fall of D semitones linear in semitones: D / (D - 1) times it)
+        near = sweep.settle_ms <= sweep.time_ms <= SETTLE_KINK_RATIO * sweep.settle_ms
+        combined, source = (sweep.time_ms if near else sweep.settle_ms), "settle"
     elif abs(b_flux - b_knee) <= BOUNDARY_AGREE_MS:
-        combined = 0.5 * (b_flux + b_knee)
+        combined, source = 0.5 * (b_flux + b_knee), "flux_knee"
     else:
-        combined = min(b_flux, b_knee)
+        combined, source = min(b_flux, b_knee), "flux_knee"
     boundary = float(np.clip(combined, tok_ms, max(tok_ms, useful_ms)))
 
-    tail = (env_t >= boundary) & (env_t <= useful_ms)
+    # the gate is read on the tail, and on at least the last GATE_MIN_TAIL_MS when the boundary
+    # lands on the cut itself (a kick with no hold after its sweep, D-278)
+    tail = (env_t >= min(boundary, useful_ms - GATE_MIN_TAIL_MS)) & (env_t <= useful_ms)
     hold_ms = release_ms = 0.0
     slope = 0.0
     r2 = float("nan")
@@ -780,6 +1037,10 @@ def segment(x: np.ndarray, sr: int) -> Segments:
         drop = (tmax - HOLD_DROP_DB) - (te[after[0]] if len(after) else te[-1])
         release_ms = float(max(rel_end - hold_end, 5.0))
         slope = float(max(drop, 0.0) / release_ms)
+        fine = release_from_samples(x, sr, onset, hold_end, rel_end)
+        if np.isfinite(fine):
+            release_ms = fine  # the 10 ms frames cap the slope near 1 dB/ms (D-278)
+            slope = (RELEASE_DROP_DB) / release_ms
         if truncated:
             slope = max(slope, HARD_CUT_DB_PER_MS * 10)
         fit_t, fit_e = tt[imax:], te[imax:]
@@ -798,12 +1059,16 @@ def segment(x: np.ndarray, sr: int) -> Segments:
     return Segments(
         onset=onset,
         peak_db=peak_db,
-        tok_ms=tok_ms,
-        tok_contrast_db=tok_contrast,
+        tok_ms=tok.ms,
+        tok_contrast_db=tok.contrast_db,
+        tok_step_db=tok.step_db,
+        tok_status=tok.status,
+        tok_region_ms=tok.region_ms,
         attack_ms=attack_ms,
         boundary_ms=boundary,
         boundary_flux_ms=b_flux,
         boundary_knee_ms=b_knee,
+        boundary_source=source,
         useful_ms=useful_ms,
         hold_ms=hold_ms,
         release_ms=release_ms,

@@ -1,13 +1,35 @@
-"""Shared fixtures: synthetic libraries and a private-dir layout inside ``tmp_path``."""
+"""Shared fixtures: synthetic libraries and a private-dir layout inside ``tmp_path``.
+
+Tests marked ``slow`` (full probe grids, minutes of run time) run only with ``KICKLAB_RUN_SLOW=1``;
+each slow grid has a representative subset in the default run.
+"""
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pytest
 import soundfile as sf
+
+RUN_SLOW_ENV = "KICKLAB_RUN_SLOW"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register the ``slow`` marker."""
+    config.addinivalue_line("markers", f"slow: full probe grid, runs only with {RUN_SLOW_ENV}=1")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Leave ``slow`` tests out of the default run unless ``KICKLAB_RUN_SLOW=1``."""
+    if os.environ.get(RUN_SLOW_ENV) == "1":
+        return
+    wait = pytest.mark.skip(reason=f"slow grid: set {RUN_SLOW_ENV}=1 to run it")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(wait)
 
 
 def write_wav(
