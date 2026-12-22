@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "reverb_fdn_long",
+    "style": "kloenk",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Reverb A (FDN) on the bus, decay 10 s, 80 percent wet, 0.5 s kick: the tail outlives voice.length."
   },
   "macros": [],

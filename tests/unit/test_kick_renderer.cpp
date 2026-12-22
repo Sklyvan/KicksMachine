@@ -1,5 +1,6 @@
 #include "engine/KickRenderer.h"
 #include "AllocCounter.h"
+#include "GoldenHarness.h"
 #include "TestUtils.h"
 #include "dsp/Loudness.h"
 #include "dsp/TruePeak.h"
@@ -1261,6 +1262,64 @@ TEST_CASE("the reference render of the default preset matches its golden file", 
                                                          << "; expected on another C library or compiler); worst sample difference " << worst);
         }
     }
+}
+
+// ---- the same golden file through the shared harness (P1-HAR-001, D-284, D-285) ----
+// The comparison rules (hash first, the tolerance on another platform only, NaN fails, structure exact)
+// live in tests/GoldenHarness.h; the threshold lives in tests/golden/tolerances.json. The case above stays
+// as it is; this one proves the harness reads the same file to the same verdict, and a control shows it can fail.
+TEST_CASE("the reference render golden compares through the shared harness", "[p1-har-001][p1-eng-004][golden][fast]") {
+    namespace g = km::test::golden;
+    using namespace re4;
+    const g::Tolerances tolerances = g::loadTolerancesFile(std::string(KM_GOLDEN_DIR) + "/tolerances.json");
+    INFO("tolerances: " << tolerances.error);
+    REQUIRE(tolerances.ok);
+    const g::Tolerance tol = tolerances.forFile("reference_renderer_default.json");
+    CHECK(tol.maxAbs <= static_cast<double>(kGoldenTolerance)); // never looser than the constant it replaces
+
+    std::vector<g::Render> renders;
+    for (const auto& c : kGolden) {
+        const Got x = goldenRender(c);
+        REQUIRE(x.ok);
+        g::Render r;
+        r.name = c.name;
+        r.rate = static_cast<double>(goldenCombo(c).sampleRate);
+        r.latency = static_cast<std::int64_t>(x.r.latencySamples);
+        r.stride = kGoldenStride;
+        r.samples = x.x;
+        renders.push_back(std::move(r));
+    }
+    g::GoldenFile file;
+    REQUIRE(g::readGoldenFile(goldenPath(), file).empty());
+    const std::string tag = g::platformTag();
+    const bool sameBuild = file.platform == tag; // this machine made the file (windows-x64-clang), or it did not
+
+    const g::Verdict v = g::compareGolden(goldenPath(), renders, tag, tol);
+    INFO("verdict " << g::statusName(v.status) << ": " << v.message);
+    REQUIRE(v.cases.size() == kGolden.size());
+    if (sameBuild) {
+        CHECK(v.status == g::Status::Match); // bit for bit on the generating platform
+    } else {
+        CHECK(v.passed()); // Match, or ToleranceOnly (reported as a WARN) on another C library or compiler
+        if (v.status == g::Status::ToleranceOnly) WARN("golden hash differs on " << tag << " (file: " << file.platform << "): " << v.message);
+    }
+
+    // Controls: the harness can fail. A 1e-6 change at a stride sample.
+    auto edited = renders;
+    edited[0].samples[10 * kGoldenStride] += 1e-6f;
+    const g::Verdict small = g::compareGolden(goldenPath(), edited, tag, tol);
+    INFO("small change: " << g::statusName(small.status) << " " << small.message);
+    CHECK(small.status == (sameBuild ? g::Status::SameBuildMismatch : g::Status::ToleranceOnly));
+    // A change outside the tolerance fails on any platform.
+    edited = renders;
+    edited[1].samples[3 * kGoldenStride] += 0.01f;
+    const g::Verdict big = g::compareGolden(goldenPath(), edited, tag, tol);
+    CHECK(!big.passed());
+    CHECK(big.status == (sameBuild ? g::Status::SameBuildMismatch : g::Status::OutOfTolerance));
+    // A render of another length is a different case, not a tolerance question.
+    edited = renders;
+    edited[2].samples.pop_back();
+    CHECK(g::compareGolden(goldenPath(), edited, tag, tol).status == g::Status::StructureMismatch);
 }
 
 // ---- budget: BRIEF 9b, background reference render of a 2 s kick under 150 ms ----

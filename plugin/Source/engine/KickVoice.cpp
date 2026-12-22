@@ -76,7 +76,25 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
         c.hq = false;
         c.graph.prepare(sampleRate_, sub, quality_);
         c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, pid::kOutDcHz)));
+        c.band.prepare(sampleRate_, sub);
+        c.post.prepare(sampleRate_, sub);
         c.hitHist.assign(kHitHistory, 0.0f);
+    }
+    // D-313: the latency ceiling of the clipper path. Live modes: the slowest tier the live policy
+    // can pick (Eco 2x, Live 4x, LiveHq 8x), so the figure is the same for every mode and drive.
+    // Reference: its own FIR path. Measured on prepared stages (off the audio thread).
+    {
+        double slowest = 0.0;
+        if (quality_ == dsp::RenderQuality::Reference) {
+            slowest = cores_[0].clipMain.latencyExact();
+        } else {
+            for (const auto q : {dsp::RenderQuality::Eco, dsp::RenderQuality::Live, dsp::RenderQuality::LiveHq}) {
+                ClipChain probe;
+                probe.prepare(sampleRate_, sub, q);
+                slowest = std::max(slowest, probe.latencyExact());
+            }
+        }
+        reportedLatency_ = static_cast<int>(std::ceil(slowest + clipPathExtraLatency()));
     }
     endFadeSamples_ = std::max(1.0, kEndFadeSeconds * sampleRate_);
     fadeBuf_.assign(static_cast<std::size_t>(std::ceil(kMaxDeclickSeconds * sampleRate_)) + 1, 0.0f);
@@ -100,6 +118,9 @@ void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     c.graph.reset();
     c.graphOn = false;
     c.dc.reset();
+    c.band.reset();
+    c.post.reset();
+    c.zeroX1 = c.zeroY1 = 0.0;
     c.fracX1 = c.fracY1 = 0.0f;
     c.active = false;
     c.fade = Core::Fade::Steady;
@@ -384,6 +405,9 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     c.hq = usesHqSwitch(quality_) && c.clipMain.liveQuality(static_cast<double>(c.busLevel)) == dsp::RenderQuality::LiveHq;
     auto& clip = c.clip();
     clip.reset();
+    c.band.reset();
+    c.post.reset();
+    c.zeroX1 = c.zeroY1 = 0.0;
     c.playbackGain = velocityGain(velocity, p.get(pid::kVelGainDepth)) * dbToGain(p.get(pid::kMasterGain));
     playbackGain_ = c.playbackGain;
 
@@ -394,7 +418,8 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
 
     // Latency compensation: drop whole samples and top a fractional IIR latency up to the next
     // whole sample with a Thiran allpass (delay d in [0.5, 1.5), its best-conditioned range).
-    // The layer graph (configured above) adds its latency to the clipper's.
+    // The layer graph (configured above) adds its latency to the clipper's, and the band-limit in
+    // front of the clipper adds its DC delay (D-310).
     const bool graphOn = c.graphOn;
     const double graphLatency = graphOn ? c.graph.latency() : 0.0;
     c.graphHold = graphOn ? static_cast<std::int64_t>(c.graph.holdSamples()) : 0;
@@ -403,7 +428,8 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     c.fracOn = false;
     c.fracX1 = c.fracY1 = 0.0f;
     if (c.clipOn || graphLatency > 0.0) {
-        const double latency = (c.clipOn ? clip.latencyExact() : 0.0) + graphLatency;
+        const double latency =
+            (c.clipOn ? clip.latencyExact() + clipPathExtraLatency() : 0.0) + graphLatency;
         const double whole = std::round(latency);
         if (std::abs(latency - whole) < 1e-6) {
             drop = static_cast<std::size_t>(whole);
@@ -583,9 +609,32 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
         for (std::size_t i = 0; i < n; ++i) pk = std::max(pk, std::abs(out[i]));
         graphLoud = pk > kGraphHoldFloor;
     }
-    // DC blocker before the final clipper (BRIEF 6.3): the clipper then bounds the output to the ceiling.
+    // DC blocker before the final clipper (BRIEF 6.3): the clipper then bounds the output to the
+    // ceiling. The band-limit between them keeps the oversampler's transition band empty (D-310).
     c.dc.process(out, n);
-    if (c.clipOn) c.clip().process(out, n);
+    if (c.clipOn) {
+        c.band.process(out, n);
+        c.clip().process(out, n);
+        // After the clipper (D-356): the clipper's own floor above 0.4167 fs goes too. Reference:
+        // the same band-limit again (its FIR + ADAA2 path leaves a broadband floor 80 dB under a
+        // quiet signal). Live tiers: a Nyquist zero, which keeps the live latency ceiling (D-313).
+        if (quality_ == dsp::RenderQuality::Reference) {
+            c.post.process(out, n);
+        } else {
+            constexpr double r = kNyquistZeroPole, k = 0.5 * (1.0 + kNyquistZeroPole);
+            double x1 = c.zeroX1, y1 = c.zeroY1;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double x = static_cast<double>(out[i]);
+                double y = k * (x + x1) - r * y1;
+                if (y < 1e-30 && y > -1e-30) y = 0.0; // the pole rings at Nyquist: no denormal tail
+                x1 = x;
+                y1 = y;
+                out[i] = static_cast<float>(y);
+            }
+            c.zeroX1 = x1;
+            c.zeroY1 = y1;
+        }
+    }
     {
         if (c.fracOn) {
             const float a = c.fracA;

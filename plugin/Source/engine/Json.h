@@ -71,8 +71,15 @@ struct ParseResult {
     std::size_t offset = 0; ///< byte offset of the error
 };
 
+struct ParseOptions {
+    /// Refuse an object that holds a key twice (strict files: golden tolerances, render batch lists).
+    /// Off by default: presets stay tolerant, the last value wins on lookup.
+    bool rejectDuplicateKeys = false;
+};
+
 /// Parses `text` into `out`. On failure `out` is left null.
 ParseResult parse(std::string_view text, Value& out);
+ParseResult parse(std::string_view text, Value& out, const ParseOptions& options);
 
 /// Canonical text with a trailing newline.
 std::string write(const Value& v);

@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "effects_all_on",
+    "style": "color",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Flanger, ring modulator, disperser, phaser, resonator and both reverbs on at feedback-heavy settings."
   },
   "macros": [],

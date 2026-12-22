@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KicksMachine preset",
+  "description": "A committed preset: parameter JSON only (P1-PRE-001, D-287). The structure is checked here; the parameter table (keys, types, ranges, choices, since), the style to family match and the text rules (no paths, file names or audio) are checked by scripts/validate_presets.py against the frozen snapshot tests/golden/param_schema_v<N>.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "schema_version",
+    "metadata",
+    "params"
+  ],
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "kicksmachine.preset"
+    },
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    },
+    "metadata": {
+      "$ref": "#/$defs/metadata"
+    },
+    "params": {
+      "type": "object",
+      "description": "Parameter key to value; keys, types and ranges come from the frozen snapshot. Missing keys take their defaults."
+    },
+    "macros": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/macro"
+      }
+    },
+    "curves": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shpA": {
+          "$ref": "#/$defs/curve"
+        },
+        "shpB": {
+          "$ref": "#/$defs/curve"
+        },
+        "shpC": {
+          "$ref": "#/$defs/curve"
+        },
+        "shpD": {
+          "$ref": "#/$defs/curve"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "style",
+        "family",
+        "verified"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "euphoric",
+            "reversebass",
+            "midintro",
+            "laser",
+            "hardpsy",
+            "screech",
+            "earlyhard",
+            "raw",
+            "gated",
+            "industrial",
+            "kloenk",
+            "zaag",
+            "color",
+            "tonal",
+            "klaplong",
+            "barrel",
+            "gabber",
+            "millennium",
+            "mainstream",
+            "frenchcore",
+            "terrorcore",
+            "crossbreed",
+            "indhardcore",
+            "uptempo",
+            "bounce",
+            "upzaag",
+            "piep",
+            "helicopter",
+            "krach",
+            "microwave",
+            "downtempo",
+            "hardtechno",
+            "revtechno",
+            "schranz",
+            "hardtek",
+            "hardtekk",
+            "jumpstyle"
+          ]
+        },
+        "family": {
+          "type": "string",
+          "enum": [
+            "hardstyle",
+            "rawstyle",
+            "hardcore",
+            "uptempo",
+            "adjacent"
+          ],
+          "description": "Must be the family of the style (x-style-families)."
+        },
+        "verified": {
+          "type": "boolean",
+          "description": "True only after a listening review (docs/LISTENING_TODO.md)."
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "pattern": "^[a-z0-9 _+.-]+$"
+          }
+        }
+      }
+    },
+    "macro": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "targets"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "24 characters: the engine's kMacroNameLength (a longer name is cut when loaded)."
+        },
+        "targets": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/target"
+          }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "param",
+        "from",
+        "to",
+        "curve"
+      ],
+      "properties": {
+        "param": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An automatable, non-macro parameter key."
+        },
+        "from": {
+          "type": "number"
+        },
+        "to": {
+          "type": "number"
+        },
+        "curve": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        }
+      }
+    },
+    "curve": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/point"
+      },
+      "description": "Drawn shaper curve: x non-decreasing (checked by the validator)."
+    },
+    "point": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        {
+          "type": "number",
+          "minimum": -4,
+          "maximum": 4
+        },
+        {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        }
+      ],
+      "items": false
+    }
+  },
+  "x-style-families": {
+    "euphoric": "hardstyle",
+    "reversebass": "hardstyle",
+    "midintro": "hardstyle",
+    "laser": "hardstyle",
+    "hardpsy": "hardstyle",
+    "screech": "hardstyle",
+    "earlyhard": "hardstyle",
+    "raw": "rawstyle",
+    "gated": "rawstyle",
+    "industrial": "rawstyle",
+    "kloenk": "rawstyle",
+    "zaag": "rawstyle",
+    "color": "rawstyle",
+    "tonal": "rawstyle",
+    "klaplong": "rawstyle",
+    "barrel": "rawstyle",
+    "gabber": "hardcore",
+    "millennium": "hardcore",
+    "mainstream": "hardcore",
+    "frenchcore": "hardcore",
+    "terrorcore": "hardcore",
+    "crossbreed": "hardcore",
+    "indhardcore": "hardcore",
+    "uptempo": "uptempo",
+    "bounce": "uptempo",
+    "upzaag": "uptempo",
+    "piep": "uptempo",
+    "helicopter": "uptempo",
+    "krach": "uptempo",
+    "microwave": "uptempo",
+    "downtempo": "uptempo",
+    "hardtechno": "adjacent",
+    "revtechno": "adjacent",
+    "schranz": "adjacent",
+    "hardtek": "adjacent",
+    "hardtekk": "adjacent",
+    "jumpstyle": "adjacent"
+  }
+}
