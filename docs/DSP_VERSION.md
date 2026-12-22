@@ -95,7 +95,11 @@ does not render, so a change confined to one of these passes it and needs a bump
   clip curves are not rendered; the atan and algebraic tables are hashed), the diode at asymmetry 0.5
   (the `setAsymmetry` mapping is not rendered, the reviewer's mutant M3 is equivalent today), the
   inflator at curve 0 and full effect, the wavefolder at softness 0.5, the bitcrusher at 8 bits.
-  Asserted unread, so the case fails when they land.
+  Every shaper group of every kick variant holds Character 0.25 and Bias 0.2, away from the defaults,
+  so a landing with a mapping that keeps today's sound at the default still moves the recorded
+  renders. The coverage case also renders each of the three shaper-type variants (all eleven types)
+  with Character 0.95 and with Bias -0.7 and asserts both equal the recorded render, so it names the
+  slot that landed.
 - Continuous parameters are rendered at one value each per kick variant: code reached only in other
   ranges is not seen, notably the 16x tier above +24.1 dB drive (D-019), sample rates other than
   44.1 and 48 kHz, notes and velocities other than the one of the kicks (note 45, velocity 60, 150
