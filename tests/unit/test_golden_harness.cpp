@@ -785,6 +785,30 @@ TEST_CASE("thresholds are per file: no global constant", "[p1-har-001][fast]") {
     REQUIRE_STATUS(compareGolden(f, {with(base, kProbe, 1.5e-4f)}, kForeign, t.forFile("new_file.json")), Status::OutOfTolerance);
 }
 
+TEST_CASE("compareGolden refuses a hand-built tolerance above the cap: no test can bypass tolerances.json", "[p1-har-001][fast]") {
+    // Review round 1 of PR #49 (D-334): the loader caps max_abs at kToleranceCap, and so does the
+    // comparison itself. A tolerance above the cap (or NaN) is a StructureMismatch on every tag, for an
+    // identical render too: the test is misconfigured, whatever the render.
+    Scratch d;
+    const Render base = makeRender();
+    const fs::path f = v1File(d, {base});
+    const Render off = with(base, kProbe, 3e-4f);
+    // Control: the cap itself is a valid tolerance.
+    REQUIRE_STATUS(cmp(f, {off}, kForeign, kToleranceCap), Status::ToleranceOnly);
+    REQUIRE_STATUS(cmp(f, {base}, kGen, kToleranceCap), Status::Match);
+    for (const double tol : {std::nextafter(kToleranceCap, 1.0), 2e-3, 1.0, std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN()}) {
+        INFO("max_abs " << tol);
+        for (const std::string& tag : {kGen, kForeign})
+            for (const Render& r : {base, off}) {
+                const Verdict v = cmp(f, {r}, tag, tol);
+                REQUIRE_STATUS(v, Status::StructureMismatch);
+                CHECK(!v.passed());
+                CHECK(v.message.find("cap") != std::string::npos);
+            }
+    }
+}
+
 // --------------------------------------------------------------------- writer, reader, structure check
 
 TEST_CASE("the writer and reader round trip v1 and v2 files", "[p1-har-001][fast]") {

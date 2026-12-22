@@ -3,8 +3,9 @@
 // tools/config/preset.schema.json does not exist yet, so the schema cases fail at their first line.
 //
 // Sync: the style table of the schema (x-style-families) equals styles(); the macro limits equal
-// kMaxMacros and kMaxMacroTargets; the curve limits equal kMinCurvePoints and kMaxCurvePoints; the
-// schema version bound is the engine's kParamSchemaVersion. A limit changed in only one place fails here.
+// kMaxMacros, kMaxMacroTargets and kMacroNameLength; the curve limits equal kMinCurvePoints and
+// kMaxCurvePoints; the schema version bound is the engine's kParamSchemaVersion. A limit changed in
+// only one place fails here.
 //
 // Canonical: savePreset output for default values, a full preset (8 macros x 8 targets, 4 curves of 64
 // points, a unicode name) and the starter mapping of every style is written to KM_PRESET_CANONICAL_DIR
@@ -128,13 +129,16 @@ TEST_CASE("the schema's style table equals the engine's styles()", "[p1-pre-001]
 TEST_CASE("the schema's macro and curve limits equal the engine's", "[p1-pre-001][fast]") {
     const json::Value& root = schemaRoot();
 
-    SECTION("macros: at most kMaxMacros, each with at most kMaxMacroTargets targets") {
+    SECTION("macros: at most kMaxMacros, each with at most kMaxMacroTargets targets and a name of at most kMacroNameLength") {
         const json::Value& macros = prop(root, "macros");
         CHECK(integer(macros, "maxItems") == static_cast<std::int64_t>(kMaxMacros));
         const json::Value* items = macros.get("items");
         REQUIRE(items != nullptr);
         const json::Value& targets = prop(*items, "targets");
         CHECK(integer(targets, "maxItems") == static_cast<std::int64_t>(kMaxMacroTargets));
+        // The name cap is the loader's buffer: a longer name would validate and then be cut (D-287).
+        const json::Value& name = prop(*items, "name");
+        CHECK(integer(name, "maxLength") == static_cast<std::int64_t>(kMacroNameLength));
     }
     SECTION("curves: 2 to 64 points in a group") {
         const json::Value& curves = prop(root, "curves");

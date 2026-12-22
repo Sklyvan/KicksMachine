@@ -5,7 +5,8 @@
 // (the types, constants and signatures came first, D-226). The thresholds live in the protected
 // tests/golden/tolerances.json (D-285); only kToleranceCap, the ceiling any entry may reach, lives here.
 //
-// One comparison routine for golden files (compareGolden), in this order, per case:
+// One comparison routine for golden files (compareGolden). A Tolerance whose max_abs is above
+// kToleranceCap (or NaN) is a StructureMismatch before any file is read (D-334). Then, per case:
 //   1. Structure, exact whatever the tag: case count and name, rate, quality, note, length, latency
 //      (every field the file has), decimated sample count == ceil(length / stride), hash is 16
 //      lowercase hex digits, "samples" is an array of finite numbers. Any breach, an unreadable or
@@ -723,6 +724,15 @@ inline std::string validateGoldenFile(const std::filesystem::path& path) {
 inline Verdict compareGolden(const std::filesystem::path& goldenFile, const std::vector<Render>& renders, const std::string& tag,
                              const Tolerance& tolerance) {
     Verdict v;
+    // The cap holds here too, not only in the loader: a hand-built Tolerance cannot bypass
+    // tolerances.json (D-334). NaN fails the comparison as well.
+    if (!(tolerance.maxAbs <= kToleranceCap)) {
+        v.status = Status::StructureMismatch;
+        v.message = goldenFile.filename().string() + ": tolerance max_abs " + std::to_string(tolerance.maxAbs) + " is above the cap " +
+                    std::to_string(kToleranceCap) + " (kToleranceCap)";
+        v.cases = {Status::StructureMismatch};
+        return v;
+    }
     GoldenFile file;
     if (auto e = readGoldenFile(goldenFile, file); !e.empty()) {
         v.status = Status::StructureMismatch;
