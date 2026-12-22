@@ -262,7 +262,7 @@ TEST_CASE("the live path allocates nothing after prepare, with every graph block
 
 TEST_CASE("the phaser of effects_all_on leaves no content below 15 Hz", "[p4-eng-001][fast][live][phaser]") {
     // Bus clipper off, so this reads the phaser's own ringing (resonance 0.95, 12 stages). On main
-    // 0.0724 at F1 and 0.0305 at C2; with the phaser off 0.0118 and 0.0081 (the control).
+    // 0.0752 at F1 and 0.0322 at C2; with the phaser off 0.0082 and 0.0081 (the control).
     const CorpusEntry* e = findEntry("effects_all_on");
     REQUIRE(e != nullptr);
     ParamValues on = e->effective;

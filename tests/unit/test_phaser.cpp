@@ -272,7 +272,7 @@ TEST_CASE("Phaser: no ringing below 15 Hz on the bus of effects_all_on", "[phase
         bus.set(fx(f, eng::pid::kFxEnabled), 0.0f);
     for (int note : {29, 36}) {
         auto x = renderLive(bus, RenderQuality::Live, note, 127, 150.0, 48000.0, 512);
-        const auto low = subsonicPart(x, 48000.0, 25.0);
+        const auto low = subsonicPart(x, 48000.0);
         for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(static_cast<double>(x[i]) - low[i]);
         auto ph = make(48000.0, p.getInt(fx(eng::pid::Fx::Phaser, 4)), p.get(fx(eng::pid::Fx::Phaser, 2)),
                        p.get(fx(eng::pid::Fx::Phaser, 3)), p.get(fx(eng::pid::Fx::Phaser, 6)));
