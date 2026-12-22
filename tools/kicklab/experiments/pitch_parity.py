@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 
 from kicklab import config
+from kicklab.features.pitch import consensus, hz_to_midi
 
 LOG = logging.getLogger("kicklab.pitch_parity")
 
@@ -39,7 +40,7 @@ SAMPLE = 300
 SEED = 361
 WORKERS = 4
 MOVE_CENTS = 50.0
-OCTAVE_CENTS = 50.0  # SHS within this of 1200 cents from the consensus: an octave away
+OCTAVE_CENTS = 50.0  # SHS within this of whole octaves from the reference: an octave error
 # criteria of D-361
 MAX_TAIL_LOSS = 0.01
 MIN_ACCEPTED_MEDIAN = 0.97
@@ -86,7 +87,8 @@ def compare(files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     ----------
     files : sequence of mapping
         One ``{"old": reading, "new": reading, "arbiter_hz": float}`` per file, a reading being
-        ``{"tail_hz", "accepted", "shs_voiced", "shs_octave"}`` (``tail_hz`` NaN: no tail pitch).
+        ``{"tail_hz", "accepted", "shs_voiced", "shs_judged", "shs_octave", "shs_octave_below"}``
+        (``tail_hz`` NaN: no tail pitch; see :func:`reading`).
 
     Returns
     -------
@@ -116,8 +118,11 @@ def compare(files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "arbiter_files": len(pairs),
         "arbiter_cents_old": float(np.median([p[0] for p in pairs])) if pairs else float("nan"),
         "arbiter_cents_new": float(np.median([p[1] for p in pairs])) if pairs else float("nan"),
-        "shs_octave_old": int(sum(f["old"]["shs_octave"] for f in files)),
-        "shs_octave_new": int(sum(f["new"]["shs_octave"] for f in files)),
+        **{
+            f"{key}_{side}": int(sum(f[side][key] for f in files))
+            for key in ("shs_judged", "shs_octave", "shs_octave_below")
+            for side in ("old", "new")
+        },
         "shs_voiced_ratio_median": float(np.median(voiced)) if len(voiced) else 1.0,
     }
     checks = {
@@ -127,7 +132,9 @@ def compare(files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "tail_moved": out["tail_moved_share"] <= MAX_MOVED_SHARE + EPS,
         "arbiter": not pairs
         or out["arbiter_cents_new"] <= out["arbiter_cents_old"] + MAX_ARBITER_GROWTH_CENTS + EPS,
-        "shs_octave": out["shs_octave_new"] <= out["shs_octave_old"],
+        # not measured (no frame where SHS and the reference both exist) is not passed
+        "shs_octave": n == 0
+        or (out["shs_judged_new"] > 0 and out["shs_octave_new"] <= out["shs_octave_old"]),
         "shs_voiced": out["shs_voiced_ratio_median"] >= MIN_VOICED_MEDIAN - EPS,
     }
     out["failed"] = [name for name, ok in checks.items() if not ok]
@@ -164,17 +171,38 @@ def arbiter_hz(x: np.ndarray, sr: int, fmin: float = 30.0, fmax: float = 1000.0)
     return f0 + float(slope) / (2 * np.pi)
 
 
+def reference_midi(result: Any) -> np.ndarray:
+    """What the trackers other than SHS agree on, per frame (MIDI; NaN where they do not).
+
+    ``result.midi`` cannot judge SHS: it only exists where every voiced tracker, SHS included,
+    is within 50 cents. With pYIN and PESTO both have to be voiced and within 50 cents (the
+    value is pYIN's, as in the consensus); without PESTO the reference is pYIN alone.
+    """
+    others = [f for name, f in result.raw.items() if name != "shs"]
+    if len(others) == 1:
+        return hz_to_midi(others[0])
+    return consensus(others, strict_two=False, precise=0)[0]
+
+
 def reading(result: Any) -> dict[str, float]:
-    """The numbers D-361 compares, from a ``PitchResult``."""
+    """The numbers D-361 compares, from a ``PitchResult``.
+
+    ``shs_judged`` counts the frames where SHS is voiced and :func:`reference_midi` exists,
+    ``shs_octave`` those where SHS is one or more octaves from it, ``shs_octave_below`` the part
+    of these where SHS is the lower of the two.
+    """
     shs = result.raw["shs"]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        off = 100.0 * np.abs(69.0 + 12.0 * np.log2(shs / 440.0) - result.midi)
-    octave = np.isfinite(off) & (np.abs(off - 1200.0) <= OCTAVE_CENTS)
+    off = 100.0 * (hz_to_midi(shs) - reference_midi(result))  # signed cents
+    judged = np.isfinite(off)
+    octaves = np.round(np.where(judged, off, 0.0) / 1200.0)
+    octave = (octaves != 0) & (np.abs(np.where(judged, off, 0.0) - 1200.0 * octaves) <= OCTAVE_CENTS)
     return {
         "tail_hz": float(result.features["pitch_tail_hz"]),
         "accepted": int(np.isfinite(result.midi).sum()),
         "shs_voiced": int(np.isfinite(shs).sum()),
+        "shs_judged": int(judged.sum()),
         "shs_octave": int(octave.sum()),
+        "shs_octave_below": int((octave & (octaves < 0)).sum()),
     }
 
 

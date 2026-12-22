@@ -6,9 +6,11 @@ readings. Interface:
 
 * ``compare(files)`` with one mapping per sampled file:
   ``{"old": reading, "new": reading, "arbiter_hz": float}``, a reading being
-  ``{"tail_hz": float (NaN: no tail pitch), "accepted": int, "shs_voiced": int, "shs_octave": int}``.
-  ``shs_octave`` counts SHS frames an octave from the accepted consensus value. It returns counts,
-  ratios, the names of the failed criteria (``failed``) and ``passed``.
+  ``{"tail_hz": float (NaN: no tail pitch), "accepted": int, "shs_voiced": int, "shs_judged": int,
+  "shs_octave": int, "shs_octave_below": int}``. ``shs_octave`` counts SHS frames an octave from
+  what the other trackers agree on. It returns counts, ratios, the names of the failed criteria
+  (``failed``) and ``passed``.
+* ``reading(result)``: that reading from a ``PitchResult``.
 * ``moved_files(files)``: indices of the files whose tail note moved by more than 50 cents (for the
   private listing).
 
@@ -51,6 +53,7 @@ def _files(n: int = N) -> list[dict[str, Any]]:
     for i in range(n):
         hz = 40.0 + i % 30
         reading = {"tail_hz": hz, "accepted": 100, "shs_voiced": 100, "shs_octave": 2}
+        reading |= {"shs_judged": 90, "shs_octave_below": 1}
         out.append({"old": dict(reading), "new": dict(reading), "arbiter_hz": hz})
     return out
 
@@ -68,6 +71,8 @@ def test_identical_readings_pass() -> None:
     assert got["arbiter_cents_old"] == pytest.approx(0.0, abs=1e-9)
     assert got["arbiter_cents_new"] == pytest.approx(0.0, abs=1e-9)
     assert got["shs_octave_old"] == got["shs_octave_new"] == 2 * N
+    assert got["shs_judged_old"] == got["shs_judged_new"] == 90 * N
+    assert got["shs_octave_below_old"] == got["shs_octave_below_new"] == N
     assert got["shs_voiced_ratio_median"] == pytest.approx(1.0)
 
 
@@ -254,3 +259,80 @@ def test_load_old_refuses_a_folder_inside_the_library(tmp_path: Path) -> None:
     with pytest.raises(config.LibraryWriteError):
         _pp().load_old("HEAD", library / "work", library)
     assert _tree(library) == set()
+
+
+# --------------------------------------------------------------------------- SHS against the others
+
+SR = 48000
+
+
+def _result(**raw: list[float]) -> Any:
+    """A ``PitchResult`` whose consensus is what ``track_pitch`` would have accepted."""
+    pt = importlib.import_module("kicklab.features.pitch")
+    values = {name: np.array(f, dtype=np.float64) for name, f in raw.items()}
+    midi = pt.consensus(list(values.values()), strict_two=len(values) < 3, precise=0)[0]
+    n = len(midi)
+    return pt.PitchResult(
+        t_ms=pt.grid(n),
+        midi=midi,
+        confidence=np.ones(n),
+        raw=values,
+        features={"pitch_tail_hz": 50.0},
+    )
+
+
+def test_reading_counts_shs_frames_that_are_octaves_from_the_other_trackers() -> None:
+    #       agree, below, above, two below, 100 cents off, SHS silent, others disagree, pYIN silent
+    pyin = [50.0, 50.0, 50.0, 200.0, 50.0, 50.0, 50.0, NAN]
+    pesto = [50.0, 50.0, 50.0, 200.0, 50.0, 50.0, 60.0, 50.0]
+    shs = [50.0, 25.0, 100.0, 50.0, _shifted(50.0, 100.0), NAN, 25.0, 25.0]
+    got = _pp().reading(_result(pyin=pyin, shs=shs, pesto=pesto))
+    assert got["shs_voiced"] == 7 and got["shs_judged"] == 5
+    assert got["shs_octave"] == 3 and got["shs_octave_below"] == 2
+    assert got["accepted"] >= 1 and got["tail_hz"] == 50.0
+
+
+def test_reading_without_pesto_judges_shs_against_pyin() -> None:
+    got = _pp().reading(_result(pyin=[50.0, 50.0, NAN], shs=[50.0, 25.0, 25.0]))
+    assert got["shs_judged"] == 2 and got["shs_octave"] == got["shs_octave_below"] == 1
+
+
+def test_reading_sees_octave_errors_that_the_consensus_hides() -> None:
+    result = _result(pyin=[50.0] * 10, shs=[25.0] * 10, pesto=[50.0] * 10)
+    assert not np.isfinite(result.midi).any()  # nothing accepted where SHS is an octave off
+    assert _pp().reading(result)["shs_octave"] == 10
+
+
+def test_an_octave_criterion_without_a_judged_frame_fails() -> None:
+    files = _files()
+    for f in files:
+        f["new"]["shs_judged"] = 0
+        f["new"]["shs_octave"] = 0
+    assert _pp().compare(files)["failed"] == ["shs_octave"]
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0])
+def test_shs_forced_an_octave_off_fails_the_check(factor: float, monkeypatch: pytest.MonkeyPatch) -> None:
+    pt = importlib.import_module("kicklab.features.pitch")
+    pp = _pp()
+    t = np.arange(int(0.5 * SR)) / SR
+    x = 0.8 * np.sin(2 * np.pi * 55.0 * t) * np.clip((0.5 - t) / 0.1, 0, 1)
+
+    def track() -> dict[str, float]:
+        return pp.reading(pt.track_pitch(x, SR, 0, len(x), 5.0, 120.0, use_pesto=False))
+
+    good = track()
+    assert good["shs_judged"] > 40 and good["shs_octave"] == 0
+    real = pt.track_shs
+
+    def octave_off(*args: Any) -> tuple[np.ndarray, np.ndarray]:
+        f0, conf = real(*args)
+        return factor * f0, conf
+
+    monkeypatch.setattr(pt, "track_shs", octave_off)
+    bad = track()
+    assert bad["shs_judged"] > 40 and bad["shs_octave"] >= 0.9 * bad["shs_judged"]  # edges aside
+    assert bad["shs_octave_below"] == (bad["shs_octave"] if factor < 1 else 0)
+    file = {"old": good, "new": bad, "arbiter_hz": NAN}
+    got = pp.compare([file])
+    assert "shs_octave" in got["failed"] and got["passed"] is False
