@@ -112,6 +112,10 @@ add_executable(km_tests
     unit/test_dsp_version.cpp
     # Evaluator acceptance over the real preset files (P3-PRE-001, P3-PAR-003).
     unit/test_preset_corpus_contract.cpp
+    # Render cache (docs/contracts/P4-CCH-001.md, P4-CCH-002.md, P4-CCH-007.md).
+    unit/test_cache_key.cpp
+    unit/test_render_cache.cpp
+    unit/test_render_handoff.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
