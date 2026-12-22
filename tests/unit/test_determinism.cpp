@@ -143,7 +143,7 @@ struct ThreadJob {
 
 } // namespace
 
-TEST_CASE("20 renders across threads and processes give one SHA-256", "[p1-eng-005][fast][sha]") {
+TEST_CASE("20 renders across threads and processes give one SHA-256", "[p1-eng-005][fast][sha][threads]") {
     constexpr double kSr = 48000.0;
     constexpr int kVelocity = 100;
     constexpr double kBpm = 150.0;

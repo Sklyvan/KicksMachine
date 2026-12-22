@@ -79,17 +79,28 @@ void renderTone(G& g, std::size_t bin, std::size_t frame, std::size_t settle, st
     for (std::size_t i = 0; i < x.size(); i += block) g.process(x.data() + i, std::min(block, x.size() - i));
 }
 
-/// Runs fn(0) to fn(n - 1) on worker threads. fn must not touch Catch2.
-template <typename Fn>
-void onWorkers(std::size_t n, Fn fn) {
+/// The one worker pool of the sweeps and grids. Runs jobs 0 to n - 1, each exactly once, on worker
+/// threads: every thread calls makeWorker() once (the state that thread alone owns) and passes the
+/// job indices it draws to the result. Jobs write only their own slot; they must not touch Catch2.
+/// "sweep worker pool: ..." (unit/test_worker_pool.cpp, [threads]) keeps it under TSan (D-320).
+template <typename MakeWorker>
+void onWorkersWithState(std::size_t n, MakeWorker makeWorker) {
     std::atomic<std::size_t> next{0};
-    const unsigned threads = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
+    const std::size_t threads =
+        std::min<std::size_t>(std::max(1u, std::min(std::thread::hardware_concurrency(), 16u)), n);
     std::vector<std::thread> pool;
-    for (unsigned t = 0; t < threads; ++t)
+    for (std::size_t t = 0; t < threads; ++t)
         pool.emplace_back([&] {
-            for (std::size_t j; (j = next.fetch_add(1)) < n;) fn(j);
+            auto work = makeWorker();
+            for (std::size_t j; (j = next.fetch_add(1)) < n;) work(j);
         });
     for (auto& t : pool) t.join();
+}
+
+/// Runs fn(0) to fn(n - 1) on worker threads. fn is shared by the threads and must not touch Catch2.
+template <typename Fn>
+void onWorkers(std::size_t n, Fn fn) {
+    onWorkersWithState(n, [&fn] { return [&fn](std::size_t j) { fn(j); }; });
 }
 
 /// Aliased energy in dBFS (aliasedEnergyDbfs, D-017) of every tone of `bins` through the prepared
@@ -103,20 +114,12 @@ std::vector<double> aliasedPerTone(G& g, const std::vector<std::size_t>& bins, s
     std::vector<double> dbfs(bins.size(), 0.0);
     if constexpr (std::is_copy_constructible_v<G>) {
         const G& prepared = g;
-        std::atomic<std::size_t> next{0};
-        const std::size_t threads =
-            std::min<std::size_t>(std::max(1u, std::min(std::thread::hardware_concurrency(), 16u)), bins.size());
-        std::vector<std::thread> pool;
-        for (std::size_t t = 0; t < threads; ++t)
-            pool.emplace_back([&] {
-                const auto own = std::make_unique<G>(prepared);
-                std::vector<float> x;
-                for (std::size_t j; (j = next.fetch_add(1)) < bins.size();) {
-                    renderTone(*own, bins[j], frame, settle, block, x);
-                    dbfs[j] = aliasedEnergyDbfs(x.data() + settle, frame, bins[j], sr);
-                }
-            });
-        for (auto& t : pool) t.join();
+        onWorkersWithState(bins.size(), [&] {
+            return [&, own = std::make_unique<G>(prepared), x = std::vector<float>{}](std::size_t j) mutable {
+                renderTone(*own, bins[j], frame, settle, block, x);
+                dbfs[j] = aliasedEnergyDbfs(x.data() + settle, frame, bins[j], sr);
+            };
+        });
     } else {
         std::vector<float> x;
         for (std::size_t j = 0; j < bins.size(); ++j) {

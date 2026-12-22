@@ -380,7 +380,7 @@ TEST_CASE("Resonator bank: no tuning solve on the audio path", "[resonator][rt]"
 }
 
 TEST_CASE("Resonator bank: a published design is picked up at the next block, equal to the synchronous solve",
-          "[resonator][rt]") {
+          "[resonator][rt][threads]") {
     const auto in = noise(8192, 0.5f, 23u);
     auto sync = make(48000.0, 55.0, 32, 0.4f);
     sync->setTuning(ResonatorTuning::Scale);
@@ -431,7 +431,7 @@ TEST_CASE("Resonator bank: a stale design is never applied", "[resonator][rt]") 
     }
 }
 
-TEST_CASE("Resonator bank: designs published while the audio thread runs", "[resonator][rt]") {
+TEST_CASE("Resonator bank: designs published while the audio thread runs", "[resonator][rt][threads]") {
     // A producer thread publishes designs for two settings while the audio thread processes and
     // switches between them. Wait-free on both sides (triple buffer); the output stays finite and,
     // once the matching design is published, the bank is compensated.
