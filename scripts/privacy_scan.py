@@ -26,9 +26,16 @@ instead of silently passing with weaker checks. When the file does not exist
 (CI, fresh clones) the check is skipped. Binary files are not searched for id map
 paths (the denylist and library root checks still cover them).
 
+Output is safe for public CI logs (D-401): a finding never quotes the matched text, and a file path
+that itself holds private data is printed as ``<redacted path ...>``, a hash salted per run so a
+short private name cannot be guessed from it.
+
+Denylist names match anywhere, also percent-encoded. Only short names without a digit must stand as
+whole words (D-402).
+
 Usage
 -----
-    python scripts/privacy_scan.py --all          # every tracked file
+    python scripts/privacy_scan.py --all          # tracked and new (not ignored) files
     python scripts/privacy_scan.py --staged       # staged files (pre-commit)
     python scripts/privacy_scan.py --files a b    # explicit files
     git log -1 --format=%B | python scripts/privacy_scan.py --stdin
@@ -37,16 +44,21 @@ Usage
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import struct
 import subprocess
 import sys
+import unicodedata
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 LOG = logging.getLogger("privacy_scan")
 
@@ -60,6 +72,12 @@ IDMAP_FILE = PRIVATE_DIR / "id_map.parquet"
 IDMAP_MIN_LEN = 12
 # Paths are looked up by their first IDMAP_PREFIX characters, then compared in full.
 IDMAP_PREFIX = 10
+# Denylist names shorter than this and without a digit only match as whole words.
+SHORT_NAME_LEN = 6
+# Binary files are probed for denylist names by this many first characters.
+NAME_PREFIX = 4
+# Redacted path labels only need to be stable within one run.
+_PATH_SALT = secrets.token_bytes(16)
 
 AUDIO_EXTENSIONS = {".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg", ".m4a", ".aac"}
 FIXTURE_PREFIX = "tests/fixtures/"
@@ -111,11 +129,14 @@ _UTF8_MULTIBYTE = (
 )
 _WORD_UNIT = rb"(?:[A-Za-z0-9_.$~-]|" + _UTF8_MULTIBYTE + rb")"
 _NAME_UNIT = rb"(?:[A-Za-z0-9 _.$~()\[\]&'+,;=@#!{}%^-]|" + _UTF8_MULTIBYTE + rb")"
+# Folders are often prefixed to sort first ("!Kicks", "[A] Kicks", "# Kicks").
+_LEAD_CHARS = rb"[!(\[#@&]"
+_LEAD = _LEAD_CHARS + rb"{0,2}"
 BINARY_DRIVE_RE = re.compile(
     rb":[\\/](?![\\/])(?:"
-    + (_WORD_UNIT + rb"{4,}|")
-    + (_WORD_UNIT + rb"{2,} " + _WORD_UNIT + rb"{2,}|")
-    + (_WORD_UNIT + _NAME_UNIT + rb"+[\\/])")
+    + (_LEAD + _WORD_UNIT + rb"{4,}|")
+    + (_LEAD + _WORD_UNIT + rb"{2,} " + _WORD_UNIT + rb"{2,}|")
+    + (rb"(?:" + _LEAD_CHARS + rb"|" + _WORD_UNIT + rb")" + _NAME_UNIT + rb"+[\\/])")
     + (rb"(?:" + _NAME_UNIT + rb"|[\\/])*")
 )
 BINARY_HOME_RE = re.compile(HOME_PATH_RE.pattern.encode("ascii"))
@@ -136,8 +157,8 @@ class Finding:
 
 
 def _normalise(text: str) -> str:
-    """Lower-case and unify path separators so path matches are robust."""
-    return text.replace("\\", "/").lower()
+    """Fold case, compose Unicode and unify path separators so matches are robust."""
+    return unicodedata.normalize("NFC", text.replace("\\", "/").casefold())
 
 
 def load_library_root() -> str | None:
@@ -167,30 +188,135 @@ class IdMapUnavailableError(RuntimeError):
     """``id_map.parquet`` exists but cannot be read, so the scan cannot be trusted."""
 
 
-class RelpathIndex:
-    """Set of normalised library paths with a fast "does this text contain any of them" test.
+class SubstringIndex:
+    """Set of normalised strings with a fast "does this text contain any of them" test.
 
-    Looking up 60 000 paths one by one in every file would be quadratic, so paths are bucketed by
-    their first ``IDMAP_PREFIX`` characters and the text is probed once per position.
+    Looking up tens of thousands of strings one by one in every file would be quadratic, so they are
+    bucketed by their first ``width`` characters and the text is probed once per position. Many
+    names start alike, so a bucket holds one set per length instead of a list to walk.
     """
 
-    def __init__(self, relpaths: list[str]) -> None:
-        self._buckets: dict[str, list[str]] = {}
-        for rel in set(relpaths):
-            self._buckets.setdefault(rel[:IDMAP_PREFIX], []).append(rel)
+    def __init__(self, needles: Iterable[str], width: int) -> None:
+        # Needles shorter than ``width`` are grouped by their own length.
+        self._groups: dict[int, dict[str, dict[int, set[str]]]] = {}
+        for needle in needles:
+            if needle:
+                key = needle[:width]
+                buckets = self._groups.setdefault(len(key), {})
+                lengths = buckets.setdefault(key, {})
+                lengths.setdefault(len(needle), set()).add(needle)
 
     def __len__(self) -> int:
-        return sum(len(v) for v in self._buckets.values())
+        return sum(
+            len(names)
+            for buckets in self._groups.values()
+            for lengths in buckets.values()
+            for names in lengths.values()
+        )
 
     def occurs_in(self, norm_text: str) -> bool:
-        """Return True if any indexed path occurs in already-normalised text."""
-        buckets = self._buckets
-        width = IDMAP_PREFIX
-        for i in range(len(norm_text) - width + 1):
-            candidates = buckets.get(norm_text[i : i + width])
-            if candidates and any(norm_text.startswith(c, i) for c in candidates):
+        """Return True if any indexed string occurs in already-normalised text."""
+        for size, buckets in self._groups.items():
+            lookup = buckets.get
+            for i in range(len(norm_text) - size + 1):
+                lengths = lookup(norm_text[i : i + size])
+                if lengths:
+                    for length, names in lengths.items():
+                        if norm_text[i : i + length] in names:
+                            return True
+        return False
+
+
+class RelpathIndex(SubstringIndex):
+    """The id map's library paths."""
+
+    def __init__(self, relpaths: list[str]) -> None:
+        super().__init__(relpaths, IDMAP_PREFIX)
+
+
+# A word is a run of letters and digits: "_", "-" and other punctuation separate words.
+_WORD_RE = re.compile(r"[^\W_]+")
+# Entries holding a folder separator or a file extension are specific enough to match anywhere.
+_PATH_LIKE_RE = re.compile(
+    r"/|\.(?:wav|aiff?|flac|mp3|ogg|m4a|aac|mid|fxp|fxb|als|zip|rar)(?![^\W_])"
+    r"|\.(?=[a-z0-9]*[a-z])[a-z0-9]{1,5}$"
+)
+
+
+def _matches_anywhere(name: str) -> bool:
+    return (
+        len(name) >= SHORT_NAME_LEN
+        or any(c.isdigit() for c in name)
+        or _PATH_LIKE_RE.search(name) is not None
+        or _WORD_RE.search(name) is None
+    )
+
+
+def _with_decoded(norm_text: str) -> tuple[str, ...]:
+    """The normalised text, plus its percent-decoded form when that differs."""
+    if "%" not in norm_text:
+        return (norm_text,)
+    decoded = _normalise(unquote(norm_text))
+    return (norm_text,) if decoded == norm_text else (norm_text, decoded)
+
+
+class Denylist:
+    """The private names, indexed for both matching modes (D-402).
+
+    Names match anywhere, so one glued to other letters or digits is still found. A short name without
+    a digit would then match inside ordinary words: in text it must not touch a letter or digit where
+    it starts or ends with one. Binary data is always searched by plain substring, because the byte
+    before a serialised string is often its length and can read as a letter.
+    """
+
+    def __init__(self, names: Iterable[str]) -> None:
+        normalised = {_normalise(n) for n in names} - {""}
+        anywhere = {n for n in normalised if _matches_anywhere(n)}
+        # A wider key than for binaries: text is probed in bulk and common prefixes are frequent.
+        self._anywhere = SubstringIndex(anywhere, SHORT_NAME_LEN)
+        # First word of a short name -> (characters before that word, name length) -> names.
+        self._by_word: dict[str, dict[tuple[int, int], set[str]]] = {}
+        for name in normalised - anywhere:
+            first = _WORD_RE.search(name)
+            assert first is not None  # names without a word match anywhere
+            shapes = self._by_word.setdefault(first.group(), {})
+            shapes.setdefault((first.start(), len(name)), set()).add(name)
+        self._binary = SubstringIndex(normalised, NAME_PREFIX)
+
+    def __len__(self) -> int:
+        return len(self._binary)
+
+    def occurs_in_text(self, norm_text: str) -> bool:
+        if self._anywhere.occurs_in(norm_text):
+            return True
+        lookup = self._by_word.get
+        size = len(norm_text)
+        for word in _WORD_RE.finditer(norm_text):
+            shapes = lookup(word.group())
+            if not shapes:
+                continue
+            for (offset, length), names in shapes.items():
+                start = word.start() - offset
+                end = start + length
+                if start < 0 or norm_text[start:end] not in names:
+                    continue
+                if (
+                    start
+                    and norm_text[start].isalnum()
+                    and norm_text[start - 1].isalnum()
+                ):
+                    continue
+                if (
+                    end < size
+                    and norm_text[end - 1].isalnum()
+                    and norm_text[end].isalnum()
+                ):
+                    continue
                 return True
         return False
+
+    def occurs_in_binary(self, norm_view: str) -> bool:
+        return self._binary.occurs_in(norm_view)
 
 
 def _read_idmap_relpaths(path: Path) -> list[str]:
@@ -229,52 +355,51 @@ def _is_allowed_path(match: str) -> bool:
     return any(match.lower().startswith(p.lower()) for p in ALLOWED_PATH_PREFIXES)
 
 
+def _line_of(text: str, index: int) -> str:
+    return f"line {text.count(chr(10), 0, index) + 1}"
+
+
 def scan_text(
     text: str,
     location: str,
     library_root: str | None,
-    denylist: list[str],
+    denylist: list[str] | Denylist,
     check_rules: bool = True,
     relpaths: RelpathIndex | None = None,
 ) -> list[Finding]:
     """Scan one text blob and return every violation found."""
     findings: list[Finding] = []
-    norm = _normalise(text)
+    norms = _with_decoded(_normalise(text))
 
-    if library_root and _normalise(library_root) in norm:
+    if library_root and any(_normalise(library_root) in n for n in norms):
         findings.append(
             Finding(location, "library-root", "contains the private library root")
         )
 
+    # Matched text is never echoed: findings end up in public CI logs.
     for match in DRIVE_PATH_RE.finditer(text):
         if not _is_allowed_path(text[match.start() : match.start() + 64]):
+            where = _line_of(text, match.start())
             findings.append(
-                Finding(
-                    location,
-                    "absolute-path",
-                    f"absolute drive path {match.group(0)[:60]!r}",
-                )
+                Finding(location, "absolute-path", f"absolute drive path at {where}")
             )
             break
     home = HOME_PATH_RE.search(text)
     if home:
+        where = _line_of(text, home.start())
+        findings.append(Finding(location, "home-path", f"user home path at {where}"))
+
+    names = denylist if isinstance(denylist, Denylist) else Denylist(denylist)
+    if any(names.occurs_in_text(n) for n in norms):
         findings.append(
-            Finding(location, "home-path", f"user home path {home.group(0)!r}")
+            Finding(
+                location,
+                "private-name",
+                "contains a name from the private library scan",
+            )
         )
 
-    for name in denylist:
-        if name in norm:
-            # Do not echo the private name itself into CI logs.
-            findings.append(
-                Finding(
-                    location,
-                    "private-name",
-                    "contains a name from the private library scan",
-                )
-            )
-            break
-
-    if relpaths is not None and relpaths.occurs_in(norm):
+    if relpaths is not None and any(relpaths.occurs_in(n) for n in norms):
         # Never echo the path itself.
         findings.append(
             Finding(
@@ -286,15 +411,14 @@ def scan_text(
 
     if check_rules:
         if EM_DASH in text:
-            line_no = text[: text.index(EM_DASH)].count("\n") + 1
-            findings.append(Finding(location, "em-dash", f"U+2014 at line {line_no}"))
+            where = _line_of(text, text.index(EM_DASH))
+            findings.append(Finding(location, "em-dash", f"U+2014 at {where}"))
         for regex in ATTRIBUTION_RES:
             hit = regex.search(text)
             if hit:
+                where = _line_of(text, hit.start())
                 findings.append(
-                    Finding(
-                        location, "attribution", f"AI attribution {hit.group(0)[:60]!r}"
-                    )
+                    Finding(location, "attribution", f"AI attribution line at {where}")
                 )
                 break
     return findings
@@ -401,65 +525,85 @@ def binary_path_findings(data: bytes, location: str) -> list[Finding]:
     return findings
 
 
+def _path_label(
+    rel_path: str,
+    library_root: str | None,
+    names: Denylist,
+    relpaths: RelpathIndex | None,
+) -> tuple[str, list[Finding]]:
+    """How to print a path, plus the findings for private data in the path itself."""
+    found = scan_text(
+        rel_path, "", library_root, names, check_rules=False, relpaths=relpaths
+    )
+    if not found:
+        return rel_path, []
+    salted = _PATH_SALT + rel_path.encode("utf-8", "replace")
+    label = f"<redacted path {hashlib.sha256(salted).hexdigest()[:12]}>"
+    private = {"library-root", "private-name", "id-map-path"}
+    return label, [Finding(label, f.rule, f.detail) for f in found if f.rule in private]
+
+
+def _decoded_views(data: bytes) -> Iterable[str]:
+    """The blob read as UTF-8 and as UTF-16LE at both alignments, normalised."""
+    yield _normalise(data.decode("utf-8", errors="replace"))
+    if b"\x00" in data:
+        for offset in (0, 1):
+            yield _normalise(data[offset:].decode("utf-16-le", errors="replace"))
+
+
+def binary_name_findings(
+    data: bytes, location: str, library_root: str | None, names: Denylist
+) -> list[Finding]:
+    """Private names and the library root stored as strings in a binary blob."""
+    root = _normalise(library_root) if library_root else None
+    if not root and not names:
+        return []
+    for view in (v for raw in _decoded_views(data) for v in _with_decoded(raw)):
+        if (root and root in view) or names.occurs_in_binary(view):
+            return [
+                Finding(
+                    location,
+                    "private-name-binary",
+                    "binary resource contains a private name",
+                )
+            ]
+    return []
+
+
 def scan_file(
     rel_path: str,
     data: bytes,
     library_root: str | None,
-    denylist: list[str],
+    denylist: list[str] | Denylist,
     relpaths: RelpathIndex | None = None,
 ) -> list[Finding]:
     """Scan one file's bytes, identified by its repo-relative POSIX path."""
-    findings: list[Finding] = []
+    names = denylist if isinstance(denylist, Denylist) else Denylist(denylist)
     suffix = Path(rel_path).suffix.lower()
+    # File names themselves must not leak private names, neither as a finding nor in the log.
+    label, findings = _path_label(rel_path, library_root, names, relpaths)
     if suffix in AUDIO_EXTENSIONS and not rel_path.startswith(FIXTURE_PREFIX):
         findings.append(
             Finding(
-                rel_path,
+                label,
                 "audio-file",
                 "audio files are only allowed under tests/fixtures/",
             )
         )
         return findings
 
-    # File names themselves must not leak private names.
-    findings.extend(
-        f
-        for f in scan_text(
-            rel_path,
-            rel_path,
-            library_root,
-            denylist,
-            check_rules=False,
-            relpaths=relpaths,
-        )
-        if f.rule in {"library-root", "private-name", "id-map-path"}
-    )
-
     if _is_binary(data):
-        # Binary resources: search the raw bytes for UTF-8 and UTF-16 encodings of private strings.
-        lowered = data.lower()
-        needles = list(denylist)
-        if library_root:
-            needles.append(_normalise(library_root))
-        for needle in needles:
-            for enc in ("utf-8", "utf-16-le"):
-                if needle.encode(enc) in lowered:
-                    findings.append(
-                        Finding(
-                            rel_path,
-                            "private-name-binary",
-                            "binary resource contains a private name",
-                        )
-                    )
-                    return findings
-        findings.extend(binary_path_findings(data, rel_path))
+        leaked = binary_name_findings(data, label, library_root, names)
+        if leaked:
+            return findings + leaked
+        findings.extend(binary_path_findings(data, label))
         if data.startswith(PNG_SIGNATURE):
             # PNG text metadata (often deflate-compressed) is decoded and scanned like text.
             for kind, text in png_text_chunks(data):
                 findings.extend(
-                    Finding(rel_path, f"png-text-{f.rule}", f"{kind} chunk: {f.detail}")
+                    Finding(label, f"png-text-{f.rule}", f"{kind} chunk: {f.detail}")
                     for f in scan_text(
-                        text, rel_path, library_root, denylist, relpaths=relpaths
+                        text, label, library_root, names, relpaths=relpaths
                     )
                 )
         return findings
@@ -469,9 +613,9 @@ def scan_file(
     findings.extend(
         scan_text(
             text,
-            rel_path,
+            label,
             library_root,
-            denylist,
+            names,
             check_rules=check_rules,
             relpaths=relpaths,
         )
@@ -488,20 +632,31 @@ def scan_file(
             f
             for f in scan_text(
                 decoded,
-                rel_path,
+                label,
                 library_root,
-                denylist,
+                names,
                 check_rules=check_rules,
                 relpaths=relpaths,
             )
             if f.rule not in seen
         )
+    if b"\x00" in data:
+        # A NUL after the first block: UTF-16 strings may follow text (D-403).
+        findings.extend(binary_name_findings(data, label, library_root, names))
+        findings.extend(binary_path_findings(data, label))
     if rel_path in RULE_FILES:
         # Rule files may quote patterns but never the private data itself.
         findings = [
             f
             for f in findings
-            if f.rule in {"library-root", "private-name", "id-map-path", "audio-file"}
+            if f.rule
+            in {
+                "library-root",
+                "private-name",
+                "private-name-binary",
+                "id-map-path",
+                "audio-file",
+            }
         ]
     return findings
 
@@ -512,9 +667,16 @@ def _git(*args: str) -> bytes:
     ).stdout
 
 
-def tracked_files() -> list[str]:
-    out = _git("ls-files", "-z")
+def _ls_files(*args: str) -> list[str]:
+    out = _git("ls-files", "-z", *args)
     return [p for p in out.decode("utf-8").split("\0") if p]
+
+
+def repo_files() -> list[str]:
+    """Tracked files, plus new ones that are not ignored (build folders and the like are)."""
+    new = _ls_files("--others", "--exclude-standard")
+    # The private folder is never committed, even where .gitignore is missing.
+    return _ls_files() + [p for p in new if not p.startswith("data/private/")]
 
 
 def staged_files() -> list[str]:
@@ -528,7 +690,7 @@ def staged_blob(rel_path: str) -> bytes:
 
 def run(files: list[str], from_index: bool) -> list[Finding]:
     library_root = load_library_root()
-    denylist = load_denylist()
+    denylist = Denylist(load_denylist())
     relpaths = load_relpath_index()
     findings: list[Finding] = []
     for rel in files:
@@ -540,7 +702,9 @@ def run(files: list[str], from_index: bool) -> list[Finding]:
                 else (REPO_ROOT / rel_posix).read_bytes()
             )
         except (OSError, subprocess.CalledProcessError) as exc:
-            LOG.warning("cannot read %s: %s", rel_posix, exc)
+            # The exception message holds the full path: print its type only.
+            label, _ = _path_label(rel_posix, library_root, denylist, relpaths)
+            LOG.warning("cannot read %s (%s)", label, type(exc).__name__)
             continue
         findings.extend(scan_file(rel_posix, data, library_root, denylist, relpaths))
     return findings
@@ -551,7 +715,7 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--all", action="store_true", help="scan every tracked file")
+    group.add_argument("--all", action="store_true", help="scan tracked and new files")
     group.add_argument(
         "--staged", action="store_true", help="scan staged file contents"
     )
@@ -575,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
                 relpaths=load_relpath_index(),
             )
         elif args.all:
-            findings = run(tracked_files(), from_index=False)
+            findings = run(repo_files(), from_index=False)
         elif args.staged:
             findings = run(staged_files(), from_index=True)
         else:
