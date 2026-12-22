@@ -2128,7 +2128,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** the seed of the track is folded against the local slope (a frame about an octave from where its later neighbours point moves by an octave) and then shifted to the octave most frames were picked in. The formula warp keeps the shipped fold.
 
 ## D-388 A lone odd harmonic has to sit where the even harmonics put it (P2-ANA-015)
-- **Decision:** in the odd-against-even octave check, when one harmonic above the first holds at least 90 percent of the odd power, it counts only if a spectral peak lies within 30 cents of that multiple of the spacing read from the strongest even line. A partial at 2.41 x the pitch then no longer passes for the fifth harmonic of half the pitch (read 30.6 Hz for a 62 Hz tone on main). The first version applied the peak test to every odd harmonic and moved tail notes on real kicks; this form changes none of those.
+- **Decision:** in the odd-against-even octave check, when one harmonic above the first holds at least 90 percent of the odd power, it counts only if a spectral peak lies within 30 cents of that multiple of the spacing read from the strongest even line. A partial at 2.41 x the pitch then no longer passes for the fifth harmonic of half the pitch (read 30.6 Hz for a 62 Hz tone on main). The first version applied the peak test to every odd harmonic and moved too many tail notes on real kicks (4.7 percent of files); with this form the parity of D-361 passes.
 - **Revert:** the `SHS_LONE_SHARE` block in `_harm_power`.
 
 ## D-389 Pitch tracking runtime: measured, over the per-fixture median budget, not tuned here (P2-ANA-014, 015)
