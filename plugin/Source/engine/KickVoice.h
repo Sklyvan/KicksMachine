@@ -13,6 +13,10 @@
 // (IIR 8x + ADAA1) when the effective drive is above +3 dB (D-018). Latency is compensated so every
 // quality puts the onset on output sample 0: whole samples are rendered and dropped at note-on, and
 // a fractional IIR latency is topped up to a whole sample with a first-order Thiran allpass.
+// In front of the clipper (after the DC blocker) a band-limit low-pass (dsp::BusBandLimit, flat to
+// 0.375 fs, 100 dB down from 0.4167 fs) keeps layer content out of the oversampler's transition
+// band (D-310); it runs only while the clipper is on and its 1.26-sample delay joins the clipper
+// latency in the compensation. reportedLatencySamples() is the constant live ceiling (D-313).
 //
 // Lifetime: the voice ends at voice.length (a 5 ms fade that is exactly zero on the last sample,
 // length - 1, so a buffer of the kick's length ends on zero, D-263) or at the end of the longest
@@ -67,6 +71,7 @@
 // walks every parameter (a few microseconds): call it when parameters change or at note-on, never
 // per block. Fixed 32-sample sub-blocks make the output independent of the host block size.
 
+#include "dsp/BusBandLimit.h"
 #include "dsp/DcBlocker.h"
 #include "dsp/Envelope.h"
 #include "dsp/NonlinearStage.h"
@@ -101,6 +106,13 @@ public:
     /// the default kick sums to 1.71 (punch 0 dB, tail -3 dB). Above it the clipper's input peak
     /// counts, in units of this allowance (D-236).
     static constexpr double kBusPeakAllowance = 2.0;
+    /// Pole of the first-order Nyquist zero after the live bus clipper (D-356):
+    /// H(z) = (1 + r) / 2 (1 + z^-1) / (1 + r z^-1), unity at DC, -0.02 dB at 0.375 fs, a zero at
+    /// Nyquist. It takes the clipper's float noise floor out of the last few hundred hertz below
+    /// Nyquist (at 96 and 192 kHz that floor sat 86 and 82 dB under a band whose signal falls
+    /// towards Nyquist). DC group delay (1 - r) / (2 (1 + r)) = 0.0128 samples.
+    static constexpr double kNyquistZeroPole = 0.95;
+    static constexpr double kNyquistZeroDelay = (1.0 - kNyquistZeroPole) / (2.0 * (1.0 + kNyquistZeroPole));
 
     /// Allocates (oversamplers, crossfade buffer). Call off the audio thread.
     void prepare(double sampleRate, int maxBlock, dsp::RenderQuality quality = dsp::RenderQuality::Live);
@@ -135,6 +147,13 @@ public:
     }
     /// Layers of the current note still computing (enabled, envelope not finished); 0 when idle.
     [[nodiscard]] int activeLayerCount() const noexcept;
+    /// Constant latency ceiling of the live clipper path (D-313): ceil of the slowest live tier's
+    /// exact latency (Eco 2x, Live 4x, LiveHq 8x IIR + ADAA1) plus the bus band-limiter's DC delay.
+    /// Fixed in prepare(), changed only by the sample rate: the same for every live mode, drive,
+    /// note and preset. A voice prepared for Reference reports its own FIR clipper path instead.
+    /// The voice output starts on the note-on sample (latency priming), so a host must not be
+    /// told this number while the voice primes (P5-PLG-003 forwards 0, D-313).
+    [[nodiscard]] int reportedLatencySamples() const noexcept { return reportedLatency_; }
     /// Oversampling factor of the bus clipper chosen at the last note-on.
     [[nodiscard]] int clipOversampling() const noexcept;
     /// The clipper stage's own live quality verdict for the drive and bus peak of the last note-on
@@ -201,6 +220,9 @@ private:
         std::int64_t graphHold = 0; ///< LayerGraph::holdSamples() of the note (D-254)
         std::int64_t holdUntil = 0; ///< layer time until which the core counts as sounding
         dsp::DcBlocker dc;
+        dsp::BusBandLimit band; ///< in front of the bus clipper, only while it is on (D-310)
+        dsp::BusBandLimit post; ///< Reference: after the bus clipper, only while it is on (D-356)
+        double zeroX1 = 0.0, zeroY1 = 0.0; ///< Live tiers: Nyquist zero after the clipper (D-356)
         bool clipOn = true;
         // First-order Thiran allpass topping the clipper latency up to a whole sample.
         bool fracOn = false;
@@ -235,6 +257,12 @@ private:
         const ClipChain& clip() const noexcept { return hq ? clipHq : clipMain; }
     };
 
+    /// Delay of the bus clipper path besides the clipper itself (D-310, D-356): the band-limit in
+    /// front, plus the band-limit after it (Reference) or the Nyquist zero (live tiers).
+    [[nodiscard]] double clipPathExtraLatency() const noexcept {
+        return dsp::BusBandLimit::latencyExact() +
+               (quality_ == dsp::RenderQuality::Reference ? dsp::BusBandLimit::latencyExact() : kNyquistZeroDelay);
+    }
     void configureAmp(dsp::Envelope& env, pid::Layer l, double timeScale) const noexcept KM_REALTIME;
     /// Sets up one oscillator instance; returns its end in output seconds after its start.
     double startInstance(LayerInst& L, pid::Layer l, int midiNote, double extraSemis, float gainMul,
@@ -274,6 +302,7 @@ private:
     float playbackGain_ = 1.0f;
     int bucket_ = 0;
     double endFadeSamples_ = 240.0;
+    int reportedLatency_ = 0; ///< reportedLatencySamples(), set in prepare()
     std::uint64_t subBlocks_ = 0;
     bool sharedHits_ = true;
 

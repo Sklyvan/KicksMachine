@@ -3,6 +3,7 @@
 #include "engine/LayerGraph.h"
 
 #include "dsp/AllpassDisperser.h"
+#include "dsp/BusBandLimit.h"
 #include "dsp/CombFilter.h"
 #include "dsp/Denormals.h"
 #include "dsp/FdnReverb.h"
@@ -53,6 +54,18 @@ template <std::size_t I>
 using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
 
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
+
+/// Linear drive of a shaper group for its drive in dB, with the voice clipper's tie rule at the
+/// 4x / 8x switch (D-232, D-357): the float nearest to 10^(3/20) is 3e-8 above the double
+/// threshold kLiveHqGainThreshold, so up to and including +3 dB the drive is the largest float that
+/// does not exceed it. A change of at most one float step at the tie; a slope-1 group at +3.0 dB
+/// fed full scale then stays at the low tier, as the bus clipper does.
+float groupDrive(float db) noexcept {
+    float g = dbToGain(db);
+    if (static_cast<double>(db) <= 3.0 && static_cast<double>(g) > dsp::kLiveHqGainThreshold)
+        g = std::nextafter(g, 0.0f);
+    return g;
+}
 
 /// Bell types (ParamRegistry.cpp kBellTypes): bell, lowCut, highCut, lowShelf, highShelf, notch,
 /// bandPass. StaticEq has no RBJ notch or band-pass (P1-DSP-009) and ParametricEq's SVF is a peaking
@@ -292,7 +305,7 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         }
         if (!runShaper(v, b)) continue;
         const std::uint32_t g = b.index;
-        const float drive = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
+        const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
         const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
         const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
         const double out = static_cast<double>(dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain))));
@@ -494,12 +507,17 @@ struct Op {
 };
 
 /// Oversampling tiers of a segment: 0 the quality's own (Main), 1 Live HQ (IIR 8x), the top Live
-/// tier: 16x is offline only (BRIEF 6.2, D-254 round 2). Only Live builds tier 1.
+/// tier: 16x is offline only (BRIEF 6.2, D-254 round 2). Eco and Live build tier 1: Eco follows the
+/// same switch as Live (2x below it, 8x above; D-018, D-357). LiveHq and Reference build tier 0 only.
 constexpr std::size_t kNumTiers = 2;
 
 struct Segment {
     std::uint8_t tier = 0;
-    double latency = 0.0;
+    /// The route's first segment: its base-rate input runs through a dsp::BusBandLimit before the
+    /// upsampler (D-355), because it sees the raw layer (or the raw bus sum) with content up to
+    /// Nyquist. Later segments get the previous segment's decimated output (P3-DSP-026B).
+    bool band = false;
+    double latency = 0.0; ///< includes the band-limit's DC delay when `band`
     std::size_t route = 0;
     std::uint8_t first = 0, last = 0;
 };
@@ -514,13 +532,14 @@ struct Align {
 } // namespace
 
 struct LayerGraph::Pool {
-    bool switches = false; ///< both tiers per segment (Live); otherwise Main only
+    bool switches = false; ///< both tiers per segment (Eco and Live); otherwise Main only
     std::array<dsp::QualitySettings, kNumTiers> tierQ{};
     std::array<std::array<ShaperBank, pid::kNumShaperGroups>, kNumTiers> shp{};
     std::array<GroupState, pid::kNumShaperGroups> groups{};
     std::array<dsp::StaticEq, pid::kNumEqBells> bellBase{};
     std::array<std::array<dsp::StaticEq, pid::kNumEqBells>, kNumTiers> bellHi{};
     std::array<std::array<dsp::Oversampler, kMaxSegments>, kNumTiers> os{};
+    std::array<dsp::BusBandLimit, kMaxSegments> band{}; ///< per segment slot, used when Segment::band
     std::array<Segment, kMaxSegments> segs{};
     std::size_t numSegs = 0;
     dsp::CombFilter flanger;
@@ -556,7 +575,7 @@ void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
     if (!pool_) pool_ = std::make_unique<Pool>();
     Pool& P = *pool_;
     constexpr int sub = static_cast<int>(kChunk);
-    P.switches = quality == RenderQuality::Live;
+    P.switches = quality == RenderQuality::Live || quality == RenderQuality::Eco;
     P.tierQ[0] = dsp::qualitySettings(quality);
     P.tierQ[1] = dsp::qualitySettings(RenderQuality::LiveHq);
     const std::size_t tiers = P.switches ? kNumTiers : 1;
@@ -606,6 +625,7 @@ void LayerGraph::reset() noexcept KM_REALTIME {
             case Op::Kind::Segment: {
                 const Segment& s = P.segs[op.index];
                 P.os[s.tier][op.index].reset();
+                P.band[op.index].reset();
                 for (std::size_t k = s.first; k <= s.last; ++k) {
                     const GraphBlock& b = desc_.blocks[r][k];
                     if (!b.active) continue;
@@ -693,6 +713,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                 }
                 const std::size_t s = P.numSegs++;
                 Segment& S = P.segs[s];
+                S.band = routeSeg == 0; // D-355: the route's first segment sees the raw source
                 const Walk w = walkSegment(v, blocks, i, last, segIn[r][std::min(routeSeg++, kMaxSegments - 1)]);
                 S.tier = !P.switches ? 0 : (w.hq || w.overDrive3dB || w.over16) ? 1 : 0;
                 S.route = r;
@@ -723,7 +744,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     G.gain = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain)));
                     G.dryHist.fill(0.0f);
                     G.dryPos = 0;
-                    const float drive = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
+                    const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
                     ShaperBank& bank = P.shp[S.tier][g];
                     int gh = 0;
                     withShaperType(G.type, [&](auto I) {
@@ -740,7 +761,9 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                 }
                 auto& os = P.os[S.tier][s];
                 os.reset();
-                S.latency = os.latencyExact() + 0.5 * static_cast<double>(halves) / static_cast<double>(q.factor);
+                P.band[s].reset();
+                S.latency = os.latencyExact() + 0.5 * static_cast<double>(halves) / static_cast<double>(q.factor) +
+                            (S.band ? dsp::BusBandLimit::latencyExact() : 0.0);
                 lat += S.latency;
                 P.ops[r][nOps++] = Op{Op::Kind::Segment, static_cast<std::uint8_t>(s), S.first, S.last};
                 i = last + 1;
@@ -932,6 +955,7 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
         case Op::Kind::Segment: {
             const Segment& S = P.segs[op.index];
             auto& os = P.os[S.tier][op.index];
+            if (S.band) P.band[op.index].process(data, n); // D-355: before the upsampler
             const GraphBlock* blocks = desc_.blocks[r].data();
             os.process(data, n, [&](std::span<float> hi) noexcept {
                 float* h = hi.data();
