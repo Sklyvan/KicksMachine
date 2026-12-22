@@ -6,6 +6,8 @@
 // Under ASan, TSan and RTSan the replacement is compiled out (they intercept operator new/delete):
 // allocCounterActive() is then false, nothing is counted, and allocation checks must SKIP.
 
+#include <cstdint>
+
 namespace km::test {
 
 /// False when the replacement is compiled out (ASan, TSan, RTSan builds): allocation checks cannot run.
@@ -15,6 +17,15 @@ bool allocCounterActive() noexcept;
 long audioThreadAllocations() noexcept;
 
 void setAudioThread(bool on) noexcept;
+
+/// Poison hook (P1-ENG-005, D-258): every block the replaced operator new returns, from any thread,
+/// is filled with `byte` before the caller sees it (plain, array and aligned forms), so a read of
+/// uninitialised heap memory shows as 0xFF (NaN floats) or 0x5A instead of whatever malloc held.
+/// clearHeapFill() turns it off. heapFillActive() is false when the replacement is compiled out
+/// (ASan, TSan, RTSan): the calls then do nothing and a test must WARN that its heap leg is off.
+void setHeapFill(std::uint8_t byte) noexcept;
+void clearHeapFill() noexcept;
+bool heapFillActive() noexcept;
 
 class AudioThreadScope {
 public:

@@ -1,0 +1,30 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "decay_short_clipped",
+    "description": "Short tok and punch (at most 120 ms) through a +30 dB tanh and a +30 dB bus clipper in a 0.6 s kick."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.6,
+    "busClip.drive": 30.0,
+    "tok.enabled": true,
+    "tick.enabled": false,
+    "punch.enabled": true,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "tok.waveform": "sine",
+    "tok.keyTrack": 1.0,
+    "tok.ampHold": 10.0,
+    "tok.ampDecay": 100.0,
+    "punch.waveform": "saw",
+    "punch.ampDecay": 90.0,
+    "shpA.enabled": true,
+    "shpA.route": "tok",
+    "shpA.position": 0,
+    "shpA.type": "tanh",
+    "shpA.drive": 30.0
+  }
+}

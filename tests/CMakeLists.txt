@@ -70,6 +70,10 @@ add_executable(km_tests
     unit/test_wavetable_osc_review.cpp
     # P1-DSP-020 true-peak limiter and loudness normaliser (D-252).
     unit/test_truepeak_loudness.cpp
+    unit/test_zero_phase_subsonic.cpp
+    unit/test_reference_dc_passes.cpp
+    unit/test_windowed_dc.cpp
+    unit/test_live_voice_dc_p4.cpp
     # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
     unit/test_repitch.cpp
     unit/test_reprocess.cpp
@@ -82,11 +86,28 @@ add_executable(km_tests
     unit/test_layer_graph_gaps.cpp
     # Follow-up tests asked for by earlier reviews (pin behaviour main already has)
     unit/test_review_followups.cpp
+    # P1-ENG-005, 006 and 008: determinism, block-size independence and render invariants over the
+    # shared preset corpus (docs/contracts/P1-ENG-005.md, D-258 to D-261).
+    unit/test_determinism.cpp
+    unit/test_render_cli.cpp
+    unit/test_block_independence.cpp
+    unit/test_render_invariants.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
 # Protected golden files (tests/golden/, D-009): read-only inputs of the snapshot tests.
 target_compile_definitions(km_tests PRIVATE KM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+# The shared engine corpus (D-259): the committed fixtures (a glob that re-runs CMake when a file is added
+# or removed, its count compiled in so a wrong path cannot give an empty corpus), the plugin presets
+# read at run time, and the render_cli binary the CLI and determinism tests start as a process.
+file(GLOB _km_preset_fixtures CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets/*.json")
+list(LENGTH _km_preset_fixtures _km_preset_fixture_count)
+target_compile_definitions(km_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets"
+    KM_FIXTURE_COUNT=${_km_preset_fixture_count}
+    KM_RENDER_CLI_PATH="$<TARGET_FILE:render_cli>")
+add_dependencies(km_tests render_cli)
 # std::thread in the resonator bank hand-off tests (D-176).
 find_package(Threads REQUIRED)
 target_link_libraries(km_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
@@ -214,4 +235,39 @@ if(KM_SIMD_AVX2_DISPATCH)
             LABELS "fast" SKIP_REGULAR_EXPRESSION "KM_SKIP"
             PASS_REGULAR_EXPRESSION "${_km_guard_expect_${_kind}}")
     endforeach()
+endif()
+
+# P1-ENG-005 (D-258): valgrind memcheck over render_cli, the memory-error evidence that is not MSan.
+# Linux only, and only when valgrind is installed and no sanitizer is active (valgrind and ASan do not
+# mix), so no label-less sanitizer ctest run meets these. Label "memcheck", not part of "fast": each run
+# is under 60 s, the label under 5 minutes. memcheck.selftest proves valgrind sees an uninitialised read
+# in this environment (WILL_FAIL: the probe branches on an uninitialised heap int).
+if(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE)
+    find_program(KM_VALGRIND valgrind)
+    if(KM_VALGRIND)
+        add_executable(uninit_probe memcheck/uninit_probe.cpp)
+        target_link_libraries(uninit_probe PRIVATE km::options)
+        set(_km_vg ${KM_VALGRIND} -q --error-exitcode=99 --track-origins=yes --errors-for-leak-kinds=none)
+        set(_km_fx "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets")
+        foreach(_case IN ITEMS
+                all_layers_default:reference heavy_drive_chain:reference normalise_boost:reference
+                silent_layers_off:reference heavy_drive_chain:live)
+            string(REPLACE ":" ";" _parts "${_case}")
+            list(GET _parts 0 _fixture)
+            list(GET _parts 1 _quality)
+            set(_name memcheck.${_fixture}.${_quality})
+            # Reference renders the kick's own length; the live qualities render --seconds (default 2 s).
+            set(_len "")
+            if(NOT _quality STREQUAL "reference")
+                set(_len --seconds 0.5)
+            endif()
+            add_test(NAME ${_name}
+                COMMAND ${_km_vg} $<TARGET_FILE:render_cli>
+                    --preset "${_km_fx}/${_fixture}.json" --note F1 --quality ${_quality} ${_len}
+                    --out "${CMAKE_CURRENT_BINARY_DIR}/${_name}.wav")
+            set_tests_properties(${_name} PROPERTIES LABELS "memcheck" TIMEOUT 60)
+        endforeach()
+        add_test(NAME memcheck.selftest COMMAND ${_km_vg} $<TARGET_FILE:uninit_probe>)
+        set_tests_properties(memcheck.selftest PROPERTIES LABELS "memcheck" TIMEOUT 60 WILL_FAIL TRUE)
+    endif()
 endif()
