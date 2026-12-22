@@ -1,6 +1,7 @@
 ---
 name: dsp-engineer
 description: Implements DSP blocks and the reference and live renderers in pure C++20 (no JUCE), test-first, within performance budgets.
+tools: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill, Monitor, ToolSearch, TaskStop, WebFetch, WebSearch, NotebookEdit
 model: opus
 effort: high
 isolation: worktree
