@@ -1,0 +1,24 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "reverb_fdn_long",
+    "description": "Reverb A (FDN) on the bus, decay 10 s, 80 percent wet, 0.5 s kick: the tail outlives voice.length."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.5,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": true,
+    "tail.enabled": true,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "revA.enabled": true,
+    "revA.route": "bus",
+    "revA.position": 7,
+    "revA.type": "fdn",
+    "revA.decay": 10.0,
+    "revA.mix": 0.8
+  }
+}
