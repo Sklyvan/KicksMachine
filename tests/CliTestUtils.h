@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -138,6 +139,20 @@ inline std::string jsonString(const std::string& s) {
     }
     return o + "\"";
 }
+
+/// `n` nested folders named "d", then `leaf`: "d/d/.../leaf", a path far deeper than any real tree.
+inline std::string deepPath(std::size_t n, const std::string& leaf) {
+    std::string s;
+    s.reserve(2 * n + leaf.size());
+    for (std::size_t i = 0; i < n; ++i) s += "d/";
+    return s + leaf;
+}
+
+/// Seconds a deep path case may take (review round 2 of PR #49, D-335). The fixed render_cli answers
+/// each one in under 0.1 s on the development machine; 3 s leaves 30 times that for a slow runner or a
+/// Debug build, and still fails a walk that asks the OS about every level of the path (4.9 s at 15000
+/// levels there).
+inline constexpr double kDeepPathSeconds = 3.0;
 
 /// The last non-empty line of the combined output.
 inline std::string lastLine(const std::string& output) {

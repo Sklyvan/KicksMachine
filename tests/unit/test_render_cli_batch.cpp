@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -658,3 +659,41 @@ TEST_CASE("a batch compares paths by the folder they name, loopback shares inclu
     }
 }
 #endif
+
+// Review round 2 of PR #49 (D-335): a deep out or preset in a list ended the process with a stack
+// overflow (0xC00000FD on Windows at 4000 levels) during validation, and each level normalised the whole
+// path again. A list of up to 1 MiB must end with exit 0, 1 or 2: these end with exit 1 or 2, a message
+// and nothing written, within kDeepPathSeconds. 15000 levels on Windows stay under the 32767 character
+// limit of a path, so they reach the folder walk; 20000 and 100000 levels are over every system's limit.
+TEST_CASE("a batch with a very deep out or preset path ends with a message, never a crash", "[p1-eng-009][fast][cli][batch]") {
+    Work w;
+    auto entry = [](const std::string& preset, const std::string& out) {
+        return entryText(preset, S("F#1"), out, {{"quality", S("eco")}, {"seconds", N(0.05)}, {"sample_rate", N(44100)}});
+    };
+#if defined(_WIN32)
+    const std::vector<std::size_t> counts = {15000, 20000, 100000};
+#else
+    const std::vector<std::size_t> counts = {20000, 100000};
+#endif
+    for (const std::size_t n : counts) {
+        const std::vector<std::pair<std::string, std::string>> cases = {
+            {"a deep out", listText({entry("a.json", deepPath(n, "x.wav"))})},
+            {"a deep preset", listText({entry(deepPath(n, "p.json"), "out/o.wav")})},
+        };
+        for (const auto& [what, text] : cases) {
+            INFO(what << " with " << n << " levels");
+            REQUIRE(text.size() < 1024 * 1024);
+            w.write(text);
+            const auto before = listing(w.dir.path());
+            const auto t0 = std::chrono::steady_clock::now();
+            const ProcessResult p = batch(w);
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            INFO(p.output.substr(0, 300));
+            REQUIRE(p.started);
+            CHECK((p.exitCode == 1 || p.exitCode == 2));
+            CHECK(p.output.find("render_cli: ") != std::string::npos);
+            CHECK(listing(w.dir.path()) == before);
+            CHECK(seconds < kDeepPathSeconds);
+        }
+    }
+}

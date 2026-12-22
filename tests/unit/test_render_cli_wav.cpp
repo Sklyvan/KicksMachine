@@ -17,6 +17,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -636,3 +638,46 @@ TEST_CASE("a loopback share spelling of a path inside the library root is refuse
     }
 }
 #endif
+
+// Review round 2 of PR #49 (D-335): the path checks resolved a path that does not exist by calling
+// themselves once per missing folder, so a deep --out, --param-schema or --preset ended the process
+// with a stack overflow (0xC00000FD on Windows at 4000 levels), and each level normalised the whole
+// path again. Every such path now ends with exit 1 or 2, a message and nothing written, within
+// kDeepPathSeconds. The counts are the deepest a command line can carry: on Windows the whole command
+// line holds 32767 characters, on Linux one argument 128 KiB. A batch list (1 MiB) carries 100000
+// levels on every platform: see test_render_cli_batch.cpp.
+TEST_CASE("a very deep --out, --param-schema or --preset path ends with a message, never a crash", "[p1-eng-009][fast][cli]") {
+    const CorpusEntry& e = entryNamed("decay_short_sine");
+    ScratchDir d("cli_deep");
+    const std::string base = d.path().string() + "/";
+#if defined(_WIN32)
+    const std::vector<std::size_t> counts = {15000};
+#elif defined(__APPLE__)
+    const std::vector<std::size_t> counts = {20000, 100000};
+#else
+    const std::vector<std::size_t> counts = {20000, 60000};
+#endif
+    const auto before = listing(d.path());
+    for (const std::size_t n : counts) {
+        const std::string out = base + deepPath(n, "x.wav");
+        const std::vector<std::pair<std::vector<std::string>, std::string>> cases = {
+            {{"--preset", e.path.string(), "--note", "F#1", "--quality", "eco", "--seconds", "0.05", "--out", out}, "--out"},
+            {{"--param-schema", base + deepPath(n, "s.json")}, "--param-schema"},
+            {{"--param-attrs", base + deepPath(n, "a.json")}, "--param-attrs"},
+            {{"--preset", base + deepPath(n, "p.json"), "--note", "F#1", "--quality", "eco", "--seconds", "0.05", "--out", base + "o.wav"},
+             "--preset"},
+        };
+        for (const auto& [args, what] : cases) {
+            INFO(what << " with " << n << " levels");
+            const auto t0 = std::chrono::steady_clock::now();
+            const ProcessResult p = run(args);
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            INFO(p.output.substr(0, 300));
+            REQUIRE(p.started);
+            CHECK((p.exitCode == 1 || p.exitCode == 2));
+            CHECK(p.output.find("render_cli: ") != std::string::npos);
+            CHECK(listing(d.path()) == before);
+            CHECK(seconds < kDeepPathSeconds);
+        }
+    }
+}
