@@ -392,3 +392,245 @@ def test_binary_path_scan_is_fast() -> None:
     start = time.perf_counter()
     assert ps.scan_file("plugin/Resources/big.bin", blob, None, []) == []
     assert time.perf_counter() - start < 5
+
+
+# --- redaction (D-401) --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, rule, secret",
+    [
+        (
+            "one\nsaved at " + "Q" + ":\\Secret Vol\\a.fxp",
+            "absolute-path",
+            "secret",
+        ),
+        ("one\nin /" + "home/secretperson/music", "home-path", "secretperson"),
+        (
+            "one\nCo-authored-by: secretword " + "Cla" + "ude",
+            "attribution",
+            "secretword",
+        ),
+    ],
+)
+def test_findings_give_the_line_and_never_the_matched_text(
+    text: str, rule: str, secret: str
+) -> None:
+    found = ps.scan_text(text, "x", None, [])
+    assert rule in rules(found)
+    output = " ".join(str(f) for f in found).lower()
+    assert secret not in output
+    assert "line 2" in output
+
+
+def test_json_path_finding_does_not_echo() -> None:
+    import json
+
+    data = json.dumps({"n": "Q" + ":\\Secret Vol\\a.fxp"}).encode()
+    found = ps.scan_file("data/targets/x.json", data, None, [])
+    assert "absolute-path" in rules(found)
+    assert "secret" not in " ".join(str(f) for f in found).lower()
+
+
+@pytest.mark.parametrize(
+    "path, data",
+    [
+        ("docs/fake pack name vol 3.md", b"ok"),
+        ("docs/fake pack name vol 3/notes.md", b"a \xe2\x80\x94 b"),
+        ("plugin/fake pack name vol 3.wav", b"RIFF"),
+        ("docs/Zaag Kick 07 F#.wav.md", b"ok"),
+    ],
+)
+def test_a_private_file_path_is_redacted_in_every_finding(
+    path: str, data: bytes
+) -> None:
+    found = ps.scan_file(path, data, None, DENY)
+    assert found
+    for finding in found:
+        assert "<redacted path" in str(finding)
+        assert "fake pack" not in str(finding).lower()
+        assert "zaag" not in str(finding).lower()
+
+
+def test_redacted_paths_are_stable_and_distinct() -> None:
+    first = ps.scan_file("docs/fake pack name vol 3.md", b"ok", None, DENY)
+    again = ps.scan_file("docs/fake pack name vol 3.md", b"ok", None, DENY)
+    other = ps.scan_file("src/fake pack name vol 3.md", b"ok", None, DENY)
+    assert first[0].location == again[0].location != other[0].location
+
+
+def test_a_clean_file_path_is_still_printed() -> None:
+    found = ps.scan_file("docs/a.md", b"a \xe2\x80\x94 b", None, DENY)
+    assert [f.location for f in found] == ["docs/a.md"]
+
+
+# --- word boundaries (D-402) --------------------------------------------------------------------
+
+# Short entries (under 6 characters, no digit) need word boundaries; all others match anywhere.
+SHORT = ["plo", "vexu", "!zqa", "q (v)"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the value is splo in time",
+        "plod",
+        "xplo",
+        "plo2",
+        "2plo",
+        "vexus",
+        "a!zqab",
+        "xq (v)",
+    ],
+)
+def test_a_short_name_inside_other_text_is_not_flagged(text: str) -> None:
+    assert ps.scan_text(text, "x", None, SHORT) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "plo",
+        "see Plo.",
+        "(VEXU)",
+        "foo_plo_bar",
+        "foo-plo-bar",
+        "docs/plo/readme",
+        "plo.md",
+        "01.plo",
+        "x\\Plo\\y",
+        "from !zqa, ok",
+        "from a!zqa",
+        "[Q (V)]x",
+        "see%20plo%20now",
+    ],
+)
+def test_a_short_name_at_word_boundaries_is_flagged(text: str) -> None:
+    assert "private-name" in rules(ps.scan_text(text, "x", None, SHORT))
+
+
+# One occurrence per case: a second, clean occurrence would hide a miss.
+GLUED = [
+    "zorbpack2025",
+    "v2zorbpack",
+    "mypackzorbpack",
+    "zorbpackkit",
+    "KicksZorbpack",
+    "xzorbpack.txt",
+    "%20zorbpack",
+    "%2Fzorbpack%2F",
+    "%5Azorbpack",
+    "zorb%70ack",
+]
+
+
+@pytest.mark.parametrize("text", GLUED)
+def test_a_glued_or_encoded_name_is_flagged(text: str) -> None:
+    for found in (
+        ps.scan_text(text, "x", None, ["zorbpack"]),
+        ps.scan_file("docs/a.md", text.encode(), None, ["zorbpack"]),
+        ps.scan_file(f"docs/{text}.md", b"ok", None, ["zorbpack"]),
+    ):
+        assert "private-name" in rules(found), text
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("zq7", "abzq7cd"),
+        ("plorp k", "splorp kind"),
+        ("zorb pack", "x/Zorb%20Pack2"),
+        ("m\u00fasica", "xM%C3%9Asica"),
+    ],
+)
+def test_long_or_numbered_names_match_anywhere(name: str, text: str) -> None:
+    assert "private-name" in rules(ps.scan_text(text, "x", None, [name]))
+
+
+def test_percent_encoded_library_root_and_binary_name_are_flagged() -> None:
+    encoded = "x:/fake%20library%20&%20co/packs%20%5B2024%5D/a"
+    assert "library-root" in rules(ps.scan_text(encoded, "x", ROOT, []))
+    blob = b"\x00file:///zorb%20pack\x00"
+    assert "private-name-binary" in rules(
+        ps.scan_file("plugin/Resources/x.bin", blob, None, ["zorb pack"])
+    )
+
+
+@pytest.mark.parametrize(
+    "entry", ["zorvex one.fxp", "vault/zorvex", "vault\\zorvex", "zorvex.wav (old)"]
+)
+def test_file_names_and_paths_match_as_plain_substrings(entry: str) -> None:
+    text = "prefix" + entry.upper() + "suffix"
+    assert "private-name" in rules(ps.scan_text(text, "x", None, [entry]))
+
+
+def test_non_ascii_names_match_across_case_and_unicode_form() -> None:
+    entry = ["m\u00fasica \u00f1and\u00fa"]
+    for text in (
+        "M\u00daSICA \u00d1AND\u00da",
+        "mu\u0301sica n\u0303andu\u0301",  # decomposed
+    ):
+        assert "private-name" in rules(ps.scan_text(text, "x", None, entry)), text
+
+
+def test_large_denylist_is_fast() -> None:
+    import time
+
+    deny = [f"zorvex pack {i}" for i in range(40000)]
+    index = ps.Denylist(deny)
+    start = time.perf_counter()
+    for _ in range(300):
+        assert ps.scan_text("ordinary zorvex words " * 200, "x", None, index) == []
+    assert "private-name" in rules(ps.scan_text("zorvex pack 39999", "x", None, index))
+    assert time.perf_counter() - start < 10
+
+
+# --- binary gaps (D-403) ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+@pytest.mark.parametrize("lead", ["!", "(", "[", "#", "@", "&"])
+@pytest.mark.parametrize(
+    "tail",
+    [r"Kicks\a.fxp", r"K\a.fxp", r" Kicks\a.fxp", "Kicks"],
+    ids=["folder", "one-char", "space", "bare"],
+)
+def test_binary_path_with_a_punctuation_first_folder(
+    encoding: str, lead: str, tail: str
+) -> None:
+    blob = _blob(DRIVE + lead + tail, encoding)
+    found = ps.scan_file("plugin/Resources/x.bin", blob, None, [])
+    assert "absolute-path-binary" in rules(found)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+def test_binary_private_name_with_non_ascii_capitals(encoding: str) -> None:
+    blob = _blob("M\u00daSICA \u00d1AND\u00da", encoding, b"\x00\x01\x02\x07")
+    found = ps.scan_file(
+        "plugin/Resources/x.bin", blob, None, ["m\u00fasica \u00f1and\u00fa"]
+    )
+    assert "private-name-binary" in rules(found)
+
+
+def test_binary_private_name_after_a_length_byte_is_still_caught() -> None:
+    """Binaries keep plain substring matching: the byte before a string can be a letter."""
+    blob = b"\x00AZorvex\x00"
+    assert "private-name-binary" in rules(
+        ps.scan_file("plugin/Resources/x.bin", blob, None, ["zorvex"])
+    )
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_utf16_after_the_first_block_is_found(offset: int) -> None:
+    text = "plain text line\n" * 1000  # no NUL byte in the first 8 KiB
+    name = text.encode() + b" " * offset + "Zorvex".encode("utf-16-le")
+    assert "private-name-binary" in rules(
+        ps.scan_file("docs/a.dat", name, None, ["zorvex"])
+    )
+    path = text.encode() + b" " * offset + (DRIVE + r"Secret\a.fxp").encode("utf-16-le")
+    assert "absolute-path-binary" in rules(ps.scan_file("docs/a.dat", path, None, []))
+
+
+def test_a_late_nul_byte_does_not_switch_off_the_text_checks() -> None:
+    data = b"x\n" * 8000 + "a \u2014 b".encode() + b"\x00"
+    assert "em-dash" in rules(ps.scan_file("docs/a.md", data, None, []))

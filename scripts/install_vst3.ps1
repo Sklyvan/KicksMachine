@@ -23,10 +23,12 @@ if ($env:KM_INSTALL_ASSUME_NOT_ADMIN -ne '1') {
 }
 if (-not $isAdmin) {
     # An elevated shell starts in another folder, so print absolute, single-quoted paths.
-    $command = "powershell -ExecutionPolicy Bypass -File '$($PSCommandPath.Replace("'", "''"))'"
+    # PowerShell also ends a single-quoted string at typographic apostrophes (U+2018 to U+201B).
+    $escape = { param($text) [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($text) }
+    $command = "powershell -ExecutionPolicy Bypass -File '$(& $escape $PSCommandPath)'"
     if ($Source) {
         $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Source)
-        $command += " -Source '$($full.Replace("'", "''"))'"
+        $command += " -Source '$(& $escape $full)'"
     }
     Write-Host 'Nothing was copied: installing into the system VST3 folder needs administrator rights.'
     Write-Host 'Open PowerShell with "Run as administrator" and run:'
