@@ -2337,6 +2337,11 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-506 Reference formant test definitions (P3-DSP-012)
 - **Decision:** synthetic fixtures and estimators in `tests/FormantFixtures.h` with a 0.15 semitone self-check. Bounds: peak gain 4.0x (8.0x at +-24 semitones), spurious energy on a steady low sine -50 dB, formant bandwidth 0.5x to 2x, click ratio 1.5, convergence 1e-3 after 250 ms, tail below 1e-8 after 0.5 s, DC drift 1e-4. Set before measuring.
+- **Clarified while writing the tests (thresholds unchanged, no implementation existed):**
+  1. The harmonic peak estimator fits F1 and F2 together. A single two-pole fit reads an ideal shifter 0.65 semitones off at -12 semitones and the dry `saw_a_55` 0.242 semitones off, so it could not meet its own self-check.
+  2. The noise of the DC row repeats every second. Free-running noise alone moves its one-second means by 1.1e-3, above the 1e-4 limit, before any processing.
+  3. The level-step row runs at -7, +3 and +12 semitones. An ideal shifter at -12 reaches 8.0x the quiet peak 50 ms after the step, because the lowered formants ring longer; at -7 it reaches 1.46x.
+  4. The kick of the P3-DSP-013 distance metric retriggers every 0.4 s; a single burst leaves only a 50 Hz tail in the measured part.
 
 ## D-507 Live formant adversarial bounds (P3-DSP-013)
 - **Decision:** outside the frozen gate, 26 cells (larger shifts and a kick): closer to the reference than dry in at least 20, never farther by more than 2.0 dB. Worst block 53.3 us, tracked formants within 2 semitones, mean at DC within 1e-3. Set before measuring.
