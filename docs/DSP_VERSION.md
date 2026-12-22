@@ -100,6 +100,10 @@ does not render, so a change confined to one of these passes it and needs a bump
   renders. The coverage case also renders each of the three shaper-type variants (all eleven types)
   with Character 0.95 and with Bias -0.7 and asserts both equal the recorded render, so it names the
   slot that landed.
+- Resonator scales without a registry name: `kPhrygian`, `kMajorPentatonic` and `kWholeTone` in
+  `dsp/ResonatorBank.cpp` (`engine/LayerGraph.cpp` maps the six registry names to five tables). No
+  parameter reaches them, so a change there moves no render. A new registry scale fails the choice
+  coverage check until a kick variant selects it.
 - Continuous parameters are rendered at one value each per kick variant: code reached only in other
   ranges is not seen, notably the 16x tier above +24.1 dB drive (D-019), sample rates other than
   44.1 and 48 kHz, notes and velocities other than the one of the kicks (note 45, velocity 60, 150
