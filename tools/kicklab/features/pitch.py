@@ -173,6 +173,7 @@ TRACK_CONVERGED_ST = 0.01
 TRACK_SMOOTH = 0.005  # weight of the sparse second-difference penalty (piecewise linear sweeps)
 TRACK_CORNER_ST = 0.005  # second differences far above this are corners
 TRACK_INNER = 4  # reweighting passes of that penalty per measurement
+TRACK_MIN_ROW_SUM = 0.5  # a frame whose kernel row does not sum to this measures no node
 # step 3: the track replaces the fitted formula only where the formula is shown to be wrong
 RESIDUAL_MIN_WEIGHT = 0.1  # frames quieter than this do not take part in the worst residual
 TRACK_CLEAN_RMS_CENTS = 3.5  # the track replaces the formula only if its own residual is this small
@@ -726,7 +727,11 @@ def _refine_track(
             break
         offset = (nodes[None, :] - tm[:, None]) * model(tm)[:, None] / (1000.0 * sub)  # in filter periods
         kernel = np.interp(offset, *_line_kernel(), left=0.0, right=0.0)
-        kernel /= np.maximum(kernel.sum(axis=1, keepdims=True), 1e-12)
+        # at high pitch the nodes are periods apart and a frame between them may see only the
+        # side lobes, whose sum is about zero or negative: dividing by it would blow up the system
+        total = kernel.sum(axis=1, keepdims=True)
+        usable = total >= TRACK_MIN_ROW_SUM
+        kernel = np.where(usable, kernel / np.where(usable, total, 1.0), 0.0)
         data = (kernel * weight[:, None]).T @ kernel + 1e-4 * np.eye(len(nodes))
         target = kernel.T @ (weight * resid)
         delta = np.zeros(len(nodes))
