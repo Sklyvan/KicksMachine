@@ -235,7 +235,7 @@ TEST_CASE("JSON parser survives truncated and corrupted presets", "[presets][jso
     SUCCEED();
 }
 
-TEST_CASE("triple buffer hands complete snapshots to the reader without locks", "[presets][handoff]") {
+TEST_CASE("triple buffer hands complete snapshots to the reader without locks", "[presets][handoff][threads]") {
     struct Snapshot {
         std::array<std::uint32_t, 512> v{};
     };
@@ -267,7 +267,7 @@ TEST_CASE("triple buffer hands complete snapshots to the reader without locks", 
     CHECK(last == kWrites);
 }
 
-TEST_CASE("preset handoff stays consistent with several publishing threads", "[presets][handoff]") {
+TEST_CASE("preset handoff stays consistent with several publishing threads", "[presets][handoff][threads]") {
     // Review finding 9: setStateInformation and the preset browser can publish from different
     // threads; the producer side must be serialised.
     PresetHandoff handoff;

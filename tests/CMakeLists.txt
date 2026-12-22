@@ -32,6 +32,7 @@ add_executable(km_tests
     unit/test_aliasing_p3.cpp
     unit/test_aliasing_kick_band.cpp
     unit/test_aliasing_multi_shaper_grid.cpp
+    unit/test_worker_pool.cpp
     unit/test_drawn_curve.cpp
     unit/alloc_counter.cpp
     unit/test_automation_lane.cpp
@@ -151,6 +152,17 @@ catch_discover_tests(km_tests
     TEST_SPEC "[canonical]"
     PROPERTIES LABELS "fast" FIXTURES_SETUP preset_canonical
     DISCOVERY_MODE PRE_TEST)
+# Tests that start threads carry the Catch tag [threads] (D-320). The TSan job runs `ctest -L threads`
+# only, so a TSan build registers them a second time, prefixed, under that one label (Catch2's discovery
+# script cannot set a list of labels: it splits it and drops SKIP_RETURN_CODE). Other builds do not
+# register them twice; -DKM_REGISTER_THREADS_TESTS=ON does, to check the selection without TSan.
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_tests
+        TEST_SPEC "[threads]~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+endif()
 catch_discover_tests(km_tests
     TEST_SPEC "[timing]"
     PROPERTIES LABELS "fast" RUN_SERIAL TRUE
