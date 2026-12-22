@@ -242,7 +242,7 @@ def _init_worker(root: str, old_path: str, use_pesto: bool) -> None:
     _STATE["root"] = Path(root)
     _STATE["old"] = _import_file(Path(old_path))
     _STATE["new"] = pitch
-    _STATE["use_pesto"] = use_pesto and pitch.pesto_available()
+    _STATE["use_pesto"] = use_pesto
 
 
 def _measure(job: tuple[str, str]) -> dict[str, Any]:
@@ -286,12 +286,15 @@ def sample_files(classified: pd.DataFrame, size: int, seed: int) -> pd.DataFrame
     return order.sort_values("turn", kind="stable").head(size).sort_values("id")
 
 
-def _code_key(old_path: Path) -> str:
-    from kicklab.features import pitch
+def _code_key(old_path: Path, use_pesto: bool) -> str:
+    """Name of the reading cache: everything a cached reading depends on, but the files themselves."""
+    from kicklab import analyze, audio
+    from kicklab.features import pitch, segment
 
     digest = hashlib.sha256(old_path.read_bytes())
-    digest.update(Path(pitch.__file__).read_bytes())
-    digest.update(Path(__file__).read_bytes())
+    for source in (pitch.__file__, segment.__file__, audio.__file__, __file__):
+        digest.update(Path(source).read_bytes())
+    digest.update(f"{use_pesto} {analyze.KICK_MAX_S} {analyze.PITCH_MAX_MS}".encode())
     return digest.hexdigest()[:12]
 
 
@@ -305,10 +308,14 @@ def run(classified_path: Path, ref: str, size: int, workers: int, use_pesto: boo
         raise SystemExit("library root not configured (KICKLAB_LIBRARY_ROOT or library_root.txt)")
     for folder in (private, work, config.private_docs_dir()):  # before anything is created
         config.ensure_writable(folder, root)
+    if use_pesto:  # decided once: the cache key and every worker must agree
+        from kicklab.features import pitch
+
+        use_pesto = pitch.pesto_available()
     load_old(ref, work, root)
     old_path = work / "pitch_old.py"
     chosen = sample_files(pd.read_parquet(classified_path), size, SEED)
-    cache = work / f"readings_{_code_key(old_path)}.jsonl"
+    cache = work / f"readings_{_code_key(old_path, use_pesto)}.jsonl"
     done: dict[str, dict[str, Any]] = {}
     if cache.exists():
         for line in cache.read_text(encoding="utf-8").splitlines():
@@ -339,6 +346,7 @@ def run(classified_path: Path, ref: str, size: int, workers: int, use_pesto: boo
     summary = compare(files)
     summary["sampled"] = len(chosen)
     summary["unreadable"] = len(rows) - len(files)
+    summary["pesto"] = use_pesto
     _write_private(files, summary, root)
     return summary
 

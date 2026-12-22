@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
+import soundfile as sf
 
 N = 300
 NAN = float("nan")
@@ -336,3 +338,47 @@ def test_shs_forced_an_octave_off_fails_the_check(factor: float, monkeypatch: py
     file = {"old": good, "new": bad, "arbiter_hz": NAN}
     got = pp.compare([file])
     assert "shs_octave" in got["failed"] and got["passed"] is False
+
+
+# --------------------------------------------------------------------------- the cache and a whole run
+
+
+def test_the_cache_name_depends_on_pesto_and_on_the_segmentation_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pp = _pp()
+    segment = importlib.import_module("kicklab.features.segment")
+    old = tmp_path / "pitch_old.py"
+    old.write_text("x = 1", encoding="utf-8")
+    key = pp._code_key(old, True)
+    assert pp._code_key(old, True) == key and pp._code_key(old, False) != key
+    changed = tmp_path / "segment.py"
+    changed.write_bytes(Path(segment.__file__).read_bytes() + b"# changed")
+    monkeypatch.setattr(segment, "__file__", str(changed))
+    assert pp._code_key(old, True) != key
+
+
+def test_run_on_a_fake_library_writes_outside_it_and_resumes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    library = tmp_path / "lib"
+    library.mkdir()
+    t = np.arange(int(0.4 * SR)) / SR
+    x = 0.8 * np.sin(2 * np.pi * 55.0 * t) * np.clip((0.4 - t) / 0.1, 0, 1)
+    sf.write(library / "a.wav", x, SR, subtype="PCM_16")
+    private = tmp_path / "checkout" / "data" / "private"
+    private.mkdir(parents=True)
+    classified = private / "classified.parquet"
+    row = {"id": "ref_000001", "relpath": "a.wav", "is_kick": True, "category": "full_kick"}
+    row |= {"error": "", "weight": 1.0, "primary_style": "raw"}
+    pd.DataFrame([row]).to_parquet(classified)
+    monkeypatch.setenv("KICKLAB_LIBRARY_ROOT", str(library))
+    monkeypatch.setenv("KICKLAB_PRIVATE_DIR", str(private))
+    before = {p.name: p.stat().st_mtime_ns for p in library.iterdir()}
+    first = _pp().run(classified, "HEAD", 1, 1, use_pesto=False)
+    assert first["files"] == 1 and first["unreadable"] == 0 and first["pesto"] is False
+    assert first["shs_judged_new"] > 0
+    assert (tmp_path / "checkout" / "docs" / "private" / "pitch_parity.csv").is_file()
+    assert {p.name: p.stat().st_mtime_ns for p in library.iterdir()} == before
+    assert _pp().run(classified, "HEAD", 1, 1, use_pesto=False) == first  # from the cache
+    assert len(next((private / "pitch_parity").glob("readings_*.jsonl")).read_text().splitlines()) == 1
