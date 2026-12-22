@@ -333,17 +333,7 @@ void runGrid(const char* title, const std::vector<Family>& families) {
         for (float frac : {1.0f, 0.75f, 0.5f, 0.25f}) jobs.push_back({i, frac == 1.0f ? last[i] : last[i] * frac});
     }
     std::vector<Point> points(jobs.size());
-    std::atomic<std::size_t> next{0};
-    const unsigned n = std::max(1u, std::min(std::thread::hardware_concurrency(), 16u));
-    {
-        std::vector<std::thread> pool;
-        for (unsigned t = 0; t < n; ++t)
-            pool.emplace_back([&] {
-                for (std::size_t j; (j = next.fetch_add(1)) < jobs.size();)
-                    points[j] = families[jobs[j].family].measure(jobs[j].drive);
-            });
-        for (auto& t : pool) t.join();
-    }
+    onWorkers(jobs.size(), [&](std::size_t j) { points[j] = families[jobs[j].family].measure(jobs[j].drive); });
     // Checks on this thread only.
     std::ostringstream summary;
     summary << title << " (D-190), family: last accepted drive d*, then per point drive (largest argument, outside, "

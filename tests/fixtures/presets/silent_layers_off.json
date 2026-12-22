@@ -1,0 +1,18 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "silent_layers_off",
+    "description": "Every layer off: a silent kick (no division by zero, no DC, no noise from nothing)."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.25,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false
+  }
+}

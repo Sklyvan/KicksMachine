@@ -1,0 +1,27 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "layer_rumble_fixed_c1",
+    "description": "Rumble layer alone, fixed note C1 (32.7 Hz), no key tracking: the lowest content of the corpus."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.5,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": true,
+    "noise.enabled": false,
+    "rumble.waveform": "sine",
+    "rumble.keyTrack": 0.0,
+    "rumble.fixedNote": 24,
+    "rumble.octave": 0,
+    "rumble.level": -6.0,
+    "rumble.pitchStart": 0.0,
+    "rumble.ampAttack": 20.0,
+    "rumble.ampHold": 150.0,
+    "rumble.ampDecay": 300.0
+  }
+}

@@ -23,6 +23,9 @@ namespace km::test {
 bool allocCounterActive() noexcept { return false; }
 long audioThreadAllocations() noexcept { return 0; }
 void setAudioThread(bool) noexcept {}
+void setHeapFill(std::uint8_t) noexcept {}
+void clearHeapFill() noexcept {}
+bool heapFillActive() noexcept { return false; }
 } // namespace km::test
 
 #else
@@ -30,6 +33,7 @@ void setAudioThread(bool) noexcept {}
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #if defined(_WIN32)
 #include <malloc.h>
@@ -38,10 +42,17 @@ void setAudioThread(bool) noexcept {}
 namespace {
 thread_local bool tAudio = false;
 std::atomic<long> gAudioAllocs{0};
+std::atomic<int> gHeapFill{-1}; // -1 off, else the byte every new block is filled with (setHeapFill)
+
+void* poison(void* p, std::size_t n) noexcept {
+    const int fill = gHeapFill.load(std::memory_order_relaxed);
+    if (p && fill >= 0) std::memset(p, fill, n == 0 ? 1 : n);
+    return p;
+}
 
 void* countedAlloc(std::size_t n) {
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
-    return std::malloc(n == 0 ? 1 : n);
+    return poison(std::malloc(n == 0 ? 1 : n), n);
 }
 
 void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
@@ -49,9 +60,9 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
     const auto a = static_cast<std::size_t>(al);
     if (n == 0) n = 1;
 #if defined(_WIN32)
-    return _aligned_malloc(n, a);
+    return poison(_aligned_malloc(n, a), n);
 #else
-    return std::aligned_alloc(a, (n + a - 1) / a * a); // size must be a multiple of the alignment
+    return poison(std::aligned_alloc(a, (n + a - 1) / a * a), n); // size must be a multiple of the alignment
 #endif
 }
 
@@ -68,6 +79,9 @@ namespace km::test {
 bool allocCounterActive() noexcept { return true; }
 long audioThreadAllocations() noexcept { return gAudioAllocs.load(); }
 void setAudioThread(bool on) noexcept { tAudio = on; }
+void setHeapFill(std::uint8_t byte) noexcept { gHeapFill.store(byte, std::memory_order_relaxed); }
+void clearHeapFill() noexcept { gHeapFill.store(-1, std::memory_order_relaxed); }
+bool heapFillActive() noexcept { return true; }
 } // namespace km::test
 
 void* operator new(std::size_t n) {

@@ -30,8 +30,9 @@ Time warp (shared by the three trackers)
        the demodulated harmonic lines are the measurement kernel, and an L1 penalty on the
        second differences keeps straight stretches and corners.
     3. *Choice.* The track replaces the formula only when its own warped copy shows that it
-       explains the signal (small phase residual) and the formula's shows a clearly larger one.
-       On a noisy or layered real kick the formula therefore stays.
+       explains the signal (small phase residual) and the formula is visibly wrong against it:
+       a clearly larger residual, or the two curves apart where the tail is audible. On a noisy
+       or layered real kick the formula therefore stays.
 
     ``pitch_warp_mode`` records which model ran (:data:`WARP_MODES`).
 
@@ -44,7 +45,7 @@ Trackers (each on the warped copy)
     2. Subharmonic summation (SHS) on a 16 kHz STFT (Hann window of 8 periods of ``f_ref``,
        2048 to 4096 samples, zero padded; frames too early for a full window reuse the first
        one), with interpolated harmonic peaks and two octave decisions: odd against even harmonic
-       power (only odd harmonics that are real spectral peaks count) and, for a move down, whether
+       power (a lone odd harmonic counts only if it is a real spectral peak, D-388) and, down, whether
        the hard-limited signal repeats clearly better after two periods than after one (D-362).
        Confidence in 0 to 1 from the harmonic contrast (:func:`shs_confidence`); voiced at 0.5.
     3. PESTO (neural, CPU, weights shipped in the pinned ``pesto-pitch`` wheel). Its range
