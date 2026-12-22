@@ -2343,3 +2343,6 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
+
+## D-450 DSP version record built in CI
+- **Decision:** without a Windows machine, `.github/workflows/dsp-record.yml` builds the DSP version record on `windows-latest` with MSVC and with llvm-mingw 20261202 (LLVM 23.1.7, UCRT x86_64, pinned by SHA-256) and uploads it as an artifact. It never writes to the repository, so the evaluator still commits the record (D-009). It runs on manual dispatch and on pull requests that change the workflow file, and compiles without sccache so no cached object enters a record.

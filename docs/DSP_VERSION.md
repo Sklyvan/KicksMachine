@@ -54,9 +54,9 @@ a change to any of those needs a bump by hand. A passing case is never a reason 
    build\tests\Release\km_tests.exe "regenerate the DSP version record (only with KM_REGEN_DSP_VERSION_GOLDEN set)"
    Remove-Item Env:KM_REGEN_DSP_VERSION_GOLDEN
    ```
-   Run it with the portable clang build and with the MSVC build on the same file: both tags
-   (`windows-x64-clang`, `windows-x64-msvc`) are required. A tag is kept when nothing else moved; a new
-   version, table or render drops the old tags, so run both after a bump.
+   Run both builds on the same file: tags `windows-x64-clang` and `windows-x64-msvc` are required. A tag
+   is kept when nothing else moved; a new version, table or render drops the old ones, so run both after
+   a bump. Without a Windows machine, `.github/workflows/dsp-record.yml` builds the record as an artifact.
 4. Note the bump in `docs/PROGRESS.md`.
 
 ## The gate

@@ -1,0 +1,118 @@
+name: dsp-record
+
+# Builds the DSP version record (tests/golden/dsp_version.json) with both Windows tags and uploads it
+# as an artifact (D-450, docs/DSP_VERSION.md). It works on a copy and never writes to the repository:
+# only the evaluator commits the record.
+
+on:
+  workflow_dispatch:
+  # A dispatch works only once this file is on main, so a change to this file also runs it.
+  pull_request:
+    paths: [".github/workflows/dsp-record.yml"]
+
+concurrency:
+  group: dsp-record-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # llvm-mingw 20261202 is LLVM 23.1.7, the version of the portable clang used locally.
+  LLVM_MINGW_NAME: llvm-mingw-20261202-ucrt-x86_64
+  LLVM_MINGW_TAG: "20261202"
+  LLVM_MINGW_SHA256: 89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158
+  REGEN_CASE: regenerate the DSP version record (only with KM_REGEN_DSP_VERSION_GOLDEN set)
+
+jobs:
+  record:
+    name: DSP version record
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements-build.txt
+      - name: Install CMake and Ninja (pinned)
+        run: python -m pip install -r tools/requirements-build.txt
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - name: Copy the record outside the repository
+        run: |
+          work="$(cygpath -m "$RUNNER_TEMP")/dsp-record"
+          mkdir -p "$work"
+          cp tests/golden/dsp_version.json "$work/dsp_version.json"
+          echo "WORK=$work" >> "$GITHUB_ENV"
+          # The Visual Studio shell has its own CMake; the pinned one must come first.
+          scripts="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "PY_SCRIPTS=$(cygpath -u "$scripts")" >> "$GITHUB_ENV"
+      - name: Build with MSVC (DSP only)
+        run: |
+          export PATH="$PY_SCRIPTS:$PATH"
+          cmake --version
+          cmake -S . -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Release -DKM_BUILD_PLUGIN=OFF \
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+          cmake --build build-msvc --parallel --target km_tests
+      - name: Record the windows-x64-msvc tag
+        run: |
+          KM_REGEN_DSP_VERSION_GOLDEN="$WORK/dsp_version.json" build-msvc/tests/km_tests.exe "$REGEN_CASE"
+      - name: Download llvm-mingw (pinned, SHA-256 verified)
+        run: |
+          cd "$WORK"
+          curl -fsSL --retry 3 -o llvm-mingw.zip \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_TAG}/${LLVM_MINGW_NAME}.zip"
+          echo "${LLVM_MINGW_SHA256}  llvm-mingw.zip" | sha256sum -c -
+          7z x -y llvm-mingw.zip > /dev/null
+      - name: Build with llvm-mingw clang (DSP only)
+        run: |
+          # The toolchain's bin also holds the MinGW runtime DLLs.
+          export PATH="$(cygpath -u "$WORK/$LLVM_MINGW_NAME/bin"):$PY_SCRIPTS:$PATH"
+          clang++ --version
+          cmake -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DKM_BUILD_PLUGIN=OFF \
+            "-DCMAKE_C_COMPILER=$WORK/$LLVM_MINGW_NAME/bin/clang.exe" \
+            "-DCMAKE_CXX_COMPILER=$WORK/$LLVM_MINGW_NAME/bin/clang++.exe"
+          cmake --build build-clang --parallel --target km_tests
+      - name: Record the windows-x64-clang tag
+        run: |
+          export PATH="$(cygpath -u "$WORK/$LLVM_MINGW_NAME/bin"):$PATH"
+          KM_REGEN_DSP_VERSION_GOLDEN="$WORK/dsp_version.json" build-clang/tests/km_tests.exe "$REGEN_CASE"
+      - name: Check the record
+        run: |
+          msvc="$(build-msvc/render_cli/render_cli.exe --dsp-version | tr -d '\r')"
+          clang="$(build-clang/render_cli/render_cli.exe --dsp-version | tr -d '\r')"
+          python - "$WORK/dsp_version.json" "$msvc" "$clang" <<'PY'
+          import json
+          import sys
+
+          record = json.load(open(sys.argv[1], encoding="utf-8"))
+          tags = ("windows-x64-clang", "windows-x64-msvc")
+          version = record["dsp_version"]
+          assert [str(int(version))] * 2 == sys.argv[2:4], (version, sys.argv[2:4])
+          assert any(t.startswith("BusBandLimitCoeffs.h:") for t in record["tables"]), "bus table"
+          renders = record["renders"]
+          assert len(renders) == 15, len(renders)
+          differ = []
+          for render in renders:
+              hashes = render["hashes"]
+              assert all(hashes.get(tag) for tag in tags), (render["name"], sorted(hashes))
+              if hashes[tags[0]] != hashes[tags[1]]:
+                  differ.append(render["name"])
+          print(f"dsp_version {int(version)}, {len(renders)} renders, both tags on each")
+          print(f"renders whose two hashes differ: {len(differ)} {differ}")
+          PY
+          git status --porcelain --untracked-files=all -- tests/golden | tee "$WORK/golden-status.txt"
+          test ! -s "$WORK/golden-status.txt"
+      - name: Upload the record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dsp-version-record
+          path: ${{ env.WORK }}/dsp_version.json
+          if-no-files-found: error
+          retention-days: 30
