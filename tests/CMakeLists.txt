@@ -89,6 +89,13 @@ add_executable(km_tests
     unit/test_layer_graph_gaps.cpp
     # Follow-up tests asked for by earlier reviews (pin behaviour main already has)
     unit/test_review_followups.cpp
+    # P3-DSP-026 aliasing gate and bus band-limit, P3-ENG-AA01 live policy and latency (D-310..D-313)
+    unit/test_aliasing_gate_blocks.cpp
+    unit/test_voice_aliasing_rich_layers.cpp
+    unit/test_bus_bandlimit.cpp
+    unit/test_live_drive_policy.cpp
+    unit/test_live_group_sweep.cpp
+    unit/test_live_reported_latency.cpp
     # P1-ENG-005, 006 and 008: determinism, block-size independence and render invariants over the
     # shared preset corpus (docs/contracts/P1-ENG-005.md, D-258 to D-261).
     unit/test_determinism.cpp
