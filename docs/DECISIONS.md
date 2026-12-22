@@ -2068,3 +2068,20 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+
+## D-390 Pull requests that touch no C++ input skip the C++ jobs (P0-CI)
+- **Decision:** `scripts/ci_changes.py` decides for `ci`, `linux-quality`, `codeql` and `python`. Only a pull request can skip: pushes to `main`, the schedule and manual runs run everything. C++ is skipped only when every changed path is on a safe list (`docs/`, `*.md` outside `.github/`, `feature_list.json`, `data/targets/`, `tools/` Python and config outside `tools/kicklab/native/`, `tools/requirements.txt`, `tests/scripts/`); an unknown path, an empty diff, a git error or a failed detection job runs everything. The diff is taken with `--no-renames`, so moving a source into `docs/` still counts.
+- **Required checks:** the aggregates `ci result`, `linux quality result` and `python result` accept `skipped` only when the detection job said so, and require `success` otherwise. `CodeQL (c-cpp)` is a matrix job: skipping it at job level would report the unexpanded name and leave the required check missing, so the job runs and its steps are skipped. No workflow-level `paths:` filter on a required check.
+- **Why:** docs-only and evaluator-verdict PRs waited about 20 minutes for builds and sanitizers that could not fail because of them.
+- **Revert:** restore the four workflows and delete the script and its tests.
+
+## D-391 ASan, RTSan and the Debug tests run in parallel shards (P0-CI)
+- **Decision:** ASan 3 shards, RTSan 2, Debug 2, TSan 1. Shard `i` of `N` runs `ctest -I i,,N`, every `N`th test of the selected list. The list order is stable across runners because Catch2's discovery script asks for `--order lex`. Each job first runs `scripts/ctest_shards.py`, which fails unless the `N` slices of `ctest -N` are non-empty, disjoint and add up to the full list; `tests/scripts/test_ctest_shards.py` checks that the workflow matrix holds every `i` from 1 to `N`. No label or test is dropped, and each shard passes `--no-tests=error`.
+- **Why:** the build takes about 25 s with sccache and the tests take 8 to 20 minutes, so splitting the tests divides almost the whole job. The Debug job has one test of about 10 minutes, so more than 2 shards would gain nothing.
+- **Cost:** more runner jobs per C++ pull request (public repository, no minute budget).
+- **Revert:** the matrices, the `-I` terms and the check steps in `linux-quality.yml`.
+
+## D-392 The automation lane denormal test runs serially (extends D-128)
+- **Decision:** `automation lane tail has no denormal cost` gets the `[timing]` tag, so it is registered with `RUN_SERIAL` under the `fast` label like the other thread-timing tests. Its bound (ratio below 1.5) is unchanged. The other timing tests named as flaky under `ctest -j` (10 s tails, thread CPU time, reverb, feedback and ring modulator tails) already carry `[timing]` or `[perf]` and so already ran alone.
+- **Limit:** `RUN_SERIAL` only keeps a test apart from other tests of the same ctest run. Load from other programs on the machine can still skew these timings.
+- **Revert:** remove the tag.

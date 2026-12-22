@@ -30,26 +30,15 @@ jobs:
         with:
           fetch-depth: 0
       - id: filter
-        name: Detect C++ relevant changes (docs-only changes skip builds)
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          else
-            base="${{ github.event.before }}"
-          fi
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "cpp=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if git diff --name-only "$base" HEAD | grep -Eq '^(CMakeLists\.txt|cmake/|plugin/|render_cli/|tests/|bench/|packaging/|\.github/workflows/ci\.yml)'; then
-            echo "cpp=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "cpp=false" >> "$GITHUB_OUTPUT"
-          fi
+        name: Detect what this change needs (D-390; only pull requests can skip)
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/ci_changes.py --event "$EVENT" --base "$BASE" >> "$GITHUB_OUTPUT"
 
   build:
     needs: changes
-    if: needs.changes.outputs.cpp == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -153,12 +142,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require build success (skipped by the change filter is fine)
+      - name: Require build success (skipped is fine only when the change filter said so)
         shell: bash
         env:
           CHANGES: ${{ needs.changes.result }}
+          CPP: ${{ needs.changes.outputs.cpp }}
           BUILD: ${{ needs.build.result }}
         run: |
-          echo "changes=$CHANGES build=$BUILD"
+          echo "changes=$CHANGES cpp=$CPP build=$BUILD"
           [ "$CHANGES" = "success" ] || exit 1
-          case "$BUILD" in success|skipped) ;; *) exit 1 ;; esac
+          want=success; [ "$CPP" != "false" ] || want=skipped
+          [ "$BUILD" = "$want" ]
