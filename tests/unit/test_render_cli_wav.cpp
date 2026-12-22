@@ -684,3 +684,38 @@ TEST_CASE("a very deep --out, --param-schema or --preset path ends with a messag
         }
     }
 }
+
+// Review round 2 of PR #49 (D-333): a hard link is another name of the same file, so an out or a staging
+// file that is a hard link of the preset is the preset. This is the case only the identity check (the
+// file index on Windows, st_dev and st_ino elsewhere) catches: every spelling differs. Before D-333 the
+// staging file was written through the link and the preset was destroyed. Hard links need no
+// administrator on NTFS, APFS or ext4.
+TEST_CASE("an --out or a staging file that is a hard link of the input preset is refused", "[p1-eng-009][fast][cli]") {
+    const CorpusEntry& e = entryNamed("decay_short_sine");
+    ScratchDir d("cli_hardlink");
+    const fs::path preset = d / "p.json";
+    fs::copy_file(e.path, preset);
+    const std::string presetBytes = readFileBytes(preset);
+    std::error_code ec;
+    fs::create_hard_link(preset, d / "linked.wav", ec);
+    REQUIRE_FALSE(ec);
+    fs::create_hard_link(preset, d / "staged.wav.part", ec);
+    REQUIRE_FALSE(ec);
+    REQUIRE(fs::hard_link_count(preset) == 3);
+    const auto before = listing(d.path());
+    for (const char* out : {"linked.wav", "staged.wav"}) {
+        INFO("--out " << out);
+        const ProcessResult p = run({"--preset", preset.string(), "--note", "F#1", "--quality", "eco", "--seconds", "0.05", "--out", (d / out).string()});
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK((readFileBytes(preset) == presetBytes)); // no expansion: the bytes are binary
+        CHECK(listing(d.path()) == before);
+        CHECK(fs::hard_link_count(preset) == 3);
+    }
+    // Control: the same preset renders to an out that is no link of it.
+    const ProcessResult ok = run({"--preset", preset.string(), "--note", "F#1", "--quality", "eco", "--seconds", "0.05", "--out", (d / "free.wav").string()});
+    INFO(ok.output);
+    CHECK(ok.exitCode == 0);
+    CHECK(fs::exists(d / "free.wav"));
+    CHECK((readFileBytes(preset) == presetBytes)); // no expansion: the bytes are binary
+}

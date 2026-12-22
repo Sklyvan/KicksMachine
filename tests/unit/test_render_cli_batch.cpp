@@ -700,3 +700,47 @@ TEST_CASE("a batch with a very deep out or preset path ends with a message, neve
         }
     }
 }
+
+// Review round 2 of PR #49 (D-333): a hard link is another name of the same file. An out, or the staging
+// file of an out, that is a hard link of a listed preset is that preset, although every spelling differs;
+// only the identity check (the file index on Windows, st_dev and st_ino elsewhere) sees it. Before D-333
+// the staging file was written through the link and the preset was destroyed before its entry read it.
+// Hard links need no administrator on NTFS, APFS or ext4.
+TEST_CASE("a batch out or staging file that is a hard link of a listed preset is refused", "[p1-eng-009][fast][cli][batch]") {
+    Work w;
+    const std::string presetBytes = readFileBytes(w.dir / "a.json");
+    std::error_code ec;
+    fs::create_hard_link(w.dir / "a.json", w.dir / "out" / "linked.wav", ec);
+    REQUIRE_FALSE(ec);
+    fs::create_hard_link(w.dir / "a.json", w.dir / "out" / "staged.wav.part", ec);
+    REQUIRE_FALSE(ec);
+    REQUIRE(fs::hard_link_count(w.dir / "a.json") == 3);
+    auto quick = [](const std::string& preset, const std::string& out) {
+        return entryText(preset, S("F#1"), out, {{"quality", S("eco")}, {"seconds", N(0.05)}, {"sample_rate", N(44100)}});
+    };
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        {"an out that is a hard link of its preset", listText({quick("a.json", "out/linked.wav")})},
+        {"an out that is a hard link of another entry's preset", listText({quick("b.json", "out/linked.wav"), quick("a.json", "out/z.wav")})},
+        {"an out whose staging file is a hard link of its preset", listText({quick("a.json", "out/staged.wav")})},
+        {"an out whose staging file is a hard link of a later entry's preset",
+         listText({quick("b.json", "out/staged.wav"), quick("a.json", "out/z.wav")})},
+    };
+    for (const auto& [what, text] : bad) {
+        INFO(what);
+        w.write(text);
+        const auto before = listing(w.dir.path());
+        const ProcessResult p = batch(w);
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK(listing(w.dir.path()) == before);
+        CHECK((readFileBytes(w.dir / "a.json") == presetBytes)); // no expansion: the bytes are binary
+        CHECK(fs::hard_link_count(w.dir / "a.json") == 3);
+    }
+    // Control: the same preset renders to outs that are no link of it.
+    w.write(listText({quick("a.json", "out/free.wav"), quick("b.json", "out/free2.wav")}));
+    const ProcessResult ok = batch(w);
+    INFO(ok.output);
+    CHECK(ok.exitCode == 0);
+    CHECK(fs::exists(w.dir / "out" / "free.wav"));
+    CHECK((readFileBytes(w.dir / "a.json") == presetBytes)); // no expansion: the bytes are binary
+}
