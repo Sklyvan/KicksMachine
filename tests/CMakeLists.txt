@@ -219,6 +219,35 @@ catch_discover_tests(km_tests_refmath
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
 
+# First sound (P5-PLG-001, P5-PAR-001, P5-PLG-002): the engine facade tests live in their own binary,
+# so km_tests keeps building while the facade is written. It is part of the default build, with no
+# option to switch it on: until engine/KickEngine.h and engine/HostParams.h exist the build fails here.
+add_executable(km_facade_tests
+    unit/test_kick_engine.cpp
+    unit/test_host_params.cpp
+    unit/test_engine_midi.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_facade_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_facade_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_facade_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_facade_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_facade_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_facade_tests
+        TEST_SPEC "[threads]~[slow]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+endif()
+
 # Tests with their own time limit. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
 # registers the tests only when ctest runs, so the property is set in a script ctest includes after the
 # discovery scripts above (keep this below every catch_discover_tests call).
