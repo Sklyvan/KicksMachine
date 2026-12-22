@@ -50,6 +50,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <new>
 #include <optional>
 #include <map>
 #include <string>
@@ -250,13 +251,6 @@ constexpr std::size_t kMaxPathLength = PATH_MAX - 1;
 #endif
 
 bool overPathLimit(const fs::path& p) { return p.native().size() > kMaxPathLength; }
-
-/// The start of a long path for a message.
-std::string showStart(const fs::path& p) {
-    constexpr std::size_t kShown = 80;
-    if (p.native().size() <= kShown) return show(p);
-    return show(fs::path(p.native().substr(0, kShown))) + "...";
-}
 
 /// The identity of an existing file or folder: its volume and file index, as fs::equivalent compares
 /// them. "" when it does not exist, cannot be opened or reports no file index (some network file
@@ -487,8 +481,10 @@ public:
     /// "" or why `p` (`what` in messages, written by `who` in a batch) may not be written.
     std::string addWrite(const fs::path& p, const std::string& what, const std::string& who = {}) {
         if (overPathLimit(p))
-            return what + " " + showStart(p) + " has " + std::to_string(p.native().size()) + " characters, more than the " +
-                   std::to_string(kMaxPathLength) + " of a path on this system";
+            // No excerpt of the path: a cut can split a surrogate pair, and converting half a pair to
+            // UTF-8 throws (review round 3 of PR #49). The label and the length name the entry.
+            return what + " has " + std::to_string(p.native().size()) + " characters, more than the " + std::to_string(kMaxPathLength) +
+                   " of a path on this system";
         const fs::path& n = index_.normal(p);
         if (hasRoot_ && insideRoot(n))
             return what + " " + show(p) + " is inside KICKLAB_LIBRARY_ROOT (the reference library is read-only)";
@@ -805,7 +801,7 @@ int runBatch(const fs::path& listPath) {
 // with best-fit mapping, so a character outside that code page becomes '?' or a lookalike and a
 // non-ASCII --out or --preset can silently name another, existing file. Batch lists are UTF-8 and do
 // not have this limit. `wmain` or a UTF-8 active code page manifest would remove it.
-int main(int argc, char** argv) {
+static int runMain(int argc, char** argv) {
     Job job;
     std::string schemaPath, attrsPath, batchPath;
     bool outGiven = false;
@@ -930,4 +926,19 @@ int main(int argc, char** argv) {
         return kRuntime;
     }
     return kOk;
+}
+
+// Every exit is 0, 1 or 2 with a message: an exception nothing else caught ends the run with exit 1
+// instead of terminate (0xC0000409 on Windows, no message). The text names no path: what() of a
+// filesystem error carries the paths, which may be private, and the conversion of a path is what threw
+// in review round 3 of PR #49.
+int main(int argc, char** argv) {
+    try {
+        return runMain(argc, argv);
+    } catch (const std::bad_alloc&) {
+        std::fprintf(stderr, "render_cli: stopped by an unexpected error (out of memory)\n");
+    } catch (...) {
+        std::fprintf(stderr, "render_cli: stopped by an unexpected error\n");
+    }
+    return kRuntime;
 }

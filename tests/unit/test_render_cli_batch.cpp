@@ -701,6 +701,39 @@ TEST_CASE("a batch with a very deep out or preset path ends with a message, neve
     }
 }
 
+// Review round 3 of PR #49: the message for an over-long out showed its first 80 UTF-16 units. When the
+// 80th unit was the first half of a surrogate pair (a character above U+FFFF), converting the excerpt
+// to UTF-8 threw, nothing caught it and the process ended with 0xC0000409 and no message. 0 to 3 ASCII
+// letters in front of the run of U+1F600 put the cut on both halves of a pair, whatever the parity of
+// the scratch folder's path. Every one must end with exit 2, a message, and nothing written.
+TEST_CASE("a batch out over the path limit made of non-BMP characters is refused with a message, never a crash",
+          "[p1-eng-009][fast][cli][batch]") {
+    Work w;
+    const std::string grin = "\xF0\x9F\x98\x80"; // U+1F600: 4 bytes of UTF-8, 2 units of UTF-16
+    std::string wide;
+    for (int i = 0; i < 20000; ++i) wide += grin; // 40000 UTF-16 units, 80000 bytes: over 32767 and PATH_MAX
+    const fs::path missing = w.dir / "missing";
+    if (missing.native().size() + 1 + 3 >= 80)
+        WARN("the scratch folder path is long, so the first 80 units of the out end before the non-BMP run");
+    for (const std::string prefix : {"", "a", "ab", "abc"}) {
+        INFO("ASCII letters before the non-BMP run: " << prefix.size());
+        const std::string text =
+            listText({entryText("a.json", S("F#1"), "missing/" + prefix + wide + ".wav",
+                                {{"quality", S("eco")}, {"seconds", N(0.05)}, {"sample_rate", N(44100)}})});
+        REQUIRE(text.size() < 1024 * 1024);
+        w.write(text);
+        const auto before = listing(w.dir.path());
+        const ProcessResult p = batch(w);
+        INFO(p.output.substr(0, 300));
+        REQUIRE(p.started);
+        CHECK(p.exitCode == 2);
+        CHECK(p.output.find("render_cli: ") != std::string::npos);
+        CHECK(p.output.find("more than the") != std::string::npos);
+        CHECK(listing(w.dir.path()) == before);
+        CHECK_FALSE(fs::exists(missing));
+    }
+}
+
 // Review round 2 of PR #49 (D-333): a hard link is another name of the same file. An out, or the staging
 // file of an out, that is a hard link of a listed preset is that preset, although every spelling differs;
 // only the identity check (the file index on Windows, st_dev and st_ino elsewhere) sees it. Before D-333
