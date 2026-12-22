@@ -85,4 +85,4 @@ To undo it:
 reg delete "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /f
 ```
 
-This does not cover the "System Error" box for a missing DLL, which is not part of Windows Error Reporting. The C++ builds made with the portable clang no longer need any toolchain DLL for that reason.
+This does not cover the "System Error" box for a missing DLL, which is not part of Windows Error Reporting. For that reason the portable clang builds of `km_tests`, `km_tests_refmath` and `render_cli` need no toolchain DLL; the benchmark binaries (`km_bench`, `km_instr`) still do.

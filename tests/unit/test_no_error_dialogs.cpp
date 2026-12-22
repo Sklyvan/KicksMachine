@@ -63,7 +63,8 @@ TEST_CASE("a test process has the Windows error dialogs off", "[d-400][fast]") {
 }
 
 TEST_CASE("a crashing or aborting test process exits with a failure code", "[d-400][fast]") {
-    CHECK(runChildCase(L"child: access violation") != 0u);
-    CHECK(runChildCase(L"child: abort") != 0u);
+    // The exact codes, so a child that ran no case (a misspelt name also exits nonzero) does not pass.
+    CHECK(runChildCase(L"child: access violation") == static_cast<DWORD>(EXCEPTION_ACCESS_VIOLATION));
+    CHECK(runChildCase(L"child: abort") == 3u); // abort() without the fault report
 }
 #endif
