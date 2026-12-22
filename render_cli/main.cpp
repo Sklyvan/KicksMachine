@@ -14,6 +14,12 @@
 // - D-281: the output is a 44 byte header mono float32 WAV, written to <out>.part and renamed over
 //   <out>, so a failed run leaves <out> as it was. An --out inside KICKLAB_LIBRARY_ROOT (the read-only
 //   reference library) or equal to the input preset is refused. At most 2^27 samples.
+// - D-332: every path the run writes (--out, <out>.part, --param-schema, --param-attrs) is checked the
+//   same way: not inside the library root, not an input (preset, batch list), not another written path.
+//   Every refusal runs before the first write of any kind.
+// - D-333: paths are compared by identity (volume and file index) of the path when it exists, else of
+//   its nearest existing ancestor plus the rest of the name, so another spelling of one folder (a
+//   loopback share \\localhost\C$\..., a junction, a subst drive, an 8.3 name) is the same folder.
 // - D-282: numbers are parsed whole and refused outside their range, never clamped.
 // - D-283: --batch list.json renders a list ({"format":"kicksmachine.render_batch","version":1,
 //   "defaults":{...},"entries":[...]}): the whole list is validated first (exit 2, nothing written),
@@ -43,11 +49,23 @@
 #include <iterator>
 #include <memory>
 #include <optional>
-#include <set>
+#include <map>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace json = km::engine::json;
@@ -92,12 +110,14 @@ std::optional<double> parseNumber(std::string_view s) {
     return d;
 }
 
-/// A whole number: optional minus sign and at most 9 digits, inside [lo, hi].
+/// A whole number: optional minus sign and at most 9 digits, inside [lo, hi]. No leading zero and no
+/// "-0", as for notes (D-334): "048000" is not the spelling of a sample rate.
 std::optional<int> parseInt(std::string_view s, int lo, int hi) {
     std::size_t i = 0;
     const bool negative = !s.empty() && s[0] == '-';
     if (negative) ++i;
     if (i == s.size() || s.size() - i > 9) return std::nullopt;
+    if (s[i] == '0' && (s.size() - i > 1 || negative)) return std::nullopt;
     long long v = 0;
     for (; i < s.size(); ++i) {
         if (s[i] < '0' || s[i] > '9') return std::nullopt;
@@ -171,6 +191,13 @@ int refuse(const std::string& why) {
 
 // ----------------------------------------------------------------------------- paths and safety
 
+/// Lexically normal, without a trailing separator.
+fs::path tidyNormal(fs::path w) {
+    w = w.lexically_normal();
+    if (!w.has_filename() && w.has_parent_path() && w != w.root_path()) w = w.parent_path();
+    return w;
+}
+
 /// Absolute, with the existing part resolved (links, case on Windows) and the rest normalised
 /// lexically, so "lib/sub/../x.wav" is inside "lib" and "lib/../x.wav" is not.
 fs::path normalFull(const fs::path& p) {
@@ -179,9 +206,7 @@ fs::path normalFull(const fs::path& p) {
     if (ec) a = p;
     fs::path w = fs::weakly_canonical(a, ec);
     if (ec) w = a;
-    w = w.lexically_normal();
-    if (!w.has_filename() && w.has_parent_path() && w != w.root_path()) w = w.parent_path();
-    return w;
+    return tidyNormal(std::move(w));
 }
 
 /// One path element for comparison: case folded on Windows (NTFS ignores case).
@@ -196,21 +221,12 @@ fs::path::string_type foldElement(const fs::path& e) {
     return s;
 }
 
-std::vector<fs::path::string_type> elements(const fs::path& p) {
+/// The folded elements of a path that normalFull already returned.
+std::vector<fs::path::string_type> foldedElements(const fs::path& normal) {
     std::vector<fs::path::string_type> out;
-    for (const auto& e : normalFull(p))
+    for (const auto& e : normal)
         if (!e.empty()) out.push_back(foldElement(e));
     return out;
-}
-
-/// The comparison key of a path (duplicate outs and outs that name an input, in a batch).
-fs::path::string_type pathKey(const fs::path& p) {
-    fs::path::string_type key;
-    for (const auto& e : elements(p)) {
-        key += e;
-        key += static_cast<fs::path::value_type>(0x1f);
-    }
-    return key;
 }
 
 /// A path for a message (UTF-8, never throws on characters outside the ANSI code page).
@@ -219,11 +235,110 @@ std::string show(const fs::path& p) {
     return {u.begin(), u.end()};
 }
 
-bool samePath(const fs::path& a, const fs::path& b) {
-    std::error_code ec;
-    if (fs::exists(a, ec) && fs::exists(b, ec) && fs::equivalent(a, b, ec) && !ec) return true;
-    return elements(a) == elements(b);
+/// The identity of an existing file or folder: its volume and file index, as fs::equivalent compares
+/// them. "" when it does not exist, cannot be opened or reports no file index (some network file
+/// systems answer 0 for every file, which would make every path the same). Two spellings of one folder
+/// (a loopback share \\localhost\C$\..., a junction or link, an 8.3 name, a subst drive) have the same
+/// identity (D-333).
+std::string fileIdentity(const fs::path& p) {
+#if defined(_WIN32)
+    const HANDLE h = ::CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    const BOOL ok = ::GetFileInformationByHandle(h, &info);
+    ::CloseHandle(h);
+    if (!ok || (info.nFileIndexHigh == 0 && info.nFileIndexLow == 0)) return {};
+    char b[48];
+    std::snprintf(b, sizeof b, "%08lx:%08lx%08lx", static_cast<unsigned long>(info.dwVolumeSerialNumber),
+                  static_cast<unsigned long>(info.nFileIndexHigh), static_cast<unsigned long>(info.nFileIndexLow));
+    return b;
+#else
+    struct stat st {};
+    if (::stat(p.c_str(), &st) != 0 || st.st_ino == 0) return {};
+    return std::to_string(static_cast<unsigned long long>(st.st_dev)) + ":" + std::to_string(static_cast<unsigned long long>(st.st_ino));
+#endif
 }
+
+/// Compares paths by what they name. The key of a path is the identity of the path itself when it
+/// exists (a hard link or another spelling of an input is the input), else of its nearest existing
+/// ancestor followed by the rest of the name, case folded on Windows; a path with no existing ancestor
+/// keeps its whole normalised name. Both spellings of one path exist or do not, so their keys take the
+/// same form. Identities are cached: the outs of a 10000 entry list in one folder open that folder once.
+class PathIndex {
+public:
+    using Key = fs::path::string_type;
+
+    /// normalFull(p), cached by spelling. A path that does not exist is its parent's normal form plus
+    /// its name, as weakly_canonical builds it, so the folder of 10000 new outs is resolved once and a
+    /// preset that many entries name once. A path that exists is resolved whole (a link is followed).
+    const fs::path& normal(const fs::path& p) {
+        if (const auto it = normals_.find(p.native()); it != normals_.end()) return it->second;
+        std::error_code ec;
+        const fs::path parent = p.parent_path();
+        fs::path n;
+        if (fs::exists(p, ec) || !p.has_filename() || parent.empty() || parent == p) n = normalFull(p);
+        else n = tidyNormal(normal(parent) / p.filename());
+        return normals_.emplace(p.native(), std::move(n)).first->second;
+    }
+
+    /// fileIdentity(p), cached by spelling: the folders of many outs are opened once.
+    const std::string& identity(const fs::path& p) {
+        const auto [it, added] = identities_.try_emplace(p.native());
+        if (added) it->second = fileIdentity(p);
+        return it->second;
+    }
+
+    /// The key of a path that normal() returned.
+    Key key(const fs::path& n) {
+        std::vector<Key> rest;
+        fs::path at = n;
+        Key k;
+        for (;;) {
+            if (const std::string& id = identity(at); !id.empty()) {
+                k = Key(id.begin(), id.end());
+                break;
+            }
+            const fs::path up = at.parent_path();
+            if (up == at || at.filename().empty()) { // no existing ancestor: the normalised name
+                for (const auto& e : foldedElements(at)) {
+                    k += e;
+                    k += sep();
+                }
+                break;
+            }
+            rest.push_back(foldElement(at.filename()));
+            at = up;
+        }
+        for (auto it = rest.rbegin(); it != rest.rend(); ++it) {
+            k += sep();
+            k += *it;
+        }
+        return k;
+    }
+
+    /// True when the path `n` (from normal()) is the root folder or lies under it: by name (the folded
+    /// elements `rootElements`, so a root that does not exist yet still counts) or by the identity
+    /// `rootId` of any existing ancestor (another spelling of the root).
+    bool inside(const fs::path& n, const std::vector<Key>& rootElements, const std::string& rootId) {
+        const auto o = foldedElements(n);
+        const auto& r = rootElements;
+        if (!r.empty() && o.size() >= r.size() && std::equal(r.begin(), r.end(), o.begin())) return true;
+        if (rootId.empty()) return false;
+        for (fs::path at = n;;) {
+            if (identity(at) == rootId) return true;
+            const fs::path up = at.parent_path();
+            if (up == at || at.filename().empty()) return false;
+            at = up;
+        }
+    }
+
+private:
+    static fs::path::value_type sep() { return static_cast<fs::path::value_type>(0x1f); }
+
+    std::map<Key, fs::path> normals_;
+    std::map<Key, std::string> identities_;
+};
 
 /// The reference library root (KICKLAB_LIBRARY_ROOT), if set and not blank.
 std::optional<fs::path> libraryRoot() {
@@ -238,28 +353,56 @@ std::optional<fs::path> libraryRoot() {
     return fs::path(s);
 }
 
-bool insideLibrary(const fs::path& out) {
-    const auto root = libraryRoot();
-    if (!root) return false;
-    const auto r = elements(*root);
-    const auto o = elements(out);
-    return !r.empty() && o.size() >= r.size() && std::equal(r.begin(), r.end(), o.begin());
+/// <out>.part: the staging file of the atomic write (D-281), a path the run writes too (D-332).
+fs::path stagingPath(const fs::path& out) {
+    fs::path part = out;
+    part += ".part";
+    return part;
 }
 
-/// Why `out` may not be written (empty when it may): the library and the input checks of D-281.
-std::string outRefusal(const fs::path& out, const fs::path* preset) {
-    if (insideLibrary(out)) return "--out " + show(out) + " is inside KICKLAB_LIBRARY_ROOT (the reference library is read-only)";
-    if (preset && !preset->empty() && samePath(out, *preset)) return "--out " + show(out) + " is the input preset";
-    return {};
-}
+/// The checks of every path a run writes, before the first write (D-332): not inside the library root,
+/// not an input (the preset of a single run, the presets and the list of a batch), not a path another
+/// write of the same run names. Each written path is registered with a label for the messages.
+class WriteChecks {
+public:
+    explicit WriteChecks(PathIndex& index) : index_(index) {
+        if (const auto root = libraryRoot()) {
+            const fs::path& n = index_.normal(*root);
+            rootElements_ = foldedElements(n);
+            rootId_ = index_.identity(n);
+            hasRoot_ = true;
+        }
+    }
+
+    void addInput(const fs::path& p, const std::string& what) { inputs_.try_emplace(index_.key(index_.normal(p)), what); }
+
+    /// "" or why `p` (`what` in messages, written by `who` in a batch) may not be written.
+    std::string addWrite(const fs::path& p, const std::string& what, const std::string& who = {}) {
+        const fs::path& n = index_.normal(p);
+        if (hasRoot_ && index_.inside(n, rootElements_, rootId_))
+            return what + " " + show(p) + " is inside KICKLAB_LIBRARY_ROOT (the reference library is read-only)";
+        const auto k = index_.key(n);
+        if (const auto in = inputs_.find(k); in != inputs_.end()) return what + " " + show(p) + " is " + in->second;
+        const auto [it, added] = writes_.try_emplace(k, who + what + " " + show(p));
+        if (!added) return what + " " + show(p) + " is also written as " + it->second;
+        return {};
+    }
+
+private:
+    PathIndex& index_;
+    bool hasRoot_ = false;
+    std::vector<PathIndex::Key> rootElements_; ///< the folded elements of the normalised root
+    std::string rootId_;                       ///< its identity ("" when it does not exist)
+    std::map<PathIndex::Key, std::string> inputs_; ///< key -> what the input is, for the message
+    std::map<PathIndex::Key, std::string> writes_; ///< key -> the first write that names it
+};
 
 /// Writes the WAV to <out>.part and renames it over <out>. "" or the reason it failed; on failure
 /// <out> is untouched and no .part is left.
 std::string writeAtomically(const fs::path& out, const std::vector<float>& samples, int sr) {
     std::error_code ec;
     if (fs::is_directory(out, ec)) return show(out) + " is a directory";
-    fs::path part = out;
-    part += ".part";
+    const fs::path part = stagingPath(out);
     if (fs::is_directory(part, ec)) return show(part) + " is a directory";
     if (!km::engine::writeWavFloat(part, samples, 1, sr)) {
         fs::remove(part, ec);
@@ -482,19 +625,18 @@ int runBatch(const fs::path& listPath) {
         if (auto err = lengthRefusal(j); !err.empty()) return invalid(at + err);
         jobs.push_back(std::move(j));
     }
-    // Keys of the normalised paths (the existing part resolved, case folded on Windows): an out may not
-    // name the list, a listed preset or another out. Sets keep a 10000 entry list linear.
-    const auto listKey = pathKey(listPath);
-    std::set<fs::path::string_type> presets, outs;
-    for (const Job& j : jobs) presets.insert(pathKey(j.preset));
+    // Every entry writes <out>.part, then <out> (D-332). Neither may be inside the library root, the
+    // list, a listed preset, or a path another entry writes. Keys compare what the paths name (D-333);
+    // maps keep a 10000 entry list linear.
+    PathIndex index;
+    WriteChecks checks(index);
+    checks.addInput(listPath, "the batch list itself");
+    for (const Job& j : jobs) checks.addInput(j.preset, "a preset of the list");
     for (std::size_t i = 0; i < jobs.size(); ++i) {
-        const std::string at = "entries[" + std::to_string(i) + "]: ";
-        const Job& j = jobs[i];
-        if (auto err = outRefusal(j.out, nullptr); !err.empty()) return invalid(at + err);
-        const auto key = pathKey(j.out);
-        if (key == listKey) return invalid(at + "\"out\" is the batch list itself");
-        if (presets.count(key)) return invalid(at + "\"out\" is a preset of the list");
-        if (!outs.insert(key).second) return invalid(at + "\"out\" " + show(j.out) + " is listed twice");
+        const std::string who = "entries[" + std::to_string(i) + "]";
+        const std::pair<fs::path, const char*> writes[] = {{jobs[i].out, "\"out\""}, {stagingPath(jobs[i].out), "the staging file"}};
+        for (const auto& [path, what] : writes)
+            if (auto err = checks.addWrite(path, what, who + " "); !err.empty()) return invalid(who + ": " + err);
     }
 
     // Render in order, with one renderer; a failed entry does not stop the others.
@@ -516,10 +658,15 @@ int runBatch(const fs::path& listPath) {
 
 } // namespace
 
+// Known limit (D-334): Windows builds `argv` in the system ANSI code page (not the console code page),
+// with best-fit mapping, so a character outside that code page becomes '?' or a lookalike and a
+// non-ASCII --out or --preset can silently name another, existing file. Batch lists are UTF-8 and do
+// not have this limit. `wmain` or a UTF-8 active code page manifest would remove it.
 int main(int argc, char** argv) {
     Job job;
     std::string schemaPath, attrsPath, batchPath;
     bool outGiven = false;
+    bool attrsSinceGiven = false;
     int attrsSince = km::engine::kParamSchemaVersion;
     int renderFlags = 0; // flags that only make sense for a single render (not with --batch)
     for (int i = 1; i < argc; ++i) {
@@ -582,6 +729,7 @@ int main(int argc, char** argv) {
             const auto n = parseInt(v, 1, km::engine::kParamSchemaVersion);
             if (!n) return refuse(bad);
             attrsSince = *n;
+            attrsSinceGiven = true;
         } else if (a == "--quality") {
             const auto q = parseQuality(v);
             if (!q) return refuse(bad + " (reference, live, livehq or eco)");
@@ -594,9 +742,33 @@ int main(int argc, char** argv) {
     }
 
     if (!batchPath.empty()) {
-        if (renderFlags > 0 || outGiven || !schemaPath.empty() || !attrsPath.empty())
+        if (renderFlags > 0 || outGiven || !schemaPath.empty() || !attrsPath.empty() || attrsSinceGiven)
             return refuse("--batch takes no other argument: the list holds the renders");
         return runBatch(fs::path(batchPath));
+    }
+
+    // Every refusal before the first write of any kind (D-332).
+    const bool render = outGiven;
+    if (!render && schemaPath.empty() && attrsPath.empty()) return refuse("--out is required");
+    if (render) {
+        if (auto err = lengthRefusal(job); !err.empty()) return refuse(err);
+    }
+    {
+        PathIndex index;
+        WriteChecks checks(index);
+        if (!job.preset.empty()) checks.addInput(job.preset, "the input preset");
+        std::vector<std::pair<fs::path, std::string>> writes;
+        if (!schemaPath.empty()) writes.emplace_back(fs::path(schemaPath), "--param-schema");
+        if (!attrsPath.empty()) writes.emplace_back(fs::path(attrsPath), "--param-attrs");
+        if (render) {
+            writes.emplace_back(job.out, "--out");
+            writes.emplace_back(stagingPath(job.out), "the staging file of --out");
+        }
+        for (const auto& [path, what] : writes)
+            if (auto err = checks.addWrite(path, what); !err.empty()) {
+                std::fprintf(stderr, "render_cli: %s\n", err.c_str());
+                return kUsage;
+            }
     }
 
     const auto& registry = km::engine::ParamRegistry::instance();
@@ -604,13 +776,7 @@ int main(int argc, char** argv) {
     if (!attrsPath.empty() &&
         !writeText(attrsPath, km::engine::schemaAttributesJson(registry, static_cast<std::uint16_t>(attrsSince))))
         return kRuntime;
-    if ((!schemaPath.empty() || !attrsPath.empty()) && !outGiven) return kOk;
-    if (!outGiven) return refuse("--out is required");
-    if (auto err = lengthRefusal(job); !err.empty()) return refuse(err);
-    if (auto err = outRefusal(job.out, &job.preset); !err.empty()) {
-        std::fprintf(stderr, "render_cli: %s\n", err.c_str());
-        return kUsage;
-    }
+    if (!render) return kOk;
 
     km::engine::ReferenceRenderer renderer;
     std::vector<float> buf;

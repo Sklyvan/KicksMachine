@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <set>
@@ -102,6 +103,40 @@ inline bool partExists(const fs::path& out) {
     part += ".part";
     std::error_code ec;
     return fs::exists(part, ec);
+}
+
+/// The loopback administrative share spelling of a local absolute path: the drive letter X and its
+/// colon become \\localhost\X$ (or \\127.0.0.1\X$), the rest of the path stays. Empty off Windows
+/// or for a path without a drive letter. The share needs the Server service and an administrator
+/// account, so a caller checks that the alias reaches the folder.
+inline fs::path loopbackShare(const fs::path& p, const std::string& host = "localhost") {
+#if defined(_WIN32)
+    const std::string s = fs::absolute(p).string();
+    if (s.size() < 3 || s[1] != ':' || (s[2] != '\\' && s[2] != '/')) return {};
+    return fs::path("\\\\" + host + "\\" + s.substr(0, 1) + "$" + s.substr(2));
+#else
+    (void)p;
+    (void)host;
+    return {};
+#endif
+}
+
+/// `s` as a JSON string literal (quotes, backslashes and control characters escaped).
+inline std::string jsonString(const std::string& s) {
+    std::string o = "\"";
+    for (const char c : s) {
+        if (c == '"' || c == '\\') {
+            o += '\\';
+            o += c;
+        } else if (static_cast<unsigned char>(c) < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+            o += b;
+        } else {
+            o += c;
+        }
+    }
+    return o + "\"";
 }
 
 /// The last non-empty line of the combined output.

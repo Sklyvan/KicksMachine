@@ -529,3 +529,132 @@ TEST_CASE("batch paths are checked as the OS will open them", "[p1-eng-009][fast
         CHECK(listing(w.dir.path()) == before);
     }
 }
+
+// Review round 1 of PR #49 (D-332): each entry writes <out>.part and then <out>, so both are paths the
+// batch writes. Before the fix [a.wav.part, a.wav] exited 0 with "rendered 2 of 2" and one file (the
+// second entry staged into the first one's output and renamed it away), and a preset k.part with an
+// out k was destroyed before a later entry could read it.
+TEST_CASE("the staging file <out>.part counts as a path the batch writes", "[p1-eng-009][fast][cli][batch]") {
+    Work w;
+    fs::copy_file(w.dir / "a.json", w.dir / "k.part");
+    const std::string presetBytes = readFileBytes(w.dir / "k.part");
+    auto quick = [](const std::string& preset, const std::string& out) {
+        return entryText(preset, S("F#1"), out, {{"quality", S("eco")}, {"seconds", N(0.05)}, {"sample_rate", N(44100)}});
+    };
+    // Control: two outs whose staging files collide with nothing render.
+    w.write(listText({quick("a.json", "out/a.wav"), quick("k.part", "out/b.wav")}));
+    {
+        const ProcessResult p = batch(w);
+        INFO(p.output);
+        REQUIRE(p.exitCode == 0);
+        REQUIRE(lastLine(p.output) == "render_cli: batch rendered 2 of 2");
+        w.clearOut();
+    }
+    std::vector<std::pair<std::string, std::string>> bad = {
+        {"an out that is the staging file of a later out", listText({quick("a.json", "out/a.wav.part"), quick("a.json", "out/a.wav")})},
+        {"an out that is the staging file of an earlier out", listText({quick("a.json", "out/a.wav"), quick("a.json", "out/a.wav.part")})},
+        {"the staging file of an out is a listed preset", listText({quick("k.part", "k"), quick("k.part", "out/z.wav")})},
+        {"the staging file of an out is a preset of another entry", listText({quick("a.json", "k"), quick("k.part", "out/z.wav")})},
+        {"the staging file of an out, spelled with dot dot, is a listed preset", listText({quick("k.part", "out/../k")})},
+    };
+#if defined(_WIN32)
+    bad.push_back({"staging collision in another case (NTFS)", listText({quick("a.json", "OUT/A.WAV.PART"), quick("a.json", "out/a.wav")})});
+    bad.push_back({"staging file of an out is a preset in another case (NTFS)", listText({quick("k.part", "K")})});
+#endif
+    for (const auto& [what, text] : bad) {
+        INFO(what);
+        w.write(text);
+        const auto before = listing(w.dir.path());
+        const ProcessResult p = batch(w);
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK(listing(w.dir.path()) == before);
+        CHECK(readFileBytes(w.dir / "k.part") == presetBytes);
+        CHECK(!fs::exists(w.dir / "k"));
+    }
+    SECTION("the staging file of an out is the list itself") {
+        const fs::path list = w.dir / "l.part";
+        writeFileBytes(list, listText({quick("a.json", "l")}));
+        const std::string listBytes = readFileBytes(list);
+        const auto before = listing(w.dir.path());
+        const ProcessResult p = run({"--batch", list.string()});
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK(listing(w.dir.path()) == before);
+        CHECK(readFileBytes(list) == listBytes);
+    }
+}
+
+// Review round 1 of PR #49 (D-334): --batch takes no other argument, --attrs-since included.
+TEST_CASE("a --batch run with any other argument is refused before anything is written", "[p1-eng-009][fast][cli][batch]") {
+    Work w;
+    w.write(listText({entryText("a.json", S("F#1"), "out/q.wav", {{"quality", S("eco")}, {"seconds", N(0.05)}})}));
+    const auto before = listing(w.dir.path());
+    const std::vector<std::vector<std::string>> extras = {
+        {"--attrs-since", "1"}, {"--param-schema", (w.dir / "s.json").string()}, {"--param-attrs", (w.dir / "a2.json").string()},
+        {"--out", (w.dir / "o.wav").string()}, {"--bpm", "150"}, {"--voice"},
+    };
+    for (const auto& extra : extras) {
+        std::vector<std::string> args = {"--batch", w.list().string()};
+        args.insert(args.end(), extra.begin(), extra.end());
+        INFO("--batch list " << extra.front());
+        const ProcessResult p = run(args);
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK(listing(w.dir.path()) == before);
+    }
+    // Control: the list alone renders.
+    CHECK(batch(w).exitCode == 0);
+}
+
+#if defined(_WIN32)
+// Review round 1 of PR #49 (D-333): a loopback share names the same file as the local path. Before the
+// fix an out given both ways was "rendered 2 of 2" with one file, and an out inside the root through the
+// share was written there. The root is a scratch folder.
+TEST_CASE("a batch compares paths by the folder they name, loopback shares included", "[p1-eng-009][fast][cli][batch]") {
+    Work w;
+    const fs::path lib = w.dir / "lib";
+    fs::create_directories(lib);
+    EnvGuard root("KICKLAB_LIBRARY_ROOT", lib.string().c_str());
+    auto quick = [](const std::string& preset, const fs::path& out) {
+        return "{\"preset\":" + jsonString(preset) + ",\"note\":\"F#1\",\"out\":" + jsonString(out.string()) +
+               ",\"quality\":\"eco\",\"seconds\":0.05}";
+    };
+    std::error_code ec;
+    for (const std::string host : {"localhost", "127.0.0.1"}) {
+        const fs::path dirAlias = loopbackShare(w.dir.path(), host);
+        INFO("alias " << dirAlias.string());
+        if (dirAlias.empty() || !fs::is_directory(dirAlias, ec)) {
+            WARN("the loopback share " << dirAlias.string() << " is not reachable here (no Server service or no administrator): case not run");
+            continue;
+        }
+        // Control: through the share, two different outs render.
+        w.write(listText({quick("a.json", w.dir / "out" / "a.wav"), quick("a.json", dirAlias / "out" / "b.wav")}));
+        {
+            const ProcessResult p = batch(w);
+            INFO(p.output);
+            REQUIRE(p.exitCode == 0);
+            CHECK(fs::exists(w.dir / "out" / "b.wav"));
+            w.clearOut();
+        }
+        const std::vector<std::pair<std::string, std::string>> bad = {
+            {"the same out, local and through the share", listText({quick("a.json", w.dir / "out" / "a.wav"), quick("a.json", dirAlias / "out" / "a.wav")})},
+            {"an out through the share that is a listed preset", listText({quick("a.json", dirAlias / "a.json")})},
+            {"an out through the share that is the preset of another entry", listText({quick("a.json", dirAlias / "b.json"), quick("b.json", w.dir / "out" / "c.wav")})},
+            {"an out through the share whose staging file is the local out", listText({quick("a.json", w.dir / "out" / "a.wav.part"), quick("a.json", dirAlias / "out" / "a.wav")})},
+            {"an out inside the root through the share", listText({quick("a.json", w.dir / "out" / "ok.wav"), quick("a.json", dirAlias / "lib" / "x.wav")})},
+            {"an out in a new folder inside the root through the share", listText({quick("a.json", dirAlias / "lib" / "new" / "x.wav")})},
+            {"the list through the share", listText({quick("a.json", dirAlias / "list.json")})},
+        };
+        for (const auto& [what, text] : bad) {
+            INFO(what);
+            w.write(text);
+            const auto before = listing(w.dir.path());
+            const ProcessResult p = batch(w);
+            INFO(p.output);
+            CHECK(p.exitCode == 2);
+            CHECK(listing(w.dir.path()) == before);
+        }
+    }
+}
+#endif

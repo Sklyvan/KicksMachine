@@ -243,6 +243,9 @@ TEST_CASE("arguments are parsed whole and refused outside their range, never cla
         {"--ceiling", "-0.1x"},
         // --quality
         {"--quality", ""}, {"--quality", "ultra"},
+        // review round 1 (D-334): whole numbers are spelled without a leading zero, as notes are
+        {"--sr", "048000"}, {"--sr", "0048000"}, {"--velocity", "064"}, {"--velocity", "01"}, {"--velocity", "-0"},
+        {"--attrs-since", "01"}, {"--attrs-since", "-0"},
     };
     int index = 0;
     auto expectRefused = [&](const std::vector<std::string>& args, const std::string& what) {
@@ -484,3 +487,152 @@ TEST_CASE("an --out inside the reference library root is refused", "[p1-eng-009]
         requireFile(render({"--preset", e.path.string(), "--note", "F#1"}, out), want.x, 48000, out);
     }
 }
+
+// Review round 1 of PR #49 (D-332): the staging file <out>.part is a path the run writes, so it may
+// not be the input preset either. Before the fix `--preset x.part --out x` exited 0 and the preset was
+// gone (overwritten by the WAV, then renamed to x).
+TEST_CASE("the staging file <out>.part of a single run may not be the input preset", "[p1-eng-009][fast][cli]") {
+    const CorpusEntry& e = entryNamed("decay_short_sine");
+    ScratchDir d("cli_part");
+    const fs::path preset = d / "x.part";
+    fs::copy_file(e.path, preset);
+    const std::string before = readFileBytes(preset);
+    std::vector<std::string> outs = {(d / "x").string(), (d / "sub" / ".." / "x").string()};
+#if defined(_WIN32)
+    outs.push_back((d / "X").string()); // NTFS ignores case: X.part is x.part
+#endif
+    fs::create_directories(d / "sub");
+    for (const auto& out : outs) {
+        INFO("--preset x.part --out " << out);
+        const ProcessResult p = run({"--preset", preset.string(), "--note", "F#1", "--out", out});
+        INFO(p.output);
+        CHECK(p.started);
+        CHECK(p.exitCode == 2);
+        CHECK(readFileBytes(preset) == before);
+        CHECK(!fs::exists(d / "x"));
+    }
+    // Control: the same preset renders to an out whose staging file is not the preset.
+    const auto want = reference(e, 30, 127, 150.0, 48000.0);
+    const fs::path fine = d / "y.wav";
+    requireFile(render({"--preset", preset.string(), "--note", "F#1"}, fine), want.x, 48000, fine);
+    CHECK(readFileBytes(preset) == before);
+}
+
+// Review round 1 of PR #49 (D-332): every file the tool writes is checked, not only --out, and every
+// refusal runs before the first write of any kind. Before the fix --param-schema and --param-attrs wrote
+// inside KICKLAB_LIBRARY_ROOT, and `--param-schema s.json --out <root>/x.wav` wrote s.json, then exit 2.
+// The root is a scratch folder, never the real library.
+TEST_CASE("the --param-schema and --param-attrs files are refused inside the library root, before any write", "[p1-eng-009][fast][cli]") {
+    const CorpusEntry& e = entryNamed("decay_short_sine");
+    ScratchDir d("cli_schema");
+    const fs::path lib = d / "lib";
+    fs::create_directories(lib / "sub");
+    fs::create_directories(d / "work");
+    EnvGuard root("KICKLAB_LIBRARY_ROOT", lib.string().c_str());
+    const auto libBefore = listing(lib);
+
+    SECTION("control: both flags write outside the root") {
+        CHECK(run({"--param-schema", (d / "work" / "s.json").string()}).exitCode == 0);
+        CHECK(run({"--param-attrs", (d / "work" / "a.json").string()}).exitCode == 0);
+        CHECK(fs::file_size(d / "work" / "s.json") > 0);
+        CHECK(fs::file_size(d / "work" / "a.json") > 0);
+    }
+    SECTION("a path inside the root: exit 2 and no file, in every spelling") {
+        for (const char* flag : {"--param-schema", "--param-attrs"})
+            for (const fs::path& inside : {lib / "x.json", lib / "sub" / "x.json", lib / "sub" / ".." / "x.json", lib / "new" / "x.json"}) {
+                INFO(flag << " " << inside.string());
+                const ProcessResult p = run({flag, inside.string()});
+                INFO(p.output);
+                CHECK(p.exitCode == 2);
+                CHECK(listing(lib) == libBefore);
+            }
+    }
+    const auto workBefore = listing(d / "work");
+    auto refusedWhole = [&](const std::vector<std::string>& args, const std::string& what) {
+        INFO(what);
+        const ProcessResult p = run(args);
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK(listing(lib) == libBefore);
+        CHECK(listing(d / "work") == workBefore); // nothing written outside either
+    };
+    const std::string s = (d / "work" / "s.json").string();
+    const std::string a = (d / "work" / "a.json").string();
+    SECTION("one refused path stops the writes of the others") {
+        refusedWhole({"--param-schema", s, "--param-attrs", (lib / "a.json").string()}, "schema outside, attrs inside");
+        refusedWhole({"--param-attrs", a, "--param-schema", (lib / "s.json").string()}, "attrs outside, schema inside");
+        refusedWhole({"--param-schema", s, "--preset", e.path.string(), "--note", "F#1", "--out", (lib / "x.wav").string()},
+                     "schema outside, --out inside the root");
+        refusedWhole({"--param-schema", s, "--param-attrs", a, "--preset", e.path.string(), "--note", "F#1", "--seconds", "400", "--sr", "384000",
+                      "--out", (d / "work" / "big.wav").string()},
+                     "schema and attrs, then a render longer than 2^27 samples");
+    }
+    SECTION("the written paths may not be the input preset or each other") {
+        const fs::path preset = d / "work" / "p.json";
+        fs::copy_file(e.path, preset);
+        const std::string presetBytes = readFileBytes(preset);
+        const auto withPreset = listing(d / "work");
+        const std::string out = (d / "work" / "o.wav").string();
+        const std::vector<std::pair<std::vector<std::string>, std::string>> cases = {
+            {{"--param-schema", preset.string(), "--preset", preset.string(), "--note", "F#1", "--out", out}, "schema is the preset"},
+            {{"--param-attrs", preset.string(), "--preset", preset.string(), "--note", "F#1", "--out", out}, "attrs is the preset"},
+            {{"--param-schema", preset.string(), "--preset", preset.string()}, "schema is the preset, no --out"},
+            {{"--param-schema", out, "--preset", preset.string(), "--note", "F#1", "--out", out}, "schema is the out"},
+            {{"--param-attrs", out + ".part", "--preset", preset.string(), "--note", "F#1", "--out", out}, "attrs is the out's staging file"},
+            {{"--param-schema", s, "--param-attrs", s}, "schema and attrs are one file"},
+        };
+        for (const auto& [args, what] : cases) {
+            INFO(what);
+            const ProcessResult p = run(args);
+            INFO(p.output);
+            CHECK(p.exitCode == 2);
+            CHECK(readFileBytes(preset) == presetBytes);
+            CHECK(listing(d / "work") == withPreset);
+        }
+    }
+}
+
+#if defined(_WIN32)
+// Review round 1 of PR #49 (D-333): a loopback share names the same folder as the local path, so the
+// library refusal compares folders by identity, not by spelling. Before the fix \\localhost\C$\... and
+// \\127.0.0.1\C$\... wrote inside the root. The root is a scratch folder.
+TEST_CASE("a loopback share spelling of a path inside the library root is refused", "[p1-eng-009][fast][cli]") {
+    const CorpusEntry& e = entryNamed("decay_short_sine");
+    ScratchDir d("cli_unc");
+    const fs::path lib = d / "lib";
+    fs::create_directories(lib / "sub");
+    EnvGuard root("KICKLAB_LIBRARY_ROOT", lib.string().c_str());
+    const auto libBefore = listing(lib);
+    std::error_code ec;
+    for (const std::string host : {"localhost", "127.0.0.1"}) {
+        const fs::path alias = loopbackShare(lib, host);
+        INFO("alias " << alias.string());
+        if (alias.empty() || !fs::is_directory(alias, ec)) {
+            WARN("the loopback share " << alias.string() << " is not reachable here (no Server service or no administrator): case not run");
+            continue;
+        }
+        for (const fs::path& out : {alias / "x.wav", alias / "sub" / "x.wav", alias / "new" / "x.wav"}) {
+            INFO("--out " << out.string());
+            const ProcessResult p = run({"--preset", e.path.string(), "--note", "F#1", "--out", out.string()});
+            INFO(p.output);
+            CHECK(p.exitCode == 2);
+        }
+        for (const char* flag : {"--param-schema", "--param-attrs"}) {
+            INFO(flag);
+            CHECK(run({flag, (alias / "s.json").string()}).exitCode == 2);
+        }
+        CHECK(listing(lib) == libBefore);
+        // The root itself given as the share, and the out as the local path.
+        EnvGuard viaShare("KICKLAB_LIBRARY_ROOT", alias.string().c_str());
+        CHECK(run({"--preset", e.path.string(), "--note", "F#1", "--out", (lib / "y.wav").string()}).exitCode == 2);
+        CHECK(listing(lib) == libBefore);
+        // Control: a sibling of the root through the same share is written.
+        const fs::path sibling = loopbackShare(d / "ok.wav", host);
+        const ProcessResult ok = run({"--preset", e.path.string(), "--note", "F#1", "--quality", "eco", "--seconds", "0.05", "--out", sibling.string()});
+        INFO(ok.output);
+        CHECK(ok.exitCode == 0);
+        CHECK(fs::exists(d / "ok.wav"));
+        fs::remove(d / "ok.wav", ec);
+    }
+}
+#endif
