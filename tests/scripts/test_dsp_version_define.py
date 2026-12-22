@@ -93,6 +93,9 @@ def test_a_translation_unit_compiles_only_with_the_version(
             cxx,
             "-std=c++20",
             "-fsyntax-only",
+            # The MSVC STL rejects a clang older than the one it ships with (STL1000, seen on the
+            # Windows runner). Only the include and the version macro matter here.
+            "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH",
             "-I",
             str(REPO / "plugin" / "Source"),
             *define,
