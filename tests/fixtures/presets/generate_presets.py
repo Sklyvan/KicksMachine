@@ -215,10 +215,13 @@ def build() -> dict[str, tuple[str, dict]]:
         ),
     )
     f["asym_diode_dc"] = (
-        "Biased diode shaper at +30 dB on the punch layer, summed into a +12 dB hard clip on the bus and the bus clipper: an asymmetric stage that makes DC (BLOCKERS P3-DSP-027). Both shapers sit in one chain only through the sum: a corner-shaped diode followed by a hard clip in one segment is refused by the layout rule.",
-        merge({"voice.length": 0.4}, layers("tok", "punch"),
-              shaper("shpA", "punch", 0, "diode", 30.0, bias=0.7),
-              shaper("shpB", "bus", 0, "hard", 12.0)),
+        "Biased diode shaper at +30 dB on the punch layer, summed into a +12 dB hard clip on the bus and the bus clipper: an asymmetric stage that makes DC (BLOCKERS P3-DSP-027). The two meet only through the sum: the layout rule refuses a diode then a hard clip in one segment.",
+        merge(
+            {"voice.length": 0.4},
+            layers("tok", "punch"),
+            shaper("shpA", "punch", 0, "diode", 30.0, bias=0.7),
+            shaper("shpB", "bus", 0, "hard", 12.0),
+        ),
     )
 
     # ---- long tails ----
@@ -241,7 +244,7 @@ def build() -> dict[str, tuple[str, dict]]:
 
     # ---- time structure ----
     f["retrig_hits_repitch"] = (
-        "Eight punch retrigger hits at 1/32 beat, every layer key tracked and repitched (far beyond the varispeed range at low notes).",
+        "Eight punch retrigger hits a 32nd of a beat apart, every layer key tracked and repitched (far beyond the varispeed range at low notes).",
         merge(
             {"voice.length": 0.4},
             layers("tok", "tick", "punch", "tail", "rumble"),
@@ -319,11 +322,45 @@ def build() -> dict[str, tuple[str, dict]]:
     return f
 
 
+# metadata.style per fixture (P1-PRE-001, D-287): the style ids and families of km::engine::styles(),
+# read by scripts/validate_presets.py through tools/config/preset.schema.json. The style is metadata
+# only here: every fixture has an explicit empty "macros" list, so the style template is never used and
+# the rendered sound does not depend on it.
+STYLES = {
+    "layer_tok_square": ("raw", "rawstyle"),
+    "layer_tick_saw": ("euphoric", "hardstyle"),
+    "layer_punch_triangle_repitch": ("midintro", "hardstyle"),
+    "layer_tail_sine_beats": ("tonal", "rawstyle"),
+    "layer_rumble_fixed_c1": ("zaag", "rawstyle"),
+    "layer_noise_seeded": ("industrial", "rawstyle"),
+    "all_layers_default": ("raw", "rawstyle"),
+    "silent_layers_off": ("gated", "rawstyle"),
+    "normalise_silent": ("gated", "rawstyle"),
+    "normalise_boost": ("earlyhard", "hardstyle"),
+    "heavy_drive_chain": ("gabber", "hardcore"),
+    "asym_diode_dc": ("industrial", "rawstyle"),
+    "reverb_fdn_long": ("kloenk", "rawstyle"),
+    "reverb_plate_wet": ("euphoric", "hardstyle"),
+    "retrig_hits_repitch": ("uptempo", "uptempo"),
+    "decay_short_sine": ("hardtechno", "adjacent"),
+    "decay_short_clipped": ("frenchcore", "hardcore"),
+    "eq_stack_extreme": ("zaag", "rawstyle"),
+    "effects_all_on": ("color", "rawstyle"),
+}
+
+
 def render(name: str, description: str, params: dict) -> str:
+    style, family = STYLES[name]
     doc = {
         "format": "kicksmachine.preset",
         "schema_version": 2,
-        "metadata": {"name": name, "description": description},
+        "metadata": {
+            "name": name,
+            "style": style,
+            "family": family,
+            "verified": False,
+            "description": description,
+        },
         "macros": [],
         "params": params,
     }

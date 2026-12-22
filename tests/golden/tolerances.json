@@ -1,0 +1,9 @@
+{
+  "format": "kicksmachine.golden_tolerances",
+  "version": 1,
+  "default": {"max_abs": 1e-4},
+  "files": {
+    "reference_renderer_default.json": {"max_abs": 5e-4},
+    "layer_graph_default_voice.json": {"max_abs": 2e-4, "hash_platform": "windows-x64-clang"}
+  }
+}

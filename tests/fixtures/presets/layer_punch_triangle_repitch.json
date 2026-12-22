@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "layer_punch_triangle_repitch",
+    "style": "midintro",
+    "family": "hardstyle",
+    "verified": false,
     "description": "Punch layer alone, triangle, repitched, 60 semitone sweep in 8 ms."
   },
   "macros": [],

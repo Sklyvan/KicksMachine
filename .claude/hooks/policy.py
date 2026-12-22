@@ -209,6 +209,72 @@ SKIP_FLAGS = re.compile(
 )
 
 
+# Golden protection in the shell (D-286): a command that names tests/golden and writes. The edit tools
+# are covered by pre_edit; this closes the shell route. Reads and test runs (including "2>&1" and a
+# redirection into another folder) stay allowed; a write verb anywhere in a command that names the
+# folder is blocked, so "cp tests/golden/a.json x" is an accepted false positive (use the Read tool).
+GOLDEN_PATH = re.compile(r"(?<![a-z0-9_.-])tests/+(?:\./+)*golden(?![a-z0-9_-])")
+GOLDEN_WRITE_VERBS = re.compile(
+    r"\b(rm|del|erase|rmdir|rd|mv|move|ren|rename|cp|copy|xcopy|robocopy|tee|touch|truncate|install|ln|"
+    r"dd|patch|chmod|attrib|icacls|unlink|shred|sed\s+-i|perl\s+-[a-z]*i|"
+    r"remove-item|move-item|rename-item|copy-item|set-content|add-content|out-file|new-item|clear-content|"
+    r"set-itemproperty|export-csv|export-clixml|"
+    r"writealltext|writeallbytes|writealllines|appendalltext|write_text|write_bytes|shutil|"
+    r"os\.(?:remove|rename|replace|unlink|rmdir|makedirs|mkdir)|"
+    # Downloaders and archive extractors that take an output path, PowerShell aliases, cmake -E.
+    r"curl|wget|invoke-webrequest|iwr|tar|unzip|7z|expand-archive|sc|ac|ni|ri|mi|cpi|rni|cmake\s+-e|"
+    # Git commands that rewrite the tree, also after global options such as "git -C . checkout".
+    r"git(?:\s+(?:-[cC]\s+\S+|--\S+))*\s+"
+    r"(?:checkout|restore|rm|mv|reset|clean|stash|apply|am|cherry-pick|revert|merge|pull|switch))\b"
+    r"|\bopen\s*\(",
+    re.IGNORECASE,
+)
+# A redirection operator and its target: >, >>, 1>, 2>, *>, but not a stream merge like 2>&1.
+REDIRECT_TARGET = re.compile(r"(?:\d|\*)?>>?(?!&)\s*([^\s|;&<>]+)")
+# A directory change into tests/ or tests/golden makes a relative `golden/...` or a bare file name a
+# golden path, so `cd tests/golden && echo x > a.json` and `cd tests && cp a golden/a.json` count too.
+CHANGE_DIR = re.compile(
+    r"(?:^|[;&|(]\s*|\s)(?:cd|pushd|chdir|set-location|sl|push-location)\s+['\"]?([^\s;&|'\")]+)"
+)
+
+
+def _cd_targets(text: str) -> list[str]:
+    return [t.rstrip("/") for t in CHANGE_DIR.findall(text)]
+
+
+RELATIVE_GOLDEN = re.compile(r"(?<![a-z0-9_.-])(?:\./+)?golden(?:/|$|(?![a-z0-9_.-]))")
+NULL_SINKS = {"/dev/null", "$null", "nul"}
+
+
+def golden_shell_write(cmd: str) -> bool:
+    """True when `cmd` names tests/golden (either slash; any case on Windows) and writes."""
+    text = cmd.replace("\\", "/")
+    if os.name == "nt":
+        text = text.lower()
+    targets = _cd_targets(text)
+    redirects = [t for t in REDIRECT_TARGET.findall(text) if t not in NULL_SINKS]
+    writes = bool(GOLDEN_WRITE_VERBS.search(text))
+    # Inside tests/golden every file name is a golden path: any write or redirect counts.
+    in_golden = any(
+        GOLDEN_PATH.search(t) or t in ("golden", "./golden") for t in targets
+    )
+    if in_golden and (writes or redirects):
+        return True
+    # Inside tests/, a relative golden/... is a golden path.
+    in_tests = any(re.search(r"(?:^|/)tests$", t) for t in targets)
+    if (
+        in_tests
+        and RELATIVE_GOLDEN.search(text)
+        and (writes or any(RELATIVE_GOLDEN.search(t) for t in redirects))
+    ):
+        return True
+    if not GOLDEN_PATH.search(text):
+        return False
+    if GOLDEN_WRITE_VERBS.search(text):
+        return True
+    return any(GOLDEN_PATH.search(t) for t in redirects)
+
+
 def run_privacy(*args: str, stdin: str | None = None) -> None:
     script = REPO / "scripts" / "privacy_scan.py"
     proc = subprocess.run(
@@ -243,6 +309,10 @@ def pre_bash(payload: dict) -> None:
         block("command with write semantics touches the read-only library.")
     if EM_DASH in cmd:
         block("command contains the em dash character (U+2014).")
+    if golden_shell_write(cmd) and payload.get("agent_type") != "evaluator":
+        block(
+            "shell writes into tests/golden/ are blocked; only the evaluator may change golden files (D-286)."
+        )
     if re.search(r"\bgit\s+commit\b", low):
         for regex in ATTRIBUTION_RES:
             if regex.search(cmd):
