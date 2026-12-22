@@ -1,0 +1,18 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "all_layers_default",
+    "description": "Every layer on at its registry defaults."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.4,
+    "tok.enabled": true,
+    "tick.enabled": true,
+    "punch.enabled": true,
+    "tail.enabled": true,
+    "rumble.enabled": true,
+    "noise.enabled": true
+  }
+}
