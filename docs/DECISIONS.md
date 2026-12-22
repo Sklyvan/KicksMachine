@@ -2307,3 +2307,36 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
+
+## D-500 Dependency rule for the formant features
+- **Decision:** P3-DSP-013 is evaluated on merit when its only open item is that P3-DSP-012 is not flipped yet (D-153, D-405). P1-DSP-009 passes, so P3-DSP-012 needs no exception.
+- **Revert:** evaluate strictly in dependency order.
+
+## D-501 Reference formant shifter: LPC envelope warp with a minimum-phase filter (P3-DSP-012)
+- **Decision:** `dsp::FormantShifter` estimates the LPC envelope P(f) per analysis frame, warps its frequency axis (P'(f) = P(f / r), r = 2^(st/12)), refits an all-pole model to P' by Levinson (stable by construction) and filters the signal with (g'/g) A(z) / A'(z).
+- **Alternatives:** STFT magnitude multiplication (rejected: pre-echo and smearing before a kick's onset, latency of a full FFT); moving LPC roots (rejected: root finding and pairing jump between frames).
+- **Why:** the filter is causal and minimum phase, so nothing sounds before the punch, and pitch and harmonics stay where they are.
+- **Revert:** remove `FormantShifter.*`, its tests and bench entries. Nothing uses it yet.
+
+## D-502 Reference formant shifter: latency, grid, bypass and budget (P3-DSP-012)
+- **Decision:** the only latency is the look-ahead of the analysis window, constant per sample rate, at most 10.7 ms and at most 2048 samples at 192 kHz (`LayerGraph::kMaxAlign` is 4096). Coefficients move on a sample grid counted from `reset()`. Mix 0 and settled shift 0 return the delayed input bit for bit. Budget: 15 ms for a 2 s kick at 48 kHz, 10 percent of the 150 ms reference render.
+- **Revert:** with D-501.
+
+## D-503 The frozen live formant tolerance lives in the test file
+- **Decision:** `kFrozenEnvelopeDistanceDb` is a constant in `tests/unit/test_live_formant.cpp`, fixed before any implementation existed and frozen under rule 8.
+- **Why:** the golden folder is evaluator-owned (D-009, D-286). The evaluator may mirror the value there.
+
+## D-504 Live formant approximation: tracked moving resonances (P3-DSP-013)
+- **Decision:** `dsp::LiveFormant` runs a decimated causal low-order LPC analysis, tracks up to 3 formants, and gives each a TPT state-variable section that cancels the input's peak at f and resonates at r f, with unity gain at DC. Latency 0.
+- **Alternatives:** running the reference method with a lower order (BRIEF 6.1 asks for moving resonant band-passes); fixed band-passes without tracking (cannot follow the input's formants).
+- **Revert:** remove `LiveFormant.*`, its tests and bench entries. Nothing uses it yet.
+
+## D-505 Live formant metric, signals and budget (P3-DSP-013)
+- **Decision:** RMS difference of 1/6-octave band levels (80 Hz to 10 kHz, mean removed, bands more than 50 dB down ignored) to the reference output, below 4.0 dB for 5 signals at +3 and -4 semitones and always closer than the dry input. CPU: p99 of a 128-sample block below 26.67 us at 48 kHz.
+- **Why:** bands wider than the harmonic spacing compare envelopes, not fine structure; gain is a separate control.
+
+## D-506 Reference formant test definitions (P3-DSP-012)
+- **Decision:** synthetic fixtures and estimators in `tests/FormantFixtures.h` with a 0.15 semitone self-check. Bounds: peak gain 4.0x (8.0x at +-24 semitones), spurious energy on a steady low sine -50 dB, formant bandwidth 0.5x to 2x, click ratio 1.5, convergence 1e-3 after 250 ms, tail below 1e-8 after 0.5 s, DC drift 1e-4. Set before measuring.
+
+## D-507 Live formant adversarial bounds (P3-DSP-013)
+- **Decision:** outside the frozen gate, 26 cells (larger shifts and a kick): closer to the reference than dry in at least 20, never farther by more than 2.0 dB. Worst block 53.3 us, tracked formants within 2 semitones, mean at DC within 1e-3. Set before measuring.
