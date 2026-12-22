@@ -23,8 +23,11 @@
 #include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 #include "dsp/Waveshapers.h"
+#include "engine/HostParams.h"
+#include "engine/KickEngine.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
+#include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
 
 #include <benchmark/benchmark.h>
@@ -497,6 +500,84 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, kQLive, 0})->Args({48000, kQRef, 0})->Args({192000, kQLive, 0})->Args({192000, kQRef, 0})
     ->Args({48000, kQLive, 1})->Args({48000, kQRef, 1})->Args({192000, kQLive, 1})->Args({192000, kQRef, 1})
     ->Unit(benchmark::kMicrosecond);
+
+// The engine facade as a host drives it (P5-PLG-001): host values copied and compared, voice, limiter.
+// Arg: block size; budgets at 48 kHz: 133 us live and 1.33 us idle per 128 samples (BRIEF 9b).
+namespace {
+struct EngineRig {
+    km::engine::KickEngine engine;
+    std::array<float, km::engine::kMaxAutomatable> values{};
+    std::vector<float> buf;
+
+    /// Null when the fixture cannot be loaded; an empty name is the default kick.
+    static std::unique_ptr<EngineRig> make(const char* fixture, std::size_t block) {
+        auto rig = std::make_unique<EngineRig>();
+        km::engine::Preset preset;
+        if (*fixture != 0 &&
+            !km::engine::loadPresetFile(std::string(KM_PRESET_FIXTURE_DIR) + "/" + fixture + ".json", preset).ok)
+            return nullptr;
+        const auto list = km::engine::hostParams();
+        for (std::size_t i = 0; i < list.size(); ++i) rig->values[i] = preset.values.at(list[i].index);
+        rig->engine.publish(km::engine::EngineSnapshot{preset.values, preset.macros, preset.curves});
+        rig->engine.prepare(48000.0, 512);
+        rig->buf.resize(block);
+        return rig;
+    }
+    void block(bool note) {
+        const km::engine::MidiEvent on{0, 0x90, 29, 100};
+        engine.processBlock(buf.data(), buf.size(), values.data(), 150.0, &on, note ? 1 : 0);
+        benchmark::DoNotOptimize(buf.data());
+    }
+};
+} // namespace
+
+static void BM_EngineLiveBlock(benchmark::State& state, const char* fixture) {
+    const auto rig = EngineRig::make(fixture, static_cast<std::size_t>(state.range(0)));
+    if (!rig) return state.SkipWithError("fixture not found");
+    // The first 150 ms of the kick, again and again: every timed block sounds.
+    const auto blocks = static_cast<int>(7200 / state.range(0));
+    int i = 0;
+    for (auto _ : state) {
+        if (i++ % blocks == 0) {
+            state.PauseTiming();
+            rig->engine.reset();
+            rig->block(true);
+            state.ResumeTiming();
+        }
+        rig->block(false);
+    }
+}
+BENCHMARK_CAPTURE(BM_EngineLiveBlock, default_kick, "")->Arg(64)->Arg(128)->Unit(benchmark::kMicrosecond);
+BENCHMARK_CAPTURE(BM_EngineLiveBlock, heavy_drive_chain, "heavy_drive_chain")->Arg(64)->Arg(128)->Unit(benchmark::kMicrosecond);
+
+static void BM_EngineIdleBlock(benchmark::State& state) {
+    const auto rig = EngineRig::make("", 128);
+    if (!rig) return state.SkipWithError("fixture not found");
+    for (auto _ : state) rig->block(false);
+}
+BENCHMARK(BM_EngineIdleBlock);
+
+// A note-on that also brings a changed parameter: one setParams, the voice's note-on and 128 samples.
+static void BM_EngineNoteOnWithChange(benchmark::State& state) {
+    const auto rig = EngineRig::make("", 128);
+    if (!rig) return state.SkipWithError("fixture not found");
+    int i = 0;
+    for (auto _ : state) {
+        state.PauseTiming();
+        rig->engine.reset();
+        rig->values[0] = static_cast<float>(-(i++ % 2)); // master.gain
+        state.ResumeTiming();
+        rig->block(true);
+    }
+}
+BENCHMARK(BM_EngineNoteOnWithChange)->Unit(benchmark::kMicrosecond);
+
+static void BM_EnginePrepare(benchmark::State& state) {
+    km::engine::KickEngine engine;
+    for (auto _ : state) benchmark::DoNotOptimize(engine.prepare(static_cast<double>(state.range(0)), 512));
+}
+BENCHMARK(BM_EnginePrepare)->Arg(48000)->Arg(192000)->Unit(benchmark::kMillisecond);
+
 // Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
 // 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,
 // every layer held, so up to 13 repitched instances overlap, plus a second core during the 5 ms

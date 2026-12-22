@@ -2307,3 +2307,21 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
+
+## D-460 Where a kick ends in the engine facade
+- **Decision:** `KickEngine` reads the voice's activity only on a 32-sample grid counted from the last note-on, then feeds the limiter its own latency in zeros and goes idle. A note that finds the engine idle resets the limiter, one just before does not, so the idle point has to be the same sample for every host block size. Pinned by `test_engine_break_it.cpp`. Revert: read the activity per host block (a note 75 to 140 samples after a cut-off kick then depends on the block size).
+
+## D-461 Minimal state format, version 1
+- **Decision:** JUCE's `copyXmlToBinary` layout (4-byte magic number, 4-byte little-endian text length, UTF-8 XML, one zero byte) around `<KicksMachineState version="1"><PARAM id="key" value="plain"/>...`. Loading sets every host parameter: the saved value, quantised, or the default when the entry is missing or unusable. A block shorter than its header says is refused whole, because JUCE's parser accepts a document with its end cut off. A newer version number loads the keys it knows. P5-PLG-004 extends this format. Known limit: the XML parser is recursive, so a state crafted with extremely deep nesting is not defended against.
+
+## D-462 Reported tail length is infinite
+- **Decision:** `getTailLengthSeconds` returns infinity. The exact figure depends on the snapshot the audio thread owns, and a beat-held kick at 20 BPM is long; an idle block costs about 24 ns. P5-PLG-002 allows either. Revert: return a bound computed from the snapshot when presets are published from the message thread.
+
+## D-463 Notes in empty blocks and beyond the cap
+- **Decision:** a note-on in a zero-length block starts on the next sample instead of being lost. The 256 note-ons a block may hold are the first 256 in the order the host sent them; the rest are counted.
+
+## D-464 The probe runs from ctest
+- **Decision:** `km_plugin_probe` and its checker are the ctest `plugin_probe` of every plugin build, so the Windows job runs them through its existing ctest step. The probe also drives the real glue (offset, velocity, equal channels, oversized blocks). The workflow steps D-424 describes, and the Standalone artifact, still have to be added by the ci-release-engineer: `test_first_sound_wiring.py` fails until then.
+
+## D-465 Drawn curves do not sound yet
+- **Decision:** a published snapshot carries its drawn curves, but `KickVoice::setParams` has no input for them and its signatures are frozen for this wave, so the facade does not apply them. To close with the voice lane (P4-ENG-003).

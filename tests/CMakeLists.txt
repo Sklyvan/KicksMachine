@@ -235,6 +235,7 @@ add_executable(km_facade_tests
     unit/test_kick_engine.cpp
     unit/test_host_params.cpp
     unit/test_engine_midi.cpp
+    unit/test_engine_break_it.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_facade_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
