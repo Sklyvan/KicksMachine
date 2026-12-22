@@ -1,0 +1,22 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "decay_short_sine",
+    "description": "Sine tok with a 10 ms hold and 100 ms decay in a 0.6 s kick, no tails: it genuinely dies before the end."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.6,
+    "tok.enabled": true,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "tok.waveform": "sine",
+    "tok.keyTrack": 1.0,
+    "tok.ampHold": 10.0,
+    "tok.ampDecay": 100.0
+  }
+}
