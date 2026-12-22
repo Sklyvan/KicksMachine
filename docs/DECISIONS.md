@@ -2102,3 +2102,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** every number in the hand-written part of `docs/02_analysis_report.md` was re-read from the version 9 data (the recomputation scripts first reproduced the version 7 numbers from the version 7 cache). D-184 is left as written: its verdict words still match the report and the targets, but its numbers are those of version 7. One verdict of the anatomy table moved: "Tok 5 to 15 ms" from Refined to Confirmed, refined.
 - **Why:** a log entry keeps what was known when it was taken; the report is the current source of numbers. `.claude/skills/kick-style-knowledge` still quotes version 7 values (tok, gate type) and needs the same refresh before presets are fitted.
 - **Revert:** the report file.
+
+## D-400 Test processes open no Windows error dialogs
+- **Context:** on the desktop machine, crashing test processes and ones started without the toolchain DLLs opened modal boxes, each blocking until closed by hand. CI is not affected.
+- **Decision:** (1) the stop hook and `scripts/test.ps1` set the Windows error mode (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`, `SEM_NOOPENFILEERRORBOX`) before spawning, so children inherit it; (2) `km_tests` and `km_tests_refmath` set it for themselves in a static initialiser and turn off the `abort()` and CRT assert boxes, with Catch2's main unchanged; (3) llvm-mingw builds link `km_tests`, `km_tests_refmath` and `render_cli` statically, the only way to cover a binary started by hand without the toolchain on PATH. The registry is not changed; the optional `DontShowUI` setting is in `docs/FOR_JOAN.md`.
+- **Revert:** the commit.
