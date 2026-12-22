@@ -22,6 +22,7 @@
 namespace km::test {
 bool allocCounterActive() noexcept { return false; }
 long audioThreadAllocations() noexcept { return 0; }
+long audioThreadDeallocations() noexcept { return 0; }
 void setAudioThread(bool) noexcept {}
 void setHeapFill(std::uint8_t) noexcept {}
 void clearHeapFill() noexcept {}
@@ -42,6 +43,7 @@ bool heapFillActive() noexcept { return false; }
 namespace {
 thread_local bool tAudio = false;
 std::atomic<long> gAudioAllocs{0};
+std::atomic<long> gAudioFrees{0};
 std::atomic<int> gHeapFill{-1}; // -1 off, else the byte every new block is filled with (setHeapFill)
 
 void* poison(void* p, std::size_t n) noexcept {
@@ -59,6 +61,7 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
     const auto a = static_cast<std::size_t>(al);
     if (n == 0) n = 1;
+    if (n > static_cast<std::size_t>(-1) - a) return nullptr; // the round up below would wrap to a tiny block
 #if defined(_WIN32)
     return poison(_aligned_malloc(n, a), n);
 #else
@@ -66,7 +69,17 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
 #endif
 }
 
+void countFree(const void* p) noexcept {
+    if (p && tAudio) gAudioFrees.fetch_add(1, std::memory_order_relaxed);
+}
+
+void countedFree(void* p) noexcept {
+    countFree(p);
+    std::free(p);
+}
+
 void alignedFree(void* p) noexcept {
+    countFree(p);
 #if defined(_WIN32)
     _aligned_free(p);
 #else
@@ -78,6 +91,7 @@ void alignedFree(void* p) noexcept {
 namespace km::test {
 bool allocCounterActive() noexcept { return true; }
 long audioThreadAllocations() noexcept { return gAudioAllocs.load(); }
+long audioThreadDeallocations() noexcept { return gAudioFrees.load(); }
 void setAudioThread(bool on) noexcept { tAudio = on; }
 void setHeapFill(std::uint8_t byte) noexcept { gHeapFill.store(byte, std::memory_order_relaxed); }
 void clearHeapFill() noexcept { gHeapFill.store(-1, std::memory_order_relaxed); }
@@ -94,12 +108,12 @@ void* operator new[](std::size_t n) {
 }
 void* operator new(std::size_t n, const std::nothrow_t&) noexcept { return countedAlloc(n); }
 void* operator new[](std::size_t n, const std::nothrow_t&) noexcept { return countedAlloc(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
-void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
-void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete(void* p) noexcept { countedFree(p); }
+void operator delete[](void* p) noexcept { countedFree(p); }
+void operator delete(void* p, std::size_t) noexcept { countedFree(p); }
+void operator delete[](void* p, std::size_t) noexcept { countedFree(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { countedFree(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { countedFree(p); }
 
 // Over-aligned allocations (alignas > __STDCPP_DEFAULT_NEW_ALIGNMENT__).
 void* operator new(std::size_t n, std::align_val_t al) {
