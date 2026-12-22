@@ -93,12 +93,14 @@ def test_the_baseline_holds_no_absolute_path() -> None:
 
 def test_the_first_baseline_is_the_ci_measurement() -> None:
     data = baseline()
-    if workload_sha256() != FIRST_WORKLOAD_SHA:
-        return  # edited workload: a later measurement, checked by the tests above
+    if (
+        workload_sha256() != FIRST_WORKLOAD_SHA
+        or FIRST_COMPILER not in data["compiler"]
+        or FIRST_IMAGE not in data["image"]
+    ):
+        return  # edited workload or new toolchain: a later measurement (D-514), checked above
     assert data["instructions"] == FIRST_COUNT
     assert str(data["check_run"]) in FIRST_CHECK_RUNS
-    assert FIRST_COMPILER in data["compiler"]
-    assert FIRST_IMAGE in data["image"]
 
 
 @pytest.mark.parametrize(
