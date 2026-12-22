@@ -10,6 +10,11 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- P1-ENG-011 DSP version in the golden record and the render key (branch impl/p1-eng-011, D-368, D-369, D-370, D-398, D-399; awaiting dsp-architect-reviewer, CI wiring by ci-release-engineer, evaluator):
+  - New record `tests/golden/dsp_version.json` at `KM_DSP_VERSION` 5: version, hashes of the two golden render files, 30 coefficient-table hashes, the all-blocks kick (Live and Reference, 48 and 44.1 kHz) with `windows-x64-clang` and `windows-x64-msvc` hashes (identical on both) and every 64th sample.
+  - `RenderKey.h` has no fallback version (`#error`); `makeRenderKey(effective, ctx, out, dspVersion)` is the one body, the plain key calls it with `kDspVersion`.
+  - `scripts/check_dsp_version.py` (standard library, merge-base comparison) runs in `scripts/test.ps1`; `render_cli --dsp-version`; procedure page `docs/DSP_VERSION.md`.
+  - Local: clang and MSVC `[p1-eng-011]` 8 of 8 cases; ctest fast 710 of 710 on both compilers; pytest tests/scripts 404 of 406 (the two CI-wiring cases wait for the workflow edit).
 - Style targets, report and plots regenerated at feature version 9 after the library migration (branch feat/kicklab-targets-v9, D-340, D-341): 20548 contents, 4 silent failures, labels and weights unchanged; tok median 18 to 8 ms (not measured in 24 percent of full kicks), hard cut 52 to 57 percent; verdict words unchanged.
 - `kicklab migrate` (branch feat/kicklab-path-migration, D-294, D-295): the library was reorganised (a genre bucket level added, many packs renamed, file names unchanged). The command re-scans read-only, matches old rows to new files by name, size and content hash, keeps the old id of every matched file in `id_overrides.parquet`, and freezes the labels of moved files to their old path in `label_paths.parquet`. Real library: 59288 of 60232 old files matched (4104 of them identical copies paired by folder), 0 ambiguous, 7 new, 944 missing; classify of the migrated scan equals classify of the old layout in every compared column. Without the freeze 37 percent of the kick style labels would have moved.
 - P1-ENG-008 review round 2 (PR #40, D-265 updated, D-266 corrected):

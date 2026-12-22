@@ -2094,9 +2094,30 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Why:** a log entry keeps what was known when it was taken; the report is the current source of numbers. `.claude/skills/kick-style-knowledge` still quotes version 7 values (tok, gate type) and needs the same refresh before presets are fitted.
 - **Revert:** the report file.
 
+## D-368 The DSP version is recorded in a golden manifest, not in the existing golden files
+- **Decision:** one new protected file, `tests/golden/dsp_version.json`, holds `dsp_version`, the FNV-1a hash of every other golden file with render hashes (CRLF read as LF), a hash of every generated coefficient table and the all-blocks render fingerprints. `tests/unit/test_dsp_version.cpp` fails when the record's version differs from `kDspVersion` or from `set(KM_DSP_VERSION N)`, when a golden file is regenerated without the record, or when a table or render moves. `RenderKey.h` loses its fallback `#define KM_DSP_VERSION 1` and stops with `#error` instead; `makeRenderKey(effective, ctx, out, dspVersion)` is the one body and the three-argument key calls it with `kDspVersion`. The procedure is one page, `docs/DSP_VERSION.md`.
+- **Why:** adding a field to `reference_renderer_default.json` and `layer_graph_default_voice.json` would modify protected files without a sound change (D-009). A fallback version lets a build that forgot the definition key renders under a stale number and play another DSP's cache.
+- **Alternatives:** a version field in each golden file (edits protected files, and every new golden file must remember it); a static_assert on the number (cannot see that the sound moved).
+- **How to revert:** delete the record, the test file and the script; put the fallback back in `RenderKey.h`.
+
+## D-369 Two fingerprints, exact tables everywhere, render hashes per platform tag
+- **Decision:** the table fingerprint (bytes of the five generated headers' arrays) is exact on every platform. The render fingerprint (one 0.5 s kick with every rendered block on, Live and Reference at 48 and 44.1 kHz) is exact on each platform tag in the record and compared on every 64th sample within 5e-4 elsewhere. The record is created with `windows-x64-clang` and `windows-x64-msvc` (both build locally); a missing tag only warns and prints its hashes, which the evaluator may copy from the CI log without a bump (D-370).
+- **Why:** exact float output differs between compilers and C libraries (D-152, D-255); tables of literals do not.
+- **Residual gap:** a runtime-computed change below 5e-4 of output is seen only on the recorded tags. Stated in `docs/DSP_VERSION.md`.
+- **How to revert:** drop the `renders` section and keep the tables (weaker: runtime formulas go unseen).
+
 ## D-370 DSP version: what the P1-ENG-011 acceptance tests fix beyond the contract
 - **Decision:** `scripts/check_dsp_version.py --repo DIR --base REV` compares the working tree with the merge base and needs the standard library only; exit 0 or 1, other codes when the base cannot be read. A change of the record needs no bump only when it adds: a platform tag to a render, or a `golden_files` entry for a golden file the base does not have. Any other changed or removed value in the record, in `tolerances.json` or in a golden file with render hashes needs a higher `KM_DSP_VERSION`.
 - **Why:** the contract fails on any record change without a bump, but D-369 has the evaluator add Linux and macOS tags after merge and P1-HAR-001 will add golden files; neither changes a sound.
 - **Key overload:** `makeRenderKey(effective, ctx, out, std::int64_t dspVersion)`; the guard message in `RenderKey.h` is `KM_DSP_VERSION is not defined`.
 - **Alternatives:** bump for every added tag (invalidates every cache for nothing); leave the record outside the check (a hash could be edited by hand).
 - **How to revert:** drop the two additive cases from the script and their tests in `tests/scripts/test_check_dsp_version.py`.
+
+## D-398 check_dsp_version.py: what counts as a moved golden value
+- **Decision:** values are compared, not bytes: two JSON files that parse to the same values (key order, indentation, CRLF) are the same; numbers compare by value, but `true` never equals `1`. A file that does not parse is compared byte for byte after CRLF to LF. Protected are: every `*.json` under `tests/golden` (subfolders included) with a `hash` or `hashes` key anywhere, or that does not parse, on either side of the comparison; every `tolerances.json`; and the record. A file that gains render hashes on the branch is protected too. When the base has no `set(KM_DSP_VERSION N)` line the bump rules are skipped (nothing to compare against); the record and the head's CMake line are still checked. Exit 2 (base unreadable) names the base.
+- **Why:** formatting a golden file moves no sound; a test that reads values must not be fooled by a file that only changed form, and a value-only comparison is what the C++ test can see. Subfolders: P1-HAR-001 may add per-preset folders; the gate should not depend on where they land.
+- **How to revert:** compare `_lf(bytes)` instead of parsed values in `same_content`.
+
+## D-399 render_cli --dsp-version answers first
+- **Decision:** `--dsp-version` prints the integer and exits 0 as soon as it is parsed, before any other argument is read; it writes nothing else, so CI and scripts can compare the output with the CMake number directly.
+- **How to revert:** treat it as a flag handled after argument parsing.

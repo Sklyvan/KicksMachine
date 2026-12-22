@@ -25,6 +25,11 @@ if ($LASTEXITCODE -eq 0) {
     Write-Step 'PROGRESS.md updated in flip commits'
     & $VenvPython (Join-Path $RepoRoot 'scripts\check_progress_updated.py') --repo $RepoRoot 'origin/main..HEAD'
     if ($LASTEXITCODE -ne 0) { $failed += 'progress' }
+
+    # P1-ENG-011: a changed golden value needs a higher KM_DSP_VERSION (docs/DSP_VERSION.md).
+    Write-Step 'DSP version bumped with every golden change'
+    & $VenvPython (Join-Path $RepoRoot 'scripts\check_dsp_version.py') --repo $RepoRoot --base origin/main
+    if ($LASTEXITCODE -ne 0) { $failed += 'dsp_version' }
 }
 
 Write-Step 'pytest'

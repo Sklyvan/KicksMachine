@@ -8,11 +8,13 @@
 // The live qualities render the voice directly. --param-schema writes the parameter schema JSON
 // (IDs, keys, ranges, flags) for the preset fitter and the frozen snapshot; --param-attrs writes the
 // attribute pin (scale, since, step) of the parameters up to --attrs-since (default: current schema).
+// --dsp-version prints KM_DSP_VERSION of this build and exits (P1-ENG-011, docs/DSP_VERSION.md).
 
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
 #include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
+#include "engine/RenderKey.h"
 #include "engine/WavWriter.h"
 
 #include <cctype>
@@ -51,7 +53,8 @@ void usage() {
                  "                  --out file.wav\n"
                  "       (reference: --seconds defaults to the kick's own length, --ceiling is in dBTP)\n"
                  "       render_cli --param-schema schema.json\n"
-                 "       render_cli --param-attrs attrs.json [--attrs-since 1]\n");
+                 "       render_cli --param-attrs attrs.json [--attrs-since 1]\n"
+                 "       render_cli --dsp-version\n");
 }
 
 bool writeText(const std::string& path, const std::string& text) {
@@ -78,7 +81,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         auto next = [&]() -> std::string_view { return i + 1 < argc ? std::string_view(argv[++i]) : std::string_view{}; };
-        if (a == "--out") out = std::string(next());
+        if (a == "--dsp-version") {
+            std::printf("%lld\n", static_cast<long long>(km::engine::kDspVersion));
+            return 0;
+        } else if (a == "--out") out = std::string(next());
         else if (a == "--note") {
             auto n = parseNote(next());
             if (!n) { usage(); return 2; }
