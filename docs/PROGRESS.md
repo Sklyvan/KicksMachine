@@ -10,6 +10,8 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- Style targets, report and plots regenerated at feature version 9 after the library migration (branch feat/kicklab-targets-v9, D-340, D-341): 20548 contents, 4 silent failures, labels and weights unchanged; tok median 18 to 8 ms (not measured in 24 percent of full kicks), hard cut 52 to 57 percent; verdict words unchanged.
+- `kicklab migrate` (branch feat/kicklab-path-migration, D-294, D-295): the library was reorganised (a genre bucket level added, many packs renamed, file names unchanged). The command re-scans read-only, matches old rows to new files by name, size and content hash, keeps the old id of every matched file in `id_overrides.parquet`, and freezes the labels of moved files to their old path in `label_paths.parquet`. Real library: 59288 of 60232 old files matched (4104 of them identical copies paired by folder), 0 ambiguous, 7 new, 944 missing; classify of the migrated scan equals classify of the old layout in every compared column. Without the freeze 37 percent of the kick style labels would have moved.
 - P1-ENG-008 review round 2 (PR #40, D-265 updated, D-266 corrected):
   - The post-limiter DC passes now read DC as the contract does (new block `dsp::WindowedDc`). They run only where it is at least 2.5e-4, remove exactly that with a window-shaped correction, and undo a pass that does not lower it.
   - Limited renders changed by the passes: 49 of 176 (was 164 of 176). Worst fundamental change -0.24 dB (was -2.2 dB). The D-260 reading never rises (rose in 8). Worst delivered DC 3.4e-4.
