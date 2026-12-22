@@ -13,14 +13,27 @@ Time warp (shared by the three trackers)
     therefore time-warped along the phase of a smooth pitch model so the model pitch becomes a
     constant ``f_ref`` (the lowest model pitch), and its level is normalised over two model
     periods. Each tracker measures the warped copy, where the pitch is nearly stationary, and
-    its estimate is mapped back by the model ratio. The mapping is exact, so a wrong model only
-    costs resolution; it does not bias an estimate by itself.
+    its estimate is mapped back by the model ratio. The trackers' windows are long, so what the
+    model misses inside a window shows in their readings: the model has to be right, which is
+    why it is checked against the signal (below).
 
-    The model is built offline and deterministically (:func:`estimate_warp`): a pYIN pass on the
-    unwarped signal seeds a stretched-exponential fit; then, until the model moves by less than half a
-    cent (at most ``WARP_IF_ITER`` times), the instantaneous frequency of the fundamental of the
-    warped copy (phase slope of a one-period sliding DFT) is mapped back and the model is refitted
-    on frames from 30 ms.
+    The model is built offline and deterministically (:func:`estimate_warp`, D-360):
+
+    1. *Formula.* A stretched exponential is fitted to a pYIN pass and refitted on the phase
+       slope of the fundamental of its own warped copy (a sliding one-period DFT). Most kicks
+       sweep like that, and for them this is exact.
+    2. *Track.* A frame-wise measurement that assumes no shape. For every 10 ms frame and
+       candidate pitch (20 cent steps) two blocks of two cycles, one cycle apart, are
+       correlated, with sample times that follow a set of chirp rates; a path search picks one
+       candidate per frame with costs for jumps and for subharmonics. The picked curve (5 ms
+       nodes) is then corrected until the warped copy shows no phase advance: the filter taps of
+       the demodulated harmonic lines are the measurement kernel, and an L1 penalty on the
+       second differences keeps straight stretches and corners.
+    3. *Choice.* The track replaces the formula only when its own warped copy shows that it
+       explains the signal (small phase residual) and the formula's shows a clearly larger one.
+       On a noisy or layered real kick the formula therefore stays.
+
+    ``pitch_warp_mode`` records which model ran (:data:`WARP_MODES`).
 
 Trackers (each on the warped copy)
     1. pYIN (librosa) on a 1 kHz low-passed copy at 8 kHz, frame ``PYIN_PERIODS`` periods of
@@ -30,8 +43,10 @@ Trackers (each on the warped copy)
        probability; *confident* means at least ``PYIN_CONFIDENT``.
     2. Subharmonic summation (SHS) on a 16 kHz STFT (Hann window of 8 periods of ``f_ref``,
        2048 to 4096 samples, zero padded; frames too early for a full window reuse the first
-       one), with an octave check and interpolated harmonic peaks. Confidence in 0 to 1 from the
-       harmonic contrast (:func:`shs_confidence`); voiced at 0.5.
+       one), with interpolated harmonic peaks and two octave decisions: odd against even harmonic
+       power (only odd harmonics that are real spectral peaks count) and, for a move down, whether
+       the hard-limited signal repeats clearly better after two periods than after one (D-362).
+       Confidence in 0 to 1 from the harmonic contrast (:func:`shs_confidence`); voiced at 0.5.
     3. PESTO (neural, CPU, weights shipped in the pinned ``pesto-pitch`` wheel). Its range
        starts at 27.5 Hz, so the signal is presented at a virtual sample rate four times lower
        (every pitch looks four times higher, the model hop is exactly 20 samples) and the result
@@ -62,9 +77,10 @@ import numpy as np
 import scipy.sparse as sp
 import soxr
 from scipy.interpolate import CubicSpline
-from scipy.ndimage import median_filter, uniform_filter1d
+from scipy.linalg import solveh_banded
+from scipy.ndimage import median_filter, minimum_filter1d, uniform_filter1d
 from scipy.optimize import least_squares
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, fftconvolve, firwin, sosfiltfilt
 
 LOG = logging.getLogger("kicklab.pitch")
 
@@ -97,6 +113,14 @@ SHS_CONTRAST_DB = 12.0  # contrast that maps to confidence 0.5 (voiced)
 SHS_CONTRAST_SPAN_DB = 24.0  # contrast range mapped onto confidence 0 to 1
 SHS_CONTRAST_HARM = 10
 SHS_OCTAVE_DB = 30.0  # a subharmonic pick has (almost) no power at its odd harmonics
+SHS_PEAK_CENTS = 30.0  # a lone odd harmonic counts only as a peak this close to h * f0
+SHS_LONE_SHARE = 0.9  # ... lone: it holds this share of the odd harmonic power
+# octave decision by period doubling (D-362)
+SHS_DOUBLE_LOWPASS_HZ = 1500.0
+SHS_DOUBLE_GAIN = 8.0  # hard limit of the level-normalised copy
+SHS_DOUBLE_WINDOW = 2  # doubled periods compared
+SHS_DOUBLE_FLOOR = 0.01  # one period already repeats: nothing to decide
+SHS_DOUBLE_RATIO = 0.2  # the doubled lag must cut the mismatch to this fraction
 PESTO_FACTOR = 4  # model hop is exactly 20 samples at 16 kHz (5 ms real)
 PESTO_MAX_HZ = 450.0
 PESTO_CONF = 0.5
@@ -105,16 +129,58 @@ PESTO_EDGE_PERIODS = 2.5  # warped frames this close to the analysis start absta
 PESTO_HALF_BIN_ST = 1.0 / 6.0  # PESTO reads the bin centre at or above a tone (see snap_f_ref)
 WARP_MIN_FRAMES = 4
 WARP_MAX_RATIO = 16.0
+WARP_MODES = {"flat": 0, "fit": 1, "track": 2}  # pitch_warp_mode codes
 WARP_NORM_PERIODS = 2
-WARP_IF_ITER = 12
+WARP_IF_ITER = 12  # most refits of the formula on the phase slope of its fundamental
 WARP_IF_DAMPING = 0.6
 WARP_IF_CONVERGED_CENTS = 0.5
 WARP_IF_GATE_DB = -30.0
 WARP_IF_MAX_ST = 6.0  # instantaneous-frequency frames further than this from the model are dropped
 WARP_IF_EDGE_PERIODS = 0.5  # no phase-slope frame within half a warped period of the analysis start
 WARP_IF_LEAD_PERIODS = 1.0
-WARP_MAX_RMSE_ST = 0.5  # beyond this the parametric warp model gives way to a smoothed curve
-WARP_OCTAVE_SLACK_ST = 3.0  # a seed step of 9 to 15 semitones in one frame is an octave flip, not a sweep
+# frame-wise track, step 1: two-cycle correlation over a chirp grid and a path search (D-360)
+TRACK_CAND_CENTS = 20.0
+TRACK_RATES = (-60.0, -45.0, -30.0, -20.0, -12.0, -6.0, -2.0, 0.0, 3.0)  # pitch slope, cents per ms
+TRACK_CYCLE_POINTS = 24
+TRACK_CYCLES = 2  # cycles compared at a lag of one cycle: always one full period of the octave below
+TRACK_UPSAMPLE = 8
+TRACK_HOP_MS = 10.0
+TRACK_GOOD_MISMATCH = 0.3  # 1 - correlation below this: the frame carries a periodic line
+TRACK_OCTAVE_COST = 0.01  # per octave below ``FMAX``: among equal periodicities the higher pitch wins
+TRACK_STEP_COST = 0.02  # per semitone between consecutive frames
+TRACK_JUMP_ST = 6.0  # a larger change in one frame is an octave flip, not a sweep
+TRACK_JUMP_COST = 1.0
+TRACK_ENOUGH = 0.09  # mismatch at which a candidate explains the signal, as a YIN threshold does
+TRACK_ENOUGH_LIMITED = 0.15  # the same on a hard-limited signal, where a tracker hears the octave
+TRACK_LIMITED_LEVEL = 0.89  # samples within 1 dB of their block's peak sit on the limiter
+TRACK_LIMITED_SHARE = 0.5  # hard-limited: this share of samples does (a sine has 0.3)
+TRACK_SUB_COST = 0.1  # cost of a candidate whose octave above already explains the signal
+TRACK_HALF_MISMATCH = 0.01  # the pick itself does not repeat this well ...
+TRACK_HALF_RATIO = 0.25  # ... and its octave below repeats this much better: lines in between
+# step 2: harmonic phase advance on the warped copy, solved for the pitch curve
+TRACK_NODE_MS = 5.0
+TRACK_MAX_HARM = 8
+TRACK_MAX_HARM_HZ = 1500.0
+TRACK_FILTER_PERIODS = 3.0  # length of the low-pass that isolates one harmonic line
+TRACK_FILTER_CUTOFF = 0.55  # its cutoff, in units of f_ref (the next line sits at 1.0)
+TRACK_ITER = 25
+TRACK_TRUST_ST = 2.5  # farthest the refinement may move a node from the seed ...
+TRACK_TRUST_EARLY_ST = 8.0  # ... and before the first frame, where the seed is extrapolated
+TRACK_CONVERGED_ST = 0.01
+TRACK_SMOOTH = 0.005  # weight of the sparse second-difference penalty (piecewise linear sweeps)
+TRACK_CORNER_ST = 0.005  # second differences far above this are corners
+TRACK_INNER = 4  # reweighting passes of that penalty per measurement
+# step 3: the fitted formula replaces the track only where it explains the phase data as well
+RESIDUAL_MIN_WEIGHT = 0.1  # frames quieter than this do not take part in the worst residual
+TRACK_CLEAN_RMS_CENTS = 3.5  # the track replaces the formula only if its own residual is this small
+TRACK_CLEAN_WORST_CENTS = 20.0
+FORMULA_FAIL_FACTOR = 2.0  # ... and the formula's level-weighted RMS residual is above this times it
+FORMULA_FAIL_RMS_CENTS = 4.0  # ... and by at least this much
+FORMULA_FAIL_EXCESS_CENTS = 10.0  # ... or one frame whose residual exceeds the track's by this,
+FORMULA_FAIL_APART_CENTS = 30.0  # ... or the two curves part by this where the tail is audible
+WARP_MAX_RMSE_ST = 0.5  # fallback model: beyond this the formula gives way to a smoothed curve
+WARP_OCTAVE_SLACK_ST = 3.0  # a step this close to an octave past the expected one is an octave flip
+WARP_OCTAVE_SLOPE_ST = 6.0  # largest rise per frame (towards the onset) carried into the expectation
 FIT_MIN_FRAMES = 6
 FIT_MAX_TAU_MS = 1000.0
 FIT_SETTLE_SLACK_MS = 50.0
@@ -203,11 +269,15 @@ class Warp:
         Pitch of the warped copy (the lowest model pitch over the span), Hz.
     start_ms : float
         Analysis start (ms after the onset) of the signals this warp applies to.
+    mode : str
+        Where the model comes from: ``"fit"`` (one fitted formula), ``"track"`` (frame-wise
+        measured track, where the formula is shown to be wrong) or ``"flat"``.
     """
 
     model: Callable[[np.ndarray], np.ndarray] = field(default_factory=lambda: _flat(55.0))
     f_ref: float = 55.0
     start_ms: float = CONTEXT_MS
+    mode: str = "flat"
 
     def ratio(self, t_ms: np.ndarray) -> np.ndarray:
         """Model pitch over ``f_ref`` (at least 1, so the warp only ever lowers frequencies)."""
@@ -253,7 +323,7 @@ def fit_warp(t_ms: np.ndarray, f_hz: np.ndarray, span_ms: tuple[float, float], s
             return midi_to_hz(np.interp(tq, t, ms))
 
     span = np.arange(start_ms, max(span_ms[1], start_ms + HOP_MS), 1.0)
-    return Warp(model=model, f_ref=snap_f_ref(float(np.min(model(span)))), start_ms=start_ms)
+    return Warp(model=model, f_ref=snap_f_ref(float(np.min(model(span)))), start_ms=start_ms, mode="fit")
 
 
 def snap_f_ref(f_hz: float) -> float:
@@ -293,8 +363,8 @@ def _normalise_level(y: np.ndarray, fs: float, f_ref: float) -> np.ndarray:
 def _periodic_lead(yw: np.ndarray, fs: float, f_ref: float, n_periods: float) -> np.ndarray:
     """``n_periods`` of the warped copy continued backwards with period ``1 / f_ref``.
 
-    Only a boundary condition for the one-period DFT of the first half period; it is cut off
-    again before any frame is read.
+    Only a boundary condition for the line filter at the first frames; it is cut off again
+    before any frame is read.
     """
     period = fs / f_ref
     i0 = int(np.ceil(FADE_IN_MS * fs / 1000.0))
@@ -355,24 +425,305 @@ def _dejump_octaves(f_hz: np.ndarray) -> np.ndarray:
     return out
 
 
-def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTEXT_MS) -> Warp:
-    """Shared warp for the trackers (see the module doc): pYIN seed, then instantaneous-frequency refits.
+def _one_octave(f_hz: np.ndarray) -> np.ndarray:
+    """Bring the track's seed to one octave: the one most of its frames were picked in.
 
-    Parameters
-    ----------
-    x : numpy.ndarray
-        Mono signal starting at the onset.
-    sr : int
-        Sample rate.
-    n_frames : int
-        Number of 5 ms onset-grid frames.
-    start_ms : float
-        Analysis start (see :func:`context_start`).
+    A pitch cannot move an octave between two frames, but a seed flips between a note and its
+    octave on a tail with a strong octave layer. Walking back from the last frame, each frame is
+    expected to continue the step of the frames after it (a sweep rises towards the onset); one
+    that is about an octave from that expectation is folded back. The last frames of a fading
+    tail often flip, so they do not decide the octave.
     """
-    y = _pyin_input(x, sr, start_ms)
-    t_frames = grid(n_frames)
-    if len(y) < int(0.02 * PYIN_SR):
-        return Warp(start_ms=start_ms)
+    picked = np.asarray(f_hz, dtype=np.float64)
+    out = picked.copy()
+    if len(out) == 0:
+        return out
+    slope = 0.0
+    for k in range(len(out) - 2, -1, -1):
+        off = 12.0 * np.log2(out[k] / out[k + 1]) - slope
+        if abs(abs(off) - 12.0) <= WARP_OCTAVE_SLACK_ST:
+            out[k] *= 0.5 if off > 0 else 2.0
+        slope = float(np.clip(12.0 * np.log2(out[k] / out[k + 1]), 0.0, WARP_OCTAVE_SLOPE_ST))
+    return out * 2.0 ** np.round(np.median(np.log2(picked / out)))
+
+
+# --------------------------------------------------------------------------- frame-wise track (D-360)
+
+
+@lru_cache(maxsize=1)
+def _cycle_grid() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Candidate pitches and the sample times (ms) of two blocks one cycle apart, per chirp rate.
+
+    For a candidate ``f`` and a pitch slope ``s`` the phase of a local exponential chirp is
+    inverted, so both blocks hold ``TRACK_CYCLES`` cycles on the same phase grid: a sweep of
+    that slope repeats exactly. Returns ``(candidates, offsets, valid)`` with offsets of shape
+    ``(candidates, rates, 2 * points)``.
+    """
+    n_cand = int(np.floor(1200 * np.log2(FMAX / FMIN) / TRACK_CAND_CENTS)) + 1
+    cands = FMIN * 2.0 ** (np.arange(n_cand) * TRACK_CAND_CENTS / 1200)
+    n = TRACK_CYCLE_POINTS * TRACK_CYCLES
+    block = (np.arange(n) - n / 2 + 0.5) / TRACK_CYCLE_POINTS  # cycles
+    phase = np.concatenate([block - 0.5, block + 0.5])[None, None, :]
+    k = np.asarray(TRACK_RATES)[None, :, None] * np.log(2) / 1200  # per ms
+    f = cands[:, None, None] / 1000.0  # cycles per ms
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tau = np.where(k == 0, phase / f, np.log1p(k * phase / f) / np.where(k == 0, 1.0, k))
+    valid = np.isfinite(tau).all(axis=2)
+    return cands, np.nan_to_num(tau).astype(np.float32), valid
+
+
+def _cycle_mismatch(y: np.ndarray, start_ms: float, frames_ms: np.ndarray) -> np.ndarray:
+    """``1 - correlation`` of consecutive cycles per frame and candidate (best chirp rate).
+
+    A block that would start before the analysis start is shifted later, never earlier.
+    Candidates whose blocks do not fit into the signal get 2 (the worst value).
+    """
+    cands, offsets, valid = _cycle_grid()
+    fs = PYIN_SR * TRACK_UPSAMPLE
+    yu = _resample(y, PYIN_SR, fs).astype(np.float32)
+    n = len(yu)
+    half = offsets.shape[-1] // 2
+    steps = np.rint(offsets * (fs / 1000.0)).astype(np.int32)  # nearest sample of the fine copy
+    out = np.full((len(frames_ms), len(cands)), 2.0)
+    for i, t in enumerate(frames_ms):
+        at = steps + np.int32(round((t - start_ms) * fs / 1000.0))
+        at -= np.minimum(at[..., :1], 0)
+        ok = valid & (at[..., -1] < n)
+        s = yu.take(at, mode="clip")
+        s -= s.mean(axis=-1, keepdims=True)  # one common mean: a ramp is not periodic
+        u, v = s[..., :half], s[..., half:]
+        d = 1.0 - np.einsum("ijk,ijk->ij", u, v) / np.sqrt(
+            np.einsum("ijk,ijk->ij", u, u) * np.einsum("ijk,ijk->ij", v, v) + 1e-20
+        )
+        out[i] = np.where(ok, d, 2.0).min(axis=1)
+    return out
+
+
+def _path(mismatch: np.ndarray, cands: np.ndarray, enough: float) -> np.ndarray:
+    """Cheapest candidate per frame: mismatch, the octave terms and a step cost.
+
+    Every periodic signal also repeats after two, three or four periods, so a candidate with a
+    multiple whose mismatch is at most ``enough`` pays ``TRACK_SUB_COST``; among equals the
+    higher pitch wins. On a hard-limited tail that is mostly an octave layer the track therefore
+    follows the layer, as a pitch tracker does (SHS makes the octave decision, D-362).
+    """
+    near = minimum_filter1d(mismatch, 3, axis=1, mode="nearest")
+    above = np.full_like(mismatch, np.inf)
+    for multiple in (2, 3, 4):
+        shift = round(1200.0 * np.log2(multiple) / TRACK_CAND_CENTS)
+        above[:, :-shift] = np.minimum(above[:, :-shift], near[:, shift:])
+    cost = mismatch + TRACK_OCTAVE_COST * np.log2(cands[-1] / cands)[None, :]
+    cost += np.where(above <= enough, TRACK_SUB_COST, 0.0)
+    m = hz_to_midi(cands)
+    step = np.abs(m[None, :] - m[:, None])  # from (rows) to (columns)
+    trans = TRACK_STEP_COST * step + np.where(step > TRACK_JUMP_ST, TRACK_JUMP_COST, 0.0)
+    acc = cost[0].copy()
+    back = np.zeros(cost.shape, dtype=np.int64)
+    for i in range(1, len(cost)):
+        total = acc[:, None] + trans
+        back[i] = total.argmin(axis=0)
+        acc = total.min(axis=0) + cost[i]
+    path = np.zeros(len(cost), dtype=np.int64)
+    path[-1] = int(acc.argmin())
+    for i in range(len(cost) - 1, 0, -1):
+        path[i - 1] = back[i, path[i]]
+    return path
+
+
+def _hard_limited_share(x: np.ndarray, sr: int) -> float:
+    """Median share of samples within ``TRACK_LIMITED_LEVEL`` of the peak of their 30 ms block.
+
+    Blocks more than 30 dB below the loudest one are left out.
+    """
+    size = int(0.03 * sr)
+    n = len(x) // size
+    if n == 0:
+        return 0.0
+    blocks = np.abs(x[: n * size]).reshape(n, size)
+    peak = blocks.max(axis=1)
+    loud = peak > 10 ** (-30 / 20) * peak.max()
+    if not peak.max() > 0:
+        return 0.0
+    near = blocks[loud] >= TRACK_LIMITED_LEVEL * peak[loud, None]
+    return float(np.median(near.mean(axis=1)))
+
+
+def _seed_track(y: np.ndarray, start_ms: float, enough: float) -> tuple[np.ndarray, np.ndarray, int]:
+    """``(frame times, pitch Hz, sub)`` of the frames from ``TRACK_START_MS`` with a periodic line.
+
+    ``sub`` is 2 when the octave below the pick repeats far better than the pick itself (the
+    signal has lines half-way between the harmonics of the pick, e.g. a weak fundamental under a
+    clipped octave layer), else 1.
+    """
+    end = start_ms + len(y) / PYIN_SR * 1000.0
+    frames = np.arange(TRACK_START_MS, end - HOP_MS, TRACK_HOP_MS)
+    if len(frames) == 0:
+        return np.zeros(0), np.zeros(0), 1
+    hop = PYIN_SR / 1000.0
+    centre = ((frames - start_ms) * hop).astype(int)
+    half = int(10.0 * hop)
+    level = np.array([np.sqrt(np.mean(y[max(0, c - half) : c + half] ** 2)) for c in centre])
+    loud = level >= level.max() * 10 ** (ENERGY_GATE_DB / 20)
+    if not loud.any():
+        return np.zeros(0), np.zeros(0), 1
+    cands = _cycle_grid()[0]
+    mismatch = np.ones((len(frames), len(cands)))  # silent frames pull the path nowhere
+    mismatch[loud] = _cycle_mismatch(y, start_ms, frames[loud])
+    path = _path(mismatch, cands, enough)
+    rows = np.arange(len(path))
+    picked = mismatch[rows, path]
+    good = loud & (picked <= TRACK_GOOD_MISMATCH)
+    octave = round(1200.0 / TRACK_CAND_CENTS)
+    low = path - octave
+    halves = good & (low >= 0)
+    below = minimum_filter1d(mismatch, 5, axis=1, mode="nearest")[rows[halves], low[halves]]
+    lines = (picked[halves] > TRACK_HALF_MISMATCH) & (below < TRACK_HALF_RATIO * picked[halves])
+    sub = 2 if len(lines) and np.mean(lines) > 0.5 else 1
+    return frames[good], cands[path[good]], sub
+
+
+def _line_filter(period: int) -> np.ndarray:
+    """Low-pass that keeps one demodulated harmonic line, ``TRACK_FILTER_PERIODS`` periods long."""
+    n = int(TRACK_FILTER_PERIODS * period) | 1
+    return firwin(n, TRACK_FILTER_CUTOFF * PYIN_SR / period, fs=PYIN_SR, window=("kaiser", 5.0))
+
+
+@lru_cache(maxsize=1)
+def _line_kernel() -> tuple[np.ndarray, np.ndarray]:
+    """``(offset in periods, weight)`` of the model error in one phase measurement."""
+    period = 64
+    taps = _line_filter(period)
+    return (np.arange(len(taps)) - (len(taps) - 1) / 2) / period, taps * period
+
+
+def _phase_pitch(y: np.ndarray, warp: Warp, period: int, sub: int = 1) -> tuple[np.ndarray, ...]:
+    """Pitch of the warped copy from the phase advance of its harmonic lines.
+
+    Each line ``h`` of ``f_ref / sub`` (``f_ref`` is ``period`` samples) is shifted to zero and
+    low-passed; the phase advance per sample divided by ``h`` gives the offset from that base,
+    and the lines are weighted by their power. ``sub = 2`` when the signal also has lines half-way
+    between the harmonics of ``f_ref`` (they would otherwise beat inside the filter). Returns
+    warped pitch of ``f_ref`` (Hz), amplitude, the sample position of each value in the warped
+    copy and the warp times ``t`` (input, ms) and ``u`` (warped, ms).
+    """
+    yw, t, u = warp.apply(y, PYIN_SR)
+    period *= sub
+    f_ref = PYIN_SR / period
+    if len(yw) < 4 * period:
+        return np.zeros(0), np.zeros(0), np.zeros(0), t, u
+    taps = _line_filter(period)
+    lead = _periodic_lead(yw, PYIN_SR, f_ref, TRACK_FILTER_PERIODS)
+    yy = np.concatenate([lead, yw])
+    h = np.arange(1, max(1, min(TRACK_MAX_HARM, int(TRACK_MAX_HARM_HZ / f_ref))) + 1)[:, None]
+    carrier = np.exp(-2j * np.pi * ((h * np.arange(len(yy))) % period) / period)
+    z = fftconvolve(yy[None, :] * carrier, taps[None, :], mode="valid", axes=1)
+    prod = z[:, 1:] * np.conj(z[:, :-1])
+    weight = np.abs(prod) * h
+    dphi = (weight * np.angle(prod) / h).sum(axis=0) / np.maximum(weight.sum(axis=0), 1e-30)
+    f_w = sub * f_ref * (1.0 + dphi * period / (2 * np.pi))
+    centre = np.arange(len(f_w)) + len(taps) / 2 - len(lead)
+    return f_w, np.sqrt(np.abs(prod).sum(axis=0)), centre, t, u
+
+
+def _solve_banded_spd(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Solve a symmetric positive definite banded system (dense storage)."""
+    rows, cols = np.nonzero(a)
+    bw = int(np.max(np.abs(rows - cols)))
+    ab = np.zeros((bw + 1, len(b)))
+    for k in range(bw + 1):
+        ab[bw - k, k:] = np.diagonal(a, k)
+    return solveh_banded(ab, b)
+
+
+def _phase_residual(
+    y: np.ndarray, start_ms: float, model: Callable[[np.ndarray], np.ndarray], end_ms: float, sub: int = 1
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What the copy warped by ``model`` still shows of a pitch error, per frame from 30 ms.
+
+    Returns frame times (ms), the residual in semitones (measured pitch of the warped copy
+    over ``f_ref``) and a level weight in 0.02 to 1; all empty when there is too little signal.
+    """
+    none = np.zeros(0), np.zeros(0), np.zeros(0)
+    end = start_ms + len(y) / PYIN_SR * 1000.0
+    low = float(np.min(model(np.arange(start_ms, end_ms + 1.0, 1.0))))
+    period = int(np.clip(np.ceil(PYIN_SR / low), 4, PYIN_SR // FMIN))
+    warp = Warp(model=model, f_ref=PYIN_SR / period, start_ms=start_ms)
+    f_w, amp, centre, t, u = _phase_pitch(y, warp, period, sub)
+    if len(f_w) == 0:
+        return none
+    tm = np.arange(TRACK_START_MS, min(end - 1.0, end_ms + 1.0), TRACK_NODE_MS)
+    uk = np.interp(tm, t, u) * (PYIN_SR / 1000.0)
+    first = (FADE_IN_MS / 1000.0) * PYIN_SR + WARP_IF_EDGE_PERIODS * period
+    ok = (uk >= max(centre[0], first)) & (uk <= centre[-1])
+    if ok.sum() < WARP_MIN_FRAMES:
+        return none
+    tm, uk = tm[ok], uk[ok]
+    resid = 12.0 * np.log2(np.clip(np.interp(uk, centre, f_w) * period / PYIN_SR, 0.6, 1.6))
+    level = np.interp(uk, centre, amp)
+    weight = np.clip(level / (0.1 * np.percentile(level, 75) + 1e-12), 0.02, 1.0)
+    return tm, resid, weight
+
+
+def _refine_track(
+    y: np.ndarray, start_ms: float, nodes: np.ndarray, m: np.ndarray, sub: int, trust: np.ndarray
+) -> np.ndarray:
+    """Correct the node curve ``m`` (MIDI) until the warped copy shows no phase advance.
+
+    What one frame measures is the model error seen through the line filter, so the correction
+    is solved for with that kernel and an L1 penalty on the second differences of the curve
+    (trend filtering by reweighting): between equally good fits it takes the one with the fewest
+    corners. No node moves more than ``trust`` semitones from where it started: on a real kick
+    the phase of a stretch that is not periodic is noise, and must not carry the curve away.
+    """
+    low = np.maximum(m - trust, hz_to_midi(FMIN))
+    high = np.minimum(m + trust, hz_to_midi(FMAX))
+    diff = np.diff(np.eye(len(nodes)), 2, axis=0)
+    for _ in range(TRACK_ITER):
+        model = _node_model(nodes, m)
+        tm, resid, weight = _phase_residual(y, start_ms, model, nodes[-1], sub)
+        if len(tm) == 0:
+            break
+        offset = (nodes[None, :] - tm[:, None]) * model(tm)[:, None] / (1000.0 * sub)  # in filter periods
+        kernel = np.interp(offset, *_line_kernel(), left=0.0, right=0.0)
+        kernel /= np.maximum(kernel.sum(axis=1, keepdims=True), 1e-12)
+        data = (kernel * weight[:, None]).T @ kernel + 1e-4 * np.eye(len(nodes))
+        target = kernel.T @ (weight * resid)
+        delta = np.zeros(len(nodes))
+        for _ in range(TRACK_INNER):
+            penalty = (diff.T * (TRACK_SMOOTH / (np.abs(diff @ (m + delta)) + TRACK_CORNER_ST))) @ diff
+            delta = _solve_banded_spd(data + penalty, target - penalty @ m)
+        delta = np.clip(m + delta, low, high) - m
+        m = m + delta
+        if np.abs(delta[nodes >= TRACK_START_MS]).max() < TRACK_CONVERGED_ST:
+            break
+    return m
+
+
+def _residual_stats(resid: np.ndarray, weight: np.ndarray) -> tuple[float, float]:
+    """``(worst, level-weighted RMS)`` of a phase residual in cents."""
+    cents = SEMITONE_CENTS * resid
+    heard = weight >= RESIDUAL_MIN_WEIGHT
+    worst = float(np.abs(cents[heard]).max()) if heard.any() else np.inf
+    return worst, float(np.sqrt(np.average(cents**2, weights=weight)))
+
+
+def _node_model(nodes: np.ndarray, m: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
+    """Pitch in Hz, linear in semitones between the nodes and flat beyond them."""
+    values = m.copy()
+
+    def model(tq: np.ndarray) -> np.ndarray:
+        return midi_to_hz(np.interp(tq, nodes, values))
+
+    return model
+
+
+def _formula_warp(y: np.ndarray, t_frames: np.ndarray, start_ms: float) -> Warp:
+    """One formula for the whole kick: pYIN seed, then refits on the phase of the fundamental.
+
+    A stretched exponential is fitted to a pYIN pass and refined on the instantaneous frequency
+    of the fundamental of its own warped copy (:func:`_instantaneous_pitch`). Exact for a kick
+    whose sweep is such a curve.
+    """
     n1 = max(1, int(len(y) / PYIN_SR * 1000 / HOP_MS))
     f1, _ = _pyin_pass1(y, n1)
     f1 = _dejump_octaves(f1)  # D-217: a seed that flips between a note and its octave bends the model
@@ -400,6 +751,92 @@ def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTE
         if change * SEMITONE_CENTS < WARP_IF_CONVERGED_CENTS:
             break
     return warp
+
+
+def _track_warp(
+    x: np.ndarray, y: np.ndarray, sr: int, t_frames: np.ndarray, start_ms: float
+) -> tuple[Warp, np.ndarray, int] | None:
+    """The frame-wise measured track: ``(warp, its node times, sub)``, or None.
+
+    None when fewer than ``WARP_MIN_FRAMES`` frames are periodic. ``sub`` as in
+    :func:`_seed_track`.
+    """
+    tail = np.nan_to_num(np.asarray(x[int(TRACK_START_MS / 1000.0 * sr) :], dtype=np.float64))
+    limited = _hard_limited_share(tail, sr) >= TRACK_LIMITED_SHARE
+    frames, f0, sub = _seed_track(y, start_ms, TRACK_ENOUGH_LIMITED if limited else TRACK_ENOUGH)
+    if len(frames) < WARP_MIN_FRAMES:
+        return None
+    f0 = _one_octave(f0)  # one octave for the whole curve, so the warp has no 1200 cent step
+    # the curve ends with the last periodic frame and is held flat beyond it (no drift in silence)
+    nodes = np.arange(start_ms, frames[-1] + 0.5 * TRACK_NODE_MS, TRACK_NODE_MS)
+    seed = np.interp(nodes, frames, hz_to_midi(f0))
+    slope = (hz_to_midi(f0[1]) - hz_to_midi(f0[0])) / (frames[1] - frames[0])
+    early = nodes < frames[0]  # before the first frame: continue the first slope backwards
+    seed[early] += np.clip(slope, -0.5, 0.0) * (nodes[early] - frames[0])
+    trust = np.where(early, TRACK_TRUST_EARLY_ST, TRACK_TRUST_ST)
+    seed = np.clip(seed, hz_to_midi(FMIN), hz_to_midi(FMAX))
+    model = _node_model(nodes, _refine_track(y, start_ms, nodes, seed, sub, trust))
+    end = start_ms + len(y) / PYIN_SR * 1000.0
+    span = np.arange(start_ms, max(float(t_frames[-1]), end, start_ms + HOP_MS), 1.0)
+    f_ref = snap_f_ref(float(np.min(model(span))))
+    return Warp(model=model, f_ref=f_ref, start_ms=start_ms, mode="track"), nodes, sub
+
+
+def _track_is_better(
+    y: np.ndarray, start_ms: float, formula: Warp, track: Warp, end_ms: float, sub: int
+) -> bool:
+    """Whether the track replaces the formula: only if the signal shows that the formula is wrong.
+
+    Both models are judged by what their warped copy still shows of a pitch error. The track
+    must leave a small one (the signal is periodic enough to be tracked at all) and the formula
+    a clearly larger one. On a noisy or layered real kick the first condition fails and the
+    formula stays.
+    """
+    tm, resid_t, weight_t = _phase_residual(y, start_ms, track.model, end_ms, sub)
+    tm_f, resid_f, weight_f = _phase_residual(y, start_ms, formula.model, end_ms, sub)
+    if len(tm) == 0 or len(tm_f) == 0:
+        return False
+    worst_t, rms_t = _residual_stats(resid_t, weight_t)
+    if not (rms_t <= TRACK_CLEAN_RMS_CENTS and worst_t <= TRACK_CLEAN_WORST_CENTS):
+        return False
+    _, rms_f = _residual_stats(resid_f, weight_f)
+    # frame by frame: a release that is noisy for both models does not count against the formula
+    heard = weight_t >= RESIDUAL_MIN_WEIGHT
+    both = np.abs(np.interp(tm[heard], tm_f, resid_f)) - np.abs(resid_t[heard])
+    excess = SEMITONE_CENTS * float(both.max()) if heard.any() else 0.0
+    # a corner narrower than the line filter hardly shows in the residual, only between the curves
+    apart = 1200.0 * np.abs(np.log2(formula.model(tm[heard]) / track.model(tm[heard])))
+    return (
+        rms_f > max(FORMULA_FAIL_FACTOR * rms_t, rms_t + FORMULA_FAIL_RMS_CENTS)
+        or excess > FORMULA_FAIL_EXCESS_CENTS
+        or bool(np.max(apart, initial=0.0) > FORMULA_FAIL_APART_CENTS)
+    )
+
+
+def estimate_warp(x: np.ndarray, sr: int, n_frames: int, start_ms: float = CONTEXT_MS) -> Warp:
+    """Shared warp for the trackers (see the module doc): formula, or the track where it fails.
+
+    Parameters
+    ----------
+    x : numpy.ndarray
+        Mono signal starting at the onset.
+    sr : int
+        Sample rate.
+    n_frames : int
+        Number of 5 ms onset-grid frames.
+    start_ms : float
+        Analysis start (see :func:`context_start`).
+    """
+    y = _pyin_input(x, sr, start_ms)
+    t_frames = grid(n_frames)
+    if len(y) < int(0.02 * PYIN_SR):
+        return Warp(start_ms=start_ms)
+    formula = _formula_warp(y, t_frames, start_ms)
+    tracked = _track_warp(x, y, sr, t_frames, start_ms)
+    if tracked is None:
+        return formula
+    track, nodes, sub = tracked
+    return track if _track_is_better(y, start_ms, formula, track, float(nodes[-1]), sub) else formula
 
 
 def _unwarp(
@@ -573,6 +1010,39 @@ def shs_confidence(contrast_db: np.ndarray) -> np.ndarray:
     return np.clip(np.nan_to_num(conf, nan=0.0, neginf=0.0, posinf=1.0), 0.0, 1.0)
 
 
+def _hard_limit(y: np.ndarray) -> np.ndarray:
+    """Band-limit a level-normalised signal and clip it hard (only the edge timing is left)."""
+    if len(y) < 64:
+        return np.clip(SHS_DOUBLE_GAIN * y, -1.0, 1.0)
+    sos = butter(4, SHS_DOUBLE_LOWPASS_HZ, btype="low", fs=SHS_SR, output="sos")
+    return np.clip(SHS_DOUBLE_GAIN * sosfiltfilt(sos, y), -1.0, 1.0)
+
+
+def _lag_mismatch(z: np.ndarray, at: np.ndarray, lag: float) -> float:
+    """Mean squared difference of ``z[at]`` and ``z[at + lag]`` over their mean power."""
+    a = z[at]
+    b = np.interp(at + lag, np.arange(len(z)), z)
+    return float(np.sum((a - b) ** 2) / (np.sum(a * a) + np.sum(b * b) + 1e-12))
+
+
+def _doubled_period(z: np.ndarray, centre: int, f0: float) -> bool:
+    """True if ``z`` repeats far better after two periods of ``f0`` than after one.
+
+    Every second cycle then differs, so the pitch is ``f0 / 2`` however hard the signal is
+    clipped. When one and two periods repeat equally well (a real tone at ``f0``, noise, an
+    inharmonic partial) this is False.
+    """
+    lag = SHS_SR / f0
+    span = SHS_DOUBLE_WINDOW * 2.0 * lag  # samples compared
+    total = int(np.ceil(span + 2.0 * lag)) + 2
+    if total > len(z):
+        return False
+    start = int(np.clip(centre - total // 2, 0, len(z) - total))
+    at = start + np.arange(int(span))
+    once = _lag_mismatch(z, at, lag)
+    return once >= SHS_DOUBLE_FLOOR and _lag_mismatch(z, at, 2.0 * lag) <= SHS_DOUBLE_RATIO * once
+
+
 def _shs_pass(
     y: np.ndarray, hop: int, n_frames: int, win: int, fmin: float, clamp_start: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -589,10 +1059,13 @@ def _shs_pass(
     contrast = np.full(n_frames, -np.inf)
     floor = mag.max() * 1e-4
     bin_hz = SHS_SR / SHS_NFFT
+    limited = _hard_limit(y)
     for k in range(n_frames):
         if mag[k].max() <= floor or not np.isfinite(sal[k, best[k]]):
             continue
         cand = _octave_check(mag[k] ** 2, cands[best[k]], bin_hz)
+        if cand / 2 >= fmin and _doubled_period(limited, k * hop, _refine(mag[k], cand)):
+            cand /= 2
         f0[k] = _refine(mag[k], cand)
         contrast[k] = harmonic_contrast_db(mag[k] ** 2, f0[k], bin_hz)
     return f0, contrast
@@ -618,7 +1091,13 @@ def _octave_check(power: np.ndarray, f0: float, bin_hz: float) -> float:
 def _harm_power(
     power: np.ndarray, f0: float, bin_hz: float, h: np.ndarray, peaks_only: bool = False
 ) -> float:
-    """Power at the harmonics ``h * f0`` (with ``peaks_only``: above the level midway to the next)."""
+    """Power at the harmonics ``h * f0``.
+
+    With ``peaks_only`` a harmonic counts only by its height above the level midway to its
+    neighbours. When one harmonic above the first then holds nearly all of it, that lone line
+    also has to be a spectral peak within ``SHS_PEAK_CENTS`` of where the even harmonics put it:
+    otherwise it is an inharmonic partial, not proof of the fundamental.
+    """
     idx = np.round(h * f0 / bin_hz).astype(int)
     keep = (idx > 0) & (idx < len(power) - 1)
     idx, h = idx[keep], h[keep]
@@ -631,7 +1110,58 @@ def _harm_power(
             np.interp((h - 0.5) * f0 / bin_hz, bins, power), np.interp((h + 0.5) * f0 / bin_hz, bins, power)
         )
         at = np.maximum(at - side, 0.0)
+        top = int(np.argmax(at))
+        if h[top] > 1 and at[top] >= SHS_LONE_SHARE * at.sum() > 0:
+            base = _even_base(power, f0 / bin_hz)
+            if not _peak_near(power, np.array([h[top] * base]))[0]:
+                at[top] = 0.0
     return float(at.sum())
+
+
+def _peak_position(power: np.ndarray, j: int) -> float:
+    """Sub-bin position of the local maximum at bin ``j`` (parabola on the log power)."""
+    a, b, c = np.log(power[j - 1 : j + 2] + 1e-30)
+    den = a - 2 * b + c
+    return j + (float(np.clip(0.5 * (a - c) / den, -0.5, 0.5)) if den < 0 else 0.0)
+
+
+def _even_base(power: np.ndarray, pos: float) -> float:
+    """Line spacing ``f0`` (in bins) read from the strongest of the lines 2, 4 and 6 of ``pos``.
+
+    A salience pick is pulled towards whatever it has to explain; the strong even line gives the
+    spacing without that pull, so an inharmonic partial does not pass for an odd harmonic.
+    """
+    best, spacing = 0.0, pos
+    for h in (2, 4, 6):
+        centre = h * pos
+        span = max(1, int(np.ceil(centre * (2 ** (SHS_PEAK_CENTS / 1200) - 1))))
+        lo, hi = max(1, int(centre) - span), min(len(power) - 1, int(centre) + span + 2)
+        if hi <= lo:
+            continue
+        j = lo + int(np.argmax(power[lo:hi]))
+        if 0 < j < len(power) - 1 and power[j] >= max(power[j - 1], power[j + 1]) and power[j] > best:
+            best, spacing = float(power[j]), _peak_position(power, j) / h
+    return spacing
+
+
+def _peak_near(power: np.ndarray, pos: np.ndarray) -> np.ndarray:
+    """Whether a local maximum of ``power`` lies within ``SHS_PEAK_CENTS`` of each bin position.
+
+    The peak position is read by a parabola on the log power; the tolerance is never under
+    three quarters of a bin.
+    """
+    found = np.zeros(len(pos), dtype=bool)
+    for i, p in enumerate(pos):
+        tol = max(0.75, p * (2 ** (SHS_PEAK_CENTS / 1200) - 1))
+        lo = max(1, int(np.floor(p - tol - 0.5)))
+        hi = min(len(power) - 2, int(np.ceil(p + tol + 0.5)))
+        for j in range(lo, hi + 1):
+            if not (power[j] >= power[j - 1] and power[j] > power[j + 1]):
+                continue
+            if abs(_peak_position(power, j) - p) <= tol:
+                found[i] = True
+                break
+    return found
 
 
 def harmonic_contrast_db(
@@ -1017,6 +1547,7 @@ def track_pitch(
         pitch_rejected_frames=float(rejected.sum()),
         pitch_rejected_ratio=float(rejected[candidates].mean()) if candidates.any() else float("nan"),
         pitch_trackers=float(len(raw)),
+        pitch_warp_mode=float(WARP_MODES[warp.mode]),
         pitch_sweep_frames=0.0,  # D-178: no zero-crossing sweep extension; column kept for the report
     )
     for t_probe in (30, 50, 100, 200):

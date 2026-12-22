@@ -1920,3 +1920,31 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Cost:** `segment()` on the 25 synthetic kicks of D-273, two runs each against 9bbba4d under the same load: overall median 44 and 49 ms against 42 and 45 ms (the candidate scan of the tok and the sample-level release).
 - **Suites:** default 3494 passed, 18550 skipped (slow), 574 s; slow files (`test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`) 19773 passed, 980 s; no boundary test changed.
 - **Revert:** the version line; the test file.
+
+## D-360 Pitch warp: one formula by default, a measured track where the formula is shown to be wrong (P2-ANA-014)
+- **Decision:** `estimate_warp` first builds the shipped warp unchanged (pYIN seed, stretched-exponential fit, refits on the phase of the fundamental). If that warp leaves a phase residual of at most 4 cents (level-weighted RMS) and 10 cents (worst frame) it is used and nothing else runs. Otherwise a frame-wise track is measured: per 10 ms frame and candidate pitch (20 cent steps) two blocks of two cycles one cycle apart are correlated on sample times that follow a set of chirp rates, a path search picks one candidate per frame, and the 5 ms node curve is corrected from the phase advance of every harmonic line (filter taps as measurement kernel, L1 penalty on second differences, no node more than 2.5 semitones from the seed, 8 before the first frame). The track replaces the formula only if its own residual is at most 3.5 cents RMS and 15 cents worst and the formula's is clearly larger (RMS above twice the track's and at least 4 cents more, or one frame more than 10 cents above the track's in the same frame). `pitch_warp_mode` says which ran (0 flat, 1 formula, 2 track). `FEATURE_VERSION` 10.
+- **Deviation from the proposed D-360 (track always, formula only when too few frames):** built and measured first. On 300 real kicks it moved the tail note of 18.7 percent of files by more than 50 cents and left 8.3 percent of files under 0.8 of main's accepted frames (limits 3 and 5 percent): many real tails are not periodic enough for a free curve. With the formula as the default both are inside the limits (D-361), and all stretched-exponential fixtures use the formula while every non-exponential sweep of the default test grid uses the track.
+- **Also found:** trackers read the warped copy with long windows, so a wrong warp does bias their output; the earlier module note saying it only costs resolution was wrong and is removed.
+- **Revert:** `estimate_warp` back to `_formula_warp` alone and `FEATURE_VERSION` 9.
+
+## D-361 Parity on real kicks: result (P2-ANA-014, 015)
+- **Method:** `python -m kicklab.experiments.pitch_parity` (read-only, not in CI): 300 full kicks, seeded, taken in turn from every style, segmented once and tracked by the pitch module of `origin/main` and the new one. The arbiter is the phase slope of the strongest tail partial (no pitch tracker), compared ignoring octaves. Per-file table in `docs/private/`.
+- **Result (299 readable):** files with a tail pitch 256 to 257; accepted frames per file, median ratio 1.00, files under 0.8: 0 percent; tail note moved by more than 50 cents: 1.3 percent; median distance to the arbiter 17.2 to 17.6 cents (allowed +2); SHS frames an octave from the consensus 0 to 0; voiced SHS frames, median ratio 1.00. All criteria pass.
+
+## D-362 SHS octave decision by period doubling (P2-ANA-015)
+- **Decision:** after the odd-against-even check, SHS moves a pick `f` down to `f/2` when the hard-limited copy (1.5 kHz low-pass, gain 8, clip at 1) repeats at two periods of `f` with at most a fifth of the mismatch at one period (and one period is not already under 0.01). A real tone at `f` repeats equally well at both, so it stays.
+- **Revert:** the `_doubled_period` call in `_shs_pass`.
+
+## D-363 What "heavily clipped" covers (P2-ANA-015)
+- **Decision:** asserted range: drive 4 to 32, octave mix 0.15 to 0.30, f0 40 to 70 Hz, steady or after an exponential or log sweep, at 44.1, 48 and 96 kHz. Below 0.15 nothing is claimed; printed by `test_weak_fundamental_is_reported_not_asserted`: at mix 0.10 and 0.12, drive 8 and 16, SHS read the fundamental in 24 of 24 cases.
+
+## D-386 The track follows the octave a tracker hears on a hard-limited tail
+- **Decision:** the path search penalises a candidate whose 2x, 3x or 4x multiple already explains the signal (mismatch at most 0.09). When the signal is hard-limited (median share of samples within 1 dB of the 30 ms block peak at least 0.5; a sine has 0.3) the bound is 0.15, so on a clipped tail that is mostly an octave layer the warp follows the layer, as the shipped warp does; the octave decision is made by SHS (D-362). Without this pYIN reads the fundamental on the acceptance fixture and the existing "where pYIN fails" test no longer describes anything. The threshold is narrow against a sine with a second harmonic 12 dB up (mismatch about 0.11), which is why it depends on limiting.
+- **Revert:** `TRACK_ENOUGH_LIMITED` = `TRACK_ENOUGH`.
+
+## D-387 One octave for the whole track
+- **Decision:** the seed of the track is folded against the local slope (a frame about an octave from where its later neighbours point moves by an octave) and then shifted to the octave most frames were picked in. The formula warp keeps the shipped fold.
+
+## D-388 A lone odd harmonic has to sit where the even harmonics put it (P2-ANA-015)
+- **Decision:** in the odd-against-even octave check, when one harmonic above the first holds at least 90 percent of the odd power, it counts only if a spectral peak lies within 30 cents of that multiple of the spacing read from the strongest even line. A partial at 2.41 x the pitch then no longer passes for the fifth harmonic of half the pitch (read 30.6 Hz for a 62 Hz tone on main). The first version applied the peak test to every odd harmonic and moved tail notes on real kicks; this form changes none of those.
+- **Revert:** the `SHS_LONE_SHARE` block in `_harm_power`.
