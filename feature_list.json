@@ -1109,7 +1109,7 @@
         "render_cli --preset X --note F#1 --bpm 160 --quality reference --out Y produces a valid mono or stereo 48 kHz float WAV",
         "Batch mode renders N entries from a JSON list and exits nonzero if any fails"
       ],
-      "passes": true
+      "passes": false
     },
     {
       "id": "P1-ENG-010",
@@ -1139,7 +1139,7 @@
         "Mismatching hash triggers tolerance comparison and passes only if inside tolerance",
         "tests/golden/** edits are blocked by the pre-tool hook (test_hooks.py)"
       ],
-      "passes": true
+      "passes": false
     },
     {
       "id": "P1-HAR-002",
@@ -1170,7 +1170,7 @@
         "pytest validates a good preset and rejects a preset with a string containing a path separator or a base64 audio blob",
         "Schema includes metadata.verified boolean required"
       ],
-      "passes": true
+      "passes": false
     },
     {
       "id": "P1-ENG-011",
