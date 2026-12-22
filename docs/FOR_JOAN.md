@@ -70,3 +70,19 @@ The GitHub repository already exists. For the record, it was created as a public
 git branch -M main
 gh repo create OWNER/KicksMachine --public --source . --remote origin --push
 ```
+
+## 9. No crash dialogs at all (optional, one time)
+
+The test suites, the stop hook and `scripts/test.ps1` already stop crashing test processes from opening dialogs (D-400). A test binary started by hand from another shell can still be shown a Windows Error Reporting window if it dies before its own code runs. To turn those windows off for every program of your Windows user (crash reports are still logged in Event Viewer and Reliability Monitor), you may run:
+
+```powershell
+reg add "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /t REG_DWORD /d 1 /f
+```
+
+To undo it:
+
+```powershell
+reg delete "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /f
+```
+
+This does not cover the "System Error" box for a missing DLL, which is not part of Windows Error Reporting. For that reason the portable clang builds of `km_tests`, `km_tests_refmath` and `render_cli` need no toolchain DLL; the benchmark binaries (`km_bench`, `km_instr`) still do.

@@ -170,6 +170,7 @@
   - the PR #7 port of `carriedHqAt` / `visitLevelAt` to this rule (the composite small-signal gain and per-shape switch levels of D-089, round 6).
 
 - CI: `ctest -j` in the Linux sanitizer and Debug jobs, tsan at `-j 3` (D-246), so tsan fits the 45 minute limit once the reverb sweeps land.
+- CI latency (D-390 to D-392): docs, verdict and Python-only pull requests skip the C++ jobs; ASan, RTSan and the Debug tests run in 3, 2 and 2 shards.
 
 ## Numbers
 - Reference machine: Intel Core i5-12400F (6P cores, 12 threads), 32 GB RAM, Windows 11 Pro.

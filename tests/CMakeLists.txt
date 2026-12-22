@@ -35,6 +35,9 @@ add_executable(km_tests
     unit/test_worker_pool.cpp
     unit/test_drawn_curve.cpp
     unit/alloc_counter.cpp
+    # No Windows error dialogs from the test processes (D-400).
+    unit/no_error_dialogs.cpp
+    unit/test_no_error_dialogs.cpp
     unit/test_automation_lane.cpp
     unit/test_parametric_eq.cpp
     unit/test_static_eq.cpp
@@ -120,10 +123,19 @@ target_compile_definitions(km_tests PRIVATE KM_TEST_EXPECT_REFERENCE_MATH=$<IF:$
 
 # P1-DSP-003 (D-026): the fast-math tests built a second time on the std:: reference path, so the
 # bit-for-bit proof runs in the normal fast suite with no extra configuration.
-add_executable(km_tests_refmath unit/test_fastmath.cpp)
+add_executable(km_tests_refmath unit/test_fastmath.cpp unit/no_error_dialogs.cpp)
 target_include_directories(km_tests_refmath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(km_tests_refmath PRIVATE km::dsp km::options Catch2::Catch2WithMain)
 target_compile_definitions(km_tests_refmath PRIVATE KM_FASTMATH_REFERENCE=1 KM_TEST_EXPECT_REFERENCE_MATH=1)
+
+# llvm-mingw: link the C++ runtime statically into the test processes, so starting one without the
+# toolchain on PATH cannot fail on a missing DLL, which Windows reports with a modal box before any
+# code of ours runs (D-400).
+if(MINGW)
+    foreach(_km_exe IN ITEMS km_tests km_tests_refmath render_cli)
+        target_link_options(${_km_exe} PRIVATE -static)
+    endforeach()
+endif()
 
 # Every unit test is labelled "fast"; slow suites (golden, aliasing, equivalence, fuzz) get their own labels.
 # Aliasing sweeps carry the Catch tag [sweep] and the ctest label "aliasing" (CI runs every label).

@@ -22,7 +22,7 @@ ctest --test-dir build-clang -L fast --output-on-failure
 Once MSVC is installed, `.\scripts\build.ps1` builds everything (see docs/FOR_JOAN.md).
 
 ## CI
-`ci.yml` builds Windows (MSVC) and macOS (universal) Release with the plugin, runs ctest, pluginval strictness 10, and uploads the VST3. `linux-quality.yml` runs ASan/UBSan, TSan and RTSan with the distro clang (>= 20), plus the Cachegrind gate. Check a branch with `gh pr checks --watch`.
+`ci.yml` builds Windows (MSVC) and macOS (universal) Release with the plugin, runs ctest, pluginval strictness 10, and uploads the VST3. `linux-quality.yml` runs ASan/UBSan, TSan and RTSan with the distro clang (>= 20), plus the Cachegrind gate. ASan, RTSan and the Debug tests run in shards (`ctest -I i,,N`, D-391). Pull requests that change only docs, verdicts or Python skip the C++ jobs (`scripts/ci_changes.py`, D-390); the required aggregate checks still report. Check a branch with `gh pr checks --watch`.
 
 ## Rules
 - Every dependency is pinned by full commit hash in `cmake/Dependencies.cmake` and listed in `docs/LICENSES.md`.
