@@ -437,7 +437,7 @@ Each session starts without memory, so state lives in files:
 - P7 UI (only after the parameter schema is frozen).
 - P8 packaging and v0.1.0 release.
 
-At most **3 parallel worktrees** (more causes merge conflicts on the shared parameter schema). Worktrees branch from the default branch, not the session's HEAD, and never auto-merge: the orchestrator merges explicitly, only after the evaluator passes and CI is green.
+At most **6 parallel worktrees**, and at most one of them may touch the shared parameter schema at a time (it causes merge conflicts; raised from 3 by Joan on 2026-12-22, D-322). Worktrees branch from the default branch, not the session's HEAD, and never auto-merge: the orchestrator merges explicitly, only after the evaluator passes and CI is green.
 
 ### 13.3 Subagents (`.claude/agents/*.md`)
 The main session is the **orchestrator**: dispatches, merges, updates progress. Set `effort` explicitly on every subagent (a subagent on a different model does not inherit the session's effort).

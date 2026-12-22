@@ -153,7 +153,7 @@ TEST_CASE("drawn curve rejects invalid point sets and keeps the previous curve",
     CHECK(curve.acquire().f(0.5) == Approx(0.5).margin(1e-9));
 }
 
-TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only swaps", "[drawn-curve][p3][rt]") {
+TEST_CASE("drawn curve rebuild runs on the worker thread; the audio thread only swaps", "[drawn-curve][p3][rt][threads]") {
     // A worker publishes 300 curves y = c x (c = 0.1 .. 1). The audio thread processes blocks through
     // a DrawnShaperStage and inspects every table it acquires: each one must be internally
     // consistent (never torn by a concurrent rebuild), versions must only move forward, and the

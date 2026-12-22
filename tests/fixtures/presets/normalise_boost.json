@@ -1,0 +1,21 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "normalise_boost",
+    "description": "A quiet kick normalised up to -8 LUFS: the limiter works hard."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.3,
+    "out.normalise": true,
+    "out.targetLufs": -8.0,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": true,
+    "tail.enabled": false,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "punch.level": -36.0
+  }
+}

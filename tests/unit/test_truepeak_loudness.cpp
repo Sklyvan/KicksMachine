@@ -870,6 +870,27 @@ TEST_CASE("limiter: gain reduction report", "[p1-dsp-020][fast]") {
     CHECK(loud.grDb <= 12.5); // 4.0 down to 0.989 is 12.14 dB; some headroom is the implementer's, not 0.4 dB more
 }
 
+TEST_CASE("limiter: the gain reduction report stays a number at extreme reduction", "[p1-dsp-020][fast]") {
+    // D-266: at more than about 300 dB of reduction the attack's box average, 1 - sum / attack, came
+    // out a rounding step below 0, so the gain went negative and maxGainReductionDb() was
+    // -20 log10(negative) = NaN (a 1e17 eq_stack render reported it). The gain is never below 0.
+    const double sr = 48000.0;
+    for (const double amp : {1e15, 1e17, 1e19, 1e25, 3e38}) {
+        Signal in(24000, 0.0f);
+        for (std::size_t i = 0; i < in.size(); ++i) {
+            const double t = static_cast<double>(i) / sr;
+            in[i] = static_cast<float>(amp * std::exp(-6.0 * t) * std::sin(2.0 * std::numbers::pi * 55.0 * t + 0.3));
+        }
+        for (const std::size_t block : {std::size_t{1}, std::size_t{64}, std::size_t{512}}) {
+            const LimRun r = runLimiter(in, sr, block);
+            CAPTURE(amp, block, r.grDb);
+            CHECK(std::isfinite(r.grDb));
+            CHECK(r.grDb >= 0.0);
+            CHECK(km::test::allFinite(r.out));
+        }
+    }
+}
+
 TEST_CASE("limiter: block size independence, bit-identical", "[p1-dsp-020][fast]") {
     for (double sr : {44100.0, 48000.0, 96000.0}) {
         Signal x = kickSignal(sr, 0.3, 10.0);

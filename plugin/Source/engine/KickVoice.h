@@ -14,8 +14,9 @@
 // quality puts the onset on output sample 0: whole samples are rendered and dropped at note-on, and
 // a fractional IIR latency is topped up to a whole sample with a first-order Thiran allpass.
 //
-// Lifetime: the voice ends at voice.length (a 5 ms fade that reaches zero exactly at the length) or
-// at the end of the longest beat-held layer envelope, whichever is later, or earlier when every
+// Lifetime: the voice ends at voice.length (a 5 ms fade that is exactly zero on the last sample,
+// length - 1, so a buffer of the kick's length ends on zero, D-263) or at the end of the longest
+// beat-held layer envelope, whichever is later, or earlier when every
 // amplitude envelope has finished and the output has settled below -120 dBFS. Finished layers are
 // skipped; an idle voice writes zeros and does no layer work.
 //

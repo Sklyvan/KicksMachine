@@ -1,0 +1,39 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "heavy_drive_chain",
+    "description": "Shaper groups on tok, punch, tail and bus (tanh +36, overdrive +24, wavefolder, hard +48) and a +36 dB bus clipper."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.3,
+    "busClip.drive": 36.0,
+    "tok.enabled": true,
+    "tick.enabled": false,
+    "punch.enabled": true,
+    "tail.enabled": true,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "shpA.enabled": true,
+    "shpA.route": "tok",
+    "shpA.position": 0,
+    "shpA.type": "tanh",
+    "shpA.drive": 36.0,
+    "shpB.enabled": true,
+    "shpB.route": "punch",
+    "shpB.position": 0,
+    "shpB.type": "overdrive",
+    "shpB.drive": 24.0,
+    "shpC.enabled": true,
+    "shpC.route": "tail",
+    "shpC.position": 0,
+    "shpC.type": "wavefolder",
+    "shpC.drive": 18.0,
+    "shpD.enabled": true,
+    "shpD.route": "bus",
+    "shpD.position": 0,
+    "shpD.type": "hard",
+    "shpD.drive": 48.0
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "format": "kicksmachine.preset",
+  "schema_version": 2,
+  "metadata": {
+    "name": "layer_tail_sine_beats",
+    "description": "Tail layer alone, held for 2 beats: the kick length comes from the hold, not voice.length."
+  },
+  "macros": [],
+  "params": {
+    "voice.length": 0.25,
+    "tok.enabled": false,
+    "tick.enabled": false,
+    "punch.enabled": false,
+    "tail.enabled": true,
+    "rumble.enabled": false,
+    "noise.enabled": false,
+    "tail.waveform": "sine",
+    "tail.lengthMode": "beats",
+    "tail.ampHoldBeats": 2.0,
+    "tail.ampDecay": 150.0,
+    "tail.ampAttack": 2.0
+  }
+}
