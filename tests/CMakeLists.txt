@@ -108,6 +108,8 @@ add_executable(km_tests
     unit/test_render_cli_batch.cpp
     unit/test_golden_harness.cpp
     unit/test_preset_schema_sync.cpp
+    # Evaluator acceptance over the real preset files (P3-PRE-001, P3-PAR-003).
+    unit/test_preset_corpus_contract.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
