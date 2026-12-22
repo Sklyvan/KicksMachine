@@ -2,11 +2,19 @@
 // Shared helpers for DSP tests: spectra, aliasing measurement, signal checks.
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <numbers>
+#include <set>
+#include <string>
+#include <system_error>
 #include <vector>
 
 namespace km::test {
@@ -232,6 +240,47 @@ inline std::vector<float> syntheticKickFixture(double sr, double seconds, double
         x[i] = static_cast<float>(std::exp(-t / decaySeconds) * std::sin(phase) + click);
     }
     return x;
+}
+
+// ---- Aliasing gate report for the CI job summary (P3-DSP-026, D-311) ----
+
+/// Value of an environment variable, empty when unset.
+inline std::string envValue(const char* name) {
+#if defined(_MSC_VER)
+    char* p = nullptr;
+    std::size_t n = 0;
+    std::string v;
+    if (_dupenv_s(&p, &n, name) == 0 && p != nullptr) v = p;
+    std::free(p);
+    return v;
+#else
+    const char* p = std::getenv(name);
+    return p != nullptr ? std::string(p) : std::string();
+#endif
+}
+
+/// Records one measured reading of an aliasing gate: prints it, and when KM_AA_SUMMARY_DIR is set
+/// appends a markdown table row "| block | mode | drive dB | worst dBFS | limit dBFS | result |"
+/// to <dir>/<block>_<mode>.md (ctest runs the cases in separate processes, and several of them share
+/// a block name, so the mode, which carries the rate, is part of the name; the CI step concatenates
+/// the files into the job summary). The first row a process writes for a file replaces it. A reading
+/// above the limit is marked "over"; the caller still asserts it.
+inline void reportAliasing(const std::string& block, const std::string& mode, double driveDb, double worstDbfs,
+                           double limitDbfs) {
+    char row[512];
+    std::snprintf(row, sizeof row, "| %s | %s | %+.1f | %.1f | %.1f | %s |", block.c_str(), mode.c_str(), driveDb, worstDbfs,
+                  limitDbfs, worstDbfs < limitDbfs ? "pass" : "over");
+    std::printf("aliasing %s\n", row);
+    const std::string dir = envValue("KM_AA_SUMMARY_DIR");
+    if (dir.empty()) return;
+    std::string slug;
+    for (const char c : block + " " + mode) slug += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
+    static std::set<std::string> started;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream out(std::filesystem::path(dir) / (slug + ".md"),
+                      started.insert(slug).second ? std::ios::trunc : std::ios::app);
+    out << row << '\n';
 }
 
 } // namespace km::test

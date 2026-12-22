@@ -17,7 +17,14 @@ void GatedReverb::prepare(double sampleRate, int maxBlock, RenderQuality quality
     reverb_.setMix(1.0f);
     // Drive-aware factor for the top of the drive range (D-019, D-089, D-231): the factor is
     // fixed here, so a drive that moves across +3 dB while playing must not change the aliasing.
-    dist_.prepare(sampleRate, maxBlock, dist_.qualitySettingsFor(quality, kMaxDrive));
+    // Eco follows the live switch (D-018, D-357): above +3 dB it runs the Live tier's factor, not
+    // 2x. The top of the range is above +3 dB, so Eco runs IIR 8x + ADAA1 like Live.
+    QualitySettings qs = dist_.qualitySettingsFor(quality, kMaxDrive);
+    if (quality == RenderQuality::Eco) {
+        const QualitySettings live = dist_.qualitySettingsFor(RenderQuality::Live, kMaxDrive);
+        if (live.factor > 4) qs = live;
+    }
+    dist_.prepare(sampleRate, maxBlock, qs);
     const double highRate = sampleRate * dist_.oversampler().factor(); // the stage runs here
     dist_.stage<0>().setDriveGlide(static_cast<int>(std::lround(kDriveRampSeconds * highRate)),
                                    1.0 - std::exp(-1.0 / (kDriveSmoothingSeconds * highRate)));
