@@ -16,17 +16,17 @@ D-370, D-009 (golden files are evaluator-only once they exist).
   - `golden_files`: every other `tests/golden/*.json` with render hashes and the FNV-1a hash of its
     bytes (CRLF read as LF);
   - `tables`: the hash of every generated coefficient table (`HalfbandCoeffs.h`, `BlepTables.h`,
-    `TanhTables.h`, `WaveshaperTables.h`, `BandLimitCoeffs.h`); exact on every platform;
+    `TanhTables.h`, `WaveshaperTables.h`, `BandLimitCoeffs.h`, `BusBandLimitCoeffs.h`); exact everywhere;
   - `renders`: 15 renders of 0.5 s kicks, a hash per platform tag (exact) and every 64th sample
     (within 5e-4 on a tag without a hash). The all-blocks kick (every rendered block on) at Live and
-    Reference, 48 and 44.1 kHz, and at Eco and LiveHq; two kick variants that put the other seven
-    shaper types in the four shaper groups (Live: ADAA1, Reference: ADAA2) and select the other
-    choice values (length mode in beats, negative flanger polarity, resonator scales); three
-    variants for the remaining resonator scales; a low-drive variant at Live and Eco, so the 4x and
-    2x tiers run (at the other variants' drives every live group switches to 8x and Live equals
-    LiveHq). The case "the fingerprint cases render every shaper type and waveform and quality and
-    choice value" fails when a shaper type, waveform, quality or choice value of a rendered block is
-    rendered by no case, or a shaper is not driven outside its linear range.
+    Reference, 48 and 44.1 kHz, and at Eco and LiveHq; two variants with the other seven shaper types
+    in the four groups (Live: ADAA1, Reference: ADAA2) and the other choice values (length mode in
+    beats, negative flanger polarity, resonator scales); three variants for the remaining scales; a
+    low-drive variant at Live and Eco for the 4x and 2x tiers. At the other drives every Live and Eco
+    group switches to 8x (Eco follows Live, D-350), so "all blocks, eco" equals Live and LiveHq and
+    only "low drive, eco" renders 2x. The case "the fingerprint cases render every shaper type and
+    waveform and quality and choice value" fails when a shaper type, waveform, quality or choice value
+    of a rendered block is rendered by no case, or a shaper is not driven outside its linear range.
 
 ## When to bump
 Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the
