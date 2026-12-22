@@ -2102,3 +2102,37 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** every number in the hand-written part of `docs/02_analysis_report.md` was re-read from the version 9 data (the recomputation scripts first reproduced the version 7 numbers from the version 7 cache). D-184 is left as written: its verdict words still match the report and the targets, but its numbers are those of version 7. One verdict of the anatomy table moved: "Tok 5 to 15 ms" from Refined to Confirmed, refined.
 - **Why:** a log entry keeps what was known when it was taken; the report is the current source of numbers. `.claude/skills/kick-style-knowledge` still quotes version 7 values (tok, gate type) and needs the same refresh before presets are fitted.
 - **Revert:** the report file.
+
+## D-405 Windows first: macOS leaves the PR gate until the plugin works on Windows
+- **Context:** Joan asked on 2026-12-22 to make the plan Windows first. The macOS build job takes about 24 min per CI round and GitHub had no macOS runner several times, which forced full re-runs. Only a handful of features are macOS-specific.
+- **Decision (Joan, 2026-12-22):** the macOS build stops being part of the PR gate. It still runs on every push to `main` and on a nightly schedule, so a portability break surfaces within a day. macOS-only features (macOS pluginval, packaging, notarization, the macOS part of the release) wait until the usable-plugin milestone (D-406) is reached. Linux jobs keep a second compiler and standard library in the PR gate.
+- **Revert:** put the macOS job back into the aggregate check of `ci.yml` for pull requests.
+
+## D-406 Usable plugin first
+- **Context:** in phase order, Joan could not load the plugin until P4 and P5 were done, and those had not started.
+- **Decision (Joan, 2026-12-22):** work follows `docs/PLAN_USABLE_PLUGIN.md`: the shortest dependency-correct path to a VST3 that Joan can load in Ableton Live on Windows, play from MIDI, pick and tweak style presets, save and restore, with pluginval strictness 10 passing on Windows. Remaining P2 analysis features, P3 blocks no milestone preset needs, extra preset families and UI polish come after it. Features already in flight are finished.
+- **Revert:** CLAUDE.md "Picking up work" step 3 back to phase order.
+
+## D-407 Lighter process for code that never runs on the audio thread
+- **Decision:** tools, scripts, docs and CI changes get one review round instead of up to three, and the evaluator may run in parallel with that review. DSP and audio-thread code keeps the full process (dsp-architect-reviewer, up to 3 rounds, evaluator after approval). Tests stay the source of truth (rule 8 unchanged).
+- **Why:** most of today's latency was review rounds and CI waits on low-risk changes; the expensive bugs live in audio-thread code.
+- **Revert:** CLAUDE.md step 4 back to "at most 3 review rounds" for every change.
+
+## D-410 Milestone features follow the plan order and pass on merit when only a listed dependency is open (PD-1)
+- **Context:** `feature_list.json` makes P4-ENG-001 depend on P3-DSP-013 (formant shifter), which depends on P3-DSP-012, although no milestone preset uses formants. Read strictly, the whole plugin would wait on them.
+- **Decision:** milestone features are built in the order of `docs/PLAN_USABLE_PLUGIN.md`. The evaluator may flip a feature PASS on merit when its own acceptance tests pass and the only open item is a listed dependency the milestone does not use (the D-153 precedent applied to P4 and P5); the evaluation names that dependency. The formant features land in wave 4.
+- **Revert:** strict dependency order, formants first.
+
+## D-411 Interim editor from stock JUCE widgets (PD-2)
+- **Decision:** until the designed UI (P7) exists, an interim editor built from stock JUCE widgets in the palette colours ships with P5-PRE-001 and P5-PAR-004, so Joan can pick presets and move macros. It claims no P7 feature.
+- **Revert:** delete it when P7-UI-004 lands.
+
+## D-412 Milestone presets are hand-written and marked unverified (PD-3)
+- **Decision:** the six milestone presets (Euphoric, Raw, Zaag, Gabber, Frenchcore, Uptempo) are hand-written under the authoring rules in section 4 of the plan (no automation lanes, no pass-through blocks, shaper argument at most 16) and carry `"verified": false` until Joan's listening check. CMA-ES fitting comes after the milestone; the P6-PRE features stay false until their fitted variations exist.
+
+## D-413 One background render thread per instance until the shared pool (PD-4)
+- **Decision:** until P4-CCH-008, each plugin instance owns one background render thread at below-normal priority, behind the interface the shared process-wide pool will implement, so the pool can replace it without touching callers.
+
+## D-414 One new feature for the engine wiring gaps (PD-5)
+- **Context:** automation lanes are not run by the voice; the gated and distorted reverbs are not wired into the layer graph; several saved parameters are not rendered (shaper bias and shape, drawn curves, phaser spread, reverb size and mod, notch and band-pass bells); multiband, transient, vocoder and formant are pass-through. No feature id covers this, and `feature_list.json` has 2 free ids under the 280 cap.
+- **Decision:** use one free id for an engine-wiring feature, added with its contract when the planner writes it. The cap in `scripts/check_feature_list.py` stays. Until it lands, milestone presets avoid the unwired parts (D-412).
