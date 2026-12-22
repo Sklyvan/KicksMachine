@@ -2,9 +2,17 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
-## OPEN: the kicklab CI job no longer fits its 20 minute timeout (P2-ANA-014, 015, PR #58)
-- **Measured:** on main the job takes 10.5 min (windows) and 13.7 min (ubuntu). With the new acceptance tests both jobs were cancelled at 20 min with no failure up to that point: windows about 99 percent through, ubuntu 75 percent.
-- **Needed (ci-release-engineer):** run pytest in parallel (`pytest-xdist`, `-n auto`, added to the pinned requirements) or split the job; a higher `timeout-minutes` alone keeps every PR waiting about half an hour. No test is to be weakened.
+## RESOLVED the kicklab CI job did not fit its 20 minute timeout (P2-ANA-014, 015, PR #58)
+- **Was:** with the new acceptance tests both jobs were cancelled at 20 min with no failure (main then took 10.5 min on windows and 13.7 min on ubuntu).
+- **Fixed by:** D-394 (#64, merged): pytest runs on every core (`pytest-xdist`). No test was weakened.
+
+## OPEN P2-ANA-014 noise in the release can make the measured track win over a formula that is right
+- **Found:** writing the warp-mode tests of the PR #58 fix round. Synthetic only.
+- **Signal:** the exponential sweeps `stretched_tau20` and `stretched_tau40_curv2` of `test_acc_pitch_families.py` (sine) plus Gaussian noise at -20, -30 or -40 dBFS RMS (kick peak 0.8). At 48 kHz 5 of the 6 choose the track.
+- **Effect:** worst accepted consensus frame before 375 ms, track chosen against formula forced (main's warp), 48 kHz, in cents: tau20 74 against 28, 51 against 33, 35 against 21; curv2 95 against 26 (-20 dBFS), 24 against 25 (-40 dBFS). At 44.1 and 96 kHz up to 221 against 52. The same flip happens with a -20 dB inharmonic tone on a tanh body at 96 kHz (not at 48 kHz, the rate the analysis uses).
+- **Cause:** the track is refined to minimise its own phase residual, so it stays "clean" on noise, and the worst-frame and curves-apart rules of `_track_is_better` then count release frames (340 to 400 ms) that are mostly noise.
+- **Not changed here:** the choice rule is a pitch-tracking design question (Opus) and any change needs the parity of D-361 again. The mode tests (`test_acc_pitch_warp_choice.py`) assert clean and layered sweeps, not noisy ones.
+- **To try:** a higher level floor for the two frame-wise rules, or require the formula's level-weighted RMS residual to be worse as well before the curves-apart rule counts.
 
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
 Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
