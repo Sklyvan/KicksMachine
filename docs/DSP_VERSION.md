@@ -6,7 +6,8 @@ D-370, D-009 (golden files are evaluator-only once they exist).
 
 ## Where it lives
 - One source: `set(KM_DSP_VERSION N)` in the root `CMakeLists.txt`. `cmake/CompilerOptions.cmake`
-  passes it to every target that links `km::options`.
+  passes it to every target that links `km::options`, and `km_engine` passes it on (PUBLIC) to every
+  target that links `km::engine`, the plugin included.
 - `plugin/Source/engine/RenderKey.h` turns it into `kDspVersion`. A translation unit without the
   definition stops at `#error "KM_DSP_VERSION is not defined ..."`; there is no fallback number.
 - `render_cli --dsp-version` prints the number of that binary (CI smoke step).
@@ -16,8 +17,16 @@ D-370, D-009 (golden files are evaluator-only once they exist).
     bytes (CRLF read as LF);
   - `tables`: the hash of every generated coefficient table (`HalfbandCoeffs.h`, `BlepTables.h`,
     `TanhTables.h`, `WaveshaperTables.h`, `BandLimitCoeffs.h`); exact on every platform;
-  - `renders`: one 0.5 s kick with every block on, Live and Reference at 48 and 44.1 kHz: a hash per
-    platform tag (exact) and every 64th sample (within 5e-4 on a tag without a hash).
+  - `renders`: 15 renders of 0.5 s kicks, a hash per platform tag (exact) and every 64th sample
+    (within 5e-4 on a tag without a hash). The all-blocks kick (every rendered block on) at Live and
+    Reference, 48 and 44.1 kHz, and at Eco and LiveHq; two kick variants that put the other seven
+    shaper types in the four shaper groups (Live: ADAA1, Reference: ADAA2) and select the other
+    choice values (length mode in beats, negative flanger polarity, resonator scales); three
+    variants for the remaining resonator scales; a low-drive variant at Live and Eco, so the 4x and
+    2x tiers run (at the other variants' drives every live group switches to 8x and Live equals
+    LiveHq). The case "the fingerprint cases render every shaper type and waveform and quality and
+    choice value" fails when a shaper type, waveform, quality or choice value of a rendered block is
+    rendered by no case, or a shaper is not driven outside its linear range.
 
 ## When to bump
 Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the
@@ -25,8 +34,14 @@ order of operations, a new default inside a block, a fix that moves samples. A b
 change is allowed; it only invalidates caches. Not a bump: the parameter schema version (its own
 constant, also in the key), comments, tests, docs, kicklab's `FEATURE_VERSION`.
 
-If unsure, run `tests/unit/test_dsp_version.cpp` (`km_tests "[p1-eng-011]"`): when the case "the DSP
-fingerprint matches the golden record" fails, the sound changed.
+A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at
+their defaults, so changing one fails the fingerprint case although output for identical parameters
+is unchanged. That fails closed: bump (it only invalidates caches).
+
+`tests/unit/test_dsp_version.cpp` (`km_tests "[p1-eng-011]"`) helps, one way only: when the case "the
+DSP fingerprint matches the golden record" fails, the sound changed and you must bump. When it
+passes, the change may still move sound the fingerprint does not render (see "Residual gap" below):
+a change to any of those needs a bump by hand. A passing case is never a reason to skip a bump.
 
 ## Procedure (in the same PR as the change)
 1. Raise `set(KM_DSP_VERSION N)` in `CMakeLists.txt` by one. If `main` took your number meanwhile,
@@ -68,13 +83,33 @@ the samples within 5e-4. The evaluator may copy those hashes from the CI log int
 bump (an additive change, D-370).
 
 **Residual gap.** A runtime-computed coefficient that moves output by less than 5e-4 is caught on the
-recorded tags only, until the other tags are recorded. Tables are exact everywhere.
+recorded tags only, until the other tags are recorded. Tables are exact everywhere. The fingerprint
+does not render, so a change confined to one of these passes it and needs a bump by hand:
+- Blocks the voice does not render yet: vocoder, formant, multiband, transient, widener, mono below
+  and the eight automation lanes (the coverage cases assert they leave the render unchanged).
+- Reserved choice values: the `wavetable` and `slice` waveforms (they fall back to sine) and the
+  `notch` and `bandPass` bell types (an enabled one is a bell that is off). Asserted equal to their
+  fallback, so the case fails when one lands.
+- Shaper parameters the layer graph does not read yet: Character (`shpX.shape`) and Bias. Every
+  shaper runs its defaults: the waveshaper's tanh curve only (its atan, algebraic, cubic and hard
+  clip curves are not rendered; the atan and algebraic tables are hashed), the diode at asymmetry 0.5
+  (the `setAsymmetry` mapping is not rendered, the reviewer's mutant M3 is equivalent today), the
+  inflator at curve 0 and full effect, the wavefolder at softness 0.5, the bitcrusher at 8 bits.
+  Asserted unread, so the case fails when they land.
+- Continuous parameters are rendered at one value each per kick variant: code reached only in other
+  ranges is not seen, notably the 16x tier above +24.1 dB drive (D-019), sample rates other than
+  44.1 and 48 kHz, notes and velocities other than the one of the kicks (note 45, velocity 60, 150
+  BPM), and the ADAA near-region fallbacks only where the signal happens to reach them.
+- Anything outside `KickVoice` and `ReferenceRenderer`: the plugin's processBlock and playback
+  gain, the render cache.
 
 ## Proving the gate: mutants
 `scripts/dsp_version_mutants.py` applies one-line changes in different blocks (oscillator table,
 envelope tension, a half-band coefficient, the RBJ peak formula, a tanh table entry, an FDN delay, the
-limiter release, the repitch kernel beta and more), one at a time, in a copy of the tree; each
-must fail the fingerprint case.
+limiter release, the repitch kernel beta, one per shaper type, one per rendered waveform, the Eco 2x
+stage, the shaper DC blocker and more), one at a time, in a copy of the tree; each must fail the
+fingerprint case. `EQUIVALENT` lists changes no parameter reaches yet (a setter without a caller,
+checked by `tests/scripts/test_dsp_version_mutants.py`); they move no render and need no bump.
 ```powershell
 tools\.venv\Scripts\python.exe scripts\dsp_version_mutants.py --verify   # patterns match once
 tools\.venv\Scripts\python.exe scripts\dsp_version_mutants.py            # portable clang
