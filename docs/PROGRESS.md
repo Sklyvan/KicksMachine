@@ -11,14 +11,6 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
-- P3-DSP-026 and P3-ENG-AA01 implemented (branch feat/p3-aa-gate, D-310 to D-313, D-355 to D-357, `KM_DSP_VERSION` 6):
-  - `dsp::BusBandLimit`: elliptic order 9, 0.05 dB to 0.375 fs, 100 dB from 0.4167 fs, DC delay 1.26 samples at every rate. Before the bus clipper, and before each route's first shaper segment in the layer graph.
-  - After the clipper: the same filter again in Reference, a Nyquist zero in the live tiers (the clipper path's own floor above 0.4167 fs).
-  - Eco follows the live switch in graph groups and the gated reverb; graph group drives keep 4x at exactly +3 dB like the bus clipper.
-  - `KickVoice::reportedLatencySamples()`: 6 samples at every rate in every live mode, 52 in Reference. P5-PLG-003 forwards 0 while the voice primes (D-313).
-  - Rich-layer sweep, worst: Live 48 kHz -63.2 dBFS (was -41.5), Reference 48 kHz -92.3 (was -44.4); tok-chain tanh +12 dB -76.2 Live and -96.0 Reference.
-  - Local clang: ctest 849 of 851 (the two golden files that move with the version: `layer_graph_default_voice.json` and `reference_renderer_default.json`, evaluator recalibrates); pytest tests/scripts 339 of 341 (`test_ci_aliasing_summary.py` needs the `ci.yml` step, ci-release-engineer).
-  - Bench (local, loaded machine, median of 5): `BM_BusBandlimit` 0.70 us per 128-sample block (budget 8); `BM_LiveThreeDrivenGroups` p50 67.2 us, p99 106 us (budget 133 p50); reference default 2 s kick best 7.4 ms (6.1 before, PROGRESS P1-ENG-004).
 - Style targets, report and plots regenerated at feature version 9 after the library migration (branch feat/kicklab-targets-v9, D-340, D-341): 20548 contents, 4 silent failures, labels and weights unchanged; tok median 18 to 8 ms (not measured in 24 percent of full kicks), hard cut 52 to 57 percent; verdict words unchanged.
 - `kicklab migrate` (branch feat/kicklab-path-migration, D-294, D-295): the library was reorganised (a genre bucket level added, many packs renamed, file names unchanged). The command re-scans read-only, matches old rows to new files by name, size and content hash, keeps the old id of every matched file in `id_overrides.parquet`, and freezes the labels of moved files to their old path in `label_paths.parquet`. Real library: 59288 of 60232 old files matched (4104 of them identical copies paired by folder), 0 ambiguous, 7 new, 944 missing; classify of the migrated scan equals classify of the old layout in every compared column. Without the freeze 37 percent of the kick style labels would have moved.
 - P1-ENG-008 review round 2 (PR #40, D-265 updated, D-266 corrected):
