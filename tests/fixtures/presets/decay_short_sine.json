@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "decay_short_sine",
+    "style": "hardtechno",
+    "family": "adjacent",
+    "verified": false,
     "description": "Sine tok with a 10 ms hold and 100 ms decay in a 0.6 s kick, no tails: it genuinely dies before the end."
   },
   "macros": [],

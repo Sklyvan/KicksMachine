@@ -19,6 +19,12 @@ from pathlib import Path
 _LINE = re.compile(r"^\s*Test\s+#(\d+):")
 
 
+def find_ctest() -> str:
+    """``ctest`` from PATH, else the one installed beside this interpreter (the venv)."""
+    beside = str(Path(sys.executable).parent)
+    return shutil.which("ctest") or shutil.which("ctest", path=beside) or "ctest"
+
+
 def parse_listing(text: str) -> list[int]:
     """Test numbers in the output of ``ctest -N``."""
     return [int(m.group(1)) for line in text.splitlines() if (m := _LINE.match(line))]
@@ -47,15 +53,6 @@ def partition_errors(full: list[int], shards: list[list[int]]) -> list[str]:
     return errors
 
 
-def ctest_command() -> str:
-    """ctest on PATH, else the one the venv's cmake package installs next to this interpreter."""
-    found = shutil.which("ctest")
-    if found:
-        return found
-    beside = shutil.which("ctest", path=str(Path(sys.executable).parent))
-    return beside or "ctest"
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--test-dir", required=True)
@@ -65,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # -FA: without it ctest adds the setup tests of required fixtures to every shard that needs one,
     # which is right when the shard runs but would count them twice here.
-    base = [ctest_command(), "--test-dir", args.test_dir, "-N", "-FA", "."]
+    base = [find_ctest(), "--test-dir", args.test_dir, "-N", "-FA", "."]
     if args.label:
         base += ["-L", args.label]
 

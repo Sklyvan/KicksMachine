@@ -89,12 +89,25 @@ add_executable(km_tests
     unit/test_layer_graph_gaps.cpp
     # Follow-up tests asked for by earlier reviews (pin behaviour main already has)
     unit/test_review_followups.cpp
+    # P3-DSP-026 aliasing gate and bus band-limit, P3-ENG-AA01 live policy and latency (D-310..D-313)
+    unit/test_aliasing_gate_blocks.cpp
+    unit/test_voice_aliasing_rich_layers.cpp
+    unit/test_bus_bandlimit.cpp
+    unit/test_live_drive_policy.cpp
+    unit/test_live_group_sweep.cpp
+    unit/test_live_reported_latency.cpp
     # P1-ENG-005, 006 and 008: determinism, block-size independence and render invariants over the
     # shared preset corpus (docs/contracts/P1-ENG-005.md, D-258 to D-261).
     unit/test_determinism.cpp
     unit/test_render_cli.cpp
     unit/test_block_independence.cpp
     unit/test_render_invariants.cpp
+    # P1-ENG-009, P1-HAR-001 and P1-PRE-001: render_cli WAV and batch, the golden harness, the preset
+    # schema sync (docs/contracts/P1-ENG-009.md, P1-HAR-001.md, P1-PRE-001.md; D-281 to D-287).
+    unit/test_render_cli_wav.cpp
+    unit/test_render_cli_batch.cpp
+    unit/test_golden_harness.cpp
+    unit/test_preset_schema_sync.cpp
     # P1-ENG-011: DSP version in the golden record and the cache key (docs/contracts/P1-ENG-011.md).
     unit/test_dsp_version.cpp
 )
@@ -113,7 +126,11 @@ target_compile_definitions(km_tests PRIVATE
     KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
     KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets"
     KM_FIXTURE_COUNT=${_km_preset_fixture_count}
-    KM_RENDER_CLI_PATH="$<TARGET_FILE:render_cli>")
+    KM_RENDER_CLI_PATH="$<TARGET_FILE:render_cli>"
+    # P1-PRE-001: the schema file the sync test reads and the folder the plugin's saved presets go to,
+    # where the ctest preset_canonical_valid runs the validator over them.
+    KM_PRESET_SCHEMA_PATH="${PROJECT_SOURCE_DIR}/tools/config/preset.schema.json"
+    KM_PRESET_CANONICAL_DIR="${CMAKE_BINARY_DIR}/preset_canonical")
 add_dependencies(km_tests render_cli)
 # std::thread in the resonator bank hand-off tests (D-176).
 find_package(Threads REQUIRED)
@@ -149,6 +166,14 @@ endif()
 catch_discover_tests(km_tests
     TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+# P1-PRE-001: the case that writes savePreset output into the build tree is a fixture setup of the
+# preset_canonical_valid test below, so it runs once and before the validator reads the folder. Its tag
+# [.canonical] hides it from the exclusion-only spec above (Catch2 runs a hidden case only when a spec names
+# it), so the fast spec keeps excluding exactly the five slow tags (P1-ENG-006).
+catch_discover_tests(km_tests
+    TEST_SPEC "[canonical]"
+    PROPERTIES LABELS "fast" FIXTURES_SETUP preset_canonical
     DISCOVERY_MODE PRE_TEST)
 # Tests that start threads carry the Catch tag [threads] (D-320). The TSan job runs `ctest -L threads`
 # only, so a TSan build registers them a second time, prefixed, under that one label (Catch2's discovery
@@ -230,6 +255,16 @@ catch_discover_tests(km_tests_refmath
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
 
+# Tests with their own time limit. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
+# registers the tests only when ctest runs, so the property is set in a script ctest includes after the
+# discovery scripts above (keep this below every catch_discover_tests call).
+# Render-key coverage renders once per parameter: 587 s in Linux Debug against a 600 s limit
+# (docs/BLOCKERS.md, to be split).
+set(_km_slow_case "every parameter that changes the render changes the key, and a parameter outside the key changes neither")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake"
+    "set_tests_properties([==[${_km_slow_case}]==] PROPERTIES TIMEOUT 1200)\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake")
+
 # ODR guard for the AVX2 dispatch units (D-050, D-058, D-028): an *Avx2 object must share no code
 # and no data outside a named allowlist of MSVC runtime constants with a baseline object, and must
 # have no dynamic initialiser. Needs llvm-nm (or GNU nm off MSVC); skipped without it.
@@ -277,6 +312,27 @@ if(KM_SIMD_AVX2_DISPATCH)
     endforeach()
 endif()
 
+# P1-PRE-001 (D-287): the Python half of the preset checks, run by ctest so the three-OS CI exercises them.
+# A missing interpreter is a failing test (the command is not found), never a skip. preset_agreement
+# needs pytest and jsonschema (tools/requirements-build.txt must carry them for CI) and the render_cli binary.
+# NAMES_PER_DIR: the first directory on PATH wins (the venv or the CI interpreter), not the first name; without it
+# python3 matched the Windows Store stub in WindowsApps before the venv's python.exe.
+find_program(KM_PYTHON NAMES python3 python NAMES_PER_DIR)
+if(NOT KM_PYTHON)
+    set(KM_PYTHON python)
+endif()
+add_test(NAME preset_agreement
+    COMMAND ${KM_PYTHON} -m pytest -q "${PROJECT_SOURCE_DIR}/tests/scripts/test_preset_agreement.py"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+set_tests_properties(preset_agreement PROPERTIES
+    LABELS "fast" TIMEOUT 300
+    ENVIRONMENT "KM_RENDER_CLI_PATH=$<TARGET_FILE:render_cli>")
+add_test(NAME preset_canonical_valid
+    COMMAND ${KM_PYTHON} "${PROJECT_SOURCE_DIR}/scripts/validate_presets.py" "${CMAKE_BINARY_DIR}/preset_canonical"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+set_tests_properties(preset_canonical_valid PROPERTIES
+    LABELS "fast" TIMEOUT 120 FIXTURES_REQUIRED preset_canonical)
+
 # P1-ENG-005 (D-258): valgrind memcheck over render_cli, the memory-error evidence that is not MSan.
 # Linux only, and only when valgrind is installed and no sanitizer is active (valgrind and ASan do not
 # mix), so no label-less sanitizer ctest run meets these. Label "memcheck", not part of "fast": each run
@@ -311,3 +367,4 @@ if(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE)
         set_tests_properties(memcheck.selftest PROPERTIES LABELS "memcheck" TIMEOUT 60 WILL_FAIL TRUE)
     endif()
 endif()
+

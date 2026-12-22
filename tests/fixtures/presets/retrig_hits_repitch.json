@@ -3,7 +3,10 @@
   "schema_version": 2,
   "metadata": {
     "name": "retrig_hits_repitch",
-    "description": "Eight punch retrigger hits at 1/32 beat, every layer key tracked and repitched (far beyond the varispeed range at low notes)."
+    "style": "uptempo",
+    "family": "uptempo",
+    "verified": false,
+    "description": "Eight punch retrigger hits a 32nd of a beat apart, every layer key tracked and repitched (far beyond the varispeed range at low notes)."
   },
   "macros": [],
   "params": {

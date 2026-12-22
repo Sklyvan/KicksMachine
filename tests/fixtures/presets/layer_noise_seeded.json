@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "layer_noise_seeded",
+    "style": "industrial",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Noise layer alone, seed 65535, 20 Hz to 20 kHz: the only random source of the engine."
   },
   "macros": [],

@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "layer_tick_saw",
+    "style": "euphoric",
+    "family": "hardstyle",
+    "verified": false,
     "description": "Tick layer alone, saw click: 3 ms decay, a 48 semitone drop in 1.5 ms."
   },
   "macros": [],

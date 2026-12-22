@@ -89,6 +89,8 @@ namespace {
 using pid::Layer;
 using pid::LayerSlot;
 
+// Display names become default preset names, so they follow the preset text rules (D-287): no slash
+// (alternative names go in parentheses).
 constexpr StyleInfo kStyles[] = {
     // Hardstyle family
     {"euphoric", "hardstyle", "Euphoric", 148.0f, 152.0f},
@@ -96,35 +98,35 @@ constexpr StyleInfo kStyles[] = {
     {"midintro", "hardstyle", "Mid-intro", 148.0f, 156.0f},
     {"laser", "hardstyle", "Laser", 148.0f, 156.0f},
     {"hardpsy", "hardstyle", "Hardpsy", 148.0f, 156.0f},
-    {"screech", "hardstyle", "Screech / FX", 150.0f, 160.0f},
+    {"screech", "hardstyle", "Screech (FX)", 150.0f, 160.0f},
     {"earlyhard", "hardstyle", "Early Hardstyle", 138.0f, 145.0f},
     // Rawstyle family
     {"raw", "rawstyle", "Raw", 155.0f, 165.0f},
     {"gated", "rawstyle", "Gated", 155.0f, 165.0f},
-    {"industrial", "rawstyle", "Industrial / Hollow", 155.0f, 165.0f},
-    {"kloenk", "rawstyle", "Kloenk / PVC", 155.0f, 165.0f},
+    {"industrial", "rawstyle", "Industrial (Hollow)", 155.0f, 165.0f},
+    {"kloenk", "rawstyle", "Kloenk (PVC)", 155.0f, 165.0f},
     {"zaag", "rawstyle", "Zaag", 155.0f, 165.0f},
-    {"color", "rawstyle", "Color / Rainbow", 155.0f, 165.0f},
+    {"color", "rawstyle", "Color (Rainbow)", 155.0f, 165.0f},
     {"tonal", "rawstyle", "Tonal", 155.0f, 165.0f},
-    {"klaplong", "rawstyle", "Klaplong / Pingpong", 155.0f, 165.0f},
+    {"klaplong", "rawstyle", "Klaplong (Pingpong)", 155.0f, 165.0f},
     {"barrel", "rawstyle", "Barrel", 155.0f, 165.0f},
     // Hardcore family
     {"gabber", "hardcore", "Gabber", 150.0f, 200.0f},
     {"millennium", "hardcore", "Millennium", 160.0f, 180.0f},
     {"mainstream", "hardcore", "Mainstream", 165.0f, 180.0f},
     {"frenchcore", "hardcore", "Frenchcore", 195.0f, 205.0f},
-    {"terrorcore", "hardcore", "Terrorcore / Speedcore", 230.0f, 300.0f},
+    {"terrorcore", "hardcore", "Terrorcore (Speedcore)", 230.0f, 300.0f},
     {"crossbreed", "hardcore", "Crossbreed", 170.0f, 180.0f},
     {"indhardcore", "hardcore", "Industrial Hardcore", 150.0f, 200.0f},
     // Uptempo family
     {"uptempo", "uptempo", "Uptempo", 190.0f, 260.0f},
     {"bounce", "uptempo", "Uptempo Bounce", 190.0f, 260.0f},
     {"upzaag", "uptempo", "Uptempo Zaag", 190.0f, 260.0f},
-    {"piep", "uptempo", "Piep / Peep", 190.0f, 260.0f},
+    {"piep", "uptempo", "Piep (Peep)", 190.0f, 260.0f},
     {"helicopter", "uptempo", "Helicopter", 190.0f, 260.0f},
     {"krach", "uptempo", "Krach", 130.0f, 220.0f},
     {"microwave", "uptempo", "Microwave", 155.0f, 165.0f},
-    {"downtempo", "uptempo", "Downtempo / Slowtempo", 100.0f, 140.0f},
+    {"downtempo", "uptempo", "Downtempo (Slowtempo)", 100.0f, 140.0f},
     // Adjacent
     {"hardtechno", "adjacent", "Hard Techno", 140.0f, 155.0f},
     {"revtechno", "adjacent", "Reverse Bass Techno", 140.0f, 150.0f},

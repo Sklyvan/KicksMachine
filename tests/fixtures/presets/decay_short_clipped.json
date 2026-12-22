@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "decay_short_clipped",
+    "style": "frenchcore",
+    "family": "hardcore",
+    "verified": false,
     "description": "Short tok and punch (at most 120 ms) through a +30 dB tanh and a +30 dB bus clipper in a 0.6 s kick."
   },
   "macros": [],

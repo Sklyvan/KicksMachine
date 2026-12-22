@@ -201,3 +201,22 @@ def test_green_state_is_remembered_and_skipped(temp_repo: Path, monkeypatch, iso
     (temp_repo / "a.txt").write_text("changed again\n", encoding="utf-8")
     policy.stop({"cwd": str(temp_repo)})
     assert len(isolated) > first
+
+
+def test_toolchain_env_puts_the_venv_scripts_on_path(monkeypatch, tmp_path):
+    """The stop hook finds ctest and cmake from the venv, after the portable clang."""
+    repo = tmp_path / "repo"
+    scripts = repo / "tools" / ".venv" / "Scripts"
+    scripts.mkdir(parents=True)
+    tc_bin = repo / ".toolchains" / "llvm-mingw-test" / "bin"
+    tc_bin.mkdir(parents=True)
+    monkeypatch.setattr(policy, "REPO", repo)
+    monkeypatch.setenv("PATH", "original")
+    parts = policy._toolchain_env()["PATH"].split(os.pathsep)
+    assert parts[:3] == [str(tc_bin), str(scripts), "original"]
+
+
+def test_toolchain_env_without_a_venv_leaves_path_alone(monkeypatch, tmp_path):
+    monkeypatch.setattr(policy, "REPO", tmp_path / "empty")
+    monkeypatch.setenv("PATH", "original")
+    assert policy._toolchain_env()["PATH"] == "original"

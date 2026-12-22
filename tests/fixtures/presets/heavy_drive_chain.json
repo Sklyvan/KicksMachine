@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "heavy_drive_chain",
+    "style": "gabber",
+    "family": "hardcore",
+    "verified": false,
     "description": "Shaper groups on tok, punch, tail and bus (tanh +36, overdrive +24, wavefolder, hard +48) and a +36 dB bus clipper."
   },
   "macros": [],
