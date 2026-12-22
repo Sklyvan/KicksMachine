@@ -34,7 +34,9 @@ def test_the_helper_and_the_gates_write_the_rows() -> None:
         "test_voice_aliasing_rich_layers.cpp",
         "test_live_group_sweep.cpp",
     ):
-        assert "reportAliasing" in (REPO / "tests" / "unit" / name).read_text(encoding="utf-8"), name
+        assert "reportAliasing" in (REPO / "tests" / "unit" / name).read_text(
+            encoding="utf-8"
+        ), name
 
 
 def test_ci_sets_an_absolute_summary_directory_for_the_tests() -> None:
@@ -44,7 +46,12 @@ def test_ci_sets_an_absolute_summary_directory_for_the_tests() -> None:
         value = str({**env, **(step.get("env") or {})}.get(VARIABLE, ""))
         assert value, f"the step '{step.get('name')}' runs ctest without {VARIABLE}"
         # ctest runs each case from the build tree, so a relative directory would scatter the files.
-        anchored = ("github.workspace", "runner.temp", "GITHUB_WORKSPACE", "RUNNER_TEMP")
+        anchored = (
+            "github.workspace",
+            "runner.temp",
+            "GITHUB_WORKSPACE",
+            "RUNNER_TEMP",
+        )
         assert any(a in value for a in anchored) or value.startswith("/"), value
 
 
@@ -54,9 +61,12 @@ def test_ci_appends_the_rows_to_the_job_summary_even_after_a_failure() -> None:
     appending = [
         s
         for s in steps[last_test + 1 :]
-        if VARIABLE in str(s.get("run", "")) and "GITHUB_STEP_SUMMARY" in str(s.get("run", ""))
+        if VARIABLE in str(s.get("run", ""))
+        and "GITHUB_STEP_SUMMARY" in str(s.get("run", ""))
     ]
-    assert appending, f"no step after the tests appends ${VARIABLE} to $GITHUB_STEP_SUMMARY"
+    assert appending, (
+        f"no step after the tests appends ${VARIABLE} to $GITHUB_STEP_SUMMARY"
+    )
     assert any("always()" in str(s.get("if", "")) for s in appending), (
         "the summary step must use if: always()"
     )
