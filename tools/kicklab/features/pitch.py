@@ -31,8 +31,9 @@ Time warp (shared by the three trackers)
        second differences keeps straight stretches and corners.
     3. *Choice.* The track replaces the formula only when its own warped copy shows that it
        explains the signal (small phase residual) and the formula is visibly wrong against it:
-       a clearly larger residual, or the two curves apart where the tail is audible. On a noisy
-       or layered real kick the formula therefore stays.
+       a clearly larger residual, or the two curves apart where the tail is audible. A noisy or
+       layered real kick mostly keeps the formula, but noise in a quiet release can still tip
+       the choice (docs/BLOCKERS.md).
 
     ``pitch_warp_mode`` records which model ran (:data:`WARP_MODES`).
 
@@ -568,7 +569,9 @@ def _seed_track(y: np.ndarray, start_ms: float, enough: float) -> tuple[np.ndarr
     if not loud.any():
         return np.zeros(0), np.zeros(0), 1
     cands = _cycle_grid()[0]
-    mismatch = np.ones((len(frames), len(cands)))  # silent frames pull the path nowhere
+    # silent frames carry no periodicity; they are not quite neutral, as the octave cost of
+    # ``_path`` still leans to high candidates over a long gap
+    mismatch = np.ones((len(frames), len(cands)))
     mismatch[loud] = _cycle_mismatch(y, start_ms, frames[loud])
     path = _path(mismatch, cands, enough)
     rows = np.arange(len(path))
@@ -790,8 +793,8 @@ def _track_is_better(
 
     Both models are judged by what their warped copy still shows of a pitch error. The track
     must leave a small one (the signal is periodic enough to be tracked at all) and the formula
-    a clearly larger one. On a noisy or layered real kick the first condition fails and the
-    formula stays.
+    a clearly larger one. A second tone usually fails the first condition. Noise need not: the
+    track is fitted to it (known limit, docs/BLOCKERS.md).
     """
     tm, resid_t, weight_t = _phase_residual(y, start_ms, track.model, end_ms, sub)
     tm_f, resid_f, weight_f = _phase_residual(y, start_ms, formula.model, end_ms, sub)
