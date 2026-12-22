@@ -5,9 +5,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly run of both platforms (D-405): macOS no longer gates pull requests.
+    - cron: "0 3 * * *"
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # The nightly run has its own group, so a merge to main does not cancel it.
+  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' }}
   cancel-in-progress: true
 
 permissions:
@@ -39,22 +43,18 @@ jobs:
   build:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.key == 'windows' && 'Windows build' || 'macOS build' }}
+    runs-on: ${{ matrix.key == 'windows' && 'windows-latest' || 'macos-15' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows build
-            os: windows-latest
-            key: windows
-            cmake_extra: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
-          - name: macOS build
-            os: macos-15
-            key: macos
-            cmake_extra: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-            osx_archs: arm64;x86_64
+        # D-405 (Windows first): pull requests build Windows only, so macOS does not gate them.
+        # Pushes to main, the nightly schedule and manual runs build both.
+        key: ${{ fromJSON(github.event_name == 'pull_request' && '["windows"]' || '["windows","macos"]') }}
+    env:
+      CMAKE_EXTRA: ${{ matrix.key == 'windows' && '-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl' || '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0' }}
+      OSX_ARCHS: ${{ matrix.key == 'macos' && 'arm64;x86_64' || '' }}
     steps:
       - name: Enable git long paths (JUCE checkout, Windows only)
         if: runner.os == 'Windows'
@@ -78,9 +78,6 @@ jobs:
           key: deps-${{ matrix.key }}-${{ hashFiles('cmake/Dependencies.cmake') }}
       - name: Configure
         shell: bash
-        env:
-          CMAKE_EXTRA: ${{ matrix.cmake_extra }}
-          OSX_ARCHS: ${{ matrix.osx_archs }}
         # Arguments are collected in a bash array and the ';' list value is
         # always double quoted, so it reaches cmake as one argument.
         run: |
@@ -127,7 +124,7 @@ jobs:
         shell: bash
         run: |
           {
-            echo "### ${{ matrix.name }}"
+            echo "### ${{ matrix.key }} build"
             if [ -f build/ctest-results.xml ] || [ -f ctest-results.xml ]; then
               f=$( [ -f ctest-results.xml ] && echo ctest-results.xml || echo build/ctest-results.xml )
               echo "Tests: $(grep -o 'tests="[0-9]*"' "$f" | head -1), $(grep -o 'failures="[0-9]*"' "$f" | head -1)"

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -189,3 +190,19 @@ def test_output_format(repo, capsys):
         == 0
     )
     assert capsys.readouterr().out.splitlines() == ["cpp=false", "python=false"]
+
+
+def test_macos_builds_everywhere_but_on_pull_requests():
+    """D-405: Windows gates pull requests; macOS runs on main, nightly and by hand."""
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    # yaml reads the key "on" as the boolean True
+    triggers = workflow[True]
+    assert "schedule" in triggers and "push" in triggers
+    build = workflow["jobs"]["build"]
+    matrix = build["strategy"]["matrix"]["key"]
+    assert "github.event_name == 'pull_request' && '[\"windows\"]'" in matrix
+    assert """'["windows","macos"]'""" in matrix
+    assert "event_name" not in build["if"]
+    gate = workflow["jobs"]["ci-result"]
+    assert "build" in gate["needs"] and gate["if"] == "always()"
