@@ -6,11 +6,11 @@ acceptance tolerance (20, 30 and 50 cents) on the sweeps the shared warp resolve
 exponentials, a hyperbolic fall, an exponential fall in Hz and steady tones, at 44.1, 48 and
 96 kHz, on a sine and on a clipped (tanh) wave.
 
-Known gap, not covered here because it fails at the acceptance tolerances (docs/BLOCKERS.md,
-B-P2-ANA-014): sweeps that end in a corner (linear in semitones, linear in Hz) and a sum of two
-exponentials. Their curves are defined below as ``UNRESOLVED`` so that the probe behind the
-blocker entry and a later fix use the same signals. The gap is a limit of the method (one warp
-model shared by all trackers), not a physical one.
+Sweeps that end in a corner (linear in semitones, linear in Hz) and a sum of two exponentials
+were the known gap (docs/BLOCKERS.md, B-P2-ANA-014), a limit of one parametric warp model shared by
+all trackers, not a physical one. Their names are kept in ``UNRESOLVED``: they are asserted for
+pYIN and SHS (P2-ANA-014, P2-ANA-015) and on what ``track_pitch`` accepts at the end of this module,
+and still left out for PESTO alone (P2-ANA-016).
 
 Synthetic fixtures only; no library audio. Definitions of a *confident* frame are those of
 ``test_acc_pitch``.
@@ -37,6 +37,7 @@ from kicklab.tests.test_acc_pitch import (
     _cents,
     _clipped_tail,
     _onset_signal,
+    _pesto,
 )
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
@@ -224,3 +225,48 @@ def test_estimate_warp_is_deterministic() -> None:
     a, b = pt.estimate_warp(x, SR, n), pt.estimate_warp(x.copy(), SR, n)
     np.testing.assert_array_equal(a.model(t), b.model(t))
     assert a.f_ref == b.f_ref
+
+
+# --------------------------------------------------------------------------- corner sweeps (014, 015)
+
+PROMOTED = [
+    (name, wave, sr) for name in UNRESOLVED for wave in ("sine", "tanh") for sr in (44100, 48000, 96000)
+]
+
+
+@pytest.mark.parametrize("tracker", ["pyin", "shs"])
+@pytest.mark.parametrize(("name", "wave", "sr"), PROMOTED, ids=lambda v: str(v))
+def test_pyin_and_shs_meet_their_tolerance_on_the_corner_sweeps(
+    name: str, wave: str, sr: int, tracker: str
+) -> None:
+    """P2-ANA-014 (20 cents) and P2-ANA-015 (30 cents) on the sweeps a parametric warp cannot describe."""
+    got = _tracked(name, wave, sr)
+    t, true = got["t"], got["true"]
+    f0, conf = got[tracker]
+    confident = _confident(tracker, f0, conf, t)
+    assert confident.sum() >= 55, f"only {confident.sum()} confident frames"  # not vacuous
+    err = np.abs(_cents(f0, true))[confident]
+    assert err.max() < TOL[tracker], f"max {err.max():.1f} cents at {t[confident][np.argmax(err)]:.0f} ms"
+
+
+ACCEPT_CASES = [(*case, True) for case in PROMOTED] + [
+    (*case, False) for case in PROMOTED if case[2] == 48000
+]
+
+
+@pytest.mark.parametrize(("name", "wave", "sr", "use_pesto"), ACCEPT_CASES, ids=lambda v: str(v))
+def test_track_pitch_accepts_no_frame_more_than_50_cents_off_on_the_corner_sweeps(
+    name: str, wave: str, sr: int, use_pesto: bool
+) -> None:
+    """The consensus must not accept frames on which the trackers are wrong together."""
+    if use_pesto:
+        _pesto()
+    x = _sweep(FAMILIES[name], wave, sr)
+    res = pt.track_pitch(x, sr, 0, len(x), 5.0, 100.0, use_pesto=use_pesto)
+    true = pt.hz_to_midi(FAMILIES[name].curve(res.t_ms / 1000))
+    accepted = np.isfinite(res.midi) & (res.t_ms >= LIVE_MS[0]) & (res.t_ms < LIVE_MS[1])
+    assert accepted.sum() >= 30, f"only {accepted.sum()} accepted frames"  # not vacuous
+    off = 100.0 * np.abs(res.midi - true)[accepted]
+    assert off.max() <= pt.AGREE_CENTS, (
+        f"{(off > pt.AGREE_CENTS).sum()} of {accepted.sum()} accepted frames off, worst {off.max():.0f} cents"
+    )

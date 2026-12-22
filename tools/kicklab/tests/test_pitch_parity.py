@@ -1,0 +1,202 @@
+"""P2-ANA-014 and 015 "real kicks at par": the arithmetic of the parity script on synthetic numbers.
+
+``kicklab.experiments.pitch_parity`` compares the pitch code of main (old) with the new one on the
+private library (Proposed D-361). It is not run here: these tests feed its pure summary made-up
+readings. Interface:
+
+* ``compare(files)`` with one mapping per sampled file:
+  ``{"old": reading, "new": reading, "arbiter_hz": float}``, a reading being
+  ``{"tail_hz": float (NaN: no tail pitch), "accepted": int, "shs_voiced": int, "shs_octave": int}``.
+  ``shs_octave`` counts SHS frames an octave from the accepted consensus value. It returns counts,
+  ratios, the names of the failed criteria (``failed``) and ``passed``.
+* ``moved_files(files)``: indices of the files whose tail note moved by more than 50 cents (for the
+  private listing).
+
+No library file is read and nothing is written.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib
+import json
+import math
+from typing import Any
+
+import numpy as np
+import pytest
+
+N = 300
+NAN = float("nan")
+CRITERIA = {
+    "tail_files",
+    "accepted_median",
+    "accepted_low",
+    "tail_moved",
+    "arbiter",
+    "shs_octave",
+    "shs_voiced",
+}
+
+
+def _pp() -> Any:
+    return importlib.import_module("kicklab.experiments.pitch_parity")
+
+
+def _files(n: int = N) -> list[dict[str, Any]]:
+    """``n`` files on which old and new read the same, on the arbiter."""
+    out = []
+    for i in range(n):
+        hz = 40.0 + i % 30
+        reading = {"tail_hz": hz, "accepted": 100, "shs_voiced": 100, "shs_octave": 2}
+        out.append({"old": dict(reading), "new": dict(reading), "arbiter_hz": hz})
+    return out
+
+
+def _shifted(hz: float, cents: float) -> float:
+    return hz * 2.0 ** (cents / 1200.0)
+
+
+def test_identical_readings_pass() -> None:
+    got = _pp().compare(_files())
+    assert got["passed"] is True and got["failed"] == []
+    assert got["files"] == N and got["tail_files_old"] == N and got["tail_files_new"] == N
+    assert got["accepted_ratio_median"] == pytest.approx(1.0)
+    assert got["accepted_ratio_below_08"] == 0.0 and got["tail_moved_share"] == 0.0
+    assert got["arbiter_cents_old"] == pytest.approx(0.0, abs=1e-9)
+    assert got["arbiter_cents_new"] == pytest.approx(0.0, abs=1e-9)
+    assert got["shs_octave_old"] == got["shs_octave_new"] == 2 * N
+    assert got["shs_voiced_ratio_median"] == pytest.approx(1.0)
+
+
+def test_the_summary_that_may_be_committed_holds_only_numbers_and_criterion_names() -> None:
+    files = _files()
+    for f in files[:50]:
+        f["new"]["tail_hz"] = NAN
+        f["new"]["accepted"] = 1
+    got = _pp().compare(files)
+    assert set(got["failed"]) <= CRITERIA and got["failed"] and got["passed"] is False
+    for key, value in got.items():
+        if key != "failed":
+            assert isinstance(value, (bool, int, float, np.integer, np.floating)), key
+    json.dumps({k: (v.item() if isinstance(v, np.generic) else v) for k, v in got.items()})
+
+
+@pytest.mark.parametrize(("lost", "ok"), [(3, True), (4, False)])
+def test_files_with_a_tail_pitch_may_drop_by_at_most_1_percent(lost: int, ok: bool) -> None:
+    files = _files()
+    for f in files[:lost]:
+        f["new"]["tail_hz"] = NAN
+    got = _pp().compare(files)
+    assert got["tail_files_old"] == N and got["tail_files_new"] == N - lost
+    assert ("tail_files" not in got["failed"]) is ok
+    assert got["passed"] is ok
+
+
+def test_a_file_that_gains_a_tail_pitch_offsets_one_that_loses_it() -> None:
+    files = _files()
+    for f in files[:10]:
+        f["new"]["tail_hz"] = NAN
+    for f in files[10:17]:
+        f["old"]["tail_hz"] = NAN
+    got = _pp().compare(files)
+    assert got["tail_files_old"] - got["tail_files_new"] == 3 and "tail_files" not in got["failed"]
+
+
+@pytest.mark.parametrize(("new", "ok"), [(97, True), (96, False), (130, True)])
+def test_median_ratio_of_accepted_frames_is_at_least_097(new: int, ok: bool) -> None:
+    files = _files()
+    for f in files:
+        f["new"]["accepted"] = new
+    got = _pp().compare(files)
+    assert got["accepted_ratio_median"] == pytest.approx(new / 100)
+    assert got["failed"] == ([] if ok else ["accepted_median"])
+
+
+@pytest.mark.parametrize(("poor", "ok"), [(15, True), (16, False)])
+def test_at_most_5_percent_of_files_fall_under_08_of_their_accepted_frames(poor: int, ok: bool) -> None:
+    files = _files()
+    for f in files[:poor]:
+        f["new"]["accepted"] = 79
+    got = _pp().compare(files)
+    assert got["accepted_ratio_below_08"] == pytest.approx(poor / N)
+    assert got["failed"] == ([] if ok else ["accepted_low"])
+
+
+def test_a_file_with_no_accepted_frame_before_is_left_out_of_the_ratios() -> None:
+    files = _files()
+    for f in files[:40]:
+        f["old"]["accepted"] = 0
+        f["new"]["accepted"] = 0
+        f["old"]["shs_voiced"] = 0
+        f["new"]["shs_voiced"] = 0
+    got = _pp().compare(files)
+    assert got["passed"] is True
+    assert math.isfinite(got["accepted_ratio_median"]) and got["accepted_ratio_below_08"] == 0.0
+
+
+@pytest.mark.parametrize(("moved", "ok"), [(9, True), (10, False)])
+def test_at_most_3_percent_of_tail_notes_move_by_more_than_50_cents(moved: int, ok: bool) -> None:
+    pp = _pp()
+    files = _files()
+    for i, f in enumerate(files[:moved]):
+        f["new"]["tail_hz"] = _shifted(f["old"]["tail_hz"], 60.0 if i % 2 else -1200.0)
+        f["arbiter_hz"] = NAN  # keep the arbiter criterion out of this test
+    for f in files[100:140]:
+        f["new"]["tail_hz"] = _shifted(f["old"]["tail_hz"], 40.0)  # not a move
+        f["arbiter_hz"] = NAN
+    got = pp.compare(files)
+    assert got["tail_moved_share"] == pytest.approx(moved / N)
+    assert got["failed"] == ([] if ok else ["tail_moved"])
+    assert pp.moved_files(files) == list(range(moved))
+
+
+@pytest.mark.parametrize(("worse_by", "ok"), [(1.9, True), (2.5, False)])
+def test_median_distance_to_the_arbiter_may_grow_by_at_most_2_cents(worse_by: float, ok: bool) -> None:
+    files = _files()
+    for f in files:
+        f["old"]["tail_hz"] = _shifted(f["arbiter_hz"], 5.0)
+        f["new"]["tail_hz"] = _shifted(f["arbiter_hz"], -(5.0 + worse_by))
+    got = _pp().compare(files)
+    assert got["arbiter_cents_old"] == pytest.approx(5.0, abs=1e-6)
+    assert got["arbiter_cents_new"] == pytest.approx(5.0 + worse_by, abs=1e-6)
+    assert got["failed"] == ([] if ok else ["arbiter"])
+
+
+def test_files_without_an_arbiter_reading_do_not_count_for_the_arbiter() -> None:
+    files = _files()
+    for f in files[:200]:
+        f["arbiter_hz"] = NAN
+    for f in files[200:]:
+        f["new"]["tail_hz"] = _shifted(f["arbiter_hz"], 10.0)
+    got = _pp().compare(files)
+    assert got["arbiter_cents_new"] == pytest.approx(10.0, abs=1e-6)
+    assert got["failed"] == ["arbiter"]
+
+
+@pytest.mark.parametrize(("delta", "ok"), [(-1, True), (0, True), (1, False)])
+def test_shs_frames_an_octave_from_the_consensus_must_not_increase(delta: int, ok: bool) -> None:
+    files = _files()
+    files[7]["new"]["shs_octave"] += delta
+    got = _pp().compare(files)
+    assert got["shs_octave_new"] - got["shs_octave_old"] == delta
+    assert got["failed"] == ([] if ok else ["shs_octave"])
+
+
+@pytest.mark.parametrize(("new", "ok"), [(97, True), (96, False)])
+def test_median_ratio_of_voiced_shs_frames_is_at_least_097(new: int, ok: bool) -> None:
+    files = _files()
+    for f in files:
+        f["new"]["shs_voiced"] = new
+    got = _pp().compare(files)
+    assert got["shs_voiced_ratio_median"] == pytest.approx(new / 100)
+    assert got["failed"] == ([] if ok else ["shs_voiced"])
+
+
+def test_compare_does_not_change_its_input() -> None:
+    files = _files(30)
+    files[0]["new"]["tail_hz"] = 2 * files[0]["new"]["tail_hz"]
+    before = copy.deepcopy(files)
+    _pp().compare(files)
+    _pp().moved_files(files)
+    assert files == before
