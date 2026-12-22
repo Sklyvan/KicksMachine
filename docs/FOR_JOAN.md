@@ -25,6 +25,8 @@ To allow local scripts permanently for your user only: `Set-ExecutionPolicy -Sco
 
 Then in Live: Preferences, Plug-Ins, enable "Use VST3 Plug-in System Folders", click "Rescan".
 
+After installing, the manual checks to run in Live are in [docs/03_ableton_checklist.md](03_ableton_checklist.md); they never block progress.
+
 ## 3. Signing secrets (optional, releases publish unsigned until then)
 
 Add as GitHub encrypted secrets (Settings, Secrets and variables, Actions). Never paste them anywhere else.

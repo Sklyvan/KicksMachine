@@ -2,6 +2,7 @@
 
 ## Now
 - **Phase:** P0 done (harness merged). P2 Milestone 1 (kicklab scan and classify, PR #2) has the gaps of its retroactive contracts closed (D-023, D-024) and waits for the evaluator and green CI. In parallel and still open: P2 Milestone 2 (PR #4), the P1 oversampling branch (PR #3) and the P3 engine and DSP branches (PRs #5 to #9).
+- **In progress, P5-DOC-001** (branch feat/p5-doc-001): manual Ableton checklist written (`docs/03_ableton_checklist.md`, D-425) with its test; waits for evaluation, `passes` flips only after P5-PLG-001.
 
 ## Next
 - **Phaser follow-up (for the phaser's owner, not fixed here):** at resonance 0.95 the 12-stage phaser with its 1 Hz loop high-pass (D-058) rings near 5 Hz at up to 0.15 before the bus clipper (`effects_all_on`), the largest DC source left on the live voice (BLOCKERS P4-ENG-001).
