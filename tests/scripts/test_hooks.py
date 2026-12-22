@@ -259,6 +259,18 @@ BLOCKED = [
     "ctest --test-dir build -L golden 2>&1 && rm tests/golden/x.json",
     "echo ok; Set-Content tests\\golden\\x.json x",
     "cp tests/golden/a.json x",  # an accepted false positive: a read through a write verb is blocked too
+    # break-it pass (D-330): tools that write to an output path, aliases and git global options
+    "curl -o tests/golden/x.json https://example.invalid/x",
+    "wget -O tests/golden/x.json https://example.invalid/x",
+    "Invoke-WebRequest https://example.invalid/x -OutFile tests/golden/x.json",
+    "tar -xf a.tar -C tests/golden",
+    "unzip -o a.zip -d tests/golden",
+    "Expand-Archive a.zip -DestinationPath tests/golden",
+    "cmake -E remove tests/golden/x.json",
+    "sc tests/golden/x.json x",
+    "ni tests/golden/new.json",
+    "ri tests/golden/x.json",
+    "git -C . checkout -- tests/golden",
 ]
 
 ALLOWED = [
@@ -288,6 +300,8 @@ ALLOWED = [
     "Set-Content docs/x.md x",
     "git checkout -- tests/fixtures",
     "git restore docs",
+    "git -C . diff -- tests/golden",
+    "git -C . log --oneline -- tests/golden",
 ]
 
 

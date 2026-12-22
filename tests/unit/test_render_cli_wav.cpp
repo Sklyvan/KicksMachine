@@ -231,6 +231,8 @@ TEST_CASE("arguments are parsed whole and refused outside their range, never cla
         {"--note", "BB2"}, {"--note", "F#1x"}, {"--note", "F##1"}, {"--note", "F#"}, {"--note", "H1"}, {"--note", "F#-2"},
         {"--note", "G#9"}, {"--note", "128"}, {"--note", "-1"}, {"--note", "99999999999"}, {"--note", ""}, {"--note", "F 1"},
         {"--note", "F1.5"}, {"--note", "F+1"},
+        // break-it (D-330): a leading zero or a sign is not the spelling of a note
+        {"--note", "030"}, {"--note", "-0"}, {"--note", "+30"}, {"--note", "F#01"}, {"--note", "C-01"}, {"--note", "F#+1"},
         // --sr 44100 to 384000, an integer
         {"--sr", "44099"}, {"--sr", "384001"}, {"--sr", "48000.5"}, {"--sr", "4.8e4"}, {"--sr", "abc"}, {"--sr", ""},
         // --seconds over 0 to 600

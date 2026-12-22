@@ -492,3 +492,40 @@ TEST_CASE("a batch of all 19 fixtures renders within the budget", "[p1-eng-009][
     if (km::test::allocCounterActive()) CHECK(best < 4.0);
     else WARN("timing gate is report-only in this build: " << best << " s");
 }
+
+TEST_CASE("batch paths are checked as the OS will open them", "[p1-eng-009][fast][cli][batch]") {
+    // Break-it pass (D-330). The list is UTF-8, so a non-ASCII out lands under that exact name. A control
+    // character (a NUL cuts the name the OS sees) is refused. On Windows a trailing dot or space is dropped
+    // by the OS, so "d.wav" and "d.wav." are the same file and count as a duplicate out.
+    Work w;
+    auto quick = [](const std::string& out) {
+        return entryText("a.json", S("F#1"), out, {{"quality", S("eco")}, {"seconds", N(0.1)}, {"sample_rate", N(44100)}});
+    };
+    {
+        w.write(listText({quick("out/\\u00e9t\\u00e9.wav")}));
+        const ProcessResult p = batch(w);
+        INFO(p.output);
+        REQUIRE(p.exitCode == 0);
+        CHECK(fs::exists(w.dir.path() / fs::path(u8"out/\u00e9t\u00e9.wav")));
+        w.clearOut();
+    }
+    std::vector<std::pair<std::string, std::string>> bad = {
+        {"NUL in out", listText({quick("out/a\\u0000b.wav")})},
+        {"tab in out", listText({quick("out/a\\tb.wav")})},
+        {"NUL in preset", listText({entryText("a.json\\u0000x", S("F#1"), "out/p.wav")})},
+    };
+#if defined(_WIN32)
+    bad.push_back({"trailing dot", listText({quick("out/d.wav"), quick("out/d.wav.")})});
+    bad.push_back({"trailing space", listText({quick("out/d.wav"), quick("out/D.WAV ")})});
+    bad.push_back({"out is the preset with a trailing dot", listText({quick("a.json.")})});
+#endif
+    for (const auto& [what, text] : bad) {
+        INFO(what);
+        w.write(text);
+        const auto before = listing(w.dir.path());
+        const ProcessResult p = batch(w);
+        INFO(p.output);
+        CHECK(p.exitCode == 2);
+        CHECK(listing(w.dir.path()) == before);
+    }
+}
