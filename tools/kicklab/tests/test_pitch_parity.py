@@ -12,7 +12,8 @@ readings. Interface:
 * ``moved_files(files)``: indices of the files whose tail note moved by more than 50 cents (for the
   private listing).
 
-No library file is read and nothing is written.
+No library file is read. ``run`` is only called on a fake library in ``tmp_path``, to check that
+nothing is written inside it.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import copy
 import importlib
 import json
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -200,3 +202,55 @@ def test_compare_does_not_change_its_input() -> None:
     _pp().compare(files)
     _pp().moved_files(files)
     assert files == before
+
+
+# --------------------------------------------------------------------------- nothing inside the library
+
+
+def _tree(folder: Path) -> set[str]:
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*")}
+
+
+@pytest.mark.parametrize("root_from", ["environment", "classified_folder"])
+def test_a_private_dir_inside_the_library_is_refused_before_anything_is_written(
+    root_from: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    library = tmp_path / "lib"
+    library.mkdir()
+    classified = tmp_path / "elsewhere" / "classified.parquet"
+    classified.parent.mkdir()
+    if root_from == "environment":
+        monkeypatch.setenv("KICKLAB_LIBRARY_ROOT", str(library))
+    else:  # a private dir without library_root.txt: the root comes from the classified folder
+        monkeypatch.delenv("KICKLAB_LIBRARY_ROOT", raising=False)
+        (classified.parent / "library_root.txt").write_text(str(library), encoding="utf-8")
+    monkeypatch.setenv("KICKLAB_PRIVATE_DIR", str(library / "data" / "private"))
+    before = _tree(tmp_path)
+    config = importlib.import_module("kicklab.config")
+    with pytest.raises(config.LibraryWriteError):
+        _pp().run(classified, "HEAD", 1, 1, use_pesto=False)
+    assert _tree(tmp_path) == before
+
+
+def test_private_docs_inside_the_library_are_refused_before_anything_is_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # <checkout>/data/private is outside the library, <checkout>/docs/private is inside it
+    library = tmp_path / "checkout" / "docs"
+    library.mkdir(parents=True)
+    monkeypatch.setenv("KICKLAB_LIBRARY_ROOT", str(library))
+    monkeypatch.setenv("KICKLAB_PRIVATE_DIR", str(tmp_path / "checkout" / "data" / "private"))
+    before = _tree(tmp_path)
+    config = importlib.import_module("kicklab.config")
+    with pytest.raises(config.LibraryWriteError):
+        _pp().run(tmp_path / "classified.parquet", "HEAD", 1, 1, use_pesto=False)
+    assert _tree(tmp_path) == before
+
+
+def test_load_old_refuses_a_folder_inside_the_library(tmp_path: Path) -> None:
+    library = tmp_path / "lib"
+    library.mkdir()
+    config = importlib.import_module("kicklab.config")
+    with pytest.raises(config.LibraryWriteError):
+        _pp().load_old("HEAD", library / "work", library)
+    assert _tree(library) == set()

@@ -178,8 +178,12 @@ def reading(result: Any) -> dict[str, float]:
     }
 
 
-def load_old(ref: str, folder: Path) -> ModuleType:
-    """Import ``kicklab.features.pitch`` as it is at git ``ref`` (written to ``folder``)."""
+def load_old(ref: str, folder: Path, root: Path | None = None) -> ModuleType:
+    """Import ``kicklab.features.pitch`` as it is at git ``ref`` (written to ``folder``).
+
+    ``folder`` must be outside the library (``root``, default :func:`config.library_root`).
+    """
+    path = config.ensure_writable(folder / "pitch_old.py", root)
     source = subprocess.run(
         ["git", "show", f"{ref}:tools/kicklab/features/pitch.py"],
         cwd=config.REPO_ROOT,
@@ -187,7 +191,6 @@ def load_old(ref: str, folder: Path) -> ModuleType:
         check=True,
     ).stdout
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "pitch_old.py"
     path.write_bytes(source)
     return _import_file(path)
 
@@ -268,15 +271,14 @@ def run(classified_path: Path, ref: str, size: int, workers: int, use_pesto: boo
     """Measure the sample (resumable), write the private listing and return the summary."""
     private = config.private_dir()
     work = private / "pitch_parity"
-    load_old(ref, work)
-    old_path = work / "pitch_old.py"
-    root = config.library_root()
-    if root is None:  # a scratch private dir: take the root the classified table was made with
-        os.environ["KICKLAB_PRIVATE_DIR"] = str(classified_path.parent)
-        root = config.library_root()
-        os.environ["KICKLAB_PRIVATE_DIR"] = str(private)
+    # a scratch private dir has no library_root.txt: take the one the classified table was made with
+    root = config.library_root() or config.library_root(classified_path.parent)
     if root is None:
         raise SystemExit("library root not configured (KICKLAB_LIBRARY_ROOT or library_root.txt)")
+    for folder in (private, work, config.private_docs_dir()):  # before anything is created
+        config.ensure_writable(folder, root)
+    load_old(ref, work, root)
+    old_path = work / "pitch_old.py"
     chosen = sample_files(pd.read_parquet(classified_path), size, SEED)
     cache = work / f"readings_{_code_key(old_path)}.jsonl"
     done: dict[str, dict[str, Any]] = {}
@@ -294,7 +296,7 @@ def run(classified_path: Path, ref: str, size: int, workers: int, use_pesto: boo
             ProcessPoolExecutor(
                 max_workers=workers, initializer=_init_worker, initargs=(str(root), str(old_path), use_pesto)
             ) as pool,
-            cache.open("a", encoding="utf-8") as handle,
+            config.ensure_writable(cache, root).open("a", encoding="utf-8") as handle,
         ):
             futures = [pool.submit(_measure, job) for job in jobs]
             for count, future in enumerate(as_completed(futures), 1):
@@ -309,13 +311,13 @@ def run(classified_path: Path, ref: str, size: int, workers: int, use_pesto: boo
     summary = compare(files)
     summary["sampled"] = len(chosen)
     summary["unreadable"] = len(rows) - len(files)
-    _write_private(files, summary)
+    _write_private(files, summary, root)
     return summary
 
 
-def _write_private(files: list[dict[str, Any]], summary: dict[str, Any]) -> None:
+def _write_private(files: list[dict[str, Any]], summary: dict[str, Any], root: Path) -> None:
     """Per-file table (ids only) and the moved files with their arbiter readings."""
-    folder = config.private_docs_dir()
+    folder = config.ensure_writable(config.private_docs_dir(), root)
     folder.mkdir(parents=True, exist_ok=True)
     moved = set(moved_files(files))
     table = [
@@ -327,8 +329,9 @@ def _write_private(files: list[dict[str, Any]], summary: dict[str, Any]) -> None
         }
         for i, f in enumerate(files)
     ]
-    pd.DataFrame(table).to_csv(folder / "pitch_parity.csv", index=False)
-    (folder / "pitch_parity_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    pd.DataFrame(table).to_csv(config.ensure_writable(folder / "pitch_parity.csv", root), index=False)
+    target = config.ensure_writable(folder / "pitch_parity_summary.json", root)
+    target.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
