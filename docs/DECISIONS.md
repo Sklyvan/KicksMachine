@@ -2121,3 +2121,8 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 ## D-388 A lone odd harmonic has to sit where the even harmonics put it (P2-ANA-015)
 - **Decision:** in the odd-against-even octave check, when one harmonic above the first holds at least 90 percent of the odd power, it counts only if a spectral peak lies within 30 cents of that multiple of the spacing read from the strongest even line. A partial at 2.41 x the pitch then no longer passes for the fifth harmonic of half the pitch (read 30.6 Hz for a 62 Hz tone on main). The first version applied the peak test to every odd harmonic and moved tail notes on real kicks; this form changes none of those.
 - **Revert:** the `SHS_LONE_SHARE` block in `_harm_power`.
+
+## D-389 Pitch tracking runtime: measured, over the per-fixture median budget, not tuned here (P2-ANA-014, 015)
+- **Measured (development machine with other work running):** `track_pitch` on 16 fixtures of 600 ms: median 1.2 to 1.3 s, max 1.5 to 1.6 s (main: 1.0 to 1.2 and 1.5 to 1.8; budget 1.0 and 1.5). The SHS octave decision is a few ms (budget 0.1 s). On 150 real kicks with 3 workers: 1.1 to 1.4 files per second against 1.6 to 2.2 on main, about 4 to 5 with 11 workers if it scaled linearly (budget 4; not measured at 11).
+- **Decision:** ship as is. Most of the time is the unchanged formula warp and the neural tracker; the measured track adds roughly a tenth of a second on a fixture and more on long files.
+- **Revert:** not applicable.

@@ -2,6 +2,10 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
+## OPEN: the kicklab CI job no longer fits its 20 minute timeout (P2-ANA-014, 015, PR #58)
+- **Measured:** on main the job takes 10.5 min (windows) and 13.7 min (ubuntu). With the new acceptance tests both jobs were cancelled at 20 min with no failure up to that point: windows about 99 percent through, ubuntu 75 percent.
+- **Needed (ci-release-engineer):** run pytest in parallel (`pytest-xdist`, `-n auto`, added to the pinned requirements) or split the job; a higher `timeout-minutes` alone keeps every PR waiting about half an hour. No test is to be weakened.
+
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
 Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
 - CI at fe03704: `BM_TruePeakLimiter/2` median 3742 ns; stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`) p99 4.67 us (median of runs), 4.98 us (mean).
