@@ -135,6 +135,128 @@ MUTANTS: tuple[Mutant, ...] = (
         "N.state ^= N.state >> 17;",
         "N.state ^= N.state >> 16;",
     ),
+    # One per shaper type (review F1; registry order of ParamRegistry.cpp kShaperTypes). Each changes
+    # the curve, F (ADAA1, the live tiers) or F2 (ADAA2, the reference), where the kick variants of the
+    # fingerprint drive that type outside its linear range.
+    Mutant(
+        "shaper-hard",
+        f"{SRC}/dsp/Shapers.h",
+        "return a <= 1.0 ? 0.5 * x * x : a - 0.5;",
+        "return a <= 1.0 ? 0.5 * x * x : a - 0.4995;",
+    ),
+    Mutant(
+        "shaper-tanh",
+        f"{SRC}/dsp/Shapers.h",
+        "g = tableF2(a);",
+        "g = 1.0001 * tableF2(a);",
+    ),
+    Mutant(  # the reviewer's M4: the curve itself, reached by the ADAA fallback near equal inputs
+        "shaper-cubic",
+        f"{SRC}/dsp/Shapers.h",
+        "return 1.5 * x - 0.5 * x * x * x;",
+        "return 1.5 * x - 0.501 * x * x * x;",
+    ),
+    Mutant(
+        "shaper-sinefold",
+        f"{SRC}/dsp/Shapers.h",
+        "static double F(double x) noexcept { return -std::cos(x); }",
+        "static double F(double x) noexcept { return -1.001 * std::cos(x); }",
+    ),
+    Mutant(
+        "shaper-overdrive",
+        f"{SRC}/dsp/Shapers.h",
+        "return a + 0.25 * std::expm1(-4.0 * a);",
+        "return a + 0.2501 * std::expm1(-4.0 * a);",
+    ),
+    Mutant(  # the asymmetry the engine renders (setAsymmetry has no caller yet, see EQUIVALENT)
+        "shaper-diode",
+        f"{SRC}/dsp/Waveshapers.h",
+        "double a = 0.6;",
+        "double a = 0.61;",
+    ),
+    Mutant(
+        "shaper-waveshaper",
+        f"{SRC}/dsp/Waveshapers.h",
+        "case Curve::Tanh: return Tanh::F(x);",
+        "case Curve::Tanh: return 1.001 * Tanh::F(x);",
+    ),
+    Mutant(
+        "shaper-inflator", f"{SRC}/dsp/Waveshapers.h", "A = 1.5 + c,", "A = 1.501 + c,"
+    ),
+    Mutant(
+        "shaper-halfsine",
+        f"{SRC}/dsp/Waveshapers.h",
+        "return 2.0 * h * h / c;",
+        "return 2.002 * h * h / c;",
+    ),
+    Mutant(
+        "shaper-wavefolder",
+        f"{SRC}/dsp/Waveshapers.h",
+        "const double c = h > 0.0 ? 0.5 / h : 0.0;",
+        "const double c = h > 0.0 ? 0.505 / h : 0.0;",
+    ),
+    Mutant(
+        "shaper-bitcrusher",
+        f"{SRC}/dsp/Waveshapers.h",
+        "return 0.5 * (x * x - u * u);",
+        "return 0.5 * (x * x - 1.01 * u * u);",
+    ),
+    # One per rendered oscillator waveform (wavetable and slice fall back to sine, test_dsp_version.cpp).
+    Mutant(
+        "osc-sine",
+        f"{SRC}/dsp/Oscillator.cpp",
+        "y = std::sin(2.0 * std::numbers::pi * t);",
+        "y = 1.001 * std::sin(2.0 * std::numbers::pi * t);",
+    ),
+    Mutant(
+        "osc-saw",
+        f"{SRC}/dsp/Oscillator.cpp",
+        "y = 2.0 * t - 1.0;",
+        "y = 2.002 * t - 1.0;",
+    ),
+    Mutant(
+        "osc-square",
+        f"{SRC}/dsp/Oscillator.cpp",
+        "y = t < 0.5 ? 1.0 : -1.0;",
+        "y = t < 0.5 ? 1.001 : -1.0;",
+    ),
+    Mutant(
+        "osc-triangle",
+        f"{SRC}/dsp/Oscillator.cpp",
+        "y += 8.0 * dt * (",
+        "y += 8.08 * dt * (",
+    ),
+    # Break-it probes: code only the added cases reach (the 2x tier of Eco at low drive, the DC
+    # blocker that runs only after an asymmetric shaper, the diode).
+    Mutant(
+        "eco-2x-stage",
+        f"{SRC}/dsp/Oversampler.cpp",
+        "if (stage == 1) return halfband::kIir2xStage1;",
+        "if (stage == 1) return halfband::kIir4xStage1;",
+    ),
+    Mutant(
+        "shaper-dc-blocker",
+        f"{SRC}/dsp/NonlinearStage.h",
+        "void prepare(double sampleRate, double cutoffHz = 7.0) noexcept {",
+        "void prepare(double sampleRate, double cutoffHz = 7.5) noexcept {",
+    ),
+)
+
+# Changes the fingerprint cannot see because no parameter reaches the code: they move no render, so
+# no bump is due. Each names the setter that has no caller in plugin/Source or render_cli yet
+# (tests/scripts/test_dsp_version_mutants.py checks that); when the setter gains one, the parameter
+# lands, the fingerprint case "the fingerprint cases render every shaper type ..." fails on its
+# Character check, and the mutant moves to MUTANTS.
+EQUIVALENT: tuple[tuple[Mutant, str], ...] = (
+    (
+        Mutant(  # the reviewer's M3
+            "shaper-diode-asymmetry",
+            f"{SRC}/dsp/Waveshapers.h",
+            "a = 1.0 - 0.8 * std::clamp(asymmetry, 0.0, 1.0);",
+            "a = 1.0 - 0.81 * std::clamp(asymmetry, 0.0, 1.0);",
+        ),
+        "setAsymmetry",
+    ),
 )
 
 
@@ -303,10 +425,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.list:
         for m in mutants:
             print(f"{m.name:20s} {m.path}: {m.old!r} -> {m.new!r}")
+        for m, setter in EQUIVALENT if not args.only else ():
+            print(f"{m.name:20s} equivalent, {setter}() has no caller: {m.path}")
         return 0
     if args.verify:
         bad = 0
-        for m in mutants:
+        equivalent = [m for m, _ in EQUIVALENT if not args.only]
+        for m in [*mutants, *equivalent]:
             count = (ROOT / m.path).read_text(encoding="utf-8").count(m.old)
             if count != 1:
                 print(

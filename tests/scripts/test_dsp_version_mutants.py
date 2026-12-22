@@ -7,6 +7,7 @@ matching the sources and its verdicts strict, without a compiler.
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -168,3 +169,48 @@ def test_the_case_name_the_script_runs_exists() -> None:
         encoding="utf-8"
     )
     assert f'TEST_CASE("{mut.FINGERPRINT_CASE}"' in test
+
+
+def registry_list(name: str) -> list[str]:
+    """The strings of one `const std::vector<std::string> <name>{...};` in ParamRegistry.cpp."""
+    text = (REPO / "plugin" / "Source" / "engine" / "ParamRegistry.cpp").read_text(
+        encoding="utf-8"
+    )
+    found = re.search(
+        rf"const std::vector<std::string> {name}\{{([^}}]*)\}};", text, re.DOTALL
+    )
+    assert found, name
+    return re.findall(r'"([^"]+)"', found[1])
+
+
+def test_every_shaper_type_and_rendered_waveform_has_a_mutant() -> None:
+    # Review F1: a type or waveform without a mutant is not proven to move the fingerprint.
+    names = {m.name for m in mut.MUTANTS}
+    types = registry_list("kShaperTypes")
+    assert len(types) == 11
+    assert {f"shaper-{t}" for t in types} <= names
+    reserved = {"wavetable", "slice"}  # fall back to sine (test_dsp_version.cpp)
+    waveforms = [w for w in registry_list("kWaveforms") if w not in reserved]
+    assert {f"osc-{w}" for w in waveforms} <= names
+
+
+def test_an_equivalent_mutant_sits_behind_a_setter_nothing_calls() -> None:
+    # Equivalent means no render can move: true only while no engine or CLI code calls the setter.
+    names = {m.name for m in mut.MUTANTS}
+    for m, setter in mut.EQUIVALENT:
+        assert m.name not in names
+        callers = []
+        for top in ("plugin/Source", "render_cli"):
+            for path in (REPO / top).rglob("*"):
+                if path.suffix not in {".h", ".hpp", ".cpp"}:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for line in text.splitlines():
+                    if f"{setter}(" in line and "void " + setter not in line:
+                        callers.append(
+                            f"{path.relative_to(REPO).as_posix()}: {line.strip()}"
+                        )
+        assert callers == [], (
+            f"{m.name}: {setter}() is called now, so the mutant can move a render; "
+            "give the kick variants a value away from the default and move it to MUTANTS"
+        )
