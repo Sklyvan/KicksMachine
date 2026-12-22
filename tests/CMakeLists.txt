@@ -110,6 +110,8 @@ add_executable(km_tests
     unit/test_preset_schema_sync.cpp
     # P1-ENG-011: DSP version in the golden record and the cache key (docs/contracts/P1-ENG-011.md).
     unit/test_dsp_version.cpp
+    # Evaluator acceptance over the real preset files (P3-PRE-001, P3-PAR-003).
+    unit/test_preset_corpus_contract.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
