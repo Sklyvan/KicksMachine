@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,7 +29,7 @@ import ci_changes
         ["data/targets/style.json"],
         [
             "tools/kicklab/scan.py",
-            "tools/config/style_keywords.yaml",
+            "tools/kicklab/README.md",
             "tools/requirements.txt",
         ],
         ["tests/scripts/test_layout.py"],
@@ -70,6 +71,29 @@ def test_docs_and_python_only_changes_skip_cpp(paths):
 )
 def test_anything_else_runs_cpp_even_next_to_docs(path):
     assert ci_changes.needs_cpp(["docs/PROGRESS.md", path]) is True
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "scripts/validate_presets.py",
+        "scripts/privacy_scan.py",
+        "tools/config/preset.schema.json",
+        "tools/config/style_keywords.yaml",
+        "tools/config/README.md",
+    ],
+)
+def test_a_change_to_scripts_or_tool_config_alone_runs_cpp(path):
+    assert ci_changes.needs_cpp([path]) is True
+
+
+def test_every_script_or_tool_file_that_ctest_names_runs_cpp():
+    """tests/CMakeLists.txt is the source of truth for what ctest reads."""
+    cmake = (REPO / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+    for path in re.findall(
+        r"\$\{PROJECT_SOURCE_DIR\}/((?:scripts|tools)/[^\"\s)]+)", cmake
+    ):
+        assert ci_changes.needs_cpp([path]) is True, path
 
 
 def test_empty_diff_runs_everything():

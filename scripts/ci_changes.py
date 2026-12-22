@@ -16,15 +16,15 @@ import re
 import subprocess
 import sys
 
-# Paths that no C++ build, test, benchmark or C++ CodeQL run reads.
+# Paths that no C++ build, test, benchmark or C++ CodeQL run reads. scripts/ and tools/config/ are not
+# here on purpose: ctest tests read scripts/validate_presets.py and tools/config/preset.schema.json.
 _NOT_CPP = re.compile(
     r"""(?x)
       docs/.*
-    | [^/]*\.md | (?!\.github/).*\.md
+    | [^/]*\.md | (?!(\.github|scripts|tools/config)/).*\.md
     | feature_list\.json
     | data/targets/.*
     | tools/(?!kicklab/native/).*\.py
-    | tools/config/[^/]*\.(yaml|md)
     | tools/(pyproject\.toml|requirements\.txt|requirements-external\.txt)
     # ctest runs preset_agreement and its oracle (D-287, D-331), so they are C++ inputs.
     | tests/scripts/(?!(test_preset_agreement|preset_oracle|conftest)\.py$).*
