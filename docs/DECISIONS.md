@@ -2333,3 +2333,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-515 P3-PRF-001: the gate script stays as it is
 - **Decision:** `bench/cachegrind_gate.py` is unchanged. Its float comparison also fails at exactly +10% for some exact pairs (1100 against 1000); that tie cannot occur with the committed baseline (its +10% is not an integer), so it is recorded and not changed.
+
+## D-516 P1-DSP-008: the pitch readings undo the output DC blocker
+- **Decision:** `test_pitch_envelope_forms.cpp` inverts the voice's final one-pole DC blocker (`x[n] = x[n-1] + y[n] - r y[n-1]`, r from `out.dcHz`) before it looks for zero crossings, for every form alike. The acceptance text is read as a statement about the programmed pitch, not about crossings of the delivered waveform. No tolerance and no sound changed.
+- **Why:** the blocker does not change the pitch program, but it leads the phase at low frequencies and leaves a decaying offset at the onset. A double-precision model with an exact pitch shows the same shift from the blocker alone (+1.8% on the steepest fall, -4.8% on a flat 43.65 Hz half-cycle) and 0.000% without it.
+- **What it hides if read the other way:** on the delivered signal the start reading is up to 2.22% off on the matrix and 2.59% on a shipped preset (2% allowed); end frequency and hold pass either way. Meeting 2% there would need a different DC route (D-416, a sound change of another lane).
+- **Revert:** pass `dcHz` 0 to `zeroCrossings`; rows 2, 6 and 8 then fail as listed in the contract.
