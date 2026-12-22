@@ -321,7 +321,7 @@ std::vector<float> probesFor(const ParamSpec& s, float base) {
 
 // ---------------------------------------- row 1
 
-TEST_CASE("equal states give equal keys and equal hashes", "[p4-cch-001][cachekey]") {
+TEST_CASE("equal states give equal keys and equal hashes", "[p4-cch-001][cachekey][threads]") {
     constexpr std::uint64_t kSeed = 0x1C0FFEE1;
     INFO("seed " << kSeed);
     std::mt19937_64 rng(kSeed);
@@ -823,7 +823,7 @@ TEST_CASE("a forced hash collision is rejected by the full key", "[p4-cch-001][c
 
 // ---------------------------------------- row 8
 
-TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][cachekey][params][slow]") {
+TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][cachekey][params][slow][threads]") {
     constexpr std::size_t kSamples = 12000; // 0.25 s
     constexpr std::size_t kChunk = 1024;
     const auto& reg = ParamRegistry::instance();
