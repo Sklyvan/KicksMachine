@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "normalise_boost",
+    "style": "earlyhard",
+    "family": "hardstyle",
+    "verified": false,
     "description": "A quiet kick normalised up to -8 LUFS: the limiter works hard."
   },
   "macros": [],

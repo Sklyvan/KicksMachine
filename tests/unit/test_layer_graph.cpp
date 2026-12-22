@@ -10,6 +10,7 @@
 // (finite output, bus sum and gain-only bus chain, time alignment, hand-over), the voice
 // (JSON to sound, equivalence with today's default voice, lifetime), and a seeded fuzz.
 #include "AllocCounter.h"
+#include "GoldenHarness.h"
 #include "TestUtils.h"
 #include "engine/Json.h"
 #include "engine/KickVoice.h"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -933,6 +935,73 @@ TEST_CASE("a description that reproduces the default voice renders exactly like 
             WARN("hash differs from the golden file (expected on another C library); worst sample difference " << worst);
         }
     }
+}
+
+// The same golden file through the shared harness (P1-HAR-001). The old case above keeps its checks; this one
+// adds what it never looked at: the quality and note of every case, that the file holds as many samples as the
+// render needs, NaN, and the same-build hash where tests/golden/tolerances.json names the generating platform
+// (the file itself has no "platform" key, so that name lives in the tolerance entry).
+TEST_CASE("the default voice golden compares through the shared harness", "[p1-har-001][p1-eng-003][golden][fast][voice]") {
+    namespace g = km::test::golden;
+    const g::Tolerances tolerances = g::loadTolerancesFile(std::string(KM_GOLDEN_DIR) + "/tolerances.json");
+    INFO("tolerances: " << tolerances.error);
+    REQUIRE(tolerances.ok);
+    const g::Tolerance tol = tolerances.forFile("layer_graph_default_voice.json");
+    // Never looser than the constant it replaces, compared at the constant's float precision: the file holds
+    // 2e-4 (test_golden_harness pins it), and the double 2e-4 is 5e-12 above the float 2e-4f.
+    CHECK(static_cast<float>(tol.maxAbs) <= kLibmTolerance);
+
+    std::vector<g::Render> renders;
+    for (const auto& c : kGoldenCases) {
+        g::Render r;
+        r.rate = c.sr;
+        r.quality = qname(c.q);
+        r.note = c.note;
+        r.stride = kGoldenStride;
+        r.samples = goldenRender(c);
+        REQUIRE(r.samples.size() == kGoldenSamples);
+        renders.push_back(std::move(r));
+    }
+    const std::string tag = g::platformTag();
+    g::GoldenFile file;
+    REQUIRE(g::readGoldenFile(goldenPath(), file).empty());
+    // The generating platform: the file's own key, else the tolerance entry's hash_platform.
+    const std::string generating = file.platform.empty() ? tol.hashPlatform : file.platform;
+    const bool sameBuild = !generating.empty() && generating == tag;
+
+    const g::Verdict v = g::compareGolden(goldenPath(), renders, tag, tol);
+    INFO("verdict " << g::statusName(v.status) << ": " << v.message);
+    REQUIRE(v.cases.size() == kGoldenCases.size());
+    if (sameBuild) {
+        CHECK(v.status == g::Status::Match);
+    } else {
+        CHECK(v.passed());
+        if (v.status == g::Status::ToleranceOnly) WARN("hash differs from the golden file on " << tag << " (expected on another C library): " << v.message);
+    }
+
+    // The structure is exact: a wrong quality, a wrong note, a shortened render are not tolerance questions.
+    auto edited = renders;
+    edited[3].quality = "live";
+    CHECK(g::compareGolden(goldenPath(), edited, tag, tol).status == g::Status::StructureMismatch);
+    edited = renders;
+    edited[0].note += 1;
+    CHECK(g::compareGolden(goldenPath(), edited, tag, tol).status == g::Status::StructureMismatch);
+    edited = renders;
+    edited[1].samples.resize(kGoldenSamples - 2 * kGoldenStride); // the file holds more samples than this render needs
+    CHECK(g::compareGolden(goldenPath(), edited, tag, tol).status == g::Status::StructureMismatch);
+    // NaN at a stride sample fails on any platform (the old std::max() ignored it).
+    edited = renders;
+    edited[2].samples[5 * kGoldenStride] = std::numeric_limits<float>::quiet_NaN();
+    const g::Verdict nan = g::compareGolden(goldenPath(), edited, tag, tol);
+    CHECK(!nan.passed());
+    // A change just over the tolerance fails; just under passes on another platform, fails on the generating one.
+    edited = renders;
+    edited[0].samples[2 * kGoldenStride] += static_cast<float>(tol.maxAbs) * 1.5f;
+    CHECK(!g::compareGolden(goldenPath(), edited, tag, tol).passed());
+    edited = renders;
+    edited[0].samples[2 * kGoldenStride] += static_cast<float>(tol.maxAbs) * 0.5f;
+    const g::Verdict under = g::compareGolden(goldenPath(), edited, tag, tol);
+    CHECK(under.status == (sameBuild ? g::Status::SameBuildMismatch : g::Status::ToleranceOnly));
 }
 
 TEST_CASE("a reverb on the bus rings on after the layer envelopes have ended", "[p1-eng-003][fast][voice][lifetime]") {

@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "silent_layers_off",
+    "style": "gated",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Every layer off: a silent kick (no division by zero, no DC, no noise from nothing)."
   },
   "macros": [],

@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "normalise_silent",
+    "style": "gated",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Every layer off with out.normalise on: the loudness meter reads silence."
   },
   "macros": [],

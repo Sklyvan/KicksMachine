@@ -95,6 +95,12 @@ add_executable(km_tests
     unit/test_render_cli.cpp
     unit/test_block_independence.cpp
     unit/test_render_invariants.cpp
+    # P1-ENG-009, P1-HAR-001 and P1-PRE-001: render_cli WAV and batch, the golden harness, the preset
+    # schema sync (docs/contracts/P1-ENG-009.md, P1-HAR-001.md, P1-PRE-001.md; D-281 to D-287).
+    unit/test_render_cli_wav.cpp
+    unit/test_render_cli_batch.cpp
+    unit/test_golden_harness.cpp
+    unit/test_preset_schema_sync.cpp
 )
 # bench/ for BenchGate.h, the km_bench exit policy (header only, no Google Benchmark).
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
@@ -109,7 +115,11 @@ target_compile_definitions(km_tests PRIVATE
     KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
     KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets"
     KM_FIXTURE_COUNT=${_km_preset_fixture_count}
-    KM_RENDER_CLI_PATH="$<TARGET_FILE:render_cli>")
+    KM_RENDER_CLI_PATH="$<TARGET_FILE:render_cli>"
+    # P1-PRE-001: the schema file the sync test reads and the folder the plugin's saved presets go to,
+    # where the ctest preset_canonical_valid runs the validator over them.
+    KM_PRESET_SCHEMA_PATH="${PROJECT_SOURCE_DIR}/tools/config/preset.schema.json"
+    KM_PRESET_CANONICAL_DIR="${CMAKE_BINARY_DIR}/preset_canonical")
 add_dependencies(km_tests render_cli)
 # std::thread in the resonator bank hand-off tests (D-176).
 find_package(Threads REQUIRED)
@@ -145,6 +155,14 @@ endif()
 catch_discover_tests(km_tests
     TEST_SPEC "~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
     PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+# P1-PRE-001: the case that writes savePreset output into the build tree is a fixture setup of the
+# preset_canonical_valid test below, so it runs once and before the validator reads the folder. Its tag
+# [.canonical] hides it from the exclusion-only spec above (Catch2 runs a hidden case only when a spec names
+# it), so the fast spec keeps excluding exactly the five slow tags (P1-ENG-006).
+catch_discover_tests(km_tests
+    TEST_SPEC "[canonical]"
+    PROPERTIES LABELS "fast" FIXTURES_SETUP preset_canonical
     DISCOVERY_MODE PRE_TEST)
 # Tests that start threads carry the Catch tag [threads] (D-320). The TSan job runs `ctest -L threads`
 # only, so a TSan build registers them a second time, prefixed, under that one label (Catch2's discovery
@@ -258,6 +276,27 @@ if(KM_SIMD_AVX2_DISPATCH)
     endforeach()
 endif()
 
+# P1-PRE-001 (D-287): the Python half of the preset checks, run by ctest so the three-OS CI exercises them.
+# A missing interpreter is a failing test (the command is not found), never a skip. preset_agreement
+# needs pytest and jsonschema (tools/requirements-build.txt must carry them for CI) and the render_cli binary.
+# NAMES_PER_DIR: the first directory on PATH wins (the venv or the CI interpreter), not the first name; without it
+# python3 matched the Windows Store stub in WindowsApps before the venv's python.exe.
+find_program(KM_PYTHON NAMES python3 python NAMES_PER_DIR)
+if(NOT KM_PYTHON)
+    set(KM_PYTHON python)
+endif()
+add_test(NAME preset_agreement
+    COMMAND ${KM_PYTHON} -m pytest -q "${PROJECT_SOURCE_DIR}/tests/scripts/test_preset_agreement.py"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+set_tests_properties(preset_agreement PROPERTIES
+    LABELS "fast" TIMEOUT 300
+    ENVIRONMENT "KM_RENDER_CLI_PATH=$<TARGET_FILE:render_cli>")
+add_test(NAME preset_canonical_valid
+    COMMAND ${KM_PYTHON} "${PROJECT_SOURCE_DIR}/scripts/validate_presets.py" "${CMAKE_BINARY_DIR}/preset_canonical"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+set_tests_properties(preset_canonical_valid PROPERTIES
+    LABELS "fast" TIMEOUT 120 FIXTURES_REQUIRED preset_canonical)
+
 # P1-ENG-005 (D-258): valgrind memcheck over render_cli, the memory-error evidence that is not MSan.
 # Linux only, and only when valgrind is installed and no sanitizer is active (valgrind and ASan do not
 # mix), so no label-less sanitizer ctest run meets these. Label "memcheck", not part of "fast": each run
@@ -292,3 +331,4 @@ if(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE)
         set_tests_properties(memcheck.selftest PROPERTIES LABELS "memcheck" TIMEOUT 60 WILL_FAIL TRUE)
     endif()
 endif()
+

@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "layer_tail_sine_beats",
+    "style": "tonal",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Tail layer alone, held for 2 beats: the kick length comes from the hold, not voice.length."
   },
   "macros": [],

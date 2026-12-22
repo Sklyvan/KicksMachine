@@ -1,3 +1,7 @@
 # Build tools installed into tools/.venv (no admin needed). Pinned.
 cmake==4.5.1
 ninja==1.13.2
+# Preset checks that ctest runs on every CI OS (preset_agreement, preset_canonical_valid; P1-PRE-001,
+# D-287). Same pins as tools/requirements.txt.
+pytest==9.2.0
+jsonschema==4.26.0

@@ -3,6 +3,9 @@
   "schema_version": 2,
   "metadata": {
     "name": "layer_tok_square",
+    "style": "raw",
+    "family": "rawstyle",
+    "verified": false,
     "description": "Tok layer alone, square wave (hard edges, strong harmonics)."
   },
   "macros": [],

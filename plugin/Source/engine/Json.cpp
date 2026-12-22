@@ -31,7 +31,7 @@ std::string formatClassic(double d, int precision) {
 
 class Parser {
 public:
-    explicit Parser(std::string_view text) : t_(text) {
+    Parser(std::string_view text, bool rejectDuplicateKeys) : t_(text), rejectDuplicates_(rejectDuplicateKeys) {
         if (t_.size() >= 3 && static_cast<unsigned char>(t_[0]) == 0xEF && static_cast<unsigned char>(t_[1]) == 0xBB &&
             static_cast<unsigned char>(t_[2]) == 0xBF)
             pos_ = 3;
@@ -322,8 +322,14 @@ private:
                 err_ = "string key expected";
                 return false;
             }
+            const std::size_t keyAt = pos_;
             std::string key;
             if (!parseString(key)) return false;
+            if (rejectDuplicates_ && out.get(key)) {
+                pos_ = keyAt;
+                err_ = "duplicate key \"" + key + "\"";
+                return false;
+            }
             skipWs();
             if (pos_ >= t_.size() || t_[pos_] != ':') {
                 err_ = "':' expected";
@@ -353,6 +359,7 @@ private:
     }
 
     std::string_view t_;
+    bool rejectDuplicates_ = false;
     std::size_t pos_ = 0;
     std::string err_;
 };
@@ -471,9 +478,11 @@ Value& Value::set(std::string key, Value v) {
     return items_.back();
 }
 
-ParseResult parse(std::string_view text, Value& out) {
+ParseResult parse(std::string_view text, Value& out) { return parse(text, out, ParseOptions{}); }
+
+ParseResult parse(std::string_view text, Value& out, const ParseOptions& options) {
     out = Value();
-    Parser p(text);
+    Parser p(text, options.rejectDuplicateKeys);
     Value tmp;
     auto r = p.run(tmp);
     if (r.ok) out = std::move(tmp);
