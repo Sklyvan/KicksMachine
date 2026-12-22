@@ -179,3 +179,47 @@ def test_scan_passes_without_the_private_folder(repo: Path) -> None:
     shutil.rmtree(repo / "data")
     _git(repo, "add", "-A")
     assert scan(repo).returncode == 0
+
+
+def test_output_never_holds_a_private_path_or_matched_text(repo: Path) -> None:
+    plant(repo, f"docs/{FAKE_PACK}.md", "saved at Q" + ":\\Hidden Vol\\x\n")
+    plant(repo, "plugin/presets/p.json", '{"n": "Q:\\\\Hidden Vol\\\\kick"}')
+    plant(repo, "docs/b.md", f"see {FAKE_ROOT}/kick.wav\n")
+    proc = scan(repo, "--all")
+    output = (proc.stdout + proc.stderr).lower()
+    assert proc.returncode != 0
+    assert "<redacted path" in output
+    assert "docs/b.md" in output
+    for private in (FAKE_PACK, "hidden vol", "synthetic library"):
+        assert private not in output
+
+
+def test_unreadable_private_path_is_redacted_in_the_warning(repo: Path) -> None:
+    proc = scan(repo, "--files", f"docs/{FAKE_PACK}.md")
+    assert FAKE_PACK not in (proc.stdout + proc.stderr).lower()
+
+
+def test_all_skips_ignored_folders_but_not_tracked_or_new_files(repo: Path) -> None:
+    planted = "saved at D:" + "\\Music\\stuff\n"
+    plant(repo, ".gitignore", "build*/\n.toolchains/\nrenders/\ndata/private/\n")
+    ignored = ("build/x.md", "build-clang/x.md", ".toolchains/x.md", "renders/x.md")
+    for rel in ignored:
+        path = repo / rel
+        path.parent.mkdir(parents=True)
+        path.write_text(planted, encoding="utf-8")
+    proc = scan(repo, "--all")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    plant(repo, "docs/tracked.md", planted)
+    (repo / "docs" / "untracked.md").write_text(planted, encoding="utf-8")
+    proc = scan(repo, "--all")
+    assert proc.returncode != 0
+    assert "docs/tracked.md" in proc.stderr
+    assert "docs/untracked.md" in proc.stderr
+    assert not any(rel in proc.stderr for rel in ignored)
+
+
+def test_all_scans_a_tracked_file_inside_an_ignored_folder(repo: Path) -> None:
+    plant(repo, ".gitignore", "build/\n")
+    plant(repo, "build/forced.md", "saved at D:" + "\\Music\\stuff\n")
+    assert scan(repo, "--all").returncode != 0
