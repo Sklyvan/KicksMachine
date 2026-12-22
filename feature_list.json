@@ -2124,7 +2124,7 @@
         "tests/unit/test_param_registry.cpp asserts automatable count between 128 and 256 and unique IDs",
         "Golden file of id-to-name map: renumbering fails the test (protected file)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-PAR-002",
@@ -2139,7 +2139,7 @@
         "Snapshot test passes and DECISIONS records the freeze",
         "Adding a parameter appends a new ID only (test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-PRE-001",
@@ -2154,7 +2154,7 @@
         "Load, save, load yields byte-identical canonical JSON",
         "Unknown parameter IDs in a file are ignored with a warning, missing IDs get defaults"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-PAR-003",
@@ -2169,7 +2169,7 @@
         "Each style preset family declares macros; count between 4 and 8",
         "Moving a macro changes at least one underlying parameter monotonically (test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-PRF-001",
