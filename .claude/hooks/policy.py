@@ -385,6 +385,30 @@ def _toolchain_env() -> dict[str, str]:
     return env
 
 
+# SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX (winbase.h).
+NO_ERROR_DIALOGS = 0x0001 | 0x0002 | 0x8000
+
+
+def suppress_error_dialogs() -> None:
+    """Windows: a crash or a missing DLL ends with an exit code, not a modal box (D-400).
+
+    Children inherit the error mode. For a missing DLL only the parent's mode counts, so this
+    runs before anything is spawned.
+    """
+    if os.name != "nt":
+        return
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.SetErrorMode(kernel32.GetErrorMode() | NO_ERROR_DIALOGS)
+
+
+def run_check(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Spawn one stop-hook check (ctest, pytest and the test binaries under them)."""
+    suppress_error_dialogs()
+    return subprocess.run(cmd, capture_output=True, text=True, check=False, **kwargs)
+
+
 def stop(payload: dict) -> None:
     import time
 
@@ -472,15 +496,7 @@ def stop(payload: dict) -> None:
             skipped.append(name)
             continue
         try:
-            proc = subprocess.run(
-                cmd,
-                cwd=root,
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=left,
-                check=False,
-            )
+            proc = run_check(cmd, cwd=root, env=env, timeout=left)
         except subprocess.TimeoutExpired:
             skipped.append(name + " (time budget)")
             continue

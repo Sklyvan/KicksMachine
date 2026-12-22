@@ -2135,3 +2135,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Measured (development machine with other work running):** `track_pitch` on 16 fixtures of 600 ms: median 1.2 to 1.3 s, max 1.5 to 1.6 s (main: 1.0 to 1.2 and 1.5 to 1.8; budget 1.0 and 1.5). The SHS octave decision is a few ms (budget 0.1 s). On 150 real kicks with 3 workers: 1.1 to 1.4 files per second against 1.6 to 2.2 on main, about 4 to 5 with 11 workers if it scaled linearly (budget 4; not measured at 11).
 - **Decision:** ship as is. Most of the time is the unchanged formula warp and the neural tracker; the measured track adds roughly a tenth of a second on a fixture and more on long files.
 - **Revert:** not applicable.
+
+## D-400 Test processes open no Windows error dialogs
+- **Context:** on the desktop machine, crashing test processes and ones started without the toolchain DLLs opened modal boxes, each blocking until closed by hand. CI is not affected.
+- **Decision:** (1) the stop hook and `scripts/test.ps1` set the Windows error mode (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`, `SEM_NOOPENFILEERRORBOX`) before spawning, so children inherit it; (2) `km_tests` and `km_tests_refmath` set it for themselves in a static initialiser and turn off the `abort()` and CRT assert boxes, with Catch2's main unchanged; (3) llvm-mingw builds link `km_tests`, `km_tests_refmath` and `render_cli` statically, the only way to cover a binary started by hand without the toolchain on PATH. The registry is not changed; the optional `DontShowUI` setting is in `docs/FOR_JOAN.md`.
+- **Revert:** the commit.
