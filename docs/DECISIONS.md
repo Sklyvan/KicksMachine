@@ -2046,6 +2046,20 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Suites:** default 3494 passed, 18550 skipped (slow), 574 s; slow files (`test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`) 19773 passed, 980 s; no boundary test changed.
 - **Revert:** the version line; the test file.
 
+## D-321 The stop hook checks only what the change touched, once per state
+- **Decision:** `Stop` and `SubagentStop` run in the stopping agent's own checkout (the payload's cwd), on the files its branch changes against `origin/main` plus uncommitted and untracked files. The privacy scan covers those files with the project's denylists. `pytest tests/scripts` runs on any change. The kicklab unit tests, plus any changed `test_acc_*` file, run when `tools/` changed. `ctest -L fast -j 6` runs when C++ sources, tests or build files changed, with the portable toolchain first on PATH. A state that already passed (same HEAD, diff and untracked stamps) is not checked again. The checks share a 270 s budget inside the hook's 300 s timeout.
+- **Why:** the old hook ran the whole privacy scan, all of pytest (the kicklab acceptance suite alone takes about 10 minutes) and the fast C++ suite on the main checkout at every stop. It ran past its 300 s timeout, so it delayed every stop and checked nothing; it also tested the main checkout instead of the agent's worktree, and ran ctest without the toolchain on PATH.
+- **Measured:** this change (hook plus docs) 37 s on the first stop and 0 s on the next one; kicklab unit tests 25 s, `tests/scripts` 34 s, fast ctest at `-j 6` 43 s.
+- **Not weakened:** CI still runs every suite in full on every PR, and nothing merges without it. Tests: `tests/scripts/test_stop_hook.py`.
+- **Alternatives:** raise the timeout (slower stops); drop the stop hook (no local gate).
+- **How to revert:** restore the previous `stop()` in `.claude/hooks/policy.py` and delete the test file.
+
+## D-322 Up to 6 parallel worktrees (Joan, 2026-12-22)
+- **Decision:** BRIEF 13 and CLAUDE.md allow 6 parallel worktrees instead of 3, with at most one touching the parameter schema at a time. Joan approved it for a period with a larger token budget.
+- **Why:** more features in flight; the original reason for the cap (merge conflicts on the parameter schema) is kept as its own rule.
+- **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
+- **How to revert:** set both texts back to 3.
+
 ## D-350 P3-DSP-026 acceptance tests: the 44.1 kHz gate band and the block interface
 - **Context:** contract section 2 leaves 44.1 kHz to "gated if it passes, else reported". A prototype with a filter to the spec passes at 44.1 kHz up to 0.4167 fs (Live about -64 dBFS, Reference about -92) and fails up to 20 kHz (about -40 to -47), from the clipper harmonics of P3-DSP-026C.
 - **Decision:** the rich-layer cases gate 44.1 kHz up to 0.4167 fs and report the 20 kHz reading without gating it. The tests name the filter `km::dsp::BusBandLimit` in `dsp/BusBandLimit.h` (`prepare(sampleRate, maxBlock)`, `reset()`, `process(float*, n)`, `latencyExact()` = DC group delay in base samples).

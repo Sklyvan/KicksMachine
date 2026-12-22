@@ -5,7 +5,7 @@ Modes (first argument), hook JSON on stdin:
   pre-edit   PreToolUse for Edit|Write|MultiEdit|NotebookEdit
   pre-bash   PreToolUse for Bash|PowerShell
   post-edit  PostToolUse for Edit|Write|MultiEdit (formatting, never blocks)
-  stop       Stop / SubagentStop (fast test suite, capped consecutive blocks)
+  stop       Stop / SubagentStop (change-aware fast checks, capped consecutive blocks)
 
 Exit code 2 blocks the action and feeds stderr back to the agent. Exit 0 allows.
 """
@@ -217,6 +217,7 @@ def run_privacy(*args: str, stdin: str | None = None) -> None:
         input=stdin,
         capture_output=True,
         text=True,
+        check=False,
     )
     if proc.returncode != 0:
         block("privacy scan failed:\n" + (proc.stdout + proc.stderr)[-2000:])
@@ -275,10 +276,137 @@ def post_edit(payload: dict) -> None:
             )
 
 
+CPP_PREFIXES = ("plugin/", "render_cli/", "bench/", "cmake/", "tests/")
+CPP_FILES = {"CMakeLists.txt", "CMakePresets.json"}
+KICKLAB_PREFIX = "tools/"
+KICKLAB_TESTS = "tools/kicklab/tests/"
+STOP_BUDGET_S = 270
+
+
+def _git(root: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, text=True, check=False
+    )
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def stop_root(payload: dict) -> Path:
+    """The checkout the stopping agent worked in: its cwd's git top level, else the project."""
+    cwd = payload.get("cwd")
+    if cwd and Path(cwd).is_dir():
+        top = _git(Path(cwd), "rev-parse", "--show-toplevel").strip()
+        if top:
+            return Path(top)
+    return REPO
+
+
+def changed_files(root: Path) -> list[str]:
+    """Files this branch changes against origin/main, plus uncommitted and untracked ones."""
+    names: set[str] = set()
+    base = _git(root, "merge-base", "HEAD", "origin/main").strip()
+    if base:
+        names.update(_git(root, "diff", "--name-only", base, "HEAD").splitlines())
+    names.update(_git(root, "diff", "--name-only", "HEAD").splitlines())
+    names.update(_git(root, "ls-files", "--others", "--exclude-standard").splitlines())
+    return sorted(n for n in names if n)
+
+
+def stop_plan(changed: list[str]) -> dict[str, list[str]]:
+    """Which checks a stop runs for these changed paths (pure; tested in test_stop_hook.py).
+
+    privacy: every changed file that still exists is scanned (the caller filters).
+    scripts: tests/scripts on any change (they read docs, hooks, sources and the feature list).
+    kicklab: the kicklab unit tests plus every changed kicklab test file, when tools/ changed.
+        The acceptance files (test_acc_*) run in full in CI and when they change themselves.
+    ctest: the fast label, when C++ sources, tests or build files changed.
+    """
+    if not changed:
+        return {}
+    plan: dict[str, list[str]] = {"privacy": list(changed), "scripts": []}
+    if any(c.startswith(KICKLAB_PREFIX) for c in changed):
+        plan["kicklab"] = sorted(
+            c
+            for c in changed
+            if c.startswith(KICKLAB_TESTS)
+            and c.rsplit("/", 1)[-1].startswith("test_acc_")
+            and c.endswith(".py")
+        )
+    if any(
+        c in CPP_FILES
+        or (c.startswith(CPP_PREFIXES) and not c.startswith("tests/scripts/"))
+        for c in changed
+    ):
+        plan["ctest"] = []
+    return plan
+
+
+def stop_key(root: Path, changed: list[str]) -> str:
+    """Identifies the checked state: HEAD, the diff against it and the untracked files' stamps."""
+    import hashlib
+
+    h = hashlib.sha256()
+    h.update(str(root).encode())
+    h.update(_git(root, "rev-parse", "HEAD").encode())
+    h.update(_git(root, "diff", "HEAD").encode("utf-8", "replace"))
+    for name in _git(root, "ls-files", "--others", "--exclude-standard").splitlines():
+        try:
+            st = (root / name).stat()
+            h.update(f"{name}:{st.st_size}:{st.st_mtime_ns}".encode())
+        except OSError:
+            continue
+    h.update("\n".join(changed).encode())
+    return h.hexdigest()
+
+
+def _privacy_findings(root: Path, files: list[str]) -> str:
+    """Scan the root's files with the project's scanner, so the private denylists apply."""
+    present = [f for f in files if (root / f).is_file()]
+    if not present:
+        return ""
+    sys.path.insert(0, str(REPO / "scripts"))
+    try:
+        import privacy_scan as scanner  # type: ignore[import-not-found]
+    finally:
+        sys.path.pop(0)
+    scanner.REPO_ROOT = root
+    findings = scanner.run(present, from_index=False)
+    return "\n".join(str(f) for f in findings[:30])
+
+
+def _toolchain_env() -> dict[str, str]:
+    """PATH with the portable clang's bin first, so test binaries find their DLLs (no dialogs)."""
+    env = dict(os.environ)
+    tc_root = REPO / ".toolchains"
+    if tc_root.is_dir():
+        for tc in sorted(tc_root.iterdir()):
+            if (tc / "bin").is_dir():
+                env["PATH"] = str(tc / "bin") + os.pathsep + env.get("PATH", "")
+                break
+    return env
+
+
 def stop(payload: dict) -> None:
+    import time
+
     counter = PRIVATE / ".stop_hook_blocks"
+    green_file = PRIVATE / ".stop_hook_green.json"
     PRIVATE.mkdir(parents=True, exist_ok=True)
     blocks = int(counter.read_text() or 0) if counter.exists() else 0
+    root = stop_root(payload)
+    changed = changed_files(root)
+    plan = stop_plan(changed)
+    if not plan:
+        counter.write_text("0")
+        return
+    key = stop_key(root, changed)
+    try:
+        green = json.loads(green_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        green = {}
+    if green.get(str(root)) == key:
+        counter.write_text("0")
+        return
+
     py = (
         REPO
         / "tools"
@@ -286,32 +414,88 @@ def stop(payload: dict) -> None:
         / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     )
     py_exe = str(py) if py.exists() else sys.executable
-    checks = [
-        [py_exe, str(REPO / "scripts" / "privacy_scan.py"), "--all"],
-        [py_exe, "-m", "pytest", "-q", "-x", "tools/kicklab/tests", "tests/scripts"],
+    env = _toolchain_env()
+    env["PYTHONPATH"] = str(root / "tools")
+    deadline = time.monotonic() + STOP_BUDGET_S
+    failures: list[str] = []
+    skipped: list[str] = []
+
+    found = _privacy_findings(root, plan["privacy"])
+    if found:
+        failures.append("privacy scan:\n" + found)
+
+    commands: list[tuple[str, list[str]]] = [
+        ("pytest tests/scripts", [py_exe, "-m", "pytest", "-q", "-x", "tests/scripts"])
     ]
-    venv_ctest = (
-        REPO
-        / "tools"
-        / ".venv"
-        / ("Scripts/ctest.exe" if os.name == "nt" else "bin/ctest")
-    )
-    ctest = str(venv_ctest) if venv_ctest.exists() else shutil.which("ctest")
-    for build in ("build", "build-clang"):
-        if ctest and (REPO / build / "CTestTestfile.cmake").exists():
-            checks.append(
-                [ctest, "--test-dir", build, "-L", "fast", "--timeout", "120"]
+    if "kicklab" in plan:
+        tests_dir = root / "tools" / "kicklab" / "tests"
+        unit = sorted(
+            f"tools/kicklab/tests/{p.name}"
+            for p in tests_dir.glob("test_*.py")
+            if not p.name.startswith("test_acc_")
+        )
+        acc = [f for f in plan["kicklab"] if (root / f).is_file()]
+        commands.append(
+            ("pytest kicklab", [py_exe, "-m", "pytest", "-q", "-x", *unit, *acc])
+        )
+    if "ctest" in plan:
+        venv_ctest = (
+            REPO
+            / "tools"
+            / ".venv"
+            / ("Scripts/ctest.exe" if os.name == "nt" else "bin/ctest")
+        )
+        ctest = str(venv_ctest) if venv_ctest.exists() else shutil.which("ctest")
+        for build in ("build-clang", "build", "build-eval"):
+            if ctest and (root / build / "CTestTestfile.cmake").exists():
+                commands.append(
+                    (
+                        f"ctest -L fast ({build})",
+                        [
+                            ctest,
+                            "--test-dir",
+                            build,
+                            "-L",
+                            "fast",
+                            "-j",
+                            "6",
+                            "--timeout",
+                            "120",
+                        ],
+                    )
+                )
+                break
+
+    for name, cmd in commands:
+        left = deadline - time.monotonic()
+        if left <= 5:
+            skipped.append(name)
+            continue
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=left,
+                check=False,
             )
-            break
-    failures = []
-    for check in checks:
-        proc = subprocess.run(check, cwd=REPO, capture_output=True, text=True)
+        except subprocess.TimeoutExpired:
+            skipped.append(name + " (time budget)")
+            continue
         if proc.returncode != 0:
-            failures.append(
-                " ".join(check[-3:]) + ":\n" + (proc.stdout + proc.stderr)[-1500:]
-            )
+            failures.append(name + ":\n" + (proc.stdout + proc.stderr)[-1500:])
+
     if not failures:
         counter.write_text("0")
+        if skipped:
+            sys.stderr.write(
+                "stop hook: not checked within the budget: " + ", ".join(skipped) + "\n"
+            )
+        else:
+            green[str(root)] = key
+            green_file.write_text(json.dumps(green, indent=0), encoding="utf-8")
         return
     if blocks >= MAX_STOP_BLOCKS:
         counter.write_text("0")
@@ -320,7 +504,10 @@ def stop(payload: dict) -> None:
         )
         return
     counter.write_text(str(blocks + 1))
-    block("fast test suite failing; fix before stopping:\n" + "\n".join(failures))
+    block(
+        "fast checks failing on this change; fix before stopping:\n"
+        + "\n".join(failures)
+    )
 
 
 def main() -> None:
