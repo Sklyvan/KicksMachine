@@ -2136,3 +2136,42 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-414 One new feature for the engine wiring gaps (PD-5)
 - **Context:** automation lanes are not run by the voice; the gated and distorted reverbs are not wired into the layer graph; several saved parameters are not rendered (shaper bias and shape, drawn curves, phaser spread, reverb size and mod, notch and band-pass bells); multiband, transient, vocoder and formant are pass-through. No feature id covers this, and `feature_list.json` has 2 free ids under the 280 cap.
 - **Decision:** use one free id for an engine-wiring feature, added with its contract when the planner writes it. The cap in `scripts/check_feature_list.py` stays. Until it lands, milestone presets avoid the unwired parts (D-412).
+
+## D-415 The live renderer is the voice at the live qualities
+- **Decision:** no new class: the live renderer (P4-ENG-001) is `KickVoice` at Eco, Live and LiveHq. The 32-stage disperser cap of BRIEF 6.1 is enforced for live qualities with a warning bit. Limiter and normaliser sit outside the voice. Milestone presets keep `out.normalise` off and at most 32 disperser stages. Detail: `docs/contracts/P4-ENG-001.md`.
+
+## D-416 Live DC route and fallback
+- **Decision:** the live-voice DC cases are fixed in the order of the P4-ENG-001 contract: a guard that each listed case still fails alone, the phaser at its cause, then one causal high-pass after the bus clipper, identical in all qualities, with a fixed trim. Stop rule: trim above 3 dB or 3 review rounds, then revert the high-pass, shrink the list, and the feature stays false. The high-pass changes clipped waveforms: one listening item, and the milestone presets are re-read after it merges.
+
+## D-417 Bell bound cache
+- **Decision:** the pure `describeGraph` stays the oracle; a cache keeps the four fields of each bell and its bound over all 11 rates, so no bound value changes except the round-up to float.
+
+## D-418 Reading of the P4-CCH-001 acceptance
+- **Decision:** "sound-affecting" means every `keyed` registry parameter plus the six context words; the velocity word is -1 unless `velocityAffectsTimbre`, the tempo word -1 unless `usesTempo` (D-066). The forced collision is made by overwriting `hash`. Detail: `docs/contracts/P4-CCH-001.md`.
+
+## D-419 Render cache store design
+- **Decision:** 32 MB is read as 32 MiB including entry headers; at most 256 entries; one owner thread; entries are created and destroyed only off the audio thread; the cache never frees (evicted entries go to a retired list); pins protect playing entries; a duplicate insert keeps the stored entry. Detail: `docs/contracts/P4-CCH-002.md`.
+
+## D-420 Render handoff rules and the executor seam
+- **Decision:** the audio thread never creates, destroys, locks, waits or wakes a thread through the OS; it drains at most 8 finished entries per block and pushes retired entries to a deferred-free queue (overflow waits on an intrusive list). The worker polls every 10 ms, frees, renders and retries when the queue is full. Every entry has exactly one owner at a time. `RenderExecutor` is the D-413 seam. Detail: `docs/contracts/P4-CCH-007.md`.
+
+## D-421 Engine facade, limiter last, changes at the next note-on
+- **Decision:** a JUCE-free `engine/KickEngine` owns the live voice, a true-peak limiter at -0.1 dBTP as the last stage (live now, cached playback later, so both share one ceiling and one latency: 75 samples at 48 kHz), the preset handoff and the executor pointer. Parameter changes apply at the next note-on; idle blocks bypass. Revert: remove the limiter stage and report 0 latency.
+
+## D-422 Host parameter mapping
+- **Decision:** one host parameter per automatable registry entry, host ID equal to the registry key, so the host-facing identity is frozen with the schema. The glue copies atomics once per block; the facade diffs, sanitises, runs macros and applies at the next note-on until P5-PAR-002 and 003. A minimal parameter state (version plus key and value) ships with P5-PAR-001.
+
+## D-423 MIDI and tempo rules
+- **Decision:** note-on plays at its sample offset on any channel; note-off, velocity 0 and other MIDI are ignored (every style is a one-shot); tempo goes through `clampBpm` and applies at the next note-on; at most 256 note-ons per block, with a drop counter. Revert: a release fade on note-off behind a parameter (schema change).
+
+## D-424 Plugin probe
+- **Decision:** counts and state checks that pluginval does not print are read from a `km_plugin_probe` console target in the Windows CI job, because `tests/` stays JUCE-free.
+
+## D-425 Ableton checklist format
+- **Decision:** `docs/03_ableton_checklist.md` is an unchecked template with a results table; each item says from which checkpoint it is available, so checkpoint A produces no false failures. Its known-behaviour list repeats D-421 to D-423 in plain words.
+
+## D-426 Engine wiring feature P4-ENG-003
+- **Decision:** D-414 is filled by one new feature, P4-ENG-003 (entry added to `feature_list.json`, contract `docs/contracts/P4-ENG-003.md`); the second free id under the 280 cap stays free. It needs schema v3 and a `KM_DSP_VERSION` bump; it becomes the schema lane after wave 3 (D-322).
+
+## D-427 Automation lane targets
+- **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
