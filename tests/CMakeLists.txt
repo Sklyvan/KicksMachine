@@ -77,6 +77,7 @@ add_executable(km_tests
     unit/test_reference_dc_passes.cpp
     unit/test_windowed_dc.cpp
     unit/test_live_voice_dc_p4.cpp
+    unit/exp_p4_hp.cpp
     # Render and repitch, retrigger, reprocess passes (P3-DSP-020..022)
     unit/test_repitch.cpp
     unit/test_reprocess.cpp
