@@ -2082,6 +2082,15 @@ Counts are from the evaluator's break-it probe at 48 kHz, 2 ramps x 7 modes unle
 - **Limits:** the machine has 12 hardware threads, so at most 3 C++ builds run at once; the other agents are evaluators or Python work.
 - **How to revert:** set both texts back to 3.
 
+## D-395 Paths inside binary files are matched more strictly than in text (P0-PRV-003)
+The privacy scan looks for drive and home paths in binary blobs, as UTF-8 and UTF-16LE. Compressed data contains random short matches, so a drive path needs a first folder of 4 or more name characters, or of 2 or more followed by a separator. A backslash path may follow any byte (serialised strings carry a length byte that can be a letter); a forward-slash one may not follow a word character (URLs, hashes). Findings never echo the path. Not covered: a bare drive plus one short file name (under 4 characters), and UTF-16 big-endian. Measured: random data gives a false hit about once per 64 MiB.
+
+## D-396 Builder agents list their tools explicitly (P0-HAR-011)
+BRIEF 13.3 gives the six builder roles "all" tools, but an omitted `tools:` field also grants every connected external MCP server, which would let a builder send project data to outside services. They now list every built-in tool a builder uses: Read, Write, Edit, Grep, Glob, Bash, PowerShell, Skill (keeps the organisation-required skill callable), Monitor and ToolSearch (wait on long builds and analyses), TaskStop, WebFetch, WebSearch and NotebookEdit. MCP connector tools are left out on purpose. Add a tool to the list when a role needs it.
+
+## D-397 Test switch for the install script (P0-REL-001)
+CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME_NOT_ADMIN=1` as a normal user. The switch can only remove rights, never add them.
+
 ## D-340 Style targets and report regenerated at feature version 9 after the library reorganisation
 - **Context:** `data/targets` and the report still held the version 7 numbers (D-229, D-273), and the library had been reorganised (D-294, D-295).
 - **Decision:** the whole cache (20548 contents) was recomputed at version 9 (4 silent failures, the same count as before), the 23 accepted mix estimates were re-extracted at the current analyzers, 4 new embeddings were added, and the targets, report tables and plots were regenerated. Styles, weights and file counts of every target are unchanged, so every shift comes from the analyzers and not from the migration. 6 analysed contents have new ids (the reorganised library holds different files).
