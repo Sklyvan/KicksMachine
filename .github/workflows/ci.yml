@@ -20,7 +20,7 @@ permissions:
 env:
   FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
   SCCACHE_GHA_ENABLED: "true"
-  # A cache outage must not fail a build: sccache then compiles locally (D-391).
+  # A cache outage must not fail a build: sccache then compiles locally.
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
   PLUGINVAL_VERSION: v1.0.4
 
