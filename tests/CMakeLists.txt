@@ -208,6 +208,16 @@ catch_discover_tests(km_tests_refmath
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
 
+# Tests with their own time limit. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
+# registers the tests only when ctest runs, so the property is set in a script ctest includes after the
+# discovery scripts above (keep this below every catch_discover_tests call).
+# Render-key coverage renders once per parameter: 587 s in Linux Debug against a 600 s limit
+# (docs/BLOCKERS.md, to be split).
+set(_km_slow_case "every parameter that changes the render changes the key, and a parameter outside the key changes neither")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake"
+    "set_tests_properties([==[${_km_slow_case}]==] PROPERTIES TIMEOUT 1200)\n")
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake")
+
 # ODR guard for the AVX2 dispatch units (D-050, D-058, D-028): an *Avx2 object must share no code
 # and no data outside a named allowlist of MSVC runtime constants with a baseline object, and must
 # have no dynamic initialiser. Needs llvm-nm (or GNU nm off MSVC); skipped without it.

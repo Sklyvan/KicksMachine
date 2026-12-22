@@ -60,8 +60,15 @@ jobs:
         # test_preset_agreement.py needs a built render_cli (D-331). ctest runs it as
         # preset_agreement in the Windows, macOS and Linux C++ jobs, and ci_changes.py counts it as
         # a C++ input, so it is left out here.
+        # One worker per core (D-394). The numeric libraries get one thread each, or every worker
+        # would start a thread pool as large as the machine.
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
         run: >
-          python -m pytest -q tools/kicklab/tests tests/scripts
+          python -m pytest -q -n auto --dist worksteal --durations=25
+          tools/kicklab/tests tests/scripts
           --ignore=tests/scripts/test_preset_agreement.py
 
   python-result:

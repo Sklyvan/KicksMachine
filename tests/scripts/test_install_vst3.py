@@ -72,6 +72,55 @@ def test_printed_command_keeps_the_source_as_an_absolute_path(tmp_path: Path) ->
     assert not (tmp_path / "common").exists()
 
 
+@needs_powershell
+@pytest.mark.parametrize("quote", ["\u2018", "\u2019", "\u201a", "\u201b"])
+def test_printed_command_survives_typographic_apostrophes(
+    tmp_path: Path, quote: str
+) -> None:
+    """PowerShell treats these like an apostrophe inside a single-quoted string (D-404)."""
+    bundle = tmp_path / f"it{quote}s here" / "KicksMachine.vst3"
+    bundle.mkdir(parents=True)
+    # Run and parse inside one PowerShell so the console code page cannot alter the characters.
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n"
+        "$out = & $env:KM_SHELL -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+        "'[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+        "& $env:KM_SCRIPT -Source $env:KM_SOURCE'\n"
+        "$line = @($out | Where-Object { $_.Trim().StartsWith('powershell ') })[0].Trim()\n"
+        "$errors = $null\n"
+        "$ast = [System.Management.Automation.Language.Parser]::ParseInput("
+        "$line, [ref]$null, [ref]$errors)\n"
+        "if ($errors.Count) { 'parse error'; exit 1 }\n"
+        "$strings = $ast.FindAll({ param($n) $n -is "
+        "[System.Management.Automation.Language.StringConstantExpressionAst] }, $true)\n"
+        "$strings[-1].Value\n",
+        encoding="ascii",
+    )
+    env = dict(os.environ)
+    env.update(
+        KM_INSTALL_ASSUME_NOT_ADMIN="1",
+        KM_SHELL=SHELL,
+        KM_SCRIPT=str(SCRIPT),
+        KM_SOURCE=str(bundle),
+        CommonProgramFiles=str(tmp_path / "common"),
+    )
+    command = [SHELL, "-NoProfile", "-NonInteractive"]
+    if os.name == "nt":
+        command += ["-ExecutionPolicy", "Bypass"]
+    result = subprocess.run(
+        [*command, "-File", str(probe)],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        env=env,
+        timeout=90,
+    )
+    output = result.stdout.decode("utf-8-sig", errors="replace").strip()
+    assert result.returncode == 0, output
+    assert output.splitlines()[-1] == str(bundle)
+
+
 def test_for_joan_lists_the_elevated_command() -> None:
     text = (REPO / "docs" / "FOR_JOAN.md").read_text(encoding="utf-8")
     assert (
