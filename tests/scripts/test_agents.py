@@ -34,8 +34,26 @@ LIMITED_TOOLS = {
     "privacy-auditor": {"Read", "Grep", "Glob", "Bash"},
 }
 # Roles the BRIEF gives "all": they must be able to read, change and run things.
-BUILDER_MINIMUM = {"Read", "Write", "Edit", "Grep", "Glob", "Bash"}
-KNOWN_TOOLS = BUILDER_MINIMUM | {"PowerShell", "Skill"}
+# Builders need Monitor (and ToolSearch to load it) to wait on long builds and analyses (D-396).
+BUILDER_MINIMUM = {
+    "Read",
+    "Write",
+    "Edit",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Monitor",
+    "ToolSearch",
+}
+# Upper bound: no MCP connector tools, so builders cannot send project data to external services (D-396).
+KNOWN_TOOLS = BUILDER_MINIMUM | {
+    "PowerShell",
+    "Skill",
+    "TaskStop",
+    "WebFetch",
+    "WebSearch",
+    "NotebookEdit",
+}
 
 FLIP_RE = re.compile(r"\bflips?\b[^.\n]*\bpasses\b|\bpasses\b[^.\n]*\bto true\b")
 
