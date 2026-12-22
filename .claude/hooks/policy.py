@@ -444,8 +444,13 @@ def _privacy_findings(root: Path, files: list[str]) -> str:
 
 
 def _toolchain_env() -> dict[str, str]:
-    """PATH with the portable clang's bin first, so test binaries find their DLLs (no dialogs)."""
+    """PATH with the portable clang bin first (test binaries find their DLLs, no dialogs), then the venv Scripts."""
     env = dict(os.environ)
+    # The venv's Scripts holds ctest and cmake (pip), as in the CLAUDE.md commands;
+    # tests/scripts/test_ctest_shards.py runs ctest. The toolchain stays first.
+    venv_scripts = REPO / "tools" / ".venv" / "Scripts"
+    if venv_scripts.is_dir():
+        env["PATH"] = str(venv_scripts) + os.pathsep + env.get("PATH", "")
     tc_root = REPO / ".toolchains"
     if tc_root.is_dir():
         for tc in sorted(tc_root.iterdir()):
