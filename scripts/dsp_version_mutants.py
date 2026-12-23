@@ -98,7 +98,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "std::sin(w0) / (2.0 * static_cast<double>(pendingPinch_))",
         "std::sin(w0) / (2.02 * static_cast<double>(pendingPinch_))",
     ),
-    Mutant("phaser", f"{SRC}/dsp/Phaser.cpp", "+ m * v;", "+ m * 0.999f * v;"),
+    Mutant("phaser", f"{SRC}/dsp/Phaser.cpp", "+ m * v);", "+ m * 0.999f * v);"),
     Mutant(
         "flanger",
         f"{SRC}/dsp/CombFilter.cpp",
