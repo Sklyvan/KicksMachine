@@ -33,7 +33,12 @@ target_link_libraries(KicksMachine
     PRIVATE
         km::engine
         juce::juce_audio_utils
-        juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags)
+
+# Headless probe of the built processor (D-424): parameter list, latency, state round trip as JSON.
+if(KM_BUILD_TESTS)
+    enable_testing() # this directory is added before the root calls it
+endif()
+add_subdirectory(probe)

@@ -16,6 +16,10 @@ bool allocCounterActive() noexcept;
 /// Allocations counted so far on threads inside an AudioThreadScope (all threads, cumulative).
 long audioThreadAllocations() noexcept;
 
+/// Non-null frees counted so far on threads inside an AudioThreadScope (all threads, cumulative),
+/// through every replaced operator delete form (P4-CCH-002). 0 when the replacement is compiled out.
+long audioThreadDeallocations() noexcept;
+
 void setAudioThread(bool on) noexcept;
 
 /// Poison hook (P1-ENG-005, D-258): every block the replaced operator new returns, from any thread,
