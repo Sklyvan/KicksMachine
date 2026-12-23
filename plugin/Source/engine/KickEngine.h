@@ -188,7 +188,6 @@ private:
     void readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME;
     void endSource(std::size_t p) noexcept KM_REALTIME;
     void silence() noexcept KM_REALTIME; ///< every kick ends, no render stays pinned
-    void resetInside() noexcept KM_REALTIME; ///< reset() for a caller that is inside the gate
     /// A parameter of the next note at its display step, as the voice and the render key read it.
     [[nodiscard]] float stepValue(ParamId id) const noexcept KM_REALTIME;
 
