@@ -90,7 +90,7 @@ public:
     TruePeakLimiter() noexcept = default;
 
     void prepare(double sampleRate, int maxBlock);
-    void reset() noexcept;
+    void reset() noexcept KM_REALTIME;
     /// Clamped to [kMinCeilingDb, kMaxCeilingDb]; NaN keeps the current value.
     /// Change it only at reset() or between renders. The verification stage assumes the previous
     /// segment's gain was chosen under the same ceiling, so a change during audio can mute one

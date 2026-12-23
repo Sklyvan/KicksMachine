@@ -2410,11 +2410,35 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Mutant list:** the output flush changed the source line of the `phaser` mutant in `scripts/dsp_version_mutants.py`, so its search text follows; the mutation (wet path x 0.999) is the same and still moves all 15 renders.
 
 ## D-448 Reference golden for KM_DSP_VERSION 7 (evaluator, P4-ENG-001; model D-280)
-- **Decision:** the evaluator regenerated `reference_renderer_default.json` with its documented case "regenerate the reference renderer golden file" (`KM_REGEN_REFERENCE_GOLDEN`, D-255). No Windows machine was at hand, so the generating build was a mingw cross-build run under wine with Microsoft's UCRT maths. No tolerance changed.
+- **Decision:** the evaluator regenerated `reference_renderer_default.json` with its documented case "regenerate the reference renderer golden file" (`KM_REGEN_REFERENCE_GOLDEN`, D-255). The generating build was a mingw cross-build run under wine with Microsoft's UCRT maths. No tolerance changed.
 - **Why that build may write the file (the evaluator's checks):** the same setup regenerates main's committed file byte for byte, and its renders match Windows clang on 15 of 15 kicks of the DSP version record.
 - **What moved:** the case "heavy graph, ceiling -1 dBTP" only, hash 5644187696e83410 to e3bc8e675620f8dd, by up to 0.034, caused by the phaser alone (D-444, D-447). The other three cases, and every length and latency, are unchanged.
 - **The record:** `dsp_version.json` was then rebuilt for version 7 in CI (D-450); the MSVC and clang hashes are equal on all 15 renders.
 - **Revert:** the previous files together with a revert of D-444 and `KM_DSP_VERSION` 6.
+
+## D-460 Where a kick ends in the engine facade
+- **Decision:** `KickEngine` reads the voice's activity only on a 32-sample grid counted from the last note-on, then feeds the limiter its own latency in zeros and goes idle. A note that finds the engine idle resets the limiter, one just before does not, so the idle point has to be the same sample for every host block size. Pinned by `test_engine_break_it.cpp`, also after a retrigger or a reset in the middle of a kick. Revert: read the activity per host block (a note 75 to 140 samples after a cut-off kick then depends on the block size).
+
+## D-461 Minimal state format, version 1
+- **Decision:** JUCE's `copyXmlToBinary` layout (4-byte magic number, 4-byte little-endian text length, UTF-8 XML, one zero byte) around `<KicksMachineState version="1"><PARAM id="key" value="plain"/>...`. Loading sets every host parameter: the saved value, quantised, or the default when the entry is missing or unusable. A block shorter than its header says is refused whole, because JUCE's parser accepts a document with its end cut off. A newer version number loads the keys it knows. P5-PLG-004 extends this format. Known limit: the XML parser is recursive, so a state crafted with extremely deep nesting is not defended against.
+
+## D-462 Reported tail length is infinite
+- **Decision:** `getTailLengthSeconds` returns infinity. The exact figure depends on the snapshot the audio thread owns, and a beat-held kick at 20 BPM is long; an idle block costs about 24 ns. P5-PLG-002 allows either. Revert: return a bound computed from the snapshot when presets are published from the message thread.
+
+## D-463 Notes in empty blocks and beyond the cap
+- **Decision:** a note-on in a zero-length block starts on the next sample instead of being lost. The 256 note-ons a block may hold are the first 256 in the order the host sent them; the rest are counted.
+
+## D-464 The probe runs from ctest
+- **Decision:** `km_plugin_probe` and its checker are the ctest `plugin_probe` of every plugin build, so the Windows job runs them through its existing ctest step. The probe also drives the real glue (offset, velocity, equal channels, oversized blocks). The workflow steps D-424 describes, and the Standalone artifact upload, were added to `ci.yml` by the ci-release-engineer on the same branch.
+
+## D-465 Drawn curves do not sound yet
+- **Decision:** a published snapshot carries its drawn curves, but `KickVoice::setParams` has no input for them and its signatures are frozen for this wave, so the facade does not apply them. To close with the voice lane (P4-ENG-003).
+
+## D-466 State restore is not atomic for the audio thread (known limit)
+- **Decision:** accepted for this PR, until D-481 and P5-PLG-004. `setStateInformation` stores the 208 parameters one after another, and the audio thread copies them once per block. A block that starts in the middle of a restore sees some new and some old values, so a note-on in that block plays one kick with a mix of two states. The next note-on after the restore is right. Nothing crashes and every single value is valid.
+
+## D-467 One limiter shared by all notes: the order of D-421 is provisional
+- **Decision:** the live path is voice, playback gain (velocity and `master.gain`), then one true-peak limiter that keeps running from note to note while the engine sounds. So a limited kick depends on the kicks before it: in a hot roll the third hit differs from a fresh first hit by up to -19.4 dBFS on `raw_01` (review of PR #71). It also limits after the playback gain, which conflicts with a cached product that is limited before it (P4-CCH-003). The order is not changed in this PR. Resolved by D-452 (branch docs/wave2-contracts): the limiter's smoothing stage runs per note ahead of the playback gain, its verification stage once on the sum, in its own PR before P4-CCH-003.
 
 ## D-510 P1-DSP-008: the 0.5 ms attack is the punch amplitude attack
 - **Decision:** BRIEF 4 "0.5 ms attack, ~290 ms decay to coarse pitch" is read as amplitude attack 0.5 ms (`ampAttack`, already the punch default) and one falling pitch segment of 290 ms (`pitchTime`). No rising pitch segment is added.

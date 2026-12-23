@@ -236,7 +236,7 @@ void TruePeakLimiter::prepare(double sampleRate, int maxBlock) {
     reset();
 }
 
-void TruePeakLimiter::reset() noexcept {
+void TruePeakLimiter::reset() noexcept KM_REALTIME {
     for (int ch = 0; ch < 2; ++ch) {
         std::fill(lin1_[ch].begin(), lin1_[ch].end(), 0.0f);
         zbuf_[ch].fill(0.0f);
