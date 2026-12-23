@@ -118,6 +118,10 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Tests (unit, golden, tolerance, aliasing)
+        env:
+          # Shared runner, not the reference machine: the raw worst-block row of test_live_formant.cpp
+          # reports only (D-509). Every other gate of the suite ignores the variable.
+          KM_BENCH_REPORT_ONLY: "1"
         run: ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml
       - name: Aliasing figures in the job summary
         if: always()

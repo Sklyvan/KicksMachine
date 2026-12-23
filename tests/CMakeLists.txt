@@ -50,6 +50,10 @@ add_executable(km_tests
     unit/test_phaser.cpp
     unit/test_resonator_bank.cpp
     unit/test_feedback_tails.cpp
+    # P3 formant shifter (P3-DSP-012).
+    unit/test_formant_shifter.cpp
+    # P3 live formant approximation (P3-DSP-013).
+    unit/test_live_formant.cpp
     # P3 reverbs: FDN, plate, in-loop distortion, gated reverb (P3-DSP-014 to 017, 027).
     unit/test_fdn_reverb.cpp
     unit/test_plate_reverb.cpp

@@ -77,3 +77,9 @@ Listen for: a fast hardstyle pattern (two kicks closer than the tail of the firs
 - **Render:** `build\render_cli\render_cli.exe --preset tests\fixtures\presets\layer_noise_seeded.json --note F#1 --bpm 150 --sr 44100 --quality reference --out renders\d310_noise_44k.wav` and `... --sr 48000 ... --out renders\d310_noise_48k.wav`; the same pair with `--preset tests\fixtures\presets\heavy_drive_chain.json` (`renders\d310_heavy_44k.wav`, `renders\d310_heavy_48k.wav`).
 - **Compare:** 44.1 kHz against 48 kHz, level matched, blind A/B. Listen for less air or sizzle on the noise burst and the clipped top.
 - **Problem if:** the 44.1 kHz render is reliably told apart. Then consider a rate-dependent design (passband to 0.4 fs at 44.1 kHz) together with P3-DSP-026C.
+
+## Formant shift on a color punch and on a gated reverb (D-504, D-508)
+- **Claim to check:** the shift is audible and useful on the two styles that need it, and live playback is close enough to the reference render.
+- **Render:** possible only once the formant blocks are wired into the layer graph. Then a color punch with the shift after the distortion at -7, -3, +3 and +7 semitones, and a gated reverb with the shift at -5, each in Live and Reference.
+- **Compare:** each against shift 0, then Live against Reference, level matched. The first 16 ms of a live hit are never shifted. On steady vowels in Live, listen for a roughness 125 Hz beside the harmonics.
+- **Problem if:** the punch sounds unshifted, or Live and Reference are told apart as different sounds. See the wiring note in `docs/BLOCKERS.md`.
