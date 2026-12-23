@@ -14,6 +14,7 @@
 ## Done
 - P4-CCH-001, P4-CCH-002, P4-CCH-007 implemented (branch feat/p4-cch, D-490 to D-494; awaiting evaluator and CI, `passes` unchanged):
   - P4-CCH-001: acceptance tests for the existing render key, no change to the key. `BM_MakeRenderKey` 3.6 us (budget 5).
+  - P4-CCH-001 after its first evaluation: the reference render and the key now use the same quantised values (target loudness, velocity depth, sample rate), no DSP version bump (D-495). Awaits a new evaluation.
   - P4-CCH-002: `RenderCache`, LRU, 32 MiB with headers, 256 entries, pins, full key compare. Hit 0.28 us, insert with one eviction 0.17 us (medians, 2.1 GHz VM; budgets 0.5 and 2 us p99 on the reference machine).
   - P4-CCH-007: `SpscQueue`, `RenderHandoff`, `RenderExecutor`, `InstanceRenderThread`. Idle drain 2 to 4 ns (budget 20), 8 arrivals with 8 retirements 1.4 to 2.1 us (budget 4 p99), one push and pop 2.4 ns.
   - DSP review: APPROVE in round 1 for both parts, follow-ups done. Not wired into the voice or the plugin yet (P4-CCH-003).
