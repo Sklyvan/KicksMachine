@@ -2466,6 +2466,35 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Amends D-511 and D-512:** they said no detector is changed to pass, and this step was added after the first measurement missed. It is allowed here only because the cause was shown to be the filter and not the pitch program.
 - **Revert:** pass `dcHz` 0 to `zeroCrossings`; rows 2, 6 and 8 then fail as listed in the contract.
 
+## D-530 Cached playback: who owns what (P4-CCH-003)
+- **Decision:** `InstanceRenders` holds one engine's cache, handoff, one-slot job mailbox and the worker's reference renderer. The audio thread owns cache, pins and players inside a callback; the worker owns a render from `create` to delivery and from the deferred-free queue to `destroy`; `prepare()`, `release()` and the destructor touch both sides only with no callback inside and the worker joined. Key, lookup and job are made from the same values at the same moment, so a late render is filed under its own state. Table in `docs/contracts/P4-CCH-003.md`, Amendment 1.
+- **A state already being rendered can be asked for once more** when another state was posted in between (the mailbox remembers only the newest). The second render is a duplicate the cache refuses. Debounce is P4-CCH-005.
+- **Revert:** construct `KickEngine` without an executor: every note plays live, nothing is posted.
+
+## D-531 The engine keeps callbacks out of prepare and release itself (closes the exclusion of D-494)
+- **Decision:** `CallbackGate`, two sequentially consistent flags. A callback that meets a closed gate writes silence and never waits; the closing thread waits for the callback inside. The plugin glue needs no lock of its own. `release()` and `prepare()` also last until the render under way has ended (150 ms budget).
+- **Rejected:** a host lock in the glue (hosts differ, and the audio thread would have to take it).
+
+## D-532 At most one finished render in flight, at most 1.75 MiB per entry (closes the memory point of D-491 and D-494)
+- **Decision:** the worker starts no job before the audio thread has taken its last render. A kick over 1.75 MiB (9.5 s at 48 kHz, 2.4 s at 192 kHz) always plays live and is never posted. Together with D-536 they keep an engine under 64 MB at 192 kHz.
+- **Cost:** a render waits up to 10 ms more for the worker's next pass, and long kicks at high rates are never cached.
+
+## D-533 A hit without a limiter stage reads its render one smoothing latency late
+- **Decision:** at a gain of 1 or less the render itself is the delay line (36 samples at 48 kHz). Wait, crossfade, taken player, drain and idle point then work as for a live note, and the latency stays 75 samples. Above 1 the render goes through gain, clamp and stage like a timbre.
+
+## D-534 A render knows where its kick ended
+- **Decision:** a render is `voice.length` long, the live voice stops when its envelopes have (default kick: 96000 against 32416 samples). A note after that point must not fade in over an inaudible rest, or its attack would tell whether the note before it was a hit. `RenderReport::soundingSamples` counts the voice's sub-blocks, `CachedRender::soundingFrames()` carries it, written before delivery and constant after it. A lone hit still plays every sample.
+- **Measured:** 25 states, F1 and C2: reference and live end within one 32-sample grid step, and the rest holds at most 2.1e-6. A note inside that one step may take the other path; the old kick is inaudible there.
+
+## D-535 The engine prepares at the rate its key names
+- **Decision:** `KickEngine::prepare` rounds the rate with `quantiseSampleRate` (D-495). Whole rates are the same double; a fractional rate moves by at most half a mHz.
+
+## D-536 The cache of an engine holds 22 MiB, not 32
+- **Context:** the first test of the whole engine's heap (row 26) measured 71.3 MB at 192 kHz against the 64 MB of BRIEF 9b. The contract's sum had used 10.3 MB for the worker's renderer; it is 18.6 MB prepared and about 22.7 MB after a 2.35 s kick.
+- **Decision:** `InstanceRenders` builds its `RenderCache` with 22 MiB. 32 MB is the BRIEF's upper limit for the cache. Worst sum at 192 kHz: engine 11.8, renderer 22.7, its output 1.8, cache 23.1, two entries between queues 3.6: 63.0 MB. The cache then holds 58 kicks of 2 s at 48 kHz.
+- **Rejected:** freeing the renderer between jobs (each job would prepare a new one); a cap that depends on the rate (the cap is fixed when the cache is built, and it would need a change to `RenderCache`).
+- **Revert:** `kCacheBytes`; row 26 then fails.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

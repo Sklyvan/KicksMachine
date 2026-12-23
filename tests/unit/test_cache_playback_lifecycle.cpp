@@ -22,6 +22,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#if defined(__linux__)
+#include <malloc.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1051,12 +1055,12 @@ TEST_CASE("a render the cache refused or dropped is asked for again",
 
 TEST_CASE("a kick too long to cache plays live and posts nothing",
           "[p4-cch-003][engine]") {
-  // 2.5 MiB of samples and header is 3.4 s at 192 kHz: 3.2 s fits, 3.5 s does
+  // 1.75 MiB of samples and header (Amendment 4) is 2.39 s at 192 kHz: 2.35 s fits, 2.42 s does
   // not.
-  constexpr std::size_t kLimit = std::size_t{5} * 1024 * 1024 / 2;
-  const Patch fits{3.2f, 0.0f, false}, tooLong{3.5f, 0.0f, false};
-  REQUIRE(CachedRender::bytesFor(614400, 1) <= kLimit);
-  REQUIRE(CachedRender::bytesFor(672000, 1) > kLimit);
+  constexpr std::size_t kLimit = std::size_t{7} * 256 * 1024;
+  const Patch fits{2.35f, 0.0f, false}, tooLong{2.42f, 0.0f, false};
+  REQUIRE(CachedRender::bytesFor(451200, 1) <= kLimit);
+  REQUIRE(CachedRender::bytesFor(464640, 1) > kLimit);
 
   ManualExecutor exec;
   EngineHost h(192000.0, 512, &exec);
@@ -1081,6 +1085,53 @@ TEST_CASE("a kick too long to cache plays live and posts nothing",
     plain.engine->reset();
     h.engine->reset();
   }
+}
+
+// ---- row 26: memory at the highest rate
+// ------------------------------------------------------------------
+
+TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
+#if defined(__linux__) && defined(__GLIBC__)
+  if (!km::test::allocCounterActive())
+    SKIP("a sanitizer owns the heap: the C library's figures say nothing");
+  const auto heap = [] {
+    const auto info = ::mallinfo2();
+    return info.uordblks + info.hblkhd;
+  };
+  (void)ParamRegistry::instance(); // shared by all engines, not part of one
+  constexpr std::size_t kMegabyte = 1000 * 1000;
+  constexpr std::size_t kEntryLimit = std::size_t{7} * 256 * 1024;
+  const Patch patch{2.35f, 0.0f, false};
+  REQUIRE(CachedRender::bytesFor(451200, 1) <= kEntryLimit);
+
+  ManualExecutor exec;
+  const std::size_t before = heap();
+  EngineHost h(192000.0, 512, &exec);
+  REQUIRE(h.prepared);
+  patch.apply(h);
+
+  // More of the longest kicks than the cache holds, so it is full, and one more finished render that
+  // waits in the queue: the most one engine holds between two blocks.
+  constexpr int kKicks = 24;
+  std::size_t most = 0;
+  for (int i = 0; i < kKicks; ++i) {
+    playMiss(h, 30 + i);
+    REQUIRE(exec.render());
+    exec.deliver();
+    most = std::max(most, heap() - before);
+    h.block(64);
+    h.engine->reset();
+  }
+  REQUIRE(exec.client != nullptr);
+  REQUIRE(exec.client->cache().size() < static_cast<std::size_t>(kKicks)); // it was full
+  playHit(h, 30 + kKicks - 1);
+  most = std::max(most, heap() - before);
+  UNSCOPED_INFO("largest heap of one engine: " << most << " bytes");
+  CHECK(most > 40 * kMegabyte); // the measurement sees the cache, the voice and the renderer
+  CHECK(most < 64 * kMegabyte);
+#else
+  SKIP("needs mallinfo2 of the GNU C library");
+#endif
 }
 
 // ---- row 25: where the voice went idle

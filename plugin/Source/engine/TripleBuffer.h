@@ -17,10 +17,10 @@ template <typename T>
 class TripleBuffer {
 public:
     /// Producer side: the slot to fill. Stable until publish().
-    T& writeBuffer() noexcept { return slots_[write_]; }
+    T& writeBuffer() noexcept KM_REALTIME { return slots_[write_]; }
 
     /// Producer side: make the filled slot the newest snapshot.
-    void publish() noexcept {
+    void publish() noexcept KM_REALTIME {
         const auto prev = middle_.exchange(static_cast<std::uint8_t>(write_ | kDirty), std::memory_order_acq_rel);
         write_ = prev & kIndexMask;
     }
