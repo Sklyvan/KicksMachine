@@ -30,13 +30,18 @@ constexpr double kHop = 1.0 / 150.0; // shorter follows a pitch sweep better, lo
 constexpr double kWindow = 0.050;
 constexpr double kWindowPeak = 0.57;
 constexpr double kWindowPower = 1.3; // of the Hann shape
+// Largest gain of the filter, |A / A'| g' / g: 18 dB for formants, less where only the fundamental of
+// a kick lives. A nearly pure tone has a tall narrow envelope peak, and a tone that sweeps into the
+// place that peak was moved to would come out at the full height of the peak.
+constexpr double kMaxGain = 8.0, kMaxGainLow = 2.0;
+constexpr double kMaxGainHz = 330.0; // kMaxGain from here up, 12 dB per octave down to kMaxGainLow
 constexpr double kDcBlockHz = 10.0;
 // How much the warped axis stretches the lowest frequencies, per Hz of sample rate. With kOrder it
 // sets the longest lag of the model there: 36 x 6.27 / 48 kHz = 4.7 ms. Longer locks onto the
 // harmonics of a 110 Hz saw, shorter cannot cancel a narrow formant at 400 Hz.
 constexpr double kStretchPerHz = 6.2727 / 48000.0;
 constexpr double kLagWindowHz = 2.0;
-constexpr double kNoiseFloor = 3e-3;     // of the mean emphasised power
+constexpr double kNoiseFloor = 1e-2;     // of the mean emphasised power: how deep the model sees
 constexpr double kAbsoluteFloor = 1e-7;  // full scale: quieter input fades to an identity
 constexpr float kSilence = 1e-9f;        // peak of a window that counts as silence
 constexpr int kEnvelopePasses = 2; // refits with the valleys filled
@@ -142,6 +147,9 @@ void FormantShifter::prepare(double sampleRate, int /*maxBlock*/) {
         const double c = warpedCos(gridCos_[i], -l);
         omega_[i] = std::acos(c);
         gridWeight_[i] = shelfPower(c, emphasisB_, emphasisA_);
+        const double u = omega_[i] * sr_ / (2.0 * pi * kMaxGainHz);
+        const double cap = std::clamp(kMaxGain * u * u, kMaxGainLow, kMaxGain);
+        gridCap_[i] = cap * cap;
     }
     for (std::size_t k = 0; k <= kOrder; ++k) {
         const double u = 2.0 * pi * kLagWindowHz / sr_ * stretch * static_cast<double>(k);
@@ -170,7 +178,7 @@ void FormantShifter::reset() noexcept KM_REALTIME {
     to_ = Model{};
     x_ = Chain{};
     y_ = Chain{};
-    active_ = closing_ = false;
+    active_ = closing_ = steady_ = silent_ = false;
     quietFrames_ = 0;
     shift_ = shiftTarget_;
     shiftLeft_ = 0;
@@ -450,11 +458,13 @@ void FormantShifter::envelope(const GridRow& cosines, GridRow& out, std::array<d
     for (std::size_t i = 0; i <= kGrid; ++i) out[i] = std::max(c0 + cosines[i] * b[i] - a[i], least);
 }
 
-// P'(f) = P(f / ratio) on the grid, refitted: A' and the gain of the model whose A is in up_.
+// P'(f) = P(f / ratio) on the grid, at most the allowed gain above P(f), refitted: A' and the gain of the model whose A is in up_.
 void FormantShifter::warp(Model& model) noexcept {
     if (shift_ != mapShift_) updateMap();
-    envelope(mapCos_, filled_, work0_);
-    for (std::size_t i = 0; i <= kGrid; ++i) spectrum_[i] = error_ * mapWeight_[i] / filled_[i];
+    envelope(mapCos_, spectrum_, work0_);
+    envelope(gridCos_, filled_, work0_);
+    for (std::size_t i = 0; i <= kGrid; ++i)
+        spectrum_[i] = error_ * std::min(mapWeight_[i] / spectrum_[i], gridCap_[i] / filled_[i]);
     spectrum_[0] *= 0.5;
     spectrum_[kGrid] *= 0.5;
     cosineSums(spectrum_);
@@ -469,10 +479,12 @@ void FormantShifter::frame() noexcept {
     const bool flat = shift_ == 0.0f && shiftLeft_ == 0;
     if (mix_.settledAt(0.0f) || (closing_ && flat)) active_ = false;
     closing_ = false;
+    silent_ = false;
     if (!active_ && (mix_.settledAt(0.0f) || flat)) return;
 
     from_ = to_;
-    if (analyse(to_.zero) && shift_ != 0.0f) {
+    const bool sound = analyse(to_.zero);
+    if (sound && shift_ != 0.0f) {
         warp(to_);
     } else {
         to_.pole = to_.zero;
@@ -486,6 +498,10 @@ void FormantShifter::frame() noexcept {
         quietFrames_ = 0;
     }
     steady_ = from_.zero == to_.zero && from_.pole == to_.pole && from_.gain == to_.gain;
+    // Silence at both ends: the filter is an identity, and all the audio path reads until the next
+    // frame lies inside this silent window as long as the look-ahead covers a hop. Skip the filter.
+    silent_ = !sound && steady_ && latency_ >= hop_;
+    if (silent_) x_ = y_ = Chain{};
     quietFrames_ = flat ? quietFrames_ + 1 : 0;
     closing_ = quietFrames_ > kSettleFrames;
 }
@@ -585,7 +601,8 @@ void FormantShifter::process(float* data, std::size_t n) noexcept KM_REALTIME {
             input_[inputPos_] = input_[inputPos_ + window_] = static_cast<float>(v - blocker_);
             if (++inputPos_ == window_) inputPos_ = 0;
         }
-        filter(data, wet_.data(), m);
+        if (silent_) std::transform(data, data + m, wet_.data(), [](float v) noexcept { return flushTiny(v); });
+        else filter(data, wet_.data(), m);
         for (std::size_t i = 0; i < m; ++i) {
             const float mix = mix_.next();
             if (!active_ || mix == 0.0f) continue;

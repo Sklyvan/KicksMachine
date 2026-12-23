@@ -2345,3 +2345,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-507 Live formant adversarial bounds (P3-DSP-013)
 - **Decision:** outside the frozen gate, 26 cells (larger shifts and a kick): closer to the reference than dry in at least 20, never farther by more than 2.0 dB. Worst block 53.3 us, tracked formants within 2 semitones, mean at DC within 1e-3. Set before measuring.
+
+## D-508 Reference formant shifter: warped axis, valley filling and gain cap (P3-DSP-012)
+- **Decision:** the LPC models of D-501 live on a frequency-warped axis (polynomials of order 36 in a first-order allpass, warping chosen per sample rate). After the first fit, two passes fill the valleys below the model and fit again. The noise floor is 1e-2 of the mean emphasised power. The warped envelope is capped at 18 dB above the original one, falling to 6 dB below 165 Hz.
+- **Alternatives:** plain LPC (rejected: order 128 at 48 kHz still missed the -12 semitone rows, and the order grows with the rate); a floor of 1e-5 to 1e-4 (rejected: a tone that sweeps into its own moved peak came out at up to 19x).
+- **Why:** the LPC of a saw leans towards its strongest harmonics, a kick is nearly one sweeping tone, and the analysis has to resolve a formant 18 Hz wide at 400 Hz inside 15 ms of CPU.
+- **Known limit:** sweeps that start near 500 Hz still reach 8.4x the input peak at -3 and 7.1x at -7 semitones (150 random kicks); the acceptance kick reaches 2.3x.
+- **Revert:** with D-501.

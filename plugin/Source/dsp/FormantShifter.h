@@ -98,7 +98,7 @@ private:
     std::vector<float> taper_, re_, im_, re2_, im2_, cos_, sin_;
     std::vector<float> binWeight_, binFraction_;
     std::vector<std::uint16_t> binCell_;
-    GridRow omega_{}, gridCos_{}, gridWeight_{}, spectrum_{}, filled_{};
+    GridRow omega_{}, gridCos_{}, gridWeight_{}, gridCap_{}, spectrum_{}, filled_{};
     std::array<double, kGrid / 2 + 1> gridCos2_{};
     std::array<double, kGrid + 2> work0_{}, work1_{};
     std::array<double, kOrder + 1> lag_{}, r_{};
@@ -117,7 +117,7 @@ private:
     std::vector<float> wet_;
 
     std::size_t hopPos_ = 0;
-    bool active_ = false, closing_ = false, steady_ = false;
+    bool active_ = false, closing_ = false, steady_ = false, silent_ = false;
     int quietFrames_ = 0;
 
     float shiftTarget_ = 0.0f, shift_ = 0.0f, shiftStep_ = 0.0f;
