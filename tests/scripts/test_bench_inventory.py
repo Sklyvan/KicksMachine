@@ -69,7 +69,7 @@ TARGET = "BM_StaticEq"
 
 # "<return type> process...(" at the start of a line: a declaration, not a call.
 DECLARATION = re.compile(
-    r"^[ \t]*(?!return\b|else\b)(?:[\w:<>,&*\[\]]+[ \t&*]+)+process\w*[ \t]*\(",
+    r"^[ \t]*(?!return\b|else\b)[\w:<>,&*\[\]][\w:<>,&*\[\] \t]*[ \t&*]process\w*[ \t]*\(",
     re.MULTILINE,
 )
 NS = re.compile(r"ns_per_sample\s*[=:]?\s*([0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)")
