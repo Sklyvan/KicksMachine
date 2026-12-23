@@ -26,6 +26,7 @@
 //   then the entries render in order with one reused renderer; a failed entry is reported as
 //   "entries[i]: reason" and the others still render (exit 1). Last stdout line:
 //   "render_cli: batch rendered K of N".
+// --dsp-version prints KM_DSP_VERSION of this build and exits (P1-ENG-011, docs/DSP_VERSION.md).
 // Exit codes: 0 done, 1 runtime failure (unreadable preset, cannot write), 2 usage or invalid input.
 
 #include "engine/Json.h"
@@ -33,6 +34,7 @@
 #include "engine/KickVoice.h"
 #include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
+#include "engine/RenderKey.h"
 #include "engine/WavWriter.h"
 
 #include <algorithm>
@@ -183,7 +185,8 @@ void usage() {
                  "               --ceiling -12 to 0, --note 0 to 127 or C-1 to G9; at most 2^27 samples\n"
                  "       render_cli --batch list.json\n"
                  "       render_cli --param-schema schema.json\n"
-                 "       render_cli --param-attrs attrs.json [--attrs-since 1]\n");
+                 "       render_cli --param-attrs attrs.json [--attrs-since 1]\n"
+                 "       render_cli --dsp-version\n");
 }
 
 int refuse(const std::string& why) {
@@ -810,6 +813,10 @@ static int runMain(int argc, char** argv) {
     int renderFlags = 0; // flags that only make sense for a single render (not with --batch)
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
+        if (a == "--dsp-version") {
+            std::printf("%lld\n", static_cast<long long>(km::engine::kDspVersion));
+            return 0;
+        }
         const bool takesValue = a == "--out" || a == "--note" || a == "--seconds" || a == "--ceiling" || a == "--sr" || a == "--bpm" ||
                                 a == "--velocity" || a == "--preset" || a == "--param-schema" || a == "--param-attrs" ||
                                 a == "--attrs-since" || a == "--quality" || a == "--batch";
