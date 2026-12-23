@@ -37,6 +37,10 @@ Write-Step 'Plugin glue'
 & $VenvPython (Join-Path $RepoRoot 'scripts\check_plugin_glue.py')
 if ($LASTEXITCODE -ne 0) { $failed += 'plugin_glue' }
 
+Write-Step 'No network in plugin sources'
+& $VenvPython (Join-Path $RepoRoot 'scripts\check_no_network.py') --sources
+if ($LASTEXITCODE -ne 0) { $failed += 'no_network' }
+
 Write-Step 'pytest'
 & $VenvPython -m pytest -q (Join-Path $RepoRoot 'tools\kicklab\tests') (Join-Path $RepoRoot 'tests\scripts')
 if ($LASTEXITCODE -ne 0) { $failed += 'pytest' }
