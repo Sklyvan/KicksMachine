@@ -1,0 +1,183 @@
+"""P5-PLG-001 row 2 and P5-PLG-002 row 9: the glue checker, on planted trees and on the repository.
+
+Repository-relative paths only; no compiler, no network.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "check_plugin_glue.py"
+
+_spec = importlib.util.spec_from_file_location("check_plugin_glue", SCRIPT)
+assert _spec and _spec.loader
+glue = importlib.util.module_from_spec(_spec)
+sys.modules["check_plugin_glue"] = glue
+_spec.loader.exec_module(glue)
+
+HEADER = """#pragma once
+#include "engine/KickEngine.h"
+#include "engine/HostParams.h"
+#include <juce_audio_processors/juce_audio_processors.h>
+// Comments may say std::sin( and juce::dsp and #include "dsp/Shapers.h".
+class P final : public juce::AudioProcessor {
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+};
+"""
+
+SOURCE = """#include "plugin/PluginProcessor.h"
+#include "engine/ParamRegistry.h"
+#include "engine/Preset.h"
+
+P::P() { log_.push_back("outside processBlock, std::exp2 is fine in a string: std::sin("); }
+
+void P::prepareToPlay(double sampleRate, int maxBlock) {
+    engine_.prepare(sampleRate, maxBlock);
+    setLatencySamples(engine_.latencySamples());
+}
+
+void P::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+    juce::ScopedNoDenormals noDenormals;
+    double bpm = 0.0;
+    if (auto* head = getPlayHead()) bpm = head->getPosition()->getBpm().orFallback(0.0);
+    std::size_t count = 0;
+    for (const auto meta : midi) {
+        if (meta.numBytes != 3 || count >= events_.size()) continue;
+        events_[count++] = {meta.samplePosition, meta.data[0], meta.data[1], meta.data[2]};
+    }
+    engine_.processBlock(mono_.data(), size, values_.data(), bpm, events_.data(), count);
+}
+"""
+
+CMAKE = """juce_add_plugin(KicksMachine)
+# juce::juce_dsp was here
+target_link_libraries(KicksMachine PRIVATE km::engine juce::juce_audio_utils)
+"""
+
+
+def plant(
+    root: Path, header: str = HEADER, source: str = SOURCE, cmake: str = CMAKE
+) -> Path:
+    directory = root / "plugin" / "Source" / "plugin"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "PluginProcessor.h").write_text(header, encoding="utf-8")
+    (directory / "PluginProcessor.cpp").write_text(source, encoding="utf-8")
+    (root / "plugin" / "CMakeLists.txt").write_text(cmake, encoding="utf-8")
+    return root
+
+
+def in_block(line: str) -> str:
+    return SOURCE.replace(
+        "    double bpm = 0.0;\n", f"    double bpm = 0.0;\n    {line}\n"
+    )
+
+
+def test_a_conforming_glue_passes(tmp_path: Path) -> None:
+    assert glue.check(plant(tmp_path)) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '#include "dsp/TruePeak.h"',
+        "#include <dsp/Shapers.h>",
+        '#include "../dsp/Envelope.h"',
+        '#include "engine/KickVoice.h"',
+        "#include <engine/ReferenceRenderer.h>",
+        '#include "engine/KickRenderer.h"',
+        "#include <juce_dsp/juce_dsp.h>",
+        "float y = std::sin(x);",
+        "float y = std::tanh (x);",
+        "float y = sqrtf(x);",
+        "float y = ::pow(x, 2.0f);",
+        "auto y = 1.0 + std::exp(x) + std::log(x) + std::cos(x);",
+        "juce::dsp::Gain<float> gain;",
+        "void process(float* data, int n);",
+        "void process (const float *in);",
+    ],
+)
+def test_each_planted_line_fails(tmp_path: Path, line: str) -> None:
+    assert glue.check(plant(tmp_path, source=SOURCE + line + "\n"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "std::vector<float> temp(512);",
+        "notes.push_back(1);",
+        "mono_.resize(size);",
+        "auto* p = new float[16];",
+        "juce::MidiBuffer copy;",
+        "setLatencySamples(engine_.latencySamples());",
+        'juce::String name = "x";',
+        "const auto message = meta.getMessage();",
+        "if (auto* again = getPlayHead()) {}",
+    ],
+)
+def test_process_block_rules(tmp_path: Path, line: str) -> None:
+    assert glue.check(plant(tmp_path, source=in_block(line)))
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ("    juce::ScopedNoDenormals noDenormals;\n", ""),
+        ("    setLatencySamples(engine_.latencySamples());\n", ""),
+        ("meta.samplePosition", "0"),
+        ("meta.data[0], meta.data[1], meta.data[2]", "0x90, 29, 127"),
+        ("getPlayHead()", "nullptr"),
+    ],
+)
+def test_required_parts_of_process_block(
+    tmp_path: Path, before: str, after: str
+) -> None:
+    assert before in SOURCE
+    assert glue.check(plant(tmp_path, source=SOURCE.replace(before, after)))
+
+
+def test_glue_that_does_not_use_the_facade_fails(tmp_path: Path) -> None:
+    header = HEADER.replace('#include "engine/KickEngine.h"\n', "")
+    assert glue.check(plant(tmp_path, header=header))
+
+
+def test_linking_juce_dsp_fails(tmp_path: Path) -> None:
+    cmake = CMAKE + "target_link_libraries(KicksMachine PRIVATE juce::juce_dsp)\n"
+    assert glue.check(plant(tmp_path, cmake=cmake))
+
+
+def test_an_empty_tree_does_not_pass(tmp_path: Path) -> None:
+    assert glue.check(tmp_path)
+
+
+def test_exit_codes(tmp_path: Path) -> None:
+    good = plant(tmp_path / "good")
+    bad = plant(tmp_path / "bad", source=SOURCE + '#include "dsp/TruePeak.h"\n')
+
+    def run(root: Path) -> int:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(root)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        ).returncode
+
+    assert run(good) == 0
+    assert run(bad) == 1
+
+
+def test_the_repository_glue_passes() -> None:
+    assert glue.check(REPO) == []
+
+
+def test_the_test_script_runs_the_checker() -> None:
+    text = (REPO / "scripts" / "test.ps1").read_text(encoding="utf-8")
+    assert "check_plugin_glue.py" in text
+    assert "$failed += 'plugin_glue'" in text

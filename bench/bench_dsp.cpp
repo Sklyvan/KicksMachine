@@ -24,8 +24,11 @@
 #include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 #include "dsp/Waveshapers.h"
+#include "engine/HostParams.h"
+#include "engine/KickEngine.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
+#include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
 
 #include <benchmark/benchmark.h>
@@ -498,6 +501,84 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, kQLive, 0})->Args({48000, kQRef, 0})->Args({192000, kQLive, 0})->Args({192000, kQRef, 0})
     ->Args({48000, kQLive, 1})->Args({48000, kQRef, 1})->Args({192000, kQLive, 1})->Args({192000, kQRef, 1})
     ->Unit(benchmark::kMicrosecond);
+
+// The engine facade as a host drives it (P5-PLG-001): host values copied and compared, voice, limiter.
+// Arg: block size; budgets at 48 kHz: 133 us live and 1.33 us idle per 128 samples (BRIEF 9b).
+namespace {
+struct EngineRig {
+    km::engine::KickEngine engine;
+    std::array<float, km::engine::kMaxAutomatable> values{};
+    std::vector<float> buf;
+
+    /// Null when the fixture cannot be loaded; an empty name is the default kick.
+    static std::unique_ptr<EngineRig> make(const char* fixture, std::size_t block) {
+        auto rig = std::make_unique<EngineRig>();
+        km::engine::Preset preset;
+        if (*fixture != 0 &&
+            !km::engine::loadPresetFile(std::string(KM_PRESET_FIXTURE_DIR) + "/" + fixture + ".json", preset).ok)
+            return nullptr;
+        const auto list = km::engine::hostParams();
+        for (std::size_t i = 0; i < list.size(); ++i) rig->values[i] = preset.values.at(list[i].index);
+        rig->engine.publish(km::engine::EngineSnapshot{preset.values, preset.macros, preset.curves});
+        rig->engine.prepare(48000.0, 512);
+        rig->buf.resize(block);
+        return rig;
+    }
+    void block(bool note) {
+        const km::engine::MidiEvent on{0, 0x90, 29, 100};
+        engine.processBlock(buf.data(), buf.size(), values.data(), 150.0, &on, note ? 1 : 0);
+        benchmark::DoNotOptimize(buf.data());
+    }
+};
+} // namespace
+
+static void BM_EngineLiveBlock(benchmark::State& state, const char* fixture) {
+    const auto rig = EngineRig::make(fixture, static_cast<std::size_t>(state.range(0)));
+    if (!rig) return state.SkipWithError("fixture not found");
+    // The first 150 ms of the kick, again and again: every timed block sounds.
+    const auto blocks = static_cast<int>(7200 / state.range(0));
+    int i = 0;
+    for (auto _ : state) {
+        if (i++ % blocks == 0) {
+            state.PauseTiming();
+            rig->engine.reset();
+            rig->block(true);
+            state.ResumeTiming();
+        }
+        rig->block(false);
+    }
+}
+BENCHMARK_CAPTURE(BM_EngineLiveBlock, default_kick, "")->Arg(64)->Arg(128)->Unit(benchmark::kMicrosecond);
+BENCHMARK_CAPTURE(BM_EngineLiveBlock, heavy_drive_chain, "heavy_drive_chain")->Arg(64)->Arg(128)->Unit(benchmark::kMicrosecond);
+
+static void BM_EngineIdleBlock(benchmark::State& state) {
+    const auto rig = EngineRig::make("", 128);
+    if (!rig) return state.SkipWithError("fixture not found");
+    for (auto _ : state) rig->block(false);
+}
+BENCHMARK(BM_EngineIdleBlock);
+
+// A note-on that also brings a changed parameter: one setParams, the voice's note-on and 128 samples.
+static void BM_EngineNoteOnWithChange(benchmark::State& state) {
+    const auto rig = EngineRig::make("", 128);
+    if (!rig) return state.SkipWithError("fixture not found");
+    int i = 0;
+    for (auto _ : state) {
+        state.PauseTiming();
+        rig->engine.reset();
+        rig->values[0] = static_cast<float>(-(i++ % 2)); // master.gain
+        state.ResumeTiming();
+        rig->block(true);
+    }
+}
+BENCHMARK(BM_EngineNoteOnWithChange)->Unit(benchmark::kMicrosecond);
+
+static void BM_EnginePrepare(benchmark::State& state) {
+    km::engine::KickEngine engine;
+    for (auto _ : state) benchmark::DoNotOptimize(engine.prepare(static_cast<double>(state.range(0)), 512));
+}
+BENCHMARK(BM_EnginePrepare)->Arg(48000)->Arg(192000)->Unit(benchmark::kMillisecond);
+
 // Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
 // 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,
 // every layer held, so up to 13 repitched instances overlap, plus a second core during the 5 ms
@@ -3080,6 +3161,72 @@ static void BM_FormantShifterBlock(benchmark::State& state) {
     state.SetItemsProcessed(static_cast<int64_t>(us.size() * kBlock));
 }
 BENCHMARK(BM_FormantShifterBlock)->Iterations(1)->Unit(benchmark::kMillisecond);
+
+// ---- Block inventory (P3-PRF-001, D-513): time per sample of blocks whose other benchmarks cannot
+// give it. No time gate; 48 kHz, 128-sample blocks, the input copied in fresh every iteration.
+// MinTime keeps all of them together under 10 s in the micro run of CI (5 repetitions).
+
+// The bus band-limiter with items per second (BM_BusBandlimit has manual time and its own gate).
+static void BM_BusBandLimitBlock(benchmark::State& state) {
+    km::dsp::BusBandLimit filter;
+    filter.prepare(48000.0, 128);
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        filter.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_BusBandLimitBlock)->MinTime(0.1);
+
+// ADAA1 and ADAA2 tanh, drive 4, on a sine with exactly 3 periods per block (1125 Hz). BM_Adaa1Tanh
+// and BM_Adaa2Tanh shape their own output again, which ends in a constant and in silence.
+template <typename Shaper>
+static void BM_AdaaTanhBlock(benchmark::State& state) {
+    Shaper shaper;
+    shaper.prepare(48000.0, 128);
+    std::vector<float> in(128), buf(128);
+    for (std::size_t i = 0; i < in.size(); ++i)
+        in[i] = static_cast<float>(0.9 * std::sin(2.0 * std::numbers::pi * 3.0 * static_cast<double>(i) / 128.0));
+    for (auto _ : state) {
+        buf = in;
+        shaper.process(buf.data(), buf.size(), 4.0f);
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK_TEMPLATE(BM_AdaaTanhBlock, km::dsp::Adaa1<km::dsp::shape::Tanh>)->MinTime(0.1);
+BENCHMARK_TEMPLATE(BM_AdaaTanhBlock, km::dsp::Adaa2<km::dsp::shape::Tanh>)->MinTime(0.1);
+
+// The repitcher alone, per output sample, reading a sine from a table (32 periods in 4096 samples).
+// BM_Repitcher also times the std::sin of its source, once per input sample.
+// Args: semitones, quality (1 = live 32 taps, 3 = reference 64 taps).
+static void BM_RepitcherBlock(benchmark::State& state) {
+    km::dsp::Repitcher rp;
+    rp.setKernel(state.range(1) == 3 ? &km::dsp::SincKernel::reference() : &km::dsp::SincKernel::live());
+    rp.start(std::exp2(static_cast<double>(state.range(0)) / 12.0));
+    std::vector<float> table(4096), buf(128);
+    for (std::size_t i = 0; i < table.size(); ++i)
+        table[i] = static_cast<float>(0.9 * std::sin(2.0 * std::numbers::pi * 32.0 * static_cast<double>(i) / 4096.0));
+    std::size_t pos = 0;
+    auto src = [&table, &pos](float* d, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) {
+            d[i] = table[pos];
+            pos = (pos + 1) % 4096;
+        }
+    };
+    for (auto _ : state) {
+        rp.process(src, buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_RepitcherBlock)->Args({12, 1})->Args({24, 1})->Args({12, 3})->Args({24, 3})->MinTime(0.1);
 
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
