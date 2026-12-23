@@ -2506,7 +2506,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Context:** the normaliser needs the whole kick, so a live note cannot have it (D-415, P5-PLG-001). The cached render did have it: 31 dB between a miss and the hits after it on `normalise_boost`.
 - **Decision:** `KickEngine` clears the switch in the effective values once, after the macros and before the render key and the render job are made. A miss and a hit are equally loud, and both positions share one render. `ReferenceRenderer` and `render_cli` are unchanged, so no golden file and no DSP version moves.
 - **Not covered:** `out.targetLufs` stays in the key, so a change of it alone renders the same kick once more. Nothing in the plugin can change it.
-- **Revert:** the one line in `KickEngine::updateValues`; row 27 then fails.
+- **One definition:** `KickEngine::playedValues()` makes these values for the engine and for the `PresetLoader`, which compares them to find out which preset the engine holds. When each had its own version, a loaded preset with the switch on was not recognised, and a note during a preset load could mix two presets (final review; the loader cases now have the switch on).
+- **Revert:** the line in `KickEngine::playedValues`; row 27 then fails.
 
 ## D-538 The plugin owns one render thread per instance (P4-CCH-003, glue)
 - **Decision:** `KicksMachineProcessor` declares an `InstanceRenderThread` ahead of its `KickEngine` and hands it over, so the engine stops it before it is destroyed. `releaseResources()` calls `KickEngine::release()`: a deactivated plugin keeps no stored render, and is silent until `prepareToPlay()`. `engine()` gives the probe read access to the counters.

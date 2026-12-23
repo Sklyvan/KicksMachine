@@ -86,8 +86,12 @@ public:
     void release();
     /// Hands over internal parameters, macros and curves; taken at the start of the next block.
     void publish(const EngineSnapshot& snapshot) { handoff_.publish(snapshot); }
-    /// Both limiter stages; 0 before the first prepare() and after a failed one.
-    [[nodiscard]] int latencySamples() const noexcept { return latency_; }
+    /// Both limiter stages; 0 before the first prepare() and after a failed one. Any thread: the
+    /// PresetLoader asks on the audio thread.
+    [[nodiscard]] int latencySamples() const noexcept KM_REALTIME { return latency_.load(std::memory_order_relaxed); }
+    /// What a note plays when the engine holds these macros and base values: effectiveValues() of that
+    /// state. The macros applied, and out.normalise off (D-537).
+    static void playedValues(const MacroSet& macros, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME;
 
     /// Writes numSamples samples to mono. hostValues: hostParams().size() plain values in that order.
     /// bpm: the host tempo, NaN when the host gives none (the last one stays, 120 before any).
@@ -236,7 +240,8 @@ private:
     static_assert(std::atomic<bool>::is_always_lock_free);
     std::size_t gridPos_ = 0;  ///< samples since the last note-on, modulo KickVoice::kSubBlock
     std::size_t flushLeft_ = 0; ///< Flushing: samples until both stages hold only zeros
-    int latency_ = 0;
+    std::atomic<int> latency_{0};
+    static_assert(std::atomic<int>::is_always_lock_free);
     bool prepared_ = false;
     std::uint64_t setParamsCalls_ = 0;
     std::uint64_t droppedNoteOns_ = 0;

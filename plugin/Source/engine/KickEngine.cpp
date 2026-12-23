@@ -106,11 +106,15 @@ void KickEngine::updateValues(const float* hostValues) noexcept KM_REALTIME {
     if (!newSnapshot && !newHost) return;
     if (haveHostValues_)
         for (std::size_t i = 0; i < hostCount_; ++i) base_.setAt(hostIndex_[i], hostValues_[i]);
-    applyMacros(macros_, base_, effective_);
+    playedValues(macros_, base_, effective_);
+    pendingParams_ = true;
+}
+
+void KickEngine::playedValues(const MacroSet& macros, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME {
+    applyMacros(macros, base, effective);
     // The normaliser needs the whole kick, so a live note cannot have it. Off for the key and the job as
     // well: a hit is as loud as the miss before it, and both positions share one render (D-537).
-    effective_.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 0.0f);
-    pendingParams_ = true;
+    effective.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 0.0f);
 }
 
 std::size_t KickEngine::collectNotes(const MidiEvent* events, std::size_t numEvents,
@@ -423,7 +427,7 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
             gridPos_ = (gridPos_ + take) % kGrid;
             if (gridPos_ == 0 && !anySourceActive()) {
                 setState(State::Flushing);
-                flushLeft_ = static_cast<std::size_t>(latency_);
+                flushLeft_ = static_cast<std::size_t>(latencySamples());
             }
         } else {
             flushLeft_ -= take;

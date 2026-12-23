@@ -353,6 +353,12 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
 - The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
 
+## CLOSED the glue of cached playback (P4-CCH-003, Amendment 3)
+- **Closed 2026-12-23 (D-538):** the plugin hands an `InstanceRenderThread` to its engine, and `km_plugin_probe --cache` proves the hits. The idle cost it asked to measure first is the entry of its own below.
+
+## CLOSED The loudness normaliser made a hit louder than its miss
+- **Closed 2026-12-23 (D-537):** the engine plays as if the switch were off, live and cached.
+
 ## OPEN The memory of a whole plugin instance is near its budget at 192 kHz (P4-CCH-003, budget 64 MB)
 - **What:** measured on Linux with a cache full of the longest cacheable kicks (2.37 s): largest reading 60.4 MB with the editor closed and 62.7 MB with it open and drawn. The readings are samples, not the worst order of events: the engine alone reaches 62.5 MB in row 26, which forces that order. With the rest of the processor (0.3 MB) and the drawn editor (4.1 MB) the sum is 66.9 MB, 2.9 over the budget.
 - **Parts of the 66.9 MB:** cache 23.1, renderer of the worker 22.7 and its output 1.8, engine 11.8, two entries between queues 3.6 (measured together 62.5), editor 1.7 open and 2.4 more once drawn, processor 0.3. Not counted: about 8 MB that JUCE keeps once per process after the first drawing.
