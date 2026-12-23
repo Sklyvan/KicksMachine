@@ -91,7 +91,8 @@
 namespace km::engine {
 
 /// Playback runaway guard (linear, +24 dBFS) applied by KickVoice::process(). Legal settings peak
-/// near +12 dBFS (master.gain +12 dB over a 0 dB bus ceiling); this only catches broken states.
+/// near +12 dBFS (master.gain +12 dB over a 0 dB bus ceiling) plus the clipper decimator's overshoot
+/// of that ceiling (up to 1.52 x on the test corpus, D-441); this only catches broken states.
 inline constexpr float kSafetyCeiling = 16.0f;
 
 class KickVoice {
@@ -293,6 +294,8 @@ private:
     ParamValues params_;
     CurveSet curves_{};  ///< drawn curves (not yet carried by setParams; the default set)
     GraphDesc desc_{};   ///< describeGraph(params_), for the next note-on
+    /// Bounds of the bells setParams has seen (D-417): a pure function's cache, so reset() keeps it.
+    BellBoundCache bellBounds_{};
     double sampleRate_ = 48000.0;
     double bpm_ = 150.0;
     dsp::RenderQuality quality_ = dsp::RenderQuality::Live;

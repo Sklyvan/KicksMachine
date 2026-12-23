@@ -140,7 +140,7 @@ void KickVoice::reset() noexcept KM_REALTIME {
 
 void KickVoice::setParams(const ParamValues& values) noexcept KM_REALTIME {
     params_.assignQuantised(values);
-    desc_ = describeGraph(params_, curves_);
+    desc_ = describeGraph(params_, curves_, bellBounds_);
 }
 
 void KickVoice::setTempo(double bpm) noexcept KM_REALTIME { bpm_ = quantiseBpm(bpm); }
@@ -609,8 +609,13 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
         for (std::size_t i = 0; i < n; ++i) pk = std::max(pk, std::abs(out[i]));
         graphLoud = pk > kGraphHoldFloor;
     }
-    // DC blocker before the final clipper (BRIEF 6.3): the clipper then bounds the output to the
-    // ceiling. The band-limit between them keeps the oversampler's transition band empty (D-310).
+    // DC blocker before the final clipper (BRIEF 6.3): after it, it would lift the clipped output by
+    // up to 2x. The clipper bounds the output to its ceiling only at the oversampled rate and for
+    // content slower than the decimator's band: the decimator takes out the harmonics above the base
+    // band, so clipped wide-band onsets leave it above the ceiling (up to 1.52 x live, D-441), and
+    // the limiter of D-421, outside the voice, bounds them. DC the clipper itself makes from even
+    // harmonics is not removed here (D-440, BLOCKERS P4-ENG-001). The band-limit between blocker and
+    // clipper keeps the oversampler's transition band empty (D-310).
     c.dc.process(out, n);
     if (c.clipOn) {
         c.band.process(out, n);
