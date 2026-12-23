@@ -25,7 +25,7 @@ void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, Rende
     put(dspVersion);
     put(kParamSchemaVersion);
     put(ctx.note);
-    put(std::llround(ctx.sampleRate * 1000.0));
+    put(sampleRateKeyWord(ctx.sampleRate));
     put(qualityKeyWord(ctx.quality));
     put(velocityAffectsTimbre(effective) ? velocityBucket(ctx.velocity, effective.getInt(pid::kVelBuckets)) : -1);
     put(usesTempo(effective) ? bpmKeyWord(ctx.bpm) : -1);

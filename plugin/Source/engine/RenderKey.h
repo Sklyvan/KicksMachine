@@ -16,6 +16,7 @@
 #include "engine/ParamValues.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -54,6 +55,21 @@ struct RenderKey {
         return true;
     }
 };
+
+/// Sample rate resolution of the render cache key: 1/1000 Hz. The reference renderer prepares at
+/// exactly quantiseSampleRate() and the key hashes exactly sampleRateKeyWord(), so two rates that
+/// share a key always render bit-identically (D-069, as quantiseBpm and bpmKeyWord do for the tempo).
+inline constexpr double kSampleRateResolution = 1000.0;
+
+/// Integer key word for a sample rate (mHz).
+inline std::int64_t sampleRateKeyWord(double sampleRate) noexcept KM_REALTIME {
+    return std::llround(sampleRate * kSampleRateResolution);
+}
+
+/// The rate rendered for that word; a whole number of Hz comes back as the same double. Finite rates only.
+inline double quantiseSampleRate(double sampleRate) noexcept KM_REALTIME {
+    return static_cast<double>(sampleRateKeyWord(sampleRate)) / kSampleRateResolution;
+}
 
 /// The key word for a render quality: fixed codes, independent of the enum's numeric values
 /// (Eco 0, Live 1, LiveHq 2, Reference 3).

@@ -41,7 +41,7 @@ struct RenderRequest {
     int note = 41;               ///< MIDI note, clamped to 0..127
     int velocity = 127;          ///< clamped to 1..127
     double bpm = 150.0;          ///< host tempo; clampBpm (20..999, NaN gives 120), then quantised like the key
-    double sampleRate = 48000.0; ///< 44100 to 384000 (D-257), else render() returns false
+    double sampleRate = 48000.0; ///< 44100 to 384000 (D-257), else render() returns false; rounded to mHz like the key
 };
 
 struct RenderOptions {
@@ -86,7 +86,8 @@ public:
     void prepare(double sampleRate);
 
     /// Renders one kick, mono float32, into `out` (resized to the kick's length, capacity reused).
-    /// `effective` are the parameters after macros. Returns false, with `out` empty and the report
+    /// `effective` are the parameters after macros, rendered at their display steps (D-069), so an
+    /// equal render key means equal bytes for the same options. Returns false, with `out` empty and the report
     /// reset, when the sample rate is not finite or outside 44100 to 384000 (D-257). Same inputs give the same
     /// bytes, for any options.blockSize and for a fresh or a reused renderer.
     bool render(const ParamValues& effective, const RenderRequest& request, std::vector<float>& out,
