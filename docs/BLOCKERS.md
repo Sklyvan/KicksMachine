@@ -388,9 +388,7 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **To do (before P6 ships more than about 100 presets):** measure on the reference machine; if it is over there too, make the number parsing in `engine/Json.cpp` cheaper and index the keys while parsing, with bit-identical values.
 - **Close when:** 200 presets are at most 50 ms on the reference machine.
 
-## OPEN P5-PRV-001 the macOS plugin is expected to link WebKit (row 8)
-- **What:** JUCE's module `juce_gui_extra`, which `juce_audio_utils` pulls in, names `WebKit` in its `OSXFrameworks`, and JUCE's CMake code passes `-framework WebKit` to the linker whatever `JUCE_WEB_BROWSER` says. The Apple linker keeps a framework named that way in the import list even when nothing uses it. The contract denies `WebKit`, so `no_network_binaries` and the step of `ci.yml` should fail in the macOS build. Read in the pinned sources, not seen in a run.
-- **When it shows:** pull requests build Windows only, so first on `main`, in the nightly run, or in a manual run of `ci.yml` on the branch. Do the manual run before the merge.
-- **To do (plugin-engineer, build files only):** take `-framework WebKit` out of the interface link libraries of `juce_gui_extra` (as `cmake/JuceWithoutNetwork.cmake` does for the sources), or link the plugin with `-Wl,-dead_strip_dylibs`. No allowlist entry (contract, "No way around it").
-- **Fixed, not yet proven:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
-- **Close when:** the macOS build of `ci.yml` is green with the step "No network code in the built binaries".
+## CLOSED P5-PRV-001 the macOS plugin is expected to link WebKit (row 8)
+- **What it was:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says.
+- **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
+- **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.

@@ -24,6 +24,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -240,14 +241,31 @@ void randomise(KicksMachineProcessor& p, juce::Random& random) {
     for (auto* parameter : p.getParameters()) parameter->setValueNotifyingHost(random.nextFloat());
 }
 
+/// Of normalised values; 1, the largest there is, for lists of different lengths and for a value that is
+/// not finite (std::max alone would pass over a NaN).
 double largestError(const Values& a, const Values& b) {
-    double e = a.size() == b.size() ? 0.0 : 1.0;
-    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
-        e = std::max(e, std::abs(static_cast<double>(a[i]) - static_cast<double>(b[i])));
+    if (a.size() != b.size()) return 1.0;
+    double e = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const double d = std::abs(static_cast<double>(a[i]) - static_cast<double>(b[i]));
+        if (!std::isfinite(d)) return 1.0;
+        e = std::max(e, d);
+    }
     return e;
 }
 
+/// The comparison every check below rests on can fail, wherever the bad value stands.
+void checkLargestError() {
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    const Values good{0.0f, 0.5f, 1.0f};
+    for (const Values& bad : {Values{nan, 0.5f, 1.0f}, Values{0.0f, nan, 1.0f}, Values{0.0f, 0.5f, inf}, Values{0.0f, 0.5f}})
+        if (!(largestError(good, bad) > 0.5) || !(largestError(bad, good) > 0.5))
+            throw std::runtime_error("the probe's comparison passes over a bad value");
+    if (largestError(good, good) > 0.0) throw std::runtime_error("the probe's comparison finds a difference in equal lists");
+}
+
 int runStateRoundtrip() {
+    checkLargestError();
     juce::Random random(20261222);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
@@ -400,7 +418,66 @@ Values kickAfterUndo(bool blocksInBetween) {
     return playKick(*processor, static_cast<int>(kSampleRate));
 }
 
+/// Follows one parameter: a host records a change only when it lies inside a gesture.
+struct GestureWatch final : juce::AudioProcessorParameter::Listener {
+    void parameterValueChanged(int, float) override { ++(open ? inside : outside); }
+    void parameterGestureChanged(int, bool starting) override {
+        balanced = balanced && open != starting;
+        open = starting;
+        gestures += starting ? 1 : 0;
+    }
+    bool open = false, balanced = true;
+    int inside = 0, outside = 0, gestures = 0;
+};
+
+/// A load changes each host parameter in one gesture of its own and leaves the others alone (D-521).
+void checkLoadGestures() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    const auto& parameters = processor->getParameters();
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        std::vector<GestureWatch> watches(static_cast<std::size_t>(parameters.size()));
+        const Values before = valuesOf(*processor);
+        for (int i = 0; i < parameters.size(); ++i) parameters[i]->addListener(&watches[static_cast<std::size_t>(i)]);
+        const bool loaded = processor->loadPreset(entry.id);
+        for (int i = 0; i < parameters.size(); ++i) parameters[i]->removeListener(&watches[static_cast<std::size_t>(i)]);
+        const Values after = valuesOf(*processor);
+        bool right = loaded;
+        int changed = 0;
+        for (std::size_t i = 0; i < watches.size(); ++i) {
+            const auto& w = watches[i];
+            const int want = juce::exactlyEqual(before[i], after[i]) ? 0 : 1;
+            changed += want;
+            right = right && w.balanced && !w.open && w.outside == 0 && w.inside == want && w.gestures == want;
+        }
+        // Init comes first and finds its own values.
+        if (!right || (changed == 0) != (entry.id == km::engine::kInitPresetId))
+            throw std::runtime_error("a load does not write the host parameters in gestures: " + entry.id);
+    }
+}
+
+/// Restoring a state keeps the loaded preset: its name, its internal parameters and its macros (D-525).
+void checkRestoreKeepsPreset() {
+    constexpr int kHit = static_cast<int>(kSampleRate);
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    prepare(*processor);
+    if (!processor->loadPreset("zaag_01")) throw std::runtime_error("the preset to keep does not load");
+    const Values hit = playKick(*processor, kHit);
+    juce::MemoryBlock state;
+    processor->getStateInformation(state);
+    processor->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    if (processor->session().current().id != "zaag_01") throw std::runtime_error("a state restore changes the current preset");
+    if (playKick(*processor, kHit) != hit) throw std::runtime_error("a state restore drops the loaded preset's snapshot");
+    // The same state without the preset sounds different, or the line above proves nothing.
+    const auto fresh = std::make_unique<KicksMachineProcessor>();
+    prepare(*fresh);
+    fresh->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    if (fresh->session().current().id != km::engine::kInitPresetId || playKick(*fresh, kHit) == hit)
+        throw std::runtime_error("the restore check cannot tell the preset from Init");
+}
+
 int runPresets() {
+    checkLoadGestures();
+    checkRestoreKeepsPreset();
     juce::Random random(20261223);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
@@ -692,6 +769,7 @@ int runEditor() {
                              std::abs(knob.getValue() - static_cast<double>(parameter.getValue())) < 1e-6;
     const bool changesSound = cachedKick(processor, kHit) != firstHit;
     editor.reset();
+    if (processor.onPresetChanged) throw std::runtime_error("a closed editor is still called at a preset change");
 
     const Cycles cycles = openAndClose(processor, 50);
     std::cout << juce::JSON::toString(object({{"mode", "editor"},

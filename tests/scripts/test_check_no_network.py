@@ -204,7 +204,31 @@ def test_the_repository_sources_pass() -> None:
 PE_MAGIC = b"MZ" + bytes(0x3A) + (0x40).to_bytes(4, "little") + b"PE\0\0" + bytes(64)
 ELF_MAGIC = b"\x7fELF\x02\x01\x01" + bytes(64)
 MACHO_MAGIC = b"\xcf\xfa\xed\xfe" + bytes(64)
-UNIVERSAL_MAGIC = b"\xca\xfe\xba\xbe\x00\x00\x00\x02" + bytes(64)
+CPU = {"x86_64": (0x01000007, 3), "arm64": (0x0100000C, 0), "arm64e": (0x0100000C, 2)}
+
+
+def thin(arch: str, order: str = "little") -> bytes:
+    magic = b"\xcf\xfa\xed\xfe" if order == "little" else b"\xfe\xed\xfa\xcf"
+    return magic + b"".join(n.to_bytes(4, order) for n in CPU[arch]) + bytes(52)
+
+
+def universal(parts: list[tuple[str, bytes]], wide: bool = False) -> bytes:
+    """A universal Mach-O file of (architecture, thin file), as lipo writes it."""
+    size = 8 if wide else 4
+    head = (b"\xca\xfe\xba\xbf" if wide else b"\xca\xfe\xba\xbe") + len(parts).to_bytes(
+        4, "big"
+    )
+    body, start = b"", 4096
+    for arch, data in parts:
+        head += b"".join(n.to_bytes(4, "big") for n in CPU[arch])
+        head += (start + len(body)).to_bytes(size, "big")
+        head += len(data).to_bytes(size, "big") + (12).to_bytes(4, "big")
+        head += bytes(4) if wide else b""
+        body += data + bytes(-len(data) % 4096)
+    return head.ljust(start, b"\0") + body
+
+
+UNIVERSAL_MAGIC = universal([(a, thin(a)) for a in ("x86_64", "arm64")])
 
 
 def fake_tool(folder: Path, name: str, listing: str, code: int = 0) -> str:
@@ -525,6 +549,199 @@ def test_a_universal_binary_is_read_per_architecture(tmp_path: Path, capsys) -> 
     assert code == 0, out
     code, out = macho(tmp_path, capsys, otool, nm + "_socket\n", UNIVERSAL_MAGIC)
     assert code == 1, out
+
+
+def universal_run(
+    tmp_path: Path, capsys, data: bytes, extra: dict[tuple[str, str], str]
+) -> tuple[int, str, set[tuple[str, str]]]:
+    """The checker with tools that read the file they are given, as the real ones do when they ignore
+    or lack an architecture option: a thin file gives its own listing plus ``extra[tool, arch]``, a
+    universal file gives the first architecture only. Also returns what each tool was asked to read."""
+    path = tmp_path / "plug"
+    path.write_bytes(data)
+    asked: set[tuple[str, str]] = set()
+    names = {thin(a)[:12]: a for a in CPU} | {thin(a, "big")[:12]: a for a in CPU}
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        given = Path(command[-1]).read_bytes()
+        start = 4096 if given[:3] == b"\xca\xfe\xba" else 0
+        arch = names[given[start : start + 12]]
+        asked.add((command[0], arch if start == 0 else "universal"))
+        text = {"otool": OTOOL, "nm": NM_MAC}[command[0]]
+        text += extra.get((command[0], arch), "")
+        return subprocess.CompletedProcess(command, 0, text.encode("utf-8"), b"")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            net.shutil, "which", lambda n: n if n in ("otool", "nm") else None
+        )
+        patch.setattr(net.subprocess, "run", run)
+        code = net.main(["--binary", str(path)])
+    out = capsys.readouterr().out
+    assert str(tmp_path) not in out, "a full path was printed"
+    return code, out, asked
+
+
+@pytest.mark.parametrize("wide", [False, True], ids=["fat", "fat64"])
+def test_every_architecture_is_given_to_both_tools(
+    tmp_path: Path, capsys, wide: bool
+) -> None:
+    archs = ("x86_64", "arm64", "arm64e")
+    data = universal([(a, thin(a)) for a in archs], wide)
+    code, out, asked = universal_run(tmp_path, capsys, data, {})
+    assert code == 0, out
+    assert asked == {(tool, a) for tool in ("otool", "nm") for a in archs}
+    for a in archs:
+        assert f"plug (Mach-O, {a}) libraries: " in out
+
+
+@pytest.mark.parametrize("bad", ["x86_64", "arm64"])
+@pytest.mark.parametrize(
+    "tool, line, reason",
+    [
+        ("nm", "_socket\n", "imports the call socket"),
+        ("nm", "_OBJC_CLASS_$_NSURLSession\n", "imports the call"),
+        (
+            "otool",
+            "\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit (x)\n",
+            "imports the library WebKit",
+        ),
+    ],
+)
+@pytest.mark.parametrize("first", ["x86_64", "arm64"])
+def test_a_network_import_in_one_half_is_found(
+    tmp_path: Path, capsys, bad: str, tool: str, line: str, reason: str, first: str
+) -> None:
+    second = "arm64" if first == "x86_64" else "x86_64"
+    data = universal([(a, thin(a)) for a in (first, second)])
+    code, out, _ = universal_run(tmp_path, capsys, data, {(tool, bad): line})
+    assert code == 1, out
+    found = [x for x in out.splitlines() if reason in x]
+    assert found and all(f"({bad})" in x for x in found), out
+
+
+GOOD = [(a, thin(a)) for a in ("x86_64", "arm64")]
+
+
+def hidden(wide: bool = False) -> bytes:
+    """Two parts, of which the table counts one."""
+    data = universal(GOOD, wide)
+    return data[:4] + (1).to_bytes(4, "big") + data[8:]
+
+
+def test_a_part_that_cannot_be_written_is_not_a_pass(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Full:
+        def __enter__(self) -> str:
+            return str(tmp_path / "missing")
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    monkeypatch.setattr(net.tempfile, "TemporaryDirectory", Full)
+    code, out, _ = universal_run(tmp_path, capsys, universal(GOOD), {})
+    assert code == 2, out
+
+
+@pytest.mark.parametrize("halves", [("x86_64",), ("arm64",), ("x86_64", "arm64")])
+def test_the_control_must_be_refused_in_every_architecture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, halves: tuple[str, ...]
+) -> None:
+    curl = tmp_path / "curl"
+    curl.write_bytes(universal(GOOD))
+    reasons = [f"curl: imports the library libcurl.4.dylib ({a})" for a in halves]
+    monkeypatch.setattr(net, "control_binary", lambda: (curl, "libcurl"))
+    monkeypatch.setattr(net, "check_binary", lambda *_: ([], reasons))
+    assert bool(net.check_control({})) == (len(halves) < 2)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        universal(GOOD)[:4100],  # the first part is cut off
+        universal(GOOD)[:-4090],  # the second part is cut off
+        hidden(),  # an arm64 entry after the counted ones (lipo -hideARM64)
+        hidden(wide=True),
+        universal(GOOD)[:20],  # the table is cut off
+        universal([GOOD[0], ("arm64", b"?" * 64)]),  # not a Mach-O file
+        universal([GOOD[0], ("arm64", thin("x86_64"))]),  # the table names another one
+        universal([GOOD[0], GOOD[0]]),  # one architecture twice
+        universal([GOOD[0], ("arm64", b"")]),
+        universal([GOOD[0], ("arm64", universal(GOOD))]),  # nested
+    ],
+    ids=[
+        "cut",
+        "cut second",
+        "hidden",
+        "hidden64",
+        "cut table",
+        "foreign",
+        "mislabelled",
+        "twice",
+        "empty",
+        "nested",
+    ],
+)
+def test_a_universal_file_that_cannot_be_read_whole_is_not_a_pass(
+    tmp_path: Path, capsys, data: bytes
+) -> None:
+    code, out, _ = universal_run(tmp_path, capsys, data, {})
+    assert code == 2, out
+
+
+def llvm(name: str) -> str | None:
+    folders = sorted(Path("/usr/lib").glob("llvm-*/bin"), reverse=True)
+    path = os.pathsep.join([os.environ.get("PATH", ""), *map(str, folders)])
+    return shutil.which(name, path=path)
+
+
+LLVM = {n: llvm(n) for n in ("clang", "ld64.lld", "llvm-otool", "llvm-nm")}
+
+
+@pytest.mark.skipif(not all(LLVM.values()), reason="needs clang, lld and llvm tools")
+@pytest.mark.parametrize("bad", ["x86_64", "arm64", None])
+def test_real_universal_libraries(tmp_path: Path, capsys, bad: str | None) -> None:
+    """Built and listed by LLVM: socket() in one half only, or in none."""
+    (tmp_path / "system.tbd").write_text(
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
+        "install-name: /usr/lib/libSystem.B.dylib\nexports:\n"
+        "  - targets: [ x86_64-macos, arm64-macos ]\n"
+        "    symbols: [ _malloc, _socket, dyld_stub_binder ]\n...\n",
+        encoding="utf-8",
+    )
+    parts = []
+    for arch in ("x86_64", "arm64"):
+        call = "socket(1, 1, 0);" if arch == bad else ""
+        (tmp_path / "f.c").write_text(
+            "int socket(int, int, int); void* malloc(unsigned long);\n"
+            f"void* f(void) {{ {call} return malloc(4); }}\n",
+            encoding="utf-8",
+        )
+        for tool, options in (
+            ("clang", f"-target {arch}-apple-macos11 -c f.c -o f.o"),
+            (
+                "ld64.lld",
+                f"-dylib -arch {arch} -platform_version macos 11 11"
+                + " -install_name /x/f.dylib -o f.dylib f.o system.tbd",
+            ),
+        ):
+            done = subprocess.run(
+                [str(LLVM[tool]), *options.split()],
+                cwd=tmp_path,
+                capture_output=True,
+                check=False,
+            )
+            assert done.returncode == 0, done.stderr
+        parts.append((arch, (tmp_path / "f.dylib").read_bytes()))
+    path = tmp_path / "plug.dylib"
+    path.write_bytes(universal(parts))
+    tools = ["--tool", str(LLVM["llvm-otool"]), "--tool", str(LLVM["llvm-nm"])]
+    code = net.main(["--binary", str(path), *tools])
+    out = capsys.readouterr().out
+    assert code == (1 if bad else 0), out
+    if bad:
+        assert f"plug.dylib: imports the call socket ({bad})" in out
 
 
 # ELF: readelf -d -W and nm -D -u.

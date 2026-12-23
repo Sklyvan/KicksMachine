@@ -63,6 +63,7 @@ jobs:
         shell: bash
         run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
       - name: pluginval (strictness 10)
+        # With the GUI tests, as in ci.yml.
         shell: bash
         run: |
           case "${{ runner.os }}" in
@@ -74,7 +75,7 @@ jobs:
             Windows) 7z x -y pv.zip > /dev/null ;;
             *) unzip -q -o pv.zip ;;
           esac
-          "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
+          "$bin" --strictness-level 10 --validate-in-process --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
 
       - name: No network code in the released plugin (P5-PRV-001)
         shell: bash

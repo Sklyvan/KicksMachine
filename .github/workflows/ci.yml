@@ -151,6 +151,8 @@ jobs:
         run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
       - name: pluginval (strictness 10)
         # The explicit bash shell sets pipefail, so a pluginval failure survives the tee.
+        # The GUI tests run on both systems (the plugin has a real editor). The hosted macOS images
+        # log the runner user into a desktop session (actions/runner-images, configure-autologin.sh).
         shell: bash
         run: |
           mkdir -p plugin-checks
@@ -163,7 +165,7 @@ jobs:
             Windows) 7z x -y pv.zip > /dev/null ;;
             *) unzip -q -o pv.zip ;;
           esac
-          "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
+          "$bin" --strictness-level 10 --validate-in-process --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
       - name: Plugin probe, parameter list (P5-PAR-001 row 1, P5-PLG-001 row 9)
         shell: bash
         run: |

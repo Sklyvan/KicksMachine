@@ -27,8 +27,14 @@
       "targets": [
         {
           "param": "shpA.drive",
-          "from": 6,
-          "to": 16.5,
+          "from": 0,
+          "to": 18,
+          "curve": 0
+        },
+        {
+          "param": "busClip.drive",
+          "from": 2.5,
+          "to": 15,
           "curve": 0
         }
       ]
@@ -63,6 +69,12 @@
           "param": "eq01.gain",
           "from": 0,
           "to": 5.5,
+          "curve": 0
+        },
+        {
+          "param": "eq09.gain",
+          "from": 0,
+          "to": 5.5020633,
           "curve": 0
         }
       ]

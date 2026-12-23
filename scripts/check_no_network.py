@@ -11,7 +11,8 @@
 ``--binary PATH... [--tool PATH]... [--control]``
     A path is a binary or a bundle (``.vst3``, ``.app``), of which every binary is checked.
     The file's own magic decides which listing is read: PE ``dumpbin /imports`` (``objdump -p`` when
-    dumpbin is not there), Mach-O ``otool -L`` and ``nm -u``, ELF ``readelf -d -W`` and ``nm -D -u``.
+    dumpbin is not there), Mach-O ``otool -L`` and ``nm -u`` on
+    each architecture of the file, ELF ``readelf -d -W`` and ``nm -D -u``.
     A tool given by path or name is used for its kind, and its absence is an error; the others come
     from PATH.
     ``--control`` also checks the system's own curl, which does use the network: the run fails unless
@@ -44,6 +45,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -140,6 +142,12 @@ MACHO_FAT = {
     b"\xca\xfe\xba\xbf": "big",
     b"\xbe\xba\xfe\xca": "little",
     b"\xbf\xba\xfe\xca": "little",
+}
+MACHO_ARCHITECTURES = {
+    (0x01000007, 3): "x86_64",
+    (0x01000007, 8): "x86_64h",
+    (0x0100000C, 0): "arm64",
+    (0x0100000C, 2): "arm64e",
 }
 MACHO_IN_STRING = re.compile(r"[\w./@+-]+\.(?:framework(?:/[\w./-]*)?|dylib)")
 MACHO_CLASS_NAMES = frozenset({"NSURLSession", "NSURLConnection"})
@@ -281,6 +289,48 @@ def file_format(data: bytes) -> str | None:
     if order and 0 < int.from_bytes(data[4:8], order) < 30:
         return "Mach-O"
     return None
+
+
+def macho_architecture(cpu: int, subtype: int) -> str:
+    subtype &= 0x00FFFFFF  # the high byte holds feature flags
+    return MACHO_ARCHITECTURES.get((cpu, subtype), f"cpu {cpu:#x}/{subtype}")
+
+
+def macho_slices(data: bytes) -> list[tuple[str, bytes]]:
+    """(architecture, thin file) of each part of a universal Mach-O file, read from its own table: by
+    default the listing tools show one architecture, and LLVM's otool ignores "-arch all"."""
+    order = MACHO_FAT[data[:4]]
+    size = 8 if data[:4] in (b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca") else 4
+    entry = 32 if size == 8 else 20
+    count = int.from_bytes(data[4:8], order)
+    table = 8 + count * entry
+    if len(data) < table:
+        raise CheckError("the architecture table is cut off")
+    out: dict[str, bytes] = {}
+    first = len(data)
+    for at in range(8, table, entry):
+        cpu, subtype = (
+            int.from_bytes(data[at + i : at + i + 4], order) for i in (0, 4)
+        )
+        start, length = (
+            int.from_bytes(data[at + i : at + i + size], order) for i in (8, 8 + size)
+        )
+        name = macho_architecture(cpu, subtype)
+        part = data[start : start + length]
+        if start < table or len(part) != length or part[:4] not in MACHO_THIN:
+            raise CheckError(f"the part for {name} is not a whole Mach-O file")
+        own = "little" if part[:1] in (b"\xce", b"\xcf") else "big"
+        header = (int.from_bytes(part[i : i + 4], own) for i in (4, 8))
+        if macho_architecture(*header) != name:
+            raise CheckError(f"the part for {name} holds another architecture")
+        if name in out:
+            raise CheckError(f"the architecture {name} is there twice")
+        out[name] = part
+        first = min(first, start)
+    # An arm64 entry can follow the counted ones (lipo -hideARM64).
+    if data[table:first].strip(b"\0"):
+        raise CheckError("there is data between the architecture table and the parts")
+    return list(out.items())
 
 
 def tool_kind(path: str) -> str | None:
@@ -460,12 +510,62 @@ def check_control(given: dict[str, str]) -> list[str]:
     _, found = check_binary(path.name, path, given)
     wanted = f"{path.name}: imports the library {library}".lower()
     reasons = [line for line in found if line.lower().startswith(wanted)]
-    if not reasons:
+    data = path.read_bytes()
+    archs = [a for a, _ in macho_slices(data)] if data[:4] in MACHO_FAT else [""]
+    if not all(any(r.endswith(f"({a})") or not a for r in reasons) for a in archs):
         return [
             f"control: {path.name} was not refused for {library}: the check is blind"
         ]
     print(f"control: {reasons[0]} (refused, as it must be)")
     return []
+
+
+def macho_imports(path: Path, given: dict[str, str]) -> tuple[list[str], list[str]]:
+    """(libraries, calls) of a Mach-O file with one architecture."""
+    kind, tool = locate(given, ("otool", "otool"), ("otool", "llvm-otool"))
+    libraries = macho_libraries(listing(kind, tool, ["-L"], path))
+    if not libraries:
+        raise CheckError("no library was recognised in the otool listing")
+    kind, tool = locate(given, ("nm", "nm"), ("nm", "llvm-nm"))
+    calls = symbols(listing(kind, tool, ["-u"], path), True)
+    if not calls:
+        raise CheckError("no symbol was recognised in the nm listing")
+    return libraries, calls
+
+
+def check_universal(
+    label: str, path: Path, data: bytes, given: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """The import half of ``check_binary`` for a universal file: each part on its own."""
+    report: list[str] = []
+    violations: list[str] = []
+    with tempfile.TemporaryDirectory() as folder:
+        for number, (arch, part) in enumerate(macho_slices(data)):
+            file = Path(folder) / str(number) / path.name
+            try:
+                file.parent.mkdir()
+                file.write_bytes(part)
+            except OSError as error:
+                raise CheckError(
+                    f"a part was not written ({type(error).__name__})"
+                ) from None
+            try:
+                libraries, calls = macho_imports(file, given)
+            except CheckError as error:
+                raise CheckError(f"{error} ({arch})") from None
+            base = dict.fromkeys(name.rsplit("/", 1)[-1] for name in libraries)
+            report.append(f"{label} (Mach-O, {arch}) libraries: {', '.join(base)}")
+            violations += [
+                f"{label}: imports the library {name.rsplit('/', 1)[-1]} ({arch})"
+                for name in libraries
+                if denied_macho_library(name)
+            ]
+            violations += [
+                f"{label}: imports the call {name} ({arch})"
+                for name in calls
+                if denied_call(name)
+            ]
+    return report, violations
 
 
 def check_binary(
@@ -481,7 +581,10 @@ def check_binary(
         raise CheckError("unknown file format")
 
     calls: list[str] = []
-    if form == "PE":
+    if data[:4] in MACHO_FAT:
+        report, violations = check_universal(label, path, data, given)
+        libraries, denied = [], []
+    elif form == "PE":
         kind, tool = locate(
             given,
             ("dumpbin", "dumpbin"),
@@ -493,35 +596,29 @@ def check_binary(
         if not libraries:
             raise CheckError(f"no import was recognised in the {kind} listing")
         denied = [n for n in libraries if denied_pe_library(n)]
-    else:
-        if form == "ELF":
-            kind, tool = locate(
-                given, ("readelf", "readelf"), ("readelf", "llvm-readelf")
-            )
-            found = elf_libraries(listing(kind, tool, ["-d", "-W"], path))
-            if found is None:
-                raise CheckError("no dynamic section in the readelf listing")
-            libraries = found
-            denied = [n for n in libraries if denied_elf_library(n)]
-            nm_options = ["-D", "-u"]
-        else:
-            kind, tool = locate(given, ("otool", "otool"), ("otool", "llvm-otool"))
-            libraries = macho_libraries(listing(kind, tool, ["-L"], path))
-            if not libraries:
-                raise CheckError("no library was recognised in the otool listing")
-            denied = [n for n in libraries if denied_macho_library(n)]
-            nm_options = ["-u"]
+    elif form == "ELF":
+        kind, tool = locate(given, ("readelf", "readelf"), ("readelf", "llvm-readelf"))
+        found = elf_libraries(listing(kind, tool, ["-d", "-W"], path))
+        if found is None:
+            raise CheckError("no dynamic section in the readelf listing")
+        libraries = found
+        denied = [n for n in libraries if denied_elf_library(n)]
         kind, tool = locate(given, ("nm", "nm"), ("nm", "llvm-nm"))
-        calls = symbols(listing(kind, tool, nm_options, path), form == "Mach-O")
+        calls = symbols(listing(kind, tool, ["-D", "-u"], path), False)
         if not calls:
             raise CheckError("no symbol was recognised in the nm listing")
+    else:
+        libraries, calls = macho_imports(path, given)
+        denied = [n for n in libraries if denied_macho_library(n)]
 
     strings = list(binary_strings(data))
-    base = [name.replace("\\", "/").rsplit("/", 1)[-1] for name in libraries]
-    report = [f"{label} ({form}) libraries: {', '.join(dict.fromkeys(base))}"]
+    if data[:4] not in MACHO_FAT:
+        base = [name.replace("\\", "/").rsplit("/", 1)[-1] for name in libraries]
+        report = [f"{label} ({form}) libraries: {', '.join(dict.fromkeys(base))}"]
+        violations = []
     report += [f"{label}: url (report only): {url}" for url in urls_in(strings)]
 
-    violations = [
+    violations += [
         f"{label}: imports the library {name.rsplit('/', 1)[-1]}" for name in denied
     ]
     violations += [
