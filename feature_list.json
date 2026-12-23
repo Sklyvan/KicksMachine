@@ -2188,7 +2188,7 @@
         "bench/ contains a benchmark for each block and bench.json lists each",
         "Cachegrind instruction counts stored as baseline for the +10% gate"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-026",
