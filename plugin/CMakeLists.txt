@@ -32,6 +32,7 @@ target_compile_definitions(KicksMachine PUBLIC
 target_link_libraries(KicksMachine
     PRIVATE
         km::engine
+        km::presets
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags

@@ -33,6 +33,7 @@ include(Dependencies)
 
 add_subdirectory(plugin/Source/dsp)
 add_subdirectory(plugin/Source/engine)
+include(EmbedPresets) # km::presets (P5-PRE-001)
 add_subdirectory(render_cli)
 
 if(KM_BUILD_PLUGIN)
