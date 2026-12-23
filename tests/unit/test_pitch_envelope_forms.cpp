@@ -419,7 +419,7 @@ struct Worst {
     double value = 0.0;
     std::string where;
     void add(double v, const std::string& at) {
-        if (!(std::abs(v) <= std::abs(value))) { // NaN is kept
+        if (!(std::abs(v) <= std::abs(value))) { // each reading is also checked on its own
             value = v;
             where = at;
         }
@@ -644,9 +644,12 @@ TEST_CASE("pitch envelope form: pitch settings of every shipped preset", "[p1-ds
                 const std::string at = entry.name + ": " + f.name();
                 INFO(at);
                 const auto& c = measure(f).crossings;
-                if (f.pitchStart == 0.0f) { // no fall: the half cycles between crossings 1 to 8 are the note
-                    for (const auto& h : halfCycles(c, 1, kFitCrossings - 1)) {
-                        const double error = relative(h.hz, f.holdHz());
+                if (f.pitchStart == 0.0f) {
+                    // No fall: every whole period within crossings 1 to 8 is the note. Periods run between
+                    // crossings of one direction, which the slow offset of D-265 moves alike; a half cycle
+                    // reads it as pitch, more so the lower the note.
+                    for (std::size_t k = 1; k + 2 <= kFitCrossings; ++k) {
+                        const double error = relative(1.0 / (c[k + 2].t - c[k].t), f.holdHz());
                         CHECK(within(error, kFrequencyTolerance));
                         flatStart.add(error, at);
                     }
@@ -674,6 +677,24 @@ TEST_CASE("pitch envelope form: pitch settings of every shipped preset", "[p1-ds
     CHECK(within(start.value, kFrequencyTolerance));
     CHECK(within(end.value, kFrequencyTolerance));
     CHECK(within(hold.value, kHoldToleranceCents));
+}
+
+// ---- Supporting (D-516): the inversion matches the product's filter ----
+
+TEST_CASE("pitch envelope form: readings do not depend on the DC blocker cutoff", "[p1-dsp-008]") {
+    // If the test undid anything but the voice's own blocker, the readings would move with out.dcHz: on
+    // the delivered signal the worst of these forms moves by 1.3 points between 5 and 10 Hz.
+    constexpr double kSameReading = 0.0005;
+    for (Form f : tailForms(44100.0, {100.0f}, {0.0f, 1.0f})) {
+        f.dcHz = 7.0;
+        const double start = row2Error(measure(f).crossings, f);
+        for (const double cutoff : {5.0, 10.0}) {
+            f.dcHz = cutoff;
+            INFO(f.name() << ", out.dcHz " << cutoff);
+            const double moved = row2Error(measure(f).crossings, f) - start;
+            CHECK(within(moved, kSameReading));
+        }
+    }
 }
 
 // ---- Row 7 ----
