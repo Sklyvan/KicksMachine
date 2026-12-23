@@ -1718,8 +1718,10 @@ static void BM_Phaser(benchmark::State& state) {
 BENCHMARK(BM_Phaser)->Arg(6)->Arg(12)->Arg(16);
 
 // P3-DSP-013 live formant approximation (D-505). Arg 0: 0 = steady vowel saw (110 Hz, formants at
-// 700, 1220 and 2600 Hz) at +3 st, 1 = kick retriggered every 0.4 s, 2 = the vowel saw with a
-// shift change on every block. Arg 1: sample rate; the budget of 1 percent of one core holds at
+// 700, 1220 and 2600 Hz) at +3 st, 1 = kick retriggered every 0.4 s (the cheapest path: mostly one
+// envelope peak, or silence, so the bell fit is small), 2 = the vowel saw with a shift change on every
+// block, 3 = noise with formants at 350, 800, 1700 and 3000 Hz (four peaks to fit in every frame, the
+// most expensive path). Arg 1: sample rate; the budget of 1 percent of one core holds at
 // 48 kHz, higher rates are reported only (within_budget is not set). Thread CPU time per
 // 128-sample block, 4000 blocks per iteration. Own includes, one self-contained section.
 #include "dsp/LiveFormant.h"
@@ -1731,7 +1733,9 @@ BENCHMARK(BM_Phaser)->Arg(6)->Arg(12)->Arg(16);
 
 namespace {
 
-std::vector<float> liveFormantInput(bool kick, double sr) {
+std::vector<float> liveFormantInput(int mode, double sr) {
+    const bool kick = mode == 1, hiss = mode == 3;
+    unsigned seed = 9u;
     const auto n = static_cast<std::size_t>(2.0 * sr), period = static_cast<std::size_t>(0.4 * sr);
     std::vector<double> x(n, 0.0);
     double phase = 0.0;
@@ -1742,13 +1746,18 @@ std::vector<float> liveFormantInput(bool kick, double sr) {
             const double level = t < 0.35 ? (std::exp(-t / 0.08) - std::exp(-0.35 / 0.08)) / (1.0 - std::exp(-0.35 / 0.08)) : 0.0;
             x[i] = 0.8 * level * std::tanh(4.0 * std::sin(phase));
             phase += 2.0 * std::numbers::pi * 200.0 * std::pow(0.25, std::min(t / 0.2, 1.0)) / sr;
+        } else if (hiss) {
+            seed = seed * 1664525u + 1013904223u;
+            x[i] = static_cast<double>(seed >> 8) / 8388608.0 - 1.0;
         } else {
             for (int k = 1; k * 110.0 < 12000.0; ++k)
                 x[i] += std::sin(2.0 * std::numbers::pi * std::fmod(110.0 * k * static_cast<double>(i) / sr, 1.0)) / k;
         }
     }
     if (!kick) {
-        for (const auto& [hz, gainDb] : {std::pair{700.0, 18.0}, std::pair{1220.0, 14.0}, std::pair{2600.0, 10.0}}) {
+        using Bells = std::vector<std::pair<double, double>>;
+        for (const auto& [hz, gainDb] : hiss ? Bells{{350.0, 18.0}, {800.0, 18.0}, {1700.0, 16.0}, {3000.0, 16.0}}
+                                             : Bells{{700.0, 18.0}, {1220.0, 14.0}, {2600.0, 10.0}}) {
             const auto c = km::dsp::rbjCoefs(km::dsp::RbjType::Peak, sr, hz, gainDb, 6.0);
             double s1 = 0.0, s2 = 0.0;
             for (double& v : x) {
@@ -1773,7 +1782,7 @@ static void BM_LiveFormant(benchmark::State& state) {
     constexpr std::size_t kBlocks = 4000, kBlock = 128;
     const auto mode = state.range(0);
     const auto sr = static_cast<double>(state.range(1));
-    const auto in = liveFormantInput(mode == 1, sr);
+    const auto in = liveFormantInput(static_cast<int>(mode), sr);
     std::vector<float> buf(kBlock);
     std::vector<double> us;
     us.reserve(kBlocks * 8);
@@ -1805,7 +1814,7 @@ static void BM_LiveFormant(benchmark::State& state) {
     state.SetItemsProcessed(static_cast<int64_t>(us.size() * kBlock));
 }
 BENCHMARK(BM_LiveFormant)
-    ->ArgsProduct({{0, 1, 2}, {48000}})
+    ->ArgsProduct({{0, 1, 2, 3}, {48000}})
     ->Args({0, 96000})
     ->Args({0, 192000})
     ->Iterations(2)

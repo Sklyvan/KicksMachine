@@ -27,15 +27,18 @@ constexpr float kTypicalGain = 12.0f;
 constexpr float kTypicalLogQ = 2.5f;
 constexpr float kEmphasis = 0.9f;
 constexpr float kSilence = 1e-9f;           // frame peak below this: no formants (-180 dBFS)
-constexpr float kMaxInput = 1e18f;          // keeps every product finite
+constexpr float kMaxInput = 1e12f;          // keeps every product and power finite
 constexpr double kGridLowHz = 100.0;
 constexpr float kFadeInPitch = 7.4f, kFadeInOctaves = 0.6f; // no formant at 169 Hz, full from 256 Hz
 constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 30.0f;
 constexpr float kMinLogQ = 0.0f, kMaxLogQ = 3.6f;
-constexpr float kMatchOctaves = 0.42f;
+constexpr float kMatchOctaves = 0.42f, kApartOctaves = 0.25f; // follow a peak; least distance of a new track
+constexpr float kFadeOut = 0.4f;            // per hop, for a formant that is gone
+constexpr float kMaxReturn = 1.3f;          // most a restore bell adds, relative to what was cancelled
+constexpr double kPowerSeconds = 0.004;
 constexpr double kShiftGlideSeconds = 0.008, kMixGlideSeconds = 0.004, kFadeSeconds = 0.015;
 
-/// tan(x) on [0, 1.45]: sine over cosine polynomials, the same bits on every compiler.
+/// tan(x) on [0, 1.45]: sine over cosine polynomials, no libm call.
 inline float tangent(float x) noexcept {
     const float z = x * x;
     const float s = x * (1.0f + z * (-1.6666667e-1f + z * (8.3333333e-3f + z * (-1.9841270e-4f + z * 2.7557319e-6f))));
@@ -47,7 +50,7 @@ inline float tangent(float x) noexcept {
 /// Four lanes on every target (SSE2 and NEON), so the order of the additions never changes.
 using Lanes = xsimd::make_sized_batch_t<float, 4>;
 
-/// Dot product in 8 fixed lanes, added up in a fixed order: the same bits everywhere.
+/// Dot product in 8 fixed lanes, added up in a fixed order on every target.
 inline float dot(const float* a, const float* b, int n) noexcept {
     Lanes lo(0.0f), hi(0.0f);
     int i = 0;
@@ -117,6 +120,7 @@ void LiveFormant::prepare(double sampleRate, int /*maxBlock*/) {
     const double tickSeconds = tickSamples_ / sr_;
     shiftGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kShiftGlideSeconds));
     mixGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kMixGlideSeconds));
+    powerGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kPowerSeconds));
     fadeStep_ = static_cast<float>(std::min(1.0, tickSeconds / kFadeSeconds));
     reset();
 }
@@ -139,7 +143,9 @@ void LiveFormant::reset() noexcept {
     peaks_.fill(Bell{});
     peakCount_ = 0;
     tracks_.fill(Track{});
-    svf_.fill(Svf{});
+    cancel_.fill(Svf{});
+    restore_.fill(Svf{});
+    clearSections();
     shift_ = shiftTarget_;
     mix_ = mixTarget_;
     fade_ = shift_ == 0.0f ? 0.0f : 1.0f;
@@ -180,6 +186,7 @@ float LiveFormant::formantHz(int index) const noexcept {
 // ---- audio path ----
 
 void LiveFormant::process(float* data, std::size_t n) noexcept {
+    if (input_.empty()) return; // before prepare(): the input stays as it is
     const ScopedNoDenormals noDenormals;
     while (n > 0) {
         if (inTick_ == 0) beginTick();
@@ -210,28 +217,71 @@ void LiveFormant::push(const float* data, std::size_t n) noexcept {
 }
 
 void LiveFormant::render(float* data, std::size_t n) noexcept {
-    std::array<Svf, 2 * kMaxFormants> f = svf_;
+    std::array<Svf, kMaxFormants> cancel = cancel_, restore = restore_;
+    std::array<float, kMaxFormants> removed = removed_, added = added_, trim = trim_;
     float wet = wet_;
+    const auto band = [](Svf& s, float in) {
+        const float v3 = in - s.s2;
+        const float v1 = s.a1 * s.s1 + s.a2 * v3;
+        const float v2 = s.s2 + s.a2 * s.s1 + s.a3 * v3;
+        s.s1 = 2.0f * v1 - s.s1;
+        s.s2 = 2.0f * v2 - s.s2;
+        return s.m * v1;
+    };
     for (std::size_t i = 0; i < n; ++i) {
         const float x = std::abs(data[i]) <= kMaxInput ? data[i] : 0.0f;
         float y = x;
-        for (Svf& s : f) {
-            const float v3 = y - s.s2;
-            const float v1 = s.a1 * s.s1 + s.a2 * v3;
-            const float v2 = s.s2 + s.a2 * s.s1 + s.a3 * v3;
-            s.s1 = 2.0f * v1 - s.s1;
-            s.s2 = 2.0f * v2 - s.s2;
-            y += s.m * v1;
+        for (std::size_t k = 0; k < kMaxFormants; ++k) {
+            const float d = band(cancel[k], y);
+            removed[k] += d * d;
+            y += d;
+        }
+        for (std::size_t k = kMaxFormants; k-- > 0;) { // reverse order: each undoes its own cancel first
+            const float d = band(restore[k], y);
+            added[k] += d * d;
+            trim[k] = std::max(trim[k] + trimStep_[k], trimFloor_[k]);
+            y += trim[k] * d;
         }
         wet += wetStep_;
         data[i] = x + wet * (y - x);
     }
     wet_ = wet;
-    svf_ = f;
+    cancel_ = cancel;
+    restore_ = restore;
+    removed_ = removed;
+    added_ = added;
+    trim_ = trim;
 }
 
 void LiveFormant::clearSections() noexcept {
-    for (Svf& s : svf_) s.s1 = s.s2 = 0.0f;
+    for (std::size_t k = 0; k < kMaxFormants; ++k) {
+        cancel_[k].s1 = cancel_[k].s2 = restore_[k].s1 = restore_[k].s2 = 0.0f;
+        removed_[k] = added_[k] = removedPower_[k] = addedPower_[k] = trimStep_[k] = trimFloor_[k] = 0.0f;
+        trim_[k] = 1.0f;
+    }
+}
+
+void LiveFormant::balance() noexcept {
+    // A restore bell may add at most kMaxReturn times the level its cancel bell takes out. A formant
+    // comes back at about the level it left with. A line that moves into a restore bell, or that a
+    // late track points at, has no such source and would only be boosted. The rule is a ratio of
+    // two levels, so it does not depend on the input level.
+    const float perSample = 1.0f / static_cast<float>(tickSamples_);
+    for (std::size_t k = 0; k < kMaxFormants; ++k) {
+        const float out = removed_[k] * perSample, in = added_[k] * perSample;
+        removed_[k] = added_[k] = 0.0f;
+        removedPower_[k] += powerGlide_ * (out - removedPower_[k]);
+        addedPower_[k] += powerGlide_ * (in - addedPower_[k]);
+        const float allowed = kMaxReturn * kMaxReturn * removedPower_[k], wanted = std::max(addedPower_[k], 1.0f * in);
+        const float goal = wanted > allowed ? std::sqrt(allowed / wanted) : 1.0f;
+        // Down in a quarter of a tick, so that a click or a hard onset is caught early; up in a tick.
+        trimStep_[k] = (goal - trim_[k]) * perSample * (goal < trim_[k] ? 4.0f : 1.0f);
+        trimFloor_[k] = goal < trim_[k] ? goal : 0.0f;
+        if (goal == 1.0f && std::abs(goal - trim_[k]) < 1e-6f) {
+            trim_[k] = 1.0f;
+            trimStep_[k] = 0.0f;
+        }
+    }
 }
 
 void LiveFormant::design(Svf& s, float pitch, float gain, float logQ) const noexcept {
@@ -248,13 +298,14 @@ void LiveFormant::updateSections() noexcept {
     const float move = shift_ * (1.0f / 12.0f);
     for (std::size_t i = 0; i < tracks_.size(); ++i) {
         const Bell& b = tracks_[i].now;
-        design(svf_[2 * i], b.pitch, -b.gain, b.logQ);
-        design(svf_[2 * i + 1], b.pitch + move, b.gain, b.logQ);
+        design(cancel_[i], b.pitch, -b.gain, b.logQ);
+        design(restore_[i], b.pitch + move, b.gain, b.logQ);
+        for (Svf* s : {&cancel_[i], &restore_[i]}) {
+            s->s1 = flushTiny(s->s1);
+            s->s2 = flushTiny(s->s2);
+        }
     }
-    for (Svf& s : svf_) {
-        s.s1 = flushTiny(s.s1);
-        s.s2 = flushTiny(s.s2);
-    }
+    balance();
 }
 
 void LiveFormant::beginTick() noexcept {
@@ -533,12 +584,16 @@ void LiveFormant::track() noexcept {
     }
     for (Track& t : tracks_) {
         if (t.matched) continue;
-        t.goal.gain *= 0.6f;
+        t.goal.gain *= kFadeOut;
         if (t.goal.gain < 0.25f) {
             t.goal.gain = 0.0f;
             t.used = false;
         }
     }
+    // A second track on the same peak would stack its bells on the first.
+    for (std::size_t p = 0; p < count; ++p)
+        for (const Track& t : tracks_)
+            if (t.used && std::abs(peaks_[p].pitch - t.goal.pitch) < kApartOctaves) taken[p] = true;
     for (int round = 0; round < kMaxFormants; ++round) {
         std::size_t strongest = kMaxPeaks;
         for (std::size_t p = 0; p < count; ++p)

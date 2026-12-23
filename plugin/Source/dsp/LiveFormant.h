@@ -1,14 +1,22 @@
 #pragma once
 // LiveFormant: zero-latency formant shift for the live renderer, the approximation of
-// FormantShifter (P3-DSP-013, docs/contracts/P3-DSP-013.md, D-504). Used by: vocal, screech.
+// FormantShifter (P3-DSP-013, docs/contracts/P3-DSP-013.md, D-504). Meant for color punch and gated
+// reverb (BRIEF 6.1); nothing uses it yet.
 //
-// Audio path: up to 3 tracked formants, each one resonant section in two TPT state-variable filters
-// (A. Simper's form) in series: a peak bell at f with the inverse gain, which cancels the input's
-// peak, and the same bell at r f, r = 2^(st / 12), which puts it back shifted:
+// Audio path: up to 3 tracked formants, each with two TPT state-variable bells (A. Simper's form):
+// a cancel bell at f with the inverse gain, which takes the input's peak out, and a restore bell,
+// the same bell at r f, r = 2^(st / 12), which puts it back shifted:
 //   bell(f, G, Q): (s^2 + s A/Q + 1) / (s^2 + s / (A Q) + 1), A = 10^(G / 40)  = x + m band(x)
-// Both are 1 at DC and at Nyquist. At r = 1 the two filters run the same state trajectory and
-// cancel exactly, also while f, G and Q move, so a shift that glides away from 0 starts with no
-// transient. At G = 0 a section is the identity: formants appear and vanish by fading G.
+// All cancel bells run first, then the restore bells in reverse order. Every bell is 1 at DC and at
+// Nyquist. At r = 1 each pair runs the same state trajectory and cancels to float rounding (about
+// 1e-7), also while f, G and Q move, so a shift that glides away from 0 starts with no transient.
+// At G = 0 a pair is the identity: formants appear and vanish by fading G.
+//
+// Gain bound: a restore bell adds at most kMaxReturn times the RMS level its cancel bell takes out
+// of the same signal, measured over a few ms in the audio path. A formant leaves and comes back at
+// about the same level. A line that sweeps into a restore bell, or that a late track points at, was
+// not taken out anywhere and is not boosted. The rule is a ratio of two levels: scaling the input
+// scales the output, it is no limiter.
 //
 // Analysis (causal, never delays the audio): decimation to about 8.5 kHz, a one-sided window of
 // about 40 ms with a 5 ms fall at the newest samples, pre-emphasis, autocorrelation with a lag
@@ -17,8 +25,10 @@
 // samples (7 to 8 ms) and its work is split into 32 ticks, one step per tick.
 //
 // Everything that moves (tracks, shift, mix) advances once per tick. Ticks are counted in samples
-// from reset(), so the output does not depend on the block sizes. Shift settled at 0, or mix
-// settled at 0, leaves the buffer untouched; only the analysis keeps running.
+// from reset(), so the output does not depend on the block sizes. process() uses no libm function
+// except the correctly rounded sqrt; the tables of prepare() do (sin, cos, exp, log2, pow), so
+// another math library may change the last bit of a table entry. Shift settled at 0, or mix settled
+// at 0, leaves the buffer untouched; only the analysis keeps running.
 
 #include "dsp/Realtime.h"
 
@@ -81,6 +91,7 @@ private:
     void analyse(int tick) noexcept;
     void updateSections() noexcept;
     void clearSections() noexcept;
+    void balance() noexcept;
     void design(Svf& s, float pitch, float gain, float logQ) const noexcept;
 
     void windowFrame() noexcept;
@@ -119,13 +130,16 @@ private:
     int peakCount_ = 0;
 
     std::array<Track, kMaxFormants> tracks_{};
-    std::array<Svf, 2 * kMaxFormants> svf_{};
+    std::array<Svf, kMaxFormants> cancel_{}, restore_{};
+    std::array<float, kMaxFormants> removed_{}, added_{};           // energy in this tick
+    std::array<float, kMaxFormants> removedPower_{}, addedPower_{}; // smoothed
+    std::array<float, kMaxFormants> trim_{}, trimStep_{}, trimFloor_{}; // gain of what a restore bell adds
 
     float shiftTarget_ = 0.0f, shift_ = 0.0f; // semitones
     float mixTarget_ = 1.0f, mix_ = 1.0f;
     float fade_ = 0.0f;              // 0 when the shift is settled at 0
     float wet_ = 0.0f, wetStep_ = 0.0f;
-    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
+    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, powerGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
     bool bypassed_ = true;
 };
 
