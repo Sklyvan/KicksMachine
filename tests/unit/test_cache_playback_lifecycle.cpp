@@ -1093,6 +1093,8 @@ TEST_CASE("a kick too long to cache plays live and posts nothing",
 // ---- row 26: memory at the highest rate
 // ------------------------------------------------------------------
 
+// The heap is counted for the whole process, so this case holds only in a process of its own, as ctest
+// runs it: earlier cases leave blocks behind that the C library reuses or returns meanwhile.
 TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
 #if defined(__linux__) && defined(__GLIBC__)
   if (!km::test::allocCounterActive())
@@ -1429,6 +1431,103 @@ TEST_CASE("closing the gate waits for the callback that is inside",
   CHECK(turnedAway);
   CHECK(gate.enter());
   gate.leave();
+}
+
+TEST_CASE("a second caller does not open the gate for the one inside",
+          "[p4-cch-003][engine][threads]") {
+  // JUCE's VST3 wrapper calls reset() on the host's thread, without a lock.
+  km::engine::CallbackGate gate;
+  REQUIRE(gate.enter()); // the block
+  const bool both = gate.enter(); // a reset() during it
+  if (both)
+    gate.leave();
+  std::atomic<bool> closing{false}, closed{false};
+  std::thread host([&] {
+    closing.store(true);
+    const km::engine::CallbackGate::Closed hold(gate);
+    closed.store(true);
+  });
+  while (!closing.load())
+    std::this_thread::sleep_for(100us);
+  std::this_thread::sleep_for(20ms);
+  const bool closedEarly = closed.load();
+  gate.leave();
+  host.join();
+  CHECK_FALSE(both);
+  CHECK_FALSE(closedEarly);
+  CHECK(gate.enter());
+  gate.leave();
+}
+
+TEST_CASE("reset() from another thread during blocks: silent within two blocks, no render freed in use",
+          "[p4-cch-003][engine][threads]") {
+  const Patch patch;
+  const auto expected = loneHit(productOf(patch));
+  const auto round = [&](int rounds) {
+    InstanceRenderThread thread;
+    EngineHost h(48000.0, 64, &thread);
+    patch.apply(h);
+    awaitHit(h, 29, 64);
+
+    std::atomic<bool> done{false}, failed{false}, play{true}, idle{true};
+    std::atomic<std::uint64_t> blocks{0}, sounding{0};
+    std::thread audio([&] {
+      try {
+        for (std::uint64_t i = 0; !done.load(); ++i) {
+          const bool on = play.load();
+          const auto out = on && i % 3 == 0 ? h.block(64, {noteAt(0, 29)}) : h.block(64);
+          if (!boundedBy(out, 0.99f))
+            failed.store(true);
+          idle.store(h.engine->isIdle());
+          if (on && !h.engine->isIdle())
+            sounding.fetch_add(1);
+          blocks.fetch_add(1);
+          if (i % 16 == 15)
+            std::this_thread::sleep_for(50us);
+        }
+      } catch (...) {
+        failed.store(true);
+      }
+    });
+    std::minstd_rand random(23);
+    bool progressed = true, silenced = true, accepted = true;
+    for (int r = 0; r < rounds && progressed && silenced && !failed.load(); ++r) {
+      const std::uint64_t heard = sounding.load();
+      progressed = waitUntil([&] { return failed.load() || sounding.load() > heard + 4; });
+      for (int k = 0; k < 20; ++k) // while notes start
+        h.engine->reset();
+      play.store(false);
+      std::uint64_t at = blocks.load();
+      progressed = waitUntil([&] { return blocks.load() >= at + 2; }) && progressed;
+      std::this_thread::sleep_for(std::chrono::microseconds(random() % 60));
+      h.engine->reset();
+      at = blocks.load();
+      progressed = waitUntil([&] { return blocks.load() >= at + 3; }) && progressed;
+      silenced = idle.load();
+      if (r % 4 == 3) { // what a host does next: the render that played is freed here
+        play.store(true);
+        at = blocks.load();
+        progressed = waitUntil([&] { return blocks.load() >= at + 3; }) && progressed;
+        h.engine->reset();
+        h.engine->release();
+        accepted = h.engine->prepare(48000.0, 64) && accepted;
+      }
+      play.store(true);
+    }
+    done.store(true);
+    audio.join();
+    REQUIRE_FALSE(failed.load());
+    REQUIRE(progressed);
+    REQUIRE(accepted);
+    CHECK(silenced);
+    const auto out = awaitHit(h, 29, expected.size());
+    CHECK(sameAudio(out, expected));
+  };
+  makeLazyStatics();
+  const LargeBlocks large;
+  const long before = LargeBlocks::live();
+  round(kGateRounds);
+  CHECK(LargeBlocks::live() == before);
 }
 
 // ---- D-535: the rate of the engine is the rate its key names

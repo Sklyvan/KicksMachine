@@ -3,6 +3,9 @@
 // host does (D-494, D-531). The audio thread never waits: a closed gate turns it away. The closing
 // thread waits until the callback that is inside, if any, has left.
 //
+// One callback at a time: JUCE's VST3 wrapper calls reset() on the host's thread without a lock, so it
+// can meet a block. The second caller is turned away and leaves the flag of the first alone.
+//
 // Each side writes its own flag and then reads the other's. With sequentially consistent accesses at
 // least one of the two sees the other; with anything weaker both can miss each other.
 
@@ -16,9 +19,10 @@ namespace km::engine {
 
 class CallbackGate {
 public:
-    /// Audio thread. False when the gate is closed: touch nothing. After true, leave() must follow.
+    /// Any thread, never waits. False when the gate is closed or another callback is inside: touch
+    /// nothing. After true, and only then, leave() must follow.
     [[nodiscard]] bool enter() noexcept KM_REALTIME {
-        inside_.store(true, std::memory_order_seq_cst);
+        if (inside_.exchange(true, std::memory_order_seq_cst)) return false;
         if (!closed_.load(std::memory_order_seq_cst)) return true;
         leave();
         return false;

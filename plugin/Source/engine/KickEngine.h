@@ -23,10 +23,11 @@
 // reaches zero as the new note enters (D-455): no step, no wait, no allocation.
 //
 // Threads: the constructor, the destructor, prepare(), release(), publish() and latencySamples() run off
-// the audio thread, publish() from any thread at any time. processBlock(), reset() and the diagnostics
-// belong to the audio thread: no allocation, lock, wait or I/O. A callback that meets prepare() or
-// release() writes silence, and those wait until the callback before them has left (D-531). They also
-// wait for the background render under way.
+// the audio thread, publish() from any thread at any time. processBlock() and the diagnostics belong to
+// the audio thread: no allocation, lock, wait or I/O. A callback that meets prepare() or release()
+// writes silence, and those wait until the callback before them has left (D-531). They also wait for the
+// background render under way. reset() is as cheap as a callback and may come from any thread: a VST3
+// host stops processing on its own thread. A block that meets a reset() at work writes silence.
 //
 // Values: the automatable parameters always come from the host array, a published snapshot supplies
 // the internal parameters and the macros. Drawn curves travel in the snapshot, but KickVoice has no
@@ -97,7 +98,8 @@ public:
     /// bpm: the host tempo, NaN when the host gives none (the last one stays, 120 before any).
     void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                       const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
-    /// Silence at once, no fade. Values and tempo stay.
+    /// Silence at once, no fade. Values and tempo stay. From any thread: during a block on another
+    /// thread, that block ends as it would have and the next one starts silent.
     void reset() noexcept KM_REALTIME;
 
     /// Any thread, any time, also while prepare() or release() run: the plugin asks while it is bypassed.
@@ -186,6 +188,7 @@ private:
     void readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME;
     void endSource(std::size_t p) noexcept KM_REALTIME;
     void silence() noexcept KM_REALTIME; ///< every kick ends, no render stays pinned
+    void resetInside() noexcept KM_REALTIME; ///< reset() for a caller that is inside the gate
     /// A parameter of the next note at its display step, as the voice and the render key read it.
     [[nodiscard]] float stepValue(ParamId id) const noexcept KM_REALTIME;
 
@@ -221,7 +224,8 @@ private:
     InstanceRenders renders_;
     RenderKey key_;                ///< of the note being started
     std::uint64_t curvesHash_ = 0; ///< of the current snapshot's drawn curves
-    CallbackGate gate_;            ///< processBlock() and reset() against prepare() and release()
+    CallbackGate gate_;            ///< processBlock(), reset(), and prepare() with release(): one at a time
+    std::atomic<bool> resetDue_{false}; ///< a reset() that met a block: the next block starts with it
 
     ParamValues base_;      ///< snapshot values with the host values written over them
     ParamValues effective_; ///< base_ after the macros, out.normalise off (D-537)

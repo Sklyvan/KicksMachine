@@ -21,6 +21,7 @@
 #include "engine/TempoTime.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -749,6 +750,12 @@ TEST_CASE("a changed parameter never plays the old buffer: note, velocity "
                         126); // the same bucket: the same entry, its own gain
         REQUIRE_FALSE(keyOf(r.values(), 29, 30) == keyOf(r.values(), 29, 127));
         requireLiveOfNewState(r, 29, 30);
+        // The render that this miss asked for is made with its velocity, not at full velocity.
+        REQUIRE(differs(productOf(r.values(), 29, 30).samples, productOf(r.values(), 29, 127).samples));
+        REQUIRE(r.exec.serve());
+        settle(r);
+        requireStillHit(r, 29, 30);
+        requireStillHit(r, 29, 127);
     }
     SECTION("tempo, one key step, with a beat-held layer") {
         Rig r(patchOf("layer_tail_sine_beats"));
@@ -1252,6 +1259,55 @@ TEST_CASE("hits and misses crossfade without a click: a taken cached player ends
                 CHECK(entryOf(r, f1).pins() == 0);
                 CHECK(entryOf(r, c2).pins() == 0);
             }
+}
+
+TEST_CASE("hits and misses crossfade without a click: a taken player ends at its note's gain",
+          "[p4-cch-003][engine]") {
+    // Far below the ceiling nothing limits, so 12 dB less master gain is a factor on every sample, on
+    // the ramp of a taken player too.
+    const float factor = static_cast<float>(std::pow(10.0, -12.0 / 20.0));
+    const auto patch = [](float master) {
+        Preset p = patchOf("layer_tail_sine_beats", master);
+        put(p, "voice.declickMs", 5.0f);
+        return p;
+    };
+    const bool cached = GENERATE(true, false);
+    INFO((cached ? "hits" : "live notes"));
+    Rig high(patch(-12.0f)), low(patch(-24.0f));
+    if (cached)
+        for (Rig* r : {&high, &low}) {
+            warm(*r, 29);
+            warm(*r, 36);
+        }
+    for (const std::int64_t gap : {20, 50, 90}) {
+        const std::int64_t base = 4937, fourth = base + 3 * gap + 17, end = fourth + kLatency + 400;
+        INFO("notes " << gap << " apart");
+        const std::vector<Midi> notes{noteOn(0), noteOn(base, 36), noteOn(base + gap, 29), noteOn(base + 2 * gap, 36),
+                                      noteOn(fourth, 29)};
+        std::vector<float> loud, quiet;
+        if (cached) {
+            high.host.engine->reset();
+            low.host.engine->reset();
+            const Played a = play(high, end, notes, Chunking::of(64)), b = play(low, end, notes, Chunking::of(64));
+            REQUIRE(a.d.hits == 5);
+            REQUIRE(b.d.hits == 5);
+            loud = a.out;
+            quiet = b.out;
+        } else {
+            loud = liveRender(high.patch, end, notes);
+            quiet = liveRender(low.patch, end, notes);
+        }
+        double worst = 0.0, peak = 0.0;
+        bool finite = true;
+        for (std::size_t i = 0; i < loud.size(); ++i) {
+            finite = finite && std::isfinite(loud[i]) && std::isfinite(quiet[i]);
+            worst = std::max(worst, static_cast<double>(std::abs(quiet[i] - loud[i] * factor)));
+            peak = std::max(peak, static_cast<double>(std::abs(quiet[i])));
+        }
+        CHECK(finite);
+        CHECK(peak > 0.01);
+        CHECK(worst < 1e-6);
+    }
 }
 
 namespace {

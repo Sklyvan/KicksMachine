@@ -2481,6 +2481,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-531 The engine keeps callbacks out of prepare and release itself (closes the exclusion of D-494)
 - **Decision:** `CallbackGate`, two sequentially consistent flags. A callback that meets a closed gate writes silence and never waits; the closing thread waits for the callback inside. The plugin glue needs no lock of its own. `release()` and `prepare()` also last until the render under way has ended (150 ms budget).
 - **Rejected:** a host lock in the glue (hosts differ, and the audio thread would have to take it).
+- **Update (evaluation, 2026-12-23): one caller at a time.** The first version assumed that `reset()` comes on the audio thread. JUCE's VST3 wrapper calls it from `setProcessing(false)`, on the thread the host uses and without the callback lock. The flag is now taken with an exchange, and the second caller is turned away. A `reset()` that meets a block leaves a request, and the next block starts with it; a block that meets a `reset()` at work writes silence and drops its notes, as it does during `prepare()`. Nobody waits.
 
 ## D-532 At most one finished render in flight, at most 1.75 MiB per entry (closes the memory point of D-491 and D-494)
 - **Decision:** the worker starts no job before the audio thread has taken its last render. A kick over 1.75 MiB (9.5 s at 48 kHz, 2.4 s at 192 kHz) always plays live and is never posted. Together with D-536 they keep an engine under 64 MB at 192 kHz.

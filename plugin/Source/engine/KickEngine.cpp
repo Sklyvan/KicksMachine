@@ -63,13 +63,20 @@ bool KickEngine::prepare(double sampleRate, int maxBlock) {
 }
 
 void KickEngine::reset() noexcept KM_REALTIME {
+    // Asked for first: when a block is under way on another thread, the next block starts with it.
+    resetDue_.store(true, std::memory_order_seq_cst);
     if (!gate_.enter()) return; // prepare() and release() silence the engine themselves
-    silence();
-    if (prepared_) verification_.reset(); // the players' stages are reset by their next note
+    resetInside();
     gate_.leave();
 }
 
+void KickEngine::resetInside() noexcept KM_REALTIME {
+    silence();
+    if (prepared_) verification_.reset(); // the players' stages are reset by their next note
+}
+
 void KickEngine::silence() noexcept KM_REALTIME {
+    resetDue_.store(false, std::memory_order_seq_cst); // before the work: a reset() from here on counts again
     setState(State::Idle);
     if (!prepared_) return;
     voice_.reset();
@@ -445,10 +452,11 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
 
 void KickEngine::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                               const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
-    if (!gate_.enter()) { // prepare() or release() is at work
+    if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
         std::fill_n(mono, numSamples, 0.0f);
         return;
     }
+    if (resetDue_.load(std::memory_order_seq_cst)) resetInside();
     if (prepared_) playBlock(mono, numSamples, hostValues, bpm, events, numEvents);
     else std::fill_n(mono, numSamples, 0.0f);
     gate_.leave();
