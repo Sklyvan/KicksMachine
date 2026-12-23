@@ -116,5 +116,5 @@ tools\.venv\Scripts\python.exe scripts\dsp_version_mutants.py --verify   # patte
 tools\.venv\Scripts\python.exe scripts\dsp_version_mutants.py            # portable clang
 ```
 From an MSVC developer shell add `--cmake-arg=-DCMAKE_CXX_COMPILER=cl --cmake-arg=-DCMAKE_C_COMPILER=cl`
-to cover `windows-x64-msvc`. A mutant that survives means the fingerprint misses that block: extend the
-all-blocks kick in `tests/unit/test_dsp_version.cpp` before relying on the gate.
+to cover `windows-x64-msvc`; `.github/workflows/dsp-mutants.yml` runs both Windows tags (D-451). A survivor
+means the fingerprint misses a block: extend the all-blocks kick in `tests/unit/test_dsp_version.cpp`.
