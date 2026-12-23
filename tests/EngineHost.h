@@ -233,6 +233,9 @@ struct Oracle {
 
 /// Notes (sorted by time) on a fresh voice and a fresh limiter that starts at the first note. Right
 /// for notes that all arrive while the previous kick still sounds (no idle reset in between).
+/// It models one limiter shared by all notes, after the playback gain (D-421). Since the limiter split
+/// (D-452) the engine limits per note, so this oracle is exact only for a kick that is not limited (and
+/// for a lone one at a gain of 1 or more); tests/LimiterSplitStages.h has the oracle for the others.
 inline Oracle oracle(const km::engine::ParamValues& effective, const std::vector<Midi>& notes, std::int64_t total,
                      double sampleRate = 48000.0, double bpm = 150.0) {
     Oracle r;
