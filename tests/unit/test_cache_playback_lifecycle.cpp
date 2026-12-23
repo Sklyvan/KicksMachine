@@ -1118,9 +1118,14 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
 
   // More of the longest kicks than the cache holds, so it is full, one more finished render that waits
   // in the queue, and an evicted one that the worker has not freed yet: the most one engine holds.
-  constexpr int kKicks = 24;
+  // The longest ones alone leave part of the cache empty, so short ones fill it before the last few.
+  constexpr int kKicks = 80;
   std::size_t most = 0;
   for (int i = 0; i < kKicks; ++i) {
+    if (i == 14)
+      Patch{0.5f, 0.0f, false}.apply(h);
+    if (i == kKicks - 6)
+      patch.apply(h);
     if (exec.client != nullptr)
       exec.client->handoff().freeRetired(); // the worker's pass begins, then the block evicts
     playMiss(h, 30 + i);
@@ -1136,7 +1141,9 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
   most = std::max(most, heap() - before);
   UNSCOPED_INFO("largest heap of one engine: " << most << " bytes");
   CHECK(most > 40 * kMegabyte); // the measurement sees the cache, the voice and the renderer
-  CHECK(most < 64 * kMegabyte);
+  // The budget of 64 MB is for the plugin instance: its editor, once drawn, and the rest of the processor
+  // take 4.4 MB of it (measured with the plugin, D-539).
+  CHECK(most < 64 * kMegabyte - 45 * kMegabyte / 10);
 
   h.engine->release(); // back to what a prepared engine takes: no entry, renderer or output buffer
   const std::size_t left = heap() - before;

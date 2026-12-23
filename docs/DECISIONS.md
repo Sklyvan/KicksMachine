@@ -2497,6 +2497,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** `KickEngine::prepare` rounds the rate with `quantiseSampleRate` (D-495). Whole rates are the same double; a fractional rate moves by at most half a mHz.
 
 ## D-536 The cache of an engine holds 22 MiB, not 32
+- **The size is replaced by D-539 (18 MiB).**
 - **Context:** the first test of the whole engine's heap (row 26) measured 71.3 MB at 192 kHz against the 64 MB of BRIEF 9b. The contract's sum had used 10.3 MB for the worker's renderer; it is 18.6 MB prepared and about 22.7 MB after a 2.35 s kick.
 - **Decision:** `InstanceRenders` builds its `RenderCache` with 22 MiB. 32 MB is the BRIEF's upper limit for the cache. Worst sum at 192 kHz: engine 11.8, renderer 22.7, its output 1.8, cache 23.1, two entries between queues 3.6: 63.0 MB. The cache then holds 58 kicks of 2 s at 48 kHz.
 - **Rejected:** freeing the renderer between jobs (each job would prepare a new one); a cap that depends on the rate (the cap is fixed when the cache is built, and it would need a change to `RenderCache`).
@@ -2515,6 +2516,19 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Probe comparisons:** a live kick and its stored render differ by design, so the editor mode now compares two stored kicks where it compared any two.
 - **A stored render is clamped to the safety ceiling (16, D-454) where it is read**, so the way round the smoothing stage has the clamp as well. No renderer makes a louder entry; the test forges one.
 - **Revert:** build `engine_` without the executor; every note then plays live.
+
+## D-539 The cache holds 18 MiB, so that the whole plugin stays under 64 MB (replaces the size in D-536)
+- **Context:** BRIEF 9b caps a plugin instance at 64 MB, with the editor open. D-536 counted the engine alone; with the drawn editor (4.1 MB) and the rest of the processor (0.3 MB) the worst sum at 192 kHz was over.
+- **Measured, engine alone at 192 kHz, worst order of events (row 26):** 60.5 MB with 19 MiB and 59.4 MB with 18 MiB. With the editor and the processor 64.9 and 63.8 MB. 19 MiB was the first choice and looks enough (58.9 MB) while only the longest kicks are cached: ten of them leave 1.6 MB of the cache empty. Shorter kicks fill that, so row 26 now mixes lengths.
+- **Decision:** `kCacheBytes` is 18 MiB, and row 26 holds the engine under 59.5 MB, which leaves 4.5 for the rest.
+- **What fits:**
+
+| Kick | 48 kHz | 192 kHz |
+|---|---|---|
+| 0.5 s | 180 | 48 |
+| 2.37 s | 40 | 10 |
+
+- **Revert:** `kCacheBytes`; row 26 then fails.
 
 ## D-520 The load latch sits in front of the engine facade (P5-PRE-001, amends D-481)
 - **Decision:** `engine/PresetLoader` wraps `KickEngine::processBlock()` and chooses the host values that belong to the snapshot the engine holds. `KickEngine` is not changed.

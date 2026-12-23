@@ -359,12 +359,9 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 ## CLOSED The loudness normaliser made a hit louder than its miss
 - **Closed 2026-12-23 (D-537):** the engine plays as if the switch were off, live and cached.
 
-## OPEN The memory of a whole plugin instance is near its budget at 192 kHz (P4-CCH-003, budget 64 MB)
-- **What:** measured on Linux with a cache full of the longest cacheable kicks (2.37 s): largest reading 60.4 MB with the editor closed and 62.7 MB with it open and drawn. The readings are samples, not the worst order of events: the engine alone reaches 62.5 MB in row 26, which forces that order. With the rest of the processor (0.3 MB) and the drawn editor (4.1 MB) the sum is 66.9 MB, 2.9 over the budget.
-- **Parts of the 66.9 MB:** cache 23.1, renderer of the worker 22.7 and its output 1.8, engine 11.8, two entries between queues 3.6 (measured together 62.5), editor 1.7 open and 2.4 more once drawn, processor 0.3. Not counted: about 8 MB that JUCE keeps once per process after the first drawing.
-- **At 48 kHz** there is no question: voice and renderer take about 9 MB instead of 36.
-- **Choices:** a cache of 19 MiB (`kCacheBytes`, 50 kicks of 2 s at 48 kHz instead of 58), or a budget that leaves the open editor out.
-- **Close when:** one of them is decided, and row 26 or a probe row holds it.
+## CLOSED The memory of a whole plugin instance is near its budget at 192 kHz (P4-CCH-003, budget 64 MB)
+- **What:** with a cache of 22 MiB the worst sum with the editor open was about 3 MB over the budget.
+- **Closed 2026-12-23 (D-539):** the cache holds 18 MiB. Worst sum 63.8 MB: engine 59.4 (measured in its worst order of events), drawn editor 4.1, rest of the processor 0.3. Row 26 holds the engine under 59.5 MB. The margin is 0.2 MB, so a larger editor (P7) needs a new count. About 8 MB that JUCE keeps once per process after the first drawing are not counted. Measured on Linux only.
 
 ## OPEN The idle cost of the render thread on the reference machine (P4-CCH-003)
 - **What:** an idle instance wakes its render thread 100 times a second (`InstanceRenderThread::kIdleWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.

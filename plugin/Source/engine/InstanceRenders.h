@@ -32,9 +32,9 @@ public:
     /// The largest entry, header included: 9.5 s mono at 48 kHz, 2.4 s at 192 kHz. A longer kick always
     /// plays live. It bounds what is in flight, what waits to be freed and the worker's scratch.
     static constexpr std::size_t kMaxEntryBytes = std::size_t{7} * 256 * 1024;
-    /// 58 kicks of 2 s at 48 kHz. Below the 32 MiB the cache may have: at 192 kHz the voice and the
-    /// worker's renderer take 36 MB, and an engine stays under 64 MB (D-536).
-    static constexpr std::size_t kCacheBytes = std::size_t{22} * 1024 * 1024;
+    /// 48 kicks of 2 s at 48 kHz. Below the 32 MiB the cache may have: at 192 kHz the voice and the
+    /// worker's renderer take 36 MB, and the plugin stays under 64 MB with its editor open (D-539).
+    static constexpr std::size_t kCacheBytes = std::size_t{18} * 1024 * 1024;
 
     /// Null: serving() stays false and nothing else may be called.
     explicit InstanceRenders(RenderExecutor* executor) noexcept : executor_(executor) {}
