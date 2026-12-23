@@ -1,6 +1,7 @@
 // Phaser (feature P3-DSP-009): notch positions for a 6-stage chain, stability at maximum
 // resonance, robustness. BRIEF 6.1, DECISIONS D-054.
 #include "dsp/Phaser.h"
+#include "PresetCorpus.h"
 #include "ResponseUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -252,4 +253,38 @@ TEST_CASE("Phaser: non-finite parameters are ignored, NaN input does not latch",
     p->reset();
     auto fresh = make(48000.0, 6, 700.0f, 0.8f);
     CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*p, in, 64)) == 0.0f);
+}
+
+TEST_CASE("Phaser: the response below 15 Hz stays within the loop bound", "[phaser][p4-eng-001][fast]") {
+    // P4-ENG-001 row 5, the block alone at the settings of effects_all_on: magnitude below 15 Hz at
+    // most 0.5 / (1 - r), half of the peak 1 / (1 - r) a loop without the DC fix would have (D-058).
+    // On main the 1 Hz loop high-pass moves that peak to a few Hz instead of removing it: 18.2
+    // against a bound of 10 (+25.2 dB against +20 dB).
+    namespace eng = km::engine;
+    const CorpusEntry* e = findEntry("effects_all_on");
+    REQUIRE(e != nullptr);
+    const eng::ParamValues p = e->effective.quantised();
+    const auto slot = [&](std::uint32_t s) { return eng::pid::fx(eng::pid::Fx::Phaser, s); };
+    const float r = p.get(slot(3));
+    REQUIRE(r > 0.9f); // the fixture still asks for a high resonance
+    REQUIRE(r <= Phaser::kMaxResonance);
+    const double bound = 0.5 / (1.0 - static_cast<double>(r));
+    constexpr double kSr = 48000.0;
+    auto ph = make(kSr, p.getInt(slot(4)), p.get(slot(2)), r, p.get(slot(6)));
+    std::vector<float> h(std::size_t(1) << 19, 0.0f); // 10.9 s
+    h[0] = 1.0f;
+    ph->process(h.data(), h.size());
+    REQUIRE(peakAbs(std::vector<float>(h.end() - 8192, h.end())) < 1e-6f); // the response is complete
+    double worst = 0.0, worstHz = 0.0;
+    for (int i = 0; i <= 300; ++i) {
+        const double hz = 0.05 * i;
+        const double m = dtftMag(h, hz, kSr);
+        if (m > worst) {
+            worst = m;
+            worstHz = hz;
+        }
+    }
+    INFO("largest response below 15 Hz " << worst << " (" << toDb(worst) << " dB) at " << worstHz << " Hz, bound " << bound << " ("
+                                         << toDb(bound) << " dB)");
+    CHECK(worst <= bound);
 }

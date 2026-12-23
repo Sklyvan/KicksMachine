@@ -48,6 +48,9 @@ jobs:
         env:
           CMAKE_EXTRA: ${{ matrix.cmake_extra }}
           OSX_ARCHS: ${{ matrix.osx_archs }}
+          # Shared runner, not the reference machine: the raw worst-block row of test_live_formant.cpp
+          # reports only (D-509). Every other gate of the suite ignores the variable.
+          KM_BENCH_REPORT_ONLY: "1"
         run: |
           args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DFETCHCONTENT_BASE_DIR=$FETCHCONTENT_BASE_DIR")
           [ -z "$OSX_ARCHS" ] || args+=("-DCMAKE_OSX_ARCHITECTURES=$OSX_ARCHS")

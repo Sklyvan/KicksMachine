@@ -23,9 +23,13 @@ inline bool allFinite(const std::vector<float>& x) {
     return std::all_of(x.begin(), x.end(), [](float v) { return std::isfinite(v); });
 }
 
+/// Largest magnitude; NaN when any sample is NaN, so that every bound checked against it fails.
 inline float peakAbs(const std::vector<float>& x) {
     float p = 0.0f;
-    for (float v : x) p = std::max(p, std::abs(v));
+    for (float v : x) {
+        if (std::isnan(v)) return v;
+        p = std::max(p, std::abs(v));
+    }
     return p;
 }
 

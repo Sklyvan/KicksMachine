@@ -234,7 +234,7 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 
 
 ## RESOLVED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)
-- **Resolved for the rendered products by D-265 (option A):** an offline zero-phase 12 Hz subsonic removal in `ReferenceRenderer`, before the normaliser and after the limiter where it reduced gain. Worst DC 3.4e-4 over the 19 fixtures, products A and B, 44.1 to 192 kHz; the fuzz case passes. The live voice keeps the defect: see BLOCKED P4-ENG-001 below. History below.
+- **Resolved for the rendered products by D-265 (option A):** an offline zero-phase 12 Hz subsonic removal in `ReferenceRenderer`, before the normaliser and after the limiter where it reduced gain. Worst DC 3.4e-4 over the 19 fixtures, products A and B, 44.1 to 192 kHz; the fuzz case passes. The live voice keeps the defect: see ACCEPTED LIMITATION P4-ENG-001 below. History below.
 - **What fails:** "DC after 100 ms below 1e-3" (D-260, Blackman-Harris weighted mean from 100 ms to L) on the delivered and cached kick and on the live voice: `asym_diode_dc` 0.024 to 0.029 (every note, 44.1 to 96 kHz), `effects_all_on` 0.0016 to 0.0122, `reverb_fdn_long` 0.006 to 0.014, `heavy_drive_chain` 0.0011 to 0.0077, `retrig_hits_repitch` 0.0013 (A1) and 0.0024 (C2 at 60 BPM), fuzz seed 1 iteration 3 0.0021. The live voice reads the same values (it is the same voice before the limiter).
 - **The meter is sound:** decaying sines fitted to each failing tail (43.6 to 98 Hz, the measured decay) read at most 2.4e-5; each render high-passed at 25 Hz (zero phase) reads at most 2.3e-4. The readings are real content below about 13 Hz (4 / T).
 - **Cause (taps before and after the voice's DC blocker and bus clipper, F1 to G2):** the bus clipper (tanh, default +6 dB, ceiling -1 dB) is the main source. Its input after the 7 Hz blocker reads 1.9e-5 to 2.3e-3 (5.1e-3 on `effects_all_on` F1, the phaser below); its output reads 1.3e-3 to 0.030, and an ideal `0.891 tanh(2 x)` on the same input reproduces the output DC to 3 digits (0.02937 against 0.02934 on `asym_diode_dc` F1). A symmetric clipper fed a fundamental with its second harmonic makes a constant cubic term, (3/4) a^2 b cos(phi), that follows the envelope (on `asym_diode_dc` it rises from 0.004 at 100 ms to 0.05 at 300 ms). Second source: the phaser of `effects_all_on` (resonance 0.95, 12 stages, 1 Hz loop high-pass, D-058) rings near 5 Hz at up to 0.15 before the clipper (5e-3 on its own at F1; disabling it cuts content below 15 Hz from 0.099 to 0.011 RMS). `asym_diode_dc`'s `shpA.bias` is inert (NOTE P6 above): the fixture's DC comes from the diode's shape, not its bias.
@@ -246,7 +246,35 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - Separately, the phaser's near-5 Hz resonance is a P3 phaser defect worth fixing at its cause (a steeper loop high-pass or a high-pass at its output), whatever is chosen above.
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
-## BLOCKED P4-ENG-001 live voice DC after the bus clipper
+## RESOLVED P4-ENG-001 (two golden files waited for the evaluator, KM_DSP_VERSION 7)
+- **Resolved 2026-12-23:** the evaluator regenerated both files (D-448, D-450); the four tests and the version gate below pass. The rest of this entry is the record of why they failed.
+- **What fails until then, after the merge of main 8d2e076:** ctest fast, exactly 4 of 815, and the version gate:
+
+| Test or gate | File | Reason |
+|---|---|---|
+| "the golden record carries the DSP version of this build" | `dsp_version.json` | it records version 6, the build is 7 |
+| "the DSP fingerprint matches the golden record" | `dsp_version.json` | all 15 renders move, by 0.045 to 0.110 against 5e-4; no table moves |
+| "the reference render golden compares through the shared harness" | `reference_renderer_default.json` | case 3 only (heavy graph, ceiling -1 dBTP): 0.0335 against 5e-4 |
+| "the reference render of the default preset matches its golden file" | `reference_renderer_default.json` | the same case 3 |
+| `scripts/check_dsp_version.py --base origin/main` exits 1 (`scripts/test.ps1` and CI) | `dsp_version.json` | version 6 in the record, 7 in `CMakeLists.txt` |
+
+- **Cause: the phaser change of D-444 and the bump, nothing else.** Every kick of the record has the phaser on (bus, mix 0.3); their disperser has 16 stages, so the live cap never applies. Bit-exact comparison with an unmodified build of main 8d2e076 (Linux clang, 15 renders each):
+  - this branch with the phaser switched off in the kicks: 15 of 15 equal main;
+  - this branch with only the phaser put back (1 Hz corner, no output flush): 15 of 15 equal main, and with version 6 all four tests pass.
+- **What the evaluator regenerates (D-009, `docs/DSP_VERSION.md`):** `reference_renderer_default.json` first, then `dsp_version.json`, which also holds the hash of the first; both Windows tags are required. `layer_graph_default_voice.json`, `param_schema_*` and `tolerances.json` stay as they are.
+- **Why it is not fixed here:** only the evaluator may change an existing golden file (D-009, D-447). The local stop hook stays red on this branch until it does.
+
+## ACCEPTED LIMITATION P4-ENG-001 live voice DC after the bus clipper (D-453)
+- **Status: accepted for now by Joan (2026-12-23, D-453).** The project reads this as valid for the usable-plugin milestone. Older documents cite this entry as "BLOCKED P4-ENG-001". The limitation is still there: the listed combinations break the DC rule and stay listed and guarded. They no longer block the feature; the evaluator judges the other rows and decides the flip. Everything else in the contract is in place (D-440 to D-447). Readings per row, 48 kHz unless noted:
+  - Row 1: finite, under the safety ceiling, exactly silent after the end; sine tail peak at most the bus ceiling x 1.001. Overshoot of wide-band onsets, reported only: up to 1.52 x (`heavy_drive_chain`), 1.50 x among the presets (`frenchcore_01`, G2).
+  - Row 2: 0 allocations, the first cached `describeGraph` included.
+  - Row 3: **not met** (strict case on branch `tests/p4-live-dc-strict`, D-443). Row 4: all 21 listed combinations still fail alone, so none left the list.
+  - Row 5: met. Voice with the clipper off 0.20 to 0.67 x the limit (4.31 on main); block 9.1 up to 15 Hz against a bound of 10 (18.2 on main). The phaser's low resonance is not gone: it moved from 18.2 at 6.5 Hz to 9.7 at 15.9 Hz, and for breaks of 1 kHz and up it can now lie on kick fundamentals (D-444, open question there).
+  - Row 7: steps and bit identity met; the 12 listed 60 BPM combinations still break the DC rule. Row 6 fell away (D-440).
+  - Rows 8 and 9: met.
+- **What still fails, live DC with the bus clipper on (limit 1e-3 x max(1, peak)), the same at the three qualities:** `asym_diode_dc` 0.026 to 0.029; `effects_all_on` 3.0e-3 (F1) and 1.25e-2 (C2); `heavy_drive_chain` 7.3e-3 (C2); `reverb_fdn_long` 6.0e-3; a saw tail 8.5 to 71 x the limit, up to 62 x without a flanger (126 listed combinations); `retrig_hits_repitch` at 60 BPM 1.36 to 3.52 x. The phaser's own ringing no longer breaks the rule before the clipper (at most 0.67 x the limit), but it still shapes what the clipper turns into DC: at C2 `effects_all_on` reads 12.5 x the limit with the phaser on and 0.07 x with it off, at F1 3.0 x and 5.4 x.
+- **What would remove it:** a fix that keeps flat tops, for example a bias before the clipper (D-443), as its own feature; or the high-pass of contract step 3 with a trim above 3 dB (D-440).
+- The rest of this entry is the history before the implementation.
 - **What fails:** the live-path DC check, formerly in "the live voice path keeps the invariants" (P1-ENG-008), now the flagged case below (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
   - `asym_diode_dc` 0.026 to 0.029;
   - `effects_all_on` 4.3e-3 (F1) and 1.2e-2 (C2);
@@ -297,6 +325,18 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **What:** `every parameter that changes the render changes the key, and a parameter outside the key changes neither` (`tests/unit/test_render_key_coverage.cpp`) took 587 s in the Linux Debug job against `ctest --timeout 600`. It grows with every new parameter.
 - **Done for now:** its own ctest `TIMEOUT` of 1200 s (`tests/CMakeLists.txt`). No assertion changed.
 - **To do (test-engineer):** split it into several test cases (by parameter group, keeping the check that every parameter is covered exactly once), then remove the override.
+
+## NOTE P3-DSP-012, P3-DSP-013 (formant shift on driven kicks, for the feature that wires the blocks in)
+- **What is weak:** both blocks shift vowels, pulse trains and noise as specified, but do little on a kick. A single sweeping tone cannot be told from a moving formant, and shifting it gave up to 27x the input level, so both blocks hold back while the pitch falls fast (D-504, D-508). BRIEF 6.1 names the color punch as a user.
+- **Before wiring:** listen to a color punch with the shift placed after the distortion (`docs/LISTENING_TODO.md`). If it is too weak, a control input with the voice's known pitch envelope would let the block separate tone from formant; that is a new API, not a threshold change.
+- **Budget for the wiring:** the reference costs 22 ms for 2 s of sustained sound at 48 kHz, not the 7 ms of the gated kick, and twice that with a second instance on the gated style's second reverb. Its latency (512 samples at 48 kHz) must go into the layer alignment.
+- **Note-on:** the voice must call `reset()` on the formant block at every note-on, with an acceptance row "the same note after different histories is bit-identical". If the block is ever placed where it is not reset per note, the slot order must be fixed first (D-509). Without the reset the live analysis of an onset depends on inaudible residue of the previous hit around its -180 dBFS gate, and on which slots the tracks took after a pause (D-509).
+- **Broken input:** after input near the largest float the reference puts out up to the largest float and rings for up to 1.7 s, so the next stage needs a guard or the block a `reset()`. In bypass `LiveFormant` passes NaN and Inf through, while `FormantShifter` counts them as 0 at every setting.
+- **Judge the wiring feature on the color punch:** its acceptance has to include the color punch of BRIEF 6.1, measured and by listening, not only vowels and noise. On a driven fast sweep both blocks have little effect, and Live ends up to 2.18 dB farther from the reference than the dry signal does (hard kick with vowel bells, +4 semitones). A gate that only asks for "no harm" would pass a block that is not heard.
+
+## NOTE P3-DSP-013 (the raw worst-block timing row fails on a busy machine)
+- "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
+- The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
 
 ## CLOSED P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
 - **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).
