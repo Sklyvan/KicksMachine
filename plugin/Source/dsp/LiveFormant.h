@@ -10,10 +10,11 @@
 // cancel exactly, also while f, G and Q move, so a shift that glides away from 0 starts with no
 // transient. At G = 0 a section is the identity: formants appear and vanish by fading G.
 //
-// Analysis (causal, never delays the audio): decimation to about 12 kHz, a one-sided window of
-// about 40 ms with a 5 ms fall at the newest samples, first difference, autocorrelation with a lag
-// window, LPC, log envelope on a logarithmic frequency grid, peak picking, bell fit, tracking.
-// One hop is 64 decimated samples (5.3 ms) and its work is split into 32 ticks, one step per tick.
+// Analysis (causal, never delays the audio): decimation to about 9.6 kHz, a one-sided window of
+// about 40 ms with a 5 ms fall at the newest samples, pre-emphasis, autocorrelation with a lag
+// window, LPC, log envelope on a logarithmic frequency grid, peak picking, damped least-squares fit
+// of up to 4 bells and a tilt to that envelope, tracking of the 3 strongest. One hop is 64 decimated
+// samples (6.7 ms) and its work is split into 32 ticks, one step per tick.
 //
 // Everything that moves (tracks, shift, mix) advances once per tick. Ticks are counted in samples
 // from reset(), so the output does not depend on the block sizes. Shift settled at 0, or mix
@@ -48,10 +49,14 @@ public:
 
 private:
     static constexpr int kOrder = 14;       // LPC order at the decimated rate
-    static constexpr int kGrid = 64;        // envelope points
+    static constexpr int kGrid = 48;        // envelope points
     static constexpr int kTicksPerHop = 32; // one tick is 2 decimated samples
     static constexpr int kMaxPeaks = 4;     // envelope peaks fitted per frame
-    static constexpr int kFitSteps = 4;
+    // Ticks of the hop: 0 window, 1 to 8 two lags each, then LPC, envelope, peaks, two fit steps, tracks.
+    // The fit steps are the most expensive ticks: 13 ticks apart (130 samples at 48 kHz) they never
+    // share a 128-sample block.
+    static constexpr int kLpcTick = 2 + kOrder / 2, kFitTick = kLpcTick + 3, kFitSpacing = 13;
+    static_assert(kFitTick + kFitSpacing + 1 < kTicksPerHop);
 
     /// Peak bell: log2 of the centre in Hz, gain in dB, log2 of Q.
     struct Bell {
@@ -79,6 +84,7 @@ private:
     void design(Svf& s, float pitch, float gain, float logQ) const noexcept;
 
     void windowFrame() noexcept;
+    void correlate(int lag) noexcept;
     void solveLpc() noexcept;
     void envelope() noexcept;
     void findPeaks() noexcept;
@@ -103,7 +109,6 @@ private:
     int inputAt_ = 0, historyAt_ = 0;
     int inTick_ = 0;  // samples into the current tick
     int tick_ = 0;    // tick of the hop
-    float framePeak_ = 0.0f;
     bool frameLive_ = false;
     std::array<double, kOrder + 1> corr_{};
     std::array<double, kOrder + 1> lagWindow_{};

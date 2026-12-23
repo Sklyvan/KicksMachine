@@ -3,6 +3,8 @@
 #include "dsp/Denormals.h"
 #include "dsp/FastMath.h"
 
+#include <xsimd/xsimd.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -26,8 +28,8 @@ constexpr float kEmphasis = 0.9f;
 constexpr float kSilence = 1e-9f;           // frame peak below this: no formants (-180 dBFS)
 constexpr float kMaxInput = 1e18f;          // keeps every product finite
 constexpr double kGridLowHz = 100.0;
-constexpr float kLowestHz = 170.0f;
-constexpr float kMinGainDb = 2.0f, kMaxGainDb = 24.0f;
+constexpr float kFadeInPitch = 7.4f, kFadeInOctaves = 0.6f; // no formant at 169 Hz, full from 256 Hz
+constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 24.0f;
 constexpr float kMinLogQ = 0.0f, kMaxLogQ = 3.6f;
 constexpr float kMatchOctaves = 0.42f;
 constexpr double kShiftGlideSeconds = 0.008, kMixGlideSeconds = 0.004, kFadeSeconds = 0.015;
@@ -41,18 +43,20 @@ inline float tangent(float x) noexcept {
     return s / c;
 }
 
-/// Dot product in 4 fixed lanes: the compiler vectorises it without reordering, so the sum has the
-/// same bits everywhere.
+/// Four lanes on every target (SSE2 and NEON), so the order of the additions never changes.
+using Lanes = xsimd::make_sized_batch_t<float, 4>;
+
+/// Dot product in 8 fixed lanes, added up in a fixed order: the same bits everywhere.
 inline float dot(const float* a, const float* b, int n) noexcept {
-    float l0 = 0.0f, l1 = 0.0f, l2 = 0.0f, l3 = 0.0f;
+    Lanes lo(0.0f), hi(0.0f);
     int i = 0;
-    for (; i + 4 <= n; i += 4) {
-        l0 += a[i] * b[i];
-        l1 += a[i + 1] * b[i + 1];
-        l2 += a[i + 2] * b[i + 2];
-        l3 += a[i + 3] * b[i + 3];
+    for (; i + 8 <= n; i += 8) {
+        lo = lo + Lanes::load_unaligned(a + i) * Lanes::load_unaligned(b + i);
+        hi = hi + Lanes::load_unaligned(a + i + 4) * Lanes::load_unaligned(b + i + 4);
     }
-    float sum = (l0 + l2) + (l1 + l3);
+    std::array<float, 4> lane;
+    (lo + hi).store_unaligned(lane.data());
+    float sum = (lane[0] + lane[2]) + (lane[1] + lane[3]);
     for (; i < n; ++i) sum += a[i] * b[i];
     return sum;
 }
@@ -126,7 +130,6 @@ void LiveFormant::reset() noexcept {
     std::fill(history_.begin(), history_.end(), 0.0f);
     std::fill(frame_.begin(), frame_.end(), 0.0f);
     inputAt_ = historyAt_ = inTick_ = tick_ = 0;
-    framePeak_ = 0.0f;
     frameLive_ = false;
     corr_.fill(0.0);
     polyCorr_.fill(0.0f);
@@ -304,14 +307,18 @@ void LiveFormant::decimate() noexcept {
 
 void LiveFormant::analyse(int tick) noexcept {
     if (tick == 0) windowFrame();
-    else if (tick <= kOrder + 1) {
-        const int lag = tick - 1, length = static_cast<int>(window_.size());
-        corr_[static_cast<std::size_t>(lag)] = frameLive_ ? static_cast<double>(dot(frame_.data(), frame_.data() + lag, length)) : 0.0;
-    } else if (tick == kOrder + 2) solveLpc();
-    else if (tick == kOrder + 3) envelope();
-    else if (tick == kOrder + 4) findPeaks();
-    else if (tick < kOrder + 5 + kFitSteps) fitBells();
-    else if (tick == kTicksPerHop - 1) track();
+    else if (tick < kLpcTick) correlate(2 * (tick - 1));
+    else if (tick == kLpcTick) solveLpc();
+    else if (tick == kLpcTick + 1) envelope();
+    else if (tick == kLpcTick + 2) findPeaks();
+    else if (tick == kFitTick || tick == kFitTick + kFitSpacing) fitBells();
+    else if (tick == kFitTick + kFitSpacing + 1) track();
+}
+
+void LiveFormant::correlate(int lag) noexcept {
+    const int length = static_cast<int>(window_.size());
+    for (int k = lag; k < lag + 2 && k <= kOrder; ++k)
+        corr_[static_cast<std::size_t>(k)] = frameLive_ ? static_cast<double>(dot(frame_.data(), frame_.data() + k, length)) : 0.0;
 }
 
 void LiveFormant::windowFrame() noexcept {
@@ -323,7 +330,6 @@ void LiveFormant::windowFrame() noexcept {
         frame_[i] = d * window_[i];
         peak = std::max(peak, std::abs(frame_[i]));
     }
-    framePeak_ = peak;
     frameLive_ = peak > kSilence;
     if (!frameLive_) return;
     const float scale = 1.0f / peak;
@@ -370,14 +376,13 @@ void LiveFormant::envelope() noexcept {
 void LiveFormant::findPeaks() noexcept {
     peakCount_ = 0;
     if (!frameLive_) return;
-    const float lowest = (fastmath::log2(kLowestHz) - gridStart_) / gridStep_;
-    constexpr int kReach = 13;
+    const int reach = static_cast<int>(1.1f / gridStep_) + 1;
     for (int j = 1; j + 1 < kGrid; ++j) {
         const auto at = [this](int i) { return level_[static_cast<std::size_t>(i)]; };
-        if (static_cast<float>(j) < lowest || !(at(j) > at(j - 1) && at(j) >= at(j + 1))) continue;
+        if (!(at(j) > at(j - 1) && at(j) >= at(j + 1))) continue;
         int lo = j, hi = j;
-        while (lo > 0 && j - lo < kReach && at(lo - 1) <= at(lo)) --lo;
-        while (hi + 1 < kGrid && hi - j < kReach && at(hi + 1) <= at(hi)) ++hi;
+        while (lo > 0 && j - lo < reach && at(lo - 1) <= at(lo)) --lo;
+        while (hi + 1 < kGrid && hi - j < reach && at(hi + 1) <= at(hi)) ++hi;
         const float slope = (at(hi) - at(lo)) / static_cast<float>(hi - lo);
         const auto above = [&](int i) { return at(i) - at(lo) - slope * static_cast<float>(i - lo); };
         const float a = at(j - 1), b = at(j), c = at(j + 1);
@@ -484,8 +489,13 @@ void LiveFormant::track() noexcept {
         t.now = t.goal;
         t.matched = false;
     }
-    // Nearest pairs first.
+    // A peak near the fundamental of a kick is its fundamental, not a formant: fade it out smoothly.
     const std::size_t count = frameLive_ ? static_cast<std::size_t>(peakCount_) : 0;
+    for (std::size_t p = 0; p < count; ++p) {
+        peaks_[p].gain *= std::clamp((peaks_[p].pitch - kFadeInPitch) / kFadeInOctaves, 0.0f, 1.0f);
+        taken[p] = peaks_[p].gain < kDropGainDb;
+    }
+    // Nearest pairs first.
     for (int round = 0; round < kMaxFormants; ++round) {
         float best = kMatchOctaves;
         Track* hit = nullptr;
