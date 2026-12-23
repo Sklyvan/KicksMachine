@@ -47,4 +47,4 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_TEXT: "${{ github.event.pull_request.title }}\n${{ github.event.pull_request.body }}"
-        run: printf '%s' "$PR_TEXT" | python scripts/privacy_scan.py --stdin
+        run: printf '%s' "$PR_TEXT" | python scripts/privacy_scan.py --pr-text
