@@ -304,6 +304,8 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Budget for the wiring:** the reference costs 22 ms for 2 s of sustained sound at 48 kHz, not the 7 ms of the gated kick, and twice that with a second instance on the gated style's second reverb. Its latency (512 samples at 48 kHz) must go into the layer alignment.
 - **Note-on:** call `reset()` on both blocks at note-on. Otherwise the live analysis of an onset depends on inaudible residue of the previous hit around its -180 dBFS gate.
 
+- **Judge the wiring feature on the color punch:** its acceptance has to include the color punch of BRIEF 6.1, measured and by listening, not only vowels and noise. On a driven fast sweep both blocks have little effect, and Live ends up to 2.18 dB farther from the reference than the dry signal does (hard kick with vowel bells, +4 semitones). A gate that only asks for "no harm" would pass a block that is not heard.
+
 ## NOTE P3-DSP-013 (the raw worst-block timing row fails on a busy machine)
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
-- The row is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Whether the raw row should stay a gate on shared runners is for the planner and the evaluator.
+- The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.

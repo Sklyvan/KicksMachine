@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -33,9 +34,9 @@ constexpr double kWindowPower = 1.3; // of the Hann shape
 // Largest gain of one frozen filter, |A / A'| g' / g: 17 dB for formants, less where only the
 // fundamental of a kick lives. It does not bound the filter while it moves: a sweeping tone leaks
 // through the notch of A, which trails it, and rings up a pole of A' that travels along (27 times
-// the input with this cap alone). Hence the two measures below. Known limit with them, measured:
-// 3.7 times the input for tones with up to tanh drive 4 that fall from 300 to 3000 Hz to 50 Hz at 4
-// to 40 octaves per second, shifts of -12 to +12; up to 7.9 times for driven tones that rise that fast (D-508).
+// the input with this cap alone). Hence the two measures below. Known limit with them, measured
+// for shifts of -12 to +12: 5.79 times the input for tones that fall, 11.9 times for driven tones that
+// rise (D-508). The falling sweeps of the tests stay below 4 times.
 constexpr double kMaxGain = 7.0, kMaxGainLow = 2.0;
 constexpr double kMaxGainHz = 330.0; // kMaxGain from here up, 12 dB per octave down to kMaxGainLow
 // Peakiness: arithmetic over geometric mean of the power on the warped axis. Noise has 2 to 6 dB, saw
@@ -60,6 +61,9 @@ constexpr double kLagWindowHz = 2.0;
 constexpr double kNoiseFloor = 1e-2;     // of the mean emphasised power: how deep the model sees
 constexpr double kAbsoluteFloor = 1e-7;  // full scale: quieter input fades to an identity
 constexpr float kSilence = 1e-9f;        // peak of a window that counts as silence
+// 2^126. The analysis hears no more than this: above it 1 / peak is not a normal float, it flushes to
+// 0 and the model becomes NaN, which the filter state would keep.
+constexpr float kLoudest = 0x1p126f;
 constexpr int kEnvelopePasses = 2; // refits with the valleys filled
 // The fit hears the input with +6 dB per octave between these, so that a kick's fundamental does not
 // take all of the model and counts less as a formant.
@@ -598,6 +602,12 @@ void FormantShifter::updateFilter(std::size_t subBlock) noexcept {
 
 namespace {
 
+// The nearest finite float: the gain can carry a huge input past the range of a float.
+inline float finite(double v) noexcept {
+    constexpr double most = std::numeric_limits<float>::max();
+    return static_cast<float>(std::clamp(v, -most, most));
+}
+
 // Sections 1..Order of a chain of D(z) one sample on, for a new input of 0:
 //     s_k = v_(k-1) + l v_k - l s_(k-1),  v = the sections and `in` the input at the last sample.
 // The recursion over k is unrolled four steps (s_k = e_k + l^4 s_(k-4)), so that it runs in two
@@ -655,7 +665,7 @@ void FormantShifter::filter(const float* dry, float* wet, std::size_t n) noexcep
         const double y = (u - dot(den_.data(), s.data(), kOrder)) * norm_;
         feed<kOrder>(y_.section.data(), s.data(), power_.data(), y);
         y_.input = y;
-        wet[i] = static_cast<float>(y);
+        wet[i] = finite(y);
     }
 }
 
@@ -674,7 +684,8 @@ void FormantShifter::process(float* data, std::size_t n) noexcept KM_REALTIME {
             // The analysis hears no DC: it is no formant, and would put a pole next to z = 1.
             const double v = static_cast<double>(in);
             blocker_ += blockerGain_ * (v - blocker_);
-            input_[inputPos_] = input_[inputPos_ + window_] = static_cast<float>(v - blocker_);
+            const float heard = static_cast<float>(std::clamp<double>(v - blocker_, -kLoudest, kLoudest));
+            input_[inputPos_] = input_[inputPos_ + window_] = heard;
             if (++inputPos_ == window_) inputPos_ = 0;
         }
         if (silent_) std::transform(data, data + m, wet_.data(), [](float v) noexcept { return flushTiny(v); });
@@ -683,8 +694,8 @@ void FormantShifter::process(float* data, std::size_t n) noexcept KM_REALTIME {
             const float mix = mix_.next();
             if (!active_ || mix == 0.0f) continue;
             float w = wet_[i];
-            if (closing_) w += static_cast<float>(hopPos_ + i + 1) / static_cast<float>(hop_) * (data[i] - w);
-            data[i] = mix == 1.0f ? w : data[i] + mix * (w - data[i]);
+            if (closing_) w = finite(w + static_cast<float>(hopPos_ + i + 1) / static_cast<float>(hop_) * (data[i] - w));
+            data[i] = mix == 1.0f ? w : finite(data[i] + mix * (w - data[i]));
         }
         hopPos_ += m;
         if (hopPos_ == hop_) hopPos_ = 0;

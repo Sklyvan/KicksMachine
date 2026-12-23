@@ -7,6 +7,7 @@
 // Rows that a pass-through meets by itself also require that the block really
 // processed the signal.
 
+#include "BenchGate.h"
 #include "FormantFixtures.h"
 #include "ThreadCpuTime.h"
 #include "dsp/FormantShifter.h"
@@ -218,6 +219,10 @@ TEST_CASE("LiveFormant: p99 per 128-sample block under 1% of a core", "[formant]
 #else
     const bool hardGate = false;
 #endif
+    // The raw worst block holds whatever the scheduler did, so it gates only on the reference machine;
+    // KM_BENCH_REPORT_ONLY=1 marks the others, as for km_bench (D-140, D-509). p99 gates everywhere,
+    // and so does the worst block without interruptions, in "no block index costs more than 1%".
+    const bool gateRawWorst = hardGate && !km::bench::reportOnly(envValue("KM_BENCH_REPORT_ONLY").c_str());
     struct Mode {
         const char* name;
         const std::vector<float>* x;
@@ -229,7 +234,10 @@ TEST_CASE("LiveFormant: p99 per 128-sample block under 1% of a core", "[formant]
         INFO(m.name << ": p99 " << t.p99 << " us, worst " << t.worst << " us");
         if (hardGate) {
             CHECK(t.p99 < kP99BudgetUs);
-            CHECK(t.worst <= kWorstBudgetUs);
+            if (gateRawWorst) CHECK(t.worst <= kWorstBudgetUs);
+            else
+                WARN("not the reference machine, report only: " << m.name << " raw worst block " << t.worst << " us (limit "
+                                                                << kWorstBudgetUs << " us)");
         } else {
             WARN("debug or instrumented build, report only: " << m.name << " p99 " << t.p99 << " us, worst " << t.worst
                                                               << " us");
