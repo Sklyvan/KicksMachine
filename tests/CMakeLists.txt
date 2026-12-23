@@ -191,6 +191,13 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         TEST_PREFIX "threads: "
         PROPERTIES LABELS "threads"
         DISCOVERY_MODE PRE_TEST)
+    # Thread tests too long for "fast" (label "slow" elsewhere) that the TSan job must still run in full:
+    # the 10 million item runs of P4-CCH-007 through queues of one and two slots (D-493).
+    catch_discover_tests(km_tests
+        TEST_SPEC "[threads-long]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
 endif()
 catch_discover_tests(km_tests
     TEST_SPEC "[timing]"

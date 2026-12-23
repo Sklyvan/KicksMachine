@@ -11,6 +11,11 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- P4-CCH-001, P4-CCH-002, P4-CCH-007 implemented (branch feat/p4-cch on top of PR 56, D-490 to D-494; awaiting evaluator and CI, `passes` unchanged):
+  - P4-CCH-001: acceptance tests for the existing render key, no change to the key. `BM_MakeRenderKey` 3.6 us (budget 5).
+  - P4-CCH-002: `RenderCache`, LRU, 32 MiB with headers, 256 entries, pins, full key compare. Hit 0.28 us, insert with one eviction 0.17 us (medians, 2.1 GHz VM; budgets 0.5 and 2 us p99 on the reference machine).
+  - P4-CCH-007: `SpscQueue`, `RenderHandoff`, `RenderExecutor`, `InstanceRenderThread`. Idle drain 2 to 4 ns (budget 20), 8 arrivals with 8 retirements 1.4 to 2.1 us (budget 4 p99), one push and pop 2.4 ns.
+  - DSP review: APPROVE in round 1 for both parts, follow-ups done. Not wired into the voice or the plugin yet (P4-CCH-003).
 - P1-ENG-011 DSP version in the golden record and the render key (branch impl/p1-eng-011, D-368, D-369, D-370, D-398, D-399; awaiting dsp-architect-reviewer, CI wiring by ci-release-engineer, evaluator):
   - New record `tests/golden/dsp_version.json` at `KM_DSP_VERSION` 5: version, hashes of the two golden render files, 30 coefficient-table hashes, the all-blocks kick (Live and Reference, 48 and 44.1 kHz) with `windows-x64-clang` and `windows-x64-msvc` hashes (identical on both) and every 64th sample.
   - `RenderKey.h` has no fallback version (`#error`); `makeRenderKey(effective, ctx, out, dspVersion)` is the one body, the plain key calls it with `kDspVersion`.

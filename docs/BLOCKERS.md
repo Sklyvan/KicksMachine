@@ -233,6 +233,12 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **What fails:** "the DSP fingerprint matches the golden record" and "the golden record carries the DSP version of this build", on every branch based on `feat/p1-eng-011`: `tests/golden/dsp_version.json` is at version 5, the build at 6. No cache code is involved.
 - **Unblocks it:** the evaluator commits the version 6 record (D-450). Until then the stop hook reports these two cases after every C++ change on such a branch.
 
+## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
+- **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
+- **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
+- **Fallback if it is over:** a longer wait after several idle passes (planner decision), or the shared pool (P4-CCH-008).
+- **Also open there:** the p99 of `RenderCache::find` (budget 0.5 us, D-491).
+
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
 - Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Notch and band-pass bell types pass through (reserved, `kIssueReservedBlock`), as do vocoder, formant, multiband and transient. The fitter must hold these at their defaults until their mapping lands.
 

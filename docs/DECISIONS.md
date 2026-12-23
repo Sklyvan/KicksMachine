@@ -2367,5 +2367,11 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Queue layout:** padding instead of `alignas`, so no over-aligned type spreads to the owners (MSVC C4324).
 
 ## D-493 P4-CCH-007 test numbers that differ from the contract
-- **Queues of 1 and 2 slots carry 1 million items, not 10 million:** at 10 million they take 7.0 s and 3.3 s natively, over the 5 s budget. The run the acceptance text asks for (10 million items, 1024 slots) and the 64-byte item run keep 10 million, also under TSan.
-- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine.
+- **Queues of 1 and 2 slots:** at 10 million items they took 7.0 s and 3.3 s natively, over the 5 s budget of the fast suite. The count is not reduced: the fast suite runs 1 million, and the 10 million runs are `[slow]` cases that the TSan job also runs under its `threads` label (Catch tag `[threads-long]`).
+- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine (BLOCKERS "OPEN P4-CCH-007").
+
+## D-494 What the cache and handoff ask of P4-CCH-003 and the plugin glue
+- **Exclusion at shutdown:** `stop()` hands the audio thread's data to the worker. The glue must make sure itself that no audio callback overlaps it, whatever the host does: an overlap would be a use after free. The client must outlive the executor.
+- **Memory in flight:** the finished queue bounds entries (64), not bytes. If callbacks stop while jobs keep coming, 64 renders of 0.77 MB are about 50 MB beside the 32 MiB cache. P4-CCH-003 bounds the bytes in flight or uses a smaller queue.
+- **One large arrival can evict all 256 entries:** measured on a 4-core VM at 4 us warm and 10 to 16 us cold, once, about 1 percent of a 64-sample block at 48 kHz. Accepted; the 4 us budget is for 8 arrivals and 8 retirements.
+- **Windows priority:** `stop()` joins a below-normal thread, so a fully loaded machine can delay it. Raising the worker's priority before the join needs a Windows build to check and is left to P4-CCH-008.

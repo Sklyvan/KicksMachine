@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <random>
@@ -257,7 +258,8 @@ private:
 /// The capacity 1024 run of contract row 1: never reduced.
 constexpr std::uint64_t kItems = 10'000'000;
 /// Capacities 1 and 2 hand every item or two from one core to the other: ten million took 7.0 s and 3.3 s
-/// on a quiet 4-core machine (0.4 s at capacity 1024), past the 5 s native budget of row 1.
+/// on a quiet 4-core machine (0.4 s at capacity 1024), past the 5 s native budget of row 1. The fast suite
+/// runs a million; the full count runs in the [slow] cases, which the TSan job runs too ([threads-long]).
 constexpr std::uint64_t kSmallQueueItems = 1'000'000;
 
 struct StreamResult {
@@ -372,6 +374,14 @@ TEST_CASE("a million items cross a one-slot queue in order", "[p4-cch-007][threa
 
 TEST_CASE("a million items cross a two-slot queue in order", "[p4-cch-007][threads]") {
     streamNumbers(2, kSmallQueueItems);
+}
+
+TEST_CASE("ten million items cross a one-slot queue in order", "[p4-cch-007][slow][threads-long]") {
+    streamNumbers(1, kItems);
+}
+
+TEST_CASE("ten million items cross a two-slot queue in order", "[p4-cch-007][slow][threads-long]") {
+    streamNumbers(2, kItems);
 }
 
 TEST_CASE("ten million 64-byte items cross the queue whole and in order", "[p4-cch-007][threads]") {
@@ -952,6 +962,41 @@ TEST_CASE("stop is clean at any moment", "[p4-cch-007][threads]") {
     CHECK(slowestStopMs <= 200.0 + std::chrono::duration<double, std::milli>(kLongJob).count());
     // Created equals destroyed: a single entry left behind is twice the limit.
     if (baseline && atEnd) CHECK(*atEnd - *baseline < kLeakLimit);
+}
+
+TEST_CASE("teardown takes over from an audio thread that has ended", "[p4-cch-007][threads]") {
+    // As in a host: audio callbacks on a thread of their own, stop() from another one after they ended. The
+    // worker's teardown then touches what the audio thread wrote (TSan judges the chain of hand-overs).
+    constexpr int kCycles = 100;
+    constexpr std::size_t kFrames = 64;
+    requireHandoffWorks();
+    TestClient client(4 * CachedRender::bytesFor(kFrames, 1), 4, 2);
+    client.produceNumbered(17, kFrames, std::numeric_limits<std::uint64_t>::max());
+    InstanceRenderThread thread;
+    RenderHandoff& handoff = client.handoff();
+    RenderCache& cache = client.cache();
+    int startFailed = 0, silent = 0, left = 0;
+    for (int i = 0; i < kCycles && startFailed == 0 && silent == 0; ++i) {
+        client.worker.store(std::thread::id{});
+        if (!thread.start(client)) {
+            ++startFailed;
+            break;
+        }
+        std::uint64_t arrivals = 0; // written by the audio thread, read after its join
+        std::thread audio([&] {
+            Backoff backoff;
+            const std::uint64_t wanted = 1 + static_cast<std::uint64_t>(i % 9);
+            while (arrivals < wanted && backoff.pause()) arrivals += handoff.drain(cache);
+        });
+        audio.join();
+        thread.stop(client);
+        if (arrivals == 0) ++silent;
+        if (cache.size() != 0 || handoff.retiredWaiting() != 0 || handoff.freeRetired() != 0 || handoff.drain(cache) != 0)
+            ++left;
+    }
+    CHECK(startFailed == 0);
+    CHECK(silent == 0);
+    CHECK(left == 0);
 }
 
 TEST_CASE("stop without start and a second stop do nothing", "[p4-cch-007][threads]") {
