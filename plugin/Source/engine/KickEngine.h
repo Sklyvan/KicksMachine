@@ -51,6 +51,7 @@
 #include "engine/Preset.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -95,8 +96,10 @@ public:
     /// Silence at once, no fade. Values and tempo stay.
     void reset() noexcept KM_REALTIME;
 
-    // Diagnostics, read on the audio thread.
-    [[nodiscard]] bool isIdle() const noexcept { return state_ == State::Idle; }
+    /// Any thread, any time, also while prepare() or release() run: the plugin asks while it is bypassed.
+    [[nodiscard]] bool isIdle() const noexcept KM_REALTIME { return state() == State::Idle; }
+
+    // Diagnostics, read on the audio thread; not valid while prepare() or release() run.
     [[nodiscard]] const ParamValues& effectiveValues() const noexcept { return effective_; }
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return voice_.subBlocksRendered(); }
     [[nodiscard]] std::uint64_t setParamsCalls() const noexcept { return setParamsCalls_; }
@@ -171,6 +174,8 @@ private:
         const Player& player = players_[p];
         return player.render != nullptr ? player.readPos < player.render->soundingFrames() : voice_.slotActive(p);
     }
+    [[nodiscard]] State state() const noexcept KM_REALTIME { return state_.load(std::memory_order_relaxed); }
+    void setState(State s) noexcept KM_REALTIME { state_.store(s, std::memory_order_relaxed); }
     [[nodiscard]] bool anySourceActive() const noexcept KM_REALTIME;
     void readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME;
     void endSource(std::size_t p) noexcept KM_REALTIME;
@@ -224,7 +229,8 @@ private:
     std::array<Note, kMaxNoteOnsPerBlock> notes_{};
     double bpm_ = 120.0;
     double sampleRate_ = 48000.0;
-    State state_ = State::Idle;
+    std::atomic<State> state_{State::Idle}; ///< written by whoever owns the engine; atomic for isIdle() alone
+    static_assert(std::atomic<State>::is_always_lock_free);
     std::size_t gridPos_ = 0;  ///< samples since the last note-on, modulo KickVoice::kSubBlock
     std::size_t flushLeft_ = 0; ///< Flushing: samples until both stages hold only zeros
     int latency_ = 0;

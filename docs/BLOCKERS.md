@@ -366,5 +366,6 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 
 ## OPEN the glue of cached playback (P4-CCH-003, Amendment 3)
 - **What:** the plugin builds its `KickEngine` without an executor, so it plays live only until `plugin/Source/plugin` passes an `InstanceRenderThread` (declared before the engine) and calls `release()` in `releaseResources()`.
-- **Before that:** measure the idle CPU of the render thread on the reference machine.
+- **Threads:** the gate of the engine knows one audio thread: `processBlock()`, `isIdle()` with `reset()` in the bypass path, never two of them at once.
+- **Before that:** close the entry on `out.normalise` above, because a preset can turn the switch on, and measure the idle CPU of the render thread on the reference machine.
 - **Close when:** a `plugin_probe` case proves that the second hit of a note comes from the cache in the plugin.

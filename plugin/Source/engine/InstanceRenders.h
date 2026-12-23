@@ -82,6 +82,7 @@ private:
     // Shared.
     std::atomic<std::uint64_t> taken_{0};   ///< audio to worker: renders taken out of the finished queue
     std::atomic<std::uint64_t> settled_{0}; ///< worker to audio: last job that is over, its render taken
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 };
 
 } // namespace km::engine

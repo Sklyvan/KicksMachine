@@ -17,6 +17,9 @@ void InstanceRenders::stop() noexcept {
     posted_ = started_ = finished_ = 0;
     taken_.store(0, std::memory_order_relaxed);
     settled_.store(0, std::memory_order_relaxed);
+    // A deactivated plugin keeps neither the renderer (23 MB at 192 kHz) nor its output.
+    renderer_.reset();
+    samples_ = {};
 }
 
 // ---- Audio thread ----

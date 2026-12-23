@@ -39,11 +39,13 @@ public:
         client = nullptr;
         ++stops;
     }
-    /// Asks the client for its next render and holds it. False when there was nothing to render.
-    bool render() {
+    /// Asks the client for its next render and holds it. False when there was nothing to render. With
+    /// `freeFirst` false what the last block evicted is still there meanwhile: the audio thread may evict
+    /// between the worker's two steps.
+    bool render(bool freeFirst = true) {
         if (client == nullptr) throw std::logic_error("no client is served");
         if (held != nullptr) throw std::logic_error("a render is already held");
-        client->handoff().freeRetired();
+        if (freeFirst) client->handoff().freeRetired();
         held = client->renderNext();
         return held != nullptr;
     }

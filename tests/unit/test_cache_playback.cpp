@@ -444,6 +444,14 @@ TEST_CASE("a hit plays the reference render bit for bit", "[p4-cch-003][engine]"
     REQUIRE(ringing >= 2);
 }
 
+TEST_CASE("a hit plays the reference render bit for bit: the higher rates", "[p4-cch-003][engine]") {
+    // The entry delay is several grid steps there.
+    std::size_t turn = 0;
+    int ringing = 0;
+    for (const double sr : {88200.0, 96000.0, 176400.0, 192000.0})
+        checkHitState("decay_short_sine", sr, false, turn, ringing);
+}
+
 TEST_CASE("a hit plays the reference render bit for bit: every block size at "
           "every offset",
           "[p4-cch-003][engine]") {

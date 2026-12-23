@@ -924,6 +924,8 @@ TEST_CASE("prepare, release and reset during callbacks",
         for (std::uint64_t i = 0; !done.load(); ++i) {
           if (i % 97 == 96)
             h.engine->reset();
+          if (i % 31 == 30 && !h.engine->isIdle())
+            h.engine->reset(); // what the plugin does while it is bypassed
           const int note = 29 + static_cast<int>((i / 4) % 5);
           const auto out =
               i % 4 == 0 ? h.block(64, {noteAt(0, note)}) : h.block(64);
@@ -1111,18 +1113,20 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
   REQUIRE(h.prepared);
   patch.apply(h);
 
-  // More of the longest kicks than the cache holds, so it is full, and one more finished render that
-  // waits in the queue: the most one engine holds between two blocks.
+  // More of the longest kicks than the cache holds, so it is full, one more finished render that waits
+  // in the queue, and an evicted one that the worker has not freed yet: the most one engine holds.
   constexpr int kKicks = 24;
   std::size_t most = 0;
   for (int i = 0; i < kKicks; ++i) {
+    if (exec.client != nullptr)
+      exec.client->handoff().freeRetired(); // the worker's pass begins, then the block evicts
     playMiss(h, 30 + i);
-    REQUIRE(exec.render());
+    REQUIRE(exec.render(false));
     exec.deliver();
     most = std::max(most, heap() - before);
-    h.block(64);
     h.engine->reset();
   }
+  h.block(64);
   REQUIRE(exec.client != nullptr);
   REQUIRE(exec.client->cache().size() < static_cast<std::size_t>(kKicks)); // it was full
   playHit(h, 30 + kKicks - 1);
@@ -1359,6 +1363,26 @@ TEST_CASE(
   refusing.refuse = true;
   EngineHost c(48000.0, 64, &refusing);
   livePlaysOnly(c);
+}
+
+TEST_CASE("notes on one sample give every pin back",
+          "[p4-cch-003][engine]") {
+  const Patch patch;
+  ManualExecutor exec;
+  EngineHost h(48000.0, 512, &exec);
+  REQUIRE(h.prepared);
+  patch.apply(h);
+  warm(h, exec, 29);
+  const CachedRender *entry = entryOf(exec, keyFor(patch));
+  REQUIRE(entry->pins() == 0u);
+  for (int i = 0; i < 4; ++i) { // blocks without a sample: each note replaces one never heard
+    h.block(0, {noteAt(0, 29)});
+    CHECK(entry->pins() == 1u);
+  }
+  h.block(64);
+  CHECK(entry->pins() == 1u);
+  REQUIRE(toIdle(h));
+  CHECK(entry->pins() == 0u);
 }
 
 // ---- D-531: the gate by itself
