@@ -595,7 +595,8 @@ TEST_CASE("a note keeps the gain of its own note-on while the fader moves", "[li
 
 TEST_CASE("with no player free the one quietest at the new note's entry is taken", "[limiter-split][engine]") {
     // Four notes inside one 5 ms fade. At the fourth note-on the third is the quietest (it has only
-    // started), at the fourth note's entry the first is: rule 4 takes the first.
+    // started), at the fourth note's entry the second is (weights 0.419, 0.206 and 0.290): rule 4 takes
+    // the player of the second.
     const std::vector<PlainNote> notes{{0, 29, 127}, {70, 33, 127}, {140, 36, 127}, {210, 31, 127}};
     constexpr std::int64_t kTotal = 3000;
     const auto want = plainOracle(notes, kTotal, 5.0f);
@@ -617,6 +618,99 @@ TEST_CASE("with no player free the one quietest at the new note's entry is taken
         INFO(d.samples << " samples differ, peak " << d.peakDbfs() << " dBFS");
         CHECK(d.samples == 0);
     }
+}
+
+TEST_CASE("a note after a kick that has ended starts at full weight", "[limiter-split][engine]") {
+    // Between the end of a kick and the idle point its smoothing stage still empties. A note there has
+    // nothing to fade against: it is a lone hit from its first sample, plus what is left of the old kick.
+    for (const State& s : {State{}, State{"raw_01"}, State{"zaag_01", -6.0f, 5.0f}}) {
+        EngineHost first;
+        setUp(first, s);
+        std::int64_t idle = 1;
+        std::vector<float> old = first.block(1, {noteAt(0)});
+        while (!first.engine->isIdle()) {
+            REQUIRE(idle < 200000);
+            old.push_back(first.block(1)[0]);
+            ++idle;
+        }
+        constexpr std::int64_t kHear = 3000;
+        const auto lone = single(s, 36, 127, kHear);
+        REQUIRE(largest(lone, 0, 200) > 0.1f); // the attack a fade-in would take away
+        for (std::int64_t back = 1; back < kLatency; ++back) {
+            INFO(s.preset << ", second note " << back << " samples before the idle point");
+            const std::int64_t at = idle - back;
+            EngineHost host;
+            setUp(host, s);
+            const auto got = slice(host.render(at + kHear, {noteOn(0), noteOn(at, 36)}, Chunking::of(512)), at, kHear);
+            auto want = lone;
+            for (std::int64_t i = 0; i < back; ++i)
+                want[static_cast<std::size_t>(i)] += old[static_cast<std::size_t>(at + i)];
+            const Difference d = compare(got, 0, want, 0, kHear, 1e-6);
+            INFO(d.samples << " samples differ, first at " << d.first << ", peak " << d.peak);
+            CHECK(d.samples == 0);
+            // The default kick has settled below -120 dBFS by then, so this is the lone hit itself.
+            if (s.preset == "default") CHECK(compare(got, 0, lone, 0, kHear, 2e-6).samples == 0);
+        }
+    }
+}
+
+TEST_CASE("a taken player ends without a step", "[limiter-split][engine]") {
+    // D-455. A smooth patch and four notes inside one fade, so that the fourth takes a player. A cut of
+    // that player, at the note-on or at the new note's entry, is a sample step of 0.21 to 0.29.
+    constexpr double kStep = 0.12;
+    auto stepsOver = [](const std::vector<float>& x, std::int64_t from, std::int64_t to, double& worst) {
+        int over = 0;
+        for (std::int64_t i = from; i < to; ++i) {
+            const double step = std::abs(static_cast<double>(x[static_cast<std::size_t>(i)]) -
+                                         static_cast<double>(x[static_cast<std::size_t>(i - 1)]));
+            if (!(step <= kStep)) ++over; // a NaN counts
+            worst = std::max(worst, step);
+        }
+        return over;
+    };
+    double worst = 0.0;
+    REQUIRE(stepsOver(single({}, 29, 127, 3000), 1, 3000, worst) == 0); // the patch has no such step itself
+    for (const std::int64_t base : {0, 1000, 4801})
+        for (const std::int64_t gap : {1, 5, 20, 37, 50, 70, 90, 120})
+            for (const std::int64_t extra : {0, 17, 35, 60}) {
+                const std::int64_t fourth = base + 3 * gap + extra, end = fourth + kLatency + 300;
+                std::vector<Midi> notes{noteOn(base), noteOn(base + gap, 33), noteOn(base + 2 * gap, 36), noteOn(fourth, 31)};
+                if (base > 0) notes.push_back(noteOn(0));
+                INFO("notes from " << base << ", " << gap << " apart, the fourth " << extra << " later");
+                EngineHost host;
+                const auto got = host.render(end, notes, Chunking::of(64));
+                double step = 0.0;
+                const int over = stepsOver(got, fourth, end, step);
+                worst = std::max(worst, step);
+                INFO("largest step " << step);
+                CHECK(over == 0);
+            }
+    INFO("largest step of all " << worst);
+    CHECK(worst > 0.0);
+}
+
+TEST_CASE("of two notes on one sample in two calls only the second is heard", "[limiter-split][engine]") {
+    // A note in a zero-length block starts on the next sample, and so does one at offset 0 of the block
+    // after it. From idle, over a sounding kick, and with every player in use.
+    const std::vector<std::vector<Midi>> before{{}, {noteOn(0)}, {noteOn(0), noteOn(1930), noteOn(1960, 33)},
+                                                {noteOn(0), noteOn(1930), noteOn(1960, 33), noteOn(1990, 31)}};
+    for (const State& s : {State{}, State{"raw_01", -6.0f, 5.0f}})
+        for (const auto& earlier : before) {
+            INFO(s.preset << ", " << earlier.size() << " notes before");
+            constexpr std::int64_t kAt = 2000, kTotal = 6000;
+            auto notes = earlier;
+            notes.push_back(noteOn(kAt, 36, 100));
+            auto run = [&](bool twice) {
+                EngineHost host;
+                setUp(host, s);
+                return host.render(kTotal, notes, Chunking::of(128), {{kAt, [&](EngineHost& h) {
+                                       h.block(0, twice ? std::vector<MidiEvent>{noteAt(0, 40)} : std::vector<MidiEvent>{});
+                                   }}});
+            };
+            const Difference d = compare(run(true), 0, run(false), 0, kTotal);
+            INFO(d.samples << " samples differ, first at " << d.first << ", peak " << d.peak);
+            CHECK(d.samples == 0);
+        }
 }
 
 TEST_CASE("retriggers on block edges are sample accurate", "[limiter-split][engine]") {

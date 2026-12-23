@@ -2,7 +2,8 @@
 
 Text checks. Two headers: the functions the contract adds exist, are noexcept, and those that run on
 the audio thread are marked KM_REALTIME for RealtimeSanitizer. The engine sources: both stages are
-called (with a clamped stage input no sound tells whether the stage on the sum is there). Pinned: the
+called (with a clamped stage input no sound tells whether the stage on the sum is there), and the stage
+on the sum has the ceiling of the contract and its two resets, for the same reason. Pinned: the
 names, noexcept and KM_REALTIME. Not pinned: parameter and return types of the slot functions.
 """
 
@@ -71,3 +72,55 @@ def test_the_engine_calls_both_stages(function: str) -> None:
     assert re.search(rf"(?:\.|->)\s*{function}\s*\(", engine), (
         f"the engine does not call {function}"
     )
+
+
+def body(source: str, function: str) -> str:
+    """The text between the braces of KickEngine::function."""
+    match = re.search(rf"\bKickEngine::{function}\s*\([^;{{]*\)[^;{{]*(?=\{{)", source)
+    assert match, f"no definition of KickEngine::{function}"
+    return block(source, match.end())
+
+
+def block(source: str, opening: int) -> str:
+    depth = 0
+    for i in range(opening, len(source)):
+        depth += {"{": 1, "}": -1}.get(source[i], 0)
+        if depth == 0:
+            return source[opening + 1 : i]
+    raise AssertionError("unbalanced braces")
+
+
+def sum_stage(source: str) -> str:
+    """The member that runs processVerificationOnly."""
+    names = set(re.findall(r"(\w+)\s*\.\s*processVerificationOnly\s*\(", source))
+    assert len(names) == 1, f"one stage on the sum, found {sorted(names)}"
+    return names.pop()
+
+
+def test_the_stage_on_the_sum_has_the_ceiling() -> None:
+    engine = code("engine/KickEngine.cpp")
+    stage = sum_stage(engine)
+    ceilings = re.findall(rf"\b{stage}\s*\.\s*setCeilingDb\s*\(([^)]*)\)", engine)
+    assert [c.strip() for c in ceilings] == ["kCeilingDb"]
+    assert re.search(rf"\b{stage}\s*\.\s*setCeilingDb\s*\(", body(engine, "prepare")), (
+        "the ceiling is set in prepare()"
+    )
+    assert re.search(
+        r"\bdouble\s+kCeilingDb\s*=\s*-0\.1\s*;", code("engine/KickEngine.h")
+    ), "the ceiling is -0.1 dBTP"
+
+
+def test_the_stage_on_the_sum_is_reset_by_reset() -> None:
+    engine = code("engine/KickEngine.cpp")
+    assert re.search(rf"\b{sum_stage(engine)}\s*\.\s*reset\s*\(", body(engine, "reset"))
+
+
+def test_the_stage_on_the_sum_is_reset_by_a_note_that_finds_the_engine_idle() -> None:
+    engine = code("engine/KickEngine.cpp")
+    start = body(engine, "startNote")
+    stage = sum_stage(engine)
+    idle = re.search(r"\bif\s*\(\s*state_\s*==\s*State::Idle\s*\)\s*(?=\{)", start)
+    assert idle, "startNote() has a branch for the idle engine"
+    pattern = rf"\b{stage}\s*\.\s*reset\s*\("
+    assert re.search(pattern, block(start, idle.end()))
+    assert len(re.findall(pattern, start)) == 1, "and only there"
