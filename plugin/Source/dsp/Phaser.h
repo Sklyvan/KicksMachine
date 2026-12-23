@@ -10,14 +10,30 @@
 // tan(w_m / 2) = t tan((2m + 1) pi / (2N)), for any resonance r and whatever the loop high-pass
 // does to u (the feedback only raises the peaks between them, to about 1 / (1 - r)). Mix 0 is the
 // input untouched and mix 1 the chain output y.
-// HP is a TPT one-pole high-pass at kFeedbackHighPassHz inside the loop: positive feedback through
-// an allpass peaks at DC (1 / (1 - r), +34 dB at r = 0.98), and the high-pass takes that peak out,
-// so DC (a shaper offset) passes at unity gain (D-058). The cutoff is 1 Hz because the phase of
-// any loop filter moves the resonant peaks by about r / (1 - r) times its phase. With the old
-// output (1 - mix) x + mix y it also moved the notches (up to 14% at a 30 Hz break, 6% at 150 Hz
-// and r 0.98); the D-164 dry tap removed that.
+// HP is a TPT one-pole high-pass at kFeedbackHighPassHz inside the loop. Positive feedback through
+// an allpass peaks at DC (1 / (1 - r), +34 dB at r = 0.98). The high-pass brings DC itself to unity
+// gain (D-058), but it does not remove the resonance: its phase lead (about fc / f) cancels the
+// chain's lag (about 2 N f / fb) near f = sqrt(fc fb / (2 N)), and the loop peaks there instead.
+// The lower the corner fc, the nearer that peak stays to 1 / (1 - r): with 1 Hz it was 18.2
+// (+25 dB) at 6.5 Hz for r 0.95, 12 stages and a 1 kHz break, and a kick rang there (P4-ENG-001).
+// 6 Hz moves this peak up and lowers it, it does not remove it: 9.7 (+19.7 dB) at 15.9 Hz there
+// (D-444), and higher for fewer stages or a higher break: 15.4 at 27.7 Hz for 4 stages and 1 kHz,
+// 16.7 at 32.3 Hz for 12 stages and 4 kHz.
+// The price: for breaks of about 1 kHz and up at high resonance the peak now lies on the
+// fundamentals of low kicks, and the gain there changes a lot. Against 1 Hz, 12 stages, 4 kHz and
+// r 0.95: +16.6 to +24.5 dB at C1, +13.6 to +18.6 dB at F1 (table in D-444). The designed peaks
+// above the first notch move little, about r / (1 - r) times the filter's phase: +5 cents and
+// -0.04 dB on the lowest peak of the first setting (268 Hz), +23 cents and -1.8 dB at 300 Hz,
+// 16 stages and r 0.98 (60 Hz). Designed peaks near or below the corner (a break near 20 Hz) are
+// damped. The notches do not move at all: with the D-164 dry tap they are zeros of 1 + A,
+// whatever the loop filter does to u.
 // The coefficient a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
+// Tails (D-051, D-189, D-444): every loop state is flushed, so it rests on multiples of 2^-90
+// (8.1e-28). The output is a sum of those states with coefficients off that grid, so a tail that
+// rests on a limit cycle could still nearly cancel to any small value; the output is therefore
+// flushed too, as the disperser's (D-175): a sample is exactly 0 or at least 8.1e-28. Nothing
+// above about 1.7e-13 changes, so mix 0 passes any audible input bit for bit.
 
 #include "dsp/ParamRamp.h"
 
@@ -33,7 +49,7 @@ public:
     // but its tail at 300 Hz and 12 stages is still at -93 dBFS 10 s after a burst (-168 at 0.98),
     // so the D-051 silence check of P3-DSP-027 fails there.
     static constexpr float kMaxResonance = 0.98f;
-    static constexpr double kFeedbackHighPassHz = 1.0;
+    static constexpr double kFeedbackHighPassHz = 6.0; // by measurement, D-444
 
     void prepare(double sampleRate, int maxBlock) noexcept;
     void reset() noexcept;
@@ -45,6 +61,10 @@ public:
 
     int stages() const noexcept { return stages_; }
     float resonance() const noexcept { return res_.target(); }
+
+    /// Diagnostics and tests: the stage states and the loop high-pass state.
+    const std::array<float, kMaxStages>& stageStates() const noexcept { return s_; }
+    float loopFilterState() const noexcept { return hpS_; }
 
     /// Predicted notch m (0-based) in Hz at mix 0.5, or a negative value if it does not exist.
     double notchHz(int m) const noexcept;

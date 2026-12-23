@@ -141,7 +141,8 @@ constexpr std::size_t kTimbreSamples = 2400;
 std::vector<float> timbre(float depth, int velocity) {
     ParamValues v;
     v.set(pid::kVelTimbreDepth, depth);
-    KickVoice voice;
+    const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+    KickVoice& voice = *voiceHeap;
     voice.prepare(48000.0, 512);
     voice.setParams(v);
     voice.setTempo(150.0);
