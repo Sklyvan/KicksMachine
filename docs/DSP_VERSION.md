@@ -32,7 +32,10 @@ D-370, D-009 (golden files are evaluator-only once they exist).
 Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the
 order of operations, a new default inside a block, a fix that moves samples. A bump without a sound
 change is allowed; it only invalidates caches. Not a bump: the parameter schema version (its own
-constant, also in the key), comments, tests, docs, kicklab's `FEATURE_VERSION`.
+constant, also in the key), comments, tests, docs, kicklab's `FEATURE_VERSION`. Also not a bump: a fix
+that moves only renders with a value between two display steps (a parameter, or a sample rate between
+two mHz). No key and no golden file can hold such a value, so nothing stored can go stale. The fix must
+be shown to leave every on-step render bit identical (D-495).
 
 A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at
 their defaults, so changing one fails the fingerprint case although output for identical parameters

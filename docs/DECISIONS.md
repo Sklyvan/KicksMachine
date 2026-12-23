@@ -2494,7 +2494,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-493 P4-CCH-007 test numbers that differ from the contract
 - **Queues of 1 and 2 slots:** at 10 million items they took 7.0 s and 3.3 s natively, over the 5 s budget of the fast suite. The count is not reduced: the fast suite runs 1 million, and the 10 million runs are `[slow]` cases that the TSan job also runs under its `threads` label (Catch tag `[threads-long]`).
-- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine (BLOCKERS "OPEN P4-CCH-007").
+- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine (BLOCKERS "OPEN P4-CCH-007"). The check takes the best of up to 5 windows of 2 s, because noise only adds CPU time.
+- **Delivery within 25 ms:** checked on the median of 21 deliveries, and of 21 retries of a held result. A loaded runner may preempt a thread now and then, while a worker that waits too long shifts every sample. Single deliveries over 25 ms are therefore not caught.
 
 ## D-494 What the cache and handoff ask of P4-CCH-003 and the plugin glue
 - **Exclusion at shutdown:** `stop()` hands the audio thread's data to the worker. The glue must make sure itself that no audio callback overlaps it, whatever the host does: an overlap would be a use after free. The client must outlive the executor.
