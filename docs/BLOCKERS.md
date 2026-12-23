@@ -302,6 +302,7 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **What is weak:** both blocks shift vowels, pulse trains and noise as specified, but do little on a kick. A single sweeping tone cannot be told from a moving formant, and shifting it gave up to 27x the input level, so both blocks hold back while the pitch falls fast (D-504, D-508). BRIEF 6.1 names the color punch as a user.
 - **Before wiring:** listen to a color punch with the shift placed after the distortion (`docs/LISTENING_TODO.md`). If it is too weak, a control input with the voice's known pitch envelope would let the block separate tone from formant; that is a new API, not a threshold change.
 - **Budget for the wiring:** the reference costs 22 ms for 2 s of sustained sound at 48 kHz, not the 7 ms of the gated kick, and twice that with a second instance on the gated style's second reverb. Its latency (512 samples at 48 kHz) must go into the layer alignment.
+- **Note-on:** call `reset()` on both blocks at note-on. Otherwise the live analysis of an onset depends on inaudible residue of the previous hit around its -180 dBFS gate.
 
 ## NOTE P3-DSP-013 (the raw worst-block timing row fails on a busy machine)
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.

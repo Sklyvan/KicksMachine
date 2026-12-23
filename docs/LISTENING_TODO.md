@@ -57,5 +57,5 @@ Listen for: a fast hardstyle pattern (two kicks closer than the tail of the firs
 ## Formant shift on a color punch and on a gated reverb (D-504, D-508)
 - **Claim to check:** the shift is audible and useful on the two styles that need it, and live playback is close enough to the reference render.
 - **Render:** possible only once the formant blocks are wired into the layer graph. Then a color punch with the shift after the distortion at -7, -3, +3 and +7 semitones, and a gated reverb with the shift at -5, each in Live and Reference.
-- **Compare:** each against shift 0, then Live against Reference, level matched. The first 16 ms of a live hit are never shifted.
+- **Compare:** each against shift 0, then Live against Reference, level matched. The first 16 ms of a live hit are never shifted. On steady vowels in Live, listen for a roughness 125 Hz beside the harmonics.
 - **Problem if:** the punch sounds unshifted, or Live and Reference are told apart as different sounds. See the wiring note in `docs/BLOCKERS.md`.

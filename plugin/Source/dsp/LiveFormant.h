@@ -16,8 +16,9 @@
 // takes out of the same signal: at most 1.1 times its RMS level (12 ms average, once per tick) and
 // at most 1.3 times its held peak (every sample, for sudden changes). A formant leaves and comes
 // back at about the same level. A line that sweeps into a restore bell, or that a late track points
-// at, was not taken out anywhere and is not boosted. The rule is a ratio of two levels: scaling the
-// input scales the output, it is no limiter.
+// at, was not taken out anywhere and is not boosted. The rule is a ratio of two levels of the same
+// signal, so scaling the input scales the output (above the silence gate at -180 dBFS). At downward
+// shifts it is active most of the time (D-504). Input beyond 1e12 counts as 0.
 //
 // Analysis (causal, never delays the audio): decimation to about 8.5 kHz, a one-sided window of
 // about 40 ms with a 5 ms fall at the newest samples, pre-emphasis, autocorrelation with a lag
@@ -134,7 +135,7 @@ private:
     std::array<float, kMaxFormants> removed_{}, added_{};           // energy in this tick
     std::array<float, kMaxFormants> removedPower_{}, addedPower_{}; // smoothed over about a pitch period
     std::array<float, kMaxFormants> removedPeak_{}, addedPeak_{};   // held peaks
-    std::array<float, kMaxFormants> trim_{}, trimStep_{};           // gain of what a restore bell adds
+    std::array<float, kMaxFormants> trim_{1.0f, 1.0f, 1.0f}, trimStep_{}; // gain of what a restore bell adds
 
     float shiftTarget_ = 0.0f, shift_ = 0.0f; // semitones
     float mixTarget_ = 1.0f, mix_ = 1.0f;

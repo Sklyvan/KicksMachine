@@ -12,6 +12,11 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- P3-DSP-012 and P3-DSP-013 formant shifters implemented (branch feat/p3-formants, D-500 to D-508), standalone blocks, nothing wired in, `KM_DSP_VERSION` unchanged; evaluator pending:
+  - `dsp::FormantShifter` (reference): warped-axis LPC envelope, minimum-phase A / A' filter, latency 512 samples at 48 kHz. `dsp::LiveFormant` (live): up to 3 tracked formants, latency 0, all 10 frozen cells 0.7 to 3.0 dB from the reference (limit 4.0).
+  - Review: both BLOCK in round 1 for unbounded gain on moving tones (27x and 15x the input), both APPROVE in round 2. New test rows bound sweeps, random kicks and tones with noise at 4x.
+  - Benchmarks (shared 2.1 GHz Xeon, idle; not the reference machine): live p99 8.7 to 10.7 us per 128 samples at 48 kHz (budget 26.67); reference 6.2 ms for the 2 s gated kick (budget 15), 19.6 ms for 2 s of sustained saw, 2.8 ms bypassed.
+  - Known limits: both do little on a driven kick; the sustained reference cost is above the gated figure. See BLOCKERS "P3-DSP-012, P3-DSP-013" before wiring.
 - P1-ENG-011 DSP version in the golden record and the render key (branch impl/p1-eng-011, D-368, D-369, D-370, D-398, D-399, D-408, D-450, D-451; PR 56, evaluator PASS):
   - Evaluator (fresh context, bc86877): P1-ENG-011 PASS, flipped. Record at version 6 with equal `windows-x64-msvc` and `windows-x64-clang` hashes on all 15 renders; mutants 37 of 37 killed on each Windows compiler (CI run 51211830259) and 37 of 37 on Linux clang.
   - Evaluation 1 (08956cc) had failed on two items, both closed: a NaN render passed the 5e-4 comparison on tags without a hash (fixed, with a test), and no mutant had run on Windows at version 6 (D-451).
