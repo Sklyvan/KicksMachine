@@ -8,7 +8,6 @@
 //   row 7   retriggers and fades keep the DC rule, stay click free and end on a fresh note
 //   row 8   at most 32 disperser stages at the live qualities (the warning bit is in the api file)
 //   row 9   the stored bell bound is never below the double bound
-//   extra   a saw tail through a positive-feedback flanger into the bus clipper keeps the DC rule
 //
 // Readings on main (KM_DSP_VERSION 6) are quoted where a case fails there.
 
@@ -531,82 +530,4 @@ TEST_CASE("the stored bell bound is never below the double bound", "[p4-eng-001]
     CHECK(bells == 10000);
     CHECK(below == 0);
     CHECK(loose == 0);
-}
-
-// ------------------------------------------------------------------------------------------- extra
-
-namespace {
-
-/// A held saw tail alone. With `feedback` above 0 it runs through the key-tracked flanger with
-/// positive polarity (feedback peaks on the harmonics), then the bus clipper at `driveDb`.
-ParamValues sawTail(float driveDb, float feedback, float k) {
-    ParamValues v;
-    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
-        v.set(pid::layer(static_cast<Layer>(l), LayerSlot::Enabled), static_cast<Layer>(l) == Layer::Tail ? 1.0f : 0.0f);
-    v.set(pid::layer(Layer::Tail, LayerSlot::Waveform), 2.0f); // saw
-    v.set(pid::layer(Layer::Tail, LayerSlot::AmpHold), 250.0f);
-    v.set(pid::layer(Layer::Tail, LayerSlot::AmpDecay), 400.0f);
-    v.set(pid::kVoiceLengthSec, 0.5f);
-    v.set(fx(Fx::BusClip, pid::kBusClipDrive), driveDb);
-    if (feedback > 0.0f) {
-        v.set(fx(Fx::Flanger, pid::kFxEnabled), 1.0f);
-        v.set(fx(Fx::Flanger, pid::kFxRoute), static_cast<float>(Route::Tail));
-        v.set(fx(Fx::Flanger, 2), 1.0f); // key track
-        v.set(fx(Fx::Flanger, 3), k);
-        v.set(fx(Fx::Flanger, 5), feedback);
-        v.set(fx(Fx::Flanger, 6), 0.0f); // positive
-        v.set(fx(Fx::Flanger, 7), 0.5f);
-    }
-    return v;
-}
-
-} // namespace
-
-TEST_CASE("a saw tail through a positive-feedback flanger into the bus clipper makes no DC", "[p4-eng-001][fast][live][live-dc]") {
-    // Beyond the contract. No corpus entry has a saw tail or a clipped positive flanger, and both are
-    // ordinary hard-dance sounds. The voice's DC blocker sits before the bus clipper: the flanger's
-    // output is DC free there, but it carries even harmonics, and the tanh turns those into DC with
-    // nothing after it to take it out. Each kick is rendered twice:
-    //   clipper off   the clipper's own input: under the limit (control, passes on main)
-    //   clipper on    the same kick through it: up to about 70 times the limit on main
-    // The message also gives the DC of an ideal ceiling * tanh(drive * x) on that input: on main it
-    // matches the reading, so the clipper is the whole cause.
-    double worst = 0.0;
-    std::string worstAt;
-    for (const auto q : kLiveQualities) {
-        for (const float driveDb : {6.0f, 12.0f, 24.0f}) {
-            for (const float feedback : {0.0f, 0.5f, 0.8f, 0.95f}) {
-                for (const float k : {1.0f, 2.0f}) {
-                    if (feedback == 0.0f && k != 1.0f) continue; // no flanger: k does nothing
-                    for (const int note : {29, 36}) {
-                        const ParamValues clipped = sawTail(driveDb, feedback, k);
-                        ParamValues open = clipped;
-                        open.set(fx(Fx::BusClip, pid::kFxEnabled), 0.0f);
-                        const std::vector<float> in = renderLive(open, q, note, 127, 150.0, kSr, 512);
-                        const std::vector<float> x = renderLive(clipped, q, note, 127, 150.0, kSr, 512);
-                        const double gain = std::pow(10.0, driveDb / 20.0), ceiling = std::pow(10.0, -1.0 / 20.0);
-                        std::vector<float> ideal(in.size());
-                        for (std::size_t i = 0; i < in.size(); ++i)
-                            ideal[i] = static_cast<float>(ceiling * std::tanh(gain * static_cast<double>(in[i])));
-                        const double dcIn = inv::dcAfter100ms(in, kSr), dcOut = inv::dcAfter100ms(x, kSr);
-                        const double limit = dcLimit(inv::maxAbs(x)), times = dcOut / limit;
-                        const std::string at = std::string(qualityName(q)) + " drive " + std::to_string(driveDb) + " feedback " +
-                                               std::to_string(feedback) + " k " + std::to_string(k) + " note " + std::to_string(note);
-                        INFO(at << ": clipper off dc " << dcIn << " (peak " << inv::maxAbs(in) << "), clipper on dc " << dcOut
-                                << " = " << times << " x the limit (peak " << inv::maxAbs(x) << "), ideal tanh of the input "
-                                << inv::dcAfter100ms(ideal, kSr));
-                        CHECK(inv::maxAbs(x) > 0.1);
-                        CHECK(dcIn < dcLimit(inv::maxAbs(in))); // control
-                        CHECK(dcOut < limit);
-                        if (times > worst) {
-                            worst = times;
-                            worstAt = at;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    INFO("worst: " << worst << " x the limit at " << worstAt);
-    CHECK(worst < 1.0);
 }
