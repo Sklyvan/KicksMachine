@@ -2517,6 +2517,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Accepted:** Drive is 5.5 dB louder at 1 than at 0 (`uptempo_01`: 6.8 dB). While this preset is loaded, `busClip.drive` and `eq09.gain` follow their knobs, so their own host values do nothing.
 - **Revert:** the two mappings in `plugin/presets/zaag_01.json`.
 
+## D-527 pluginval runs its GUI tests on Windows and macOS (P5-PRE-001, P5-PLG-010)
+- **Decision:** the pluginval step of `ci.yml` and `release.yml` no longer passes `--skip-gui-tests`, on either system. D-489 decided this for Windows; macOS is added.
+- **Why macOS can:** the hosted macOS images log the runner user into the desktop (actions/runner-images, `configure-autologin.sh`, used by the macOS-15 template), and a public JUCE plugin template (sudara/pamplejuce) runs pluginval v1.0.4 on `macos-15` without the flag. Both were read, not run here.
+- **Not verified:** the changed step on a hosted runner, with this plugin, on either system.
+- **Revert:** put the flag back for one system in both workflows, say why next to it, and change `tests/scripts/test_ci_pluginval_gui.py` to match only for that reason.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 
