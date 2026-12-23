@@ -2285,7 +2285,7 @@
         "Live render of every preset finite and bounded",
         "Live path never allocates after prepare (allocation guard test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-ENG-002",
