@@ -2575,6 +2575,55 @@ void BM_DescribeGraph(benchmark::State& state) {
 }
 BENCHMARK(BM_DescribeGraph)->Unit(benchmark::kMicrosecond);
 
+/// The fullest legal description (P4-ENG-001 budget): 20 bells of every type that runs, 4 shaper
+/// groups x 5 passes and 7 effects, over every route. `turn` moves every bell's frequency.
+ParamValues fullGraphValues(int turn) {
+    ParamValues v = heavyGraphValues();
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) v.set(pid::shaper(g, pid::ShaperSlot::Passes), 5.0f);
+    for (std::uint32_t b = 0; b < pid::kNumEqBells; ++b) {
+        v.set(pid::bell(b, pid::BellSlot::Enabled), 1.0f);
+        v.set(pid::bell(b, pid::BellSlot::Type), static_cast<float>(b % 5));
+        v.set(pid::bell(b, pid::BellSlot::Route), static_cast<float>(b % kNumRoutes));
+        v.set(pid::bell(b, pid::BellSlot::Position), static_cast<float>(b % 4));
+        v.set(pid::bell(b, pid::BellSlot::Freq), 40.0f * static_cast<float>(b + 1) + 3.0f * static_cast<float>(turn));
+        v.set(pid::bell(b, pid::BellSlot::Gain), b % 2 ? -6.0f : 6.0f);
+        v.set(pid::bell(b, pid::BellSlot::Q), b % 3 ? 4.0f : 0.4f);
+    }
+    return v.quantised();
+}
+
+/// describeGraph of the full graph plus the note-on configure at Live (Args: case, 1 with configure
+/// or 0 describe alone). Case 0: the pure overload; 1: the first call (an empty BellBoundCache);
+/// 2: no bell changed; 3: one bell changed. Budget with configure on the reference machine: 30 us
+/// for case 1, 12 us for case 2 (report only, D-140).
+void BM_DescribeGraphFull(benchmark::State& state) {
+    const auto which = state.range(0);
+    const bool configure = state.range(1) != 0;
+    const std::array<ParamValues, 2> v = [&] {
+        std::array<ParamValues, 2> a{fullGraphValues(0), fullGraphValues(0)};
+        if (which == 3) a[1].set(pid::bell(7, pid::BellSlot::Freq), 1234.0f);
+        if (which == 2) a[1].set(pid::fx(pid::Fx::BusClip, pid::kBusClipDrive), 9.0f); // something else changed
+        return a;
+    }();
+    const CurveSet curves;
+    LayerGraph g;
+    g.prepare(48000.0, 512, km::dsp::RenderQuality::Live);
+    BellBoundCache cache;
+    (void)describeGraph(v[1], curves, cache);
+    std::size_t i = 0;
+    std::uint32_t evaluated = 0;
+    for (auto _ : state) {
+        const ParamValues& p = v[i++ & 1u];
+        if (which == 1) cache = BellBoundCache{};
+        const GraphDesc d = which == 0 ? describeGraph(p, curves) : describeGraph(p, curves, cache);
+        evaluated = cache.lastEvaluated;
+        if (configure) g.configure(p, curves, d, 41);
+        benchmark::DoNotOptimize(&d);
+    }
+    state.counters["bellsEvaluated"] = which == 0 ? static_cast<double>(pid::kNumEqBells) : static_cast<double>(std::popcount(evaluated));
+}
+BENCHMARK(BM_DescribeGraphFull)->ArgsProduct({{0, 1, 2, 3}, {0, 1}})->Unit(benchmark::kMicrosecond);
+
 /// Worst-case patches after D-254 (every reprocess pass counts in the layout rule). Variant 0: the
 /// requested patch, four groups (tanh and diode at +24 dB) with five passes each, which the rule cuts
 /// to one pass per group. Variant 1: the heaviest legal patch found, four groups (diode, tanh,

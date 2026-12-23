@@ -1,0 +1,286 @@
+// P4-ENG-001 break-it probes kept as tests (docs/contracts/P4-ENG-001.md; the acceptance tests are in
+// test_live_renderer.cpp, test_live_renderer_api.cpp and test_phaser.cpp). They attack what this
+// feature changed: the phaser's loop high-pass (D-444), the 32-stage disperser cap of the live
+// qualities (D-415) and the bell bound cache in the voice (D-417, D-445).
+
+#include "PresetCorpus.h"
+#include "RenderHelpers.h"
+#include "ResponseUtils.h"
+
+#include "dsp/AllpassDisperser.h"
+#include "dsp/Denormals.h"
+#include "dsp/Phaser.h"
+#include "engine/KickVoice.h"
+#include "engine/LayerGraph.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <random>
+#include <vector>
+
+using namespace km::test;
+using namespace km::engine;
+using km::dsp::AllpassDisperser;
+using km::dsp::Phaser;
+using pid::BellSlot;
+using pid::Fx;
+using pid::fx;
+
+namespace {
+
+constexpr double kSr = 48000.0;
+constexpr std::array<RenderQuality, 3> kLive{RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq};
+constexpr std::array<RenderQuality, 4> kAll{RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq,
+                                            RenderQuality::Reference};
+
+void setPhaser(Phaser& p, double sr, int stages, float hz, float r, float mix) {
+    p.prepare(sr, 256);
+    p.setStages(stages);
+    p.setFrequency(hz);
+    p.setResonance(r);
+    p.setMix(mix);
+    p.reset();
+}
+
+} // namespace
+
+// ----------------------------------------------------------------------------------------- phaser
+
+TEST_CASE("phaser: the graph's level bound holds with the 6 Hz loop high-pass", "[p4-eng-001][fast][phaser][probe]") {
+    // LayerGraph bounds the phaser by 10.8 / (1 - r) (D-254, fitted with the 1 Hz corner). The L1 norm
+    // of the impulse response is the largest peak any input bounded by 1 can give.
+    const km::dsp::ScopedNoDenormals guard;
+    for (const double sr : {44100.0, 192000.0}) {
+        for (const int stages : {2, 16}) {
+            for (const float hz : {20.0f, 300.0f, 5000.0f}) {
+                for (const float r : {0.0f, 0.9f, Phaser::kMaxResonance}) {
+                    Phaser p;
+                    setPhaser(p, sr, stages, hz, r, 1.0f);
+                    double l1 = 0.0;
+                    std::vector<float> block(4096);
+                    block[0] = 1.0f;
+                    bool quiet = false;
+                    for (int k = 0; k < 4000 && !quiet; ++k) {
+                        p.process(block.data(), block.size());
+                        quiet = peakAbs(block) < 1e-8f;
+                        for (const float y : block) l1 += std::abs(static_cast<double>(y));
+                        std::fill(block.begin(), block.end(), 0.0f);
+                    }
+                    INFO("sr " << sr << " stages " << stages << " hz " << hz << " r " << r << " L1 " << l1);
+                    CHECK(quiet);
+                    CHECK(l1 <= 10.8 / (1.0 - static_cast<double>(r)));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("phaser: the loop bound below 15 Hz holds at every rate", "[p4-eng-001][fast][phaser][probe]") {
+    // The acceptance case reads 48 kHz only. Settings of effects_all_on: 12 stages, 1 kHz, r 0.95.
+    for (const double sr : {44100.0, 96000.0, 192000.0}) {
+        Phaser p;
+        setPhaser(p, sr, 12, 1000.0f, 0.95f, 0.8f);
+        std::vector<float> h(static_cast<std::size_t>(4.0 * sr), 0.0f);
+        h[0] = 1.0f;
+        p.process(h.data(), h.size());
+        REQUIRE(peakAbs(std::vector<float>(h.end() - 8192, h.end())) < 1e-6f);
+        double worst = 0.0;
+        for (int i = 0; i <= 60; ++i) worst = std::max(worst, dtftMag(h, 0.25 * i, sr));
+        INFO("sr " << sr << " worst " << worst);
+        CHECK(worst <= 0.5 / (1.0 - 0.95));
+    }
+}
+
+TEST_CASE("phaser: ramps between the ends of every setting stay bounded and die out", "[p4-eng-001][fast][phaser][probe]") {
+    std::mt19937 rng(4444u);
+    for (const double sr : {44100.0, 192000.0}) {
+        for (const int stages : {1, 7, 16}) {
+            Phaser p;
+            setPhaser(p, sr, stages, 20.0f, 1.0f, 1.0f);
+            auto x = noise(static_cast<std::size_t>(sr), 1.0f, 11u);
+            // A new target every 20 samples: shorter than the 32-sample ramp, so ramps never finish.
+            for (std::size_t i = 0; i < x.size(); i += 20) {
+                p.setFrequency(rng() % 2u ? 20.0f : 5000.0f);
+                p.setResonance(rng() % 2u ? 0.0f : 1.0f);
+                p.setMix(rng() % 2u ? 0.0f : 1.0f);
+                p.process(x.data() + i, std::min<std::size_t>(20, x.size() - i));
+            }
+            INFO("sr " << sr << " stages " << stages << " peak " << peakAbs(x));
+            REQUIRE(allFinite(x));
+            CHECK(peakAbs(x) <= 10.8f / (1.0f - Phaser::kMaxResonance));
+            p.setFrequency(1000.0f);
+            p.setResonance(0.5f);
+            std::vector<float> tail(static_cast<std::size_t>(2.0 * sr), 0.0f);
+            p.process(tail.data(), tail.size());
+            CHECK(peakAbs(std::vector<float>(tail.end() - 1024, tail.end())) < 1e-6f);
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------------- disperser
+
+namespace {
+
+/// The punch into a disperser, then a tanh group behind it (so the disperser's bound picks a tier).
+ParamValues disperserKick(int stages, float driveDb = 6.0f) {
+    ParamValues v;
+    v.set(fx(Fx::Disperser, pid::kFxEnabled), 1.0f);
+    v.set(fx(Fx::Disperser, pid::kFxPosition), 0.0f);
+    v.set(fx(Fx::Disperser, 2), 400.0f);
+    v.set(fx(Fx::Disperser, 4), static_cast<float>(stages));
+    v.set(fx(Fx::Disperser, 5), 0.7f);
+    v.set(pid::shaper(0, pid::ShaperSlot::Enabled), 1.0f);
+    v.set(pid::shaper(0, pid::ShaperSlot::Route), static_cast<float>(Route::Punch));
+    v.set(pid::shaper(0, pid::ShaperSlot::Position), 2.0f);
+    v.set(pid::shaper(0, pid::ShaperSlot::Drive), driveDb);
+    v.set(pid::kVoiceLengthSec, 0.3f);
+    return v;
+}
+
+} // namespace
+
+TEST_CASE("disperser cap: above 32 stages a live kick is the 32-stage kick", "[p4-eng-001][fast][live][disperser][probe]") {
+    // Everything that depends on the stage count must use the count that runs: the block, the level
+    // bound (segment tier, the bus clipper's level), latency and hold.
+    for (const auto q : kLive) {
+        for (const float driveDb : {0.0f, 6.0f, 18.0f}) {
+            const std::vector<float> cap = renderLive(disperserKick(32, driveDb), q, 36, 127, 150.0, kSr, 64);
+            for (const int stages : {33, 128}) {
+                INFO("quality " << qualityName(q) << " drive " << driveDb << " stages " << stages);
+                CHECK(sameBytes(renderLive(disperserKick(stages, driveDb), q, 36, 127, 150.0, kSr, 64), cap));
+            }
+        }
+    }
+    CHECK_FALSE(sameBytes(renderLive(disperserKick(128), RenderQuality::Reference, 36, 127, 150.0, kSr, 64),
+                          renderLive(disperserKick(32), RenderQuality::Reference, 36, 127, 150.0, kSr, 64)));
+}
+
+TEST_CASE("disperser cap: bound, latency and hold use the stages that run", "[p4-eng-001][fast][live][disperser][probe]") {
+    auto configured = [](RenderQuality q, int stages) {
+        auto g = std::make_unique<LayerGraph>();
+        g->prepare(kSr, 32, q);
+        const ParamValues v = disperserKick(stages).quantised();
+        g->configure(v, CurveSet{}, describeGraph(v, CurveSet{}), 36);
+        return g;
+    };
+    for (const auto q : kAll) {
+        const auto g32 = configured(q, 32), g128 = configured(q, 128);
+        INFO("quality " << qualityName(q) << " bounds " << g32->outputBound() << " " << g128->outputBound());
+        CHECK(g128->latency() == g32->latency());
+        CHECK(g128->holdSamples() == g32->holdSamples());
+        CHECK(g128->segmentFactor(Route::Punch) >= g32->segmentFactor(Route::Punch));
+        if (q != RenderQuality::Reference) CHECK(g128->outputBound() == g32->outputBound());
+    }
+    // The description itself keeps the bound of the requested count, which is what Reference runs.
+    const ParamValues v32 = disperserKick(32).quantised(), v128 = disperserKick(128).quantised();
+    CHECK(describeGraph(v128, CurveSet{}).at(Route::Punch, 0).bound > describeGraph(v32, CurveSet{}).at(Route::Punch, 0).bound);
+}
+
+TEST_CASE("disperser stage changes between note-ons leave no trace", "[p4-eng-001][fast][live][disperser][probe]") {
+    // One voice through a sequence of stage counts, a kick at a time; each kick must be the fresh
+    // voice's, whatever the core ran before and whatever the host block size.
+    constexpr std::array<int, 6> kSequence{128, 1, 33, 32, 64, 8};
+    for (const auto q : kAll) {
+        KickVoice voice;
+        voice.prepare(kSr, 1031, q);
+        voice.setTempo(150.0);
+        std::size_t block = 1;
+        for (const int stages : kSequence) {
+            const ParamValues v = disperserKick(stages);
+            const std::vector<float> fresh = renderLive(v, q, 36, 127, 150.0, kSr, 64);
+            voice.setParams(v);
+            voice.noteOn(36, 127);
+            std::vector<float> x(fresh.size());
+            for (std::size_t i = 0; i < x.size(); i += block) voice.process(x.data() + i, std::min(block, x.size() - i));
+            // Let the kick finish: an unfinished one would be faded into the next, by design.
+            std::vector<float> rest(4096);
+            voice.process(rest.data(), rest.size());
+            INFO("quality " << qualityName(q) << " stages " << stages << " block " << block);
+            REQUIRE_FALSE(voice.isActive());
+            CHECK(sameBytes(x, fresh));
+            block = block == 1 ? 17 : block == 17 ? 64 : block == 64 ? 1031 : 1;
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------- bell bound cache
+
+TEST_CASE("the voice's bell cache never changes a kick", "[p4-eng-001][fast][live][bell-bound][probe]") {
+    // A voice that has seen many snapshots (its cache is warm) against a fresh voice, bit for bit:
+    // bells changed while off, switched back, moved, set out of range, minus zero gain, reset() and a
+    // second prepare() between, setParams before the first prepare().
+    std::mt19937 rng(771u);
+    KickVoice warm;
+    ParamValues v;
+    v.set(pid::kVoiceLengthSec, 0.15f);
+    for (std::uint32_t g = 0; g < 2; ++g) {
+        v.set(pid::shaper(g, pid::ShaperSlot::Enabled), 1.0f);
+        v.set(pid::shaper(g, pid::ShaperSlot::Route), static_cast<float>(g == 0 ? Route::Tail : Route::Bus));
+        v.set(pid::shaper(g, pid::ShaperSlot::Position), 3.0f);
+    }
+    warm.setParams(v); // before prepare
+    warm.prepare(kSr, 256, RenderQuality::Live);
+    warm.setTempo(150.0);
+    const std::array<float, 6> odd{-0.0f, 0.0f, 1.0e9f, -1.0e9f, 1.0e-30f, 0.5f};
+    int graphOn = 0;
+    for (int round = 0; round < 40; ++round) {
+        for (int k = 0; k < 4; ++k) {
+            const std::uint32_t b = rng() % 6u;
+            switch (rng() % 5u) {
+            case 0: v.set(pid::bell(b, BellSlot::Enabled), static_cast<float>(rng() % 2u)); break;
+            case 1: v.set(pid::bell(b, BellSlot::Type), static_cast<float>(rng() % 7u)); break;
+            case 2: v.set(pid::bell(b, BellSlot::Freq), 30.0f + static_cast<float>(rng() % 4000u)); break;
+            case 3: v.set(pid::bell(b, BellSlot::Gain), odd[rng() % odd.size()]); break;
+            default: v.set(pid::bell(b, BellSlot::Q), odd[rng() % odd.size()]); break;
+            }
+            v.set(pid::bell(b, BellSlot::Route), static_cast<float>(rng() % 2u ? Route::Tail : Route::Bus));
+            warm.setParams(v); // several snapshots per note, only the last one sounds
+        }
+        if (round == 13) warm.reset();
+        if (round == 26) {
+            warm.prepare(kSr, 256, RenderQuality::Live);
+            warm.setTempo(150.0);
+        }
+        warm.noteOn(36, 127);
+        const std::vector<float> fresh = renderLive(v, RenderQuality::Live, 36, 127, 150.0, kSr, 64);
+        std::vector<float> x(fresh.size() + 4096);
+        for (std::size_t i = 0; i < x.size(); i += 64) warm.process(x.data() + i, std::min<std::size_t>(64, x.size() - i));
+        x.resize(fresh.size());
+        INFO("round " << round);
+        CHECK(sameBytes(x, fresh));
+        graphOn += describeGraph(v.quantised(), CurveSet{}).activeCount(Route::Tail) > 1 ? 1 : 0;
+    }
+    CHECK(graphOn > 10); // bells really ran
+}
+
+TEST_CASE("a copied or cleared bell cache is independent and empty", "[p4-eng-001][fast][live][bell-bound][probe]") {
+    ParamValues v;
+    for (std::uint32_t b = 0; b < pid::kNumEqBells; ++b) {
+        v.set(pid::bell(b, BellSlot::Enabled), 1.0f);
+        v.set(pid::bell(b, BellSlot::Gain), 6.0f);
+    }
+    ParamValues q = v.quantised();
+    constexpr std::uint32_t kEvery = (1u << pid::kNumEqBells) - 1u;
+    BellBoundCache a;
+    (void)describeGraph(q, CurveSet{}, a);
+    CHECK(a.lastEvaluated == kEvery);
+    const BellBoundCache copy = a;
+    a = BellBoundCache{};
+    (void)describeGraph(q, CurveSet{}, a);
+    CHECK(a.lastEvaluated == kEvery); // cleared: nothing remembered
+    BellBoundCache c = copy;
+    (void)describeGraph(q, CurveSet{}, c);
+    CHECK(c.lastEvaluated == 0u); // the copy kept everything
+    // An all-zero field set is a real key, not "empty": a cache may not confuse the two.
+    BellBoundCache zero;
+    zero.entries[0].bound = 0.0f;
+    CHECK(std::bit_cast<std::uint32_t>(describeGraph(q, CurveSet{}, zero).at(Route::Tail, 0).bound) ==
+          std::bit_cast<std::uint32_t>(describeGraph(q, CurveSet{}).at(Route::Tail, 0).bound));
+}
