@@ -549,3 +549,182 @@ TEST_CASE("LiveFormant: no allocation after prepare", "[formant][live][rt]") {
     const auto y = a110(kSr, samples(0.2, kSr)).render();
     CHECK(processed(y, live(kSr, 7.0f, y)));
 }
+
+// ---- output gain on unformanted and fast changing input (added after review round 1) ----
+
+namespace {
+
+constexpr float kGainShifts[] = {-24.0f, -12.0f, -7.0f, -5.0f, -3.0f, 3.0f, 7.0f, 12.0f, 24.0f};
+
+/// The largest output peak over input peak of a group of cells, apart for -12..+12 st and +-24 st.
+struct WorstGain {
+    struct Side {
+        double gain = 0.0;
+        std::string cell = "none";
+        int cells = 0, over = 0;
+    } inner, extreme;
+
+    /// `from`: first output sample that counts.
+    void add(double sr, float shift, const std::vector<float>& x, const std::string& name, std::size_t from = 0) {
+        const auto y = live(sr, shift, x);
+        const bool wide = std::abs(shift) > 12.0f;
+        Side& s = wide ? extreme : inner;
+        const double g = allFinite(y) ? static_cast<double>(peakIn(y, from, y.size())) / peakAbs(x) : 1e30;
+        ++s.cells;
+        if (g > (wide ? kPeakGainExtreme : kPeakGain)) ++s.over;
+        if (g > s.gain) {
+            s.gain = g;
+            s.cell = name + ", shift " + std::to_string(static_cast<int>(shift)) + ", " + std::to_string(static_cast<int>(sr)) + " Hz";
+        }
+    }
+
+    void check(const char* group) const {
+        {
+            INFO(group << ", -12 to +12 st: " << inner.over << " of " << inner.cells << " cells over " << kPeakGain << "x; worst "
+                       << inner.gain << "x in " << inner.cell);
+            CHECK(inner.gain <= kPeakGain);
+        }
+        if (extreme.cells > 0) {
+            INFO(group << ", +-24 st: " << extreme.over << " of " << extreme.cells << " cells over " << kPeakGainExtreme
+                       << "x; worst " << extreme.gain << "x in " << extreme.cell);
+            CHECK(extreme.gain <= kPeakGainExtreme);
+        }
+    }
+};
+
+std::string sweepName(const SweepCell& c) {
+    return std::to_string(static_cast<int>(c.f0)) + " to " + std::to_string(static_cast<int>(c.f1)) + " Hz in " +
+           std::to_string(c.seconds) + " s, drive " + std::to_string(c.drive) + ", tau " + std::to_string(c.tau);
+}
+
+/// For each block index the minimum over 5 runs (interrupts and cache misses drop out, the work of
+/// that block stays), then the maximum over the indexes, in microseconds of thread CPU time.
+double costliestBlockUs(const std::vector<float>& x, bool shiftEveryBlock) {
+    constexpr std::size_t kBlocks = 4000, kBlock = 128;
+    std::vector<double> us(kBlocks, 1e30);
+    std::vector<float> buffer(kBlock);
+    for (int rep = 0; rep < 5; ++rep) {
+        auto f = make(kSr, 3.0f);
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            const std::size_t from = (b * kBlock) % (x.size() - kBlock);
+            std::copy(x.begin() + static_cast<std::ptrdiff_t>(from), x.begin() + static_cast<std::ptrdiff_t>(from + kBlock),
+                      buffer.begin());
+            const double t0 = km::bench::threadCpuMs();
+            if (shiftEveryBlock) f->setShift(b % 2 == 0 ? 3.0f : -4.0f);
+            f->process(buffer.data(), kBlock);
+            us[b] = std::min(us[b], (km::bench::threadCpuMs() - t0) * 1e3);
+        }
+    }
+    return *std::max_element(us.begin(), us.end());
+}
+
+} // namespace
+
+TEST_CASE("LiveFormant: random kicks stay bounded", "[formant][live]") {
+    WorstGain named, random;
+    // The review's cells. 400 to 50 Hz at -7 st, and 1021 to 78 Hz at -5 st (decay 0.08 s).
+    const SweepCell kick{400.0, 50.0, 0.2, 4.0, 0.08}, fast{1021.0, 78.0, 0.299, 6.2, 0.08};
+    for (const double sr : {44100.0, 48000.0, 96000.0}) named.add(sr, -7.0f, drivenSweep(kick, sr), sweepName(kick));
+    named.add(kSr, -5.0f, drivenSweep(fast, kSr), sweepName(fast));
+    for (const SweepCell& c : randomSweeps(160, 2024u)) {
+        const auto x = drivenSweep(c, kSr);
+        for (const float st : kGainShifts) random.add(kSr, st, x, sweepName(c));
+    }
+    named.check("review cells");
+    random.check("160 seeded sweeps");
+
+    // Non-vacuity on the same class of signal with something to shift: a lone sweep has no formant and
+    // an ideal block leaves it alone, so the retriggered kick goes through bells at 500 and 1500 Hz.
+    const auto raw = kickLoop(kSr, samples(2.0, kSr));
+    const auto formed = makeFixture(std::vector<double>(raw.begin(), raw.end()), twoBells(500.0, 1500.0), kSr).render();
+    int closer = 0;
+    for (const float st : {-12.0f, -7.0f, -3.0f, 3.0f, 7.0f, 12.0f}) {
+        const auto ref = reference(formed, kSr, st);
+        const auto y = live(kSr, st, formed);
+        const double got = bandEnvelopeDistanceDb(y, ref, kSr), dry = bandEnvelopeDistanceDb(formed, ref, kSr);
+        INFO("kick with bells, shift " << st << ": live " << got << " dB, dry " << dry << " dB");
+        CHECK(processed(formed, y));
+        if (got < dry) ++closer;
+    }
+    INFO("closer than dry in " << closer << " of 6 shifts");
+    CHECK(closer >= 5);
+}
+
+TEST_CASE("LiveFormant: tones with harmonics and a little noise stay bounded", "[formant][live]") {
+    WorstGain named, grid;
+    // The review's cells.
+    named.add(kSr, -12.0f, noisyTone(96.0, 4, true, -35.0, kSr, samples(2.0, kSr), 7u), "96 Hz, 4 harmonics, -35 dB");
+    named.add(kSr, -24.0f, noisyTone(151.0, 4, true, -35.0, kSr, samples(2.0, kSr), 11u), "151 Hz, 4 harmonics, -35 dB");
+    for (const double f0 : {60.0, 96.0, 151.0, 230.0, 400.0}) {
+        for (int harmonics = 1; harmonics <= 6; ++harmonics) {
+            for (const double db : {-50.0, -35.0, -20.0}) {
+                for (const bool equal : {true, false}) {
+                    if (harmonics == 1 && !equal) continue; // the same signal
+                    const auto x = noisyTone(f0, harmonics, equal, db, kSr, samples(0.5, kSr), 11u);
+                    const std::string name = std::to_string(static_cast<int>(f0)) + " Hz, " + std::to_string(harmonics) +
+                                             (equal ? " equal" : " 1/k") + " harmonics, noise " +
+                                             std::to_string(static_cast<int>(db)) + " dB";
+                    for (const float st : kGainShifts) grid.add(kSr, st, x, name);
+                }
+            }
+        }
+    }
+    named.check("review cells");
+    grid.check("harmonics and noise grid");
+    CHECK(processesVowel(kSr, -3.0f));
+    CHECK(processesVowel(kSr, 3.0f));
+}
+
+TEST_CASE("LiveFormant: a tone after formant noise stays bounded", "[formant][live]") {
+    struct Case {
+        const char* name;
+        std::vector<Bell> bells;
+    };
+    const std::size_t head = samples(0.3, kSr), n = head + samples(0.3, kSr);
+    WorstGain worst;
+    for (const Case& c : {Case{"bell 500", oneBell(500.0)}, Case{"bell 1000", oneBell(1000.0)}, Case{"bell 1500", oneBell(1500.0)},
+                          Case{"bells 500 1500", twoBells(500.0, 1500.0)}, Case{"bells 900 2400", twoBells(900.0, 2400.0)},
+                          Case{"vowel a", vowelA()}}) {
+        const auto noisePart = makeFixture(noiseSource(head, 3u), c.bells, kSr).render();
+        const float level = peakAbs(noisePart);
+        for (const float st : kGainShifts) {
+            for (const Bell& b : c.bells) {
+                const double hz = b.hz * ratio(st);
+                auto x = noisePart;
+                x.resize(n, 0.0f);
+                for (std::size_t i = head; i < n; ++i)
+                    x[i] = level * static_cast<float>(std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i - head) / kSr));
+                worst.add(kSr, st, x, std::string(c.name) + ", sine at " + std::to_string(static_cast<int>(hz)) + " Hz", head);
+            }
+        }
+    }
+    worst.check("sine at the shifted formant");
+    CHECK(processesVowel(kSr, -3.0f));
+    CHECK(processesVowel(kSr, 3.0f));
+}
+
+TEST_CASE("LiveFormant: no block index costs more than 1% of a core", "[formant][live][perf]") {
+    const auto vowelSaw = a110(kSr, samples(2.0, kSr)).render();
+    const auto kicks = kickLoop(kSr, samples(2.0, kSr));
+    CHECK(processesVowel(kSr, 3.0f));
+#if defined(NDEBUG)
+    const bool hardGate = allocCounterActive(); // sanitizer builds run several times slower
+#else
+    const bool hardGate = false;
+#endif
+    struct Mode {
+        const char* name;
+        const std::vector<float>* x;
+        bool shiftEveryBlock;
+    };
+    for (const Mode m : {Mode{"steady a_110", &vowelSaw, false}, Mode{"kick retriggered", &kicks, false},
+                         Mode{"shift every block", &vowelSaw, true}}) {
+        const double us = costliestBlockUs(*m.x, m.shiftEveryBlock);
+        INFO(m.name << ": costliest block index " << us << " us");
+        if (hardGate) {
+            CHECK(us < kP99BudgetUs);
+        } else {
+            WARN("debug or instrumented build, report only: " << m.name << " costliest block index " << us << " us");
+        }
+    }
+}

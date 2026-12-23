@@ -223,6 +223,68 @@ inline std::vector<float> kickLoop(double sr, std::size_t n) {
     return x;
 }
 
+// ---- unformanted kicks and line spectra (P3-DSP-013, after review round 1) ----
+
+struct SweepCell {
+    double f0, f1, seconds, drive, tau; // tau <= 0: sustained
+};
+
+/// Exponential sweep f0 to f1 over `seconds`, then f1 held for 0.25 s: tanh drive, exponential
+/// decay, hard onset (cosine phase, as kickLike), level 0.5. No formant bells.
+inline std::vector<float> drivenSweep(const SweepCell& c, double sr) {
+    std::vector<float> x(samples(c.seconds + 0.25, sr));
+    double phase = std::numbers::pi / 2.0;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double f = t < c.seconds ? c.f0 * std::pow(c.f1 / c.f0, t / c.seconds) : c.f1;
+        const double env = c.tau > 0.0 ? std::exp(-t / c.tau) : 1.0;
+        x[i] = static_cast<float>(0.5 * env * std::tanh(c.drive * std::sin(phase)) / std::tanh(c.drive));
+        phase = std::fmod(phase + 2.0 * std::numbers::pi * f / sr, 2.0 * std::numbers::pi);
+    }
+    return x;
+}
+
+/// Seeded kick-like sweeps: start 150 to 2000 Hz, end 40 to 80 Hz, 0.05 to 0.4 s, drive 1 to 20,
+/// decay time constant 0.05 to 1 s, every fourth one sustained.
+inline std::vector<SweepCell> randomSweeps(std::size_t count, unsigned seed) {
+    unsigned s = seed;
+    const auto uniform = [&s] {
+        s = s * 1664525u + 1013904223u;
+        return static_cast<double>(s >> 8) / 16777216.0;
+    };
+    const auto between = [&](double lo, double hi) { return lo + (hi - lo) * uniform(); };
+    const auto logBetween = [&](double lo, double hi) { return lo * std::pow(hi / lo, uniform()); };
+    std::vector<SweepCell> cells(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& c = cells[i];
+        c.f0 = logBetween(150.0, 2000.0);
+        c.f1 = between(40.0, 80.0);
+        c.seconds = between(0.05, 0.4);
+        c.drive = logBetween(1.0, 20.0);
+        const double tau = logBetween(0.05, 1.0);
+        c.tau = i % 4 == 3 ? 0.0 : tau;
+    }
+    return cells;
+}
+
+/// Harmonics 1 to `harmonics` (equal amplitudes, or 1/k) scaled to a 0.5 peak, plus seeded noise
+/// whose unit deviation sits `noiseDb` below that peak.
+inline std::vector<float> noisyTone(double f0, int harmonics, bool equal, double noiseDb, double sr, std::size_t n,
+                                    unsigned seed) {
+    std::vector<double> x(n, 0.0);
+    for (int k = 1; k <= harmonics; ++k) {
+        const double w = 2.0 * std::numbers::pi * f0 * k / sr, a = equal ? 1.0 : 1.0 / k;
+        for (std::size_t i = 0; i < n; ++i) x[i] += a * std::sin(w * static_cast<double>(i));
+    }
+    double peak = 0.0;
+    for (double v : x) peak = std::max(peak, std::abs(v));
+    const auto hiss = noiseSource(n, seed);
+    const double g = std::pow(10.0, noiseDb / 20.0);
+    std::vector<float> y(n);
+    for (std::size_t i = 0; i < n; ++i) y[i] = static_cast<float>(0.5 * (x[i] / peak + g * hiss[i]));
+    return y;
+}
+
 // ---- spectra ----
 
 /// Mean power spectrum (bins 0 to nfft / 2) of Hann segments of length nfft,
