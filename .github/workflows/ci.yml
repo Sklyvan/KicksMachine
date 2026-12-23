@@ -141,8 +141,10 @@ jobs:
         shell: bash
         run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
       - name: pluginval (strictness 10)
+        # The explicit bash shell sets pipefail, so a pluginval failure survives the tee.
         shell: bash
         run: |
+          mkdir -p plugin-checks
           case "${{ runner.os }}" in
             Windows) asset=pluginval_Windows.zip; bin=./pluginval.exe ;;
             macOS) asset=pluginval_macOS.zip; bin=./pluginval.app/Contents/MacOS/pluginval ;;
@@ -152,12 +154,62 @@ jobs:
             Windows) 7z x -y pv.zip > /dev/null ;;
             *) unzip -q -o pv.zip ;;
           esac
-          "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
+          "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
+      - name: Plugin probe, parameter list (P5-PAR-001 row 1, P5-PLG-001 row 9)
+        shell: bash
+        run: |
+          probe=build/plugin/probe/km_plugin_probe; [ -f "$probe.exe" ] && probe="$probe.exe"
+          cli=build/render_cli/render_cli; [ -f "$cli.exe" ] && cli="$cli.exe"
+          "$cli" --param-schema plugin-checks/schema.json
+          "$probe" --params > plugin-checks/params.json
+          python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
+            --params plugin-checks/params.json --pluginval-log plugin-checks/pluginval.log \
+            | tee plugin-checks/params-check.txt
+          grep -i -E '(num|number of) +parameters *[:=]' plugin-checks/pluginval.log \
+            || echo "pluginval printed no parameter count; the count is checked by the probe only" \
+            | tee -a plugin-checks/params-check.txt
+      - name: Plugin probe, state round trip (P5-PAR-001 row 8)
+        shell: bash
+        run: |
+          probe=build/plugin/probe/km_plugin_probe; [ -f "$probe.exe" ] && probe="$probe.exe"
+          "$probe" --state-roundtrip > plugin-checks/state.json
+          python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
+            --state plugin-checks/state.json | tee plugin-checks/state-check.txt
       - name: Upload VST3
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: KicksMachine-vst3-${{ matrix.key }}
           path: ${{ steps.vst3.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Locate Standalone app
+        id: standalone
+        shell: bash
+        run: |
+          dir=build/plugin/KicksMachine_artefacts/Release/Standalone
+          if [ -d "$dir/KicksMachine.app" ]; then
+            # upload-artifact drops the executable bit, so the .app travels as a tar.
+            path=KicksMachine-standalone.tar.gz
+            tar -C "$dir" -czf "$path" KicksMachine.app
+          else
+            path="$dir/KicksMachine.exe"
+          fi
+          test -s "$path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+      - name: Upload Standalone
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KicksMachine-Standalone-${{ matrix.key }}
+          path: ${{ steps.standalone.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload pluginval log and probe output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-checks-${{ matrix.key }}
+          path: plugin-checks
+          if-no-files-found: ignore
           retention-days: 7
       - name: Job summary
         if: always()
@@ -170,6 +222,15 @@ jobs:
               echo "Tests: $(grep -o 'tests="[0-9]*"' "$f" | head -1), $(grep -o 'failures="[0-9]*"' "$f" | head -1)"
             fi
             echo "VST3: ${{ steps.vst3.outputs.path }}"
+            echo "Standalone: ${{ steps.standalone.outputs.path }}"
+            for f in plugin-checks/params-check.txt plugin-checks/state-check.txt; do
+              [ ! -f "$f" ] || cat "$f"
+            done
+            if [ -f plugin-checks/pluginval.log ]; then
+              printf '\n<details><summary>pluginval log (last 400 lines)</summary>\n\n```\n'
+              tail -n 400 plugin-checks/pluginval.log
+              printf '```\n</details>\n'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   ci-result:

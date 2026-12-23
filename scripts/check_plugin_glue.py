@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""The JUCE glue only converts and copies (P5-PLG-001, P5-PLG-002 rows 2 and 9).
+
+Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists.txt``:
+
+- no ``dsp/`` header, and no ``engine/`` header outside the allowlist;
+- the engine is reached through ``engine/KickEngine.h``;
+- no ``std::sin``, ``cos``, ``tanh``, ``exp``, ``pow``, ``log`` or ``sqrt``, no ``juce::dsp``, no
+  ``process(float*`` function;
+- ``processBlock`` flushes denormals, holds no container that can grow and copies no MIDI message
+  (``juce::MidiMessage`` allocates for messages over 8 bytes);
+- the play head is read in one place, and note-ons carry their velocity and sample offset;
+- the latency is reported to the host, and never from ``processBlock``;
+- the plugin does not link ``juce_dsp``.
+
+Usage
+-----
+    python scripts/check_plugin_glue.py [--root DIR]     # default: the repository
+
+Exit code 0 when clean; 1 with one line per violation otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+GLUE_DIR = Path("plugin") / "Source" / "plugin"
+PLUGIN_CMAKE = Path("plugin") / "CMakeLists.txt"
+SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
+ENGINE_ALLOWED = {"KickEngine.h", "HostParams.h", "ParamRegistry.h", "Preset.h"}
+
+COMMENT_OR_LITERAL = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|R"([^()\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-z])'(?:\\.|[^'\\\n])+'""",
+    re.DOTALL,
+)
+INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE)
+MATH = re.compile(
+    r"(?:\bstd::|(?<![\w:])::|(?<![\w.:>]))(sin|cos|tanh|exp|pow|log|sqrt)f?\s*\("
+)
+JUCE_DSP = re.compile(r"\bjuce\s*::\s*dsp\b")
+PROCESS_FLOAT = re.compile(r"\bprocess\s*\(\s*(?:const\s+)?float\s*\*")
+PROCESS_BLOCK = re.compile(r"\bprocessBlock\s*\(([^;{}()]*)\)[^;{}()]*\{")
+GROWS = re.compile(
+    r"\bstd::(?:vector|string|deque|list|map|set|unordered_\w+|function)\b"
+    r"|\bjuce::(?:String|Array|OwnedArray|StringArray|MidiBuffer|MidiMessage|AudioBuffer)\b"
+    r"|\b(?:push_back|emplace_back|push_front|emplace|insert|resize|reserve|append|assign|addEvent)\s*\("
+    r"|\bnew\b|\bmake_(?:unique|shared)\b|\b(?:malloc|calloc|realloc)\s*\("
+)
+MIDI_COPY = re.compile(r"\bgetMessage\s*\(")
+VELOCITY = re.compile(
+    r"\bgetVelocity\b|\bgetRawData\b|\bdata\s*\[\s*2\s*\]|(?:\.|->)\s*data\b(?!\s*\()"
+)
+
+
+def code_only(text: str, keep_strings: bool = False) -> str:
+    """The text without comments (and without literals), line numbers kept."""
+
+    def blank(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if keep_strings and not token.startswith("/"):
+            return token
+        return re.sub(r"[^\n]", " ", token)
+
+    return COMMENT_OR_LITERAL.sub(blank, text)
+
+
+def line_of(text: str, position: int) -> int:
+    return text.count("\n", 0, position) + 1
+
+
+def function_bodies(code: str, pattern: re.Pattern[str]) -> list[tuple[int, str, str]]:
+    """(start of the body, parameter list, body) for every definition the pattern finds."""
+    found = []
+    for match in pattern.finditer(code):
+        depth = 1
+        end = match.end()
+        while end < len(code) and depth:
+            depth += {"{": 1, "}": -1}.get(code[end], 0)
+            end += 1
+        found.append((match.end(), match.group(1), code[match.end() : end - 1]))
+    return found
+
+
+def glue_files(root: Path) -> list[Path]:
+    directory = root / GLUE_DIR
+    if not directory.is_dir():
+        return []
+    return sorted(p for p in directory.rglob("*") if p.suffix in SUFFIXES)
+
+
+def check(root: Path) -> list[str]:
+    files = glue_files(root)
+    if not files:
+        return [f"{GLUE_DIR.as_posix()}: no glue sources found, nothing was checked"]
+    violations: list[str] = []
+    includes_engine = False
+    block_definitions = 0
+    play_head_reads = 0
+    offset_seen = velocity_seen = latency_seen = False
+
+    for path in files:
+        where = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        with_strings = code_only(text, keep_strings=True)
+        code = code_only(text)
+
+        def report(
+            position: int, message: str, where: str = where, code: str = code
+        ) -> None:
+            violations.append(f"{where}:{line_of(code, position)}: {message}")
+
+        for match in INCLUDE.finditer(with_strings):
+            header = match.group(1).replace("\\", "/")
+            parts = header.split("/")[:-1]
+            name = header.rsplit("/", 1)[-1]
+            line = line_of(with_strings, match.start())
+            if "dsp" in parts or header.startswith("juce_dsp"):
+                violations.append(f"{where}:{line}: includes a DSP header ({header})")
+            elif "engine" in parts and name not in ENGINE_ALLOWED:
+                violations.append(
+                    f"{where}:{line}: includes {header}, outside the engine allowlist"
+                )
+            if "engine" in parts and name == "KickEngine.h":
+                includes_engine = True
+        for match in MATH.finditer(code):
+            report(match.start(), f"signal math in the glue ({match.group(1)})")
+        for match in JUCE_DSP.finditer(code):
+            report(match.start(), "names juce::dsp")
+        for match in PROCESS_FLOAT.finditer(code):
+            report(match.start(), "declares a process(float* function")
+
+        play_head_reads += len(re.findall(r"\bgetPlayHead\s*\(", code))
+        offset_seen = offset_seen or "samplePosition" in code
+        latency_seen = latency_seen or "setLatencySamples" in code
+        velocity_seen = velocity_seen or VELOCITY.search(code) is not None
+
+        for start, parameters, body in function_bodies(code, PROCESS_BLOCK):
+            if "MidiBuffer" not in parameters:
+                continue
+            block_definitions += 1
+            if "setLatencySamples" in body:
+                report(start, "processBlock changes the reported latency")
+            if "ScopedNoDenormals" not in body:
+                report(start, "processBlock has no ScopedNoDenormals")
+            for match in GROWS.finditer(body):
+                report(
+                    start + match.start(),
+                    f"processBlock can allocate ({match.group(0).strip()})",
+                )
+            for match in MIDI_COPY.finditer(body):
+                report(
+                    start + match.start(),
+                    "processBlock copies a MidiMessage (allocates for sysex); read the raw bytes",
+                )
+
+    glue = GLUE_DIR.as_posix()
+    if not includes_engine:
+        violations.append(f"{glue}: the glue does not use engine/KickEngine.h")
+    if block_definitions == 0:
+        violations.append(f"{glue}: no processBlock definition found")
+    if play_head_reads != 1:
+        violations.append(
+            f"{glue}: the play head must be read in one place, found {play_head_reads}"
+        )
+    if not latency_seen:
+        violations.append(f"{glue}: the latency is never reported to the host")
+    if not offset_seen:
+        violations.append(f"{glue}: note-ons do not carry their sample offset")
+    if not velocity_seen:
+        violations.append(f"{glue}: note-ons do not carry their velocity")
+
+    cmake = root / PLUGIN_CMAKE
+    if not cmake.is_file():
+        violations.append(f"{PLUGIN_CMAKE.as_posix()}: missing")
+    else:
+        for number, line in enumerate(
+            cmake.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+        ):
+            if "juce_dsp" in line.split("#", 1)[0]:
+                violations.append(
+                    f"{PLUGIN_CMAKE.as_posix()}:{number}: the plugin links juce_dsp"
+                )
+    return violations
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument(
+        "--root", type=Path, default=Path(__file__).resolve().parents[1]
+    )
+    args = parser.parse_args(argv)
+    violations = check(args.root)
+    for violation in violations:
+        print(violation)
+    if violations:
+        print(f"plugin glue check FAILED: {len(violations)} violation(s)")
+        return 1
+    print("plugin glue check passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

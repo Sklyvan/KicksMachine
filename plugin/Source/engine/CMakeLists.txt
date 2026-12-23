@@ -14,6 +14,9 @@ add_library(km_engine STATIC
     RenderCache.cpp
     RenderHandoff.cpp
     InstanceRenderThread.cpp
+    # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)
+    HostParams.cpp
+    KickEngine.cpp
 )
 add_library(km::engine ALIAS km_engine)
 target_include_directories(km_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
