@@ -2867,6 +2867,87 @@ static void BM_BusBandlimit(benchmark::State& state) {
 }
 BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
+// ---------------------------------------- render cache (P4-CCH-001, P4-CCH-002)
+#include "engine/RenderCache.h"
+#include "engine/RenderKey.h"
+
+#include <random>
+
+// P4-CCH-001: one render key, as at every note-on. Budget 5 us median, report only (D-140).
+static void BM_MakeRenderKey(benchmark::State& state) {
+    const km::engine::ParamValues values;
+    km::engine::RenderContext ctx;
+    const auto key = std::make_unique<km::engine::RenderKey>();
+    for (auto _ : state) {
+        ctx.note = 36 + (ctx.note + 1) % 24;
+        km::engine::makeRenderKey(values, ctx, *key);
+        benchmark::DoNotOptimize(key->hash);
+        benchmark::ClobberMemory();
+    }
+    state.counters["words"] = static_cast<double>(key->words);
+}
+BENCHMARK(BM_MakeRenderKey)->Unit(benchmark::kMicrosecond);
+
+// P4-CCH-002: the render cache with every slot taken, on the audio thread. Budgets: find at most
+// 0.5 us, insert with one eviction at most 2 us, report only (D-140).
+namespace cache_bench {
+/// A full cache plus one entry more than fits, each under its own key.
+struct FullCache {
+    static constexpr std::size_t kEntries = km::engine::RenderCache::kMaxEntries;
+    std::vector<km::engine::RenderKey> keys = std::vector<km::engine::RenderKey>(kEntries + 1);
+    std::unique_ptr<km::engine::RenderCache> cache = std::make_unique<km::engine::RenderCache>();
+    km::engine::RetiredList retired;
+    km::engine::CachedRender* spare = nullptr;
+
+    FullCache() {
+        const km::engine::ParamValues values;
+        km::engine::RenderContext ctx;
+        for (std::size_t i = 0; i <= kEntries; ++i) {
+            ctx.curvesHash = i + 1;
+            km::engine::makeRenderKey(values, ctx, keys[i]);
+            spare = km::engine::CachedRender::create(keys[i], 64, 1);
+            if (spare != nullptr && i < kEntries) cache->insert(spare, retired);
+        }
+    }
+    ~FullCache() { km::engine::CachedRender::destroy(spare); }
+    FullCache(const FullCache&) = delete;
+    FullCache& operator=(const FullCache&) = delete;
+    [[nodiscard]] bool ready() const { return spare != nullptr && cache->size() == kEntries && retired.empty(); }
+};
+} // namespace cache_bench
+
+// Hits in seeded random order, so the hit is at any recency (a fixed cycle would always hit the oldest).
+static void BM_RenderCacheFind(benchmark::State& state) {
+    cache_bench::FullCache full;
+    if (!full.ready()) return state.SkipWithError("the cache is not full");
+    std::mt19937 rng(0x2B17);
+    std::vector<std::size_t> order(4096);
+    for (auto& i : order) i = rng() % cache_bench::FullCache::kEntries;
+    std::size_t n = 0, misses = 0;
+    for (auto _ : state) {
+        km::engine::CachedRender* hit = full.cache->find(full.keys[order[n++ % order.size()]]);
+        benchmark::DoNotOptimize(hit);
+        misses += hit == nullptr ? 1 : 0;
+    }
+    if (misses > 0) state.SkipWithError("a stored key was not found");
+}
+BENCHMARK(BM_RenderCacheFind)->Unit(benchmark::kMicrosecond);
+
+// The evicted entry is the next one inserted: its key has just left, so every insert evicts one.
+static void BM_RenderCacheInsertEvict(benchmark::State& state) {
+    cache_bench::FullCache full;
+    if (!full.ready()) return state.SkipWithError("the cache is not full");
+    std::size_t wrong = 0;
+    for (auto _ : state) {
+        const auto result = full.cache->insert(full.spare, full.retired);
+        full.spare = full.retired.popFront();
+        benchmark::DoNotOptimize(full.spare);
+        wrong += result != km::engine::RenderCache::InsertResult::Stored || !full.retired.empty() ? 1 : 0;
+    }
+    if (wrong > 0) state.SkipWithError("an insert did not evict exactly one entry");
+}
+BENCHMARK(BM_RenderCacheInsertEvict)->Unit(benchmark::kMicrosecond);
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.
