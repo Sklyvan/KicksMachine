@@ -246,9 +246,7 @@ def cache_report() -> dict:
     ids = ["init", *(name for name, *_ in SYNTHETIC)]
     return {
         "mode": "cache",
-        "presets": [
-            {"id": i, "liveFirst": True, "hitIsReference": True} for i in ids
-        ],
+        "presets": [{"id": i, "liveFirst": True, "hitIsReference": True} for i in ids],
         "changesDuringRender": 80,
         "hitsAfterChange": 50,
         "missesAfterChange": 30,
