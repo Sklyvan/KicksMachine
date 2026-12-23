@@ -760,7 +760,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
     const int stageCap = disperserCap(quality_);
     if (quality_ != RenderQuality::Reference) {
         // The description bounds a disperser at the stages Reference runs. Judge this graph's
-        // levels (segment tiers, outputBound()) at the stages it runs (D-415, D-445).
+        // levels (segment tiers, outputBound()) at the stages it runs (D-415, D-446).
         for (std::size_t r = 0; r < kNumRoutes; ++r)
             for (std::size_t i = 0; i < desc_.count[r]; ++i) {
                 GraphBlock& b = desc_.blocks[r][i];
