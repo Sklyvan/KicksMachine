@@ -12,6 +12,7 @@
 
 ## Done
 - P1-ENG-011 DSP version in the golden record and the render key (branch impl/p1-eng-011, D-368, D-369, D-370, D-398, D-399; awaiting dsp-architect-reviewer, CI wiring by ci-release-engineer, evaluator):
+  - Evaluation 1 (FAIL, two items): the record is now at version 6 for both Windows tags, built in CI (D-450). A NaN render passed the 5e-4 comparison on tags without a hash: fixed, with a test. The mutants, 37 with the two band-limit ones, are run on both Windows compilers in CI.
   - New record `tests/golden/dsp_version.json` at `KM_DSP_VERSION` 5: version, hashes of the two golden render files, 30 coefficient-table hashes, the all-blocks kick (Live and Reference, 48 and 44.1 kHz) with `windows-x64-clang` and `windows-x64-msvc` hashes (identical on both) and every 64th sample.
   - `RenderKey.h` has no fallback version (`#error`); `makeRenderKey(effective, ctx, out, dspVersion)` is the one body, the plain key calls it with `kDspVersion`.
   - `scripts/check_dsp_version.py` (standard library, merge-base comparison) runs in `scripts/test.ps1`; `render_cli --dsp-version`; procedure page `docs/DSP_VERSION.md`.

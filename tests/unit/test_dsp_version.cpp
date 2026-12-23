@@ -562,9 +562,13 @@ std::vector<std::string> compareFingerprint(const json::Value& record, const Fin
             continue;
         }
         float worst = 0.0f;
-        for (std::size_t k = 0; k < r.samples.size(); ++k)
-            worst = std::max(worst, std::abs(r.samples[k] - static_cast<float>(samples->at(k).asNumber())));
-        if (!(worst <= kTolerance))
+        bool within = true; // per sample: std::max drops a NaN, so `worst` alone would pass one
+        for (std::size_t k = 0; k < r.samples.size(); ++k) {
+            const float d = std::abs(r.samples[k] - static_cast<float>(samples->at(k).asNumber()));
+            within = within && d <= kTolerance;
+            if (!(d <= worst)) worst = d;
+        }
+        if (!within)
             errors.push_back(problem(kRecordName, where + " moved by " + std::to_string(worst) +
                                                       " without a KM_DSP_VERSION bump"));
         for (const char* required : kRequiredTags)
@@ -1099,6 +1103,15 @@ TEST_CASE("the fingerprint comparison sees a moved table, render or platform has
         Fingerprint other = f;
         other.renders[1].samples[7] += 2e-3f;
         CHECK(mentions(compareFingerprint(both, other, "plan9-x64-gcc", notes), kRecordName));
+    }
+    SECTION("one sample or a whole render that is not a number fails on any tag") {
+        Fingerprint one = f;
+        one.renders[1].samples[7] = std::numeric_limits<float>::quiet_NaN();
+        CHECK(compareFingerprint(both, one, "plan9-x64-gcc", notes).size() == 1);
+        Fingerprint all = f;
+        for (auto& r : all.renders)
+            for (auto& s : r.samples) s = std::numeric_limits<float>::quiet_NaN();
+        CHECK(compareFingerprint(both, all, "plan9-x64-gcc", notes).size() == kCases.size());
     }
     SECTION("a second platform keeps the first; a new version or new bits drop the old tags") {
         const json::Value* h = both.get("renders")->at(0).get("hashes");
