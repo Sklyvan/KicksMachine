@@ -29,6 +29,7 @@
 #include "engine/KickVoice.h"
 #include "engine/Macros.h"
 #include "engine/Preset.h"
+#include "engine/PresetLoader.h"
 #include "engine/ReferenceRenderer.h"
 
 #include <benchmark/benchmark.h>
@@ -557,6 +558,21 @@ static void BM_EngineIdleBlock(benchmark::State& state) {
     for (auto _ : state) rig->block(false);
 }
 BENCHMARK(BM_EngineIdleBlock);
+
+// The same as the plugin runs it, through the preset loader (P5-PRE-001).
+static void BM_LoaderIdleBlock(benchmark::State& state) {
+    const auto rig = EngineRig::make("", 128);
+    if (!rig) return state.SkipWithError("fixture not found");
+    const auto loader = std::make_unique<km::engine::PresetLoader>(rig->engine);
+    loader->load(km::engine::EngineSnapshot{}, rig->values.data());
+    loader->hostValuesWritten();
+    for (auto _ : state) {
+        loader->beginBlock();
+        loader->processBlock(rig->buf.data(), rig->buf.size(), rig->values.data(), 150.0, nullptr, 0);
+        benchmark::DoNotOptimize(rig->buf.data());
+    }
+}
+BENCHMARK(BM_LoaderIdleBlock);
 
 // A note-on that also brings a changed parameter: one setParams, the voice's note-on and 128 samples.
 static void BM_EngineNoteOnWithChange(benchmark::State& state) {

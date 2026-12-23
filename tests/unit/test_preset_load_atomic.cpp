@@ -169,6 +169,12 @@ public:
         return out;
     }
 
+    /// As the glue does before it reads the host values; block() follows.
+    void beginBlock() {
+        const AudioThreadScope audio;
+        loader->beginBlock();
+    }
+
     /// One block with one note; the values that note played (nothing changes
     /// after it in the block).
     ParamValues note(std::size_t n = 64, std::size_t offset = 0) {
@@ -369,6 +375,59 @@ TEST_CASE("a load before the first block, before prepare and while blocks stop",
         CHECK(firstMismatch(moved, unmoved) == -1);
         CHECK(differing(rig.note(), wantC) == "");
         clean.check(rig);
+    }
+}
+
+TEST_CASE("values restored while no block runs are heard in the first block", "[p5-pre-001][engine]") {
+    // Undo in a stopped host: preset 1 is loaded and written, then the host puts every value back to
+    // what it was before. The host has the last word, so the first note plays preset 1's snapshot with
+    // the restored values, and so does every later one.
+    const Clean clean;
+    const auto a = marker(0), b = marker(1);
+    for (const std::size_t samples : {std::size_t{0}, std::size_t{64}}) {
+        CAPTURE(samples);
+        Rig rig;
+        rig.apply(a);
+        rig.block(64);
+        rig.apply(b);
+        rig.write(a);
+        rig.beginBlock();
+        CHECK(differing(rig.note(samples), effectiveOf(b, a.hostValues)) == "");
+        rig.beginBlock();
+        CHECK(differing(rig.note(), effectiveOf(b, a.hostValues)) == "");
+        clean.check(rig);
+    }
+}
+
+TEST_CASE("starting a note again on its sample leaves no trace, all players busy", "[p5-pre-001][engine]") {
+    // What the loader does in a block next to a load, on the engine alone: the note started in
+    // zero-length blocks with other values first equals the note started once. Three kicks before it,
+    // closer together than their fades, keep every player busy.
+    const auto a = marker(0), b = marker(1);
+    const auto play = [&](int starts, std::size_t gap) {
+        const auto engine = std::make_unique<KickEngine>();
+        REQUIRE(engine->prepare(48000.0, 512));
+        engine->publish(a.snapshot);
+        std::vector<float> out(9600);
+        std::size_t pos = 0;
+        const auto on = noteAt(0);
+        for (int k = 0; k < 3; ++k, pos += gap)
+            engine->processBlock(out.data() + pos, gap, a.hostValues.data(), 150.0, &on, 1);
+        engine->publish(b.snapshot);
+        for (int s = 1; s <= starts; ++s) {
+            const auto& values = (starts - s) % 2 == 0 ? b.hostValues : a.hostValues;
+            engine->processBlock(out.data() + pos, 0, values.data(), 150.0, &on, 1);
+        }
+        engine->processBlock(out.data() + pos, out.size() - pos, b.hostValues.data(), 150.0, nullptr, 0);
+        return out;
+    };
+    for (const std::size_t gap : {std::size_t{20}, std::size_t{45}, std::size_t{70}}) {
+        const auto once = play(1, gap);
+        CHECK(std::any_of(once.begin(), once.end(), [](float x) { return x != 0.0f; }));
+        for (int starts = 2; starts <= 5; ++starts) {
+            CAPTURE(gap, starts);
+            CHECK(play(starts, gap) == once);
+        }
     }
 }
 
@@ -666,6 +725,37 @@ constexpr std::array<Automated, 3> kSilent{
     {{"tok.level", -40.0f, 0.04f}, {"flanger.delayMs", 5.0f, 0.03f}, {"phaser.freq", 2000.0f, 4.0f}}};
 
 } // namespace
+
+TEST_CASE("a load waits for a block whose host values are being read", "[p5-pre-001][threads][engine]") {
+    // The glue reads its host array between beginBlock() and processBlock(). A load that starts in
+    // between waits, so values read before it never meet its snapshot.
+    const auto a = marker(0), b = marker(1);
+    Rig rig;
+    rig.apply(a);
+    rig.block(64);
+    for (int round = 0; round < 20; ++round) {
+        const auto& from = round % 2 == 0 ? a : b;
+        const auto& to = round % 2 == 0 ? b : a;
+        const std::vector<float> atLoad = rig.host.values;
+        rig.beginBlock();
+        std::atomic<bool> done{false};
+        bool ok = false;
+        std::thread loading([&] {
+            ok = rig.loader->load(to.snapshot, atLoad.data());
+            done = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK_FALSE(done.load());
+        CHECK(differing(rig.note(), effectiveOf(from, from.hostValues)) == "");
+        loading.join();
+        REQUIRE(ok);
+        rig.write(to);
+        rig.written();
+        rig.beginBlock();
+        CHECK(differing(rig.note(), effectiveOf(to, to.hostValues)) == "");
+    }
+    CHECK(rig.loader->unresolvedNotes() == 0u);
+}
 
 TEST_CASE("a note never mixes two presets while another thread loads them", "[p5-pre-001][threads][engine]") {
     const std::array<LoadPlan, 2> plans{audible(false), audible(true)};

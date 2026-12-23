@@ -147,9 +147,16 @@ void PresetLoader::processDuringLoad(float* mono, std::size_t numSamples, const 
     engine_.processBlock(mono + pos, numSamples - pos, heldHostValues(hostValues), bpm, nullptr, 0);
 }
 
+void PresetLoader::beginBlock() noexcept KM_REALTIME {
+    if (begun_) return;
+    begun_ = true;
+    blocks_.fetch_add(1, std::memory_order_seq_cst); // odd: a load() from here on waits
+    writtenSeen_ = written_.load(std::memory_order_acquire);
+}
+
 void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                                 const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
-    blocks_.fetch_add(1, std::memory_order_seq_cst);
+    if (!begun_) blocks_.fetch_add(1, std::memory_order_seq_cst); // these values are older: writtenSeen_ stays
     const bool loading = loading_.load(std::memory_order_seq_cst);
     // An engine that is not prepared (latency 0) takes no snapshot and starts no note.
     if (loading && hostValues != nullptr && engine_.latencySamples() > 0) {
@@ -167,6 +174,7 @@ void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float
         engine_.processBlock(mono, numSamples, hostValues, bpm, events, numEvents);
     }
     writtenSeen_ = written_.load(std::memory_order_acquire);
+    begun_ = false;
     blocks_.fetch_add(1, std::memory_order_seq_cst);
 }
 

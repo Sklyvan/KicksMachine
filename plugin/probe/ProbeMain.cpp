@@ -361,6 +361,20 @@ std::string beatPreset() {
     throw std::runtime_error("no bundled preset has tail.lengthMode in beats");
 }
 
+/// The first kick after a preset load was undone, with or without blocks between the load and the undo.
+Values kickAfterUndo(bool blocksInBetween) {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    prepare(*processor);
+    processor->loadPreset("raw_01");
+    playKick(*processor, kBlock, kBlock, kBlock); // no note yet
+    juce::MemoryBlock state;
+    processor->getStateInformation(state);
+    processor->loadPreset("zaag_01");
+    if (blocksInBetween) playKick(*processor, 4 * kBlock, kBlock, 4 * kBlock);
+    processor->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return playKick(*processor, static_cast<int>(kSampleRate));
+}
+
 int runPresets() {
     juce::Random random(20261223);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
@@ -385,6 +399,9 @@ int runPresets() {
                          {"maxHostError", error},
                          {"unverified", entry.unverified}}));
     }
+
+    if (kickAfterUndo(false) != kickAfterUndo(true))
+        throw std::runtime_error("a load undone while the host is stopped still plays in the first block (beginBlock)");
 
     randomise(processor, random);
     const Values before = valuesOf(processor);

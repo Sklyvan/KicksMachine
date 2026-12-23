@@ -16,16 +16,16 @@
 //  - a block that starts without an announced load cannot meet a new snapshot, and is passed on whole;
 //  - a block that starts while a load is being handed over (microseconds) starts its notes one by one in
 //    zero-length calls, looks at effectiveValues() and, if the engine's state is not a complete one,
-//    starts the note again with the other host values. The voice drops a kick that has not sounded yet
-//    (P5-PLG-002 row 3), so only the last start is heard. At most five per note.
+//    starts the note again with the other host values. KickEngine lets only the last of several notes
+//    on one sample be heard, and the kicks that sound do not notice (P5-PLG-002 row 3). At most five
+//    starts per note.
 //
-// Limits (D-524). The caller reads the host values before processBlock(). When all writes of one load and
-// the start of another fall between that read and the call, the older values pass for automation. In a
-// block next to a load, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out without being counted.
+// Limit (D-524): in a block next to a load, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out
+// without being counted.
 //
-// Threads: load() and hostValuesWritten() off the audio thread, from any thread (a mutex the audio thread
-// never takes). processBlock() on the audio thread: no allocation, lock or I/O. KickEngine::publish()
-// must not be called next to a PresetLoader.
+// Threads: load(), the host writes and hostValuesWritten() off the audio thread, one such sequence at a
+// time (load() takes a mutex the audio thread never takes). beginBlock() and processBlock() on the audio
+// thread: no allocation, lock or I/O. KickEngine::publish() must not be called next to a PresetLoader.
 
 #include "dsp/Realtime.h"
 #include "engine/KickEngine.h"
@@ -54,6 +54,10 @@ public:
     bool load(const EngineSnapshot& snapshot, const float* hostValuesNow);
     /// The host parameters now hold the values of the last load.
     void hostValuesWritten() noexcept;
+
+    /// Before the host values of a block are read, each time followed by processBlock(): a load() then
+    /// waits for that block, and values read after hostValuesWritten() are known to be newer than the load.
+    void beginBlock() noexcept KM_REALTIME;
 
     /// KickEngine::processBlock() with the host values that belong to the engine's snapshot. hostValues
     /// may be nullptr only before the first load.
@@ -94,7 +98,7 @@ private:
     std::size_t hostCount_ = 0;
 
     // Shared.
-    std::atomic<std::uint64_t> blocks_{0};   ///< odd while processBlock() runs
+    std::atomic<std::uint64_t> blocks_{0};   ///< odd from beginBlock() to the end of processBlock()
     std::atomic<bool> loading_{false};       ///< a load is being handed over
     std::atomic<std::uint64_t> published_{0}; ///< newest generation the engine was handed completely
     std::atomic<std::uint64_t> written_{0};  ///< generation whose host values are all written
@@ -108,7 +112,8 @@ private:
     State held_;                      ///< what the engine plays
     std::array<bool, kMaxAutomatable> latched_{}; ///< the preset's value counts, not the host's
     bool anyLatched_ = false;
-    std::uint64_t writtenSeen_ = 0;   ///< written_ at the end of the last block: this block's values are newer
+    bool begun_ = false;              ///< beginBlock() has run for this block
+    std::uint64_t writtenSeen_ = 0;   ///< written_ before this block's host values were read
     HostArray heldHost_{}, tryHost_{};
     ParamValues base_, expected_;     ///< scratch of engineHas()
     std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock> notes_{};

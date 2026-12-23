@@ -95,6 +95,7 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     if (buffer.getNumChannels() == 0) return;
 
+    loader_.beginBlock(); // before the values are read; processBlock() below ends the block
     for (std::size_t i = 0; i < parameterCount_; ++i) values_[i] = cached_[i]->load(std::memory_order_relaxed);
 
     double bpm = std::numeric_limits<double>::quiet_NaN(); // no tempo from the host

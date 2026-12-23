@@ -2418,10 +2418,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-523 The binary check runs from ctest (P5-PRV-001)
 - **Decision:** `no_network_binaries` runs `scripts/check_no_network.py --binary` on the VST3, the Standalone and the probe in every plugin build, next to `plugin_probe` (D-464).
 
-## D-524 Three limits of the load latch are accepted (P5-PRE-001)
-- **Decision:** (1) the glue reads the host values just before `PresetLoader::processBlock()`; when all writes of one load and the start of the next fall between that read and the call, the older values pass for automation and the next note can play a mix. (2) In a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`. (3) A knob that is back at its value from before the load, with no block since `hostValuesWritten()`, plays the preset's value for one more block.
-- **Why:** (1) needs two complete loads within the microseconds between two lines of the audio callback, and one kick is affected. Closing it needs the host values read inside the loader. (2) is a diagnostic, (3) lasts one block. The change proposed in D-520 removes all three.
-- **Not accepted, fixed:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader now records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
+## D-524 What the load latch guarantees, and the limit that stays (P5-PRE-001)
+- **Decision:** the glue calls `PresetLoader::beginBlock()` before it reads the host values. A load that starts after it waits for the block, so values read before a load never meet its snapshot, and values read after `hostValuesWritten()` are known to be newer than the load. Without it, a load undone while the host is stopped would play the preset's values in the first block.
+- **Limit accepted:** in a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`, a diagnostic.
+- **Also fixed before the review:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
 
 ## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
 - **Decision:** `setStateInformation()` sets the host parameters only, as before. The preset that is loaded stays, with its internal parameters and macros.
