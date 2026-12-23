@@ -2207,6 +2207,42 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** `LayerGraph` builds the LiveHq tier for Eco as well as Live, so an Eco group above its switch point runs IIR 8x like Live (2x below it), as the voice clipper already did (D-018). `GatedReverb`, which is prepared for the top of its drive range, takes the Live factor in Eco (8x). Graph group drives use the bus clipper's tie rule (D-232): up to and including +3 dB the linear drive is the largest float not above `kLiveHqGainThreshold`, so a slope-1 group at exactly +3.0 dB fed full scale stays at 4x (Live) or 2x (Eco). `NonlinearStage::qualitySettings*` keep Eco at 2x (pinned by existing tests); the engine applies the switch.
 - **Why:** P3-ENG-AA01 policy table: Eco switches at the same point, and the tie holds for every live group, not only the voice clipper. Memory: the Eco graph pool now also holds the 8x tier.
 - **How to revert:** `P.switches = quality == Live`; drop the Eco branch in `GatedReverb::prepare` and `groupDrive`.
+
+## D-368 The DSP version is recorded in a golden manifest, not in the existing golden files
+- **Decision:** one new protected file, `tests/golden/dsp_version.json`, holds `dsp_version`, the FNV-1a hash of every other golden file with render hashes (CRLF read as LF), a hash of every generated coefficient table and the all-blocks render fingerprints. `tests/unit/test_dsp_version.cpp` fails when the record's version differs from `kDspVersion` or from `set(KM_DSP_VERSION N)`, when a golden file is regenerated without the record, or when a table or render moves. `RenderKey.h` loses its fallback `#define KM_DSP_VERSION 1` and stops with `#error` instead; `makeRenderKey(effective, ctx, out, dspVersion)` is the one body and the three-argument key calls it with `kDspVersion`. The procedure is one page, `docs/DSP_VERSION.md`.
+- **Why:** adding a field to `reference_renderer_default.json` and `layer_graph_default_voice.json` would modify protected files without a sound change (D-009). A fallback version lets a build that forgot the definition key renders under a stale number and play another DSP's cache.
+- **Alternatives:** a version field in each golden file (edits protected files, and every new golden file must remember it); a static_assert on the number (cannot see that the sound moved).
+- **How to revert:** delete the record, the test file and the script; put the fallback back in `RenderKey.h`.
+
+## D-369 Two fingerprints, exact tables everywhere, render hashes per platform tag
+- **Decision:** the table fingerprint (bytes of the five generated headers' arrays) is exact on every platform. The render fingerprint (one 0.5 s kick with every rendered block on, Live and Reference at 48 and 44.1 kHz) is exact on each platform tag in the record and compared on every 64th sample within 5e-4 elsewhere. The record is created with `windows-x64-clang` and `windows-x64-msvc` (both build locally); a missing tag only warns and prints its hashes, which the evaluator may copy from the CI log without a bump (D-370).
+- **Why:** exact float output differs between compilers and C libraries (D-152, D-255); tables of literals do not.
+- **Residual gap:** a runtime-computed change below 5e-4 of output is seen only on the recorded tags. Stated in `docs/DSP_VERSION.md`.
+- **How to revert:** drop the `renders` section and keep the tables (weaker: runtime formulas go unseen).
+
+## D-370 DSP version: what the P1-ENG-011 acceptance tests fix beyond the contract
+- **Decision:** `scripts/check_dsp_version.py --repo DIR --base REV` compares the working tree with the merge base and needs the standard library only; exit 0 or 1, other codes when the base cannot be read. A change of the record needs no bump only when it adds: a platform tag to a render, or a `golden_files` entry for a golden file the base does not have. Any other changed or removed value in the record, in `tolerances.json` or in a golden file with render hashes needs a higher `KM_DSP_VERSION`.
+- **Why:** the contract fails on any record change without a bump, but D-369 has the evaluator add Linux and macOS tags after merge and P1-HAR-001 will add golden files; neither changes a sound.
+- **Key overload:** `makeRenderKey(effective, ctx, out, std::int64_t dspVersion)`; the guard message in `RenderKey.h` is `KM_DSP_VERSION is not defined`.
+- **Alternatives:** bump for every added tag (invalidates every cache for nothing); leave the record outside the check (a hash could be edited by hand).
+- **How to revert:** drop the two additive cases from the script and their tests in `tests/scripts/test_check_dsp_version.py`.
+
+## D-398 check_dsp_version.py: what counts as a moved golden value
+- **Decision:** values are compared, not bytes: two JSON files that parse to the same values (key order, indentation, CRLF) are the same; numbers compare by value, but `true` never equals `1`. A file that does not parse is compared byte for byte after CRLF to LF. Protected are: every `*.json` under `tests/golden` (subfolders included) with a `hash` or `hashes` key anywhere, or that does not parse, on either side of the comparison; every `tolerances.json`; and the record. A file that gains render hashes on the branch is protected too. When the base has no `set(KM_DSP_VERSION N)` line the bump rules are skipped (nothing to compare against); the record and the head's CMake line are still checked. Exit 2 (base unreadable) names the base.
+- **Why:** formatting a golden file moves no sound; a test that reads values must not be fooled by a file that only changed form, and a value-only comparison is what the C++ test can see. Subfolders: P1-HAR-001 may add per-preset folders; the gate should not depend on where they land.
+- **How to revert:** compare `_lf(bytes)` instead of parsed values in `same_content`.
+
+## D-399 render_cli --dsp-version answers first
+- **Decision:** `--dsp-version` prints the integer and exits 0 as soon as it is parsed, before any other argument is read; it writes nothing else, so CI and scripts can compare the output with the CMake number directly.
+- **How to revert:** treat it as a flag handled after argument parsing.
+
+## D-408 DSP fingerprint covers every shaper type, waveform, quality and choice value (P1-ENG-011 review F1)
+- **Decision:** the record holds 15 renders instead of 4. Kick variants of the all-blocks kick put the other seven shaper types in the four shaper groups (shpA keeps a monotone saturator, it reprocesses twice), select the choice values the all-blocks kick leaves at one value (length mode in beats, negative flanger polarity, every resonator scale) and run every shaper at 0 dB drive (low drive). Eco and LiveHq render the all-blocks kick, Live and Eco the low-drive kick. A new case fails when a shaper type, waveform, quality or choice value of a rendered block is selected by no case (reserved values: `wavetable`, `slice`, `notch`, `bandPass`, asserted equal to their fallback), when a group's type is not read, or when a shaper is not outside its linear range. That last check trims drive by 1 dB and raises output gain by 1 dB at LiveHq and requires a difference above 1e-3 (measured 0.064 to 0.26; a hard clipper below its corner, the control, moves 1.5e-6).
+- **Why:** the reviewer's mutants M3 (diode) and M4 (cubic) survived; seven of eleven shaper types were not rendered. LiveHq, not Live: Live and Eco pick 8x by drive and level (D-018, D-089), so the trim moves samples through a linear curve too (0.035 at Live in the control). Low drive: at the drives of the other variants every live group switches to 8x, so the Live render equals the LiveHq one bit for bit and the 4x tier was never rendered.
+- **Equivalent mutants:** M3 changes `Diode::setAsymmetry`, which nothing calls: the layer graph does not read Character or Bias yet, so the diode always runs `a = 0.6`. It moves no render and needs no bump. `scripts/dsp_version_mutants.py` lists it in `EQUIVALENT` with its setter, a pytest fails once the setter gains a caller, and the coverage case fails once Character or Bias moves a render. The killable diode mutant changes the default `a`.
+- **Alternatives:** a direct curve fingerprint (f, F, F2 of every shaper on a grid, every parameter value): catches M3 but asks for a bump on code no parameter reaches. One kick with eleven groups: the registry has four.
+- **How to revert:** drop cases 5 to 15 of `kCases`, the variants and the coverage case; regenerate the record.
+
 ## D-400 Test processes open no Windows error dialogs
 - **Context:** on the desktop machine, crashing test processes and ones started without the toolchain DLLs opened modal boxes, each blocking until closed by hand. CI is not affected.
 - **Decision:** (1) the stop hook and `scripts/test.ps1` set the Windows error mode (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`, `SEM_NOOPENFILEERRORBOX`) before spawning, so children inherit it; (2) `km_tests` and `km_tests_refmath` set it for themselves in a static initialiser and turn off the `abort()` and CRT assert boxes, with Catch2's main unchanged; (3) llvm-mingw builds link `km_tests`, `km_tests_refmath` and `render_cli` statically, the only way to cover a binary started by hand without the toolchain on PATH. The registry is not changed; the optional `DontShowUI` setting is in `docs/FOR_JOAN.md`.
@@ -2340,3 +2376,75 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **What it hides if read the other way:** on the delivered signal the start reading is up to 2.22% off on the matrix and 2.59% on a shipped preset (2% allowed); end frequency and hold pass either way. Meeting 2% there would need a different DC route (D-416, a sound change of another lane).
 - **Amends D-511 and D-512:** they said no detector is changed to pass, and this step was added after the first measurement missed. It is allowed here only because the cause was shown to be the filter and not the pitch program.
 - **Revert:** pass `dcHz` 0 to `zeroCrossings`; rows 2, 6 and 8 then fail as listed in the contract.
+
+## D-470 Hit and miss rules of the render cache (P4-CCH-003)
+- **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
+
+## D-471 Reading of the bounce acceptance line (P4-CCH-004)
+- **Decision:** bit equal to live with the executor off; with it on, each note equals its own state's live render or its own state's reference render, and no other state's.
+
+## D-472 Equivalence metric and comparison points (P4-ENG-002)
+- **Decision:** log-spectral distance at STFT 256, 1024 and 4096 on what is heard (live through the limiter against the cached product), worst of three time regions, no loudness matching; peak difference on the clean layers.
+
+## D-473 Subsonic pass in the equivalence test
+- **Decision:** the D-265 difference is excluded by the 20 Hz band edge for what is heard; on the clean layers the test applies the renderer's own stage to both sides. The raw difference is recorded, never gated.
+
+## D-474 Domain of the equivalence gate
+- **Decision:** states without a live reduction warning, at most 32 disperser stages, `out.normalise` off, varispeed up to +12. Every committed preset must be inside it, with each macro at both ends.
+
+## D-475 Tolerance calibration and freeze (P4-HAR-001)
+- **Decision:** `lsd_db` is the worst reading times 1.25 (at least +0.05 dB), capped at 1.0 dB; `peak_abs` is 0.01. The evaluator writes them once, and a test ties the values to the decision that records them.
+
+## D-476 Golden layout of the presets (P1-HAR-002)
+- **Decision:** one golden file per preset plus `unit_kicks.json`; a `dsp_version` that differs from the build is a structure mismatch. Generated only after P4-ENG-001 has merged and the presets were re-read.
+
+## D-477 Allocation guard (P4-CI-001)
+- **Decision:** an abort mode shared with the test counter, entered at the top of `KickEngine::processBlock`, refused in Release builds; a planted violation in a probe proves in every CI run that it fires.
+
+## D-478 RTSan on the plugin (P5-PLG-009)
+- **Decision:** "the standalone process" is read as the headless `km_plugin_probe` hosting the real processor with MIDI input; planted violations must die.
+
+## D-479 Labels `golden` and `equivalence`
+- **Decision:** both are second registrations with a name prefix (the D-320 pattern); the fast label is unchanged.
+
+## D-480 Embedded presets (P5-PRE-001)
+- **Decision:** a JUCE-free CMake step embeds the presets in a `km_presets` library, because `tests/` and the DSP-only build stay JUCE-free. Search is a case-insensitive match of all terms over id, name, style, family and tags.
+
+## D-481 A preset load is atomic (amends D-422)
+- **Decision:** the glue publishes a flagged snapshot of all values first and writes the host parameters after it; the facade holds each value of the snapshot until that host value changes.
+
+## D-482 Favourites
+- **Decision:** a `favourites.json` of ids in the settings directory, replaced by rename; never in a preset or in the plugin state.
+
+## D-483 Macro knobs as host parameters (P5-PAR-004)
+- **Decision:** `macro1` to `macro8` are already 8 of the 208 automatable parameters, so nothing is added. The host shows "Macro 1" to "Macro 8"; preset names of macros appear only in the plugin window. A mapped target ignores its own host value while it is mapped.
+
+## D-484 No network, how it is checked (P5-PRV-001)
+- **Decision:** deny lists over the import tables of the VST3, the standalone and the probe, and a source scan of `plugin/Source/` and `plugin/probe/` without an allowlist. If JUCE itself imports a network library, that is a finding, not an exception.
+
+## D-485 Plugin state version 2 (P5-PLG-004)
+- **Decision:** canonical JSON with the preset id and the `savePreset` object, values quantised to the display step. Version 1 stays loadable. Bad input changes nothing.
+
+## D-486 Preset loader fixes (P5-PLG-004)
+- **Decision:** a duplicate key warns and stays last-wins; a macro without a usable target, or an entry that is not an object, keeps its knob position and warns; non-finite macro values are rejected.
+
+## D-487 Readings for old sessions and rate changes (P5-PLG-005, P5-PAR-005)
+- **Decision:** the frozen schema files are guarded by a script in CI. "Matches the reference render at the new rate" means bit equal to a fresh engine at that rate and inside the frozen tolerance.
+
+## D-488 One latency rule (P5-PLG-003)
+- **Decision:** the reported latency is the limiter's only, a whole number rounded up (75 samples at 48 kHz). The voice constant of 6 is not added, because the voice primes (D-313).
+
+## D-489 pluginval settings (P5-PLG-010)
+- **Decision:** strictness 10 on Windows with GUI tests on, a fixed seed, rates up to 192 kHz and blocks of 32 to 2048. The macOS half is read from `main`.
+
+## D-452 One smoothing stage per note, one verification stage on the sum
+- **Decision:** the live path becomes: timbre times max(gain, 1), the note's own smoothing stage, times min(gain, 1), declick weight, sum, one shared verification stage. Amends D-421 ("limiter last" becomes "verification stage last") and D-460 (every note resets its own smoothing stage), closes the open point of D-470. The latency stays 75 samples at 48 kHz, equal for a hit and a miss. Contract: `docs/contracts/limiter-per-note.md`, its own PR before P4-CCH-003.
+- **Measured:** hit and miss agree within 0.06 dB where today's order is 0.67 to 2.70 dB apart; from the first sample after the fade every hit of a roll has the bits of the first; in 731,472 overlaps of non-extreme states the verification stage never acted. About 0.3 us more per 128-sample block.
+- **Rejected:** a full limiter per note plus the final stage (latency 114, or 64 us more in the note-on block), a full limiter on the sum (not transparent), no final stage (no guarantee).
+- **Limit:** a runaway state (`eq_stack_extreme`, timbre above +330 dBFS) stays bounded but can still differ in level between hit and miss.
+
+## D-450 DSP version record built in CI
+- **Decision:** without a Windows machine, `.github/workflows/dsp-record.yml` builds the DSP version record on `windows-latest` with MSVC and with llvm-mingw 20261202 (LLVM 23.1.7, UCRT x86_64, pinned by SHA-256) and uploads it as an artifact. It never writes to the repository, so the evaluator still commits the record (D-009). It runs on manual dispatch and on pull requests that change the workflow file, and compiles without sccache so no cached object enters a record.
+
+## D-451 Mutant run on both Windows tags in CI
+- **Decision:** `.github/workflows/dsp-mutants.yml` runs the whole mutant list with MSVC and with the llvm-mingw release of D-450 against the committed record, in 4 shards per compiler (8 Windows jobs, computed from `--list`), without sccache. Its last job fails unless each compiler killed every mutant. It runs on manual dispatch and on pull requests that change the workflow file.

@@ -1185,7 +1185,7 @@
         "Test asserts DSP_VERSION appears in the golden record",
         "Changing a coefficient without bumping the version fails the golden test (documented procedure)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-001",
