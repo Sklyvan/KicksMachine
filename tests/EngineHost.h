@@ -120,12 +120,15 @@ public:
     static constexpr std::size_t kGuard = 32;
     static constexpr float kGuardValue = 12345.0f;
 
-    /// Prepares at once; `prepared` is what prepare() returned.
-    explicit EngineHost(double sampleRate = 48000.0, int maxBlock = 512) : EngineHost(Unprepared{}) {
+    /// Prepares at once; `prepared` is what prepare() returned. The executor outlives the host object.
+    explicit EngineHost(double sampleRate = 48000.0, int maxBlock = 512,
+                        km::engine::RenderExecutor* executor = nullptr)
+        : EngineHost(Unprepared{}, executor) {
         prepared = engine->prepare(sampleRate, maxBlock);
     }
     struct Unprepared {};
-    explicit EngineHost(Unprepared) : engine(std::make_unique<km::engine::KickEngine>()) {
+    explicit EngineHost(Unprepared, km::engine::RenderExecutor* executor = nullptr)
+        : engine(std::make_unique<km::engine::KickEngine>(executor)) {
         const auto& reg = km::engine::ParamRegistry::instance();
         const auto list = km::engine::hostParams();
         values.assign(std::max<std::size_t>(list.size(), km::engine::kMaxAutomatable), 0.0f);

@@ -69,6 +69,9 @@ struct RenderReport {
     double normaliserGainDb = 0.0;   ///< applied gain, 0 when off
     double maxGainReductionDb = 0.0; ///< limiter, 0 to kMaxReportedReductionDb
     double playbackGain = 1.0;       ///< the voice's velocity x master gain (linear), applied or not
+    /// Samples until the voice went idle, rounded up to its 32-sample grid, at most lengthSamples: what
+    /// follows is the inaudible rest of voice.length (D-534).
+    std::int64_t soundingSamples = 0;
     int dcPasses = 0;                ///< post-limiter DC passes kept (D-265), 0 to 3
 
     friend bool operator==(const RenderReport&, const RenderReport&) = default;

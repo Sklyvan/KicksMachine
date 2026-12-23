@@ -13,7 +13,7 @@
 
 namespace km::engine {
 
-KickEngine::KickEngine() {
+KickEngine::KickEngine(RenderExecutor* executor) : executor_(executor) {
     const auto list = hostParams(); // builds the registry and the list, off the audio thread
     hostCount_ = std::min(list.size(), hostIndex_.size());
     for (std::size_t i = 0; i < hostCount_; ++i) hostIndex_[i] = list[i].index;
@@ -21,6 +21,10 @@ KickEngine::KickEngine() {
     declickIndex_ = registry.indexOf(pid::kDeclickMs).value_or(0);
     declickSpec_ = &registry[declickIndex_];
 }
+
+KickEngine::~KickEngine() { release(); }
+
+void KickEngine::release() {}
 
 bool KickEngine::prepare(double sampleRate, int maxBlock) {
     prepared_ = false;

@@ -64,11 +64,18 @@ public:
     static constexpr double kMaxSampleRate = 192000.0;
     static constexpr double kCeilingDb = -0.1;
 
-    KickEngine();
+    /// The executor runs the background renders and must outlive the engine. Without one every note plays
+    /// live and nothing is cached (D-470 rule 8).
+    explicit KickEngine(RenderExecutor* executor = nullptr);
+    ~KickEngine();
+    KickEngine(const KickEngine&) = delete;
+    KickEngine& operator=(const KickEngine&) = delete;
 
     /// Allocates. False outside 44.1 to 192 kHz: processBlock() then writes silence. A maxBlock below 1
     /// counts as 1; processBlock() takes blocks of any size whatever maxBlock was.
     bool prepare(double sampleRate, int maxBlock);
+    /// Stops the background renders and frees them; silence. The next prepare() starts them again.
+    void release();
     /// Hands over internal parameters, macros and curves; taken at the start of the next block.
     void publish(const EngineSnapshot& snapshot) { handoff_.publish(snapshot); }
     /// Both limiter stages; 0 before the first prepare() and after a failed one.
@@ -87,6 +94,11 @@ public:
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return voice_.subBlocksRendered(); }
     [[nodiscard]] std::uint64_t setParamsCalls() const noexcept { return setParamsCalls_; }
     [[nodiscard]] std::uint64_t droppedNoteOns() const noexcept { return droppedNoteOns_; }
+    /// While the executor serves this engine: note-ons that played a stored render, note-ons that played
+    /// live, and render jobs posted.
+    [[nodiscard]] std::uint64_t cacheHits() const noexcept { return 0; }
+    [[nodiscard]] std::uint64_t cacheMisses() const noexcept { return 0; }
+    [[nodiscard]] std::uint64_t jobsPosted() const noexcept { return 0; }
     /// Largest gain reduction in dB (positive) since reset() or since a note found the engine idle: the
     /// most a heard note's smoothing stage took off, plus the most the stage on the sum did.
     [[nodiscard]] double maxGainReductionDb() const noexcept;
@@ -171,7 +183,7 @@ private:
     const ParamSpec* declickSpec_ = nullptr; ///< its entry, looked up off the audio thread
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
     PresetHandoff handoff_;
-    [[maybe_unused]] RenderExecutor* executor_ = nullptr; ///< no worker in wave 1 (D-413)
+    [[maybe_unused]] RenderExecutor* executor_; ///< null: no background renders
 
     ParamValues base_;      ///< snapshot values with the host values written over them
     ParamValues effective_; ///< base_ after the macros
