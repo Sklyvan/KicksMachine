@@ -112,6 +112,10 @@ add_executable(km_tests
     unit/test_dsp_version.cpp
     # Evaluator acceptance over the real preset files (P3-PRE-001, P3-PAR-003).
     unit/test_preset_corpus_contract.cpp
+    # Render cache (docs/contracts/P4-CCH-001.md, P4-CCH-002.md, P4-CCH-007.md).
+    unit/test_cache_key.cpp
+    unit/test_render_cache.cpp
+    unit/test_render_handoff.cpp
     # P1-DSP-008: the punch and tail pitch envelope forms measured on the reference render (D-510 to D-512).
     unit/test_pitch_envelope_forms.cpp
 )
@@ -186,6 +190,13 @@ catch_discover_tests(km_tests
 if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
     catch_discover_tests(km_tests
         TEST_SPEC "[threads]~[sweep]~[timing]~[perf]~[slow]~[fuzz]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+    # Thread tests too long for "fast" (label "slow" elsewhere) that the TSan job must still run in full:
+    # the 10 million item runs of P4-CCH-007 through queues of one and two slots (D-493).
+    catch_discover_tests(km_tests
+        TEST_SPEC "[threads-long]"
         TEST_PREFIX "threads: "
         PROPERTIES LABELS "threads"
         DISCOVERY_MODE PRE_TEST)

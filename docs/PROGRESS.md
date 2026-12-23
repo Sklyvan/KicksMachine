@@ -20,6 +20,12 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
+- P4-CCH-001, P4-CCH-002, P4-CCH-007 implemented (branch feat/p4-cch, D-490 to D-494; awaiting evaluator and CI, `passes` unchanged):
+  - P4-CCH-001: acceptance tests for the existing render key, no change to the key. `BM_MakeRenderKey` 3.6 us (budget 5).
+  - P4-CCH-001 after its first evaluation: the reference render and the key now use the same quantised values (target loudness, velocity depth, sample rate), no DSP version bump (D-495). Awaits a new evaluation.
+  - P4-CCH-002: `RenderCache`, LRU, 32 MiB with headers, 256 entries, pins, full key compare. Hit 0.28 us, insert with one eviction 0.17 us (medians, 2.1 GHz VM; budgets 0.5 and 2 us p99 on the reference machine).
+  - P4-CCH-007: `SpscQueue`, `RenderHandoff`, `RenderExecutor`, `InstanceRenderThread`. Idle drain 2 to 4 ns (budget 20), 8 arrivals with 8 retirements 1.4 to 2.1 us (budget 4 p99), one push and pop 2.4 ns.
+  - DSP review: APPROVE in round 1 for both parts, follow-ups done. Not wired into the voice or the plugin yet (P4-CCH-003).
 - P1-ENG-011 DSP version in the golden record and the render key (branch impl/p1-eng-011, D-368, D-369, D-370, D-398, D-399, D-408, D-450, D-451; PR 56, evaluator PASS):
   - Evaluator (fresh context, bc86877): P1-ENG-011 PASS, flipped. Record at version 6 with equal `windows-x64-msvc` and `windows-x64-clang` hashes on all 15 renders; mutants 37 of 37 killed on each Windows compiler (CI run 51211830259) and 37 of 37 on Linux clang.
   - Evaluation 1 (08956cc) had failed on two items, both closed: a NaN render passed the 5e-4 comparison on tags without a hash (fixed, with a test), and no mutant had run on Windows at version 6 (D-451).
