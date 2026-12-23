@@ -29,22 +29,20 @@ D-370, D-009 (golden files are evaluator-only once they exist).
     of a rendered block is rendered by no case, or a shaper is not driven outside its linear range.
 
 ## When to bump
-Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the
-order of operations, a new default inside a block, a fix that moves samples. A bump without a sound
-change is allowed; it only invalidates caches. Not a bump: the parameter schema version (its own
-constant, also in the key), comments, tests, docs, kicklab's `FEATURE_VERSION`. Also not a bump: a fix
-that moves only renders with a value between two display steps (a parameter, or a sample rate between
-two mHz). No key and no golden file can hold such a value, so nothing stored can go stale. The fix must
-be shown to leave every on-step render bit identical (D-495).
+Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the order of
+operations, a new default inside a block, a fix that moves samples. A bump without a sound change is allowed; it
+only invalidates caches. Not a bump: the parameter schema version (its own constant, also in the key), comments,
+tests, docs, kicklab's `FEATURE_VERSION`. A fix that moves only renders with values between display steps, which
+no key or golden file can hold, does not raise the version (D-495).
 
-A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at
-their defaults, so changing one fails the fingerprint case although output for identical parameters
-is unchanged. That fails closed: bump (it only invalidates caches).
+A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at their
+defaults, so changing one fails the fingerprint case although output for identical parameters is unchanged. That
+fails closed: bump (it only invalidates caches).
 
-`tests/unit/test_dsp_version.cpp` (`km_tests "[p1-eng-011]"`) helps, one way only: when the case "the
-DSP fingerprint matches the golden record" fails, the sound changed and you must bump. When it
-passes, the change may still move sound the fingerprint does not render (see "Residual gap" below):
-a change to any of those needs a bump by hand. A passing case is never a reason to skip a bump.
+`tests/unit/test_dsp_version.cpp` (`km_tests "[p1-eng-011]"`) helps, one way only: when the case "the DSP
+fingerprint matches the golden record" fails, the sound changed and you must bump. When it passes, the change
+may still move sound the fingerprint does not render (see "Residual gap" below): a change to any of those needs
+a bump by hand. A passing case is never a reason to skip a bump.
 
 ## Procedure (in the same PR as the change)
 1. Raise `set(KM_DSP_VERSION N)` in `CMakeLists.txt` by one. If `main` took your number meanwhile,
