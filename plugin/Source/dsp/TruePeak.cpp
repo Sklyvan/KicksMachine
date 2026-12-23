@@ -273,7 +273,7 @@ void TruePeakLimiter::setCeilingDb(double dbtp) noexcept {
     ceilLin_ = std::pow(10.0, ceilingDb_ / 20.0) * (1.0 - kStage2Margin);
 }
 
-double TruePeakLimiter::maxGainReductionDb() const noexcept {
+double TruePeakLimiter::maxGainReductionDb() const noexcept KM_REALTIME {
     // A gain that rounded to 0 (from about 280 dB of reduction the deficit 1 - g has no bits left for g)
     // reports the smallest normal double, about 6153 dB, a number and never inf or NaN (D-266).
     return minGain_ < 1.0 ? -20.0 * std::log10(std::max(minGain_, std::numeric_limits<double>::min())) : 0.0;

@@ -4,7 +4,6 @@
 #include "engine/HostParams.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
-#include "engine/ParamRegistry.h"
 #include "engine/TempoTime.h"
 
 #include <algorithm>
@@ -18,7 +17,9 @@ KickEngine::KickEngine() {
     const auto list = hostParams(); // builds the registry and the list, off the audio thread
     hostCount_ = std::min(list.size(), hostIndex_.size());
     for (std::size_t i = 0; i < hostCount_; ++i) hostIndex_[i] = list[i].index;
-    declickIndex_ = ParamRegistry::instance().indexOf(pid::kDeclickMs).value_or(0);
+    const auto& registry = ParamRegistry::instance();
+    declickIndex_ = registry.indexOf(pid::kDeclickMs).value_or(0);
+    declickSpec_ = &registry[declickIndex_];
 }
 
 bool KickEngine::prepare(double sampleRate, int maxBlock) {
@@ -225,7 +226,7 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
     if (pendingParams_) {
         voice_.setParams(effective_);
         // As the voice quantises it, D-235: 2 to 5 ms, at least one sample.
-        const double ms = quantise(ParamRegistry::instance()[declickIndex_], effective_.at(declickIndex_));
+        const double ms = quantise(*declickSpec_, effective_.at(declickIndex_));
         declick_ = static_cast<std::size_t>(
             std::max(1L, std::lround(0.001 * std::clamp(ms, 2.0, 5.0) * sampleRate_)));
         ++setParamsCalls_;
@@ -348,7 +349,7 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
         pos += take;
     }
     // The stage gives the same samples for any partition, so it runs once over what sounded.
-    verification_.processVerificationOnly(out, pos);
+    if (pos > 0) verification_.processVerificationOnly(out, pos);
     std::fill(out + pos, out + n, 0.0f);
 }
 

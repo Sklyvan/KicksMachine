@@ -38,6 +38,7 @@
 #include "dsp/Realtime.h"
 #include "dsp/TruePeak.h"
 #include "engine/KickVoice.h"
+#include "engine/ParamRegistry.h"
 #include "engine/ParamValues.h"
 #include "engine/Preset.h"
 
@@ -167,6 +168,7 @@ private:
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
     std::size_t declick_ = 1;    ///< fade length in samples for the next note
     std::size_t declickIndex_ = 0; ///< registry index of voice.declickMs
+    const ParamSpec* declickSpec_ = nullptr; ///< its entry, looked up off the audio thread
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
     PresetHandoff handoff_;
     [[maybe_unused]] RenderExecutor* executor_ = nullptr; ///< no worker in wave 1 (D-413)

@@ -111,7 +111,7 @@ public:
     /// Whole samples between input and output, constant, at most 2 ms (the two lookaheads).
     int latencySamples() const noexcept { return latency1_ + latency2_; }
     /// Largest gain reduction in dB (positive) applied since reset(), both stages together.
-    double maxGainReductionDb() const noexcept;
+    double maxGainReductionDb() const noexcept KM_REALTIME;
 
     /// In place, mono. Non-finite input samples are treated as 0.
     void process(float* data, std::size_t n) noexcept KM_REALTIME;
