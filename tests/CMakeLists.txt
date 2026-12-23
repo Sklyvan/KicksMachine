@@ -305,6 +305,37 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# Cached playback (docs/contracts/P4-CCH-003.md, D-470, D-530 to D-535): its own binary, so the others
+# keep building while it is written. [threads] cases also run in the TSan job, long grids carry [slow].
+add_executable(km_cache_playback_tests
+    unit/test_cache_playback.cpp
+    unit/test_cache_playback_lifecycle.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_cache_playback_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_cache_playback_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_cache_playback_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_cache_playback_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_cache_playback_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_cache_playback_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow"
+    DISCOVERY_MODE PRE_TEST)
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_cache_playback_tests
+        TEST_SPEC "[threads]~[slow]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+endif()
+
 # The limiter split (docs/contracts/limiter-per-note.md, D-452): its own binary, so km_tests and
 # km_facade_tests keep building while the split is written. The dense grids carry [slow].
 add_executable(km_limiter_split_tests
@@ -440,35 +471,4 @@ if(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE)
         add_test(NAME memcheck.selftest COMMAND ${_km_vg} $<TARGET_FILE:uninit_probe>)
         set_tests_properties(memcheck.selftest PROPERTIES LABELS "memcheck" TIMEOUT 60 WILL_FAIL TRUE)
     endif()
-endif()
-
-# Cached playback (docs/contracts/P4-CCH-003.md, D-470, D-530 to D-535): its own binary, so the others
-# keep building while it is written. [threads] cases also run in the TSan job, long grids carry [slow].
-add_executable(km_cache_playback_tests
-    unit/test_cache_playback.cpp
-    unit/test_cache_playback_lifecycle.cpp
-    unit/alloc_counter.cpp
-    unit/no_error_dialogs.cpp)
-target_include_directories(km_cache_playback_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(km_cache_playback_tests PRIVATE
-    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
-    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
-target_link_libraries(km_cache_playback_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
-if(MINGW)
-    target_link_options(km_cache_playback_tests PRIVATE -static)
-endif()
-catch_discover_tests(km_cache_playback_tests
-    TEST_SPEC "~[slow]"
-    PROPERTIES LABELS "fast"
-    DISCOVERY_MODE PRE_TEST)
-catch_discover_tests(km_cache_playback_tests
-    TEST_SPEC "[slow]"
-    PROPERTIES LABELS "slow"
-    DISCOVERY_MODE PRE_TEST)
-if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
-    catch_discover_tests(km_cache_playback_tests
-        TEST_SPEC "[threads]~[slow]"
-        TEST_PREFIX "threads: "
-        PROPERTIES LABELS "threads"
-        DISCOVERY_MODE PRE_TEST)
 endif()
