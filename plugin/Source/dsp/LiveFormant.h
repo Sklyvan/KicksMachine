@@ -13,7 +13,7 @@
 // At G = 0 a pair is the identity: formants appear and vanish by fading G.
 //
 // Gain bound: a restore bell adds at most kMaxReturn times the RMS level its cancel bell takes out
-// of the same signal, measured over a few ms in the audio path. A formant leaves and comes back at
+// of the same signal, measured over 4 to 10 ms in the audio path. A formant leaves and comes back at
 // about the same level. A line that sweeps into a restore bell, or that a late track points at, was
 // not taken out anywhere and is not boosted. The rule is a ratio of two levels: scaling the input
 // scales the output, it is no limiter.
@@ -92,7 +92,6 @@ private:
     void updateSections() noexcept;
     void clearSections() noexcept;
     void balance() noexcept;
-    void design(Svf& s, float pitch, float gain, float logQ) const noexcept;
 
     void windowFrame() noexcept;
     void correlate(int lag) noexcept;
@@ -107,7 +106,7 @@ private:
     int tickSamples_ = 8;       // 2 * factor_
     float gridStart_ = 0.0f;    // log2 Hz of grid point 0
     float gridStep_ = 0.1f;     // octaves per grid point
-    float maxPitch_ = 14.0f;    // highest log2 Hz a section may be tuned to
+    float maxHz_ = 21600.0f;    // highest centre of a section
     float piOverSr_ = 0.0f;
 
     std::vector<float> taps_;    // decimation low-pass, symmetric
@@ -139,7 +138,7 @@ private:
     float mixTarget_ = 1.0f, mix_ = 1.0f;
     float fade_ = 0.0f;              // 0 when the shift is settled at 0
     float wet_ = 0.0f, wetStep_ = 0.0f;
-    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, powerGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
+    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, removedGlide_ = 0.1f, addedGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
     bool bypassed_ = true;
 };
 

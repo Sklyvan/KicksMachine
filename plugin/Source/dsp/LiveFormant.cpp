@@ -34,8 +34,9 @@ constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 30.0f;
 constexpr float kMinLogQ = 0.0f, kMaxLogQ = 3.6f;
 constexpr float kMatchOctaves = 0.42f, kApartOctaves = 0.25f; // follow a peak; least distance of a new track
 constexpr float kFadeOut = 0.4f;            // per hop, for a formant that is gone
-constexpr float kMaxReturn = 1.3f;          // most a restore bell adds, relative to what was cancelled
-constexpr double kPowerSeconds = 0.004;
+constexpr float kMaxReturn = 1.1f;          // most a restore bell adds, relative to what was cancelled
+constexpr float kInstant = 0.5f;            // weight of the newest tick against the smoothed added power
+constexpr double kRemovedSeconds = 0.010, kAddedSeconds = 0.004;
 constexpr double kShiftGlideSeconds = 0.008, kMixGlideSeconds = 0.004, kFadeSeconds = 0.015;
 
 /// tan(x) on [0, 1.45]: sine over cosine polynomials, no libm call.
@@ -114,13 +115,14 @@ void LiveFormant::prepare(double sampleRate, int /*maxBlock*/) {
             const double hz = kGridLowHz * std::pow(top / kGridLowHz, static_cast<double>(j) / (kGrid - 1));
             cosines_[static_cast<std::size_t>((k - 1) * kGrid + j)] = static_cast<float>(std::cos(2.0 * pi * hz * k / rate));
         }
-    maxPitch_ = static_cast<float>(std::log2(0.45 * sr_));
+    maxHz_ = static_cast<float>(0.45 * sr_);
     piOverSr_ = static_cast<float>(pi / sr_);
 
     const double tickSeconds = tickSamples_ / sr_;
     shiftGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kShiftGlideSeconds));
     mixGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kMixGlideSeconds));
-    powerGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kPowerSeconds));
+    removedGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kRemovedSeconds));
+    addedGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kAddedSeconds));
     fadeStep_ = static_cast<float>(std::min(1.0, tickSeconds / kFadeSeconds));
     reset();
 }
@@ -270,9 +272,9 @@ void LiveFormant::balance() noexcept {
     for (std::size_t k = 0; k < kMaxFormants; ++k) {
         const float out = removed_[k] * perSample, in = added_[k] * perSample;
         removed_[k] = added_[k] = 0.0f;
-        removedPower_[k] += powerGlide_ * (out - removedPower_[k]);
-        addedPower_[k] += powerGlide_ * (in - addedPower_[k]);
-        const float allowed = kMaxReturn * kMaxReturn * removedPower_[k], wanted = std::max(addedPower_[k], 1.0f * in);
+        removedPower_[k] += removedGlide_ * (out - removedPower_[k]);
+        addedPower_[k] += addedGlide_ * (in - addedPower_[k]);
+        const float allowed = kMaxReturn * kMaxReturn * removedPower_[k], wanted = std::max(addedPower_[k], kInstant * in);
         const float goal = wanted > allowed ? std::sqrt(allowed / wanted) : 1.0f;
         // Down in a quarter of a tick, so that a click or a hard onset is caught early; up in a tick.
         trimStep_[k] = (goal - trim_[k]) * perSample * (goal < trim_[k] ? 4.0f : 1.0f);
@@ -284,25 +286,45 @@ void LiveFormant::balance() noexcept {
     }
 }
 
-void LiveFormant::design(Svf& s, float pitch, float gain, float logQ) const noexcept {
-    const float g = tangent(fastmath::exp2(std::min(pitch, maxPitch_)) * piOverSr_);
-    const float a = fastmath::exp2(gain * (3.32192809f / 40.0f)); // 10^(gain / 40)
-    const float k = fastmath::exp2(-logQ) / a;
-    s.a1 = 1.0f / (1.0f + g * (g + k));
-    s.a2 = g * s.a1;
-    s.a3 = g * s.a2;
-    s.m = k * (a * a - 1.0f);
-}
-
 void LiveFormant::updateSections() noexcept {
-    const float move = shift_ * (1.0f / 12.0f);
-    for (std::size_t i = 0; i < tracks_.size(); ++i) {
+    // Plain loops over fixed arrays, so that the compiler vectorises them: entries 0 to 2 are the
+    // cancel bells, 4 to 6 the restore bells, 3 and 7 are idle.
+    constexpr std::size_t kHalf = 4, kAll = 2 * kHalf;
+    static_assert(kMaxFormants < kHalf);
+    std::array<float, 4 * kHalf> power{}; // exponents, then 2^them: centres, A, 1 / Q, r
+    for (std::size_t i = 0; i < kMaxFormants; ++i) {
         const Bell& b = tracks_[i].now;
-        design(cancel_[i], b.pitch, -b.gain, b.logQ);
-        design(restore_[i], b.pitch + move, b.gain, b.logQ);
-        for (Svf* s : {&cancel_[i], &restore_[i]}) {
-            s->s1 = flushTiny(s->s1);
-            s->s2 = flushTiny(s->s2);
+        power[i] = b.pitch;
+        power[kHalf + i] = b.gain * (3.32192809f / 40.0f); // A = 10^(gain / 40)
+        power[2 * kHalf + i] = -b.logQ;
+    }
+    power[3 * kHalf] = shift_ * (1.0f / 12.0f);
+    fastmath::exp2(power.data(), power.data(), power.size());
+
+    std::array<float, kAll> g, k, m, a1;
+    const float ratio = power[3 * kHalf];
+    for (std::size_t i = 0; i < kHalf; ++i) {
+        const float hz = power[i], a = power[kHalf + i], width = power[2 * kHalf + i], inverse = 1.0f / a;
+        g[i] = std::min(hz, maxHz_) * piOverSr_;
+        g[kHalf + i] = std::min(hz * ratio, maxHz_) * piOverSr_;
+        k[i] = width * a;
+        k[kHalf + i] = width * inverse;
+        m[i] = width * (inverse - a);
+        m[kHalf + i] = width * (a - inverse);
+    }
+    for (std::size_t i = 0; i < kAll; ++i) {
+        g[i] = tangent(g[i]);
+        a1[i] = 1.0f / (1.0f + g[i] * (g[i] + k[i]));
+    }
+    for (std::size_t i = 0; i < kMaxFormants; ++i) {
+        for (const std::size_t at : {i, kHalf + i}) {
+            Svf& s = at < kHalf ? cancel_[i] : restore_[i];
+            s.a1 = a1[at];
+            s.a2 = g[at] * s.a1;
+            s.a3 = g[at] * s.a2;
+            s.m = m[at];
+            s.s1 = flushTiny(s.s1);
+            s.s2 = flushTiny(s.s2);
         }
     }
     balance();
