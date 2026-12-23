@@ -261,6 +261,7 @@ endif()
 # The limiter split (docs/contracts/limiter-per-note.md, D-452): its own binary, so km_tests and
 # km_facade_tests keep building while the split is written. The dense grids carry [slow].
 add_executable(km_limiter_split_tests
+    unit/test_limiter_split.cpp
     unit/test_engine_limiter_split.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)

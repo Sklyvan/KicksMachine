@@ -2,11 +2,12 @@
 // rows 2 to 8 as far as KickEngine shows them. Row 1 and the stage streams of row 4 are in
 // test_limiter_split.cpp.
 
-#include "LimiterSplit.h"
+#include "LimiterSplitStages.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -82,6 +83,165 @@ std::int64_t voiceEndOnGrid(const ParamValues& effective) {
 const State kExtreme{"eq_stack_extreme", 12.0f, 3.0f};
 
 } // namespace
+
+// ---- Row 2 ----
+
+namespace {
+
+constexpr const char* kStylePresets[] = {"euphoric_01", "frenchcore_01", "gabber_01",
+                                         "raw_01",      "uptempo_01",    "zaag_01"};
+// The block sizes of the P5-PLG-001 and P5-PLG-002 tests, and the note offsets of the P5-PLG tests.
+constexpr std::size_t kBlocks[] = {1, 7, 32, 64, 128, 256, 333, 512, 2048, 4096};
+constexpr std::int64_t kNoteAt[] = {0, 1, 31, 32, 33, 100, 511, 512};
+
+/// The lone note at `offset` in blocks of `block` is the oracle shifted by `offset`.
+void checkLone(const State& s, int note, int velocity, const std::vector<float>& want, std::size_t block,
+               std::int64_t offset, double sr = kSr) {
+    INFO(s.preset << " note " << note << " velocity " << velocity << " master " << s.master << " block " << block
+                  << " offset " << offset << " at " << sr << " Hz");
+    EngineHost host(sr, static_cast<int>(block));
+    setUp(host, s);
+    const auto length = static_cast<std::int64_t>(want.size());
+    const auto got = host.render(offset + length, {noteOn(offset, note, velocity)}, Chunking::of(block));
+    CHECK(isSilent(slice(got, 0, offset)));
+    const Difference d = compare(got, offset, want, 0, length);
+    INFO(d.samples << " samples differ, first " << d.first << " after the note, peak " << d.peakDbfs() << " dBFS");
+    CHECK(d.samples == 0);
+}
+
+std::vector<float> loneOracle(const State& s, int note, int velocity, double sr = kSr) {
+    const ParamValues v = effectiveOf(s);
+    const std::int64_t len = kickLength(v, note, sr);
+    return splitOracle({{0, note, velocity, v}}, len + 600, sr);
+}
+
+} // namespace
+
+TEST_CASE("a lone live note follows the oracle", "[limiter-split][engine]") {
+    // All 54 states, each at one block size and offset that take turns (the slow case has the full
+    // cross), and for one limited preset every block size and every offset.
+    std::size_t turn = 0;
+    for (const char* name : kStylePresets)
+        for (const float master : {0.0f, -6.0f, 12.0f})
+            for (const int velocity : {127, 100, 64}) {
+                const State s{name, master};
+                const int note = turn % 2 ? 36 : 29;
+                const auto want = loneOracle(s, note, velocity);
+                REQUIRE(largest(want) > 0.02f);
+                checkLone(s, note, velocity, want, kBlocks[2 + turn % 8], kNoteAt[(turn + turn / 8) % 8]);
+                ++turn;
+            }
+    const State limited{"raw_01", -6.0f};
+    const auto full = loneOracle(limited, 29, 64);
+    for (const std::size_t block : kBlocks) checkLone(limited, 29, 64, full, block, 33);
+    for (const std::int64_t offset : kNoteAt) checkLone(limited, 29, 64, full, 512, offset);
+    for (const double sr : {44100.0, 96000.0, 192000.0}) {
+        const State s{"raw_01"};
+        const auto want = loneOracle(s, 29, 64, sr);
+        for (const std::size_t block : {std::size_t{1}, std::size_t{64}, std::size_t{512}})
+            checkLone(s, 29, 64, want, block, 33, sr);
+    }
+}
+
+TEST_CASE("a lone live note follows the oracle: every block size at every offset",
+          "[limiter-split][engine][slow]") {
+    constexpr int kVelocities[] = {127, 100, 64};
+    std::size_t turn = 0;
+    for (const char* name : kStylePresets)
+        for (const float master : {0.0f, -6.0f, 12.0f}) {
+            const State s{name, master};
+            std::array<std::vector<float>, 3> want;
+            for (std::size_t v = 0; v < 3; ++v) want[v] = loneOracle(s, 29, kVelocities[v]);
+            // The velocities take turns over the cross, so every block size and offset meets each.
+            for (const std::size_t block : kBlocks)
+                for (const std::int64_t offset : kNoteAt) {
+                    const std::size_t v = turn++ % 3;
+                    checkLone(s, 29, kVelocities[v], want[v], block, offset);
+                }
+        }
+}
+
+TEST_CASE("two overlapping notes follow the oracle bit for bit", "[limiter-split][engine]") {
+    // The second note inside the entry delay, on its edges, inside the fade and long after it. Two
+    // notes add up to the same bits in either order.
+    struct Pair {
+        const char* preset;
+        float master1, master2, fade1, fade2;
+        int note2, velocity1, velocity2;
+    };
+    const Pair pairs[] = {{"raw_01", 0, 0, 3, 3, 29, 127, 127},        {"raw_01", 0, -12, 3, 5, 36, 127, 64},
+                          {"zaag_01", -6, 12, 5, 2, 33, 100, 127},     {"frenchcore_01", 12, 0, 2, 2, 36, 64, 100},
+                          {"euphoric_01", 0, -6, 4, 3, 29, 64, 127},   {"gabber_01", 12, 12, 3, 3, 36, 127, 100},
+                          {"uptempo_01", 0, 12, 5, 5, 31, 127, 127}};
+    for (const Pair& p : pairs) {
+        const State first{p.preset, p.master1, p.fade1}, second{p.preset, p.master2, p.fade2};
+        for (const std::int64_t gap : {1, 35, 36, 37, 100, 144, 4801}) {
+            INFO(p.preset << ", second note after " << gap);
+            const std::int64_t total = gap + 2400;
+            const auto want = splitOracle({{0, 29, p.velocity1, effectiveOf(first)},
+                                           {gap, p.note2, p.velocity2, effectiveOf(second)}},
+                                          total);
+            EngineHost host;
+            setUp(host, first);
+            const auto got = host.render(total, {noteOn(0, 29, p.velocity1), noteOn(gap, p.note2, p.velocity2)},
+                                         Chunking::of(333), {{gap, [&](EngineHost& h) {
+                                             h.set("master.gain", p.master2);
+                                             h.setInternal("voice.declickMs", p.fade2);
+                                         }}});
+            const Difference d = compare(got, 0, want, 0, total);
+            INFO(d.samples << " samples differ, first at " << d.first << ", peak " << d.peakDbfs() << " dBFS");
+            CHECK(d.samples == 0);
+        }
+    }
+}
+
+TEST_CASE("a preset change between overlapping notes leaves the first note as it was",
+          "[limiter-split][engine]") {
+    const State first{"frenchcore_01"}, second{"zaag_01"};
+    for (const std::int64_t gap : {20, 36, 90, 2000}) {
+        INFO("second note after " << gap);
+        const std::int64_t total = gap + 2400;
+        const auto want = splitOracle({{0, 29, 64, effectiveOf(first)}, {gap, 36, 127, effectiveOf(second)}}, total);
+        EngineHost host;
+        setUp(host, first);
+        // Loaded between blocks, while the first note has not entered the mix (gap 20) or is sounding.
+        const auto got = host.render(total, {noteOn(0, 29, 64), noteOn(gap, 36)}, Chunking::of(64),
+                                     {{gap / 2, [&](EngineHost& h) { setUp(h, second); }}});
+        const Difference d = compare(got, 0, want, 0, total);
+        INFO(d.samples << " samples differ, first at " << d.first << ", peak " << d.peakDbfs() << " dBFS");
+        CHECK(d.samples == 0);
+    }
+}
+
+TEST_CASE("notes stacked in a fade follow the oracle", "[limiter-split][engine]") {
+    // Three notes use the three players, five spaced 130 apart reuse them as they fall free. The order
+    // of three additions is not fixed, hence the rounding allowance.
+    const std::vector<std::vector<std::int64_t>> patterns{{0, 500, 530}, {0, 500, 501}, {0, 40, 80},
+                                                          {0, 300, 430, 560, 690}};
+    for (const char* name : kRollPresets) {
+        for (const auto& at : patterns) {
+            INFO(name << ", " << at.size() << " notes, second at " << at[1] << ", third at " << at[2]);
+            const State s{name, 0.0f, 3.0f};
+            const ParamValues v = effectiveOf(s);
+            const std::int64_t total = at.back() + 2400;
+            std::vector<OracleNote> notes;
+            std::vector<Midi> midi;
+            constexpr std::array<int, 5> kNotes{29, 36, 33, 31, 29};
+            constexpr std::array<int, 5> kVelocities{127, 64, 100, 127, 64};
+            for (std::size_t i = 0; i < at.size(); ++i) {
+                notes.push_back({at[i], kNotes[i], kVelocities[i], v});
+                midi.push_back(noteOn(at[i], kNotes[i], kVelocities[i]));
+            }
+            const auto want = splitOracle(notes, total);
+            EngineHost host;
+            setUp(host, s);
+            const auto got = host.render(total, midi, Chunking::of(128));
+            const Difference d = compare(got, 0, want, 0, total, 2e-6);
+            INFO(d.samples << " samples differ, first at " << d.first << ", peak " << d.peakDbfs() << " dBFS");
+            CHECK(d.samples == 0);
+        }
+    }
+}
 
 // ---- Row 3 ----
 
