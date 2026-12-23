@@ -63,9 +63,10 @@ bool KickEngine::prepare(double sampleRate, int maxBlock) {
 }
 
 void KickEngine::reset() noexcept KM_REALTIME {
-    // Asked for first: when a block is under way on another thread, the next block starts with it.
     resetDue_.store(true, std::memory_order_seq_cst);
-    if (!gate_.enter()) return; // prepare() and release() silence the engine themselves
+    // Turned away by a block or another reset(): the request above stays for the next block. By prepare()
+    // or release(): they silence the engine themselves, and one reset() more does no harm.
+    if (!gate_.enter()) return;
     silence();
     if (prepared_) verification_.reset(); // the players' stages are reset by their next note
     gate_.leave();

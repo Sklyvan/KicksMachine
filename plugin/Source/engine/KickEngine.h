@@ -105,7 +105,8 @@ public:
     /// Any thread, any time, also while prepare() or release() run: the plugin asks while it is bypassed.
     [[nodiscard]] bool isIdle() const noexcept KM_REALTIME { return idle_.load(std::memory_order_relaxed); }
 
-    // Diagnostics, read on the audio thread; not valid while prepare() or release() run.
+    // Diagnostics, read on the audio thread; not valid while prepare() or release() run, nor while a
+    // reset() runs on another thread: it writes what maxGainReductionDb() reads. A meter needs its own atomics.
     [[nodiscard]] const ParamValues& effectiveValues() const noexcept { return effective_; }
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return voice_.subBlocksRendered(); }
     [[nodiscard]] std::uint64_t setParamsCalls() const noexcept { return setParamsCalls_; }

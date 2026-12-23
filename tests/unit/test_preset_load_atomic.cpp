@@ -765,6 +765,103 @@ TEST_CASE("a load waits for a block whose host values are being read", "[p5-pre-
     CHECK(rig.loader->unresolvedNotes() == 0u);
 }
 
+TEST_CASE("a reset() on a third thread loses a note at most: none mixes two presets",
+          "[p5-pre-001][p4-cch-003][threads][engine]") {
+    const std::array<LoadPlan, 2> plans{audible(false), audible(true)};
+    const int latency = EngineHost{}.engine->latencySamples();
+    // The live and the stored kick of each preset, and proof that half a load is heard as something else.
+    std::array<Window, 4> whole{};
+    for (std::size_t preset = 0; preset < 2; ++preset) {
+        const auto host = [&](std::size_t hostSide, km::engine::RenderExecutor* executor) {
+            auto h = std::make_unique<EngineHost>(48000.0, 512, executor);
+            h->engine->publish(plans[preset].snapshot);
+            std::copy(plans[hostSide].hostValues.begin(), plans[hostSide].hostValues.end(), h->values.begin());
+            return h;
+        };
+        const std::vector<Midi> notes{noteOn(0)};
+        cached::ManualExecutor exec;
+        const auto h = host(preset, &exec);
+        whole[preset] = windowAt(h->render(kCell + latency, notes), 0, latency);
+        REQUIRE(exec.serve());
+        h->engine->reset();
+        h->block(64);
+        whole[preset + 2] = windowAt(h->render(kCell + latency, notes), 0, latency);
+        REQUIRE(h->engine->cacheHits() == 1u);
+        const auto half = windowAt(host(1 - preset, nullptr)->render(kCell + latency, notes), 0, latency);
+        REQUIRE(half != whole[preset]);
+        REQUIRE(half != whole[preset + 2]);
+    }
+    REQUIRE(whole[0] != whole[1]);
+    InstanceRenderThread worker;
+    auto engine = std::make_unique<KickEngine>(&worker);
+    REQUIRE(engine->prepare(48000.0, 2 * kCell));
+    auto loader = std::make_unique<PresetLoader>(*engine);
+    const std::size_t count = hostCount();
+    std::array<std::atomic<float>, kMaxAutomatable> live{};
+    for (std::size_t i = 0; i < count; ++i)
+        live[i].store(plans[0].hostValues[i]);
+    REQUIRE(loader->load(plans[0].snapshot, plans[0].hostValues.data()));
+    loader->hostValuesWritten();
+
+    std::atomic<bool> done{false};
+    int refused = 0;
+    std::thread loading([&] {
+        std::vector<float> now(count);
+        for (int i = 0; i < 400; ++i) {
+            const auto& p = plans[i % 2 == 0 ? 1u : 0u];
+            for (std::size_t j = 0; j < count; ++j)
+                now[j] = live[j].load();
+            refused += !loader->load(p.snapshot, now.data());
+            for (std::size_t j = 0; j < count; ++j)
+                live[j].store(p.hostValues[j]);
+            loader->hostValuesWritten();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        done.store(true);
+    });
+    std::thread resetting([&] {
+        std::minstd_rand random(3);
+        while (!done.load()) {
+            for (int i = 0; i < 30; ++i)
+                engine->reset();
+            std::this_thread::sleep_for(std::chrono::microseconds(random() % 200));
+        }
+    });
+
+    std::vector<float> host(count), out(2 * kCell); // the window of its note is inside
+    const std::vector<MidiEvent> note{noteAt(0, 29)};
+    long started = 0, ended = 0, lost = 0, mixed = 0, lostButHeard = 0, bad = 0;
+    int tail = 50;
+    while (!done.load() || tail-- > 0) {
+        loader->beginBlock();
+        for (std::size_t i = 0; i < count; ++i)
+            host[i] = live[i].load();
+        const auto starts = engine->cacheHits() + engine->cacheMisses(), unresolved = loader->unresolvedNotes();
+        loader->processBlock(out.data(), out.size(), host.data(), 150.0, note.data(), note.size());
+        for (const float x : out)
+            bad += !(std::abs(x) <= 1.0f);
+        if (engine->cacheHits() + engine->cacheMisses() == starts || loader->unresolvedNotes() != unresolved) {
+            ++lost;
+            lostButHeard += std::any_of(out.begin(), out.end(), [](float x) { return x != 0.0f; });
+        } else {
+            ++started;
+            // Whole, or ended by the reset(): one that meets this block is served before its next sample.
+            const Window w = windowAt(out, 0, latency);
+            const bool silent = w == Window{};
+            ended += silent;
+            mixed += !silent && std::find(whole.begin(), whole.end(), w) == whole.end();
+        }
+    }
+    loading.join();
+    resetting.join();
+    INFO(started << " notes started, " << ended << " of them ended at once, " << lost << " lost to a reset()");
+    CHECK(refused == 0);
+    CHECK(started - ended > 100);
+    CHECK(mixed == 0);
+    CHECK(lostButHeard == 0);
+    CHECK(bad == 0);
+}
+
 TEST_CASE("a note never mixes two presets while another thread loads them", "[p5-pre-001][threads][engine]") {
     // With the render thread a note plays live or stored, and either has to be of one preset.
     const bool cached = GENERATE(false, true);

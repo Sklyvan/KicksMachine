@@ -1475,7 +1475,13 @@ TEST_CASE("reset() from another thread during blocks: silent within two blocks, 
       try {
         for (std::uint64_t i = 0; !done.load(); ++i) {
           const bool on = play.load();
-          const auto out = on && i % 3 == 0 ? h.block(64, {noteAt(0, 29)}) : h.block(64);
+          const bool note = on && i % 3 == 0;
+          const auto starts = [&] { return h.engine->cacheHits() + h.engine->cacheMisses(); };
+          const std::uint64_t before = starts();
+          const auto out = note ? h.block(64, {noteAt(0, 29)}) : h.block(64);
+          // A block that a reset() turned away starts no note, and then it has to be silent.
+          if (note && starts() == before && !allZero(out))
+            failed.store(true);
           if (!boundedBy(out, 0.99f))
             failed.store(true);
           idle.store(h.engine->isIdle());

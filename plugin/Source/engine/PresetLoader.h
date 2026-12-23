@@ -65,7 +65,8 @@ public:
     void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                       const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
 
-    /// Notes that no complete state was found for: always 0 (diagnostic, audio thread).
+    /// Notes that no complete state was found for (diagnostic, audio thread). Always 0, unless a reset()
+    /// on another thread turned the engine's call away during a load: that note is lost, never mixed.
     [[nodiscard]] std::uint64_t unresolvedNotes() const noexcept { return unresolved_; }
 
 private:
