@@ -38,7 +38,7 @@ bool KickEngine::prepare(double sampleRate, int maxBlock) {
         player.tail.assign(entryDelay_, 0.0f);
         player.tailLeft = 0;
     }
-    stages_.fill({});
+    playerStates_.fill({});
     endedReductionDb_ = 0.0;
     sampleRate_ = sampleRate;
     pendingParams_ = true;
@@ -52,14 +52,14 @@ void KickEngine::reset() noexcept KM_REALTIME {
     voice_.reset();
     verification_.reset(); // the players' stages are reset by their next note
     for (auto& player : players_) player.tailLeft = 0;
-    stages_.fill({});
+    playerStates_.fill({});
     endedReductionDb_ = 0.0;
 }
 
 double KickEngine::maxGainReductionDb() const noexcept {
     double smoothing = endedReductionDb_;
     for (std::size_t p = 0; p < kNumPlayers; ++p)
-        if (stages_[p].inMix()) smoothing = std::max(smoothing, players_[p].smoothing.maxGainReductionDb());
+        if (playerStates_[p].inMix()) smoothing = std::max(smoothing, players_[p].smoothing.maxGainReductionDb());
     return smoothing + verification_.maxGainReductionDb();
 }
 
@@ -105,9 +105,9 @@ std::size_t KickEngine::collectNotes(const MidiEvent* events, std::size_t numEve
     return count;
 }
 
-// ---- Stages: the declick weights and when they change ----
+// ---- Player states: the declick weights and when they change ----
 
-float KickEngine::Stage::weight() const noexcept KM_REALTIME {
+float KickEngine::PlayerState::weight() const noexcept KM_REALTIME {
     const float inv = 1.0f / static_cast<float>(len + 1);
     switch (phase) {
     case Phase::Free:
@@ -119,7 +119,7 @@ float KickEngine::Stage::weight() const noexcept KM_REALTIME {
     return 0.0f;
 }
 
-std::size_t KickEngine::Stage::untilChange() const noexcept KM_REALTIME {
+std::size_t KickEngine::PlayerState::untilChange() const noexcept KM_REALTIME {
     std::size_t n = std::numeric_limits<std::size_t>::max();
     if (phase == Phase::Free) return n;
     if (phase == Phase::Waiting) n = wait;
@@ -127,7 +127,7 @@ std::size_t KickEngine::Stage::untilChange() const noexcept KM_REALTIME {
     return drain > 0 ? std::min(n, drain) : n;
 }
 
-void KickEngine::Stage::advance(std::size_t n) noexcept KM_REALTIME {
+void KickEngine::PlayerState::advance(std::size_t n) noexcept KM_REALTIME {
     if (phase == Phase::Free) return;
     if (phase == Phase::Waiting) wait -= n;
     if (phase == Phase::In || phase == Phase::Out) pos += n;
@@ -136,12 +136,12 @@ void KickEngine::Stage::advance(std::size_t n) noexcept KM_REALTIME {
     if (drain > 0 && (drain -= n) == 0) phase = Phase::Free;
 }
 
-void KickEngine::enterMix(Stages& stages, std::size_t p) noexcept KM_REALTIME {
-    using Phase = Stage::Phase;
-    const std::size_t len = stages[p].len;
+void KickEngine::enterMix(PlayerStates& states, std::size_t p) noexcept KM_REALTIME {
+    using Phase = PlayerState::Phase;
+    const std::size_t len = states[p].len;
     bool others = false;
     for (std::size_t i = 0; i < kNumPlayers; ++i) {
-        Stage& s = stages[i];
+        PlayerState& s = states[i];
         if (i == p || !s.inMix()) continue;
         others = true;
         if (s.phase == Phase::Out && s.len == len) continue; // keeps its schedule (D-235)
@@ -150,8 +150,8 @@ void KickEngine::enterMix(Stages& stages, std::size_t p) noexcept KM_REALTIME {
         s.pos = 0;
         s.len = len;
     }
-    stages[p].phase = others ? Phase::In : Phase::Steady;
-    stages[p].pos = 0;
+    states[p].phase = others ? Phase::In : Phase::Steady;
+    states[p].pos = 0;
 }
 
 // ---- Players ----
@@ -173,16 +173,16 @@ bool KickEngine::anySourceActive() const noexcept KM_REALTIME {
 
 std::size_t KickEngine::choosePlayer() const noexcept KM_REALTIME {
     for (std::size_t p = 0; p < kNumPlayers; ++p)
-        if (stages_[p].phase == Stage::Phase::Free) return p;
-    // None free: play the stages forward to the sample on which the new note will enter the mix, the
+        if (playerStates_[p].phase == PlayerState::Phase::Free) return p;
+    // None free: play the states forward to the sample on which the new note will enter the mix, the
     // entries of the notes still waiting included. One change is passed per turn, so this is short.
-    Stages ahead = stages_;
+    PlayerStates ahead = playerStates_;
     for (std::size_t left = entryDelay_; left > 0;) {
         std::size_t n = left;
         for (const auto& s : ahead) n = std::min(n, s.untilChange());
         for (auto& s : ahead) s.advance(n);
         for (std::size_t p = 0; p < kNumPlayers; ++p)
-            if (ahead[p].phase == Stage::Phase::Waiting && ahead[p].wait == 0) enterMix(ahead, p);
+            if (ahead[p].phase == PlayerState::Phase::Waiting && ahead[p].wait == 0) enterMix(ahead, p);
         left -= n;
     }
     std::size_t quietest = 0;
@@ -196,11 +196,11 @@ void KickEngine::takePlayer(std::size_t p) noexcept KM_REALTIME {
     // samples from now. The smoothing stage still holds that many samples of the old note: they are
     // pushed out here (a fixed, small amount of work) and mixed on a ramp to zero. The stage's last
     // input is held behind them: a cut to zero there would read as a peak and turn them down.
-    if (stages_[p].inMix()) { // a note that is still waiting was never heard: nothing to end
+    if (playerStates_[p].inMix()) { // a note that is still waiting was never heard: nothing to end
         Player& player = players_[p];
         std::fill(player.tail.begin(), player.tail.end(), player.last);
         player.smoothing.processSmoothingOnly(player.tail.data(), player.tail.size());
-        const float weight = stages_[p].weight() * player.down;
+        const float weight = playerStates_[p].weight() * player.down;
         const float inv = 1.0f / static_cast<float>(entryDelay_ + 1);
         for (std::size_t i = 0; i < entryDelay_; ++i)
             player.tail[i] *= weight * (static_cast<float>(entryDelay_ - i) * inv);
@@ -211,9 +211,9 @@ void KickEngine::takePlayer(std::size_t p) noexcept KM_REALTIME {
 }
 
 void KickEngine::freePlayer(std::size_t p) noexcept KM_REALTIME {
-    if (stages_[p].inMix())
+    if (playerStates_[p].inMix())
         endedReductionDb_ = std::max(endedReductionDb_, players_[p].smoothing.maxGainReductionDb());
-    stages_[p] = Stage{};
+    playerStates_[p] = PlayerState{};
     endSource(p);
 }
 
@@ -234,15 +234,15 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
     voice_.setTempo(bpm_);
 
     for (std::size_t p = 0; p < kNumPlayers; ++p) {
-        Stage& s = stages_[p];
+        PlayerState& s = playerStates_[p];
         // Two notes on one sample (a zero-length block between them): only the second is heard.
-        if (s.phase == Stage::Phase::Waiting && s.wait == entryDelay_) freePlayer(p);
+        if (s.phase == PlayerState::Phase::Waiting && s.wait == entryDelay_) freePlayer(p);
         // A kick that has ended is not faded out: it leaves the mix when its smoothing stage is empty,
         // which is not after the new note's entry, so the new note starts at full weight.
-        if (s.phase != Stage::Phase::Free && s.drain == 0 && !sourceActive(p)) s.drain = entryDelay_;
+        if (s.phase != PlayerState::Phase::Free && s.drain == 0 && !sourceActive(p)) s.drain = entryDelay_;
     }
     const std::size_t p = choosePlayer();
-    if (stages_[p].phase != Stage::Phase::Free) takePlayer(p);
+    if (playerStates_[p].phase != PlayerState::Phase::Free) takePlayer(p);
 
     startSource(p, note);
     Player& player = players_[p];
@@ -250,9 +250,9 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
     player.up = std::max(gain, 1.0f);
     player.down = std::min(gain, 1.0f);
     player.smoothing.reset();
-    stages_[p].phase = Stage::Phase::Waiting;
-    stages_[p].wait = entryDelay_;
-    stages_[p].len = declick_;
+    playerStates_[p].phase = PlayerState::Phase::Waiting;
+    playerStates_[p].wait = entryDelay_;
+    playerStates_[p].len = declick_;
     state_ = State::Sounding;
     gridPos_ = 0;
 }
@@ -260,7 +260,7 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
 std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME {
     std::size_t used = 0, only = 0;
     for (std::size_t p = 0; p < kNumPlayers; ++p) {
-        if (stages_[p].phase == Stage::Phase::Free) continue;
+        if (playerStates_[p].phase == PlayerState::Phase::Free) continue;
         ++used;
         only = p;
     }
@@ -288,8 +288,8 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTI
             for (std::size_t i = 0; i < m; ++i) out[i] += tail[i];
             player.tailLeft -= m;
         }
-        const Stage& s = stages_[p];
-        if (s.phase == Stage::Phase::Free) continue;
+        const PlayerState& s = playerStates_[p];
+        if (s.phase == PlayerState::Phase::Free) continue;
 
         float* x = chunk_.data();
         if (!alone || state_ != State::Sounding) readSource(p, x, n, false); // else rendered above
@@ -298,15 +298,15 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTI
         player.smoothing.processSmoothingOnly(x, n);
         const float down = player.down, inv = 1.0f / static_cast<float>(s.len + 1);
         switch (s.phase) {
-        case Stage::Phase::Free:
-        case Stage::Phase::Waiting: break; // only the stage's delay line fills
-        case Stage::Phase::Steady:
+        case PlayerState::Phase::Free:
+        case PlayerState::Phase::Waiting: break; // only the stage's delay line fills
+        case PlayerState::Phase::Steady:
             for (std::size_t i = 0; i < n; ++i) out[i] += x[i] * down;
             break;
-        case Stage::Phase::In:
+        case PlayerState::Phase::In:
             for (std::size_t i = 0; i < n; ++i) out[i] += x[i] * down * (static_cast<float>(s.pos + i + 1) * inv);
             break;
-        case Stage::Phase::Out:
+        case PlayerState::Phase::Out:
             for (std::size_t i = 0; i < n; ++i)
                 out[i] += x[i] * down * (s.start * (1.0f - static_cast<float>(s.pos + i + 1) * inv));
             break;
@@ -322,16 +322,16 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
         // last source is seen to have ended (read once per grid step, header), or the flush ends.
         std::size_t take = std::min(n - pos, kChunk);
         if (state_ == State::Flushing) take = std::min(take, flushLeft_);
-        for (const auto& s : stages_) take = std::min(take, s.untilChange());
+        for (const auto& s : playerStates_) take = std::min(take, s.untilChange());
         take = mixPlayers(out + pos, take);
         for (std::size_t p = 0; p < kNumPlayers; ++p) {
-            Stage next = stages_[p];
+            PlayerState next = playerStates_[p];
             next.advance(take);
-            if (next.phase == Stage::Phase::Free && stages_[p].phase != Stage::Phase::Free) freePlayer(p);
-            else stages_[p] = next;
+            if (next.phase == PlayerState::Phase::Free && playerStates_[p].phase != PlayerState::Phase::Free) freePlayer(p);
+            else playerStates_[p] = next;
         }
         for (std::size_t p = 0; p < kNumPlayers; ++p)
-            if (stages_[p].phase == Stage::Phase::Waiting && stages_[p].wait == 0) enterMix(stages_, p);
+            if (playerStates_[p].phase == PlayerState::Phase::Waiting && playerStates_[p].wait == 0) enterMix(playerStates_, p);
         if (state_ == State::Sounding) {
             gridPos_ = (gridPos_ + take) % kGrid;
             if (gridPos_ == 0 && !anySourceActive()) {

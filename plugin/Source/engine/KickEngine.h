@@ -108,7 +108,7 @@ private:
     /// Where a player is in its life, and its declick weight (D-235): Steady 1; In (k + 1) / (len + 1)
     /// for sample k; Out start x (1 - that). Everything the choice of a player to take needs to look
     /// ahead, so it is a value of its own.
-    struct Stage {
+    struct PlayerState {
         enum class Phase : std::uint8_t { Free, Waiting, In, Steady, Out } phase = Phase::Free;
         std::size_t wait = 0;    ///< Waiting: samples until the note enters the mix
         std::size_t pos = 0, len = 1; ///< In, Out: position and length; len is the note's own until it fades out
@@ -123,7 +123,7 @@ private:
         /// Moves on by n <= untilChange() samples. A note whose wait is over stays Waiting with wait 0.
         void advance(std::size_t n) noexcept KM_REALTIME;
     };
-    using Stages = std::array<Stage, kNumPlayers>;
+    using PlayerStates = std::array<PlayerState, kNumPlayers>;
 
     struct Player {
         dsp::TruePeakLimiter smoothing; ///< stage 1 only, reset at note-on
@@ -142,14 +142,14 @@ private:
     void endSource(std::size_t p) noexcept KM_REALTIME { voice_.releaseSlot(p); }
 
     /// The note waiting at p enters the mix: every other note in it fades out over p's fade length.
-    static void enterMix(Stages& stages, std::size_t p) noexcept KM_REALTIME;
+    static void enterMix(PlayerStates& states, std::size_t p) noexcept KM_REALTIME;
     /// A player for a note that starts now: a free one, else the one to take (contract rule 4).
     [[nodiscard]] std::size_t choosePlayer() const noexcept KM_REALTIME;
     /// Cuts p's note short: what is left of it goes to its tail (D-455).
     void takePlayer(std::size_t p) noexcept KM_REALTIME;
     void freePlayer(std::size_t p) noexcept KM_REALTIME;
     /// Writes the sum of the players' next samples to out, at most n <= kChunk and never past a grid
-    /// point at which every source has ended; returns how many. No stage may change inside n samples.
+    /// point at which every source has ended; returns how many. No player state may change inside n samples.
     std::size_t mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
 
     void updateValues(const float* hostValues) noexcept KM_REALTIME;
@@ -161,7 +161,7 @@ private:
 
     KickVoice voice_;
     std::array<Player, kNumPlayers> players_;
-    Stages stages_{};
+    PlayerStates playerStates_{};
     dsp::TruePeakLimiter verification_; ///< stage 2 only, on the sum
     std::array<float, kChunk> chunk_{}; ///< one player's samples
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
