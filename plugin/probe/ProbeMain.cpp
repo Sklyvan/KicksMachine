@@ -32,12 +32,23 @@ struct FixedTempo final : juce::AudioPlayHead {
     }
 };
 
+/// Plain values by parameter ID.
+using Knobs = std::vector<std::pair<const char*, float>>;
+
 /// total samples of one kick through a fresh processor, blocks of `block` samples, note at `noteAt`.
 /// Throws when the channels differ or a sample is not finite.
-Values renderKick(int total, int block, int noteAt, int velocity, bool tempo) {
+Values renderKick(int total, int block, int noteAt, int velocity, bool tempo, int channel = 1, const Knobs& knobs = {}) {
     // On the heap everywhere: the processor is about 860 KB, too big for the 1 MB stack Windows gives.
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
+    for (const auto& [id, plain] : knobs) {
+        juce::RangedAudioParameter* parameter = nullptr;
+        for (auto* p : processor.getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p); ranged != nullptr && ranged->paramID == id)
+                parameter = ranged;
+        if (parameter == nullptr) throw std::runtime_error(std::string("no such parameter: ") + id);
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(plain));
+    }
     FixedTempo head;
     if (tempo) processor.setPlayHead(&head);
     processor.setRateAndBufferSizeDetails(kSampleRate, kBlock);
@@ -47,7 +58,7 @@ Values renderKick(int total, int block, int noteAt, int velocity, bool tempo) {
     for (int at = 0; at < total; at += block) {
         juce::MidiBuffer midi;
         if (noteAt >= at && noteAt < at + block)
-            midi.addEvent(juce::MidiMessage::noteOn(1, 29, static_cast<juce::uint8>(velocity)), noteAt - at);
+            midi.addEvent(juce::MidiMessage::noteOn(channel, 29, static_cast<juce::uint8>(velocity)), noteAt - at);
         processor.processBlock(buffer, midi);
         for (int i = 0; i < block; ++i) {
             const float left = buffer.getSample(0, i);
@@ -66,7 +77,8 @@ float peak(const Values& x) {
     return p;
 }
 
-/// What only the built glue can show: notes reach the engine with their offset and velocity.
+/// What only the built glue can show: notes reach the engine from every channel with their offset and
+/// velocity, and so do the knobs.
 void checkGlue() {
     constexpr int total = kBlock * kBlocks;
     const Values base = renderKick(total, kBlock, 0, 127, true);
@@ -79,6 +91,14 @@ void checkGlue() {
         throw std::runtime_error("a block larger than the prepared one changes the sound");
     if (renderKick(total, kBlock, 0, 127, false) != base)
         throw std::runtime_error("the default kick depends on whether the host has a tempo");
+    for (const int channel : {10, 16})
+        if (renderKick(total, kBlock, 0, 127, true, channel) != base)
+            throw std::runtime_error("the MIDI channel changes the sound");
+    // -12 dB is a quarter of the level; half leaves room for the limiter, which may hold the default back.
+    const float quiet = peak(renderKick(total, kBlock, 0, 127, true, 1, {{"master.gain", -12.0f}}));
+    if (!(quiet > 0.0f && quiet < 0.5f * peak(base))) throw std::runtime_error("master.gain does not reach the engine");
+    if (renderKick(total, kBlock, 0, 127, true, 1, {{"tail.level", -20.0f}}) == base)
+        throw std::runtime_error("tail.level does not reach the engine");
 }
 
 /// Bypass is silent and drops the kick, and the latency follows prepareToPlay, also when it fails.

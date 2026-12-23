@@ -532,3 +532,13 @@ TEST_CASE("three hundred note-ons in one block", "[p5-plg-002][midi][realtime]")
     CHECK(audioThreadAllocations() - allocs == 0);
     CHECK(audioThreadDeallocations() - frees == 0);
 }
+
+TEST_CASE("a note in an empty block starts on the next sample", "[p5-plg-002][engine]") {
+    EngineHost direct;
+    const auto want = direct.block(512, {noteAt(0)});
+    REQUIRE(largest(want) > 0.1f);
+
+    EngineHost host;
+    CHECK(host.block(0, {noteAt(0)}).empty());
+    CHECK(firstMismatch(host.block(512), want) == -1);
+}

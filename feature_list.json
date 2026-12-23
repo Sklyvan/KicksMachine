@@ -782,7 +782,7 @@
         "Unit test measures a reference-rendered sine: start and end frequency within 2% of programmed values",
         "Hold stage stays within 1 cent of target after the fall"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P1-DSP-009",
@@ -1185,7 +1185,7 @@
         "Test asserts DSP_VERSION appears in the golden record",
         "Changing a coefficient without bumping the version fails the golden test (documented procedure)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P2-ANA-001",
@@ -2188,7 +2188,7 @@
         "bench/ contains a benchmark for each block and bench.json lists each",
         "Cachegrind instruction counts stored as baseline for the +10% gate"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P3-DSP-026",
