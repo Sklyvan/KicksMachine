@@ -26,6 +26,8 @@
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
 #include "engine/ReferenceRenderer.h"
+#include "engine/RenderCache.h"
+#include "engine/RenderKey.h"
 
 #include <benchmark/benchmark.h>
 
@@ -45,6 +47,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -2868,11 +2871,6 @@ static void BM_BusBandlimit(benchmark::State& state) {
 BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 // ---------------------------------------- render cache (P4-CCH-001, P4-CCH-002)
-#include "engine/RenderCache.h"
-#include "engine/RenderKey.h"
-
-#include <random>
-
 // P4-CCH-001: one render key, as at every note-on. Budget 5 us median, report only (D-140).
 static void BM_MakeRenderKey(benchmark::State& state) {
     const km::engine::ParamValues values;

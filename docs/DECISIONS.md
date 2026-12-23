@@ -2346,3 +2346,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-450 DSP version record built in CI
 - **Decision:** without a Windows machine, `.github/workflows/dsp-record.yml` builds the DSP version record on `windows-latest` with MSVC and with llvm-mingw 20261202 (LLVM 23.1.7, UCRT x86_64, pinned by SHA-256) and uploads it as an artifact. It never writes to the repository, so the evaluator still commits the record (D-009). It runs on manual dispatch and on pull requests that change the workflow file, and compiles without sccache so no cached object enters a record.
+
+## D-490 Render cache details the contract left open (P4-CCH-002)
+- **Teardown:** `RenderCache` never frees in `find`, `insert`, `pin`, `unpin` or `clear` (D-419). Its destructor, which runs off the audio thread after audio stopped, frees whatever is still stored, pinned or not, so no shutdown order leaks.
+- **Recency:** the slots are kept in recency order instead of carrying a tick (D-419 text). Same behaviour, but evicting many entries and `clear()` are one pass over 256 slots, and there is no counter to wrap.
+- **Rejected inserts change nothing:** whether the entry fits is decided before the first eviction. The result says why (`TooLarge`, `NoRoom`, `Duplicate`).
+- **Revert:** none needed, the class is new.
