@@ -11,6 +11,9 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
   (``juce::MidiMessage`` allocates for messages over 8 bytes);
 - the play head is read in one place, and note-ons carry their velocity and sample offset;
 - the latency is reported to the host, and never from ``processBlock``;
+- with ``engine/PresetLoader.h`` included, loads and blocks go through the loader: no ``.publish(``
+  and no ``engine_.processBlock(`` in the glue (D-520);
+- nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
 - the plugin does not link ``juce_dsp``.
 
 Usage
@@ -30,7 +33,17 @@ from pathlib import Path
 GLUE_DIR = Path("plugin") / "Source" / "plugin"
 PLUGIN_CMAKE = Path("plugin") / "CMakeLists.txt"
 SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
-ENGINE_ALLOWED = {"KickEngine.h", "HostParams.h", "ParamRegistry.h", "Preset.h"}
+ENGINE_ALLOWED = {
+    "KickEngine.h",
+    "HostParams.h",
+    "ParamRegistry.h",
+    "Preset.h",
+    "Session.h",
+    "PresetCatalog.h",
+    "Favourites.h",
+    "BundledPresets.h",
+    "PresetLoader.h",
+}
 
 COMMENT_OR_LITERAL = re.compile(
     r"""//[^\n]*|/\*.*?\*/|R"([^()\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-z])'(?:\\.|[^'\\\n])+'""",
@@ -48,6 +61,15 @@ GROWS = re.compile(
     r"|\bjuce::(?:String|Array|OwnedArray|StringArray|MidiBuffer|MidiMessage|AudioBuffer)\b"
     r"|\b(?:push_back|emplace_back|push_front|emplace|insert|resize|reserve|append|assign|addEvent)\s*\("
     r"|\bnew\b|\bmake_(?:unique|shared)\b|\b(?:malloc|calloc|realloc)\s*\("
+)
+AUDIO_CALLBACK = re.compile(r"\bprocessBlock(?:Bypassed)?\s*\(([^;{}()]*)\)[^;{}()]*\{")
+UI_CALL = re.compile(
+    r"\b(?:repaint|triggerAsyncUpdate|startTimer(?:Hz)?|callAsync|MessageManager|"
+    r"sendChangeMessage)\b"
+)
+# What goes round engine/PresetLoader.h when the glue has one.
+PAST_THE_LOADER = re.compile(
+    r"(?:\.|->)\s*publish\s*\(|\bengine_\s*(?:\.|->)\s*processBlock\s*\("
 )
 MIDI_COPY = re.compile(r"\bgetMessage\s*\(")
 VELOCITY = re.compile(
@@ -100,6 +122,8 @@ def check(root: Path) -> list[str]:
     block_definitions = 0
     play_head_reads = 0
     offset_seen = velocity_seen = latency_seen = False
+    uses_loader = False
+    past_loader: list[str] = []
 
     for path in files:
         where = path.relative_to(root).as_posix()
@@ -125,12 +149,26 @@ def check(root: Path) -> list[str]:
                 )
             if "engine" in parts and name == "KickEngine.h":
                 includes_engine = True
+            if "engine" in parts and name == "PresetLoader.h":
+                uses_loader = True
         for match in MATH.finditer(code):
             report(match.start(), f"signal math in the glue ({match.group(1)})")
         for match in JUCE_DSP.finditer(code):
             report(match.start(), "names juce::dsp")
         for match in PROCESS_FLOAT.finditer(code):
             report(match.start(), "declares a process(float* function")
+
+        past_loader += [
+            f"{where}:{line_of(code, match.start())}: goes past the PresetLoader "
+            f"({match.group(0).rstrip('( ')})"
+            for match in PAST_THE_LOADER.finditer(code)
+        ]
+        for start, _, body in function_bodies(code, AUDIO_CALLBACK):
+            for match in UI_CALL.finditer(body):
+                report(
+                    start + match.start(),
+                    f"processBlock calls the message thread or the window ({match.group(0)})",
+                )
 
         play_head_reads += len(re.findall(r"\bgetPlayHead\s*\(", code))
         offset_seen = offset_seen or "samplePosition" in code
@@ -156,6 +194,8 @@ def check(root: Path) -> list[str]:
                     "processBlock copies a MidiMessage (allocates for sysex); read the raw bytes",
                 )
 
+    if uses_loader:
+        violations += past_loader
     glue = GLUE_DIR.as_posix()
     if not includes_engine:
         violations.append(f"{glue}: the glue does not use engine/KickEngine.h")

@@ -181,3 +181,103 @@ def test_the_test_script_runs_the_checker() -> None:
     text = (REPO / "scripts" / "test.ps1").read_text(encoding="utf-8")
     assert "check_plugin_glue.py" in text
     assert "$failed += 'plugin_glue'" in text
+
+
+# P5-PRE-001 (D-520): with a PresetLoader, loads and blocks go through it.
+
+LOADER_HEADER = HEADER.replace(
+    '#include "engine/HostParams.h"\n',
+    '#include "engine/HostParams.h"\n#include "engine/PresetLoader.h"\n',
+)
+LOADER_SOURCE = SOURCE.replace("engine_.processBlock(", "loader_.processBlock(")
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["Session.h", "PresetCatalog.h", "Favourites.h", "BundledPresets.h"],
+)
+def test_the_preset_headers_are_allowed(tmp_path: Path, header: str) -> None:
+    source = LOADER_SOURCE + f'#include "engine/{header}"\n'
+    assert glue.check(plant(tmp_path, header=LOADER_HEADER, source=source)) == []
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["PresetLoader.cpp", "PresetCatalogImpl.h", "KickVoice.h", "Macros.h"],
+)
+def test_other_engine_files_stay_out(tmp_path: Path, header: str) -> None:
+    source = LOADER_SOURCE + f'#include "engine/{header}"\n'
+    assert glue.check(plant(tmp_path, header=LOADER_HEADER, source=source))
+
+
+def test_the_loader_does_not_replace_the_facade_header(tmp_path: Path) -> None:
+    header = LOADER_HEADER.replace('#include "engine/KickEngine.h"\n', "")
+    assert glue.check(plant(tmp_path, header=header, source=LOADER_SOURCE))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "void Q::load() { engine_.publish(plan.snapshot); }",
+        "void Q::load() { engine->publish (plan.snapshot); }",
+        "void Q::load() { owner.engine().publish(\n    plan.snapshot); }",
+        "void Q::run() { engine_.processBlock(mono, n, values, bpm, nullptr, 0); }",
+        "void Q::run() { this->engine_.processBlock (mono, n, values, bpm, nullptr, 0); }",
+    ],
+)
+def test_going_past_the_loader_fails(tmp_path: Path, line: str) -> None:
+    root = plant(tmp_path, header=LOADER_HEADER, source=LOADER_SOURCE + line + "\n")
+    found = glue.check(root)
+    assert any("PresetLoader" in violation for violation in found), found
+
+
+def test_a_second_glue_file_cannot_go_past_the_loader(tmp_path: Path) -> None:
+    root = plant(tmp_path, header=LOADER_HEADER, source=LOADER_SOURCE)
+    (root / "plugin" / "Source" / "plugin" / "Editor.cpp").write_text(
+        "void E::choose() { processor_.engine_.publish(snapshot); }\n",
+        encoding="utf-8",
+    )
+    assert any("Editor.cpp:1" in violation for violation in glue.check(root))
+
+
+def test_comments_and_strings_may_mention_publish(tmp_path: Path) -> None:
+    extra = '// never engine_.publish( here\nauto s = "engine_.processBlock(";\n'
+    root = plant(tmp_path, header=LOADER_HEADER, source=LOADER_SOURCE + extra)
+    assert glue.check(root) == []
+
+
+# P5-PAR-004 row 9: nothing in processBlock calls the window or the message thread.
+
+UI_LINES = [
+    "repaint();",
+    "editor_->repaint();",
+    "triggerAsyncUpdate();",
+    "startTimer(10);",
+    "startTimerHz(30);",
+    "juce::MessageManager::callAsync([] {});",
+    "auto* m = juce::MessageManager::getInstanceWithoutCreating();",
+    "if (changed) { sendChangeMessage(); }",
+]
+
+
+@pytest.mark.parametrize("line", UI_LINES)
+def test_a_message_thread_call_in_process_block_fails(
+    tmp_path: Path, line: str
+) -> None:
+    found = glue.check(plant(tmp_path, source=in_block(line)))
+    assert any("message thread" in violation for violation in found), found
+
+
+@pytest.mark.parametrize("line", ["repaint();", "triggerAsyncUpdate();"])
+def test_the_bypassed_block_is_audio_code_too(tmp_path: Path, line: str) -> None:
+    body = (
+        "void P::processBlockBypassed(juce::AudioBuffer<float>& b, juce::MidiBuffer&) "
+        f"{{ b.clear(); {line} }}\n"
+    )
+    assert glue.check(plant(tmp_path, source=SOURCE + body))
+
+
+@pytest.mark.parametrize("line", UI_LINES)
+def test_message_thread_calls_elsewhere_pass(tmp_path: Path, line: str) -> None:
+    source = SOURCE + f"void E::refresh() {{ {line} }}\n"
+    assert glue.check(plant(tmp_path, source=source)) == []
