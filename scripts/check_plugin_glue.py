@@ -35,6 +35,7 @@ PLUGIN_CMAKE = Path("plugin") / "CMakeLists.txt"
 SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
 ENGINE_ALLOWED = {
     "KickEngine.h",
+    "InstanceRenderThread.h",
     "HostParams.h",
     "ParamRegistry.h",
     "Preset.h",

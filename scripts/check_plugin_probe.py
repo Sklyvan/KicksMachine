@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the output of ``km_plugin_probe`` against the parameter schema (P5-PAR-001 rows 1 and 8,
 P5-PLG-001 row 9, D-422, D-424; presets and editor: P5-PRE-001 rows 6, 10 and 12, P5-PAR-004
-rows 7 and 8).
+rows 7 and 8; render cache: P4-CCH-003 and P4-CCH-004).
 
 Probe output (JSON on stdout):
 
@@ -44,6 +44,13 @@ Probe output (JSON on stdout):
      "moveChangesHost": true, "moveChangesSound": true, "mappedDisabled": true,
      "openCloseCycles": 50, "audioAllocations": 0}
 
+``km_plugin_probe --cache`` (P4-CCH-003, P4-CCH-004; the probe itself fails on a wrong sample)::
+
+    {"mode": "cache",
+     "presets": [{"id": "init", "liveFirst": true, "hitIsReference": true}, ...],
+     "changesDuringRender": 80, "hitsAfterChange": 60, "missesAfterChange": 20,
+     "lifecycleRounds": 40, "audioAllocations": 0}
+
 ``--preset-dir`` (``plugin/presets``) adds the files as the reference for ids, hashes, the
 unverified badge and the macro names; ``--presets`` is the reference for the editor's list.
 
@@ -51,7 +58,7 @@ Usage
 -----
     python scripts/check_plugin_probe.py --schema schema.json
         [--params params.json] [--state state.json] [--presets presets.json]
-        [--editor editor.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
+        [--editor editor.json] [--cache cache.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
 
 ``schema.json`` is ``render_cli --param-schema``. Exit code 0 when everything holds; 1 with one line
 per violation otherwise (an unreadable or incomplete file is a violation).
@@ -77,6 +84,8 @@ MIN_PRESETS = 6  # bundled presets, "init" not counted
 MACRO_KNOBS = 8
 MACRO_GROUP = "Macro knobs"
 MIN_OPEN_CLOSE = 50
+MIN_CACHE_CHANGES = 50  # state changes while a render is on its way
+MIN_CACHE_ROUNDS = 20
 MIN_TEMPO_RATIO = 1.3  # kick length at 90 BPM over the one at 150 BPM
 PLUGINVAL_COUNT = re.compile(
     r"(?:num|number of)\s+parameters\s*[:=]\s*(\d+)", re.IGNORECASE
@@ -391,6 +400,32 @@ def check_editor(
     return out
 
 
+def check_cache(report: dict, files: dict | None) -> list[str]:
+    if report.get("mode") != "cache":
+        return ['cache: "mode" is not "cache"']
+    listed = report.get("presets")
+    if not isinstance(listed, list):
+        return ['cache: "presets" is missing']
+    out = check_ids("cache", [entry.get("id") for entry in listed], files)
+    for entry in listed:
+        for field in ("liveFirst", "hitIsReference"):
+            if entry.get(field) is not True:
+                out.append(f"cache: {field} is not true for {entry.get('id')}")
+    for field, least in (
+        ("changesDuringRender", MIN_CACHE_CHANGES),
+        ("hitsAfterChange", 1),
+        ("missesAfterChange", 1),
+        ("lifecycleRounds", MIN_CACHE_ROUNDS),
+    ):
+        value = report.get(field)
+        if not (integer(value) and value >= least):
+            out.append(f"cache: {field} is {value}, at least {least}")
+    allocations = report.get("audioAllocations")
+    if not (integer(allocations) and allocations == 0):
+        out.append(f"cache: {allocations} allocations on the audio thread")
+    return out
+
+
 def load(path: Path) -> dict:
     """JSON object of a file; PowerShell 5 redirection writes UTF-16, so a BOM decides."""
     raw = path.read_bytes()
@@ -408,11 +443,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state", type=Path)
     parser.add_argument("--presets", type=Path)
     parser.add_argument("--editor", type=Path)
+    parser.add_argument("--cache", type=Path)
     parser.add_argument("--preset-dir", type=Path)
     parser.add_argument("--pluginval-log", type=Path)
     args = parser.parse_args(argv)
-    if not (args.params or args.state or args.presets or args.editor):
-        parser.error("give at least one of --params, --state, --presets, --editor")
+    if not (args.params or args.state or args.presets or args.editor or args.cache):
+        parser.error(
+            "give at least one of --params, --state, --presets, --editor, --cache"
+        )
 
     violations: list[str] = []
     try:
@@ -429,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
             violations += check_presets(presets, len(keys), files)
         if args.editor:
             violations += check_editor(load(args.editor), len(keys), files, presets)
+        if args.cache:
+            violations += check_cache(load(args.cache), files)
         if args.pluginval_log:
             log = args.pluginval_log.read_text(encoding="utf-8", errors="replace")
             violations += check_log(log, len(keys))

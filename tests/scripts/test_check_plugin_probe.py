@@ -242,16 +242,36 @@ def editor_report() -> dict:
     }
 
 
+def cache_report() -> dict:
+    ids = ["init", *(name for name, *_ in SYNTHETIC)]
+    return {
+        "mode": "cache",
+        "presets": [
+            {"id": i, "liveFirst": True, "hitIsReference": True} for i in ids
+        ],
+        "changesDuringRender": 80,
+        "hitsAfterChange": 50,
+        "missesAfterChange": 30,
+        "lifecycleRounds": 40,
+        "audioAllocations": 0,
+    }
+
+
 def check(
     tmp_path: Path,
     *,
+    cache: dict | str | None = None,
     presets: dict | str | None = None,
     editor: dict | str | None = None,
     directory: Path | None = None,
 ) -> tuple[int, str]:
     (tmp_path / "schema.json").write_text(json.dumps(schema(208)), encoding="utf-8")
     args = [sys.executable, str(SCRIPT), "--schema", str(tmp_path / "schema.json")]
-    for flag, value in (("--presets", presets), ("--editor", editor)):
+    for flag, value in (
+        ("--presets", presets),
+        ("--editor", editor),
+        ("--cache", cache),
+    ):
         if value is None:
             continue
         path = tmp_path / f"{flag[2:]}.json"
@@ -287,6 +307,7 @@ def test_every_report_together_passes(tmp_path: Path) -> None:
         "--state": state_report(),
         "--presets": presets_report(directory),
         "--editor": editor_report(),
+        "--cache": cache_report(),
         "--schema": schema(208),
     }
     args = [sys.executable, str(SCRIPT), "--preset-dir", str(directory)]
@@ -460,6 +481,41 @@ def test_each_planted_editor_fault_fails(
     directory = preset_dir(tmp_path)
     report = planted(editor_report(), path, value)
     code, out = check(tmp_path, editor=report, directory=directory)
+    assert code == 1 and "FAILED" in out, out
+
+
+CACHE_FAULTS = [
+    (("mode",), "editor"),
+    (("presets",), DELETE),
+    (("presets", 0), DELETE),
+    (("presets", 3), DELETE),
+    (("presets", 1, "liveFirst"), False),
+    (("presets", 1, "hitIsReference"), False),
+    (("presets", 6, "hitIsReference"), 1),
+    (("presets", 6, "hitIsReference"), DELETE),
+    (("changesDuringRender",), 49),
+    (("changesDuringRender",), DELETE),
+    (("hitsAfterChange",), 0),
+    (("missesAfterChange",), 0),
+    (("lifecycleRounds",), 19),
+    (("audioAllocations",), 1),
+    (("audioAllocations",), False),
+    (("audioAllocations",), DELETE),
+]
+
+
+def test_a_good_cache_report_passes(tmp_path: Path) -> None:
+    for directory in (None, preset_dir(tmp_path)):
+        code, out = check(tmp_path, cache=cache_report(), directory=directory)
+        assert code == 0, out
+
+
+@pytest.mark.parametrize("path, value", CACHE_FAULTS)
+def test_each_planted_cache_fault_fails(
+    tmp_path: Path, path: tuple, value: object
+) -> None:
+    report = planted(cache_report(), path, value)
+    code, out = check(tmp_path, cache=report, directory=preset_dir(tmp_path))
     assert code == 1 and "FAILED" in out, out
 
 
