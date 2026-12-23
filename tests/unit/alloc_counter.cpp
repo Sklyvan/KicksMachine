@@ -61,6 +61,7 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
     const auto a = static_cast<std::size_t>(al);
     if (n == 0) n = 1;
+    if (n > static_cast<std::size_t>(-1) - a) return nullptr; // the round up below would wrap to a tiny block
 #if defined(_WIN32)
     return poison(_aligned_malloc(n, a), n);
 #else

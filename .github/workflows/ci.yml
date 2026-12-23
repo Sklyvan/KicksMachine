@@ -122,7 +122,12 @@ jobs:
           # Shared runner, not the reference machine: the raw worst-block row of test_live_formant.cpp
           # reports only (D-509). Every other gate of the suite ignores the variable.
           KM_BENCH_REPORT_ONLY: "1"
-        run: ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml
+        # ctest cuts the output of a passing test to 1024 bytes, which would drop readings (next step).
+        run: ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml --test-output-size-passed 1048576
+      - name: Measured readings (KM_READING lines of the tests)
+        if: always()
+        continue-on-error: true
+        run: python scripts/print_readings.py build/ctest-results.xml ctest-results.xml
       - name: Aliasing figures in the job summary
         if: always()
         shell: bash
