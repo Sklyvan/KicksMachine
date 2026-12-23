@@ -35,7 +35,7 @@ constexpr double kWindowPower = 1.3; // of the Hann shape
 // through the notch of A, which trails it, and rings up a pole of A' that travels along (27 times
 // the input with this cap alone). Hence the two measures below. Known limit with them, measured:
 // 3.7 times the input for tones with up to tanh drive 4 that fall from 300 to 3000 Hz to 50 Hz at 4
-// to 40 octaves per second, shifts of -12 to +12; 6.7 times for driven tones that rise that fast.
+// to 40 octaves per second, shifts of -12 to +12; up to 7.9 times for driven tones that rise that fast (D-508).
 constexpr double kMaxGain = 7.0, kMaxGainLow = 2.0;
 constexpr double kMaxGainHz = 330.0; // kMaxGain from here up, 12 dB per octave down to kMaxGainLow
 // Peakiness: arithmetic over geometric mean of the power on the warped axis. Noise has 2 to 6 dB, saw
@@ -46,8 +46,8 @@ constexpr double kToneFromDb = 36.0, kToneToDb = 38.0, kToneMost = 0.98;
 // Motion: how much worse the model of kMotionFrames hops ago predicts the new spectrum than its own
 // model does. 0 dB for a steady sound, up to 1.4 for noise, 2 to 4 for a kick, 5 to 19 for sweeps.
 // It counts for more in a lone tone, and for less in the first frames of a sound, which are compared
-// with a flat model. Motion closes kMaxGain to 1, so that the old formant is still taken out, and
-// widens every resonance of A and A' with a shorter lag window, so that nothing can ring up.
+// with a flat model. Motion closes kMaxGain to 1 and widens every resonance of A and A' with a
+// shorter lag window, so that nothing can ring up. At full motion the block is close to a bypass.
 constexpr double kMotionFromDb = 2.8, kMotionToDb = 5.0, kMotionOnset = 0.45;
 constexpr double kMotionToneDb = 32.0, kMotionPerToneDb = 0.4;
 constexpr double kMotionLagWindowHz = 120.0;
