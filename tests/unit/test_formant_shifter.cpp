@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -424,6 +425,115 @@ TEST_CASE("FormantShifter: kick-like input stays finite and bounded, tail goes "
             CHECK(processesVowel(sr, st));
         }
     }
+}
+
+// ---- moving and out-of-band tones ----
+
+namespace {
+
+/// Exponential sweep from f0 to f1 at `octavesPerSecond`, then f1 held for 0.25 s, level 0.5: a sine
+/// or a tanh-driven sine (drive 4), sustained or decaying with a time constant of 0.1 s.
+std::vector<float> sweptTone(double sr, double f0, double f1, double octavesPerSecond, bool driven, bool decaying) {
+    const double glide = std::abs(std::log2(f1 / f0)) / octavesPerSecond, direction = f1 < f0 ? -1.0 : 1.0;
+    std::vector<float> x(samples(glide + 0.25, sr));
+    double phase = 0.0;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double v = driven ? std::tanh(4.0 * std::sin(phase)) / std::tanh(4.0) : std::sin(phase);
+        x[i] = static_cast<float>(0.5 * v * (decaying ? std::exp(-t / 0.1) : 1.0));
+        const double f = t < glide ? f0 * std::exp2(direction * octavesPerSecond * t) : f1;
+        phase = std::fmod(phase + 2.0 * std::numbers::pi * f / sr, 2.0 * std::numbers::pi);
+    }
+    return x;
+}
+
+/// The largest output peak over input peak of a group of cells.
+struct WorstGain {
+    double gain = 0.0;
+    std::string cell = "none";
+    int cells = 0, over = 0;
+
+    void add(double sr, float shift, const std::vector<float>& x, const std::string& name) {
+        const auto r = run(sr, shift, x);
+        const double g = allFinite(r.y) ? static_cast<double>(peakAbs(r.y)) / peakAbs(x) : 1e30;
+        ++cells;
+        if (g > kPeakGain) ++over;
+        if (g > gain) {
+            gain = g;
+            cell = name + ", shift " + std::to_string(static_cast<int>(shift)) + ", " + std::to_string(static_cast<int>(sr)) + " Hz";
+        }
+    }
+};
+
+std::string sweepName(double f0, double f1, double rate, bool driven, bool decaying) {
+    return std::to_string(static_cast<int>(f0)) + " to " + std::to_string(static_cast<int>(f1)) + " Hz at " +
+           std::to_string(static_cast<int>(rate)) + " oct/s, " + (driven ? "tanh" : "sine") + (decaying ? ", decaying" : ", sustained");
+}
+
+} // namespace
+
+namespace {
+
+/// The 48 kHz grid: log sweeps down to a held 50 Hz from five starts at four rates, and one upward.
+void sweepGrid(WorstGain& worst, bool decaying) {
+    for (const bool driven : {false, true}) {
+        const auto add = [&](double f0, double f1, double rate) {
+            const auto x = sweptTone(48000.0, f0, f1, rate, driven, decaying);
+            for (const float st : {-12.0f, -7.0f, -4.0f, -3.0f, 3.0f, 7.0f, 12.0f})
+                worst.add(48000.0, st, x, sweepName(f0, f1, rate, driven, decaying));
+        };
+        for (const double f0 : {300.0, 500.0, 800.0, 1500.0, 3000.0})
+            for (const double rate : {4.0, 10.0, 20.0, 40.0}) add(f0, 50.0, rate);
+        add(50.0, 800.0, 10.0);
+    }
+}
+
+void checkBounded(const char* group, const WorstGain& w) {
+    INFO(group << ": " << w.over << " of " << w.cells << " cells over " << kPeakGain << "x; worst " << w.gain << "x in " << w.cell);
+    CHECK(w.gain <= kPeakGain);
+}
+
+} // namespace
+
+TEST_CASE("FormantShifter: sweeps stay bounded while the envelope moves", "[formant]") {
+    WorstGain sweeps, tones;
+    sweepGrid(sweeps, false);
+    // Steady tones far from any formant: sine and square at a quarter of the rate, and Nyquist.
+    for (const double sr : {48000.0, 96000.0}) {
+        std::vector<float> sineQuarter(samples(0.5, sr)), squareQuarter(sineQuarter.size()), nyquist(sineQuarter.size());
+        for (std::size_t i = 0; i < sineQuarter.size(); ++i) {
+            constexpr float kQuarter[4] = {0.0f, 0.5f, 0.0f, -0.5f};
+            sineQuarter[i] = kQuarter[i % 4];
+            squareQuarter[i] = i % 4 < 2 ? 0.5f : -0.5f;
+            nyquist[i] = i % 2 == 0 ? 0.5f : -0.5f;
+        }
+        for (const float st : {-7.0f, -3.0f, 3.0f, 7.0f}) {
+            tones.add(sr, st, sineQuarter, "sine at sr/4");
+            tones.add(sr, st, squareQuarter, "square at sr/4");
+            tones.add(sr, st, nyquist, "Nyquist tone");
+        }
+    }
+    checkBounded("sustained sweeps at 48 kHz", sweeps);
+    checkBounded("steady out-of-band tones", tones);
+    CHECK(processesVowel(48000.0, -3.0f));
+    CHECK(processesVowel(48000.0, 3.0f));
+}
+
+TEST_CASE("FormantShifter: sweeps stay bounded while the envelope moves, decaying and at other rates", "[formant]") {
+    WorstGain sweeps, rates;
+    sweepGrid(sweeps, true);
+    for (const double sr : {44100.0, 96000.0, 192000.0}) {
+        for (const double f0 : {500.0, 800.0}) {
+            for (const double rate : {10.0, 20.0}) {
+                const auto x = sweptTone(sr, f0, 50.0, rate, false, false);
+                for (const float st : {-3.0f, 3.0f}) rates.add(sr, st, x, sweepName(f0, 50.0, rate, false, false));
+            }
+        }
+    }
+    checkBounded("decaying sweeps at 48 kHz", sweeps);
+    checkBounded("sustained sweeps at the other rates", rates);
+    CHECK(processesVowel(48000.0, -3.0f));
+    CHECK(processesVowel(48000.0, 3.0f));
 }
 
 namespace {
