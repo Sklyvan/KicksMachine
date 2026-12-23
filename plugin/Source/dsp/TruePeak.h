@@ -21,6 +21,10 @@
 //     output true peak, read by the 81-tap 4x meter, is therefore at or below the ceiling for any
 //     input, by construction. The stage is unity (bit-exact) wherever the first stage's output is
 //     already legal; input whose 4x peak is under the ceiling minus 0.15 dB passes bit-exact.
+//
+// The stages can run in two objects (D-452): processSmoothingOnly() in one and processVerificationOnly()
+// in another give the bits of process() in one. The live engine has a smoothing stage per note and one
+// verification stage on the sum.
 #include "dsp/Realtime.h"
 #include "dsp/Simd.h"
 
@@ -113,9 +117,15 @@ public:
     void process(float* data, std::size_t n) noexcept KM_REALTIME;
     /// In place, two channels sharing one (linked) gain.
     void processStereo(float* left, float* right, std::size_t n) noexcept KM_REALTIME;
-    /// Test hook (D-252): the verification stage alone, stage 1 bypassed. Its 4x bound holds for any
-    /// finite input by construction, so tests feed it inputs stage 1 never passes on. Output trails the
-    /// input by verificationLatencySamples(); mono only; do not mix with process() without reset().
+    /// The smoothing stage alone (D-452): the audible limiting, 0.15 dB under the ceiling. Its output can
+    /// leave 4x peaks over the ceiling, so a verification stage has to follow. Non-finite input counts
+    /// as 0. Output trails the input by smoothingLatencySamples(); mono only; do not mix with the other
+    /// entry points without reset(). maxGainReductionDb() then reads this stage's own reduction.
+    void processSmoothingOnly(float* data, std::size_t n) noexcept KM_REALTIME;
+    int smoothingLatencySamples() const noexcept { return latency1_; }
+    /// The verification stage alone, stage 1 bypassed (D-252, D-452). Its 4x bound holds for any finite
+    /// input by construction, also input stage 1 never passes on. Output trails the input by
+    /// verificationLatencySamples(); mono only; do not mix with the other entry points without reset().
     void processVerificationOnly(float* data, std::size_t n) noexcept KM_REALTIME;
     int verificationLatencySamples() const noexcept { return latency2_; }
 

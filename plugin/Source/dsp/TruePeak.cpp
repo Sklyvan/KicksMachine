@@ -547,6 +547,19 @@ void TruePeakLimiter::run(float* const* io, std::size_t n) noexcept KM_REALTIME 
     stage2<Channels>(io, n);
 }
 
+void TruePeakLimiter::processSmoothingOnly(float* data, std::size_t n) noexcept KM_REALTIME {
+    const ScopedNoDenormals noDenormals;
+    if (peaks_.empty()) return; // not prepared
+    for (std::size_t start = 0; start < n; start += peaks_.size()) {
+        const std::size_t m = std::min(peaks_.size(), n - start);
+        float* io[1] = {data + start};
+        stage1<1>(io, m);
+        std::copy_n(z_[0].begin(), m, data + start);
+        // process() reads the gains at the end of stage 2.
+        for (std::size_t i = 0; i < m; ++i) minGain_ = std::min(minGain_, g1_[i]);
+    }
+}
+
 void TruePeakLimiter::processVerificationOnly(float* data, std::size_t n) noexcept KM_REALTIME {
     const ScopedNoDenormals noDenormals;
     if (peaks_.empty()) return; // not prepared
