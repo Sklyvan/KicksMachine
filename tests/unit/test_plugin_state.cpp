@@ -349,6 +349,84 @@ TEST_CASE("a reopened set keeps its sound when the bundled preset is revised", "
     }
 }
 
+TEST_CASE("one revised host value is enough to be named as saved, a moved knob is not", "[p5-plg-004][engine]") {
+    const auto level = *reg().indexOf("tail.level");
+    for (const BundledPreset& bundled : bundledPresets()) {
+        INFO(bundled.id);
+        Preset revised;
+        REQUIRE(loadPreset(bundled.json, revised).ok);
+        const float old = quantise(reg()[level], revised.values.at(level));
+        const float changed = old > -10.0f ? old - 1.5f : old + 1.5f;
+        revised.values.setAt(level, changed);
+        const std::string text = savePreset(revised);
+        const BundledPreset next{bundled.id, text};
+        const PresetCatalog was(std::span(&bundled, 1)), later(std::span(&next, 1));
+
+        for (const bool moved : {false, true}) {
+            INFO("knobs moved " << moved);
+            Instance before(was);
+            REQUIRE(before.controller.loadPreset(bundled.id));
+            if (moved) {
+                before.set("macro1", 0.123f);
+                before.set("tail.level", changed); // by chance onto the revised value
+            }
+            CHECK_FALSE(before.controller.session().isOwnCopy());
+            const std::string saved = before.controller.save();
+            CHECK((saved.find("\"moved\"") != std::string::npos) == moved);
+
+            Instance same(was), after(later);
+            REQUIRE(same.controller.restore(saved).ok);
+            CHECK_FALSE(same.controller.session().isOwnCopy());
+            CHECK(same.controller.save() == saved);
+            REQUIRE(after.controller.restore(saved).ok);
+            CHECK(after.controller.session().isOwnCopy());
+            CHECK(after.controller.save() == saved);
+            CHECK(after.host[hostSlot("tail.level")].load() == (moved ? changed : old));
+            CHECK(hashOf(after.kicks()) == hashOf(before.kicks()));
+            // Saved by the later release it is still not that release's preset.
+            Instance again(later);
+            REQUIRE(again.controller.restore(after.controller.save()).ok);
+            CHECK(again.controller.session().isOwnCopy());
+
+            REQUIRE(after.controller.loadPreset(bundled.id));
+            CHECK_FALSE(after.controller.session().isOwnCopy());
+            CHECK(after.host[hostSlot("tail.level")].load() == changed);
+        }
+    }
+}
+
+TEST_CASE("odd entries under moved", "[p5-plg-004][engine]") {
+    Instance instance;
+    REQUIRE(instance.controller.loadPreset("raw_01"));
+    std::string saved = instance.controller.save();
+    REQUIRE(saved.substr(saved.size() - 3) == "\n}\n");
+    const std::string open = saved.substr(0, saved.size() - 3);
+    for (const char* moved : {"[1]", "3", "{\"no.such\": 1}", "{\"macro1\": \"x\"}"}) {
+        INFO(moved);
+        const auto result = instance.controller.restore(open + ", \"moved\": " + moved + "}");
+        CHECK(result.ok);
+        CHECK(result.warnings.size() == 1u);
+        CHECK(instance.controller.save() == saved);
+        CHECK_FALSE(instance.controller.session().isOwnCopy());
+    }
+    REQUIRE(instance.controller.restore(open + ", \"moved\": {\"macro1\": -1e300}}").ok);
+    CHECK(instance.controller.session().isOwnCopy());
+}
+
+TEST_CASE("a restore with the audio engine stopped is taken at once", "[p5-plg-004][engine]") {
+    Instance source;
+    REQUIRE(source.controller.loadPreset("raw_01"));
+    const std::string saved = source.controller.save();
+    Instance unprepared(shipped(), 0.0), stopped;
+    stopped.block(128, {noteAt(0)}); // no block follows
+    for (Instance* x : {&unprepared, &stopped}) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; ++i) REQUIRE(x->controller.restore(saved).ok);
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(900)); // one wait would be 1 s
+        CHECK(x->controller.save() == saved);
+    }
+}
+
 TEST_CASE("a preset this release does not have keeps its name and sound", "[p5-plg-004][engine]") {
     Instance before;
     REQUIRE(before.controller.loadPreset("raw_01"));
@@ -441,6 +519,7 @@ TEST_CASE("every committed state fixture loads", "[p5-plg-004][engine]") {
         if (result.version == 1) {
             CHECK(expected.size() == 208u);
             CHECK(instance.controller.session().current().id == kInitPresetId);
+            CHECK_FALSE(instance.controller.session().isOwnCopy()); // the list shows Init
             CHECK(state.preset.macros.count == 0);
             for (std::size_t i = 0; i < reg().size(); ++i)
                 if (!reg()[i].automatable) CHECK(state.preset.values.at(i) == quantise(reg()[i], reg()[i].def));

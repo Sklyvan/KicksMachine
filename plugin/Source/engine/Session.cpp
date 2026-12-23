@@ -31,11 +31,11 @@ bool sameCurves(const CurveSet& a, const CurveSet& b) {
     return true;
 }
 
-/// Equal but for the automatable values, which the user may have moved.
+/// Equal in all it says, values as they are played.
 bool samePreset(const Preset& a, const Preset& b) {
     const auto& registry = ParamRegistry::instance();
     for (std::size_t i = 0; i < registry.size(); ++i)
-        if (!registry[i].automatable && quantise(registry[i], a.values.at(i)) != quantise(registry[i], b.values.at(i)))
+        if (quantise(registry[i], a.values.at(i)) != quantise(registry[i], b.values.at(i)))
             return false;
     return a.meta == b.meta && sameMacros(a.macros, b.macros) && sameCurves(a.curves, b.curves);
 }
@@ -69,26 +69,29 @@ bool Session::setCurrent(std::string_view id) {
 }
 
 void Session::restore(const PluginState& state) {
+    Preset asLoaded = state.preset;
+    if (state.loaded)
+        for (const HostParam& p : hostParams()) asLoaded.values.setAt(p.index, state.loaded->at(p.index));
     const PresetEntry* entry = catalogue_->find(state.presetId);
-    if (entry != nullptr && samePreset(entry->preset, state.preset)) {
+    if (entry != nullptr && samePreset(entry->preset, asLoaded)) {
         current_ = entry;
         copy_.reset();
         return;
     }
     auto copy = std::make_shared<PresetEntry>();
     copy->id = state.presetId;
-    copy->preset = state.preset;
-    if (const StyleInfo* style = findStyle(state.preset.meta.style)) {
+    copy->preset = std::move(asLoaded);
+    if (const StyleInfo* style = findStyle(copy->preset.meta.style)) {
         copy->family = style->family;
         copy->styleName = style->name;
     }
-    copy->unverified = state.presetId != kInitPresetId && !state.preset.meta.verified;
+    copy->unverified = state.presetId != kInitPresetId && !copy->preset.meta.verified;
     copy_ = std::move(copy);
     current_ = copy_.get();
 }
 
 PluginState Session::state(const float* hostValues) const {
-    PluginState out{current_->id, current_->preset};
+    PluginState out{current_->id, current_->preset, current_->preset.values};
     for (const HostParam& p : hostParams()) out.preset.values.setAt(p.index, *hostValues++);
     return out;
 }

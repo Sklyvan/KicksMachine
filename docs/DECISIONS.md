@@ -2547,11 +2547,13 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Limit:** as for a preset load, a restore is refused, with nothing changed, when the audio thread stays in one block for over a second. The same holds for a load or restore made from inside the host's answer to a value of another one, and for one that waits over two seconds for another. A state keeps at most 64 tags, so what loads can always be saved and loaded again.
 
 ## D-543 A set keeps its preset when the bundled one changes (P5-PLG-004)
-- **Decision:** the values in the state are used, never those of the bundled preset with that id. When the bundled preset still has the same metadata, macros, curves and internal values, the drop-down selects it. Otherwise it shows the saved name with "(as saved)" and nothing is selected, so choosing the entry loads the revised preset.
-- **Limit:** a revision of automatable values only looks like knobs the user moved. The set still sounds as saved, but the entry is selected, and the revised preset is loaded only after choosing another one in between.
+- **Decision:** the values in the state are used, never those of the bundled preset with that id. When the bundled preset is still the same in every value, macro, curve and text, the drop-down selects it. Otherwise it shows the saved name with "(as saved)" and nothing is selected, so choosing the entry loads the revised preset.
+- **Moved knobs:** a macro or slider the user moved is no reason for "(as saved)": the entry stays selected after a knob move, in the running session and after reopening. To tell the two apart, the state keeps the preset's own value of each host parameter that was moved (`"moved"`, D-485 did not have it). The preset as it was loaded is compared with the bundled one, not the knobs as they stand.
+- **Not told apart:** a state without `"moved"` whose values differ, which only builds of this branch wrote, shows "(as saved)".
 
 ## D-544 Left out of the P5-PLG-004 change
-- **Open from the contract:** the loader fixes of D-486 (a warning per duplicated key, a macro entry that is not an object keeps its knob position, NaN in `validateMacros`), the separate probe modes `--state-save`, `--state-load` and `--state-render` with `test_state_probe.py` (the same checks run inside `--state-roundtrip` and `--editor`), the benchmarks `BM_StateLoad` and `BM_StateSave`, and all of P5-PAR-005 (its golden state and CI step belong to other agents).
+- **Open from the contract:** the loader fixes of D-486 (a warning per duplicated key, a macro entry that is not an object keeps its knob position, NaN in `validateMacros`), the separate probe modes `--state-save`, `--state-load` and `--state-render` with `test_state_probe.py` (the same checks run inside `--state-roundtrip` and `--editor`), and all of P5-PAR-005 (its golden state and CI step belong to other agents).
+- **Benchmarks:** `BM_StateSave` 0.53 ms and `BM_StateLoad` 0.36 ms for `raw_01` on a shared cloud VM, not the reference machine.
 - **Partly done for P5-PLG-005:** rate change, order of calls and use without an editor are tested against a fresh engine, bit for bit. The comparison with `ReferenceRenderer` at 96 kHz within the live tolerance is not written.
 
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)

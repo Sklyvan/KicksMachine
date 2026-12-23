@@ -770,12 +770,19 @@ void checkEditorFollowsRestore() {
     km::engine::PluginState revised;
     if (!km::engine::loadState({static_cast<const char*>(state.getData()), state.getSize()}, revised).ok)
         throw std::runtime_error("the engine does not read the plugin's state");
-    revised.preset.macros.macros[0].setName("Before");
+    // As if this release had changed one host value of the preset.
+    const auto level = km::engine::ParamRegistry::instance().indexOf("tail.level");
+    revised.preset.values.setAt(*level, revised.preset.values.at(*level) - 1.5f);
+    revised.loaded.reset();
     const std::string text = km::engine::saveState(revised);
 
     const Editor editor = openEditor(*processor);
     auto& select = control<juce::ComboBox>(*editor, "presetSelect");
     const juce::String listed = select.getText();
+    // A moved knob is not a changed preset, neither now nor after reopening.
+    processor->hostParameter(static_cast<std::size_t>(idsOf(*processor).indexOf("macro1"))).setValueNotifyingHost(0.12f);
+    restore(*processor, stateOf(*processor));
+    if (select.getText() != listed) throw std::runtime_error("a moved knob changes the name of the preset");
     processor->loadPreset(km::engine::kInitPresetId);
     restore(*processor, state);
     if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))

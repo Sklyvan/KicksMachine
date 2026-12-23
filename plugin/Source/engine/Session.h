@@ -34,13 +34,13 @@ public:
     /// Makes a preset the current one, after its plan was handed over. False (no change) for an unknown id.
     bool setCurrent(std::string_view id);
 
-    /// Makes the preset of a saved state the current one. It is the catalogue's entry when that one
-    /// still says the same about everything the host parameters do not hold, else a copy of its own.
+    /// Makes the preset of a saved state, as it was loaded, the current one. It is the catalogue's entry
+    /// when that one is still the same in everything, else a copy of its own.
     void restore(const PluginState& state);
     /// What to save. hostValues: plain values in hostParams() order.
     [[nodiscard]] PluginState state(const float* hostValues) const;
 
-    /// An entry of the catalogue, or the copy.
+    /// An entry of the catalogue, or the copy. Its values are those it was loaded with.
     [[nodiscard]] const PresetEntry& current() const noexcept { return *current_; }
     /// True for a preset the catalogue does not hold, or not like this.
     [[nodiscard]] bool isOwnCopy() const noexcept { return current_ == copy_.get(); }

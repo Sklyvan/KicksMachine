@@ -146,6 +146,7 @@ StateResult loadV1(std::string_view bytes, PluginState& out) {
     StateResult r;
     r.version = 1;
     PluginState state; // init
+    state.loaded = ParamValues{};
     const auto list = hostParams();
     const auto& registry = ParamRegistry::instance();
     std::vector<bool> seen(list.size(), false);
@@ -228,6 +229,23 @@ StateResult loadV2(std::string_view bytes, PluginState& out) {
         state.presetId.clear();
         r.warnings.push_back("malformed preset_id ignored");
     }
+    if (const Value* moved = root.get("moved"); moved != nullptr && moved->isObject()) {
+        const auto& registry = ParamRegistry::instance();
+        state.loaded = state.preset.values;
+        for (std::size_t i = 0; i < moved->size(); ++i) {
+            const auto index = registry.indexOf(std::string_view(moved->keyAt(i)));
+            const Value& v = moved->valueAt(i);
+            if (!index || !registry[*index].automatable || !v.isNumber()) {
+                r.warnings.push_back("unusable entry in \"moved\" ignored");
+                continue;
+            }
+            const ParamSpec& spec = registry[*index];
+            state.loaded->setAt(
+                *index, quantise(spec, static_cast<float>(std::clamp(v.asNumber(), double{spec.min}, double{spec.max}))));
+        }
+    } else if (moved != nullptr) {
+        r.warnings.push_back("\"moved\" is not an object; ignored");
+    }
     out = std::move(state);
     r.ok = true;
     return r;
@@ -243,6 +261,15 @@ std::string saveState(const PluginState& state) {
     root.set("state_version", kStateVersion);
     root.set("preset_id", state.presetId);
     root.set("preset", presetToJson(preset));
+    if (state.loaded) {
+        Value moved = Value::object();
+        for (const HostParam& p : hostParams()) {
+            const ParamSpec& spec = ParamRegistry::instance()[p.index];
+            if (const float own = quantise(spec, state.loaded->at(p.index)); own != preset.values.at(p.index))
+                moved.set(spec.key, Value::fromFloat(own));
+        }
+        if (moved.size() > 0) root.set("moved", std::move(moved));
+    }
     return json::write(root);
 }
 

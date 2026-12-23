@@ -5,6 +5,9 @@
 //   {"format": "kicksmachine.state", "state_version": 2, "preset_id": "zaag_01", "preset": {...}}
 // "preset" is what savePreset() writes: metadata, macros, every parameter, drawn curves. The state holds
 // the values themselves, so a set keeps its sound when a later release changes the bundled preset.
+// "moved" (after "preset", left out when empty) holds the preset's own value of every host parameter that
+// was moved since it was loaded: {"macro1": 0.5}. With it a preset the release has revised can be told from
+// one whose knobs the user moved (D-543).
 // Every parameter is on its display step, which is what the voice renders.
 //
 // Version 1 (D-461) holds the host parameters only: a JUCE binary XML block, read here without JUCE.
@@ -16,6 +19,7 @@
 #include "engine/PresetCatalog.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,6 +34,8 @@ inline constexpr std::size_t kMaxStateBytes = 1u << 20;
 struct PluginState {
     std::string presetId{kInitPresetId}; ///< of the bundled preset it began as; empty for none
     Preset preset;                       ///< as it is now, host parameters included
+    /// The values as the preset was loaded; only those of host parameters can differ. Nothing: no difference.
+    std::optional<ParamValues> loaded = std::nullopt;
 };
 
 struct StateResult {
