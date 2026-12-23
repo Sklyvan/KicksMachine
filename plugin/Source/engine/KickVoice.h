@@ -182,6 +182,28 @@ public:
     /// keeps the full +-24 range, and downwards live keeps it too.
     static constexpr double kMaxLiveRepitchUpSemitones = 12;
 
+    // Slots (D-452): the render cores one by one, for a caller that mixes the notes itself (KickEngine).
+    // A slot plays processTimbre()'s stream of its own note: no gain, crossfade or clamp. The caller
+    // chooses the slot, so nothing here takes a core another note uses. Do not mix with noteOn(),
+    // process() and processTimbre() without reset(). A slot index from kNumCores on does nothing.
+    // lengthSamples(), timbreBucket(), playbackGain() and the other queries follow the newest note.
+
+    /// Starts the note in this slot, on sample 0 of its stream; whatever it played stops at once.
+    void noteOnSlot(std::size_t slot, int midiNote, int velocity) noexcept KM_REALTIME;
+    /// The slot's next n samples (any n), zeros once its note has ended. prefetch: also do some of its
+    /// future repitch work, for blocks in which no other slot runs (output unchanged, D-084).
+    void processSlot(std::size_t slot, float* out, std::size_t n, bool prefetch) noexcept KM_REALTIME;
+    /// Ends the slot's note without a fade.
+    void releaseSlot(std::size_t slot) noexcept KM_REALTIME;
+    /// True until the slot's note has ended or was released.
+    [[nodiscard]] bool slotActive(std::size_t slot) const noexcept KM_REALTIME {
+        return slot < kNumCores && cores_[slot].active;
+    }
+    /// Velocity gain times master gain of the slot's note, for the caller to apply.
+    [[nodiscard]] float slotPlaybackGain(std::size_t slot) const noexcept KM_REALTIME {
+        return slot < kNumCores ? cores_[slot].playbackGain : 0.0f;
+    }
+
 private:
     using ClipChain = dsp::NonlinearStage<dsp::ShaperStage<dsp::shape::Tanh>>;
 

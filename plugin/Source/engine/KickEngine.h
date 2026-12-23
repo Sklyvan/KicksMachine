@@ -2,9 +2,21 @@
 // KickEngine: the JUCE-free facade between a host and the kick voice (features P5-PLG-001,
 // P5-PAR-001 and P5-PLG-002; D-421, D-422, D-423). The plugin glue only converts and copies.
 //
-// Signal: KickVoice at the Live quality, then dsp::TruePeakLimiter at -0.1 dBTP as the last stage.
-// The voice primes its own latency away, so the reported latency is the limiter's alone (75 samples
-// at 48 kHz), constant for a sample rate.
+// Signal (D-452, docs/contracts/limiter-per-note.md). The two stages of dsp::TruePeakLimiter are split:
+//  - Per note, in one of three players: the note's timbre (KickVoice slot, Live quality) times
+//    max(gain, 1), clamped to the voice's safety ceiling (D-454), through the player's own smoothing
+//    stage, times min(gain, 1), times the declick weight (D-235). The stage is reset at every note-on,
+//    so a limited kick does not depend on the kicks before it, and a gain below one scales the limited
+//    kick, as it will scale a cached one.
+//  - On the sum of the players: one verification stage at -0.1 dBTP, always in the path, reset only by
+//    a note that finds the engine idle.
+// A note enters the mix one smoothing latency after its note-on (36 samples at 48 kHz); the crossfade
+// runs from there. The voice primes its own latency away, so the reported latency is that of both
+// stages (75 samples at 48 kHz), constant for a sample rate.
+//
+// Players: a note takes a free one. With none free it takes the one that will be quietest when it
+// enters the mix. What that player still holds in its smoothing stage plays on, on a ramp that
+// reaches zero as the new note enters (D-455): no step, no wait, no allocation.
 //
 // Threads: the constructor, prepare(), publish() and latencySamples() run off the audio thread
 // (prepare() never while processBlock() runs; publish() at any time, from any thread). processBlock(),
@@ -20,17 +32,20 @@
 //
 // Block size: the output does not depend on how the host cuts the stream. The end of a kick is looked
 // for on a 32-sample grid counted from the last note-on, so the idle point is the same sample for every
-// block size. When idle, the output is exactly zero and neither the voice nor the limiter runs.
+// block size. When idle, the output is exactly zero and neither the voice nor a limiter stage runs.
+// Everything else that happens between two samples (a note enters, a fade ends) is counted in samples.
 
 #include "dsp/Realtime.h"
 #include "dsp/TruePeak.h"
 #include "engine/KickVoice.h"
+#include "engine/ParamRegistry.h"
 #include "engine/ParamValues.h"
 #include "engine/Preset.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace km::engine {
 
@@ -56,7 +71,7 @@ public:
     bool prepare(double sampleRate, int maxBlock);
     /// Hands over internal parameters, macros and curves; taken at the start of the next block.
     void publish(const EngineSnapshot& snapshot) { handoff_.publish(snapshot); }
-    /// The limiter's; 0 before the first prepare() and after a failed one.
+    /// Both limiter stages; 0 before the first prepare() and after a failed one.
     [[nodiscard]] int latencySamples() const noexcept { return latency_; }
 
     /// Writes numSamples samples to mono. hostValues: hostParams().size() plain values in that order.
@@ -72,28 +87,89 @@ public:
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return voice_.subBlocksRendered(); }
     [[nodiscard]] std::uint64_t setParamsCalls() const noexcept { return setParamsCalls_; }
     [[nodiscard]] std::uint64_t droppedNoteOns() const noexcept { return droppedNoteOns_; }
-    [[nodiscard]] double maxGainReductionDb() const noexcept { return limiter_.maxGainReductionDb(); }
+    /// Largest gain reduction in dB (positive) since reset() or since a note found the engine idle: the
+    /// most a heard note's smoothing stage took off, plus the most the stage on the sum did.
+    [[nodiscard]] double maxGainReductionDb() const noexcept;
 
 private:
     enum class State : std::uint8_t {
         Idle,     ///< zeros, no work
-        Sounding, ///< the voice renders
-        Flushing, ///< the voice has ended, the limiter's delay line runs out
+        Sounding, ///< a source renders
+        Flushing, ///< every source has ended, the limiter stages' delay lines run out
     };
     struct Note {
         std::size_t offset = 0;
         std::uint8_t note = 0, velocity = 0;
     };
 
+    static constexpr std::size_t kNumPlayers = KickVoice::kNumCores; ///< player i plays voice slot i
+    static constexpr std::size_t kGrid = KickVoice::kSubBlock; ///< activity is read on this grid (D-460)
+    static constexpr std::size_t kChunk = 128; ///< most samples mixed in one go (the limiter stage likes long runs)
+
+    /// Where a player is in its life, and its declick weight (D-235): Steady 1; In (k + 1) / (len + 1)
+    /// for sample k; Out start x (1 - that). Everything the choice of a player to take needs to look
+    /// ahead, so it is a value of its own.
+    struct PlayerState {
+        enum class Phase : std::uint8_t { Free, Waiting, In, Steady, Out } phase = Phase::Free;
+        std::size_t wait = 0;    ///< Waiting: samples until the note enters the mix
+        std::size_t pos = 0, len = 1; ///< In, Out: position and length; len is the note's own until it fades out
+        float start = 1.0f;      ///< Out: the weight it turned around from
+        std::size_t drain = 0;   ///< source ended: samples until the smoothing stage holds only zeros; 0: not ended
+
+        [[nodiscard]] bool inMix() const noexcept KM_REALTIME { return phase != Phase::Free && phase != Phase::Waiting; }
+        /// Weight of the last sample mixed (what a fade turns around from), 0 outside the mix.
+        [[nodiscard]] float weight() const noexcept KM_REALTIME;
+        /// Samples until the phase changes; no limit for a steady note.
+        [[nodiscard]] std::size_t untilChange() const noexcept KM_REALTIME;
+        /// Moves on by n <= untilChange() samples. A note whose wait is over stays Waiting with wait 0.
+        void advance(std::size_t n) noexcept KM_REALTIME;
+    };
+    using PlayerStates = std::array<PlayerState, kNumPlayers>;
+
+    struct Player {
+        dsp::TruePeakLimiter smoothing; ///< stage 1 only, reset at note-on
+        float up = 1.0f, down = 1.0f;   ///< max(gain, 1) before the stage, min(gain, 1) after it
+        float last = 0.0f;              ///< the stage's latest input sample
+        std::vector<float> tail;        ///< the end of a note this player was taken from (D-455)
+        std::size_t tailLeft = 0;       ///< its last samples still to be mixed
+    };
+
+    // The source of a player: the only code that knows it is a voice slot. P4-CCH-003 adds another.
+    void startSource(std::size_t p, const Note& note) noexcept KM_REALTIME;
+    [[nodiscard]] float sourceGain(std::size_t p) const noexcept KM_REALTIME { return voice_.slotPlaybackGain(p); }
+    [[nodiscard]] bool sourceActive(std::size_t p) const noexcept KM_REALTIME { return voice_.slotActive(p); }
+    [[nodiscard]] bool anySourceActive() const noexcept KM_REALTIME;
+    void readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME;
+    void endSource(std::size_t p) noexcept KM_REALTIME { voice_.releaseSlot(p); }
+
+    /// The note waiting at p enters the mix: every other note in it fades out over p's fade length.
+    static void enterMix(PlayerStates& states, std::size_t p) noexcept KM_REALTIME;
+    /// A player for a note that starts now: a free one, else the one to take (contract rule 4).
+    [[nodiscard]] std::size_t choosePlayer() const noexcept KM_REALTIME;
+    /// Cuts p's note short: what is left of it goes to its tail (D-455).
+    void takePlayer(std::size_t p) noexcept KM_REALTIME;
+    void freePlayer(std::size_t p) noexcept KM_REALTIME;
+    /// Writes the sum of the players' next samples to out, at most n <= kChunk and never past a grid
+    /// point at which every source has ended; returns how many. No player state may change inside n samples.
+    std::size_t mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
+
     void updateValues(const float* hostValues) noexcept KM_REALTIME;
     /// Fills notes_ with the block's note-ons in offset order; returns how many.
     std::size_t collectNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples) noexcept KM_REALTIME;
     void startNote(const Note& note) noexcept KM_REALTIME;
-    /// Renders n samples: voice, limiter and the change to idle.
+    /// Renders n samples: players, the stage on the sum and the change to idle.
     void render(float* out, std::size_t n) noexcept KM_REALTIME;
 
     KickVoice voice_;
-    dsp::TruePeakLimiter limiter_;
+    std::array<Player, kNumPlayers> players_;
+    PlayerStates playerStates_{};
+    dsp::TruePeakLimiter verification_; ///< stage 2 only, on the sum
+    std::array<float, kChunk> chunk_{}; ///< one player's samples
+    std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
+    std::size_t declick_ = 1;    ///< fade length in samples for the next note
+    std::size_t declickIndex_ = 0; ///< registry index of voice.declickMs
+    const ParamSpec* declickSpec_ = nullptr; ///< its entry, looked up off the audio thread
+    double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
     PresetHandoff handoff_;
     [[maybe_unused]] RenderExecutor* executor_ = nullptr; ///< no worker in wave 1 (D-413)
 
@@ -108,9 +184,10 @@ private:
 
     std::array<Note, kMaxNoteOnsPerBlock> notes_{};
     double bpm_ = 120.0;
+    double sampleRate_ = 48000.0;
     State state_ = State::Idle;
     std::size_t gridPos_ = 0;  ///< samples since the last note-on, modulo KickVoice::kSubBlock
-    std::size_t flushLeft_ = 0; ///< Flushing: samples until the limiter holds only zeros
+    std::size_t flushLeft_ = 0; ///< Flushing: samples until both stages hold only zeros
     int latency_ = 0;
     bool prepared_ = false;
     std::uint64_t setParamsCalls_ = 0;

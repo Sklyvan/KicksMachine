@@ -783,4 +783,32 @@ void KickVoice::process(float* out, std::size_t n) noexcept KM_REALTIME {
     for (std::size_t k = 0; k < n; ++k) out[k] = std::clamp(out[k], -kSafetyCeiling, kSafetyCeiling);
 }
 
+// ---- Slots (D-452) ----
+
+void KickVoice::noteOnSlot(std::size_t slot, int midiNote, int velocity) noexcept KM_REALTIME {
+    if (slot >= kNumCores) return;
+    const dsp::ScopedNoDenormals noDenormals; // the latency priming renders sub-blocks
+    cur_ = slot;
+    cores_[slot].fade = Core::Fade::Steady;
+    startCore(cores_[slot], midiNote, velocity);
+}
+
+void KickVoice::processSlot(std::size_t slot, float* out, std::size_t n, bool prefetch) noexcept KM_REALTIME {
+    if (slot >= kNumCores) {
+        std::fill_n(out, n, 0.0f);
+        return;
+    }
+    const dsp::ScopedNoDenormals noDenormals;
+    Core& c = cores_[slot];
+    renderCore(c, out, n);
+    c.emitted = c.emitted || n > 0;
+    if (prefetch) prefetchCore(c, n);
+}
+
+void KickVoice::releaseSlot(std::size_t slot) noexcept KM_REALTIME {
+    if (slot >= kNumCores) return;
+    cores_[slot].active = false;
+    cores_[slot].pendingLen = cores_[slot].pendingPos = kSubBlock; // nothing rendered ahead is left
+}
+
 } // namespace km::engine
