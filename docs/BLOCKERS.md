@@ -246,9 +246,21 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - Separately, the phaser's near-5 Hz resonance is a P3 phaser defect worth fixing at its cause (a steeper loop high-pass or a high-pass at its output), whatever is chosen above.
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
-## OPEN P4-ENG-001 (the reference golden waits for the evaluator, KM_DSP_VERSION 7)
-- **What fails until then:** ctest fast, 2 of 800: "the reference render golden compares through the shared harness" and "the reference render of the default preset matches its golden file". Both fail on case 3 of `reference_renderer_default.json` only (heavy graph, ceiling -1 dBTP), worst sample difference 0.0335 against 0.0005.
-- **Cause:** that graph has a phaser, and the phaser changed on purpose (D-444). With the loop corner put back to 1 Hz both cases pass. `layer_graph_default_voice.json` still matches.
+## OPEN P4-ENG-001 (two golden files wait for the evaluator, KM_DSP_VERSION 7)
+- **What fails until then, after the merge of main 8d2e076:** ctest fast, exactly 4 of 815, and the version gate:
+
+| Test or gate | File | Reason |
+|---|---|---|
+| "the golden record carries the DSP version of this build" | `dsp_version.json` | it records version 6, the build is 7 |
+| "the DSP fingerprint matches the golden record" | `dsp_version.json` | all 15 renders move, by 0.045 to 0.110 against 5e-4; no table moves |
+| "the reference render golden compares through the shared harness" | `reference_renderer_default.json` | case 3 only (heavy graph, ceiling -1 dBTP): 0.0335 against 5e-4 |
+| "the reference render of the default preset matches its golden file" | `reference_renderer_default.json` | the same case 3 |
+| `scripts/check_dsp_version.py --base origin/main` exits 1 (`scripts/test.ps1` and CI) | `dsp_version.json` | version 6 in the record, 7 in `CMakeLists.txt` |
+
+- **Cause: the phaser change of D-444 and the bump, nothing else.** Every kick of the record has the phaser on (bus, mix 0.3); their disperser has 16 stages, so the live cap never applies. Bit-exact comparison with an unmodified build of main 8d2e076 (Linux clang, 15 renders each):
+  - this branch with the phaser switched off in the kicks: 15 of 15 equal main;
+  - this branch with only the phaser put back (1 Hz corner, no output flush): 15 of 15 equal main, and with version 6 all four tests pass.
+- **What the evaluator regenerates (D-009, `docs/DSP_VERSION.md`):** `reference_renderer_default.json` first, then `dsp_version.json`, which also holds the hash of the first; both Windows tags are required. `layer_graph_default_voice.json`, `param_schema_*` and `tolerances.json` stay as they are.
 - **Why it is not fixed here:** only the evaluator may change an existing golden file (D-009, D-447). The local stop hook stays red on this branch until it does.
 
 ## ACCEPTED LIMITATION P4-ENG-001 live voice DC after the bus clipper (D-453)
