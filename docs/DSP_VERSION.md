@@ -13,8 +13,7 @@ D-370, D-009 (golden files are evaluator-only once they exist).
 - `render_cli --dsp-version` prints the number of that binary (CI smoke step).
 - `tests/golden/dsp_version.json` is the golden record (protected). It holds:
   - `dsp_version`, equal to the CMake number;
-  - `golden_files`: every other `tests/golden/*.json` with render hashes and the FNV-1a hash of its
-    bytes (CRLF read as LF);
+  - `golden_files`: every other `tests/golden/*.json` with render hashes and the FNV-1a hash of its bytes (CRLF read as LF);
   - `tables`: the hash of every generated coefficient table (`HalfbandCoeffs.h`, `BlepTables.h`,
     `TanhTables.h`, `WaveshaperTables.h`, `BandLimitCoeffs.h`, `BusBandLimitCoeffs.h`); exact everywhere;
   - `renders`: 15 renders of 0.5 s kicks, a hash per platform tag (exact) and every 64th sample
@@ -35,14 +34,14 @@ only invalidates caches. Not a bump: the parameter schema version (its own const
 tests, docs, kicklab's `FEATURE_VERSION`. A fix that moves only renders with values between display steps, which
 no key or golden file can hold, does not raise the version (D-495).
 
-A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at their
-defaults, so changing one fails the fingerprint case although output for identical parameters is unchanged. That
-fails closed: bump (it only invalidates caches).
+A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at
+their defaults, so changing one fails the fingerprint case although output for identical parameters
+is unchanged. That fails closed: bump (it only invalidates caches).
 
-`tests/unit/test_dsp_version.cpp` (`km_tests "[p1-eng-011]"`) helps, one way only: when the case "the DSP
-fingerprint matches the golden record" fails, the sound changed and you must bump. When it passes, the change
-may still move sound the fingerprint does not render (see "Residual gap" below): a change to any of those needs
-a bump by hand. A passing case is never a reason to skip a bump.
+`tests/unit/test_dsp_version.cpp` (`km_tests "[p1-eng-011]"`) helps, one way only: when the case "the
+DSP fingerprint matches the golden record" fails, the sound changed and you must bump. When it
+passes, the change may still move sound the fingerprint does not render (see "Residual gap" below):
+a change to any of those needs a bump by hand. A passing case is never a reason to skip a bump.
 
 ## Procedure (in the same PR as the change)
 1. Raise `set(KM_DSP_VERSION N)` in `CMakeLists.txt` by one. If `main` took your number meanwhile,
