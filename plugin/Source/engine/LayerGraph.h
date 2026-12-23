@@ -76,7 +76,10 @@ struct GraphBlock {
     /// norm of its biquad, the largest over kBoundRates. Flanger, phaser, disperser: envelopes
     /// fitted to the measured L1 norm with a margin. Resonator and reverbs: kUnboundedLevel (no
     /// finite bound is claimed). Ring modulator: 1. Shaper groups that run are bounded by the
-    /// segment walk instead. 1 for an inactive block.
+    /// segment walk instead. 1 for an inactive block. Rounded up when narrowed to float, so it is
+    /// never below the double bound (D-445). A disperser's bound here is for the requested stages
+    /// (Reference), and the layout rule is judged with it; a live graph takes its segment tiers and
+    /// output bound from its own copy at the stages it runs, on the chain described here (D-446).
     float bound = 1.0f;
 
     friend bool operator==(const GraphBlock&, const GraphBlock&) = default;
@@ -98,6 +101,11 @@ enum GraphWarning : std::uint32_t {
     /// (BRIEF 6.2): a Live render runs the segment at IIR 8x and its aliasing may exceed the Live
     /// gate (D-254 round 2). Reference renders are unaffected.
     kWarnLiveQualityReduced = 1u << 0,
+    /// An enabled disperser asks for more than dsp::AllpassDisperser::kMaxLiveStages (32) stages: a
+    /// live render (Eco, Live, LiveHq) runs 32, a Reference render all of them (BRIEF 6.1, D-415).
+    /// The layout rule stays on the requested stages: kIssueLayoutRejected can drop shaper passes
+    /// that a request for 32 stages keeps, in every quality (D-446).
+    kWarnLiveStagesReduced = 1u << 1,
 };
 
 /// Level the walk carries after a block with no finite peak bound (resonator, reverbs): far above
@@ -133,6 +141,27 @@ struct GraphDesc {
 /// Pure function of the snapshot: the enabled blocks of each
 /// route, sorted by (position, stable ID), capped, validated. No allocation, no locks, no I/O.
 [[nodiscard]] GraphDesc describeGraph(const ParamValues& values, const CurveSet& curves) noexcept KM_REALTIME;
+
+/// Bell bounds of the last snapshots a describeGraph caller passed (D-417, D-445). A bell's bound is
+/// a function of four fields (type, frequency, gain, Q) and costs a walk over eleven sample rates;
+/// everything else in a description is cheap. Caller owned, no heap, trivially copyable: a copy is an
+/// independent cache. A default constructed cache is empty.
+struct BellBoundCache {
+    std::uint32_t lastEvaluated = 0; ///< bit b: the last describeGraph call evaluated bell b's bound
+    std::uint32_t valid = 0;         ///< bit b: entry b holds a bound
+    struct Entry {
+        std::int32_t type = 0;
+        std::uint32_t freq = 0, gain = 0, q = 0; ///< bits of the floats: an exact key
+        float bound = 1.0f;                      ///< GraphBlock::bound, already rounded up
+    };
+    std::array<Entry, pid::kNumEqBells> entries{};
+};
+
+/// The same result as the pure overload, bit for bit, with the bounds of unchanged bells taken from
+/// the cache. A bell that is off or of a reserved type is neither evaluated nor stored. Allocation
+/// free on every call, the first included.
+[[nodiscard]] GraphDesc describeGraph(const ParamValues& values, const CurveSet& curves,
+                                      BellBoundCache& cache) noexcept KM_REALTIME;
 
 struct GraphLoadResult {
     bool ok = false;

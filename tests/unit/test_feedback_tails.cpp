@@ -355,11 +355,11 @@ namespace {
 /// Tail floor of the D-051 flush, seen through the guarded process(): with FTZ/DAZ on (the guard
 /// of D-154 / D-189) the hardware only clears values below about 1.2e-38, so without the flush
 /// a tail decays through every value down there; with it, the states are multiples of about
-/// 8.1e-28 (2^-90) and the tail rests on a limit cycle or on zero. Validated per flush site by
-/// mutation (D-189 table): with the flushes, the smallest non-zero tail sample over the settings
-/// below is 1.3e-29 (comb) and 1.6e-29 (phaser); each single flush removed leaves at least
-/// hundreds of samples below 1e-30 in the rows that pin it (the Thiran hand-over state: the
-/// dedicated test below).
+/// 8.1e-28 (2^-90) and the tail rests on a limit cycle or on zero. With the flushes, the smallest
+/// non-zero tail sample over the settings below is 1.3e-29 (comb) and 8.1e-28 (phaser, whose
+/// output is flushed too, D-444). Validated by mutation: each single comb flush removed leaves at
+/// least hundreds of samples below 1e-30 in the rows that pin it (the Thiran hand-over state: the
+/// dedicated test below). These rows no longer pin the phaser's state flushes (see the test).
 constexpr float kTailFloor = 1.0e-30f;
 
 struct TailFloor {
@@ -384,7 +384,7 @@ TEST_CASE("Feedback tails: comb and phaser rest on the flush floor while the gua
     // D-189 keeps the D-051 flush next to the guard. The guard alone hides subnormals, so the
     // FTZ-off checks above pass without the flush; this one does not: a 0.1 s burst, 12 s of
     // decay through process() (which holds the guard), and no non-zero tail sample under
-    // kTailFloor. Every flush site has rows that fail without it (D-189 mutation table):
+    // kTailFloor. What the rows pin, by mutation:
     // - Comb at a whole-sample delay (400: Thiran and Lagrange weights 0 and 1), static and
     //   modulated: its output is an exact sum of flushed states. Pins the delay-line write `w` of
     //   process() and of processModulated(). The Thiran state is not read there (a = 0).
@@ -393,12 +393,12 @@ TEST_CASE("Feedback tails: comb and phaser rest on the flush floor while the gua
     //   (Lagrange weights -1/16, 9/16, 9/16, -1/16: grid 2^-94). Pins the Thiran state `y1` of
     //   process(): without its flush the all-pass state rings down through the floor at x(-0.25)
     //   per sample whenever the line empties.
-    // - Phaser at 300 Hz: resonance 0 pins the stage states `st[k]`. At 8 and 12 kHz with
-    //   resonance the stage coefficient is small, so the stages do not stall on the grid and the
-    //   loop high-pass state `hs` (a 1 Hz integrator) is the last thing in the loop: without its
-    //   flush it decays through the floor for seconds. At 300 Hz the stages stall at a few grid
-    //   steps and hide it. (At 8 and 12 kHz without resonance the tail drops straight to zero, so
-    //   those rows would not reach the floor region.)
+    // - Phaser: the output is flushed as well as the states (D-444), so it is 0 or at least about
+    //   8.1e-28 whatever the states do, and these rows pass with the stage state flush or the loop
+    //   high-pass state flush removed. Those two are pinned by "phaser: states and output rest on
+    //   the flush grid at every setting" in test_live_renderer_probes.cpp. What the rows here pin
+    //   is the output flush: without it the row at 300 Hz, resonance 0.9, 12 stages nearly cancels
+    //   to under kTailFloor (smallest 5.4e-32).
     constexpr std::size_t kBurst = 4800, kLen = 12 * 48000, kBlk = 256;
     auto burst = [] {
         auto x = noise(kLen, 1.0f, 5u);

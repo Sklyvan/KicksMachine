@@ -2344,6 +2344,78 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
 
+## D-440 No high-pass after the bus clipper (P4-ENG-001, D-416 step 4)
+- **Decision:** the stop rule of D-416 applies before implementation. The only variant that met the DC rule (third order, 15 Hz, windowed) needs 4.9 to 5.8 dB of trim against the 3 dB limit, and lifts the sustained body of all six presets by 9 to 75 percent. All six presets pass the DC rule without it (at most 0.558 x the limit, uptempo_01 at note 36, on the evaluator's grid of 288 cases; the first figure here, 0.41, came from a narrower grid). The phaser fix, the disperser cap and the bell bound cache go ahead; the feature stays `passes: false` for Joan to decide (decided: D-453). Work that depends on it is built and merged on merit (D-410). Revert: take step 3 with a trim above 3 dB.
+
+## D-441 Bus ceiling clause (P4-ENG-001 row 1)
+- **Decision:** the ceiling is gated on content slower than the decimator's band. Clipped wide-band onsets exceed it on main (up to 1.52 x live, +3.2 dBTP) because the decimator removes the harmonics above the base band; the limiter of D-421 bounds them. The overshoot is reported per entry.
+
+## D-442 Phaser gate (P4-ENG-001 row 5)
+- **Decision:** the undefined 0.02 becomes the DC rule on the voice and the bound of D-058 on the loop response below 15 Hz. Both fail on main (4.31 x the limit; 18.2 against 10).
+
+## D-443 Strict live DC tests wait for their own feature
+- **Decision:** the strict case, the check against `[!shouldfail]` and the saw tail case (up to 62 x the limit on main without a flanger, 71 x with positive flanger feedback) are kept on branch `tests/p4-live-dc-strict`. The combinations join the list of known failures, so nothing is hidden. A fix that keeps flat tops (a bias before the clipper) needs its own feature.
+
+## D-444 Phaser loop corner 6 Hz, and a flushed output (P4-ENG-001 row 5)
+- **Decision:** `Phaser::kFeedbackHighPassHz` goes from 1 to 6 Hz, and the phaser's output is flushed like its states. The earlier reason for 1 Hz (it "takes the DC peak out") was wrong: the filter removes the peak at DC only and moves the resonance to about sqrt(fc fb / (2 N)).
+- **What 6 Hz does (corrected in review round 1):** it moves that low peak up and lowers it. It does not remove it: 18.2 at 6.5 Hz becomes 9.7 at 15.9 Hz at the `effects_all_on` settings. The 9.1 "below 15 Hz" is only the skirt of that peak at 15 Hz, and so are the 15 Hz readings from 5.5 Hz up.
+- **Measured (48 kHz).** Peak: largest response below the first notch at 12 stages, 1 kHz, r 0.95, mix 0.8, from the closed form of the block (checked against its impulse response to 0.001 dB). Bound for the 15 Hz reading: 10. Voice: DC of `effects_all_on` with the bus clipper off, times the limit, Live, with the 32-stage disperser cap in place. Shifts are against 1 Hz: the lowest designed peak at the fixture (268 Hz), and at the legacy cell of 16 stages, 300 Hz, r 0.98 (60 Hz).
+
+| Corner Hz | Low peak | Up to 15 Hz | Voice F1 / A1 / C2 / G2 | Worst note 24 to 60 | 268 Hz peak | 60 Hz peak |
+|---|---|---|---|---|---|---|
+| 1 | 18.2 at 6.5 Hz | 18.2 | 4.61 / 1.74 / 0.22 / 1.56 | 5.26 | 0 | 0 |
+| 2 | 15.4 at 9.2 Hz | 15.4 | 4.11 / 1.06 / 1.85 / 0.45 | 4.42 | +1 cent, 0.00 dB | +5 cents, -0.17 dB |
+| 3 | 13.4 at 11.3 Hz | 13.4 | 0.80 / 0.52 / 0.64 / 0.16 | 1.11 | +2, -0.01 | +9, -0.45 |
+| 4 | 11.8 at 13.0 Hz | 11.8 | 0.14 / 0.59 / 0.56 / 0.04 | 0.66 | +3, -0.02 | +14, -0.83 |
+| 5 | 10.6 at 14.5 Hz | 10.6 | 0.11 / 0.64 / 0.56 / 0.14 | 0.64 | +4, -0.03 | +18, -1.28 |
+| 5.5 | 10.1 at 15.2 Hz | 10.1 | 0.19 / 0.66 / 0.56 / 0.17 | 0.66 | +5, -0.03 | +21, -1.53 |
+| **6** | **9.7 at 15.9 Hz** | **9.1** | **0.25 / 0.67 / 0.56 / 0.20** | **0.67** | **+5, -0.04** | **+23, -1.80** |
+| 7 | 8.9 at 17.1 Hz | 7.0 | 0.33 / 0.69 / 0.57 / 0.24 | 0.69 | +6, -0.06 | +27, -2.36 |
+| 8 | 8.2 at 18.3 Hz | 5.4 | 0.38 / 0.70 / 0.59 / 0.27 | 0.70 | +7, -0.07 | +32, -2.97 |
+| 10 | 7.2 at 20.4 Hz | 3.7 | 0.44 / 0.71 / 0.62 / 0.31 | 0.72 | +10, -0.11 | +41, -4.24 |
+
+- **Cost at kick fundamentals (48 kHz):** at a break of about 1 kHz and up with high resonance the low peak now lies on the fundamentals of low kicks, and the gain there changes a lot. Level of the low peak and gain in dB at C1 / F1 / A1 / C2:
+
+| Setting | 1 Hz | 5 Hz | 6 Hz | 7 Hz |
+|---|---|---|---|---|
+| 12 stages, 1 kHz, r 0.95, mix 0.8 | 18.2 at 6.5 Hz; +3.4 / +0.7 / -1.6 / -3.3 | 10.6 at 14.5 Hz; +4.9 / +1.4 / -1.1 / -3.0 | 9.7 at 15.9 Hz; +5.3 / +1.6 / -1.0 / -2.9 | 8.9 at 17.1 Hz; +5.7 / +1.8 / -0.9 / -2.8 |
+| 12 stages, 4 kHz, r 0.95, mix 0.8 | 21.1 at 13.2 Hz; +16.6 / +13.6 / +11.3 / +9.7 | 17.5 at 29.5 Hz; +23.7 / +17.4 / +13.6 / +11.2 | 16.7 at 32.3 Hz; +24.5 / +18.6 / +14.2 / +11.7 | 16.1 at 34.9 Hz; +23.6 / +19.9 / +14.9 / +12.1 |
+| 4 stages, 1 kHz, r 0.95, mix 0.8 | 20.7 at 11.3 Hz; +13.7 / +10.8 / +8.6 / +6.9 | 16.2 at 25.3 Hz; +19.1 / +13.5 / +10.2 / +8.0 | 15.4 at 27.7 Hz; +20.8 / +14.3 / +10.6 / +8.3 | 14.6 at 29.9 Hz; +22.2 / +15.1 / +11.1 / +8.6 |
+| 8 stages, 5 kHz, r 0.98, mix 1 | 46.5 at 18.1 Hz; +22.8 / +19.0 / +16.4 / +14.6 | 36.4 at 40.4 Hz; +24.6 / +29.5 / +21.8 / +18.0 | 34.6 at 44.3 Hz; +21.2 / +30.7 / +23.7 / +19.1 | 32.9 at 47.8 Hz; +18.8 / +27.9 / +25.9 / +20.2 |
+| 6 stages, 1 kHz, r 0.7, mix 1 (registry defaults) | 3.3 at 9.7 Hz; +7.4 / +5.8 / +4.4 / +3.2 | 3.1 at 21.7 Hz; +8.7 / +6.8 / +5.1 / +3.7 | 3.1 at 23.7 Hz; +8.9 / +7.1 / +5.3 / +3.9 | 3.1 at 25.6 Hz; +9.1 / +7.3 / +5.4 / +4.0 |
+
+  With a break of 8 kHz (the block takes it, the registry stops at 5 kHz), 8 stages, r 0.98, mix 1: C1 +29.1 to +18.1 dB, A1 +21.6 to +31.3 dB.
+- **Why 6 stays:** over 4050 settings inside the registry range (every count from 2 to 16 stages; 18 breaks from 100 Hz to 5 kHz, evenly spaced in log frequency; r 0.5, 0.7, 0.9, 0.95 and 0.98; mix 0.5, 0.8 and 1; each at the 25 notes C1 to C3) the gain moves against 1 Hz by 1.59 dB RMS at 5 Hz, 1.77 at 5.6, 1.88 at 6, 2.02 at 6.5 and 2.14 at 7. A lower corner is a little better on this measure, but row 5 (a bound of 10 up to 15 Hz) passes from 5.56 Hz only, and the true peak at the fixture is under 10 from 5.64 Hz only. The lowest usable corner would save 0.1 dB RMS and leave under 1 percent of margin; 6 Hz leaves 3 percent on the peak. Largest single changes at 6 Hz: +12.6 and -17.5 dB, both at C1 with r 0.98. No corner from 5 to 7 Hz avoids the cost.
+- **Cost near a 20 Hz break:** the resonances there sit at or below the corner and are damped: 16 stages, r 0.98: 20 Hz peak +26 cents and -9.0 dB, 30 Hz about -5 dB at a 30 Hz break; 6 stages, r 0.98: 11.7 Hz peak +118 cents and -13.8 dB, 35 Hz +46 cents and -4.3 dB. The notches do not move at any setting (D-164). No committed preset turns the phaser on.
+- **Open question (orchestrator, Joan):** is a low phaser peak at 28 to 60 Hz acceptable for breaks of 1 kHz and up at high resonance? It can thicken a low kick or make single notes boom. The listening item is in `docs/LISTENING_TODO.md`. If it is not acceptable, the corner cannot fix it: it needs another loop filter, as its own feature.
+- **Orchestrator ruling (2026-12-23):** accepted for the usable-plugin milestone at 6 Hz. No committed preset turns the phaser on and the notches do not move. Joan has not judged it: the listening item stays open, and it must be heard before a preset uses the phaser with a break of 1 kHz or more at high resonance. If it is not acceptable, another loop filter is a feature of its own.
+- **Output flush:** with a corner of 5 to 7 Hz the P3 case "Feedback tails: comb and phaser rest on the flush floor" can fail (300 Hz, r 0.9, 12 stages at 6 Hz: 3 samples, smallest 5.4e-32). No state flush is missing: the states rest on multiples of 2^-90, but the output is their sum with coefficients off that grid, so a limit cycle can nearly cancel to any value. Over 256 settings (48 and 96 kHz, two seeds) 5 to 10 did so at every corner tried from 5 to 7 Hz, so another corner would only pass by luck. The output is flushed, as the disperser's is (D-175): 0 or at least 8.1e-28. It changes nothing above about 1.7e-13. The flush would hide a missing state flush from that P3 case, so a new case pins the states directly; it fails for each of the three flushes removed.
+- **Level bound:** the 10.8 / (1 - r) of `GraphBlock::bound` still holds (worst measured L1 (1 - r) 9.78, unchanged).
+- **Revert:** 1.0, and row 5 fails again.
+
+## D-445 Bell bound cache, round-up and a cheaper bound (P4-ENG-001 row 9, D-417)
+- **Decision:** `describeGraph` has a second overload with a caller-owned `BellBoundCache`; `KickVoice` owns one. The key is the type and the bits of frequency, gain and Q, per bell. Bells that are off or of a reserved type are neither evaluated nor stored, so a bell changed while off is evaluated when it comes back. `reset()` and `prepare()` keep the cache: it holds values of a pure function.
+- **Round-up:** every `GraphBlock::bound` is rounded up when narrowed to float, in both overloads. On 400000 random bells the result is exactly main's double bound rounded up.
+- **Budget:** a first call misses the cache for every bell, so the bound itself had to get cheaper without changing a value: the 32 head samples of the eleven rates run side by side. `configure()` reuses the segment walks it already has, and clears only the part of an alignment line that can be read before it is written.
+
+## D-446 Everything live judges the disperser stages that run (P4-ENG-001 row 8, D-415)
+- **Decision:** the cap sits in one function, used by the block, its level bound and the hold and latency path (a disperser adds to neither). `describeGraph` does not know the quality: its bound is for the requested stages, which is what Reference runs. A live `LayerGraph` replaces it in its own copy with the bound of at most 32 stages, so segment tiers and the bus clipper's level are those of the kick that plays: above 32 stages a live kick is bit-identical to the 32-stage kick, provided the layout rule keeps the same shaper passes for both counts.
+- **Exception (corrected in review round 1):** the layout rule is judged in the description, at the requested count. Where its limit falls between the two bounds, it drops passes (`kIssueLayoutRejected`) that a request for 32 stages keeps, and the live kick is the 32-stage kick with the passes that are left. Example: disperser at 128 stages and mix 0.05 before two tanh passes on the punch, +1.5 to +4.5 dB of drive: one pass runs instead of two, and the live kick differs from the 32-stage one by up to 0.19 at +3 dB and 0.33 at +4.5 dB. It is not rare: with two tanh passes it happens at some drive for mix 0.01 to 0.12 at a punch level of 0 dB, 0.09 to 0.63 at -12 dB and 0.43 to 1 at -24 dB, and from 33 stages on. Accepted, because live and Reference must run the same chain; a probe case pins it.
+- **Consequence:** the layout rule and `kWarnLiveQualityReduced` stay on the requested count, so live and Reference keep the same chain and the warning can be cautious for live. `effects_all_on` asks for 64 stages, so its live and Reference renders now differ by design; P4-ENG-002 must gate or exclude it.
+
+## D-447 KM_DSP_VERSION 6 to 7 (P4-ENG-001)
+- **What moved and why:** the phaser changes in every quality (loop corner 1 to 6 Hz and a flushed output, D-444), and dispersers above 32 stages change at the live qualities (D-415, D-446). Nothing else moves sound.
+- **Measured on the corpus:** of the 25 entries (3 notes, 44.1 and 48 kHz, four qualities, 600 renders against main 9550e2a) only `effects_all_on` changes; every other render is bit-identical.
+- **Golden files that move:** `dsp_version.json` (the version and all 15 renders, each with a phaser on; no table) and `reference_renderer_default.json` (case 3 only, the heavy graph with a phaser, by up to 0.034). With the phaser off, or put back as it was, all 15 renders of the record equal main 8d2e076 bit for bit. The evaluator regenerates both (D-009, `docs/DSP_VERSION.md`). `layer_graph_default_voice.json` does not move. The tests that fail until then are listed in BLOCKERS "OPEN P4-ENG-001".
+- **Mutant list:** the output flush changed the source line of the `phaser` mutant in `scripts/dsp_version_mutants.py`, so its search text follows; the mutation (wet path x 0.999) is the same and still moves all 15 renders.
+
+## D-448 Reference golden for KM_DSP_VERSION 7 (evaluator, P4-ENG-001; model D-280)
+- **Decision:** the evaluator regenerated `reference_renderer_default.json` with its documented case "regenerate the reference renderer golden file" (`KM_REGEN_REFERENCE_GOLDEN`, D-255). The generating build was a mingw cross-build run under wine with Microsoft's UCRT maths. No tolerance changed.
+- **Why that build may write the file (the evaluator's checks):** the same setup regenerates main's committed file byte for byte, and its renders match Windows clang on 15 of 15 kicks of the DSP version record.
+- **What moved:** the case "heavy graph, ceiling -1 dBTP" only, hash 5644187696e83410 to e3bc8e675620f8dd, by up to 0.034, caused by the phaser alone (D-444, D-447). The other three cases, and every length and latency, are unchanged.
+- **The record:** `dsp_version.json` was then rebuilt for version 7 in CI (D-450); the MSVC and clang hashes are equal on all 15 renders.
+- **Revert:** the previous files together with a revert of D-444 and `KM_DSP_VERSION` 6.
+
 ## D-460 Where a kick ends in the engine facade
 - **Decision:** `KickEngine` reads the voice's activity only on a 32-sample grid counted from the last note-on, then feeds the limiter its own latency in zeros and goes idle. A note that finds the engine idle resets the limiter, one just before does not, so the idle point has to be the same sample for every host block size. Pinned by `test_engine_break_it.cpp`, also after a retrigger or a reset in the middle of a kick. Revert: read the activity per host block (a note 75 to 140 samples after a cut-off kick then depends on the block size).
 
@@ -2461,6 +2533,17 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-489 pluginval settings (P5-PLG-010)
 - **Decision:** strictness 10 on Windows with GUI tests on, a fixed seed, rates up to 192 kHz and blocks of 32 to 2048. The macOS half is read from `main`.
 
+## D-453 Live DC limitation accepted for now (Joan, 2026-12-23)
+- **Joan's decision** (2026-12-23, 07:42 UTC, given in the orchestrator session and passed on by the orchestrator): "Accept the DC offset limitation for now". It answers the question D-440 left open.
+- **What the project derives from it (the orchestrator's reading, not Joan's words):**
+  - No high-pass after the bus clipper (D-440 stands).
+  - The combinations on the known-failure lists (21, 126 and 12) stay listed and guarded, so a fix of any of them is noticed. They do not block P4-ENG-001; the evaluator judges every other row and decides the flip.
+  - All six presets meet the DC rule.
+  - The strict tests stay on branch `tests/p4-live-dc-strict` for a later feature of its own, for example a bias ahead of the clipper (D-443).
+  - Accepted for the usable-plugin milestone, not for good.
+- **Not covered:** the phaser's low peak on kick fundamentals (D-444) is a separate question and still open.
+- **Revert:** step 3 of the contract with a trim above 3 dB.
+
 ## D-452 One smoothing stage per note, one verification stage on the sum
 - **Decision:** the live path becomes: timbre times max(gain, 1), the note's own smoothing stage, times min(gain, 1), declick weight, sum, one shared verification stage. Amends D-421 ("limiter last" becomes "verification stage last") and D-460 (every note resets its own smoothing stage), closes the open point of D-470. The latency stays 75 samples at 48 kHz, equal for a hit and a miss. Contract: `docs/contracts/limiter-per-note.md`, its own PR before P4-CCH-003.
 - **Measured:** hit and miss agree within 0.06 dB where today's order is 0.67 to 2.70 dB apart; from the first sample after the fade every hit of a roll has the bits of the first; in 731,472 overlaps of non-extreme states the verification stage never acted. About 0.3 us more per 128-sample block.
@@ -2512,6 +2595,72 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Accepted:** a rate less than half a mHz outside the D-257 bounds is refused although its key word is that of the bound. Nothing is stored for a refused render, so no stale hit follows; a test pins it. The `[slow]` per-parameter case is not in the TSan job (30 to 40 s natively, each thread owns its renderer).
 - **Fast and slow cases:** the fast suite keeps the smallest set of states that still catches each of the three defects (each was planted to prove it), so that the fast `[p4-cch-001]` cases stay inside the 5 s of the contract. The full corpus versions are `[slow]`, which CI runs. For contract row 3 the fast case checks the key of every Float parameter and renders every fourth; the `[slow]` case renders all of them.
 - **Revert:** restore the raw reads; the `[product]` cases of `test_cache_key.cpp` fail.
+
+## D-500 Dependency rule for the formant features
+- **Decision:** P3-DSP-013 is evaluated on merit when its only open item is that P3-DSP-012 is not flipped yet (D-153, D-405). P1-DSP-009 passes, so P3-DSP-012 needs no exception.
+- **Revert:** evaluate strictly in dependency order.
+
+## D-501 Reference formant shifter: LPC envelope warp with a minimum-phase filter (P3-DSP-012)
+- **Decision:** `dsp::FormantShifter` estimates the LPC envelope P(f) per analysis frame, warps its frequency axis (P'(f) = P(f / r), r = 2^(st/12)), refits an all-pole model to P' by Levinson (stable by construction) and filters the signal with (g'/g) A(z) / A'(z).
+- **Alternatives:** STFT magnitude multiplication (rejected: pre-echo and smearing before a kick's onset, latency of a full FFT); moving LPC roots (rejected: root finding and pairing jump between frames).
+- **Why:** the filter is causal and minimum phase, so nothing sounds before the punch, and pitch and harmonics stay where they are.
+- **Revert:** remove `FormantShifter.*`, its tests and bench entries. Nothing uses it yet.
+
+## D-502 Reference formant shifter: latency, grid, bypass and budget (P3-DSP-012)
+- **Decision:** the only latency is the look-ahead of the analysis window, constant per sample rate, at most 10.7 ms and at most 2048 samples at 192 kHz (`LayerGraph::kMaxAlign` is 4096). Coefficients move on a sample grid counted from `reset()`. Mix 0 and settled shift 0 return the delayed input bit for bit. Budget: 15 ms for a 2 s kick at 48 kHz, 10 percent of the 150 ms reference render.
+- **Limit of the budget row:** its kick is silent after 0.35 s, and silence skips the filter. Two seconds of a sustained saw cost 22 ms and a bypassed kick 3.2 ms at 48 kHz; `BM_FormantShifter2s` reports both without a gate. Bypass skips the analysis and the output chain, not the input chain, whose history the filter is entered with.
+- **Revert:** with D-501.
+
+## D-503 The frozen live formant tolerance lives in the test file
+- **Decision:** `kFrozenEnvelopeDistanceDb` is a constant in `tests/unit/test_live_formant.cpp`, fixed before any implementation existed and frozen under rule 8.
+- **Why:** the golden folder is evaluator-owned (D-009, D-286). The evaluator may mirror the value there.
+
+## D-504 Live formant approximation: tracked moving resonances (P3-DSP-013)
+- **Decision:** `dsp::LiveFormant` runs a decimated causal low-order LPC analysis, tracks up to 3 formants, and gives each a TPT state-variable section that cancels the input's peak at f and resonates at r f, with unity gain at DC. Latency 0.
+- **Alternatives:** running the reference method with a lower order (BRIEF 6.1 asks for moving resonant band-passes); fixed band-passes without tracking (cannot follow the input's formants).
+- **Gain bound (review round 1):** the first version reached 17.8x the input: a sweep or a lone line met a restore bell whose cancel bell had taken nothing out. No bell exceeds 24 dB now, and what a restore bell adds is held to 1.1 times the RMS level its cancel bell removes (12 ms average) and to 1.3 times its held peak (every sample). Both are ratios of two levels of the same signal, so the output scales with the input above -180 dBFS. It works like a limiter relative to the signal's own level (instant attack on the peak, 4 ms release), and at downward shifts the RMS part is active most of the time, not a rare safety net. The review found no new harmonics, no intermodulation of two tones and no aliasing from it (-114 dB), so no oversampling. Worst measured: 3.2x the input peak within 12 semitones (160 random sweeps of the test) and 2.5x at 24 on driven sweeps, tones with noise, a tone after formant noise and double kicks; 3.6x and 3.8x on hostile signals (polarity flips, square bursts, level steps, a kick after noise).
+- **Alternatives for the bound:** a lower bell cap alone (rejected: 20 dB still gave 3.75x and cost 0.5 dB of accuracy on the high vowel); a fast average only (rejected: it follows the pitch pulses and makes sidebands, a soft vowel at 55 Hz went from 3.3 to 5.7 dB at +3); a hold per tick only (rejected: up to 4.3x, the bound acted a tick too late).
+- **Known limit, kicks:** with formants at 500 and 1500 Hz a distorted kick lands 2.2 to 4.9 dB from the reference (dry 2.7 to 5.3 dB) and is closer than dry at -12, -7, -4, +3, +7 and +12 semitones. With a single wide formant at 1500 Hz that holds for 3 of the 6 shifts, with a vowel or a hard punch for 1 of 6, and the hard punch ends up to 2.1 dB farther than dry (+7 semitones, 3.0 against 0.9 dB), because the reference stays near dry there. The equivalence tolerance has to deal with that when the blocks are wired in. The adversarial test row passes with exactly the 20 of 26 cells it needs. A kick without formants stays almost dry and ends up to 0.17 dB farther than dry.
+- **Known limit, onset:** the first 14 to 16 ms after a reset or after silence stay dry (the change passes -20 dB after 16 to 21 ms), so the tok of a kick is not shifted.
+- **Known limit, steady vowels:** the tracks move once per hop, which leaves lines 125 Hz beside the harmonics, usually 31 to 41 dB and at worst 26 dB below the strongest one.
+- **Known limit, low formants and low voices:** formants below 169 Hz are ignored, with full effect from 256 Hz. A soft vowel at 55 Hz is hardly shifted: 3.3 to 6.0 dB from the reference, and at +3 semitones farther than dry (3.3 against 2.2 dB).
+- **Revert:** remove `LiveFormant.*`, its tests and bench entries. Nothing uses it yet.
+
+## D-505 Live formant metric, signals and budget (P3-DSP-013)
+- **Decision:** RMS difference of 1/6-octave band levels (80 Hz to 10 kHz, mean removed, bands more than 50 dB down ignored) to the reference output, below 4.0 dB for 5 signals at +3 and -4 semitones and always closer than the dry input. CPU: p99 of a 128-sample block below 26.67 us at 48 kHz.
+- **Why:** bands wider than the harmonic spacing compare envelopes, not fine structure; gain is a separate control.
+
+## D-506 Reference formant test definitions (P3-DSP-012)
+- **Decision:** synthetic fixtures and estimators in `tests/FormantFixtures.h` with a 0.15 semitone self-check. Bounds: peak gain 4.0x (8.0x at +-24 semitones), spurious energy on a steady low sine -50 dB, formant bandwidth 0.5x to 2x, click ratio 1.5, convergence 1e-3 after 250 ms, tail below 1e-8 after 0.5 s, DC drift 1e-4. Set before measuring.
+- **Clarified while writing the tests (thresholds unchanged, no implementation existed):**
+  1. The harmonic peak estimator fits F1 and F2 together. A single two-pole fit reads an ideal shifter 0.65 semitones off at -12 semitones and the dry `saw_a_55` 0.242 semitones off, so it could not meet its own self-check.
+  2. The noise of the DC row repeats every second. Free-running noise alone moves its one-second means by 1.1e-3, above the 1e-4 limit, before any processing.
+  3. The level-step row runs at -7, +3 and +12 semitones. An ideal shifter at -12 reaches 8.0x the quiet peak 50 ms after the step, because the lowered formants ring longer; at -7 it reaches 1.46x.
+  4. The kick of the P3-DSP-013 distance metric retriggers every 0.4 s; a single burst leaves only a 50 Hz tail in the measured part.
+
+## D-507 Live formant adversarial bounds (P3-DSP-013)
+- **Decision:** outside the frozen gate, 26 cells (larger shifts and a kick): closer to the reference than dry in at least 20, never farther by more than 2.0 dB. Worst block 53.3 us, tracked formants within 2 semitones, mean at DC within 1e-3. Set before measuring.
+
+## D-508 Reference formant shifter: warped axis, valley filling, gain cap and motion (P3-DSP-012)
+- **Decision:** the LPC models of D-501 live on a frequency-warped axis (polynomials of order 36 in a first-order allpass, warping chosen per sample rate). After the first fit, two passes fill the valleys below the model and fit again. The noise floor is 1e-2 of the mean emphasised power. The warped envelope is capped at 17 dB above the original one, falling to 6 dB at low frequencies.
+- **Motion and lone tones (review round 1):** the cap bounds a frozen filter only. The notch of A trails a sweeping tone, the tone leaks through and rings up a pole of A' that travels along: 27.3x the input for 800 to 50 Hz at 10 octaves per second and -3 semitones, where every frozen filter stays at 4 to 6.5x. Two measures, both ratios, so the block stays linear in level for a given frame. (1) Motion: how much worse the model of four hops ago predicts the new spectrum than its own model. From 2.8 to 5 dB it closes the cap to 1 and shortens the lag window, which widens A and A'. (2) Peakiness of the spectrum: above 36 to 38 dB (one steady tone, also at a quarter of the rate and at Nyquist, where a peak is narrower than the warped grid) the filter is blended with an identity, to 98 percent.
+- **Filter state is double:** the allpass chains run with a pole near z = 1 (warping 0.72 at 48 kHz, 0.92 at 192 kHz) and A and A' nearly cancel in deep notches, so rounding noise of float state would come out with the gain of 1 / A'. Input, output and the look-ahead are float.
+- **Alternatives:** plain LPC (rejected: order 128 at 48 kHz still missed the -12 semitone rows, and the order grows with the rate); a floor of 1e-5 to 1e-4 (rejected: a tone that sweeps into its own moved peak came out at up to 19x); fading the whole shift with motion (rejected: a kick with formant bells cannot be told from a driven sweep by its peakiness and lost its shift); LPC prediction gain as the tone measure (rejected: 13.7 dB for a soft vowel, 12 to 16 dB for sweeps); running both allpass chains in one loop (no gain in CPU).
+- **Why:** the LPC of a saw leans towards its strongest harmonics, a kick is nearly one sweeping tone, and the analysis has to resolve a formant 18 Hz wide at 400 Hz inside 15 ms of CPU.
+- **Known limit, gain:** measured by the evaluation within 12 semitones: up to 5.79x the input peak for falling tones and 11.9x for rising ones, so the 4x of the tests holds for their grid, not for every sweep. On the grid: at most 3.7x for sines and tanh drive 4 tones falling from 300 to 3000 Hz to 50 Hz at 4 to 40 octaves per second, sustained or decaying, -12 to +12 semitones, 44.1 to 192 kHz; 3.9x for a square at a quarter of the rate. Cells the round 2 review found outside that grid: 4.36x for a random falling kick (from 2159 Hz, -12 semitones), 5.09x for a sine falling from 6 kHz in 1 s at -1. Rising driven tones exceed 4x from about +1.5 semitones (4.5x at 7 octaves per second; 7.9x for 41 to 5326 Hz at 43 octaves per second, drive 8, +10); do not route risers through the block without a ceiling. At +24 semitones a square at 40 Hz reaches 6.4x (bound there 8x).
+- **Known limit, shift:** where the pitch of a kick falls fast (motion reads 1, the first 120 ms of a 1200 to 50 Hz kick) the block is close to a bypass: about -0.1 to -0.4 dB at the old formant where an ideal shifter gives -7 dB, and nothing added at the new place. A driven 50 Hz tail has only odd harmonics, 100 Hz apart, so the shift is weak there too (-0.9 dB at the new place at -3 semitones, ideal +6.0). On a driven kick with formants the block therefore does little; on noise-like material (gated reverb, bursts of 60 ms and longer) it works as specified. Listening item and wiring note logged.
+- **Validity range:** the 0.5 semitone accuracy holds for the acceptance signals, not for harmonic vowels in general: at +3 semitones and 48 kHz, 75 of 144 held-out harmonic vowel cells of the evaluation miss it. In the review, held-out saw sources missed it at f0 of 125 to 150 Hz (up to 1.2 semitones at -12), where the model follows the harmonics, and so did noise formants at 300 Hz (up to 1.26 semitones).
+- **Known limit, DC:** coefficients step every sub-block (0.8 ms) and the gain at 0 Hz moves with them, so a DC offset of 0.5 gets steps of up to 0.021 (+12 semitones) or 0.004 (+3 and -3) where a sound starts on it. Remove DC before the block if that matters.
+- **Revert:** with D-501.
+
+## D-509 Formant blocks after the evaluation: huge input, and where the raw worst block gates (P3-DSP-012, P3-DSP-013)
+- **Decision, huge input:** the analysis of `FormantShifter` hears at most 2^126 (8.5e37). Above that 1 / peak is no normal float, flushes to 0, and the NaN model stayed in the filter state: one sample of 8.6e37 left the output NaN until `reset()` or a long silence. The audio path keeps the sample, the bypass still copies it bit for bit, and a result beyond the range of a float becomes the largest float. Everything the block handled before keeps its bits (384 renders at four rates, input up to 8.4e37). The filters then ring out: 1.1 to 1.5 s after one sample, as after 8.4e37 before, up to 1.7 s after 0.3 s of the largest float, and until then the output can reach the largest float. `LiveFormant` counts input above 1e12 as 0, has no NaN latch and needed no change.
+- **Known limit, live track order:** after input near 1e12, and after an ordinary pause of 100 ms, the tracks of `LiveFormant` can come back in other slots. The gain bounds act in slot order, so the settled output differs from an undisturbed run until `reset()`: by 3.6e-4 at +3 semitones, 9.8e-3 at -4, 2.3e-2 at +7, at worst 0.46 at a peak of 1.64 (noise, 96 kHz, -8.5). The envelope is within 0.34 dB in the cells of the test only; the worst change seen after a pause is 0.75 dB (a_110, 96 kHz, 100 ms pause, +12 semitones). An order that does not depend on history changes the output and is a separate decision.
+- **Alternative, huge input:** count it as 0, as `LiveFormant` does (rejected here: it changes the bypass, which has to be bit for bit).
+- **Decision, timing:** the p99 row and the filtered row (costliest block index, minimum of 5 runs, below 26.67 us) gate everywhere. The raw worst block keeps its limit of 53.3 us and gates on the reference machine only; elsewhere it prints its reading.
+- **Why:** on an idle shared machine it exceeded the limit in 1 of 15 runs, from the scheduler. The filtered row is tighter and does not see that.
+- **How a machine is told apart:** no ctest timing test did so (they only relax in instrumented builds). The raw row reuses the switch of `km_bench` (D-140, `bench/BenchGate.h`): `KM_BENCH_REPORT_ONLY=1` marks a machine that is not the reference machine. Unset, it gates as before. The ctest steps of `ci.yml` and `release.yml` set it, on those steps only, so the raw row reports only on the CI runners (`tests/scripts/test_ci_report_only.py`). Nothing else in the ctest suite reads it, and those workflows do not build `km_bench`.
+- **Revert:** the clamp and `toFloatRange()` in `FormantShifter.cpp`; `gateRawWorst` in `test_live_formant.cpp`.
 
 ## D-454 The per-note limiter stage keeps the voice's safety clamp
 - **Decision:** the input of a note's smoothing stage is clamped to the safety ceiling of 16, as the voice output is today. Without it an existing facade case fails for `eq_stack_extreme` above unity gain. Cost: the verification stage on the sum then never acted in any probed state, so a source check guards that it is called. Amends the contract of D-452. Revert: remove the clamp and rebuild that case's oracle.

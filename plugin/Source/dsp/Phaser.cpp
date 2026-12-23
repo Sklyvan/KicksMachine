@@ -105,7 +105,8 @@ void Phaser::process(float* data, std::size_t n) noexcept {
         // the chain phase is an odd multiple of -pi, whatever the resonance and the loop
         // high-pass do to u. Mix 0 is the input untouched, mix 1 the chain output.
         const float m = mix_.next();
-        data[i] = (1.0f - m) * (x + 2.0f * m * (u - x)) + m * v;
+        // Flushed: the sum of on-grid states with off-grid coefficients can nearly cancel (D-444).
+        data[i] = flushDenormal((1.0f - m) * (x + 2.0f * m * (u - x)) + m * v);
     }
     hpS_ = hs;
 }
