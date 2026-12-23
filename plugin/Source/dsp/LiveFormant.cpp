@@ -19,6 +19,7 @@ constexpr double kCutoff = 0.46, kGridTop = 0.44; // of the decimated rate
 constexpr double kWindowSeconds = 0.040, kWindowFallSeconds = 0.005;
 constexpr double kLagWindowHz = 60.0;
 constexpr double kNoiseFloor = 1e-4;        // white-noise correction, -40 dB
+constexpr float kTonalDb = 30.0f, kTonalFadeDb = 6.0f; // prediction gain above which formants fade out
 constexpr double kDampPitch = 40.0; // bell fit, in units of one grid point's weight
 constexpr double kPriorGain = 0.03;
 constexpr double kPriorQ = 15.0;
@@ -131,6 +132,7 @@ void LiveFormant::reset() noexcept {
     std::fill(frame_.begin(), frame_.end(), 0.0f);
     inputAt_ = historyAt_ = inTick_ = tick_ = 0;
     frameLive_ = false;
+    formantLike_ = 0.0f;
     corr_.fill(0.0);
     polyCorr_.fill(0.0f);
     level_.fill(0.0f);
@@ -162,12 +164,17 @@ int LiveFormant::formantCount() const noexcept {
 
 float LiveFormant::formantHz(int index) const noexcept {
     if (index < 0 || index >= formantCount()) return 0.0f;
-    std::array<float, kMaxFormants> pitch{};
-    int count = 0;
-    for (const Track& t : tracks_)
-        if (t.matched) pitch[static_cast<std::size_t>(count++)] = t.goal.pitch;
-    std::sort(pitch.begin(), pitch.begin() + count);
-    return fastmath::exp2(pitch[static_cast<std::size_t>(index)]);
+    // The index-th lowest: the matched track with exactly `index` matched tracks below it (ties by slot).
+    for (std::size_t i = 0; i < tracks_.size(); ++i) {
+        if (!tracks_[i].matched) continue;
+        int below = 0;
+        for (std::size_t j = 0; j < tracks_.size(); ++j) {
+            const float a = tracks_[j].goal.pitch, b = tracks_[i].goal.pitch;
+            if (tracks_[j].matched && (a < b || (a == b && j < i))) ++below;
+        }
+        if (below == index) return fastmath::exp2(tracks_[i].goal.pitch);
+    }
+    return 0.0f;
 }
 
 // ---- audio path ----
@@ -352,6 +359,11 @@ void LiveFormant::solveLpc() noexcept {
         a = next;
         error *= 1.0 - k * k;
     }
+    // Speech-like and noise envelopes predict by up to about 21 dB; a few spectral lines (a sine, the
+    // tail of a kick) by 30 dB and more. Lines are not formants: moving bells fitted to them would
+    // only change their level.
+    const float predictionDb = 3.01029996f * fastmath::log2(static_cast<float>(r[0] / error));
+    formantLike_ = std::clamp((kTonalDb - predictionDb) / kTonalFadeDb, 0.0f, 1.0f);
     for (std::size_t k = 0; k <= kOrder; ++k) {
         double sum = 0.0;
         for (std::size_t i = 0; i + k <= kOrder; ++i) sum += a[i] * a[i + k];
@@ -492,7 +504,7 @@ void LiveFormant::track() noexcept {
     // A peak near the fundamental of a kick is its fundamental, not a formant: fade it out smoothly.
     const std::size_t count = frameLive_ ? static_cast<std::size_t>(peakCount_) : 0;
     for (std::size_t p = 0; p < count; ++p) {
-        peaks_[p].gain *= std::clamp((peaks_[p].pitch - kFadeInPitch) / kFadeInOctaves, 0.0f, 1.0f);
+        peaks_[p].gain *= formantLike_ * std::clamp((peaks_[p].pitch - kFadeInPitch) / kFadeInOctaves, 0.0f, 1.0f);
         taken[p] = peaks_[p].gain < kDropGainDb;
     }
     // Nearest pairs first.

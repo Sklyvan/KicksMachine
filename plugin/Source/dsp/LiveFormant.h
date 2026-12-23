@@ -110,6 +110,7 @@ private:
     int inTick_ = 0;  // samples into the current tick
     int tick_ = 0;    // tick of the hop
     bool frameLive_ = false;
+    float formantLike_ = 0.0f; // 1 for a formant spectrum, 0 for spectral lines
     std::array<double, kOrder + 1> corr_{};
     std::array<double, kOrder + 1> lagWindow_{};
     std::array<float, kOrder + 1> polyCorr_{};
