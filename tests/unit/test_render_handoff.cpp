@@ -1485,6 +1485,7 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
         double firstCpu = 0.0, lastCpu = 0.0;
         Clock::time_point firstWall{}, lastWall{};
         std::uint64_t calls = 0;
+        double longestGapMs = 0.0; // between two calls
         double wallMs() const { return std::chrono::duration<double, std::milli>(lastWall - firstWall).count(); }
         double share() const { return (lastCpu - firstCpu) / wallMs(); }
     };
@@ -1503,8 +1504,12 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
         const auto record = [&window](TestClient& client, Window& w) {
             client.job = [&window, &w]() -> CachedRender* {
                 if (window.load()) {
+                    const auto now = Clock::now();
+                    if (w.calls > 0)
+                        w.longestGapMs = std::max(
+                            w.longestGapMs, std::chrono::duration<double, std::milli>(now - w.lastWall).count());
                     w.lastCpu = km::bench::threadCpuMs();
-                    w.lastWall = Clock::now();
+                    w.lastWall = now;
                     if (w.calls++ == 0) {
                         w.firstCpu = w.lastCpu;
                         w.firstWall = w.lastWall;
@@ -1536,7 +1541,10 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
 #if defined(_WIN32)
         CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
 #endif
-        INFO("calls " << worker.calls << ", window " << worker.wallMs() << " ms");
+        // The control tells a slow worker from a system that ends every timed wait late (D-457).
+        INFO("calls " << worker.calls << ", window " << worker.wallMs() << " ms, longest gap " << worker.longestGapMs
+                      << " ms; bare 10 ms sleeper: calls " << control.calls << ", window " << control.wallMs()
+                      << " ms, longest gap " << control.longestGapMs << " ms");
         REQUIRE(worker.wallMs() >= 1900.0); // it still polls after two idle seconds
         REQUIRE(worker.calls >= 40u);
         REQUIRE(control.wallMs() >= 1900.0);

@@ -53,6 +53,19 @@ constexpr std::size_t entryBytes(std::size_t frames, int channels) {
     return sizeof(CachedRender) + frames * static_cast<std::size_t>(channels) * sizeof(float);
 }
 
+/// Uniform in [low, high]. std::uniform_int_distribution is implementation-defined: from one seed libc++ and
+/// libstdc++ draw different scripts, and a coverage count that one meets the other can miss (D-457). The
+/// engine's own output is fixed by the standard. The modulo bias is below 1e-12 for the ranges used here.
+template <class T> class UniformInt {
+public:
+    UniformInt(T low, T high) : low_(low), span_(static_cast<std::uint64_t>(high - low) + 1) {}
+    T operator()(std::mt19937_64& rng) const { return low_ + static_cast<T>(rng() % span_); }
+
+private:
+    T low_;
+    std::uint64_t span_;
+};
+
 /// Entries as ints, so a sequence of retirements reads in a failure message.
 using Serials = std::vector<int>;
 
@@ -280,14 +293,14 @@ struct Step {
 /// script does not depend on the cache under test.
 std::vector<Step> makeScript(std::uint64_t seed, std::size_t steps, std::size_t cap) {
     std::mt19937_64 rng(seed);
-    std::uniform_int_distribution<int> percent(0, 99);
-    std::uniform_int_distribution<std::size_t> small(0, 64), large(8000, 100000);
+    UniformInt<int> percent(0, 99);
+    UniformInt<std::size_t> small(0, 64), large(8000, 100000);
     Model model{cap};
     std::vector<Step> script;
     std::map<int, std::pair<std::size_t, int>> shape; // key id -> frames, channels
     int nextKey = 0;
     auto present = [&] {
-        std::uniform_int_distribution<std::size_t> pick(0, model.lru.size() - 1);
+        UniformInt<std::size_t> pick(0, model.lru.size() - 1);
         return model.lru[pick(rng)].key;
     };
     for (std::size_t s = 0; s < steps; ++s) {
@@ -299,7 +312,7 @@ std::vector<Step> makeScript(std::uint64_t seed, std::size_t steps, std::size_t 
                                                    // before and evicted since
             int key = nextKey;
             if (nextKey > 8 && percent(rng) < 10) {
-                std::uniform_int_distribution<int> old(0, nextKey - 1);
+                UniformInt<int> old(0, nextKey - 1);
                 key = old(rng);
             }
             if (key == nextKey) {
@@ -321,7 +334,7 @@ std::vector<Step> makeScript(std::uint64_t seed, std::size_t steps, std::size_t 
             model.touch(model.at(key));
         } else { // find miss: an evicted key when there is one, else a key never
                  // inserted
-            std::uniform_int_distribution<int> any(0, std::max(0, nextKey - 1));
+            UniformInt<int> any(0, std::max(0, nextKey - 1));
             int key = any(rng);
             if (model.at(key) >= 0)
                 key = nextKey + 1000000;
@@ -577,11 +590,11 @@ TEST_CASE("bytesUsed is the sum of the entry sizes, exactly", "[p4-cch-002][cach
     constexpr std::uint64_t kSeed = 0x5123;
     INFO("seed " << kSeed);
     std::mt19937_64 rng(kSeed);
-    std::uniform_int_distribution<int> percent(0, 99), channels(1, 2);
-    std::uniform_int_distribution<std::size_t> frames(0, 400000);
+    UniformInt<int> percent(0, 99), channels(1, 2);
+    UniformInt<std::size_t> frames(0, 400000);
     Rig rig(RenderCache::kDefaultCapBytes);
     int nextKey = 0, clears = 0;
-    for (int s = 0; s < 500; ++s) {
+    for (int s = 0; s < 1000; ++s) {
         INFO("step " << s);
         const int roll = percent(rng);
         if (roll < 75 || rig.model.lru.empty()) {
@@ -598,7 +611,7 @@ TEST_CASE("bytesUsed is the sum of the entry sizes, exactly", "[p4-cch-002][cach
                   reinterpret_cast<const unsigned char*>(&e) + e.bytes());
             std::memset(e.samples(), 0x11, n * sizeof(float));
         } else if (roll < 96) {
-            std::uniform_int_distribution<std::size_t> pick(0, rig.model.lru.size() - 1);
+            UniformInt<std::size_t> pick(0, rig.model.lru.size() - 1);
             rig.find(rig.model.lru[pick(rng)].key);
         } else {
             rig.clear();
@@ -1065,9 +1078,9 @@ TEST_CASE("seeded pins, duplicates and double inserts agree with the model", "[p
     const std::size_t cap = 8 * entryBytes(64, 1);
     Rig rig(cap);
     std::mt19937_64 rng(kSeed);
-    std::uniform_int_distribution<int> percent(0, 99), channels(1, 2);
+    UniformInt<int> percent(0, 99), channels(1, 2);
     // Small entries, and a few of up to a little over the cap: they meet the pins, or the cap alone.
-    std::uniform_int_distribution<std::size_t> small(0, 128), wide(0, cap / sizeof(float));
+    UniformInt<std::size_t> small(0, 128), wide(0, cap / sizeof(float));
     auto keysWhere = [&](int low, int high) { // stored keys with low <= pins <= high
         std::vector<int> out;
         for (const auto& i : rig.model.lru)
@@ -1076,10 +1089,10 @@ TEST_CASE("seeded pins, duplicates and double inserts agree with the model", "[p
         return out;
     };
     auto oneOf = [&](const std::vector<int>& v) {
-        return v[std::uniform_int_distribution<std::size_t>(0, v.size() - 1)(rng)];
+        return v[UniformInt<std::size_t>(0, v.size() - 1)(rng)];
     };
     int nextKey = 0, doubles = 0, pinnedDuplicates = 0, clears = 0;
-    for (int s = 0; s < 4000; ++s) {
+    for (int s = 0; s < 8000; ++s) {
         INFO("step " << s);
         const auto stored = keysWhere(0, INT_MAX), pinned = keysWhere(1, INT_MAX), loose = keysWhere(0, 0);
         const int roll = percent(rng);
@@ -1169,8 +1182,8 @@ TEST_CASE("the owner thread neither allocates nor frees", "[p4-cch-002][cache][r
     constexpr std::uint64_t kSeed = 0x7EA1;
     INFO("seed " << kSeed);
     std::mt19937_64 rng(kSeed);
-    std::uniform_int_distribution<int> percent(0, 99);
-    std::uniform_int_distribution<std::size_t> anyKey(0, kKeys - 1), small(0, 64);
+    UniformInt<int> percent(0, 99);
+    UniformInt<std::size_t> anyKey(0, kKeys - 1), small(0, 64);
 
     std::vector<KeyPtr> keys;
     for (std::size_t i = 0; i < kKeys; ++i)
