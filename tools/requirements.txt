@@ -11,7 +11,7 @@ pyloudnorm==0.2.0
 cma==4.6.0
 pytest==9.2.0
 # Runs the suite on all cores in CI (D-394).
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 ruff==0.17.7
 soxr==1.2.0
 scikit-learn==1.9.1
