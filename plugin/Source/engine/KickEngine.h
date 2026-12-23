@@ -102,7 +102,8 @@ private:
     };
 
     static constexpr std::size_t kNumPlayers = KickVoice::kNumCores; ///< player i plays voice slot i
-    static constexpr std::size_t kChunk = KickVoice::kSubBlock;
+    static constexpr std::size_t kGrid = KickVoice::kSubBlock; ///< activity is read on this grid (D-460)
+    static constexpr std::size_t kChunk = 128; ///< most samples mixed in one go (the limiter stage likes long runs)
 
     /// Where a player is in its life, and its declick weight (D-235): Steady 1; In (k + 1) / (len + 1)
     /// for sample k; Out start x (1 - that). Everything the choice of a player to take needs to look
@@ -147,8 +148,9 @@ private:
     /// Cuts p's note short: what is left of it goes to its tail (D-455).
     void takePlayer(std::size_t p) noexcept KM_REALTIME;
     void freePlayer(std::size_t p) noexcept KM_REALTIME;
-    /// Adds the players' next n <= kChunk samples to out; no stage may change inside them.
-    void mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
+    /// Writes the sum of the players' next samples to out, at most n <= kChunk and never past a grid
+    /// point at which every source has ended; returns how many. No stage may change inside n samples.
+    std::size_t mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
 
     void updateValues(const float* hostValues) noexcept KM_REALTIME;
     /// Fills notes_ with the block's note-ons in offset order; returns how many.

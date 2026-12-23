@@ -257,10 +257,29 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
     gridPos_ = 0;
 }
 
-void KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME {
+std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME {
+    std::size_t used = 0, only = 0;
+    for (std::size_t p = 0; p < kNumPlayers; ++p) {
+        if (stages_[p].phase == Stage::Phase::Free) continue;
+        ++used;
+        only = p;
+    }
+    const bool alone = used == 1;
+    if (state_ == State::Sounding) {
+        if (alone) {
+            // Rendered in grid steps up to the end of the kick, then limited and mixed in one go.
+            std::size_t done = 0;
+            do {
+                const std::size_t step = std::min(n - done, kGrid - (gridPos_ + done) % kGrid);
+                readSource(only, chunk_.data() + done, step, true);
+                done += step;
+            } while (done < n && ((gridPos_ + done) % kGrid != 0 || sourceActive(only)));
+            n = done;
+        } else {
+            n = std::min(n, kGrid - gridPos_);
+        }
+    }
     std::fill_n(out, n, 0.0f);
-    std::size_t used = 0;
-    for (const auto& s : stages_) used += s.phase != Stage::Phase::Free ? 1u : 0u;
     for (std::size_t p = 0; p < kNumPlayers; ++p) {
         Player& player = players_[p];
         if (player.tailLeft > 0) {
@@ -273,7 +292,7 @@ void KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME {
         if (s.phase == Stage::Phase::Free) continue;
 
         float* x = chunk_.data();
-        readSource(p, x, n, used == 1);
+        if (!alone || state_ != State::Sounding) readSource(p, x, n, false); // else rendered above
         for (std::size_t i = 0; i < n; ++i) x[i] = std::clamp(x[i] * player.up, -kSafetyCeiling, kSafetyCeiling); // D-454
         player.last = x[n - 1];
         player.smoothing.processSmoothingOnly(x, n);
@@ -293,16 +312,18 @@ void KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME {
             break;
         }
     }
+    return n;
 }
 
 void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
     std::size_t pos = 0;
     while (pos < n && state_ != State::Idle) {
         // Up to the next sample on which anything changes: a note enters, a fade or a drain ends, the
-        // activity is read (once per grid step, header), or the flush ends.
-        std::size_t take = std::min(n - pos, state_ == State::Sounding ? kChunk - gridPos_ : std::min(kChunk, flushLeft_));
+        // last source is seen to have ended (read once per grid step, header), or the flush ends.
+        std::size_t take = std::min(n - pos, kChunk);
+        if (state_ == State::Flushing) take = std::min(take, flushLeft_);
         for (const auto& s : stages_) take = std::min(take, s.untilChange());
-        mixPlayers(out + pos, take);
+        take = mixPlayers(out + pos, take);
         for (std::size_t p = 0; p < kNumPlayers; ++p) {
             Stage next = stages_[p];
             next.advance(take);
@@ -312,7 +333,7 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
         for (std::size_t p = 0; p < kNumPlayers; ++p)
             if (stages_[p].phase == Stage::Phase::Waiting && stages_[p].wait == 0) enterMix(stages_, p);
         if (state_ == State::Sounding) {
-            gridPos_ = (gridPos_ + take) % kChunk;
+            gridPos_ = (gridPos_ + take) % kGrid;
             if (gridPos_ == 0 && !anySourceActive()) {
                 state_ = State::Flushing;
                 flushLeft_ = static_cast<std::size_t>(latency_);
