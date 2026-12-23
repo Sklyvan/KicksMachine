@@ -303,3 +303,9 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **To do (P5-PRE-001, once the processor loads presets):** in `checkGlue()` of `plugin/probe/ProbeMain.cpp`, load a preset with `tail.lengthMode` in beats and require different kick lengths at 90 and 150 BPM. Prove it by planting the defect: the tempo read, but NaN passed to the engine.
 - **Close when:** that case is in the probe.
 - **Closed 2026-12-23:** `km_plugin_probe --presets` plays `frenchcore_01` through the real processor and its play head: 41370 samples at 90 BPM, 25370 at 150. With the defect planted (tempo read, NaN passed on) both are 31370, which `check_plugin_probe.py` rejects (at least 1.3 times as long is required).
+
+## OPEN The preset catalogue is over its budget at 200 presets (P5-PRE-001, budget 50 ms)
+- **What:** building a catalogue of 200 presets takes 84 ms (median) on a shared cloud VM, about 0.42 ms per preset. The six bundled presets take 2.5 ms, once per process. Not measured on the reference machine, which the budget names.
+- **Why:** 80 percent is `json::parse`: a string stream for every number, many small allocations, and `Value::set()` comparing each new key with all earlier ones. An index for the keys alone gives 0.34 ms per preset (tried, not committed).
+- **To do (before P6 ships more than about 100 presets):** measure on the reference machine; if it is over there too, make the number parsing in `engine/Json.cpp` cheaper and index the keys while parsing, with bit-identical values.
+- **Close when:** 200 presets are at most 50 ms on the reference machine.
