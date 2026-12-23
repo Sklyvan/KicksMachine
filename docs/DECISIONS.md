@@ -2520,7 +2520,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-527 pluginval runs its GUI tests on Windows and macOS (P5-PRE-001, P5-PLG-010)
 - **Decision:** the pluginval step of `ci.yml` and `release.yml` no longer passes `--skip-gui-tests`, on either system. D-489 decided this for Windows; macOS is added.
 - **Why macOS can:** the hosted macOS images log the runner user into the desktop (actions/runner-images, `configure-autologin.sh`, used by the macOS-15 template), and a public JUCE plugin template (sudara/pamplejuce) runs pluginval v1.0.4 on `macos-15` without the flag. Both were read, not run here.
-- **Not verified:** the changed step on a hosted runner, with this plugin, on either system.
+- **Verified on Windows** (PR 86, 7d361d2c): Editor, Open editor whilst processing and Editor Automation ran, pluginval SUCCESS. **Not verified:** the changed step on a hosted macOS runner.
 - **Revert:** put the flag back for one system in both workflows, say why next to it, and change `tests/scripts/test_ci_pluginval_gui.py` to match only for that reason.
 
 ## D-528 The no-network check reads every architecture of a universal binary (P5-PRV-001)
@@ -2758,3 +2758,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Seeded scripts:** `std::uniform_int_distribution` is implementation-defined, so libc++ (macOS) drew another script than libstdc++ from the same seed: 36 rejected inserts for want of room instead of 48, with a limit of "more than 40" (reproduced on Linux with libc++, 36 there too). `test_render_cache.cpp` now draws with `UniformInt` (engine output modulo the span; the standard fixes the output of `std::mt19937_64`), so every platform runs the same script. The two scripts whose counts sat close to their limits run twice as long (8000 and 1000 steps). No limit changed.
 - **Not changed:** `test_render_handoff.cpp` already draws from the engine; the counts in `test_cache_key.cpp` that depend on real-valued draws are far above their limits.
 - **Open, "the worker is quiet and low priority":** macOS CI read 37 polls in 2049 ms, one per 57 ms on average, where the worker asks for 10 ms. The limit of 40 stays: it is a rate, and a longer window with the same count would allow slower polls. The case now also prints the longest gap and the calls of its bare 10 ms sleeper, which tells a slow worker from late timers of the whole process. Whether D-420's "at most 10 ms late" holds on macOS is a product question (P4-CCH-008 owns macOS thread QoS).
+
+## D-458 Five of the six milestone presets are revised after listening round 1 (P5-PRE-001)
+- **Heard (Joan, 2026-12-23, offline renders of the six presets):** Gabber is quite close to the expected. Euphoric and Raw sound like a normal kick, nothing special. Zaag has an interesting distortion but basically no punch and feels like noise. Frenchcore sounds more like an Uptempo kick, and Uptempo like a Gabber kick.
+- **Measured, consistent with that:** the tails of Euphoric and Raw have little above 800 Hz (800 Hz to 4 kHz at -25 and -29 dB); the level of Zaag is the same from the first 15 ms to the end; the tail of Frenchcore has the highest spectral centroid of the six after 100 ms (about 420 Hz); the tail of Uptempo is darker and steadier than its style target.
+- **Decision:** Gabber stays. For the other five, first drafts are in `docs/drafts/presets/`. A draft replaces a bundled preset only after Joan prefers it by ear; the measured targets guide the drafts and do not decide.
+- **Not checked for the drafts:** the live DC and aliasing rules, note range, macros.
