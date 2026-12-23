@@ -1,6 +1,7 @@
 #include "engine/SessionController.h"
 
 #include <array>
+#include <chrono>
 #include <utility>
 
 namespace km::engine {
@@ -22,13 +23,20 @@ StateResult SessionController::restore(std::string_view bytes) {
     next.restore(state);
     if (!apply(Session::planOf(state.preset), next, Write::Silent)) {
         result.ok = false;
-        result.error = "the audio thread is stuck in a block";
+        result.error = "another change or a block of the audio thread is in the way";
     }
     return result;
 }
 
 bool SessionController::apply(const LoadPlan& plan, const Session& next, Write how) {
-    const std::lock_guard<std::recursive_mutex> one(changing_);
+    if (changer_ == std::this_thread::get_id()) return false; // from inside host_.write() below
+    const std::unique_lock<std::timed_mutex> one(changing_, std::chrono::seconds(2));
+    if (!one.owns_lock()) return false;
+    struct Mark {
+        std::atomic<std::thread::id>& id;
+        ~Mark() { id = std::thread::id(); }
+    } const mark{changer_};
+    changer_ = std::this_thread::get_id();
     std::array<float, kMaxAutomatable> before{};
     host_.read(before.data());
     if (!loader_.load(plan.snapshot, before.data())) return false;

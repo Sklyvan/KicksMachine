@@ -525,7 +525,7 @@ void checkReopenedSets() {
         prepareAt(*opened, kSampleRate);
         if (playKick(*opened, kHit) != hit) throw std::runtime_error("a reopened set sounds different: " + entry.id);
         restore(*opened, state); // undo in a running session
-        opened->reset(); // the kick before is longer than kHit
+        prepareAt(*opened, kSampleRate); // the kick before is longer than kHit
         if (playKick(*opened, kHit) != hit) throw std::runtime_error("the same state again sounds different: " + entry.id);
         if (opened->getActiveEditor() != nullptr) throw std::runtime_error("a restore opens the editor");
     }

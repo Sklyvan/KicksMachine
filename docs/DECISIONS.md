@@ -2544,7 +2544,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** `engine/SessionController` puts a restore through the same hand-over as a preset load (`PresetLoader`), so a note plays the complete old or the complete new state. The glue only supplies "read" and "write the host parameters". A restore writes without change gestures and only what differs.
 - **Two locks:** one lets a single load or restore run at a time; the other guards the session and is never held while the host is told a value. A host that asks for the state from another thread meanwhile gets the new state whole and does not wait. The audio thread takes neither.
 - **The window** reads a copy of the `Session` and is told on the message thread, also when the host restores on another one.
-- **Limit:** as for a preset load, a restore is refused, with nothing changed, when the audio thread stays in one block for over a second.
+- **Limit:** as for a preset load, a restore is refused, with nothing changed, when the audio thread stays in one block for over a second. The same holds for a load or restore made from inside the host's answer to a value of another one, and for one that waits over two seconds for another. A state keeps at most 64 tags, so what loads can always be saved and loaded again.
 
 ## D-543 A set keeps its preset when the bundled one changes (P5-PLG-004)
 - **Decision:** the values in the state are used, never those of the bundled preset with that id. When the bundled preset still has the same metadata, macros, curves and internal values, the drop-down selects it. Otherwise it shows the saved name with "(as saved)" and nothing is selected, so choosing the entry loads the revised preset.

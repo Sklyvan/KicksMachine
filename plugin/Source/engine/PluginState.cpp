@@ -192,6 +192,9 @@ StateResult loadV1(std::string_view bytes, PluginState& out) {
 
 // ---- Version 2 ----
 
+/// Keeps what is saved again far below kMaxStateBytes, whatever was read.
+constexpr std::size_t kMaxTags = 64;
+
 StateResult loadV2(std::string_view bytes, PluginState& out) {
     Value root;
     if (const auto parsed = json::parse(bytes, root); !parsed.ok)
@@ -214,6 +217,10 @@ StateResult loadV2(std::string_view bytes, PluginState& out) {
     StateResult r;
     r.version = static_cast<int>(version->asNumber());
     r.warnings = std::move(loaded.warnings);
+    if (state.preset.meta.tags.size() > kMaxTags) {
+        state.preset.meta.tags.resize(kMaxTags);
+        r.warnings.push_back("more than 64 tags; the rest ignored");
+    }
     if (r.version > kStateVersion) r.warnings.push_back("the state is newer than this build; what is known was read");
     const Value* id = root.get("preset_id");
     state.presetId = id != nullptr && id->isString() ? id->asString() : std::string();

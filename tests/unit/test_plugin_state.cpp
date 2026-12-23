@@ -595,6 +595,52 @@ TEST_CASE("a state asked for while values are being written is the new one", "[p
     CHECK(seen == a);
 }
 
+TEST_CASE("a change from inside a change is refused whole", "[p5-plg-004][engine]") {
+    Instance source, instance;
+    REQUIRE(source.controller.loadPreset("raw_01"));
+    const std::string inner = source.controller.save();
+    REQUIRE(source.controller.loadPreset("zaag_01"));
+    const std::string outer = source.controller.save();
+    bool restored = true, loaded = true;
+    instance.duringWrite = [&] {
+        restored = instance.controller.restore(inner).ok;
+        loaded = instance.controller.loadPreset("raw_01");
+    };
+    REQUIRE(instance.controller.restore(outer).ok);
+    CHECK_FALSE(restored);
+    CHECK_FALSE(loaded);
+    CHECK(instance.controller.save() == outer);
+    CHECK(hashOf(instance.kicks()) == hashOf(source.kicks()));
+    instance.duringWrite = nullptr;
+    CHECK(instance.controller.restore(inner).ok); // and works again afterwards
+}
+
+TEST_CASE("two changes that wait for each other through a host lock do not hang", "[p5-plg-004][threads][engine]") {
+    Instance source, instance;
+    REQUIRE(source.controller.loadPreset("raw_01"));
+    const std::string saved = source.controller.save();
+    bool restored = true;
+    instance.duringWrite = [&] {
+        // The host answers only when its other thread is done with the restore.
+        std::thread([&] { restored = instance.controller.restore(saved).ok; }).join();
+    };
+    REQUIRE(instance.controller.loadPreset("zaag_01"));
+    CHECK_FALSE(restored);
+    CHECK(instance.controller.session().current().id == "zaag_01");
+}
+
+TEST_CASE("what loads can be saved and loaded again, however many tags", "[p5-plg-004][engine]") {
+    std::string text = R"({"format":"kicksmachine.state","state_version":2,"preset":{"format":"kicksmachine.preset","params":{},"metadata":{"tags":["a")";
+    while (text.size() < 1000000u) text += ",\"a\"";
+    text += "]}}}";
+    PluginState state;
+    REQUIRE(loadState(text, state).ok);
+    const std::string saved = saveState(state);
+    PluginState again;
+    REQUIRE(loadState(saved, again).ok);
+    CHECK(saveState(again) == saved);
+}
+
 TEST_CASE("state calls from any thread", "[p5-plg-004][threads][engine]") {
 #if defined(KM_TEST_TSAN)
     constexpr int kRestores = 40;

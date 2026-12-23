@@ -5,7 +5,9 @@
 //
 // Threads: every function may be called from any thread but the audio thread, several at a time. The
 // audio thread is never waited for longer than PresetLoader::load() does, and never waits itself: it
-// sees the complete old state or the complete new one. Loads and restores run one after another. save()
+// sees the complete old state or the complete new one. Loads and restores run one after another. One that
+// comes from inside the host's answer to a value, or waits over two seconds for another (a host that holds a
+// lock of its own in both), is refused, with nothing changed. save()
 // does not wait for the host: a host may ask for the state while it is being told new values, from
 // another thread that holds the host's own lock. It then gets the new state whole.
 
@@ -13,10 +15,12 @@
 #include "engine/PresetLoader.h"
 #include "engine/Session.h"
 
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace km::engine {
@@ -35,7 +39,8 @@ public:
     /// The loader and the catalogue must outlive the controller.
     SessionController(PresetLoader& loader, const PresetCatalog& catalogue, Host host);
 
-    /// False, with nothing changed, for an unknown id or when the audio thread is stuck in a block.
+    /// False, with nothing changed, for an unknown id, when the audio thread is stuck in a block, or when
+    /// another change is in the way (see above).
     bool loadPreset(std::string_view id);
     [[nodiscard]] std::string save() const;
     /// Refused input changes nothing.
@@ -48,8 +53,8 @@ private:
 
     PresetLoader& loader_;
     Host host_;
-    /// One load or restore at a time. Recursive: a host may answer a value with a call back into here.
-    std::recursive_mutex changing_;
+    std::timed_mutex changing_;            ///< one load or restore at a time
+    std::atomic<std::thread::id> changer_; ///< the thread that holds it
     mutable std::mutex data_; ///< guards what follows; never held while the host is told values
     Session session_;
     std::vector<float> underway_; ///< host values of a change that is being written; else empty
