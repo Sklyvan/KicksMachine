@@ -246,6 +246,11 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - Separately, the phaser's near-5 Hz resonance is a P3 phaser defect worth fixing at its cause (a steeper loop high-pass or a high-pass at its output), whatever is chosen above.
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
+## OPEN P4-ENG-001 (the reference golden waits for the evaluator, KM_DSP_VERSION 7)
+- **What fails until then:** ctest fast, 2 of 800: "the reference render golden compares through the shared harness" and "the reference render of the default preset matches its golden file". Both fail on case 3 of `reference_renderer_default.json` only (heavy graph, ceiling -1 dBTP), worst sample difference 0.0335 against 0.0005.
+- **Cause:** that graph has a phaser, and the phaser changed on purpose (D-444). With the loop corner put back to 1 Hz both cases pass. `layer_graph_default_voice.json` still matches.
+- **Why it is not fixed here:** only the evaluator may change an existing golden file (D-009, D-447). The local stop hook stays red on this branch until it does.
+
 ## BLOCKED P4-ENG-001 live voice DC after the bus clipper
 - **Status after the P4-ENG-001 implementation (D-440 to D-447): still blocked, `passes: false`.** Everything else in the contract is in place. Readings per row, 48 kHz unless noted:
   - Row 1: finite, under the safety ceiling, exactly silent after the end; sine tail peak at most the bus ceiling x 1.001. Overshoot of wide-band onsets, reported only: up to 1.52 x (`heavy_drive_chain`), 1.50 x among the presets (`frenchcore_01`, G2).
