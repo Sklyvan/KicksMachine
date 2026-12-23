@@ -64,6 +64,15 @@ If you later decide the offline render budget can be larger (for example 250 ms 
 
 The live CPU gate (5% of one core, `docs/BLOCKERS.md` P3-DSP-021/022) needs a quiet reference machine for a verdict (no other process above about 2% of a core). During the round-5 measurements a background desktop utility held about one core. Before a reference benchmark run, close background applications that use CPU (check Task Manager, sorted by CPU) and restart them afterwards. Agents never stop your processes themselves.
 
+Also waiting for this machine: the first-sound engine benchmarks (`docs/PROGRESS.md` holds only readings from a shared cloud VM). In a PowerShell in the repo, on `main` after PR #71 is merged:
+
+```powershell
+.\scripts\build.ps1 -Config Release -DspOnly -Bench
+.\build\bench\km_bench.exe --benchmark_filter=BM_Engine --benchmark_repetitions=20
+```
+
+Send back the text it prints. The limits, for blocks at 48 kHz: 133 us for 128 samples, 66.7 us for 64 samples, 1.0 us idle.
+
 ## 8. Repository creation (record, no action)
 
 The GitHub repository already exists. For the record, it was created as a public repository with `main` as the default branch (replace `OWNER` with the GitHub account or organisation; needs `gh auth login` first):
