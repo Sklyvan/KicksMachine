@@ -2331,3 +2331,6 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-467 One limiter shared by all notes: the order of D-421 is provisional
 - **Decision:** the live path is voice, playback gain (velocity and `master.gain`), then one true-peak limiter that keeps running from note to note while the engine sounds. So a limited kick depends on the kicks before it: in a hot roll the third hit differs from a fresh first hit by up to -19.4 dBFS on `raw_01` (review of PR #71). It also limits after the playback gain, which conflicts with a cached product that is limited before it (P4-CCH-003). The order is not changed in this PR. Resolved by D-452 (branch docs/wave2-contracts): the limiter's smoothing stage runs per note ahead of the playback gain, its verification stage once on the sum, in its own PR before P4-CCH-003.
+
+## D-454 The per-note limiter stage keeps the voice's safety clamp
+- **Decision:** the input of a note's smoothing stage is clamped to the safety ceiling of 16, as the voice output is today. Without it an existing facade case fails for `eq_stack_extreme` above unity gain. Cost: the verification stage on the sum then never acted in any probed state, so a source check guards that it is called. Amends the contract of D-452. Revert: remove the clamp and rebuild that case's oracle.
