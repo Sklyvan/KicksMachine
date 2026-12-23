@@ -38,7 +38,7 @@ public:
     [[nodiscard]] std::size_t frames() const noexcept KM_REALTIME { return frames_; }
     [[nodiscard]] int channels() const noexcept KM_REALTIME { return channels_; }
     [[nodiscard]] double sampleRate() const noexcept KM_REALTIME { return sampleRate_; }
-    [[nodiscard]] std::size_t bytes() const noexcept KM_REALTIME { return bytesFor(frames_, channels_); }
+    [[nodiscard]] std::size_t bytes() const noexcept KM_REALTIME { return bytes_; }
     /// Voice cores playing this entry (RenderCache::pin and unpin).
     [[nodiscard]] std::uint32_t pins() const noexcept KM_REALTIME { return pins_; }
     /// frames() x channels() floats, one channel after the other. They end at the end of the block.
@@ -48,12 +48,13 @@ public:
 private:
     friend class RetiredList;
     friend class RenderCache;
-    CachedRender(const RenderKey& key, std::size_t frames, int channels, double sampleRate) noexcept
-        : key_(key), frames_(frames), sampleRate_(sampleRate), channels_(channels) {}
+    CachedRender(const RenderKey& key, std::size_t frames, int channels, std::size_t bytes, double sampleRate) noexcept
+        : key_(key), frames_(frames), bytes_(bytes), sampleRate_(sampleRate), channels_(channels) {}
     ~CachedRender() = default;
 
     RenderKey key_;
     std::size_t frames_;
+    std::size_t bytes_; ///< bytesFor(frames_, channels_)
     double sampleRate_;
     CachedRender* next_ = nullptr; ///< RetiredList link; nullptr while the entry is not on a list
     int channels_;
@@ -115,15 +116,17 @@ public:
 
 private:
     struct Slot {
-        std::uint64_t hash = 0;
-        std::uint64_t tick = 0; ///< recency: larger is more recent, unique per slot
+        std::uint64_t hash = 0; ///< entry->key().hash, so a scan does not touch the entries
         CachedRender* entry = nullptr;
     };
-    std::array<Slot, kMaxEntries> slots_{}; ///< the first size_ slots are in use
+    void retireUnpinned(std::size_t end, RetiredList& retired) noexcept KM_REALTIME;
+
+    /// The first size_ slots are in use, in recency order: slot 0 is the least recently used. Eviction
+    /// and clear() are then one pass from the front, and there is no counter that could wrap.
+    std::array<Slot, kMaxEntries> slots_{};
     std::size_t size_ = 0;
     std::size_t bytesUsed_ = 0;
     std::size_t capBytes_;
-    std::uint64_t tick_ = 0;
 };
 
 } // namespace km::engine
