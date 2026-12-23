@@ -29,11 +29,14 @@
 - **Cache:** render cache keyed by parameter hash, with the equivalence and fuzz tests.
 
 ## Done
-- P4-CCH-001, P4-CCH-002, P4-CCH-007 implemented (branch feat/p4-cch, D-490 to D-494; awaiting evaluator and CI, `passes` unchanged):
+- P4-CCH-001, P4-CCH-002, P4-CCH-007 implemented (branch feat/p4-cch, D-490 to D-495; evaluator PASS on all three, flipped):
   - P4-CCH-001: acceptance tests for the existing render key, no change to the key. `BM_MakeRenderKey` 3.6 us (budget 5).
-  - P4-CCH-001 after its first evaluation: the reference render and the key now use the same quantised values (target loudness, velocity depth, sample rate), no DSP version bump (D-495). Awaits a new evaluation.
+  - P4-CCH-001 after its first evaluation: the reference render and the key now use the same quantised values (target loudness, velocity depth, sample rate), no DSP version bump (D-495).
   - P4-CCH-002: `RenderCache`, LRU, 32 MiB with headers, 256 entries, pins, full key compare. Hit 0.28 us, insert with one eviction 0.17 us (medians, 2.1 GHz VM; budgets 0.5 and 2 us p99 on the reference machine).
   - P4-CCH-007: `SpscQueue`, `RenderHandoff`, `RenderExecutor`, `InstanceRenderThread`. Idle drain 2 to 4 ns (budget 20), 8 arrivals with 8 retirements 1.4 to 2.1 us (budget 4 p99), one push and pop 2.4 ns.
+  - Evaluator (fresh context, judged at f314da0d, short check on the merged head ca2c3d29 with `KM_DSP_VERSION` 7): P4-CCH-001 PASS, P4-CCH-002 PASS, P4-CCH-007 PASS, flipped. The three raw reads of the first verdict (f3965242) reproduce there and are gone. Own random search, every keyed Float moved inside its step: 2095 pairs with equal keys, no differing sample; the same search on f3965242 finds hundreds. D-495 holds: 275 states at 44.1, 48 and 96 kHz have the key and render hashes of f3965242.
+  - Planted defects: 18 of 18 caught by fast cases. At f314da0d: TSan `threads` label clean, 10 million item runs included (4 allocation-count skips), ASan clean on the P4-CCH cases; Windows CI 1078 tests, 0 failed, 1 skipped (use after push, Linux only), pluginval strictness 10 passed.
+  - Idle render thread on the Windows runner, one run: 0.0419 percent of a core (limit 0.05), bare sleeper 0.0161. Open: all reference-machine budgets (BLOCKERS), macOS. On ca2c3d29 a second evaluator run agreed (own probe: 1200 pairs, no stale render) and the CI sanitizer jobs are green; the planted defects were not repeated there.
   - DSP review: APPROVE in round 1 for both parts, follow-ups done. Not wired into the voice or the plugin yet (P4-CCH-003).
 - P3-DSP-012 and P3-DSP-013 formant shifters implemented (branch feat/p3-formants, D-500 to D-508), standalone blocks, nothing wired in, `KM_DSP_VERSION` unchanged; evaluator PASS on both:
   - `dsp::FormantShifter` (reference): warped-axis LPC envelope, minimum-phase A / A' filter, latency 512 samples at 48 kHz. `dsp::LiveFormant` (live): up to 3 tracked formants, latency 0, all 10 frozen cells 0.7 to 3.0 dB from the reference (limit 4.0).
