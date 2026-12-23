@@ -1717,6 +1717,100 @@ static void BM_Phaser(benchmark::State& state) {
 }
 BENCHMARK(BM_Phaser)->Arg(6)->Arg(12)->Arg(16);
 
+// P3-DSP-013 live formant approximation (D-505). Arg 0: 0 = steady vowel saw (110 Hz, formants at
+// 700, 1220 and 2600 Hz) at +3 st, 1 = kick retriggered every 0.4 s, 2 = the vowel saw with a
+// shift change on every block. Arg 1: sample rate; the budget of 1 percent of one core holds at
+// 48 kHz, higher rates are reported only (within_budget is not set). Thread CPU time per
+// 128-sample block, 4000 blocks per iteration. Own includes, one self-contained section.
+#include "dsp/LiveFormant.h"
+#include "dsp/RbjBiquad.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace {
+
+std::vector<float> liveFormantInput(bool kick, double sr) {
+    const auto n = static_cast<std::size_t>(2.0 * sr), period = static_cast<std::size_t>(0.4 * sr);
+    std::vector<double> x(n, 0.0);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (kick) {
+            const double t = static_cast<double>(i % period) / sr;
+            if (i % period == 0) phase = std::numbers::pi / 2.0;
+            const double level = t < 0.35 ? (std::exp(-t / 0.08) - std::exp(-0.35 / 0.08)) / (1.0 - std::exp(-0.35 / 0.08)) : 0.0;
+            x[i] = 0.8 * level * std::tanh(4.0 * std::sin(phase));
+            phase += 2.0 * std::numbers::pi * 200.0 * std::pow(0.25, std::min(t / 0.2, 1.0)) / sr;
+        } else {
+            for (int k = 1; k * 110.0 < 12000.0; ++k)
+                x[i] += std::sin(2.0 * std::numbers::pi * std::fmod(110.0 * k * static_cast<double>(i) / sr, 1.0)) / k;
+        }
+    }
+    if (!kick) {
+        for (const auto& [hz, gainDb] : {std::pair{700.0, 18.0}, std::pair{1220.0, 14.0}, std::pair{2600.0, 10.0}}) {
+            const auto c = km::dsp::rbjCoefs(km::dsp::RbjType::Peak, sr, hz, gainDb, 6.0);
+            double s1 = 0.0, s2 = 0.0;
+            for (double& v : x) {
+                const double y = c.b0 * v + s1;
+                s1 = c.b1 * v - c.a1 * y + s2;
+                s2 = c.b2 * v - c.a2 * y;
+                v = y;
+            }
+        }
+    }
+    double peak = 0.0;
+    for (const double v : x) peak = std::max(peak, std::abs(v));
+    std::vector<float> out(n);
+    for (std::size_t i = 0; i < n; ++i) out[i] = static_cast<float>(0.5 * x[i] / peak);
+    return out;
+}
+
+} // namespace
+
+static void BM_LiveFormant(benchmark::State& state) {
+    constexpr double kBudgetUs = 26.67; // 1% of one core at 48 kHz / 128
+    constexpr std::size_t kBlocks = 4000, kBlock = 128;
+    const auto mode = state.range(0);
+    const auto sr = static_cast<double>(state.range(1));
+    const auto in = liveFormantInput(mode == 1, sr);
+    std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(kBlocks * 8);
+    for (auto _ : state) {
+        km::dsp::LiveFormant f;
+        f.prepare(sr, static_cast<int>(kBlock));
+        f.setShift(3.0f);
+        f.reset();
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            const std::size_t from = (b * kBlock) % (in.size() - kBlock);
+            std::copy_n(in.data() + from, kBlock, buf.data());
+            const double t0 = km::bench::threadCpuMs();
+            if (mode == 2) f.setShift(b % 2 == 0 ? 3.0f : -4.0f);
+            f.process(buf.data(), kBlock);
+            us.push_back((km::bench::threadCpuMs() - t0) * 1e3);
+            benchmark::DoNotOptimize(buf.data());
+        }
+        state.counters["heap_bytes"] = static_cast<double>(f.heapBytes());
+    }
+    std::sort(us.begin(), us.end());
+    const auto at = [&](double q) { return us[static_cast<std::size_t>(q * static_cast<double>(us.size() - 1))]; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = us.back();
+    if (sr == 48000.0) {
+        state.counters["budget_us"] = kBudgetUs;
+        state.counters["within_budget"] = at(0.99) < kBudgetUs ? 1.0 : 0.0;
+    }
+    state.SetItemsProcessed(static_cast<int64_t>(us.size() * kBlock));
+}
+BENCHMARK(BM_LiveFormant)
+    ->ArgsProduct({{0, 1, 2}, {48000}})
+    ->Args({0, 96000})
+    ->Args({0, 192000})
+    ->Iterations(2)
+    ->Unit(benchmark::kMillisecond);
+
 // Args: resonators, path.
 static void BM_ResonatorBank(benchmark::State& state) {
     const auto path = static_cast<km::dsp::simd::Path>(state.range(1));
