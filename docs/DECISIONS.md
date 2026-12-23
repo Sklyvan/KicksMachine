@@ -2585,6 +2585,46 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-451 Mutant run on both Windows tags in CI
 - **Decision:** `.github/workflows/dsp-mutants.yml` runs the whole mutant list with MSVC and with the llvm-mingw release of D-450 against the committed record, in 4 shards per compiler (8 Windows jobs, computed from `--list`), without sccache. Its last job fails unless each compiler killed every mutant. It runs on manual dispatch and on pull requests that change the workflow file.
 
+## D-490 Render cache details the contract left open (P4-CCH-002)
+- **Teardown:** `RenderCache` never frees in `find`, `insert`, `pin`, `unpin` or `clear` (D-419). Its destructor, which runs off the audio thread after audio stopped, frees whatever is still stored, pinned or not, so no shutdown order leaks.
+- **Recency:** the slots are kept in recency order instead of carrying a tick (D-419 text). Same behaviour, but evicting many entries and `clear()` are one pass over 256 slots, and there is no counter to wrap.
+- **Rejected inserts change nothing:** whether the entry fits is decided before the first eviction. The result says why (`TooLarge`, `NoRoom`, `Duplicate`).
+- **Revert:** none needed, the class is new.
+
+## D-491 Render cache review follow-ups (P4-CCH-001, P4-CCH-002)
+- **Key compare:** `RenderCache::find` compares the stored key with one `memcmp` over its words, the same rule as `RenderKey::operator==`. Median hit in a full cache 0.43 to 0.28 us on a 2.1 GHz VM. The p99 budget (0.5 us, reference machine) is still to be measured there; a hit whose header is out of the CPU caches read about 2 us on the VM before this change.
+- **Double insert:** inserting an entry that is already stored is a `Duplicate` that retires, evicts and counts nothing (it only makes the entry the most recent, as every duplicate does); it used to retire a stored render in Release builds.
+- **P4-CCH-001 row 9:** covered by the existing ctest `compile_fail.dsp_version.engine_only`; the pytest the contract names was not written a second time.
+- **P4-CCH-001 row 8:** the inert list has 40 parameters from BLOCKERS "NOTE P6" and 183 from the contract row (lanes, stereo stages, normaliser). The normaliser is inert in the voice only; the case checks that it moves the cached product.
+- **For P4-CCH-003:** `clear()` and `stop()` keep pinned entries, so the engine unpins every voice when it resets them.
+
+## D-492 Render handoff details the contract left open (P4-CCH-007)
+- **`drain`:** it reads the free room of the deferred-free queue once, then takes that many entries off the retired list and pushes them. An entry is off the list before the worker can see it, because the worker may destroy it at once.
+- **Undeliverable result:** while the finished queue is full the worker keeps its result, starts no new job, still frees retired entries, and tries again every 10 ms.
+- **Teardown:** the worker frees everything as its last act before the join. A pinned entry stays in the cache, and the destructors free whatever is left.
+- **Queue layout:** padding instead of `alignas`, so no over-aligned type spreads to the owners (MSVC C4324).
+
+## D-493 P4-CCH-007 test numbers that differ from the contract
+- **Queues of 1 and 2 slots:** at 10 million items they took 7.0 s and 3.3 s natively, over the 5 s budget of the fast suite. The count is not reduced: the fast suite runs 1 million, and the 10 million runs are `[slow]` cases that the TSan job also runs under its `threads` label (Catch tag `[threads-long]`).
+- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine (BLOCKERS "OPEN P4-CCH-007"). The check takes the best of up to 5 windows of 2 s, because noise only adds CPU time.
+- **Delivery within 25 ms:** checked on the median of 21 deliveries, and of 21 retries of a held result. A loaded runner may preempt a thread now and then, while a worker that waits too long shifts every sample. Single deliveries over 25 ms are therefore not caught.
+- **Use after the push:** one case replaces the worker by page protection, so any touch of an entry after its slot is written fails in every run. It runs on Linux x86-64 and skips on Windows, macOS and under RTSan. It is stricter than needed: it counts a touch between the slot store and the index store, which `drain` never makes.
+
+## D-494 What the cache and handoff ask of P4-CCH-003 and the plugin glue
+- **Exclusion at shutdown:** `stop()` hands the audio thread's data to the worker. The glue must make sure itself that no audio callback overlaps it, whatever the host does: an overlap would be a use after free. The client must outlive the executor.
+- **Memory in flight:** the finished queue bounds entries (64), not bytes. If callbacks stop while jobs keep coming, 64 renders of 0.77 MB are about 50 MB beside the 32 MiB cache. P4-CCH-003 bounds the bytes in flight or uses a smaller queue.
+- **One large arrival can evict all 256 entries:** measured on a 4-core VM at 4 us warm and 10 to 16 us cold, once, about 1 percent of a 64-sample block at 48 kHz. Accepted; the 4 us budget is for 8 arrivals and 8 retirements.
+- **Windows priority:** `stop()` joins a below-normal thread, so a fully loaded machine can delay it. Raising the worker's priority before the join needs a Windows build to check and is left to P4-CCH-008.
+
+## D-495 The reference render uses exactly what the key holds, no DSP version bump (P4-CCH-001)
+- **Defects:** three values reached the render or the key raw. `ReferenceRenderer` gave the normaliser the raw `out.targetLufs` (one key, two renders: a stale hit). `velocityAffectsTimbre` tested the raw `vel.timbreDepth`, so a depth that rounds to 0 split the key by velocity bucket (needless misses). `ReferenceRenderer` prepared at the raw sample rate while the key holds mHz (one key, two renders, only at fractional rates).
+- **Fix:** `ReferenceRenderer::render` reads one `ParamValues::quantised()` snapshot and nothing else, the velocity test uses the quantised depth, and the rate and its key word share `sampleRateKeyWord` and `quantiseSampleRate`. The D-257 bounds still check the raw rate.
+- **`KM_DSP_VERSION` stays:** output changes only for a value between two display steps, which now sounds like the step its key names. Proof: `quantise` returns the same bits for each of the 54,434,694 on-step values of the registry; 325 on-step or shipped states (corpus, 150 seeded whole-registry states, 44.1, 48 and 96 kHz), with and without playback gain, have the same output and key hashes before and after; the golden files are untouched, and the golden and version record tests read the same values. In the seeded fuzz of raw states, 54 of 60 renders change, and none once `out.targetLufs` alone is put on its step.
+- **Other raw reads found, left alone:** `RenderOptions::ceilingDb` and `applyPlaybackGain` are not in the key, so the cache fill in P4-CCH-003 must always use the default ceiling and no playback gain. `KickVoice::prepare` takes the raw rate: a caller that caches or compares at a fractional rate passes `quantiseSampleRate(rate)`. The key does not clamp the note, which can only cost a miss.
+- **Accepted:** a rate less than half a mHz outside the D-257 bounds is refused although its key word is that of the bound. Nothing is stored for a refused render, so no stale hit follows; a test pins it. The `[slow]` per-parameter case is not in the TSan job (30 to 40 s natively, each thread owns its renderer).
+- **Fast and slow cases:** the fast suite keeps the smallest set of states that still catches each of the three defects (each was planted to prove it), so that the fast `[p4-cch-001]` cases stay inside the 5 s of the contract. The full corpus versions are `[slow]`, which CI runs. For contract row 3 the fast case checks the key of every Float parameter and renders every fourth; the `[slow]` case renders all of them.
+- **Revert:** restore the raw reads; the `[product]` cases of `test_cache_key.cpp` fail.
+
 ## D-500 Dependency rule for the formant features
 - **Decision:** P3-DSP-013 is evaluated on merit when its only open item is that P3-DSP-012 is not flipped yet (D-153, D-405). P1-DSP-009 passes, so P3-DSP-012 needs no exception.
 - **Revert:** evaluate strictly in dependency order.
@@ -2661,44 +2701,4 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision (Joan, 2026-12-23):** "This [footer] keeps happening so we will ignore it if it happens". The tool that opens our pull requests appends a fixed footer to every description (a blank line, a horizontal rule and one attribution line with a link), and it cannot be switched off from the cloud environment. `privacy_scan.py --pr-text` removes exactly that footer, once and only at the very end of the text (LF or CRLF, trailing whitespace allowed), then applies every rule to the rest. Only the step "Scan pull request title and body" of `privacy.yml` uses it. The exact text is `PR_FOOTER_RE` in the script.
 - **What stays strict:** D-007 otherwise stands. The same line in a commit message, a tracked file or release notes is still a finding, and so are, in a pull request, the footer anywhere but at the end, a second copy, other text on its line, another link, co-author trailers and any other attribution line.
 - **Revert:** use `--stdin` in that step again and remove `--pr-text` with its tests.
-
-## D-490 Render cache details the contract left open (P4-CCH-002)
-- **Teardown:** `RenderCache` never frees in `find`, `insert`, `pin`, `unpin` or `clear` (D-419). Its destructor, which runs off the audio thread after audio stopped, frees whatever is still stored, pinned or not, so no shutdown order leaks.
-- **Recency:** the slots are kept in recency order instead of carrying a tick (D-419 text). Same behaviour, but evicting many entries and `clear()` are one pass over 256 slots, and there is no counter to wrap.
-- **Rejected inserts change nothing:** whether the entry fits is decided before the first eviction. The result says why (`TooLarge`, `NoRoom`, `Duplicate`).
-- **Revert:** none needed, the class is new.
-
-## D-491 Render cache review follow-ups (P4-CCH-001, P4-CCH-002)
-- **Key compare:** `RenderCache::find` compares the stored key with one `memcmp` over its words, the same rule as `RenderKey::operator==`. Median hit in a full cache 0.43 to 0.28 us on a 2.1 GHz VM. The p99 budget (0.5 us, reference machine) is still to be measured there; a hit whose header is out of the CPU caches read about 2 us on the VM before this change.
-- **Double insert:** inserting an entry that is already stored is a `Duplicate` that retires, evicts and counts nothing (it only makes the entry the most recent, as every duplicate does); it used to retire a stored render in Release builds.
-- **P4-CCH-001 row 9:** covered by the existing ctest `compile_fail.dsp_version.engine_only`; the pytest the contract names was not written a second time.
-- **P4-CCH-001 row 8:** the inert list has 40 parameters from BLOCKERS "NOTE P6" and 183 from the contract row (lanes, stereo stages, normaliser). The normaliser is inert in the voice only; the case checks that it moves the cached product.
-- **For P4-CCH-003:** `clear()` and `stop()` keep pinned entries, so the engine unpins every voice when it resets them.
-
-## D-492 Render handoff details the contract left open (P4-CCH-007)
-- **`drain`:** it reads the free room of the deferred-free queue once, then takes that many entries off the retired list and pushes them. An entry is off the list before the worker can see it, because the worker may destroy it at once.
-- **Undeliverable result:** while the finished queue is full the worker keeps its result, starts no new job, still frees retired entries, and tries again every 10 ms.
-- **Teardown:** the worker frees everything as its last act before the join. A pinned entry stays in the cache, and the destructors free whatever is left.
-- **Queue layout:** padding instead of `alignas`, so no over-aligned type spreads to the owners (MSVC C4324).
-
-## D-493 P4-CCH-007 test numbers that differ from the contract
-- **Queues of 1 and 2 slots:** at 10 million items they took 7.0 s and 3.3 s natively, over the 5 s budget of the fast suite. The count is not reduced: the fast suite runs 1 million, and the 10 million runs are `[slow]` cases that the TSan job also runs under its `threads` label (Catch tag `[threads-long]`).
-- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine (BLOCKERS "OPEN P4-CCH-007"). The check takes the best of up to 5 windows of 2 s, because noise only adds CPU time.
-- **Delivery within 25 ms:** checked on the median of 21 deliveries, and of 21 retries of a held result. A loaded runner may preempt a thread now and then, while a worker that waits too long shifts every sample. Single deliveries over 25 ms are therefore not caught.
-- **Use after the push:** one case replaces the worker by page protection, so any touch of an entry after its slot is written fails in every run. It runs on Linux x86-64 and skips on Windows, macOS and under RTSan. It is stricter than needed: it counts a touch between the slot store and the index store, which `drain` never makes.
-
-## D-494 What the cache and handoff ask of P4-CCH-003 and the plugin glue
-- **Exclusion at shutdown:** `stop()` hands the audio thread's data to the worker. The glue must make sure itself that no audio callback overlaps it, whatever the host does: an overlap would be a use after free. The client must outlive the executor.
-- **Memory in flight:** the finished queue bounds entries (64), not bytes. If callbacks stop while jobs keep coming, 64 renders of 0.77 MB are about 50 MB beside the 32 MiB cache. P4-CCH-003 bounds the bytes in flight or uses a smaller queue.
-- **One large arrival can evict all 256 entries:** measured on a 4-core VM at 4 us warm and 10 to 16 us cold, once, about 1 percent of a 64-sample block at 48 kHz. Accepted; the 4 us budget is for 8 arrivals and 8 retirements.
-- **Windows priority:** `stop()` joins a below-normal thread, so a fully loaded machine can delay it. Raising the worker's priority before the join needs a Windows build to check and is left to P4-CCH-008.
-
-## D-495 The reference render uses exactly what the key holds, no DSP version bump (P4-CCH-001)
-- **Defects:** three values reached the render or the key raw. `ReferenceRenderer` gave the normaliser the raw `out.targetLufs` (one key, two renders: a stale hit). `velocityAffectsTimbre` tested the raw `vel.timbreDepth`, so a depth that rounds to 0 split the key by velocity bucket (needless misses). `ReferenceRenderer` prepared at the raw sample rate while the key holds mHz (one key, two renders, only at fractional rates).
-- **Fix:** `ReferenceRenderer::render` reads one `ParamValues::quantised()` snapshot and nothing else, the velocity test uses the quantised depth, and the rate and its key word share `sampleRateKeyWord` and `quantiseSampleRate`. The D-257 bounds still check the raw rate.
-- **`KM_DSP_VERSION` stays:** output changes only for a value between two display steps, which now sounds like the step its key names. Proof: `quantise` returns the same bits for each of the 54,434,694 on-step values of the registry; 325 on-step or shipped states (corpus, 150 seeded whole-registry states, 44.1, 48 and 96 kHz), with and without playback gain, have the same output and key hashes before and after; the golden files are untouched, and the golden and version record tests read the same values. In the seeded fuzz of raw states, 54 of 60 renders change, and none once `out.targetLufs` alone is put on its step.
-- **Other raw reads found, left alone:** `RenderOptions::ceilingDb` and `applyPlaybackGain` are not in the key, so the cache fill in P4-CCH-003 must always use the default ceiling and no playback gain. `KickVoice::prepare` takes the raw rate: a caller that caches or compares at a fractional rate passes `quantiseSampleRate(rate)`. The key does not clamp the note, which can only cost a miss.
-- **Accepted:** a rate less than half a mHz outside the D-257 bounds is refused although its key word is that of the bound. Nothing is stored for a refused render, so no stale hit follows; a test pins it. The `[slow]` per-parameter case is not in the TSan job (30 to 40 s natively, each thread owns its renderer).
-- **Fast and slow cases:** the fast suite keeps the smallest set of states that still catches each of the three defects (each was planted to prove it), so that the fast `[p4-cch-001]` cases stay inside the 5 s of the contract. The full corpus versions are `[slow]`, which CI runs. For contract row 3 the fast case checks the key of every Float parameter and renders every fourth; the `[slow]` case renders all of them.
-- **Revert:** restore the raw reads; the `[product]` cases of `test_cache_key.cpp` fail.
 
