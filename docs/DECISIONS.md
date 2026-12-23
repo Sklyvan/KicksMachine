@@ -2318,4 +2318,4 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** the undefined 0.02 becomes the DC rule on the voice and the bound of D-058 on the loop response below 15 Hz. Both fail on main (4.31 x the limit; 18.2 against 10).
 
 ## D-443 Strict live DC tests wait for their own feature
-- **Decision:** the strict case, the check against `[!shouldfail]` and the saw tail with positive flanger feedback (71 x the limit on main) are kept on branch `tests/p4-live-dc-strict`. The combinations join the list of known failures, so nothing is hidden. A fix that keeps flat tops (a bias before the clipper) needs its own feature.
+- **Decision:** the strict case, the check against `[!shouldfail]` and the saw tail case (up to 62 x the limit on main without a flanger, 71 x with positive flanger feedback) are kept on branch `tests/p4-live-dc-strict`. The combinations join the list of known failures, so nothing is hidden. A fix that keeps flat tops (a bias before the clipper) needs its own feature.
