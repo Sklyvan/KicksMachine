@@ -190,9 +190,14 @@ void KicksMachineEditor::choosePreset() {
 }
 
 void KicksMachineEditor::showPreset() {
-    const km::engine::Session& session = processor_.session();
+    const km::engine::Session session = processor_.session();
     const auto entries = KicksMachineProcessor::catalogue().entries();
-    presets_.setSelectedItemIndex(static_cast<int>(&session.current() - entries.data()), juce::dontSendNotification);
+    // A set can hold a preset that this release has changed or does not have. It is named, not selected:
+    // choosing the entry in the list then loads the one of this release.
+    if (session.isOwnCopy())
+        presets_.setText(text(session.current().preset.meta.name) + " (as saved)", juce::dontSendNotification);
+    else
+        presets_.setSelectedItemIndex(static_cast<int>(&session.current() - entries.data()), juce::dontSendNotification);
     for (std::size_t i = 0; i < knobs_.size(); ++i) {
         const bool used = i < session.macroCount();
         const juce::String label = juce::String(i + 1) + " " + (used ? text(session.macroName(i)) : juce::String("unused"));

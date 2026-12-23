@@ -50,9 +50,12 @@ public:
     // Objects (insertion order kept; duplicate keys: the last one wins on lookup).
     [[nodiscard]] const std::string& keyAt(std::size_t i) const noexcept { return keys_[i]; }
     [[nodiscard]] const Value& valueAt(std::size_t i) const noexcept { return items_[i]; }
+    [[nodiscard]] Value& valueAt(std::size_t i) noexcept { return items_[i]; }
     [[nodiscard]] const Value* get(std::string_view key) const noexcept;
     /// Appends, or replaces the value of an existing key.
     Value& set(std::string key, Value v);
+    /// Appends without looking for the key: the caller knows that the object does not hold it.
+    Value& append(std::string key, Value v);
 
 private:
     explicit Value(Kind k) : kind_(k) {}

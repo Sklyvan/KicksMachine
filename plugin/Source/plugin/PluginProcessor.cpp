@@ -15,9 +15,6 @@ using km::engine::ParamSpec;
 using km::engine::ParamType;
 
 constexpr int kVersionHint = 1;
-constexpr int kStateVersion = 1;
-constexpr const char* kStateTag = "KicksMachineState";
-constexpr const char* kParamTag = "PARAM";
 
 const ParamSpec& specOf(const HostParam& p) { return km::engine::ParamRegistry::instance()[p.index]; }
 
@@ -54,14 +51,6 @@ std::unique_ptr<juce::RangedAudioParameter> makeParameter(const HostParam& p) {
     range.interval = spec.step; // JUCE only reads it for the number of decimals it shows
     return std::make_unique<juce::AudioParameterFloat>(id, name, range, spec.def,
                                                        juce::AudioParameterFloatAttributes().withLabel(unit));
-}
-
-/// True when the block holds as many bytes as its header says (copyXmlToBinary: a magic number, the text
-/// length, the text, a zero). JUCE's parser accepts a document whose end is cut off.
-bool isWholeState(const void* data, int sizeInBytes) {
-    if (data == nullptr || sizeInBytes < 9) return false;
-    const auto length = juce::ByteOrder::littleEndianInt(static_cast<const char*>(data) + 4);
-    return length <= static_cast<juce::uint32>(sizeInBytes - 9);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
@@ -122,23 +111,25 @@ void KicksMachineProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffe
     buffer.clear();
 }
 
-bool KicksMachineProcessor::loadPreset(std::string_view id) {
-    const auto plan = session_.planFor(id);
-    if (!plan) return false;
-    std::array<float, km::engine::kMaxAutomatable> before{};
-    for (std::size_t i = 0; i < parameterCount_; ++i) before[i] = cached_[i]->load(std::memory_order_relaxed);
-    if (!loader_.load(plan->snapshot, before.data())) return false;
+void KicksMachineProcessor::readHostParameters(float* values) const noexcept {
+    for (std::size_t i = 0; i < parameterCount_; ++i) values[i] = cached_[i]->load(std::memory_order_relaxed);
+}
+
+void KicksMachineProcessor::writeHostParameters(const float* values, km::engine::SessionController::Write how) {
+    const bool gestures = how == km::engine::SessionController::Write::Gestures;
     for (std::size_t i = 0; i < parameterCount_; ++i) {
         // Compared as the host sees it: a switch at 0.3 plays as off, but is not the preset's 0.
         juce::RangedAudioParameter& parameter = *hostParameters_[i];
-        const float value = parameter.convertTo0to1(plan->hostValues[i]);
+        const float value = parameter.convertTo0to1(values[i]);
         if (juce::exactlyEqual(parameter.getValue(), value)) continue;
-        parameter.beginChangeGesture();
+        if (gestures) parameter.beginChangeGesture();
         parameter.setValueNotifyingHost(value);
-        parameter.endChangeGesture();
+        if (gestures) parameter.endChangeGesture();
     }
-    loader_.hostValuesWritten();
-    session_.setCurrent(id);
+}
+
+bool KicksMachineProcessor::loadPreset(std::string_view id) {
+    if (!controller_.loadPreset(id)) return false;
     if (onPresetChanged) onPresetChanged();
     return true;
 }
@@ -160,34 +151,16 @@ km::engine::Favourites& KicksMachineProcessor::favourites() {
 juce::AudioProcessorEditor* KicksMachineProcessor::createEditor() { return new KicksMachineEditor(*this); }
 
 void KicksMachineProcessor::getStateInformation(juce::MemoryBlock& destData) {
-    juce::XmlElement state(kStateTag);
-    state.setAttribute("version", kStateVersion);
-    std::size_t i = 0;
-    for (const HostParam& p : km::engine::hostParams()) {
-        auto* entry = state.createNewChildElement(kParamTag);
-        entry->setAttribute("id", juce::String(p.id));
-        entry->setAttribute("value", static_cast<double>(cached_[i++]->load(std::memory_order_relaxed)));
-    }
-    copyXmlToBinary(state, destData);
+    const std::string state = controller_.save();
+    destData.replaceAll(state.data(), state.size());
 }
 
 void KicksMachineProcessor::setStateInformation(const void* data, int sizeInBytes) {
-    // A truncated or foreign block is not read at all: every parameter below falls back to its default.
-    std::unique_ptr<juce::XmlElement> state;
-    if (isWholeState(data, sizeInBytes)) state = getXmlFromBinary(data, sizeInBytes);
-    const bool ours = state != nullptr && state->hasTagName(kStateTag);
-    for (const HostParam& p : km::engine::hostParams()) {
-        const ParamSpec& spec = specOf(p);
-        float plain = spec.def;
-        const auto* entry = ours ? state->getChildByAttribute("id", juce::String(p.id)) : nullptr;
-        if (entry != nullptr) {
-            const juce::String text = entry->getStringAttribute("value").trim();
-            if (text.isNotEmpty() && text.containsOnly("0123456789+-.eE"))
-                plain = km::engine::quantise(spec, text.getFloatValue());
-        }
-        auto* parameter = parameters_.getParameter(juce::String(p.id));
-        parameter->setValueNotifyingHost(parameter->convertTo0to1(plain));
-    }
+    if (data == nullptr || sizeInBytes <= 0) return;
+    if (!controller_.restore({static_cast<const char*>(data), static_cast<std::size_t>(sizeInBytes)}).ok) return;
+    // The window is told on its own thread; without a message loop there is no window to tell.
+    if (juce::MessageManager::existsAndIsCurrentThread()) handleAsyncUpdate();
+    else triggerAsyncUpdate();
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new KicksMachineProcessor(); }

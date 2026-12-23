@@ -2,17 +2,59 @@
 
 #include "engine/HostParams.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace km::engine {
+
+namespace {
+
+bool sameMacros(const MacroSet& a, const MacroSet& b) {
+    auto sameTarget = [](const MacroTarget& x, const MacroTarget& y) {
+        return x.param == y.param && x.from == y.from && x.to == y.to && x.curve == y.curve;
+    };
+    auto sameMacro = [&](const Macro& x, const Macro& y) {
+        return x.name() == y.name() && x.targetCount == y.targetCount &&
+               std::equal(x.targets.begin(), x.targets.begin() + x.targetCount, y.targets.begin(), sameTarget);
+    };
+    return a.count == b.count && std::equal(a.macros.begin(), a.macros.begin() + a.count, b.macros.begin(), sameMacro);
+}
+
+bool sameCurves(const CurveSet& a, const CurveSet& b) {
+    for (std::size_t g = 0; g < a.count.size(); ++g) {
+        const auto x = a.curve(g), y = b.curve(g);
+        if (!std::equal(x.begin(), x.end(), y.begin(), y.end(), [](const CurvePoint& p, const CurvePoint& q) {
+                return p.x == q.x && p.y == q.y && p.tension == q.tension;
+            }))
+            return false;
+    }
+    return true;
+}
+
+/// Equal but for the automatable values, which the user may have moved.
+bool samePreset(const Preset& a, const Preset& b) {
+    const auto& registry = ParamRegistry::instance();
+    for (std::size_t i = 0; i < registry.size(); ++i)
+        if (!registry[i].automatable && quantise(registry[i], a.values.at(i)) != quantise(registry[i], b.values.at(i)))
+            return false;
+    return a.meta == b.meta && sameMacros(a.macros, b.macros) && sameCurves(a.curves, b.curves);
+}
+
+} // namespace
 
 Session::Session(const PresetCatalog& catalogue) : catalogue_(&catalogue), current_(catalogue.find(kInitPresetId)) {}
 
 std::optional<LoadPlan> Session::planFor(std::string_view id) const {
     const PresetEntry* entry = catalogue_->find(id);
     if (entry == nullptr) return std::nullopt;
-    LoadPlan plan{{entry->preset.values, entry->preset.macros, entry->preset.curves}, {}};
+    return planOf(entry->preset);
+}
+
+LoadPlan Session::planOf(const Preset& preset) {
+    LoadPlan plan{{preset.values, preset.macros, preset.curves}, {}};
     const auto& registry = ParamRegistry::instance();
     for (const HostParam& p : hostParams()) {
-        plan.snapshot.values.setAt(p.index, quantise(registry[p.index], entry->preset.values.at(p.index)));
+        plan.snapshot.values.setAt(p.index, quantise(registry[p.index], preset.values.at(p.index)));
         plan.hostValues.push_back(plan.snapshot.values.at(p.index));
     }
     return plan;
@@ -22,7 +64,33 @@ bool Session::setCurrent(std::string_view id) {
     const PresetEntry* entry = catalogue_->find(id);
     if (entry == nullptr) return false;
     current_ = entry;
+    copy_.reset();
     return true;
+}
+
+void Session::restore(const PluginState& state) {
+    const PresetEntry* entry = catalogue_->find(state.presetId);
+    if (entry != nullptr && samePreset(entry->preset, state.preset)) {
+        current_ = entry;
+        copy_.reset();
+        return;
+    }
+    auto copy = std::make_shared<PresetEntry>();
+    copy->id = state.presetId;
+    copy->preset = state.preset;
+    if (const StyleInfo* style = findStyle(state.preset.meta.style)) {
+        copy->family = style->family;
+        copy->styleName = style->name;
+    }
+    copy->unverified = state.presetId != kInitPresetId && !state.preset.meta.verified;
+    copy_ = std::move(copy);
+    current_ = copy_.get();
+}
+
+PluginState Session::state(const float* hostValues) const {
+    PluginState out{current_->id, current_->preset};
+    for (const HostParam& p : hostParams()) out.preset.values.setAt(p.index, *hostValues++);
+    return out;
 }
 
 std::size_t Session::macroCount() const noexcept { return current_->preset.macros.count; }

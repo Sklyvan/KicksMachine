@@ -23,6 +23,7 @@
 // over with PresetHandoff (lock-free triple buffer).
 
 #include "engine/Curves.h"
+#include "engine/Json.h"
 #include "engine/Macros.h"
 #include "engine/ParamValues.h"
 #include "engine/TripleBuffer.h"
@@ -45,6 +46,8 @@ struct PresetMetadata {
     std::string author;
     std::string description;
     std::vector<std::string> tags;
+
+    friend bool operator==(const PresetMetadata&, const PresetMetadata&) = default;
 };
 
 struct Preset {
@@ -64,6 +67,9 @@ struct PresetResult {
 PresetResult loadPreset(std::string_view jsonText, Preset& out);
 /// Canonical JSON of a preset.
 std::string savePreset(const Preset& preset);
+/// The same two on a parsed document: the preset inside a plugin state (PluginState.h).
+PresetResult presetFromJson(const json::Value& root, Preset& out);
+json::Value presetToJson(const Preset& preset);
 
 PresetResult loadPresetFile(const std::filesystem::path& path, Preset& out);
 bool savePresetFile(const std::filesystem::path& path, const Preset& preset, std::string* error = nullptr);

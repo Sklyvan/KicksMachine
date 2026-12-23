@@ -2529,6 +2529,31 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not chosen:** `-arch all`. LLVM 18's `otool` accepts it and still shows one part; Apple's manual could not be read from here.
 - **Revert:** none; the older check misses imports.
 
+## D-540 State version 2, and bad input changes nothing (P5-PLG-004, implements D-485)
+- **Decision:** the bytes of `getStateInformation` are canonical JSON as D-485 says: format, `state_version` 2, `preset_id` and the preset with every value on its display step (`engine/PluginState`). Input that is empty, over 1 MiB, damaged, foreign, without parameters or with path-like text is refused and changes nothing. A newer version loads as far as it is known.
+- **Replaces:** P5-PAR-001 row 8, where bad input gave the defaults. On a new instance both are the same; an instance in use keeps its sound.
+- **Parsing is linear now:** `json::parse` looked for each key among all others of its object, far too slow for a megabyte of keys.
+- **Going back:** a build before this one does not know version 2 and opens such a set with the defaults.
+
+## D-541 Version 1 is read without JUCE (P5-PLG-004)
+- **Decision:** `PluginState.cpp` reads the old block (D-461) with a small tag reader that does not recurse. The contract left the reader in the glue; in the engine it is tested with damaged bytes under the sanitizers, and the deep-nesting limit of D-461 is gone. An entry without a usable value gives the default, the first of two entries counts, everything that is not a host parameter is "init".
+- **Limit:** a set saved before version 2 opens as "Init" with its host values, because the preset is not in it. Choose the preset again and save.
+- **Fixture:** `tests/fixtures/state/state_v1_minimal.bin`, the bytes of the build at 5d39e17. The contract places it with the golden files, which this change may not write; moving it there is open.
+
+## D-542 One controller for loads, saves and restores (P5-PLG-004, replaces D-466 and D-525)
+- **Decision:** `engine/SessionController` puts a restore through the same hand-over as a preset load (`PresetLoader`), so a note plays the complete old or the complete new state. The glue only supplies "read" and "write the host parameters". A restore writes without change gestures and only what differs.
+- **Two locks:** one lets a single load or restore run at a time; the other guards the session and is never held while the host is told a value. A host that asks for the state from another thread meanwhile gets the new state whole and does not wait. The audio thread takes neither.
+- **The window** reads a copy of the `Session` and is told on the message thread, also when the host restores on another one.
+- **Limit:** as for a preset load, a restore is refused, with nothing changed, when the audio thread stays in one block for over a second.
+
+## D-543 A set keeps its preset when the bundled one changes (P5-PLG-004)
+- **Decision:** the values in the state are used, never those of the bundled preset with that id. When the bundled preset still has the same metadata, macros, curves and internal values, the drop-down selects it. Otherwise it shows the saved name with "(as saved)" and nothing is selected, so choosing the entry loads the revised preset.
+- **Limit:** a revision of automatable values only looks like knobs the user moved. The set still sounds as saved, but the entry is selected, and the revised preset is loaded only after choosing another one in between.
+
+## D-544 Left out of the P5-PLG-004 change
+- **Open from the contract:** the loader fixes of D-486 (a warning per duplicated key, a macro entry that is not an object keeps its knob position, NaN in `validateMacros`), the separate probe modes `--state-save`, `--state-load` and `--state-render` with `test_state_probe.py` (the same checks run inside `--state-roundtrip` and `--editor`), the benchmarks `BM_StateLoad` and `BM_StateSave`, and all of P5-PAR-005 (its golden state and CI step belong to other agents).
+- **Partly done for P5-PLG-005:** rate change, order of calls and use without an editor are tested against a fresh engine, bit for bit. The comparison with `ReferenceRenderer` at 96 kHz within the live tolerance is not written.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

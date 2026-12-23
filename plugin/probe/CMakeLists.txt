@@ -7,6 +7,7 @@ add_executable(km_plugin_probe ProbeMain.cpp ${PROJECT_SOURCE_DIR}/tests/unit/al
 target_include_directories(km_plugin_probe PRIVATE
     $<TARGET_PROPERTY:KicksMachine,INCLUDE_DIRECTORIES>
     ${PROJECT_SOURCE_DIR}/tests)
+target_compile_definitions(km_plugin_probe PRIVATE KM_STATE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/state")
 target_link_libraries(km_plugin_probe PRIVATE KicksMachine km::engine km::presets)
 
 # The checks run with every ctest of a plugin build, next to pluginval.

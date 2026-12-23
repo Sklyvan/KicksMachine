@@ -2,8 +2,10 @@
 
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iomanip>
 #include <locale>
+#include <map>
 #include <sstream>
 
 namespace km::engine::json {
@@ -316,6 +318,8 @@ private:
             ++pos_;
             return true;
         }
+        // Key to position. A look through the object per key would take minutes for a megabyte of keys.
+        std::map<std::string, std::size_t, std::less<>> positions;
         while (true) {
             skipWs();
             if (pos_ >= t_.size() || t_[pos_] != '"') {
@@ -325,7 +329,8 @@ private:
             const std::size_t keyAt = pos_;
             std::string key;
             if (!parseString(key)) return false;
-            if (rejectDuplicates_ && out.get(key)) {
+            const auto [known, isNew] = positions.try_emplace(key, out.size());
+            if (rejectDuplicates_ && !isNew) {
                 pos_ = keyAt;
                 err_ = "duplicate key \"" + key + "\"";
                 return false;
@@ -339,7 +344,8 @@ private:
             skipWs();
             Value v;
             if (!parseValue(v, depth + 1)) return false;
-            out.set(std::move(key), std::move(v));
+            if (isNew) out.append(std::move(key), std::move(v));
+            else out.valueAt(known->second) = std::move(v); // the last one wins, at the place of the first
             skipWs();
             if (pos_ >= t_.size()) {
                 err_ = "unterminated object";
@@ -473,6 +479,11 @@ Value& Value::set(std::string key, Value v) {
             items_[i] = std::move(v);
             return items_[i];
         }
+    return append(std::move(key), std::move(v));
+}
+
+Value& Value::append(std::string key, Value v) {
+    if (kind_ != Kind::Object) *this = object();
     keys_.push_back(std::move(key));
     items_.push_back(std::move(v));
     return items_.back();
