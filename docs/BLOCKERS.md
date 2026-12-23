@@ -358,14 +358,8 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **To do (P5-PRE-001, once the processor loads presets):** in `checkGlue()` of `plugin/probe/ProbeMain.cpp`, load a preset with `tail.lengthMode` in beats and require different kick lengths at 90 and 150 BPM. Prove it by planting the defect: the tempo read, but NaN passed to the engine.
 - **Close when:** that case is in the probe.
 
-## OPEN `out.normalise` jumps in level between a miss and a hit (P4-CCH-003)
-- **What:** the normaliser needs the whole kick, so only the reference render has it. With `out.normalise` on, the first note of a state plays live without it and the next ones play the normalised render: 31 dB apart on the fixture `normalise_boost`. D-474 already puts the switch outside the domain where live and cached agree; before cached playback nobody could hear it.
-- **Who meets it:** nobody through the committed presets (all have it off).
-- **To decide:** keep the switch for `render_cli` only, or give the live path the gain of the last render of the same state.
-- **Close when:** a decision is logged, before the plugin offers the switch.
-
 ## OPEN the glue of cached playback (P4-CCH-003, Amendment 3)
 - **What:** the plugin builds its `KickEngine` without an executor, so it plays live only until `plugin/Source/plugin` passes an `InstanceRenderThread` (declared before the engine) and calls `release()` in `releaseResources()`.
 - **Threads:** the gate of the engine knows one audio thread: `processBlock()`, `isIdle()` with `reset()` in the bypass path, never two of them at once.
-- **Before that:** close the entry on `out.normalise` above, because a preset can turn the switch on, and measure the idle CPU of the render thread on the reference machine.
+- **Before that:** measure the idle CPU of the render thread on the reference machine.
 - **Close when:** a `plugin_probe` case proves that the second hit of a note comes from the cache in the plugin.

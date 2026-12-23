@@ -841,6 +841,44 @@ TEST_CASE("a changed parameter never plays the old buffer: a move inside one "
     }
 }
 
+// ---- D-537: the engine has no loudness normaliser ----
+
+TEST_CASE("the normaliser switch changes neither a miss nor a hit", "[p4-cch-003][engine]") {
+    const Preset on = patchOf("normalise_boost");
+    REQUIRE(valueOf(on, "out.normalise") == 1.0f);
+    Preset off = on;
+    put(off, "out.normalise", 0.0f);
+    const Product& p = productOf(valuesOf(off));
+    REQUIRE_FALSE(p.report.normalised);
+    REQUIRE(differs(productOf(valuesOf(on)).samples, p.samples)); // the renderer alone still has it
+    const float g = gainOf(valuesOf(off));
+    REQUIRE(g <= 1.0f);
+    const std::int64_t total = sizeOf(p.samples) + 300;
+    requireStageOnSumTransparent(times(p.samples, g), kSr);
+    const auto hit = hitOracle(p, g, total);
+    const auto live = liveRender(off, total, {noteOn(0)});
+
+    Rig r(on);
+    Played got = play(r, total, {noteOn(0)});
+    requireMiss(got.d);
+    checkSame(got.out, live);
+    REQUIRE(r.exec.client != nullptr);
+    REQUIRE(r.exec.render());
+    CHECK(r.exec.held->key() == keyOf(valuesOf(off)));
+    r.exec.deliver();
+    settle(r);
+    for (const float normalise : {1.0f, 0.0f, 1.0f}) { // one entry for both positions
+        INFO("out.normalise " << normalise);
+        r.set("out.normalise", normalise);
+        got = play(r, total, {noteOn(0)});
+        requireHit(got.d);
+        checkSame(got.out, hit);
+    }
+    const double stepDb = 20.0 * std::log10(static_cast<double>(largest(hit)) / static_cast<double>(largest(live)));
+    INFO("hit against miss " << stepDb << " dB");
+    CHECK(std::abs(stepDb) < 1.0);
+}
+
 // ---- Row 6 ----
 
 TEST_CASE("a render that arrives late is filed under its own state", "[p4-cch-004][engine]") {

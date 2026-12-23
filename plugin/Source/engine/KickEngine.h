@@ -220,7 +220,7 @@ private:
     CallbackGate gate_;            ///< processBlock() and reset() against prepare() and release()
 
     ParamValues base_;      ///< snapshot values with the host values written over them
-    ParamValues effective_; ///< base_ after the macros
+    ParamValues effective_; ///< base_ after the macros, out.normalise off (D-537)
     MacroSet macros_{};
     std::array<float, kMaxAutomatable> hostValues_{}; ///< the previous block's host array
     std::array<std::size_t, kMaxAutomatable> hostIndex_{}; ///< registry index of each host slot

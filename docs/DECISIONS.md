@@ -2502,6 +2502,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Rejected:** freeing the renderer between jobs (each job would prepare a new one); a cap that depends on the rate (the cap is fixed when the cache is built, and it would need a change to `RenderCache`).
 - **Revert:** `kCacheBytes`; row 26 then fails.
 
+## D-537 The engine plays as if `out.normalise` were off, live and cached
+- **Context:** the normaliser needs the whole kick, so a live note cannot have it (D-415, P5-PLG-001). The cached render did have it: 31 dB between a miss and the hits after it on `normalise_boost`.
+- **Decision:** `KickEngine` clears the switch in the effective values once, after the macros and before the render key and the render job are made. A miss and a hit are equally loud, and both positions share one render. `ReferenceRenderer` and `render_cli` are unchanged, so no golden file and no DSP version moves.
+- **Not covered:** `out.targetLufs` stays in the key, so a change of it alone renders the same kick once more. Nothing in the plugin can change it.
+- **Revert:** the one line in `KickEngine::updateValues`; row 27 then fails.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

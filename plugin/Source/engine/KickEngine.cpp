@@ -107,6 +107,9 @@ void KickEngine::updateValues(const float* hostValues) noexcept KM_REALTIME {
     if (haveHostValues_)
         for (std::size_t i = 0; i < hostCount_; ++i) base_.setAt(hostIndex_[i], hostValues_[i]);
     applyMacros(macros_, base_, effective_);
+    // The normaliser needs the whole kick, so a live note cannot have it. Off for the key and the job as
+    // well: a hit is as loud as the miss before it, and both positions share one render (D-537).
+    effective_.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 0.0f);
     pendingParams_ = true;
 }
 
