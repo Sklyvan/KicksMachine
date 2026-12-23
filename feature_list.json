@@ -2358,7 +2358,7 @@
         "Same state hashes equal; changing any sound-affecting parameter changes the hash",
         "Forced hash collision test shows full-key compare rejects the wrong entry"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-CCH-002",
@@ -2373,7 +2373,7 @@
         "Inserting 100 kicks never exceeds 32 MB and evicts least recently used first",
         "Size accounting matches buffer sizes exactly in test"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-CCH-003",
@@ -2450,7 +2450,7 @@
         "TSan clean stress test of 10 million items",
         "Audio-thread consumer never frees memory (allocation guard asserts)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-CCH-008",
