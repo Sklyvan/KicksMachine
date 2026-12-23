@@ -2523,6 +2523,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not verified:** the changed step on a hosted runner, with this plugin, on either system.
 - **Revert:** put the flag back for one system in both workflows, say why next to it, and change `tests/scripts/test_ci_pluginval_gui.py` to match only for that reason.
 
+## D-528 The no-network check reads every architecture of a universal binary (P5-PRV-001)
+- **Problem:** `otool -L` and `nm -u` without an architecture show one part of a universal file. A library that calls `socket()` in the other part only passed (reproduced with LLVM 18).
+- **Decision:** `check_no_network.py` reads the architecture table itself, writes each part to a temporary file and lists it on its own. A cut, mislabelled, repeated or foreign part is exit 2. Report lines and violations name the architecture.
+- **Not chosen:** `-arch all`. LLVM 18's `otool` accepts it and still shows one part; Apple's manual could not be read from here.
+- **Revert:** none; the older check misses imports.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 
