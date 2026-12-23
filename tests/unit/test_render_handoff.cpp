@@ -756,8 +756,10 @@ namespace {
 //  - the handler lets that one store run with the trap flag set, and the trap right after it (SIGTRAP) takes
 //    every page of the published entry away and makes the slots read-only again;
 //  - any later read or write of the entry, of any field or sample, faults, is recorded and let through.
-// The slot array and each entry are larger than 32 MiB, so each has a mapping of its own (glibc maps every
-// such request, and so do the sanitizers' allocators).
+// The slot array and each entry are larger than 32 MiB, so each has a mapping of its own: glibc maps such a
+// request unless the free top of its heap can hold it, which malloc_trim gives back first, and the sanitizers'
+// allocators always map it. Under a debugger that keeps SIGTRAP, or an emulator without the trap flag, the
+// case fails on its publication count.
 
 #if defined(KM_TEST_PUBLISH_GUARD)
 
@@ -904,6 +906,9 @@ TEST_CASE("drain does not touch an entry after pushing it to the deferred-free q
     constexpr std::size_t kSlots = std::size_t{1} << 22;  // 32 MiB of pointers
     constexpr std::size_t kFrames = std::size_t{1} << 23; // 32 MiB of samples behind the header
 
+#if defined(__GLIBC__)
+    (void)::malloc_trim(0); // earlier cases of this process may have left a large free top
+#endif
     std::array<CachedRender*, kGuarded> entries{};
     for (std::size_t i = 0; i < kGuarded; ++i) {
         entries[i] = makeEntry(16, i, kFrames);
