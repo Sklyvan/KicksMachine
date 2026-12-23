@@ -2345,7 +2345,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
 
 ## D-440 No high-pass after the bus clipper (P4-ENG-001, D-416 step 4)
-- **Decision:** the stop rule of D-416 applies before implementation. The only variant that met the DC rule (third order, 15 Hz, windowed) needs 4.9 to 5.8 dB of trim against the 3 dB limit, and lifts the sustained body of all six presets by 9 to 75 percent. All six presets pass the DC rule without it (at most 0.41 x the limit). The phaser fix, the disperser cap and the bell bound cache go ahead; the feature stays `passes: false` for Joan to decide. Work that depends on it is built and merged on merit (D-410). Revert: take step 3 with a trim above 3 dB.
+- **Decision:** the stop rule of D-416 applies before implementation. The only variant that met the DC rule (third order, 15 Hz, windowed) needs 4.9 to 5.8 dB of trim against the 3 dB limit, and lifts the sustained body of all six presets by 9 to 75 percent. All six presets pass the DC rule without it (at most 0.41 x the limit). The phaser fix, the disperser cap and the bell bound cache go ahead; the feature stays `passes: false` for Joan to decide (decided: D-453). Work that depends on it is built and merged on merit (D-410). Revert: take step 3 with a trim above 3 dB.
 
 ## D-441 Bus ceiling clause (P4-ENG-001 row 1)
 - **Decision:** the ceiling is gated on content slower than the decimator's band. Clipped wide-band onsets exceed it on main (up to 1.52 x live, +3.2 dBTP) because the decimator removes the harmonics above the base band; the limiter of D-421 bounds them. The overshoot is reported per entry.
@@ -2464,6 +2464,17 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-489 pluginval settings (P5-PLG-010)
 - **Decision:** strictness 10 on Windows with GUI tests on, a fixed seed, rates up to 192 kHz and blocks of 32 to 2048. The macOS half is read from `main`.
+
+## D-453 Live DC limitation accepted for now (Joan, 2026-12-23)
+- **Joan's decision** (2026-12-23, 07:42 UTC, given in the orchestrator session and passed on by the orchestrator): "Accept the DC offset limitation for now". It answers the question D-440 left open.
+- **What the project derives from it (the orchestrator's reading, not Joan's words):**
+  - No high-pass after the bus clipper (D-440 stands).
+  - The combinations on the known-failure lists (21, 126 and 12) stay listed and guarded, so a fix of any of them is noticed. They do not block P4-ENG-001; the evaluator judges every other row and decides the flip.
+  - All six presets meet the DC rule.
+  - The strict tests stay on branch `tests/p4-live-dc-strict` for a later feature of its own, for example a bias ahead of the clipper (D-443).
+  - Accepted for the usable-plugin milestone, not for good.
+- **Not covered:** the phaser's low peak on kick fundamentals (D-444) is a separate question and still open.
+- **Revert:** step 3 of the contract with a trim above 3 dB.
 
 ## D-452 One smoothing stage per note, one verification stage on the sum
 - **Decision:** the live path becomes: timbre times max(gain, 1), the note's own smoothing stage, times min(gain, 1), declick weight, sum, one shared verification stage. Amends D-421 ("limiter last" becomes "verification stage last") and D-460 (every note resets its own smoothing stage), closes the open point of D-470. The latency stays 75 samples at 48 kHz, equal for a hit and a miss. Contract: `docs/contracts/limiter-per-note.md`, its own PR before P4-CCH-003.
