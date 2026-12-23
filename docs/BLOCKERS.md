@@ -309,7 +309,6 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 ## NOTE P3-DSP-013 (the raw worst-block timing row fails on a busy machine)
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
 - The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
-- **To do (ci-release-engineer, workflows are not this lane's):** `env: KM_BENCH_REPORT_ONLY: "1"` on the step "Tests (unit, golden, tolerance, aliasing)" of `ci.yml` and on the build and test step of `release.yml`. Until then the raw row can still fail on a CI runner.
 
 ## OPEN P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
 - **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).
