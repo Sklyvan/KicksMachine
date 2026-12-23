@@ -3,6 +3,8 @@
 Things only a listener can judge, most urgent first. Renders go to `renders/` (git-ignored); never commit audio.
 
 ## Milestone presets (D-412)
+**Listening round 1 (Joan, 2026-12-23, D-458):** Gabber quite close to the expected; Euphoric and Raw nothing special; Zaag without punch, like noise; Frenchcore sounds like Uptempo; Uptempo sounds like Gabber. Open: are the drafts in `docs/drafts/presets/` better than the bundled presets, and does each sound like its style?
+
 Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one needs a yes or no: does it sound like its style? If yes, set `"verified": true` in its metadata (or ask for it); if no, write what is wrong (punch, tail tone, length, loudness). Measured descriptors against the style targets are in the PR that added them. Common to all: none has even harmonics yet (the live DC rule of the bus clipper, BLOCKERS P4-ENG-001), and each layer has one distortion stage only, so the first 100 ms are less bright than the library median. The bus clipper is held at or below +24 dB of argument, so Zaag, Frenchcore and Euphoric are 0.7 to 1.7 LU quieter than with the harder bus clip they had first; say if one of them now sounds too soft. P4-ENG-001 does not change these six: it adds no high-pass (D-440), and all six render bit-identical before and after it. The onset item below does concern them. Commands from the repo root after `.\scripts\build.ps1`:
 
 1. **Euphoric** (`euphoric_01.json`, 150 BPM). Listen for a clean, warm front and a tonal tail that follows the note.
