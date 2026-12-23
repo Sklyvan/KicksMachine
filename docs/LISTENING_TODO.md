@@ -35,6 +35,13 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
 - **Compare:** level matched. Listen for a softer or ducked attack and a tail that swells back in over the first 80 ms.
 - **Problem if:** the attack is reliably softer on Euphoric or Frenchcore. Then lower the bus clipper ceiling of those presets, or tame the onset before the clipper.
 
+## Phaser on a tail or rumble at a high break (D-444)
+- **Claim to check:** the 6 Hz loop corner moves the phaser's low resonance from a few Hz to the fundamentals of low kicks. With 12 stages, a 4 kHz break, resonance 0.95 and mix 0.8 the gain rises from +16.6 to +24.5 dB at C1 and from +13.6 to +18.6 dB at F1. Through the bus clipper less of it is left: on Raw with the phaser on the tail the fundamental after 100 ms rises by 3.1 dB at C1, 1.0 at F1 and 0.2 at A1; on a C1 rumble by 5.7 dB (whole signal +1.6 dB).
+- **Render:** copy `plugin\presets\raw_01.json` to `renders\phaser_tail.json` and set `phaser.enabled` true, `phaser.route` "tail", `phaser.freq` 4000, `phaser.resonance` 0.95, `phaser.stages` 12, `phaser.mix` 0.8. Copy `tests\fixtures\presets\layer_rumble_fixed_c1.json` to `renders\phaser_rumble.json` with the same six values and `phaser.route` "rumble".
+  `build\render_cli\render_cli.exe --preset renders\phaser_tail.json --note C1 --bpm 150 --quality live --out renders\phaser_tail_C1_after.wav`, then notes F1 and A1, then the rumble preset at C1. Before: the same commands with a `render_cli` built from commit 9550e2a (`KM_DSP_VERSION` 6), files ending in `_before.wav`.
+- **Compare:** before against after, level matched, on a system that plays 30 Hz. Listen for a boomy or uneven sub (one note much louder than the next), a clipper driven harder by the sub, and whether the phaser colour itself changes.
+- **Problem if:** single low notes boom, or the phaser sounds like a sub boost. Then answer the open question of D-444 with no: the loop needs another filter, not another corner.
+
 ## Eco quality (IIR 2x + ADAA1), D-151
 Eco is outside the -60 dBFS live aliasing gate and stays out of every default; only an explicit user choice selects it. Its aliasing is measurable (worst tone of the 1 to 20 kHz sweep at 0 dBFS):
 - drive 4 (+12 dB), every base shaper: HardClip -30.4, Tanh -32.6, Cubic -28.4, SineFold -25.8, Overdrive -27.2 dBFS;

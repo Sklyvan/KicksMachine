@@ -2321,24 +2321,37 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** the strict case, the check against `[!shouldfail]` and the saw tail case (up to 62 x the limit on main without a flanger, 71 x with positive flanger feedback) are kept on branch `tests/p4-live-dc-strict`. The combinations join the list of known failures, so nothing is hidden. A fix that keeps flat tops (a bias before the clipper) needs its own feature.
 
 ## D-444 Phaser loop corner 6 Hz, and a flushed output (P4-ENG-001 row 5)
-- **Decision:** `Phaser::kFeedbackHighPassHz` goes from 1 to 6 Hz, and the phaser's output is flushed like its states. The earlier reason for 1 Hz (it "takes the DC peak out") was wrong: the filter removes the peak at DC only and moves the resonance to about sqrt(fc fb / (2 N)), 6.5 Hz at the `effects_all_on` settings.
-- **Measured (48 kHz).** Block: largest response below 15 Hz at 12 stages, 1 kHz, r 0.95, mix 0.8 (bound 10), analytic. Voice: DC of `effects_all_on` with the bus clipper off, times the limit, Live, with the 32-stage disperser cap in place. Shifts are against 1 Hz: the lowest designed peak at the fixture (268 Hz), and at the legacy cell of 16 stages, 300 Hz, r 0.98 (60 Hz).
+- **Decision:** `Phaser::kFeedbackHighPassHz` goes from 1 to 6 Hz, and the phaser's output is flushed like its states. The earlier reason for 1 Hz (it "takes the DC peak out") was wrong: the filter removes the peak at DC only and moves the resonance to about sqrt(fc fb / (2 N)).
+- **What 6 Hz does (corrected in review round 1):** it moves that low peak up and lowers it. It does not remove it: 18.2 at 6.5 Hz becomes 9.7 at 15.9 Hz at the `effects_all_on` settings. The 9.1 "below 15 Hz" is only the skirt of that peak at 15 Hz, and so are the 15 Hz readings from 5.5 Hz up.
+- **Measured (48 kHz).** Peak: largest response below the first notch at 12 stages, 1 kHz, r 0.95, mix 0.8, from the closed form of the block (checked against its impulse response to 0.001 dB). Bound for the 15 Hz reading: 10. Voice: DC of `effects_all_on` with the bus clipper off, times the limit, Live, with the 32-stage disperser cap in place. Shifts are against 1 Hz: the lowest designed peak at the fixture (268 Hz), and at the legacy cell of 16 stages, 300 Hz, r 0.98 (60 Hz).
 
-| Corner Hz | Block below 15 Hz | Voice F1 / A1 / C2 / G2 | Worst note 24 to 60 | 268 Hz peak | 60 Hz peak |
-|---|---|---|---|---|---|
-| 1 | 18.2 | 4.61 / 1.74 / 0.22 / 1.56 | 5.26 | 0 | 0 |
-| 2 | 15.4 | 4.11 / 1.06 / 1.85 / 0.45 | 4.42 | +1 cent, 0.00 dB | +5 cents, -0.17 dB |
-| 3 | 13.4 | 0.80 / 0.52 / 0.64 / 0.16 | 1.11 | +2, -0.01 | +9, -0.45 |
-| 4 | 11.8 | 0.14 / 0.59 / 0.56 / 0.04 | 0.66 | +3, -0.02 | +14, -0.83 |
-| 5 | 10.6 | 0.11 / 0.64 / 0.56 / 0.14 | 0.64 | +4, -0.03 | +18, -1.28 |
-| 5.5 | 10.1 | 0.19 / 0.66 / 0.56 / 0.17 | 0.66 | +5, -0.03 | +21, -1.53 |
-| **6** | **9.1** | **0.25 / 0.67 / 0.56 / 0.20** | **0.67** | **+5, -0.04** | **+23, -1.80** |
-| 7 | 7.0 | 0.33 / 0.69 / 0.57 / 0.24 | 0.69 | +6, -0.06 | +27, -2.36 |
-| 8 | 5.4 | 0.38 / 0.70 / 0.59 / 0.27 | 0.70 | +7, -0.07 | +32, -2.97 |
-| 10 | 3.7 | 0.44 / 0.71 / 0.62 / 0.31 | 0.72 | +10, -0.11 | +41, -4.24 |
+| Corner Hz | Low peak | Up to 15 Hz | Voice F1 / A1 / C2 / G2 | Worst note 24 to 60 | 268 Hz peak | 60 Hz peak |
+|---|---|---|---|---|---|---|
+| 1 | 18.2 at 6.5 Hz | 18.2 | 4.61 / 1.74 / 0.22 / 1.56 | 5.26 | 0 | 0 |
+| 2 | 15.4 at 9.2 Hz | 15.4 | 4.11 / 1.06 / 1.85 / 0.45 | 4.42 | +1 cent, 0.00 dB | +5 cents, -0.17 dB |
+| 3 | 13.4 at 11.3 Hz | 13.4 | 0.80 / 0.52 / 0.64 / 0.16 | 1.11 | +2, -0.01 | +9, -0.45 |
+| 4 | 11.8 at 13.0 Hz | 11.8 | 0.14 / 0.59 / 0.56 / 0.04 | 0.66 | +3, -0.02 | +14, -0.83 |
+| 5 | 10.6 at 14.5 Hz | 10.6 | 0.11 / 0.64 / 0.56 / 0.14 | 0.64 | +4, -0.03 | +18, -1.28 |
+| 5.5 | 10.1 at 15.2 Hz | 10.1 | 0.19 / 0.66 / 0.56 / 0.17 | 0.66 | +5, -0.03 | +21, -1.53 |
+| **6** | **9.7 at 15.9 Hz** | **9.1** | **0.25 / 0.67 / 0.56 / 0.20** | **0.67** | **+5, -0.04** | **+23, -1.80** |
+| 7 | 8.9 at 17.1 Hz | 7.0 | 0.33 / 0.69 / 0.57 / 0.24 | 0.69 | +6, -0.06 | +27, -2.36 |
+| 8 | 8.2 at 18.3 Hz | 5.4 | 0.38 / 0.70 / 0.59 / 0.27 | 0.70 | +7, -0.07 | +32, -2.97 |
+| 10 | 7.2 at 20.4 Hz | 3.7 | 0.44 / 0.71 / 0.62 / 0.31 | 0.72 | +10, -0.11 | +41, -4.24 |
 
-- **Why 6:** the lowest round value under the block bound; every step above it costs peak level and gains nothing on the voice.
+- **Cost at kick fundamentals (48 kHz):** at a break of about 1 kHz and up with high resonance the low peak now lies on the fundamentals of low kicks, and the gain there changes a lot. Level of the low peak and gain in dB at C1 / F1 / A1 / C2:
+
+| Setting | 1 Hz | 5 Hz | 6 Hz | 7 Hz |
+|---|---|---|---|---|
+| 12 stages, 1 kHz, r 0.95, mix 0.8 | 18.2 at 6.5 Hz; +3.4 / +0.7 / -1.6 / -3.3 | 10.6 at 14.5 Hz; +4.9 / +1.4 / -1.1 / -3.0 | 9.7 at 15.9 Hz; +5.3 / +1.6 / -1.0 / -2.9 | 8.9 at 17.1 Hz; +5.7 / +1.8 / -0.9 / -2.8 |
+| 12 stages, 4 kHz, r 0.95, mix 0.8 | 21.1 at 13.2 Hz; +16.6 / +13.6 / +11.3 / +9.7 | 17.5 at 29.5 Hz; +23.7 / +17.4 / +13.6 / +11.2 | 16.7 at 32.3 Hz; +24.5 / +18.6 / +14.2 / +11.7 | 16.1 at 34.9 Hz; +23.6 / +19.9 / +14.9 / +12.1 |
+| 4 stages, 1 kHz, r 0.95, mix 0.8 | 20.7 at 11.3 Hz; +13.7 / +10.8 / +8.6 / +6.9 | 16.2 at 25.3 Hz; +19.1 / +13.5 / +10.2 / +8.0 | 15.4 at 27.7 Hz; +20.8 / +14.3 / +10.6 / +8.3 | 14.6 at 29.9 Hz; +22.2 / +15.1 / +11.1 / +8.6 |
+| 8 stages, 5 kHz, r 0.98, mix 1 | 46.5 at 18.1 Hz; +22.8 / +19.0 / +16.4 / +14.6 | 36.4 at 40.4 Hz; +24.6 / +29.5 / +21.8 / +18.0 | 34.6 at 44.3 Hz; +21.2 / +30.7 / +23.7 / +19.1 | 32.9 at 47.8 Hz; +18.8 / +27.9 / +25.9 / +20.2 |
+| 6 stages, 1 kHz, r 0.7, mix 1 (registry defaults) | 3.3 at 9.7 Hz; +7.4 / +5.8 / +4.4 / +3.2 | 3.1 at 21.7 Hz; +8.7 / +6.8 / +5.1 / +3.7 | 3.1 at 23.7 Hz; +8.9 / +7.1 / +5.3 / +3.9 | 3.1 at 25.6 Hz; +9.1 / +7.3 / +5.4 / +4.0 |
+
+  With a break of 8 kHz (the block takes it, the registry stops at 5 kHz), 8 stages, r 0.98, mix 1: C1 +29.1 to +18.1 dB, A1 +21.6 to +31.3 dB.
+- **Why 6 stays:** over 4050 settings inside the registry range (2 to 16 stages, breaks 100 Hz to 5 kHz, r 0.5 to 0.98, mix 0.5 to 1; notes C1 to C3) the gain moves against 1 Hz by 1.59 dB RMS at 5 Hz, 1.77 at 5.6, 1.88 at 6, 2.02 at 6.5 and 2.14 at 7. A lower corner is a little better on this measure, but row 5 (a bound of 10 up to 15 Hz) passes from 5.56 Hz only, and the true peak at the fixture is under 10 from 5.64 Hz only. The lowest usable corner would save 0.1 dB RMS and leave under 1 percent of margin; 6 Hz leaves 3 percent on the peak. Largest single changes at 6 Hz: +12.6 and -17.5 dB, both at C1 with r 0.98. No corner from 5 to 7 Hz avoids the cost.
 - **Cost near a 20 Hz break:** the resonances there sit at or below the corner and are damped: 16 stages, r 0.98: 20 Hz peak +26 cents and -9.0 dB, 30 Hz about -5 dB at a 30 Hz break; 6 stages, r 0.98: 11.7 Hz peak +118 cents and -13.8 dB, 35 Hz +46 cents and -4.3 dB. The notches do not move at any setting (D-164). No committed preset turns the phaser on.
+- **Open question (orchestrator, Joan):** is a low phaser peak at 28 to 60 Hz acceptable for breaks of 1 kHz and up at high resonance? It can thicken a low kick or make single notes boom. The listening item is in `docs/LISTENING_TODO.md`. If it is not acceptable, the corner cannot fix it: it needs another loop filter, as its own feature.
 - **Output flush:** with a corner of 5 to 7 Hz the P3 case "Feedback tails: comb and phaser rest on the flush floor" can fail (300 Hz, r 0.9, 12 stages at 6 Hz: 3 samples, smallest 5.4e-32). No state flush is missing: the states rest on multiples of 2^-90, but the output is their sum with coefficients off that grid, so a limit cycle can nearly cancel to any value. Over 256 settings (48 and 96 kHz, two seeds) 5 to 10 did so at every corner tried from 5 to 7 Hz, so another corner would only pass by luck. The output is flushed, as the disperser's is (D-175): 0 or at least 8.1e-28. It changes nothing above about 1.7e-13. The flush would hide a missing state flush from that P3 case, so a new case pins the states directly; it fails for each of the three flushes removed.
 - **Level bound:** the 10.8 / (1 - r) of `GraphBlock::bound` still holds (worst measured L1 (1 - r) 9.78, unchanged).
 - **Revert:** 1.0, and row 5 fails again.
@@ -2349,7 +2362,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Budget:** a first call misses the cache for every bell, so the bound itself had to get cheaper without changing a value: the 32 head samples of the eleven rates run side by side. `configure()` reuses the segment walks it already has, and clears only the part of an alignment line that can be read before it is written.
 
 ## D-446 Everything live judges the disperser stages that run (P4-ENG-001 row 8, D-415)
-- **Decision:** the cap sits in one function, used by the block, its level bound and the hold and latency path (a disperser adds to neither). `describeGraph` does not know the quality: its bound is for the requested stages, which is what Reference runs. A live `LayerGraph` replaces it in its own copy with the bound of at most 32 stages, so segment tiers and the bus clipper's level are those of the kick that plays: above 32 stages a live kick is bit-identical to the 32-stage kick.
+- **Decision:** the cap sits in one function, used by the block, its level bound and the hold and latency path (a disperser adds to neither). `describeGraph` does not know the quality: its bound is for the requested stages, which is what Reference runs. A live `LayerGraph` replaces it in its own copy with the bound of at most 32 stages, so segment tiers and the bus clipper's level are those of the kick that plays: above 32 stages a live kick is bit-identical to the 32-stage kick, provided the layout rule keeps the same shaper passes for both counts.
+- **Exception (corrected in review round 1):** the layout rule is judged in the description, at the requested count. Where its limit falls between the two bounds, it drops passes (`kIssueLayoutRejected`) that a request for 32 stages keeps, and the live kick is the 32-stage kick with the passes that are left. Example: disperser at 128 stages and mix 0.05 before two tanh passes on the punch, +1.5 to +4.5 dB of drive: one pass runs instead of two, and the live kick differs from the 32-stage one by up to 0.19 at +3 dB. It is not rare: with two tanh passes it happens at some drive for mix 0.01 to 0.12 at a punch level of 0 dB, 0.09 to 0.63 at -12 dB and 0.43 to 1 at -24 dB, and from 33 stages on. Accepted, because live and Reference must run the same chain; a probe case pins it.
 - **Consequence:** the layout rule and `kWarnLiveQualityReduced` stay on the requested count, so live and Reference keep the same chain and the warning can be cautious for live. `effects_all_on` asks for 64 stages, so its live and Reference renders now differ by design; P4-ENG-002 must gate or exclude it.
 
 ## D-447 KM_DSP_VERSION 7 (P4-ENG-001)
