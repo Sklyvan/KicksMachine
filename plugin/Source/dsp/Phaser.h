@@ -10,12 +10,18 @@
 // tan(w_m / 2) = t tan((2m + 1) pi / (2N)), for any resonance r and whatever the loop high-pass
 // does to u (the feedback only raises the peaks between them, to about 1 / (1 - r)). Mix 0 is the
 // input untouched and mix 1 the chain output y.
-// HP is a TPT one-pole high-pass at kFeedbackHighPassHz inside the loop: positive feedback through
-// an allpass peaks at DC (1 / (1 - r), +34 dB at r = 0.98), and the high-pass takes that peak out,
-// so DC (a shaper offset) passes at unity gain (D-058). The cutoff is 1 Hz because the phase of
-// any loop filter moves the resonant peaks by about r / (1 - r) times its phase. With the old
-// output (1 - mix) x + mix y it also moved the notches (up to 14% at a 30 Hz break, 6% at 150 Hz
-// and r 0.98); the D-164 dry tap removed that.
+// HP is a TPT one-pole high-pass at kFeedbackHighPassHz inside the loop. Positive feedback through
+// an allpass peaks at DC (1 / (1 - r), +34 dB at r = 0.98). The high-pass brings DC itself to unity
+// gain (D-058), but it does not remove the resonance: its phase lead (about fc / f) cancels the
+// chain's lag (about 2 N f / fb) near f = sqrt(fc fb / (2 N)), and the loop peaks there instead.
+// The lower the corner fc, the nearer that peak stays to 1 / (1 - r): with 1 Hz
+// it was 18.2 (+25 dB) at 6.5 Hz for r 0.95, 12 stages and a 1 kHz break, and a kick rang there
+// (P4-ENG-001). With 6 Hz nothing below 15 Hz exceeds 9.1 there (D-444).
+// The price is a small move of the designed peaks, about r / (1 - r) times the filter's phase:
+// against 1 Hz, +5 cents and -0.04 dB on the lowest peak of that setting (268 Hz), +23 cents and
+// -1.8 dB at 300 Hz, 16 stages and r 0.98 (60 Hz). Peaks near or below the corner (a break near
+// 20 Hz) are damped on purpose. The notches do not move at all: with the D-164 dry tap they are
+// zeros of 1 + A, whatever the loop filter does to u.
 // The coefficient a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
 
@@ -33,7 +39,7 @@ public:
     // but its tail at 300 Hz and 12 stages is still at -93 dBFS 10 s after a burst (-168 at 0.98),
     // so the D-051 silence check of P3-DSP-027 fails there.
     static constexpr float kMaxResonance = 0.98f;
-    static constexpr double kFeedbackHighPassHz = 1.0;
+    static constexpr double kFeedbackHighPassHz = 6.0; // D-444, by measurement
 
     void prepare(double sampleRate, int maxBlock) noexcept;
     void reset() noexcept;
