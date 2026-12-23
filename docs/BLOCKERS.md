@@ -247,6 +247,16 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
 ## BLOCKED P4-ENG-001 live voice DC after the bus clipper
+- **Status after the P4-ENG-001 implementation (D-440 to D-447): still blocked, `passes: false`.** Everything else in the contract is in place. Readings per row, 48 kHz unless noted:
+  - Row 1: finite, under the safety ceiling, exactly silent after the end; sine tail peak at most the bus ceiling x 1.001. Overshoot of wide-band onsets, reported only: up to 1.52 x (`heavy_drive_chain`), 1.50 x among the presets (`frenchcore_01`, G2).
+  - Row 2: 0 allocations, the first cached `describeGraph` included.
+  - Row 3: **not met** (strict case on branch `tests/p4-live-dc-strict`, D-443). Row 4: all 21 listed combinations still fail alone, so none left the list.
+  - Row 5: met. Voice with the clipper off 0.20 to 0.67 x the limit (4.31 on main); block 9.1 below 15 Hz against a bound of 10 (18.2 on main).
+  - Row 7: steps and bit identity met; the 12 listed 60 BPM combinations still break the DC rule. Row 6 fell away (D-440).
+  - Rows 8 and 9: met.
+- **What still fails, live DC with the bus clipper on (limit 1e-3 x max(1, peak)), the same at the three qualities:** `asym_diode_dc` 0.026 to 0.029; `effects_all_on` 3.0e-3 (F1) and 1.25e-2 (C2); `heavy_drive_chain` 7.3e-3 (C2); `reverb_fdn_long` 6.0e-3; a saw tail 8.5 to 71 x the limit, up to 62 x without a flanger (126 listed combinations); `retrig_hits_repitch` at 60 BPM 1.36 to 3.52 x. The phaser no longer contributes: what `effects_all_on` has left is the clipper's.
+- **What would unblock it:** a fix that keeps flat tops, for example a bias before the clipper (D-443), as its own feature; or Joan accepting a trim above 3 dB (D-440).
+- The rest of this entry is the history before the implementation.
 - **What fails:** the live-path DC check, formerly in "the live voice path keeps the invariants" (P1-ENG-008), now the flagged case below (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
   - `asym_diode_dc` 0.026 to 0.029;
   - `effects_all_on` 4.3e-3 (F1) and 1.2e-2 (C2);

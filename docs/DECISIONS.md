@@ -2319,3 +2319,38 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-443 Strict live DC tests wait for their own feature
 - **Decision:** the strict case, the check against `[!shouldfail]` and the saw tail case (up to 62 x the limit on main without a flanger, 71 x with positive flanger feedback) are kept on branch `tests/p4-live-dc-strict`. The combinations join the list of known failures, so nothing is hidden. A fix that keeps flat tops (a bias before the clipper) needs its own feature.
+
+## D-444 Phaser loop corner 6 Hz, and a flushed output (P4-ENG-001 row 5)
+- **Decision:** `Phaser::kFeedbackHighPassHz` goes from 1 to 6 Hz, and the phaser's output is flushed like its states. The earlier reason for 1 Hz (it "takes the DC peak out") was wrong: the filter removes the peak at DC only and moves the resonance to about sqrt(fc fb / (2 N)), 6.5 Hz at the `effects_all_on` settings.
+- **Measured (48 kHz).** Block: largest response below 15 Hz at 12 stages, 1 kHz, r 0.95, mix 0.8 (bound 10), analytic. Voice: DC of `effects_all_on` with the bus clipper off, times the limit, Live, with the 32-stage disperser cap in place. Shifts are against 1 Hz: the lowest designed peak at the fixture (268 Hz), and at the legacy cell of 16 stages, 300 Hz, r 0.98 (60 Hz).
+
+| Corner Hz | Block below 15 Hz | Voice F1 / A1 / C2 / G2 | Worst note 24 to 60 | 268 Hz peak | 60 Hz peak |
+|---|---|---|---|---|---|
+| 1 | 18.2 | 4.61 / 1.74 / 0.22 / 1.56 | 5.26 | 0 | 0 |
+| 2 | 15.4 | 4.11 / 1.06 / 1.85 / 0.45 | 4.42 | +1 cent, 0.00 dB | +5 cents, -0.17 dB |
+| 3 | 13.4 | 0.80 / 0.52 / 0.64 / 0.16 | 1.11 | +2, -0.01 | +9, -0.45 |
+| 4 | 11.8 | 0.14 / 0.59 / 0.56 / 0.04 | 0.66 | +3, -0.02 | +14, -0.83 |
+| 5 | 10.6 | 0.11 / 0.64 / 0.56 / 0.14 | 0.64 | +4, -0.03 | +18, -1.28 |
+| 5.5 | 10.1 | 0.19 / 0.66 / 0.56 / 0.17 | 0.66 | +5, -0.03 | +21, -1.53 |
+| **6** | **9.1** | **0.25 / 0.67 / 0.56 / 0.20** | **0.67** | **+5, -0.04** | **+23, -1.80** |
+| 7 | 7.0 | 0.33 / 0.69 / 0.57 / 0.24 | 0.69 | +6, -0.06 | +27, -2.36 |
+| 8 | 5.4 | 0.38 / 0.70 / 0.59 / 0.27 | 0.70 | +7, -0.07 | +32, -2.97 |
+| 10 | 3.7 | 0.44 / 0.71 / 0.62 / 0.31 | 0.72 | +10, -0.11 | +41, -4.24 |
+
+- **Why 6:** the lowest round value under the block bound; every step above it costs peak level and gains nothing on the voice.
+- **Cost near a 20 Hz break:** the resonances there sit at or below the corner and are damped: 16 stages, r 0.98: 20 Hz peak +26 cents and -9.0 dB, 30 Hz about -5 dB at a 30 Hz break; 6 stages, r 0.98: 11.7 Hz peak +118 cents and -13.8 dB, 35 Hz +46 cents and -4.3 dB. The notches do not move at any setting (D-164). No committed preset turns the phaser on.
+- **Output flush:** with a corner of 5 to 7 Hz the P3 case "Feedback tails: comb and phaser rest on the flush floor" can fail (300 Hz, r 0.9, 12 stages at 6 Hz: 3 samples, smallest 5.4e-32). No state flush is missing: the states rest on multiples of 2^-90, but the output is their sum with coefficients off that grid, so a limit cycle can nearly cancel to any value. Over 256 settings (48 and 96 kHz, two seeds) 5 to 10 did so at every corner tried from 5 to 7 Hz, so another corner would only pass by luck. The output is flushed, as the disperser's is (D-175): 0 or at least 8.1e-28. It changes nothing above about 1.7e-13. The flush would hide a missing state flush from that P3 case, so a new case pins the states directly; it fails for each of the three flushes removed.
+- **Level bound:** the 10.8 / (1 - r) of `GraphBlock::bound` still holds (worst measured L1 (1 - r) 9.78, unchanged).
+- **Revert:** 1.0, and row 5 fails again.
+
+## D-445 Bell bound cache, round-up and a cheaper bound (P4-ENG-001 row 9, D-417)
+- **Decision:** `describeGraph` has a second overload with a caller-owned `BellBoundCache`; `KickVoice` owns one. The key is the type and the bits of frequency, gain and Q, per bell. Bells that are off or of a reserved type are neither evaluated nor stored, so a bell changed while off is evaluated when it comes back. `reset()` and `prepare()` keep the cache: it holds values of a pure function.
+- **Round-up:** every `GraphBlock::bound` is rounded up when narrowed to float, in both overloads. On 400000 random bells the result is exactly main's double bound rounded up.
+- **Budget:** a first call misses the cache for every bell, so the bound itself had to get cheaper without changing a value: the 32 head samples of the eleven rates run side by side. `configure()` reuses the segment walks it already has, and clears only the part of an alignment line that can be read before it is written.
+
+## D-446 Everything live judges the disperser stages that run (P4-ENG-001 row 8, D-415)
+- **Decision:** the cap sits in one function, used by the block, its level bound and the hold and latency path (a disperser adds to neither). `describeGraph` does not know the quality: its bound is for the requested stages, which is what Reference runs. A live `LayerGraph` replaces it in its own copy with the bound of at most 32 stages, so segment tiers and the bus clipper's level are those of the kick that plays: above 32 stages a live kick is bit-identical to the 32-stage kick.
+- **Consequence:** the layout rule and `kWarnLiveQualityReduced` stay on the requested count, so live and Reference keep the same chain and the warning can be cautious for live. `effects_all_on` asks for 64 stages, so its live and Reference renders now differ by design; P4-ENG-002 must gate or exclude it.
+
+## D-447 KM_DSP_VERSION 7 (P4-ENG-001)
+- **Decision:** 6 to 7. The phaser changes in every quality and dispersers above 32 stages change live. Of the 25 corpus entries (3 notes, 44.1 and 48 kHz, four qualities, 600 renders against main) only `effects_all_on` changes; every other render is bit-identical. In `reference_renderer_default.json` only case 3 (heavy graph, which has a phaser) moves, by up to 0.034; the evaluator regenerates it (D-009). `layer_graph_default_voice.json` does not move.
