@@ -8,10 +8,14 @@
     ``JUCE_USE_CURL=0`` and name no JUCE module that talks to the network. ``cmake/`` and
     ``scripts/`` are not scanned.
 
-``--binary FILE... [--tool PATH]...``
+``--binary PATH... [--tool PATH]... [--control]``
+    A path is a binary or a bundle (``.vst3``, ``.app``), of which every binary is checked.
     The file's own magic decides which listing is read: PE ``dumpbin /imports`` (``objdump -p`` when
     dumpbin is not there), Mach-O ``otool -L`` and ``nm -u``, ELF ``readelf -d -W`` and ``nm -D -u``.
-    A tool given by path is used for its kind; the others come from PATH.
+    A tool given by path or name is used for its kind, and its absence is an error; the others come
+    from PATH.
+    ``--control`` also checks the system's own curl, which does use the network: the run fails unless
+    that is refused for a library it imports, so a check that sees nothing cannot pass.
 
 Matching rules:
 
@@ -22,6 +26,8 @@ Matching rules:
   import entry: a denied ``<name>.dll`` that is not the end of a longer name, or a whole string equal
   to the bare name. ``webservices`` is an ordinary word and counts with ``.dll`` only. The same scan
   covers delay loads that ``objdump`` does not list.
+- Mach-O, the same idea: the path or file name of a denied framework or library as a string, or a
+  whole string that is the name of a denied class.
 - ``http://`` and ``https://`` strings are printed, never a violation.
 
 Output holds file names inside the repository or base names of the binaries, never a full path.
@@ -135,6 +141,10 @@ MACHO_FAT = {
     b"\xbe\xba\xfe\xca": "little",
     b"\xbf\xba\xfe\xca": "little",
 }
+MACHO_IN_STRING = re.compile(r"[\w./@+-]+\.(?:framework(?:/[\w./-]*)?|dylib)")
+MACHO_CLASS_NAMES = frozenset({"NSURLSession", "NSURLConnection"})
+UNIX_CURL = Path("/usr/bin/curl")
+LIBRARY_SUFFIXES = (".dll", ".exe", ".vst3", ".dylib", ".so")
 TOOL_KINDS = ("dumpbin", "objdump", "otool", "readelf", "nm")
 
 
@@ -388,6 +398,20 @@ def denied_names_in(strings: list[str]) -> list[str]:
     return sorted(found)
 
 
+def denied_macho_names_in(strings: list[str]) -> list[str]:
+    found: set[str] = set()
+    for text in strings:
+        if text in MACHO_CLASS_NAMES:
+            found.add(text)
+        if ".framework" in text or ".dylib" in text:
+            found.update(
+                name.rstrip("/").rsplit("/", 1)[-1]
+                for name in MACHO_IN_STRING.findall(text)
+                if denied_macho_library(name)
+            )
+    return sorted(found)
+
+
 def urls_in(strings: list[str]) -> list[str]:
     found: set[str] = set()
     for text in strings:
@@ -396,7 +420,57 @@ def urls_in(strings: list[str]) -> list[str]:
     return sorted(found)
 
 
-def check_binary(path: Path, given: dict[str, str]) -> tuple[list[str], list[str]]:
+def binaries_of(path: Path) -> list[tuple[str, Path]]:
+    """(label, file) of a binary, or of every binary in a bundle. A file that should be a binary, by
+    its folder or its suffix, is returned even when its format is unknown: the check then fails."""
+    contents = path / "Contents"
+    if not contents.is_dir():
+        return [(path.name, path)]
+    out = []
+    try:
+        for file in sorted(p for p in contents.rglob("*") if p.is_file()):
+            folder = file.relative_to(contents).parts[0].lower()
+            if (
+                folder == "macos"
+                or folder.endswith(("-win", "-linux"))
+                or file.suffix.lower() in LIBRARY_SUFFIXES
+                or file_format(file.read_bytes()) is not None
+            ):
+                out.append((f"{path.name}/{file.name}", file))
+    except OSError as error:
+        raise CheckError(f"unreadable ({type(error).__name__})") from None
+    if not out:
+        raise CheckError("the bundle holds no binary")
+    return out
+
+
+def control_binary() -> tuple[Path, str]:
+    """(the system's own curl, the start of the network library it must be refused for)."""
+    if sys.platform == "win32":
+        root = os.environ.get("SystemRoot")
+        if not root:
+            raise CheckError("SystemRoot is not set")
+        return Path(root) / "System32" / "curl.exe", "WS2_32.dll"
+    return UNIX_CURL, "libcurl"
+
+
+def check_control(given: dict[str, str]) -> list[str]:
+    """Violations: the control was not refused. Prints why it was, when it was."""
+    path, library = control_binary()
+    _, found = check_binary(path.name, path, given)
+    wanted = f"{path.name}: imports the library {library}".lower()
+    reasons = [line for line in found if line.lower().startswith(wanted)]
+    if not reasons:
+        return [
+            f"control: {path.name} was not refused for {library}: the check is blind"
+        ]
+    print(f"control: {reasons[0]} (refused, as it must be)")
+    return []
+
+
+def check_binary(
+    label: str, path: Path, given: dict[str, str]
+) -> tuple[list[str], list[str]]:
     """(report lines, violations) of one binary; CheckError when it cannot be checked."""
     try:
         data = path.read_bytes()
@@ -444,24 +518,24 @@ def check_binary(path: Path, given: dict[str, str]) -> tuple[list[str], list[str
 
     strings = list(binary_strings(data))
     base = [name.replace("\\", "/").rsplit("/", 1)[-1] for name in libraries]
-    report = [f"{path.name} ({form}) libraries: {', '.join(dict.fromkeys(base))}"]
-    report += [f"{path.name}: url (report only): {url}" for url in urls_in(strings)]
+    report = [f"{label} ({form}) libraries: {', '.join(dict.fromkeys(base))}"]
+    report += [f"{label}: url (report only): {url}" for url in urls_in(strings)]
 
     violations = [
-        f"{path.name}: imports the library {name.rsplit('/', 1)[-1]}" for name in denied
+        f"{label}: imports the library {name.rsplit('/', 1)[-1]}" for name in denied
     ]
     violations += [
-        f"{path.name}: imports the call {name}" for name in calls if denied_call(name)
+        f"{label}: imports the call {name}" for name in calls if denied_call(name)
     ]
-    if form == "PE":
-        violations += [
-            f"{path.name}: holds the library name {name}"
-            for name in denied_names_in(strings)
-        ]
+    if form != "ELF":
+        names = denied_names_in if form == "PE" else denied_macho_names_in
+        violations += [f"{label}: holds the name {name}" for name in names(strings)]
     return report, list(dict.fromkeys(violations))
 
 
-def check_binaries(files: list[Path], tools: list[str]) -> tuple[list[str], list[str]]:
+def check_binaries(
+    files: list[Path], tools: list[str], control: bool = False
+) -> tuple[list[str], list[str]]:
     """(violations, errors); prints the report lines."""
     violations: list[str] = []
     errors: list[str] = []
@@ -473,15 +547,26 @@ def check_binaries(files: list[Path], tools: list[str]) -> tuple[list[str], list
             errors.append(f"--tool {name}: not one of {', '.join(TOOL_KINDS)}")
         else:
             given.setdefault(kind, tool)
+    targets: list[tuple[str, Path]] = []
     for path in files:
         try:
-            report, found = check_binary(path, given)
+            targets += binaries_of(path)
         except CheckError as error:
             errors.append(f"{path.name}: {error}")
+    for label, path in targets:
+        try:
+            report, found = check_binary(label, path, given)
+        except CheckError as error:
+            errors.append(f"{label}: {error}")
             continue
         for line in report:
             print(line)
         violations += found
+    if control:
+        try:
+            violations += check_control(given)
+        except CheckError as error:
+            errors.append(f"control: {error}")
     return violations, errors
 
 
@@ -491,16 +576,19 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--sources", action="store_true")
     mode.add_argument("--binary", nargs="+", action="extend", type=Path)
     parser.add_argument("--tool", action="append", default=[])
+    parser.add_argument("--control", action="store_true")
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
     )
     args = parser.parse_args(argv)
+    if args.control and not args.binary:
+        parser.error("--control goes with --binary")
 
     if args.sources:
         violations, errors = check_sources(args.root)
         what = "sources"
     else:
-        violations, errors = check_binaries(args.binary, args.tool)
+        violations, errors = check_binaries(args.binary, args.tool, args.control)
         what = f"{len(args.binary)} binaries"
 
     for line in violations + errors:

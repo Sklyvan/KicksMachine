@@ -26,14 +26,9 @@ if(KM_BUILD_TESTS)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/RunProbe.cmake")
     set_tests_properties(plugin_probe PROPERTIES LABELS "fast" TIMEOUT 300)
 
-    # No binary of the build reaches the network (P5-PRV-001, D-523). dumpbin lies next to MSVC's linker.
-    set(_km_listing_tool "")
-    if(MSVC AND CMAKE_LINKER)
-        get_filename_component(_km_linker_dir "${CMAKE_LINKER}" DIRECTORY)
-        if(EXISTS "${_km_linker_dir}/dumpbin.exe")
-            set(_km_listing_tool --tool "${_km_linker_dir}/dumpbin.exe")
-        endif()
-    endif()
+    # No binary of the build reaches the network (P5-PRV-001, D-523). MSVC: dumpbin or a failure.
+    include(ListingTool)
+    km_listing_tool(_km_listing_tool)
     add_test(NAME no_network_binaries
         COMMAND "${KM_PYTHON}" "${PROJECT_SOURCE_DIR}/scripts/check_no_network.py"
             --binary "$<TARGET_FILE:KicksMachine_VST3>" "$<TARGET_FILE:KicksMachine_Standalone>"

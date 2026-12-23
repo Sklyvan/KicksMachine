@@ -2417,6 +2417,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-523 The binary check runs from ctest (P5-PRV-001)
 - **Decision:** `no_network_binaries` runs `scripts/check_no_network.py --binary` on the VST3, the Standalone and the probe in every plugin build, next to `plugin_probe` (D-464).
+- **In the workflows:** `ci.yml` (Windows and macOS) and `release.yml` (the bundle before packaging) run the script again with `--control`, because ctest hides the output of a passing test: the import list and the control belong in the log and the job summary. The control is the system's own curl, which must be refused for a library it imports.
+- **No stand-in for dumpbin:** with MSVC the check asks for `dumpbin` and fails without it. An `objdump` on the path does not list delay loads.
+- **Revert:** remove the two steps; the ctest stays.
 
 ## D-524 What the load latch guarantees, and the limit that stays (P5-PRE-001)
 - **Decision:** the glue calls `PresetLoader::beginBlock()` before it reads the host values. A load that starts after it waits for the block, so values read before a load never meet its snapshot, and values read after `hostValuesWritten()` are known to be newer than the load. Without it, a load undone while the host is stopped would play the preset's values in the first block.

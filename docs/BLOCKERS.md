@@ -309,3 +309,9 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Why:** 80 percent is `json::parse`: a string stream for every number, many small allocations, and `Value::set()` comparing each new key with all earlier ones. An index for the keys alone gives 0.34 ms per preset (tried, not committed).
 - **To do (before P6 ships more than about 100 presets):** measure on the reference machine; if it is over there too, make the number parsing in `engine/Json.cpp` cheaper and index the keys while parsing, with bit-identical values.
 - **Close when:** 200 presets are at most 50 ms on the reference machine.
+
+## OPEN P5-PRV-001 the macOS plugin is expected to link WebKit (row 8)
+- **What:** JUCE's module `juce_gui_extra`, which `juce_audio_utils` pulls in, names `WebKit` in its `OSXFrameworks`, and JUCE's CMake code passes `-framework WebKit` to the linker whatever `JUCE_WEB_BROWSER` says. The Apple linker keeps a framework named that way in the import list even when nothing uses it. The contract denies `WebKit`, so `no_network_binaries` and the step of `ci.yml` should fail in the macOS build. Read in the pinned sources, not seen in a run.
+- **When it shows:** pull requests build Windows only, so first on `main`, in the nightly run, or in a manual run of `ci.yml` on the branch. Do the manual run before the merge.
+- **To do (plugin-engineer, build files only):** take `-framework WebKit` out of the interface link libraries of `juce_gui_extra` (as `cmake/JuceWithoutNetwork.cmake` does for the sources), or link the plugin with `-Wl,-dead_strip_dylibs`. No allowlist entry (contract, "No way around it").
+- **Close when:** the macOS build of `ci.yml` is green with the step "No network code in the built binaries".

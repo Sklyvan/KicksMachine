@@ -175,6 +175,25 @@ jobs:
           "$probe" --state-roundtrip > plugin-checks/state.json
           python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
             --state plugin-checks/state.json | tee plugin-checks/state-check.txt
+      - name: No network code in the built binaries (P5-PRV-001)
+        shell: bash
+        env:
+          VST3: ${{ steps.vst3.outputs.path }}
+        # Fails also when the system's own curl passes the check (--control) or dumpbin is missing.
+        run: |
+          app=build/plugin/KicksMachine_artefacts/Release/Standalone/KicksMachine
+          probe=build/plugin/probe/km_plugin_probe
+          if [ "$RUNNER_OS" = Windows ]; then
+            app="$app.exe"; probe="$probe.exe"; tool=(--tool dumpbin)
+          else
+            app="$app.app"; tool=()
+          fi
+          code=0
+          python scripts/check_no_network.py --binary "$VST3" "$app" "$probe" --control "${tool[@]}" \
+            | tee no-network.txt || code=$?
+          { echo "### Imported libraries and network check"; echo '```'; cat no-network.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - name: Upload VST3
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
