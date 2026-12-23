@@ -298,7 +298,7 @@ TEST_CASE("hostile host values are sanitised", "[p5-par-001][hostparams][realtim
         arrays.push_back(std::move(v));
     }
     const long allocs = audioThreadAllocations();
-    const long frees = audioThreadFrees();
+    const long frees = audioThreadDeallocations();
     constexpr int kBlocks = 2 * 48000 / 64;
     float peak = 0.0f;
     for (int b = 0; b < kBlocks; ++b) {
@@ -310,5 +310,5 @@ TEST_CASE("hostile host values are sanitised", "[p5-par-001][hostparams][realtim
     CHECK(peak < 1.0f);
     if (!allocCounterActive()) SKIP("allocation counter compiled out (sanitizer build)");
     CHECK(audioThreadAllocations() - allocs == 0);
-    CHECK(audioThreadFrees() - frees == 0);
+    CHECK(audioThreadDeallocations() - frees == 0);
 }

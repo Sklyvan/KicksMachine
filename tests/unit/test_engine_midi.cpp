@@ -517,7 +517,7 @@ TEST_CASE("three hundred note-ons in one block", "[p5-plg-002][midi][realtime]")
     first.assign(all.begin(), all.begin() + 256);
     EngineHost ref, host;
     const long allocs = audioThreadAllocations();
-    const long frees = audioThreadFrees();
+    const long frees = audioThreadDeallocations();
     const auto want = ref.block(512, first);
     const auto got = host.block(512, all);
     CHECK(firstMismatch(got, want) == -1);
@@ -530,5 +530,5 @@ TEST_CASE("three hundred note-ons in one block", "[p5-plg-002][midi][realtime]")
     CHECK(largest(host.render(20000, {}, Chunking::of(512))) < 1.0f);
     if (!allocCounterActive()) SKIP("allocation counter compiled out (sanitizer build)");
     CHECK(audioThreadAllocations() - allocs == 0);
-    CHECK(audioThreadFrees() - frees == 0);
+    CHECK(audioThreadDeallocations() - frees == 0);
 }

@@ -22,7 +22,7 @@
 namespace km::test {
 bool allocCounterActive() noexcept { return false; }
 long audioThreadAllocations() noexcept { return 0; }
-long audioThreadFrees() noexcept { return 0; }
+long audioThreadDeallocations() noexcept { return 0; }
 void setAudioThread(bool) noexcept {}
 void setHeapFill(std::uint8_t) noexcept {}
 void clearHeapFill() noexcept {}
@@ -90,7 +90,7 @@ void alignedFree(void* p) noexcept {
 namespace km::test {
 bool allocCounterActive() noexcept { return true; }
 long audioThreadAllocations() noexcept { return gAudioAllocs.load(); }
-long audioThreadFrees() noexcept { return gAudioFrees.load(); }
+long audioThreadDeallocations() noexcept { return gAudioFrees.load(); }
 void setAudioThread(bool on) noexcept { tAudio = on; }
 void setHeapFill(std::uint8_t byte) noexcept { gHeapFill.store(byte, std::memory_order_relaxed); }
 void clearHeapFill() noexcept { gHeapFill.store(-1, std::memory_order_relaxed); }

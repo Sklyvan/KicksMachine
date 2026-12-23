@@ -499,7 +499,7 @@ TEST_CASE("processBlock allocates and frees nothing", "[p5-plg-001][engine][thre
     while (published.load() == 0) std::this_thread::yield();
 
     const long allocs = audioThreadAllocations();
-    const long frees = audioThreadFrees();
+    const long frees = audioThreadDeallocations();
     int notes = 0;
     float peak = 0.0f;
     bool failed = false;
@@ -529,20 +529,20 @@ TEST_CASE("processBlock allocates and frees nothing", "[p5-plg-001][engine][thre
     CHECK(peak < 1.0f);
     if (!allocCounterActive()) SKIP("allocation counter compiled out (sanitizer build); RTSan checks this path");
     CHECK(audioThreadAllocations() - allocs == 0);
-    CHECK(audioThreadFrees() - frees == 0);
+    CHECK(audioThreadDeallocations() - frees == 0);
 }
 
 TEST_CASE("the allocation counter sees allocations and frees", "[p5-plg-001][realtime]") {
     if (!allocCounterActive()) SKIP("allocation counter compiled out (sanitizer build)");
     const long allocs = audioThreadAllocations();
-    const long frees = audioThreadFrees();
+    const long frees = audioThreadDeallocations();
     {
         const AudioThreadScope audio;
         void* p = ::operator new(64);
         ::operator delete(p);
     }
     CHECK(audioThreadAllocations() - allocs == 1);
-    CHECK(audioThreadFrees() - frees == 1);
+    CHECK(audioThreadDeallocations() - frees == 1);
 }
 
 TEST_CASE("a note never mixes two snapshots", "[p5-plg-001][engine][threads]") {
