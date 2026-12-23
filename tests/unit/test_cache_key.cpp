@@ -5,6 +5,9 @@
 // time. Row 9 (a consumer of km::engine alone compiles) is the ctest
 // compile_fail.dsp_version.engine_only of tests/CMakeLists.txt and is not
 // repeated here. Synthetic parameter states only, every random draw seeded.
+// The last section holds rows 3 and 4 against product B, the cacheable render of
+// ReferenceRenderer: equal keys mean equal bits, different bits mean different
+// keys, for every value inside one display step and every rate inside one mHz.
 #include "AllocCounter.h"
 #include "PresetCorpus.h"
 #include "dsp/Realtime.h"
@@ -28,6 +31,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <set>
 #include <string>
@@ -1089,4 +1093,506 @@ TEST_CASE("building a key allocates nothing", "[p4-cch-001][cachekey][realtime]"
     }
     CHECK(seenAlloc == 1);
     CHECK(seenFree == 1);
+}
+
+// ---------------------------------------- rows 3 and 4 against product B
+
+namespace {
+
+/// Samples whose bit patterns differ; every unmatched sample of a length difference counts. Bit
+/// patterns, so a NaN cannot hide.
+std::size_t differingSamples(const std::vector<float>& a, const std::vector<float>& b) {
+    const std::size_t n = std::min(a.size(), b.size());
+    std::size_t d = std::max(a.size(), b.size()) - n;
+    for (std::size_t i = 0; i < n; ++i)
+        d += std::bit_cast<std::uint32_t>(a[i]) != std::bit_cast<std::uint32_t>(b[i]) ? 1u : 0u;
+    return d;
+}
+
+std::size_t nonFiniteSamples(const std::vector<float>& a) {
+    std::size_t n = 0;
+    for (const float x : a) // the exponent bits, independent of the compiler's float mode
+        n += (std::bit_cast<std::uint32_t>(x) & 0x7F800000u) == 0x7F800000u ? 1u : 0u;
+    return n;
+}
+
+struct ProductB {
+    std::vector<float> audio;
+    RenderReport report;
+    bool ok = false;
+};
+
+RenderRequest requestFor(double sampleRate = kSr, int velocity = kVelocity) {
+    RenderRequest r;
+    r.note = kNote;
+    r.velocity = velocity;
+    r.bpm = kBpm;
+    r.sampleRate = sampleRate;
+    return r;
+}
+
+/// The key a cache would file that render under.
+KeyPtr productKey(const ParamValues& v, const RenderRequest& r) {
+    RenderContext c = context(r.note, r.velocity, r.bpm);
+    c.sampleRate = r.sampleRate;
+    c.quality = RenderQuality::Reference;
+    return keyOf(v, c);
+}
+
+/// The cacheable render: default options, so no playback gain. No Catch assertion: also used on
+/// worker threads.
+ProductB productB(ReferenceRenderer& renderer, const ParamValues& v, const RenderRequest& r) {
+    ProductB p;
+    p.ok = renderer.render(v, r, p.audio, &p.report);
+    return p;
+}
+
+/// out.normalise forced on, everything else as given.
+ParamValues normalisedState(const ParamValues& v) {
+    ParamValues n = v;
+    put(n, "out.normalise", 1.0f);
+    return n;
+}
+
+/// Another stored value with the same display step as x: `offset` steps (below 0.5 in size) from
+/// the step's value. Pulled towards it where float rounding would cross the edge; a range end
+/// gives the step's value itself.
+float inStep(const ParamSpec& s, float x, double offset) {
+    const std::int64_t n = quantisedSteps(s, x);
+    const float centre = quantise(s, x);
+    for (double f = offset; std::abs(f) > 1e-3; f *= 0.9) {
+        const float y = sanitise(s, static_cast<float>(static_cast<double>(centre) + f * static_cast<double>(s.step)));
+        if (quantisedSteps(s, y) == n)
+            return y;
+    }
+    return centre;
+}
+
+/// Every keyed Float parameter moved inside its own step, 0.40 to 0.499 of a step from the step's
+/// value: direction +1 up, -1 down, 0 a seeded side per parameter.
+ParamValues jitterKeyed(const ParamValues& v, std::mt19937_64& rng, int direction) {
+    const auto& reg = ParamRegistry::instance();
+    std::uniform_real_distribution<double> size(0.40, 0.499);
+    ParamValues out = v;
+    for (std::size_t i = 0; i < reg.size(); ++i) {
+        const ParamSpec& s = reg[i];
+        if (!s.keyed || s.type != ParamType::Float)
+            continue;
+        const int side = direction != 0 ? direction : ((rng() & 1u) ? 1 : -1);
+        out.setAt(i, inStep(s, v.at(i), side * size(rng)));
+    }
+    return out;
+}
+
+/// Names of the parameters whose key word differs between two keys, and of the header words.
+std::string differingKeyWords(const RenderKey& a, const RenderKey& b) {
+    const auto& reg = ParamRegistry::instance();
+    std::vector<std::string> keyed;
+    for (std::size_t i = 0; i < reg.size(); ++i)
+        if (reg[i].keyed)
+            keyed.push_back(reg[i].key);
+    std::string out;
+    for (const std::uint32_t w : differingWords(a, b)) {
+        if (w >= RenderKey::kHeaderWords && w - RenderKey::kHeaderWords < keyed.size())
+            out += keyed[w - RenderKey::kHeaderWords];
+        else
+            out += "header word " + std::to_string(w);
+        out += " (" + std::to_string(a.data[w]) + " / " + std::to_string(b.data[w]) + ") ";
+    }
+    return out;
+}
+
+/// The jitter is real: the raw values differ while every display step agrees.
+void requireJitterInStep(const ParamValues& base, const ParamValues& up, const ParamValues& down) {
+    const auto& reg = ParamRegistry::instance();
+    std::size_t floats = 0, moved = 0, movedUp = 0, movedDown = 0, offStepSteps = 0;
+    for (std::size_t i = 0; i < reg.size(); ++i) {
+        const ParamSpec& s = reg[i];
+        if (quantisedSteps(s, up.at(i)) != quantisedSteps(s, base.at(i)) ||
+            quantisedSteps(s, down.at(i)) != quantisedSteps(s, base.at(i)))
+            ++offStepSteps;
+        if (!s.keyed || s.type != ParamType::Float)
+            continue;
+        ++floats;
+        movedUp += up.at(i) != base.at(i) ? 1u : 0u;
+        movedDown += down.at(i) != base.at(i) ? 1u : 0u;
+        moved += up.at(i) != down.at(i) ? 1u : 0u;
+    }
+    REQUIRE(offStepSteps == 0);
+    REQUIRE(floats > 300);
+    REQUIRE(moved == floats); // every one has two different stored values in its step
+    REQUIRE(movedUp > floats / 2);
+    REQUIRE(movedDown > floats / 4); // many parameters sit at their minimum
+}
+
+/// The normaliser is really in the product: it ran, measured a level and applied a gain.
+void requireNormaliserRan(const km::test::CorpusEntry& e, const RenderReport& r) {
+    REQUIRE(r.normalised);
+    if (e.silentByDesign())
+        return;
+    REQUIRE(r.measuredLufs > km::dsp::LoudnessMeter::kFloorLufs);
+    REQUIRE(r.measuredLufs != 0.0);
+    REQUIRE(r.normaliserGainDb != 0.0);
+}
+
+} // namespace
+
+TEST_CASE("values inside one display step share a key and a reference render over the corpus",
+          "[p4-cch-001][cachekey][params][product]") {
+    constexpr std::uint64_t kSeed = 0x0FF57E9;
+    INFO("seed " << kSeed);
+    std::mt19937_64 rng(kSeed);
+    REQUIRE(km::test::corpus().size() > km::test::kExpectedFixtureCount);
+    ReferenceRenderer renderer;
+    const RenderRequest request = requestFor();
+    for (const auto& e : km::test::corpus()) {
+        INFO("state " << e.name);
+        REQUIRE(e.load.ok);
+        // The base as loaded (macros can leave it off step), then every keyed Float near the upper
+        // and near the lower half step edge.
+        const ParamValues base = normalisedState(e.effective);
+        const ParamValues up = jitterKeyed(base, rng, 1), down = jitterKeyed(base, rng, -1);
+        requireJitterInStep(base, up, down);
+        const KeyPtr k = productKey(base, request), kUp = productKey(up, request), kDown = productKey(down, request);
+        {
+            INFO("upper edge: " << differingKeyWords(*k, *kUp));
+            CHECK(*kUp == *k);
+        }
+        {
+            INFO("lower edge: " << differingKeyWords(*k, *kDown));
+            CHECK(*kDown == *k);
+        }
+        const ProductB a = productB(renderer, base, request);
+        const ProductB b = productB(renderer, up, request);
+        const ProductB c = productB(renderer, down, request);
+        REQUIRE(a.ok);
+        REQUIRE(b.ok);
+        REQUIRE(c.ok);
+        requireNormaliserRan(e, a.report);
+        requireNormaliserRan(e, b.report);
+        requireNormaliserRan(e, c.report);
+        CHECK(nonFiniteSamples(a.audio) == 0);
+        CHECK(nonFiniteSamples(b.audio) == 0);
+        CHECK(nonFiniteSamples(c.audio) == 0);
+        CHECK(differingSamples(b.audio, a.audio) == 0);
+        CHECK(differingSamples(c.audio, a.audio) == 0);
+        CHECK(differingSamples(c.audio, b.audio) == 0); // both off step
+    }
+}
+
+TEST_CASE("two normaliser targets inside one display step render the same bits",
+          "[p4-cch-001][cachekey][params][product]") {
+    const std::size_t target = indexOfKey("out.targetLufs");
+    const ParamSpec& s = ParamRegistry::instance()[target];
+    ReferenceRenderer renderer;
+    const RenderRequest request = requestFor();
+    for (const char* name : {"all_layers_default", "effects_all_on", "heavy_drive_chain"}) {
+        INFO("state " << name);
+        const auto* e = km::test::findEntry(name);
+        REQUIRE(e != nullptr);
+        REQUIRE(e->load.ok);
+        ParamValues lower = normalisedState(e->effective), upper = lower;
+        lower.setAt(target, -8.0049f); // the pair of the evaluation
+        upper.setAt(target, -7.9951f);
+        REQUIRE(lower.at(target) != upper.at(target));
+        REQUIRE(quantisedSteps(s, lower.at(target)) == quantisedSteps(s, upper.at(target)));
+        const KeyPtr kl = productKey(lower, request), ku = productKey(upper, request);
+        CHECK(*kl == *ku);
+        CHECK(kl->hash == ku->hash);
+        const ProductB a = productB(renderer, lower, request);
+        const ProductB b = productB(renderer, upper, request);
+        REQUIRE(a.ok);
+        REQUIRE(b.ok);
+        requireNormaliserRan(*e, a.report);
+        requireNormaliserRan(*e, b.report);
+        CHECK(nonFiniteSamples(a.audio) == 0);
+        CHECK(nonFiniteSamples(b.audio) == 0);
+        CHECK(a.report.normaliserGainDb == b.report.normaliserGainDb);
+        CHECK(differingSamples(a.audio, b.audio) == 0);
+    }
+}
+
+TEST_CASE("a different sounding reference render has a different key", "[p4-cch-001][cachekey][params][product]") {
+    const auto& corpus = km::test::corpus();
+    const std::size_t target = indexOfKey("out.targetLufs");
+    const ParamSpec& s = ParamRegistry::instance()[target];
+    ReferenceRenderer renderer;
+    const RenderRequest request = requestFor();
+    std::vector<std::vector<float>> audio;
+    std::vector<KeyPtr> keys;
+    std::size_t sounding = 0;
+    for (const auto& e : corpus) {
+        INFO("state " << e.name);
+        const ParamValues base = normalisedState(e.effective);
+        const ProductB a = productB(renderer, base, request);
+        REQUIRE(a.ok);
+        requireNormaliserRan(e, a.report);
+        CHECK(nonFiniteSamples(a.audio) == 0);
+        audio.push_back(a.audio);
+        keys.push_back(productKey(base, request));
+
+        // One display step of the normaliser target.
+        ParamValues moved = base;
+        const double step = base.at(target) - s.step >= s.min ? -s.step : s.step;
+        moved.setAt(target, static_cast<float>(quantise(s, base.at(target)) + step));
+        REQUIRE(quantisedSteps(s, moved.at(target)) != quantisedSteps(s, base.at(target)));
+        const ProductB b = productB(renderer, moved, request);
+        REQUIRE(b.ok);
+        CHECK(nonFiniteSamples(b.audio) == 0);
+        if (differingSamples(a.audio, b.audio) != 0) {
+            ++sounding;
+            CHECK_FALSE(*productKey(moved, request) == *keys.back());
+        }
+    }
+    // The two silent states and a state whose gain sits on the maximum cut do not move.
+    CHECK(sounding + 3 >= corpus.size());
+    // And between any two states of the corpus.
+    std::size_t differentPairs = 0;
+    for (std::size_t i = 0; i < corpus.size(); ++i)
+        for (std::size_t j = i + 1; j < corpus.size(); ++j)
+            if (differingSamples(audio[i], audio[j]) != 0) {
+                ++differentPairs;
+                INFO("states " << corpus[i].name << " and " << corpus[j].name);
+                CHECK_FALSE(*keys[i] == *keys[j]);
+            }
+    CHECK(differentPairs > corpus.size());
+}
+
+TEST_CASE("seeded jitter rounds over the corpus keep key and reference render",
+          "[p4-cch-001][cachekey][params][product][slow]") {
+    constexpr std::uint64_t kSeed = 0x17E12A7E;
+    INFO("seed " << kSeed);
+    std::mt19937_64 rng(kSeed);
+    ReferenceRenderer renderer;
+    for (const auto& e : km::test::corpus()) {
+        INFO("state " << e.name);
+        for (const int velocity : {1, 64, 127}) {
+            INFO("velocity " << velocity);
+            const RenderRequest request = requestFor(kSr, velocity);
+            // Mixed sides, and an off-step base: the two sides are compared with each other.
+            const ParamValues x = jitterKeyed(normalisedState(e.effective), rng, 0);
+            const ParamValues y = jitterKeyed(x, rng, 0);
+            const KeyPtr kx = productKey(x, request), ky = productKey(y, request);
+            INFO(differingKeyWords(*kx, *ky));
+            CHECK(*kx == *ky);
+            const ProductB a = productB(renderer, x, request);
+            const ProductB b = productB(renderer, y, request);
+            REQUIRE(a.ok);
+            REQUIRE(b.ok);
+            requireNormaliserRan(e, a.report);
+            CHECK(nonFiniteSamples(a.audio) == 0);
+            CHECK(nonFiniteSamples(b.audio) == 0);
+            CHECK(differingSamples(a.audio, b.audio) == 0);
+        }
+    }
+}
+
+TEST_CASE("each parameter on its own keeps key and reference render inside a step",
+          "[p4-cch-001][cachekey][params][product][slow][threads]") {
+    const auto& reg = ParamRegistry::instance();
+    // Every block on with a timbre depth of 0.5, and a plain kick with depth 0 (the velocity word is
+    // off there). Both normalised and short, so one render per parameter and side stays cheap.
+    std::vector<std::pair<std::string, ParamValues>> bases;
+    bases.emplace_back("all on", normalisedState(allOnBase(0)));
+    bases.emplace_back("default", normalisedState(ParamValues{}));
+    for (auto& base : bases)
+        put(base.second, "voice.length", 0.1f);
+    REQUIRE(bases[1].second.get(pid::kVelTimbreDepth) == 0.0f);
+    const RenderRequest request = requestFor();
+
+    std::vector<std::size_t> keyed;
+    for (std::size_t i = 0; i < reg.size(); ++i)
+        if (reg[i].keyed)
+            keyed.push_back(i);
+
+    for (const auto& entry : bases) {
+        const ParamValues& base = entry.second;
+        INFO("base " << entry.first);
+        ReferenceRenderer mainRenderer;
+        const ProductB ref = productB(mainRenderer, base, request);
+        REQUIRE(ref.ok);
+        REQUIRE(ref.report.normalised);
+        REQUIRE(ref.report.measuredLufs > km::dsp::LoudnessMeter::kFloorLufs);
+        REQUIRE(ref.report.normaliserGainDb != 0.0);
+        REQUIRE(nonFiniteSamples(ref.audio) == 0);
+        const KeyPtr refKey = productKey(base, request);
+
+        std::string keyMoved, bitsMoved, soundingSameKey, nonFinite;
+        std::size_t jittered = 0, sounding = 0, failedRenders = 0;
+        std::mutex lock;
+        std::atomic<std::size_t> next{0};
+        auto work = [&] {
+            ReferenceRenderer renderer;
+            for (std::size_t n = next++; n < keyed.size(); n = next++) {
+                const std::size_t i = keyed[n];
+                const ParamSpec& s = reg[i];
+                auto note = [&](std::string& list, const std::string& what) {
+                    const std::lock_guard<std::mutex> hold(lock);
+                    list += s.key + what + " ";
+                };
+                auto renderOf = [&](const ParamValues& v) {
+                    const ProductB p = productB(renderer, v, request);
+                    const std::lock_guard<std::mutex> hold(lock);
+                    failedRenders += p.ok ? 0u : 1u;
+                    if (nonFiniteSamples(p.audio) != 0)
+                        nonFinite += s.key + " ";
+                    return p;
+                };
+                if (s.type == ParamType::Float) {
+                    for (const double offset : {0.49, -0.49}) {
+                        ParamValues v = base;
+                        v.setAt(i, inStep(s, base.at(i), offset));
+                        if (v.at(i) == base.at(i) || quantisedSteps(s, v.at(i)) != quantisedSteps(s, base.at(i)))
+                            continue; // a range end has one side
+                        {
+                            const std::lock_guard<std::mutex> hold(lock);
+                            ++jittered;
+                        }
+                        const std::string side = offset > 0 ? "[up]" : "[down]";
+                        if (!(*productKey(v, request) == *refKey))
+                            note(keyMoved, side);
+                        if (differingSamples(renderOf(v).audio, ref.audio) != 0)
+                            note(bitsMoved, side);
+                    }
+                }
+                // The converse: the next step, and a different key whenever a bit differs.
+                const float step = s.type == ParamType::Float ? s.step : 1.0f;
+                const float from = quantise(s, base.at(i));
+                ParamValues v = base;
+                v.setAt(i, from + step <= s.max ? from + step : from - step);
+                if (quantisedSteps(s, v.at(i)) == quantisedSteps(s, base.at(i)))
+                    continue;
+                if (differingSamples(renderOf(v).audio, ref.audio) != 0) {
+                    {
+                        const std::lock_guard<std::mutex> hold(lock);
+                        ++sounding;
+                    }
+                    if (*productKey(v, request) == *refKey)
+                        note(soundingSameKey, "");
+                }
+            }
+        };
+        const unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+        std::vector<std::thread> pool;
+        for (unsigned t = 0; t + 1 < threads; ++t)
+            pool.emplace_back(work);
+        work();
+        for (auto& t : pool)
+            t.join();
+
+        CHECK(failedRenders == 0);
+        CHECK(jittered > 400);
+        CHECK(sounding > 10);
+        INFO("same step, key differs: " << keyMoved);
+        INFO("same step, render differs: " << bitsMoved);
+        INFO("render differs, same key: " << soundingSameKey);
+        INFO("non-finite samples: " << nonFinite);
+        CHECK(keyMoved.empty());
+        CHECK(bitsMoved.empty());
+        CHECK(soundingSameKey.empty());
+        CHECK(nonFinite.empty());
+    }
+}
+
+TEST_CASE("a velocity timbre depth inside the zero step keys and sounds like zero",
+          "[p4-cch-001][cachekey][params][product]") {
+    constexpr std::size_t kSamples = 2048;
+    const std::size_t depth = indexOfKey("vel.timbreDepth");
+    const ParamSpec& s = ParamRegistry::instance()[depth];
+    const float step = s.step;
+    ParamValues zero;
+    put(zero, "vel.buckets", 4.0f);
+    REQUIRE(zero.at(depth) == 0.0f);
+    auto with = [&](float d) {
+        ParamValues v = zero;
+        v.setAt(depth, d);
+        return v;
+    };
+    const ParamValues third = with(0.3f * step), under = with(0.49f * step), over = with(0.51f * step),
+                      one = with(step);
+    for (const auto* v : {&third, &under, &over})
+        REQUIRE(v->at(depth) > 0.0f); // stored values that differ from 0 and from one step
+    REQUIRE(over.at(depth) != one.at(depth));
+    REQUIRE(quantisedSteps(s, third.at(depth)) == 0);
+    REQUIRE(quantisedSteps(s, under.at(depth)) == 0);
+    REQUIRE(quantisedSteps(s, over.at(depth)) == 1);
+    REQUIRE(quantisedSteps(s, one.at(depth)) == 1);
+
+    VoiceRenderer voice;
+    auto timbre = [&](const ParamValues& v, int vel) { return voice.render(v, kSamples, kNote, vel); };
+    for (const int vel : {1, 31, 32, 64, 96, 127}) {
+        INFO("velocity " << vel);
+        const KeyPtr k0 = keyOf(zero, context(kNote, vel)), k1 = keyOf(one, context(kNote, vel));
+        const auto a0 = timbre(zero, vel), a1 = timbre(one, vel);
+        REQUIRE(peakOf(a0) > 0.1f);
+        REQUIRE(nonFiniteSamples(a0) == 0);
+        REQUIRE(nonFiniteSamples(a1) == 0);
+        for (const auto* v : {&third, &under}) {
+            INFO("depth " << v->at(depth) << " as 0");
+            const KeyPtr k = keyOf(*v, context(kNote, vel));
+            INFO(differingKeyWords(*k, *k0));
+            CHECK(*k == *k0);
+            CHECK(k->hash == k0->hash);
+            CHECK(differingSamples(timbre(*v, vel), a0) == 0);
+        }
+        {
+            INFO("depth " << over.at(depth) << " as one step");
+            const KeyPtr k = keyOf(over, context(kNote, vel));
+            CHECK(*k == *k1);
+            CHECK_FALSE(*k == *k0);
+            CHECK(differingSamples(timbre(over, vel), a1) == 0);
+        }
+    }
+    // One step is not inert: below the top bucket it changes the kick.
+    CHECK(differingSamples(timbre(one, 1), timbre(zero, 1)) != 0);
+    // Inside the zero step every velocity is one entry.
+    CHECK(*keyOf(third, context(kNote, 1)) == *keyOf(third, context(kNote, 127)));
+    CHECK(differingSamples(timbre(third, 1), timbre(third, 127)) == 0);
+    // The cacheable product agrees.
+    ReferenceRenderer renderer;
+    const RenderRequest soft = requestFor(kSr, 1);
+    const ProductB a = productB(renderer, zero, soft), b = productB(renderer, third, soft);
+    REQUIRE(a.ok);
+    REQUIRE(b.ok);
+    CHECK(nonFiniteSamples(a.audio) == 0);
+    CHECK(differingSamples(a.audio, b.audio) == 0);
+    CHECK(*productKey(zero, soft) == *productKey(third, soft));
+}
+
+TEST_CASE("sample rates that share a key word render the same bits", "[p4-cch-001][cachekey][product]") {
+    struct Pair {
+        double a, b;
+    };
+    constexpr std::array<Pair, 5> kPairs{{{48000.0, 48000.0004},
+                                          {47999.9996, 48000.0004},
+                                          {44100.0, 44100.0004},
+                                          {96000.0, 95999.9996},
+                                          {192000.0, 192000.0004}}};
+    ReferenceRenderer renderer;
+    for (const char* name : {"all_layers_default", "effects_all_on"}) {
+        INFO("state " << name);
+        const auto* e = km::test::findEntry(name);
+        REQUIRE(e != nullptr);
+        REQUIRE(e->load.ok);
+        const ParamValues v = e->effective;
+        for (const Pair& p : kPairs) {
+            INFO("rates " << std::to_string(p.a) << " and " << std::to_string(p.b));
+            REQUIRE(p.a != p.b);
+            REQUIRE(std::llround(p.a * 1000.0) == std::llround(p.b * 1000.0));
+            const RenderRequest ra = requestFor(p.a), rb = requestFor(p.b);
+            CHECK(*productKey(v, ra) == *productKey(v, rb));
+            const ProductB a = productB(renderer, v, ra), b = productB(renderer, v, rb);
+            const ProductB again = productB(renderer, v, ra);
+            REQUIRE(a.ok);
+            REQUIRE(b.ok);
+            REQUIRE(again.ok);
+            REQUIRE(peakOf(a.audio) > 0.05f);
+            CHECK(nonFiniteSamples(a.audio) == 0);
+            CHECK(nonFiniteSamples(b.audio) == 0);
+            CHECK(differingSamples(again.audio, a.audio) == 0); // control: the renderer repeats itself
+            CHECK(differingSamples(b.audio, a.audio) == 0);
+        }
+        // Control: another rate word is another key.
+        CHECK_FALSE(*productKey(v, requestFor(48000.0)) == *productKey(v, requestFor(48000.001)));
+    }
 }
