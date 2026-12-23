@@ -5,6 +5,7 @@
 - **Phase:** P0 done (harness merged). P2 Milestone 1 (kicklab scan and classify, PR #2) has the gaps of its retroactive contracts closed (D-023, D-024) and waits for the evaluator and green CI. In parallel and still open: P2 Milestone 2 (PR #4), the P1 oversampling branch (PR #3) and the P3 engine and DSP branches (PRs #5 to #9).
 
 ## Next
+- **Wave 2 and 3 contracts written (D-470 to D-489):** P4-CCH-003/004, P4-ENG-002 with P4-HAR-001, P1-HAR-002, P4-CI-001 with P5-PLG-009, P5-PRE-001, P5-PAR-004, P5-PRV-001, P5-PLG-004/005 with P5-PAR-005, P5-PLG-003 with P5-PLG-010. Paired ids share the file of the first id. Each lists what to recheck once P4-ENG-001, the cache lane and the first sound PR have merged.
 - **Phaser follow-up (for the phaser's owner, not fixed here):** at resonance 0.95 the 12-stage phaser with its 1 Hz loop high-pass (D-058) rings near 5 Hz at up to 0.15 before the bus clipper (`effects_all_on`), the largest DC source left on the live voice (BLOCKERS P4-ENG-001).
 - **P1-ENG-004 reference renderer:** in review (PR #35). After it merges, the live renderer and then the render cache (P1-ENG-005 onwards, per `feature_list.json` order).
 - **Live renderer:** realtime kick synthesis from the same layer graph, held to the live vs reference equivalence tolerance.

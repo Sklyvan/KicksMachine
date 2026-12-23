@@ -2344,6 +2344,72 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
 
+## D-470 Hit and miss rules of the render cache (P4-CCH-003)
+- **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
+
+## D-471 Reading of the bounce acceptance line (P4-CCH-004)
+- **Decision:** bit equal to live with the executor off; with it on, each note equals its own state's live render or its own state's reference render, and no other state's.
+
+## D-472 Equivalence metric and comparison points (P4-ENG-002)
+- **Decision:** log-spectral distance at STFT 256, 1024 and 4096 on what is heard (live through the limiter against the cached product), worst of three time regions, no loudness matching; peak difference on the clean layers.
+
+## D-473 Subsonic pass in the equivalence test
+- **Decision:** the D-265 difference is excluded by the 20 Hz band edge for what is heard; on the clean layers the test applies the renderer's own stage to both sides. The raw difference is recorded, never gated.
+
+## D-474 Domain of the equivalence gate
+- **Decision:** states without a live reduction warning, at most 32 disperser stages, `out.normalise` off, varispeed up to +12. Every committed preset must be inside it, with each macro at both ends.
+
+## D-475 Tolerance calibration and freeze (P4-HAR-001)
+- **Decision:** `lsd_db` is the worst reading times 1.25 (at least +0.05 dB), capped at 1.0 dB; `peak_abs` is 0.01. The evaluator writes them once, and a test ties the values to the decision that records them.
+
+## D-476 Golden layout of the presets (P1-HAR-002)
+- **Decision:** one golden file per preset plus `unit_kicks.json`; a `dsp_version` that differs from the build is a structure mismatch. Generated only after P4-ENG-001 has merged and the presets were re-read.
+
+## D-477 Allocation guard (P4-CI-001)
+- **Decision:** an abort mode shared with the test counter, entered at the top of `KickEngine::processBlock`, refused in Release builds; a planted violation in a probe proves in every CI run that it fires.
+
+## D-478 RTSan on the plugin (P5-PLG-009)
+- **Decision:** "the standalone process" is read as the headless `km_plugin_probe` hosting the real processor with MIDI input; planted violations must die.
+
+## D-479 Labels `golden` and `equivalence`
+- **Decision:** both are second registrations with a name prefix (the D-320 pattern); the fast label is unchanged.
+
+## D-480 Embedded presets (P5-PRE-001)
+- **Decision:** a JUCE-free CMake step embeds the presets in a `km_presets` library, because `tests/` and the DSP-only build stay JUCE-free. Search is a case-insensitive match of all terms over id, name, style, family and tags.
+
+## D-481 A preset load is atomic (amends D-422)
+- **Decision:** the glue publishes a flagged snapshot of all values first and writes the host parameters after it; the facade holds each value of the snapshot until that host value changes.
+
+## D-482 Favourites
+- **Decision:** a `favourites.json` of ids in the settings directory, replaced by rename; never in a preset or in the plugin state.
+
+## D-483 Macro knobs as host parameters (P5-PAR-004)
+- **Decision:** `macro1` to `macro8` are already 8 of the 208 automatable parameters, so nothing is added. The host shows "Macro 1" to "Macro 8"; preset names of macros appear only in the plugin window. A mapped target ignores its own host value while it is mapped.
+
+## D-484 No network, how it is checked (P5-PRV-001)
+- **Decision:** deny lists over the import tables of the VST3, the standalone and the probe, and a source scan of `plugin/Source/` and `plugin/probe/` without an allowlist. If JUCE itself imports a network library, that is a finding, not an exception.
+
+## D-485 Plugin state version 2 (P5-PLG-004)
+- **Decision:** canonical JSON with the preset id and the `savePreset` object, values quantised to the display step. Version 1 stays loadable. Bad input changes nothing.
+
+## D-486 Preset loader fixes (P5-PLG-004)
+- **Decision:** a duplicate key warns and stays last-wins; a macro without a usable target, or an entry that is not an object, keeps its knob position and warns; non-finite macro values are rejected.
+
+## D-487 Readings for old sessions and rate changes (P5-PLG-005, P5-PAR-005)
+- **Decision:** the frozen schema files are guarded by a script in CI. "Matches the reference render at the new rate" means bit equal to a fresh engine at that rate and inside the frozen tolerance.
+
+## D-488 One latency rule (P5-PLG-003)
+- **Decision:** the reported latency is the limiter's only, a whole number rounded up (75 samples at 48 kHz). The voice constant of 6 is not added, because the voice primes (D-313).
+
+## D-489 pluginval settings (P5-PLG-010)
+- **Decision:** strictness 10 on Windows with GUI tests on, a fixed seed, rates up to 192 kHz and blocks of 32 to 2048. The macOS half is read from `main`.
+
+## D-452 One smoothing stage per note, one verification stage on the sum
+- **Decision:** the live path becomes: timbre times max(gain, 1), the note's own smoothing stage, times min(gain, 1), declick weight, sum, one shared verification stage. Amends D-421 ("limiter last" becomes "verification stage last") and D-460 (every note resets its own smoothing stage), closes the open point of D-470. The latency stays 75 samples at 48 kHz, equal for a hit and a miss. Contract: `docs/contracts/limiter-per-note.md`, its own PR before P4-CCH-003.
+- **Measured:** hit and miss agree within 0.06 dB where today's order is 0.67 to 2.70 dB apart; from the first sample after the fade every hit of a roll has the bits of the first; in 731,472 overlaps of non-extreme states the verification stage never acted. About 0.3 us more per 128-sample block.
+- **Rejected:** a full limiter per note plus the final stage (latency 114, or 64 us more in the note-on block), a full limiter on the sum (not transparent), no final stage (no guarantee).
+- **Limit:** a runaway state (`eq_stack_extreme`, timbre above +330 dBFS) stays bounded but can still differ in level between hit and miss.
+
 ## D-450 DSP version record built in CI
 - **Decision:** without a Windows machine, `.github/workflows/dsp-record.yml` builds the DSP version record on `windows-latest` with MSVC and with llvm-mingw 20261202 (LLVM 23.1.7, UCRT x86_64, pinned by SHA-256) and uploads it as an artifact. It never writes to the repository, so the evaluator still commits the record (D-009). It runs on manual dispatch and on pull requests that change the workflow file, and compiles without sccache so no cached object enters a record.
 
