@@ -19,6 +19,10 @@
 //    starts the note again with the other host values. The voice drops a kick that has not sounded yet
 //    (P5-PLG-002 row 3), so only the last start is heard. At most five per note.
 //
+// Limits (D-524). The caller reads the host values before processBlock(). When all writes of one load and
+// the start of another fall between that read and the call, the older values pass for automation. In a
+// block next to a load, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out without being counted.
+//
 // Threads: load() and hostValuesWritten() off the audio thread, from any thread (a mutex the audio thread
 // never takes). processBlock() on the audio thread: no allocation, lock or I/O. KickEngine::publish()
 // must not be called next to a PresetLoader.
@@ -92,6 +96,7 @@ private:
     // Shared.
     std::atomic<std::uint64_t> blocks_{0};   ///< odd while processBlock() runs
     std::atomic<bool> loading_{false};       ///< a load is being handed over
+    std::atomic<std::uint64_t> published_{0}; ///< newest generation the engine was handed completely
     std::atomic<std::uint64_t> written_{0};  ///< generation whose host values are all written
     TripleBuffer<Loads> loads_;              ///< published before the engine's snapshot
 
