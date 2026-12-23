@@ -1,17 +1,24 @@
 #pragma once
-// JUCE AudioProcessor glue (P5-PLG-001, P5-PAR-001, P5-PLG-002). It converts and copies only: the
-// sound, the MIDI and tempo rules and the parameter mapping are in km::engine (KickEngine, HostParams),
-// which never depends on JUCE. scripts/check_plugin_glue.py keeps it that way.
+// JUCE AudioProcessor glue (P5-PLG-001, P5-PAR-001, P5-PLG-002, P5-PRE-001). It converts and copies only:
+// the sound, the MIDI and tempo rules, the parameter mapping and the presets are in km::engine
+// (KickEngine, HostParams, PresetLoader, Session), which never depends on JUCE. scripts/check_plugin_glue.py keeps it that way.
 
+#include "engine/Favourites.h"
 #include "engine/HostParams.h"
 #include "engine/KickEngine.h"
+#include "engine/PresetCatalog.h"
+#include "engine/PresetLoader.h"
+#include "engine/Session.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <limits>
+#include <optional>
+#include <string_view>
 
 class KicksMachineProcessor final : public juce::AudioProcessor {
 public:
@@ -49,15 +56,37 @@ public:
     /// P5-PLG-004, which must keep loading this format.
     void getStateInformation(juce::MemoryBlock& destData) override;
     /// Every host parameter gets its saved value, or its default when the state does not hold a usable one.
+    /// The loaded preset stays: a state holds host parameters only until P5-PLG-004.
     void setStateInformation(const void* data, int sizeInBytes) override;
+
+    // Message thread only from here on.
+
+    /// Loads a preset of the catalogue: the engine gets it whole, then the host parameters follow. The
+    /// kick that sounds is not changed. False, with nothing changed, for an unknown id or a refused load.
+    bool loadPreset(std::string_view id);
+    /// Called after every preset change; the open editor sets it.
+    std::function<void()> onPresetChanged;
+
+    /// The bundled presets, one catalogue for all instances.
+    [[nodiscard]] static const km::engine::PresetCatalog& catalogue();
+    [[nodiscard]] const km::engine::Session& session() const noexcept { return session_; }
+    /// Finds the settings folder at the first call, so a plugin scan touches no file.
+    [[nodiscard]] km::engine::Favourites& favourites();
+    /// In hostParams() order.
+    [[nodiscard]] juce::RangedAudioParameter& hostParameter(std::size_t slot) const { return *hostParameters_[slot]; }
 
 private:
     /// Messages handed to the engine per block. Only note-ons are, so the engine's own cap (256) and its
     /// drop counter decide first.
     static constexpr std::size_t kMaxEvents = 2 * km::engine::KickEngine::kMaxNoteOnsPerBlock;
 
+    // Declaration order matters: what the engine uses goes above it, what uses the engine below it.
     km::engine::KickEngine engine_;
+    km::engine::PresetLoader loader_{engine_};
+    km::engine::Session session_{catalogue()};
+    std::optional<km::engine::Favourites> favourites_;
     juce::AudioProcessorValueTreeState parameters_;
+    std::array<juce::RangedAudioParameter*, km::engine::kMaxAutomatable> hostParameters_{}; ///< in hostParams() order
     std::array<std::atomic<float>*, km::engine::kMaxAutomatable> cached_{}; ///< in hostParams() order
     std::size_t parameterCount_ = 0;
     std::array<float, km::engine::kMaxAutomatable> values_{};

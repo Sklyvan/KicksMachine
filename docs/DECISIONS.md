@@ -2508,6 +2508,41 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not covered:** `out.targetLufs` stays in the key, so a change of it alone renders the same kick once more. Nothing in the plugin can change it.
 - **Revert:** the one line in `KickEngine::updateValues`; row 27 then fails.
 
+## D-520 The load latch sits in front of the engine facade (P5-PRE-001, amends D-481)
+- **Decision:** `engine/PresetLoader` wraps `KickEngine::processBlock()` and chooses the host values that belong to the snapshot the engine holds. `KickEngine` is not changed.
+- **Why:** `KickEngine.*` is being rewritten in another lane (D-452), and the engine takes a snapshot inside its own call, where the caller cannot see it. The loader announces a load and waits for the running block to end; only a block that starts during the handover (microseconds) starts its notes in zero-length calls and checks `effectiveValues()` after each. It relies on public behaviour that has tests: a zero-length block is legal, and of two notes on one sample only the second is heard.
+- **Simpler later:** a load flag and the host values inside `EngineSnapshot`, latched in `KickEngine::updateValues()`, would replace the check. Proposed to the owner of `KickEngine`.
+- **Revert:** publish, then write the host parameters; a note in between plays a mix.
+
+## D-521 A load writes every host parameter
+- **Decision:** loading a preset writes all 208 host parameters, each inside a change gesture only when its value changes, and nothing is written when a preset is unknown. The current preset is not part of the saved state until P5-PLG-004: a reopened set has its values and shows "Init".
+
+## D-522 JUCE without its network code (P5-PRV-001)
+- **Decision:** at configure time `cmake/JuceWithoutNetwork.cmake` replaces the includes of the network sources in the pinned `juce_core.cpp` by `cmake/juce/NoNetwork.cpp`, which refuses every call. Configure fails when an expected include is not found exactly once, so a JUCE update has to look at it again.
+- **Why:** no JUCE option leaves the code out, and linker settings are no proof. The plugin uses none of it.
+- **WebKit on macOS:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says. `km_juce_without_webkit()` takes the entry out at configure time and fails when it is not there exactly once. With `JUCE_WEB_BROWSER=0` every JUCE source that uses WebKit is left out, so nothing needs the symbols. Not `-dead_strip_dylibs`: it would drop any unused library and hide the next one of this kind.
+- **Others of the kind:** read in all JUCE modules the plugin links. macOS: no other denied framework is named, and configure now fails when one appears. Windows: `wininet.lib` and `ws2_32.lib` are offered to the linker by `#pragma comment`, which makes no import without a call, and the calls are gone. The HTTP part of opusfile is off (`OP_ENABLE_HTTP`).
+- **Revert:** remove the include in `cmake/Dependencies.cmake`.
+
+## D-523 The binary check runs from ctest (P5-PRV-001)
+- **Decision:** `no_network_binaries` runs `scripts/check_no_network.py --binary` on the VST3, the Standalone and the probe in every plugin build, next to `plugin_probe` (D-464).
+- **In the workflows:** `ci.yml` (Windows and macOS) and `release.yml` (the bundle before packaging) run the script again with `--control`, because ctest hides the output of a passing test: the import list and the control belong in the log and the job summary. The control is the system's own curl, which must be refused for a library it imports.
+- **No stand-in for dumpbin:** with MSVC the check asks for `dumpbin` and fails without it. An `objdump` on the path does not list delay loads.
+- **Revert:** remove the two steps; the ctest stays.
+
+## D-524 What the load latch guarantees, and the limit that stays (P5-PRE-001)
+- **Decision:** the glue calls `PresetLoader::beginBlock()` before it reads the host values. A load that starts after it waits for the block, so values read before a load never meet its snapshot, and values read after `hostValuesWritten()` are known to be newer than the load. Without it, a load undone while the host is stopped would play the preset's values in the first block.
+- **Limits accepted:**
+  - In a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`, a diagnostic.
+  - When `hostValuesWritten()` and an undo that puts host values back both fall between `beginBlock()` and the read of the values (microseconds), "put back" looks like "not written yet": that one block plays the preset's value for those parameters. The next block is right.
+  - On ARM the order of the block counter and the relaxed reads of the parameters is not guaranteed by the letter of the C++ memory model. The window is nanoseconds, against microseconds between the last write of a load and the next load.
+- **Keep:** no early return between `beginBlock()` and `processBlock()` in the glue. The counter would stay odd and every later load be refused after a second.
+- **Also fixed before the review:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
+
+## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
+- **Decision:** `setStateInformation()` sets the host parameters only, as before. The preset that is loaded stays, with its internal parameters and macros.
+- **Why:** hosts restore states for undo in a running session, where the mapping must stay. In a reopened set no preset is loaded, so the internal parameters and macros are the defaults and the kick does not sound as it was saved, until P5-PLG-004 stores them.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

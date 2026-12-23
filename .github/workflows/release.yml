@@ -76,6 +76,21 @@ jobs:
           esac
           "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
 
+      - name: No network code in the released plugin (P5-PRV-001)
+        shell: bash
+        env:
+          VST3: ${{ steps.vst3.outputs.path }}
+        # The bundle that is packaged below. Fails also when the system's own curl passes the check
+        # (--control) or dumpbin is missing.
+        run: |
+          tool=(); [ "$RUNNER_OS" != Windows ] || tool=(--tool dumpbin)
+          code=0
+          python scripts/check_no_network.py --binary "$VST3" --control "${tool[@]}" \
+            | tee no-network.txt || code=$?
+          { echo "### Imported libraries and network check"; echo '```'; cat no-network.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
       # ---- Windows packaging ----
       - name: Sign (Windows, skipped until secrets exist)
         if: runner.os == 'Windows' && env.AZURE_CLIENT_ID != ''

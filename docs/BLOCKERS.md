@@ -353,13 +353,27 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
 - The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
 
-## OPEN P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
-- **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).
-- **To do (P5-PRE-001, once the processor loads presets):** in `checkGlue()` of `plugin/probe/ProbeMain.cpp`, load a preset with `tail.lengthMode` in beats and require different kick lengths at 90 and 150 BPM. Prove it by planting the defect: the tempo read, but NaN passed to the engine.
-- **Close when:** that case is in the probe.
-
 ## OPEN the glue of cached playback (P4-CCH-003, Amendment 3)
 - **What:** the plugin builds its `KickEngine` without an executor, so it plays live only until `plugin/Source/plugin` passes an `InstanceRenderThread` (declared before the engine) and calls `release()` in `releaseResources()`.
 - **Threads:** the gate of the engine knows one audio thread: `processBlock()`, `isIdle()` with `reset()` in the bypass path, never two of them at once.
 - **Before that:** measure the idle CPU of the render thread on the reference machine.
 - **Close when:** a `plugin_probe` case proves that the second hit of a note comes from the cache in the plugin.
+
+## CLOSED P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
+- **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).
+- **To do (P5-PRE-001, once the processor loads presets):** in `checkGlue()` of `plugin/probe/ProbeMain.cpp`, load a preset with `tail.lengthMode` in beats and require different kick lengths at 90 and 150 BPM. Prove it by planting the defect: the tempo read, but NaN passed to the engine.
+- **Close when:** that case is in the probe.
+- **Closed 2026-12-23:** `km_plugin_probe --presets` plays `frenchcore_01` through the real processor and its play head: 41370 samples at 90 BPM, 25370 at 150. With the defect planted (tempo read, NaN passed on) both are 31370, which `check_plugin_probe.py` rejects (at least 1.3 times as long is required).
+
+## OPEN The preset catalogue is over its budget at 200 presets (P5-PRE-001, budget 50 ms)
+- **What:** building a catalogue of 200 presets takes 84 ms (median) on a shared cloud VM, about 0.42 ms per preset. The six bundled presets take 2.5 ms, once per process. Not measured on the reference machine, which the budget names.
+- **Why:** 80 percent is `json::parse`: a string stream for every number, many small allocations, and `Value::set()` comparing each new key with all earlier ones. An index for the keys alone gives 0.34 ms per preset (tried, not committed).
+- **To do (before P6 ships more than about 100 presets):** measure on the reference machine; if it is over there too, make the number parsing in `engine/Json.cpp` cheaper and index the keys while parsing, with bit-identical values.
+- **Close when:** 200 presets are at most 50 ms on the reference machine.
+
+## OPEN P5-PRV-001 the macOS plugin is expected to link WebKit (row 8)
+- **What:** JUCE's module `juce_gui_extra`, which `juce_audio_utils` pulls in, names `WebKit` in its `OSXFrameworks`, and JUCE's CMake code passes `-framework WebKit` to the linker whatever `JUCE_WEB_BROWSER` says. The Apple linker keeps a framework named that way in the import list even when nothing uses it. The contract denies `WebKit`, so `no_network_binaries` and the step of `ci.yml` should fail in the macOS build. Read in the pinned sources, not seen in a run.
+- **When it shows:** pull requests build Windows only, so first on `main`, in the nightly run, or in a manual run of `ci.yml` on the branch. Do the manual run before the merge.
+- **To do (plugin-engineer, build files only):** take `-framework WebKit` out of the interface link libraries of `juce_gui_extra` (as `cmake/JuceWithoutNetwork.cmake` does for the sources), or link the plugin with `-Wl,-dead_strip_dylibs`. No allowlist entry (contract, "No way around it").
+- **Fixed, not yet proven:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
+- **Close when:** the macOS build of `ci.yml` is green with the step "No network code in the built binaries".

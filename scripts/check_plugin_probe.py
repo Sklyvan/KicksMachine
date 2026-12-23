@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the output of ``km_plugin_probe`` against the parameter schema (P5-PAR-001 rows 1 and 8,
-P5-PLG-001 row 9, D-422, D-424).
+P5-PLG-001 row 9, D-422, D-424; presets and editor: P5-PRE-001 rows 6, 10 and 12, P5-PAR-004
+rows 7 and 8).
 
 Probe output (JSON on stdout):
 
@@ -20,10 +21,37 @@ Probe output (JSON on stdout):
                    {"name": "large", "bytes": 10485760, ...}],
      "unknownKey": {"maxNormalisedError": 0.0}}
 
+``km_plugin_probe --presets`` ("init" first, then every bundled preset)::
+
+    {"mode": "presets",
+     "presets": [{"id": "init", "sha256": ""},
+                 {"id": "euphoric_01", "sha256": "<hex of the embedded bytes>",
+                  "maxHostError": 0.0, "unverified": true}, ...],
+     "rejected": 0, "parameterCountAfterLoads": 208, "parameterIdsUnchanged": true,
+     "tempo": {"preset": "frenchcore_01", "samplesAt90": 40000, "samplesAt150": 24000},
+     "unknownPresetIgnored": true}
+
+``km_plugin_probe --editor``::
+
+    {"mode": "editor",
+     "presetItems": [{"id": "init", "text": "Init", "heading": ""},
+                     {"id": "zaag_01", "text": "Zaag 01 (unverified)", "heading": "rawstyle"}, ...],
+     "selectSetsPreset": true, "maxHostError": 0.0, "presetSelectIsTopMost": true,
+     "paramControls": 208, "macroPreset": "zaag_01",
+     "macroKnobs": [{"component": "macroKnob1", "parameter": "macro1", "label": "1 Tail",
+                     "enabled": true}, ... 8 entries],
+     "macroCount": 6, "macroGroup": "Macro knobs", "gestureBegin": 1, "gestureEnd": 1,
+     "moveChangesHost": true, "moveChangesSound": true, "mappedDisabled": true,
+     "openCloseCycles": 50, "audioAllocations": 0}
+
+``--preset-dir`` (``plugin/presets``) adds the files as the reference for ids, hashes, the
+unverified badge and the macro names; ``--presets`` is the reference for the editor's list.
+
 Usage
 -----
     python scripts/check_plugin_probe.py --schema schema.json
-        [--params params.json] [--state state.json] [--pluginval-log log.txt]
+        [--params params.json] [--state state.json] [--presets presets.json]
+        [--editor editor.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
 
 ``schema.json`` is ``render_cli --param-schema``. Exit code 0 when everything holds; 1 with one line
 per violation otherwise (an unreadable or incomplete file is a violation).
@@ -32,6 +60,7 @@ per violation otherwise (an unreadable or incomplete file is a violation).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -43,6 +72,12 @@ BAD_INPUTS = ("empty", "truncated", "random", "large")
 LARGE_BYTES = 10 * 1024 * 1024
 LIMITER_LATENCY_48K = 75  # D-421
 MIN_BLOCKS = 100
+INIT_ID = "init"
+MIN_PRESETS = 6  # bundled presets, "init" not counted
+MACRO_KNOBS = 8
+MACRO_GROUP = "Macro knobs"
+MIN_OPEN_CLOSE = 50
+MIN_TEMPO_RATIO = 1.3  # kick length at 90 BPM over the one at 150 BPM
 PLUGINVAL_COUNT = re.compile(
     r"(?:num|number of)\s+parameters\s*[:=]\s*(\d+)", re.IGNORECASE
 )
@@ -126,6 +161,236 @@ def check_log(text: str, count: int) -> list[str]:
     ]
 
 
+def integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def read_presets(directory: Path) -> dict[str, dict]:
+    """id -> hash, badge and macro names, from the preset files themselves."""
+    out = {}
+    for path in sorted(directory.glob("*.json")):
+        raw = path.read_bytes()
+        preset = json.loads(raw.decode("utf-8"))
+        out[path.stem] = {
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "unverified": preset["metadata"].get("verified") is not True,
+            "macros": [macro["name"] for macro in preset.get("macros", [])],
+            "family": preset["metadata"].get("family"),
+        }
+    if not out:
+        raise ValueError("no preset file")
+    return out
+
+
+def check_ids(where: str, ids: list, files: dict | None) -> list[str]:
+    """A preset list: "init" first, no id twice, enough bundled ones and those of the folder."""
+    out: list[str] = []
+    if ids[:1] != [INIT_ID]:
+        out.append(f'{where}: "{INIT_ID}" is not the first preset')
+    if len(set(ids)) != len(ids):
+        out.append(f"{where}: a preset id is listed twice")
+    bundled = set(ids) - {INIT_ID}
+    if len(bundled) < MIN_PRESETS:
+        out.append(f"{where}: {len(bundled)} bundled presets, at least {MIN_PRESETS}")
+    if files is not None:
+        out += [f"{where}: {i} is missing" for i in sorted(set(files) - bundled)]
+        out += [f"{where}: {i} has no file" for i in sorted(bundled - set(files))]
+    return out
+
+
+def check_presets(report: dict, count: int, files: dict | None) -> list[str]:
+    if report.get("mode") != "presets":
+        return ['presets: "mode" is not "presets"']
+    listed = report.get("presets")
+    if not isinstance(listed, list):
+        return ['presets: "presets" is missing']
+    ids = [entry.get("id") for entry in listed]
+    out = check_ids("presets", ids, files)
+    for entry in listed:
+        name = entry.get("id")
+        if name == INIT_ID:
+            if entry.get("sha256") != "":
+                out.append("presets: init is not a file and has an empty sha256")
+            if "maxHostError" in entry and not within(entry["maxHostError"]):
+                out.append(
+                    f"presets: host values of init off by {entry['maxHostError']}"
+                )
+            continue
+        sha = entry.get("sha256")
+        if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sha)):
+            out.append(f"presets: {name} has no SHA-256")
+        if not within(entry.get("maxHostError")):
+            out.append(
+                f"presets: host values of {name} off by {entry.get('maxHostError')}"
+            )
+        if not isinstance(entry.get("unverified"), bool):
+            out.append(f"presets: {name} does not say whether it is unverified")
+        known = (files or {}).get(name)
+        if known is not None:
+            if str(sha).lower() != known["sha256"]:
+                out.append(f"presets: the bytes of {name} are not those of its file")
+            if entry.get("unverified") != known["unverified"]:
+                out.append(f"presets: {name} has the wrong unverified flag")
+
+    rejected = report.get("rejected")
+    if not (integer(rejected) and rejected == 0):
+        out.append(f"presets: rejected is {rejected}, expected 0")
+    after = report.get("parameterCountAfterLoads")
+    if not (integer(after) and after == count):
+        out.append(
+            f"presets: {after} parameters after the loads, the schema has {count}"
+        )
+    for field in ("parameterIdsUnchanged", "unknownPresetIgnored"):
+        if report.get(field) is not True:
+            out.append(f"presets: {field} is not true")
+
+    tempo = report.get("tempo") or {}
+    name = tempo.get("preset")
+    if name == INIT_ID or name not in ids:
+        out.append(f"presets: the tempo case uses no bundled preset ({name})")
+    slow, fast = tempo.get("samplesAt90"), tempo.get("samplesAt150")
+    if not (number(slow) and number(fast) and slow > 0 and fast > 0):
+        out.append("presets: the tempo case needs two kick lengths above 0")
+    elif not slow >= MIN_TEMPO_RATIO * fast:
+        out.append(
+            f"presets: {slow} samples at 90 BPM is under {MIN_TEMPO_RATIO} x {fast} at 150"
+        )
+    return out
+
+
+def check_items(items: list, files: dict | None, presets: dict | None) -> list[str]:
+    ids = [item.get("id") for item in items]
+    out = check_ids("editor", ids, files)
+    unverified = {i: known["unverified"] for i, known in (files or {}).items()}
+    if presets is not None:
+        entries = presets.get("presets") or []
+        unverified |= {
+            e.get("id"): e.get("unverified") is True
+            for e in entries
+            if e.get("id") != INIT_ID
+        }
+        wanted = {e.get("id") for e in entries}
+        out += [
+            f"editor: {i} of the probe's presets is not in the list"
+            for i in sorted(map(str, wanted - set(ids)))
+        ]
+        out += [
+            f"editor: {i} is listed but the probe has no such preset"
+            for i in sorted(map(str, set(ids) - wanted))
+        ]
+
+    headings: list[str] = []
+    by_family: dict[str, str] = {}  # the files' families: one heading each
+    for item in items:
+        name, text, heading = item.get("id"), item.get("text"), item.get("heading")
+        if not isinstance(text, str) or not text:
+            out.append(f"editor: {name} has no text")
+            continue
+        marked = "unverified" in text.lower()
+        if name == INIT_ID:
+            if "Init" not in text or marked:
+                out.append(f'editor: the first item reads "{text}", expected "Init"')
+            continue
+        if name in unverified and marked != unverified[name]:
+            state = "lacks" if unverified[name] else "wrongly has"
+            out.append(f'editor: {name} {state} the text "unverified"')
+        family = ((files or {}).get(name) or {}).get("family")
+        if not isinstance(heading, str) or not heading:
+            out.append(f"editor: {name} is under no family heading")
+            continue
+        if family and by_family.setdefault(family, heading) != heading:
+            out.append(f"editor: {name} is not under the heading of {family}")
+        if heading not in headings:
+            headings.append(heading)
+        elif headings[-1] != heading:
+            out.append(f"editor: the heading {heading} is split in two")
+            headings.append(heading)
+    if len(set(by_family.values())) != len(by_family):
+        out.append("editor: two families share one heading")
+    return out
+
+
+def check_knobs(report: dict, names: list[str] | None) -> list[str]:
+    """The eight macro knobs; names are those of the shown preset's file, when it was read."""
+    knobs = report.get("macroKnobs")
+    if not isinstance(knobs, list) or len(knobs) != MACRO_KNOBS:
+        return [f"editor: there must be {MACRO_KNOBS} macro knobs"]
+    used = report.get("macroCount")
+    if not (integer(used) and 1 <= used <= MACRO_KNOBS):
+        return [f"editor: macroCount is {used}, expected 1 to {MACRO_KNOBS}"]
+    out: list[str] = []
+    if names is not None and used != len(names):
+        out.append(f"editor: macroCount is {used}, the preset has {len(names)} macros")
+    for n, knob in enumerate(knobs, 1):
+        where = f"editor: macro knob {n}"
+        if knob.get("component") != f"macroKnob{n}":
+            out.append(f"{where} is not the component macroKnob{n}")
+        if knob.get("parameter") != f"macro{n}":
+            out.append(f"{where} is not attached to macro{n}")
+        label = knob.get("label")
+        if n > used:
+            if label != f"{n} unused" or knob.get("enabled") is not False:
+                out.append(f'{where} must be disabled and labelled "{n} unused"')
+            continue
+        prefix, _, name = str(label).partition(" ")
+        if prefix != str(n) or name in ("", "unused"):
+            out.append(f'{where} is labelled "{label}", expected "{n} <macro name>"')
+        elif names is not None and n <= len(names) and name != names[n - 1]:
+            out.append(f'{where} is labelled "{label}", the preset says {names[n - 1]}')
+        if knob.get("enabled") is not True:
+            out.append(f"{where} is disabled but the preset uses it")
+    return out
+
+
+def check_editor(
+    report: dict, count: int, files: dict | None, presets: dict | None
+) -> list[str]:
+    if report.get("mode") != "editor":
+        return ['editor: "mode" is not "editor"']
+    items = report.get("presetItems")
+    if not isinstance(items, list):
+        return ['editor: "presetItems" is missing']
+    out = check_items(items, files, presets)
+
+    for field in (
+        "selectSetsPreset",
+        "presetSelectIsTopMost",
+        "moveChangesHost",
+        "moveChangesSound",
+        "mappedDisabled",
+    ):
+        if report.get(field) is not True:
+            out.append(f"editor: {field} is not true")
+    if not within(report.get("maxHostError")):
+        out.append(
+            f"editor: host values off by {report.get('maxHostError')} after a choice"
+        )
+    controls = report.get("paramControls")
+    if not (integer(controls) and controls == count):
+        out.append(
+            f"editor: {controls} parameter controls, the schema has {count} parameters"
+        )
+    shown = report.get("macroPreset")
+    if shown == INIT_ID or shown not in [item.get("id") for item in items]:
+        out.append(
+            f"editor: the macro knobs were checked on no bundled preset ({shown})"
+        )
+    out += check_knobs(report, ((files or {}).get(shown) or {}).get("macros"))
+    if report.get("macroGroup") != MACRO_GROUP:
+        out.append(f'editor: the group label is not "{MACRO_GROUP}"')
+    for field in ("gestureBegin", "gestureEnd"):
+        value = report.get(field)
+        if not (integer(value) and value == 1):
+            out.append(f"editor: {field} is {value}, one move sends one")
+    cycles = report.get("openCloseCycles")
+    if not (integer(cycles) and cycles >= MIN_OPEN_CLOSE):
+        out.append(f"editor: {cycles} open and close cycles, at least {MIN_OPEN_CLOSE}")
+    allocations = report.get("audioAllocations")
+    if not (integer(allocations) and allocations == 0):
+        out.append(f"editor: {allocations} allocations on the audio thread")
+    return out
+
+
 def load(path: Path) -> dict:
     """JSON object of a file; PowerShell 5 redirection writes UTF-16, so a BOM decides."""
     raw = path.read_bytes()
@@ -141,10 +406,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--params", type=Path)
     parser.add_argument("--state", type=Path)
+    parser.add_argument("--presets", type=Path)
+    parser.add_argument("--editor", type=Path)
+    parser.add_argument("--preset-dir", type=Path)
     parser.add_argument("--pluginval-log", type=Path)
     args = parser.parse_args(argv)
-    if not (args.params or args.state):
-        parser.error("give --params, --state or both")
+    if not (args.params or args.state or args.presets or args.editor):
+        parser.error("give at least one of --params, --state, --presets, --editor")
 
     violations: list[str] = []
     try:
@@ -155,6 +423,12 @@ def main(argv: list[str] | None = None) -> int:
             violations += check_params(load(args.params), keys)
         if args.state:
             violations += check_state(load(args.state), keys)
+        files = read_presets(args.preset_dir) if args.preset_dir else None
+        presets = load(args.presets) if args.presets else None
+        if presets is not None:
+            violations += check_presets(presets, len(keys), files)
+        if args.editor:
+            violations += check_editor(load(args.editor), len(keys), files, presets)
         if args.pluginval_log:
             log = args.pluginval_log.read_text(encoding="utf-8", errors="replace")
             violations += check_log(log, len(keys))

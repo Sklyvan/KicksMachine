@@ -1,4 +1,5 @@
-"""P5-PAR-001 rows 1 and 8, P5-PLG-001 row 9: the probe checker on planted probe outputs.
+"""P5-PAR-001 rows 1 and 8, P5-PLG-001 row 9, P5-PRE-001 and P5-PAR-004: the probe checker on
+planted probe outputs.
 
 The real outputs come from km_plugin_probe in the Windows CI job (D-424), which needs JUCE.
 """
@@ -6,6 +7,7 @@ The real outputs come from km_plugin_probe in the Windows CI job (D-424), which 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import subprocess
 import sys
@@ -151,3 +153,378 @@ def test_a_log_count_that_differs_fails(tmp_path: Path) -> None:
 @pytest.mark.parametrize("text", ["", "{", "[1, 2]", "the probe crashed"])
 def test_unreadable_output_fails(tmp_path: Path, text: str) -> None:
     assert run(tmp_path, params=text) == 1
+
+
+# P5-PRE-001 rows 6, 10 and 12, P5-PAR-004 rows 7 and 8: --presets, --editor and --preset-dir.
+
+# id, family, verified, macro names. One verified preset and two per family: not the shipped set.
+SYNTHETIC = [
+    ("aaa_1", "hardstyle", False, ["Punch", "Tail", "Drive", "Boost"]),
+    ("zzz_2", "hardstyle", True, ["Punch"]),
+    ("kick_a", "rawstyle", False, ["Tail", "Bite and snarl", "Drive", "Bells", "Sub"]),
+    ("kick_b", "rawstyle", False, ["Punch"]),
+    ("m9", "hardcore", False, ["Punch", "Length"]),
+    ("x_long", "uptempo", False, ["Punch", "Tail"]),
+]
+SHOWN = 2  # kick_a: five macros
+
+
+def preset_dir(tmp_path: Path) -> Path:
+    directory = tmp_path / "presets"
+    directory.mkdir(exist_ok=True)
+    for name, family, verified, macros in SYNTHETIC:
+        preset = {
+            "metadata": {"name": name, "family": family, "verified": verified},
+            "macros": [{"name": macro, "targets": []} for macro in macros],
+        }
+        data = (json.dumps(preset, indent=2) + "\n").encode("utf-8")
+        (directory / f"{name}.json").write_bytes(data)
+    (directory / "README.md").write_text("not a preset\n", encoding="utf-8")
+    return directory
+
+
+def presets_report(directory: Path) -> dict:
+    listed: list[dict] = [{"id": "init", "sha256": ""}]
+    for name, _, verified, _ in SYNTHETIC:
+        raw = (directory / f"{name}.json").read_bytes()
+        listed.append(
+            {
+                "id": name,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "maxHostError": 2e-7,
+                "unverified": not verified,
+            }
+        )
+    return {
+        "mode": "presets",
+        "presets": listed,
+        "rejected": 0,
+        "parameterCountAfterLoads": 208,
+        "parameterIdsUnchanged": True,
+        "tempo": {"preset": "m9", "samplesAt90": 40000, "samplesAt150": 24000},
+        "unknownPresetIgnored": True,
+    }
+
+
+def editor_report() -> dict:
+    items = [{"id": "init", "text": "Init", "heading": ""}]
+    for name, family, verified, _ in SYNTHETIC:
+        text = name if verified else f"{name} (unverified)"
+        items.append({"id": name, "text": text, "heading": family.title()})
+    macros = SYNTHETIC[SHOWN][3]
+    knobs = [
+        {
+            "component": f"macroKnob{n}",
+            "parameter": f"macro{n}",
+            "label": f"{n} {macros[n - 1]}" if n <= len(macros) else f"{n} unused",
+            "enabled": n <= len(macros),
+        }
+        for n in range(1, 9)
+    ]
+    return {
+        "mode": "editor",
+        "presetItems": items,
+        "selectSetsPreset": True,
+        "maxHostError": 0.0,
+        "presetSelectIsTopMost": True,
+        "paramControls": 208,
+        "macroPreset": SYNTHETIC[SHOWN][0],
+        "macroKnobs": knobs,
+        "macroCount": len(macros),
+        "macroGroup": "Macro knobs",
+        "gestureBegin": 1,
+        "gestureEnd": 1,
+        "moveChangesHost": True,
+        "moveChangesSound": True,
+        "mappedDisabled": True,
+        "openCloseCycles": 50,
+        "audioAllocations": 0,
+    }
+
+
+def check(
+    tmp_path: Path,
+    *,
+    presets: dict | str | None = None,
+    editor: dict | str | None = None,
+    directory: Path | None = None,
+) -> tuple[int, str]:
+    (tmp_path / "schema.json").write_text(json.dumps(schema(208)), encoding="utf-8")
+    args = [sys.executable, str(SCRIPT), "--schema", str(tmp_path / "schema.json")]
+    for flag, value in (("--presets", presets), ("--editor", editor)):
+        if value is None:
+            continue
+        path = tmp_path / f"{flag[2:]}.json"
+        path.write_text(
+            value if isinstance(value, str) else json.dumps(value), encoding="utf-8"
+        )
+        args += [flag, str(path)]
+    if directory is not None:
+        args += ["--preset-dir", str(directory)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=60, check=False)
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_good_preset_and_editor_reports_pass(tmp_path: Path) -> None:
+    directory = preset_dir(tmp_path)
+    presets, editor = presets_report(directory), editor_report()
+    for given in (
+        {"presets": presets},
+        {"editor": editor},
+        {"presets": presets, "directory": directory},
+        {"editor": editor, "directory": directory},
+        {"presets": presets, "editor": editor, "directory": directory},
+        {"presets": presets, "editor": editor},
+    ):
+        code, out = check(tmp_path, **given)
+        assert code == 0, (sorted(given), out)
+
+
+def test_every_report_together_passes(tmp_path: Path) -> None:
+    directory = preset_dir(tmp_path)
+    files = {
+        "--params": params_report(),
+        "--state": state_report(),
+        "--presets": presets_report(directory),
+        "--editor": editor_report(),
+        "--schema": schema(208),
+    }
+    args = [sys.executable, str(SCRIPT), "--preset-dir", str(directory)]
+    for flag, value in files.items():
+        path = tmp_path / f"{flag[2:]}.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        args += [flag, str(path)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stdout
+
+
+def test_the_repository_presets_are_read(tmp_path: Path) -> None:
+    real = sorted((REPO / "plugin" / "presets").glob("*.json"))
+    listed: list[dict] = [{"id": "init", "sha256": ""}]
+    for path in real:
+        metadata = json.loads(path.read_bytes())["metadata"]
+        listed.append(
+            {
+                "id": path.stem,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest().upper(),
+                "maxHostError": 0.0,
+                "unverified": not metadata["verified"],
+            }
+        )
+    report = presets_report(preset_dir(tmp_path)) | {"presets": listed}
+    report["tempo"]["preset"] = "frenchcore_01"
+    code, out = check(tmp_path, presets=report, directory=REPO / "plugin" / "presets")
+    assert code == 0, out
+
+
+DELETE = object()
+
+
+def planted(report: dict, path: tuple, value: object) -> dict:
+    if value is not DELETE:
+        return set_path(report, path, value)
+    out = copy.deepcopy(report)
+    target = out
+    for key in path[:-1]:
+        target = target[key]
+    del target[path[-1]]
+    return out
+
+
+PRESET_FAULTS = [
+    (("mode",), "editor"),
+    (("presets",), []),
+    (("presets",), DELETE),
+    (("presets", 0), DELETE),  # no init
+    (("presets", 0, "id"), "first"),
+    (("presets", 0, "sha256"), "0" * 64),
+    (("presets", 1), DELETE),  # a file is missing, and only five are left
+    (("presets", 2, "id"), "aaa_1"),
+    (("presets", 2, "id"), "other"),
+    (("presets", 1, "sha256"), "0" * 64),
+    (("presets", 1, "sha256"), ""),
+    (("presets", 1, "sha256"), DELETE),
+    (("presets", 1, "maxHostError"), 2e-6),
+    (("presets", 1, "maxHostError"), float("nan")),
+    (("presets", 6, "maxHostError"), DELETE),
+    (("presets", 1, "unverified"), False),
+    (("presets", 2, "unverified"), True),
+    (("presets", 1, "unverified"), DELETE),
+    (("rejected",), 1),
+    (("rejected",), False),
+    (("rejected",), DELETE),
+    (("parameterCountAfterLoads",), 209),
+    (("parameterCountAfterLoads",), DELETE),
+    (("parameterIdsUnchanged",), False),
+    (("parameterIdsUnchanged",), DELETE),
+    (("unknownPresetIgnored",), False),
+    (("unknownPresetIgnored",), 1),
+    (("tempo",), DELETE),
+    (("tempo", "preset"), "init"),
+    (("tempo", "preset"), "no_such"),
+    (("tempo", "samplesAt90"), 24000),  # a tempo that never reaches the engine
+    (("tempo", "samplesAt90"), 31199),
+    (("tempo", "samplesAt90"), 0),
+    (("tempo", "samplesAt150"), 0),
+    (("tempo", "samplesAt150"), float("nan")),
+    (("tempo", "samplesAt150"), DELETE),
+]
+
+
+@pytest.mark.parametrize("path, value", PRESET_FAULTS)
+def test_each_planted_presets_fault_fails(
+    tmp_path: Path, path: tuple, value: object
+) -> None:
+    directory = preset_dir(tmp_path)
+    report = planted(presets_report(directory), path, value)
+    code, out = check(tmp_path, presets=report, directory=directory)
+    assert code == 1 and "FAILED" in out, out
+
+
+def test_the_tempo_ratio_boundary_passes(tmp_path: Path) -> None:
+    directory = preset_dir(tmp_path)
+    report = set_path(presets_report(directory), ("tempo", "samplesAt90"), 31200)
+    assert check(tmp_path, presets=report, directory=directory)[0] == 0
+
+
+def test_five_bundled_presets_fail_without_a_folder(tmp_path: Path) -> None:
+    report = presets_report(preset_dir(tmp_path))
+    del report["presets"][1]
+    code, out = check(tmp_path, presets=report)
+    assert code == 1, out
+
+
+EDITOR_FAULTS = [
+    (("mode",), "presets"),
+    (("presetItems",), []),
+    (("presetItems",), DELETE),
+    (("presetItems", 0), DELETE),
+    (("presetItems", 0, "text"), "Default"),
+    (("presetItems", 1), DELETE),
+    (("presetItems", 2, "id"), "aaa_1"),
+    (("presetItems", 1, "text"), "aaa_1"),  # the unverified badge is gone
+    (("presetItems", 2, "text"), "zzz_2 (unverified)"),  # a verified preset
+    (("presetItems", 1, "text"), ""),
+    (("presetItems", 1, "heading"), ""),
+    (("presetItems", 1, "heading"), DELETE),
+    (("presetItems", 2, "heading"), "Rawstyle"),  # Hardstyle, Rawstyle, Rawstyle...
+    (("presetItems", 4, "heading"), "Hardstyle"),  # a heading that comes back
+    (("selectSetsPreset",), False),
+    (("selectSetsPreset",), DELETE),
+    (("maxHostError",), 2e-6),
+    (("maxHostError",), DELETE),
+    (("presetSelectIsTopMost",), False),
+    (("paramControls",), 207),
+    (("paramControls",), DELETE),
+    (("macroPreset",), "init"),
+    (("macroPreset",), "no_such"),
+    (("macroKnobs",), []),
+    (("macroKnobs", 7), DELETE),
+    (("macroKnobs", 0, "component"), "slider1"),
+    (("macroKnobs", 1, "component"), "macroKnob1"),
+    (("macroKnobs", 0, "parameter"), "macro2"),
+    (("macroKnobs", 7, "parameter"), DELETE),
+    (("macroKnobs", 0, "label"), "Tail"),
+    (("macroKnobs", 0, "label"), "1 "),
+    (("macroKnobs", 0, "label"), "1 unused"),
+    (("macroKnobs", 0, "label"), "1 Punch"),  # another preset's name
+    (("macroKnobs", 0, "enabled"), False),
+    (("macroKnobs", 5, "enabled"), True),
+    (("macroKnobs", 5, "label"), "6 Shine"),
+    (("macroKnobs", 7, "label"), "unused"),
+    (("macroCount",), 4),
+    (("macroCount",), 6),
+    (("macroCount",), 0),
+    (("macroCount",), 9),
+    (("macroGroup",), "Macros"),
+    (("macroGroup",), DELETE),
+    (("gestureBegin",), 0),
+    (("gestureEnd",), 0),
+    (("gestureBegin",), 2),
+    (("gestureEnd",), True),
+    (("moveChangesHost",), False),
+    (("moveChangesSound",), False),
+    (("mappedDisabled",), False),
+    (("openCloseCycles",), 49),
+    (("openCloseCycles",), DELETE),
+    (("audioAllocations",), 1),
+    (("audioAllocations",), False),
+    (("audioAllocations",), DELETE),
+]
+
+
+@pytest.mark.parametrize("path, value", EDITOR_FAULTS)
+def test_each_planted_editor_fault_fails(
+    tmp_path: Path, path: tuple, value: object
+) -> None:
+    directory = preset_dir(tmp_path)
+    report = planted(editor_report(), path, value)
+    code, out = check(tmp_path, editor=report, directory=directory)
+    assert code == 1 and "FAILED" in out, out
+
+
+def test_one_heading_for_every_family_fails(tmp_path: Path) -> None:
+    editor = editor_report()
+    for item in editor["presetItems"][1:]:
+        item["heading"] = "Presets"
+    code, out = check(tmp_path, editor=editor, directory=preset_dir(tmp_path))
+    assert code == 1 and "heading" in out, out
+
+
+def test_the_editor_list_is_compared_with_the_probes_presets(tmp_path: Path) -> None:
+    directory = preset_dir(tmp_path)
+    editor = editor_report()
+    more = presets_report(directory)
+    more["presets"].append(dict(more["presets"][1], id="only_in_the_probe"))
+    code, out = check(tmp_path, presets=more, editor=editor)
+    assert code == 1 and "only_in_the_probe" in out, out
+    editor["presetItems"].append(
+        {"id": "only_listed", "text": "x (unverified)", "heading": "Uptempo"}
+    )
+    code, out = check(tmp_path, presets=presets_report(directory), editor=editor)
+    assert code == 1 and "only_listed" in out, out
+
+
+def test_the_badge_is_checked_against_the_probes_presets(tmp_path: Path) -> None:
+    directory = preset_dir(tmp_path)
+    editor = set_path(editor_report(), ("presetItems", 1, "text"), "aaa_1")
+    code, out = check(tmp_path, presets=presets_report(directory), editor=editor)
+    assert code == 1 and "unverified" in out, out
+
+
+@pytest.mark.parametrize("flag", ["presets", "editor"])
+@pytest.mark.parametrize("text", ["", "{", "[1, 2]", '{"mode": 3}'])
+def test_unreadable_preset_or_editor_output_fails(
+    tmp_path: Path, flag: str, text: str
+) -> None:
+    assert check(tmp_path, **{flag: text})[0] == 1
+
+
+@pytest.mark.parametrize(
+    "flag, text",
+    [
+        ("presets", '{"mode": "presets", "presets": [1, 2]}'),
+        ("editor", '{"mode": "editor", "presetItems": ["init"]}'),
+    ],
+)
+def test_wrongly_shaped_lists_fail_without_a_crash(
+    tmp_path: Path, flag: str, text: str
+) -> None:
+    code, out = check(tmp_path, **{flag: text})
+    assert code == 1 and "Traceback" not in out, out
+
+
+@pytest.mark.parametrize("broken", ["missing", "empty", "not json"])
+def test_a_preset_folder_that_cannot_be_read_fails(tmp_path: Path, broken: str) -> None:
+    directory = tmp_path / "broken"
+    if broken != "missing":
+        directory.mkdir()
+    if broken == "not json":
+        (directory / "a.json").write_text("{", encoding="utf-8")
+    report = presets_report(preset_dir(tmp_path))
+    code, out = check(tmp_path, presets=report, directory=directory)
+    assert code == 1 and "Traceback" not in out, out
+
+
+def test_a_report_is_required(tmp_path: Path) -> None:
+    assert check(tmp_path, directory=preset_dir(tmp_path))[0] == 2
