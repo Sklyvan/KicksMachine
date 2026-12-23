@@ -273,7 +273,7 @@ void TruePeakLimiter::setCeilingDb(double dbtp) noexcept {
     ceilLin_ = std::pow(10.0, ceilingDb_ / 20.0) * (1.0 - kStage2Margin);
 }
 
-double TruePeakLimiter::maxGainReductionDb() const noexcept {
+double TruePeakLimiter::maxGainReductionDb() const noexcept KM_REALTIME {
     // A gain that rounded to 0 (from about 280 dB of reduction the deficit 1 - g has no bits left for g)
     // reports the smallest normal double, about 6153 dB, a number and never inf or NaN (D-266).
     return minGain_ < 1.0 ? -20.0 * std::log10(std::max(minGain_, std::numeric_limits<double>::min())) : 0.0;
@@ -545,6 +545,19 @@ template <int Channels>
 void TruePeakLimiter::run(float* const* io, std::size_t n) noexcept KM_REALTIME {
     stage1<Channels>(io, n);
     stage2<Channels>(io, n);
+}
+
+void TruePeakLimiter::processSmoothingOnly(float* data, std::size_t n) noexcept KM_REALTIME {
+    const ScopedNoDenormals noDenormals;
+    if (peaks_.empty()) return; // not prepared
+    for (std::size_t start = 0; start < n; start += peaks_.size()) {
+        const std::size_t m = std::min(peaks_.size(), n - start);
+        float* io[1] = {data + start};
+        stage1<1>(io, m);
+        std::copy_n(z_[0].begin(), m, data + start);
+        // process() reads the gains at the end of stage 2.
+        for (std::size_t i = 0; i < m; ++i) minGain_ = std::min(minGain_, g1_[i]);
+    }
 }
 
 void TruePeakLimiter::processVerificationOnly(float* data, std::size_t n) noexcept KM_REALTIME {

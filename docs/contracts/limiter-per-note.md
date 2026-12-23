@@ -7,6 +7,7 @@ On the live path one limiter runs over the sum, after the playback gain, and kee
 
 ## Rules
 1. Per note: timbre times max(gain, 1) goes through the note's own smoothing stage (stage 1 of `TruePeakLimiter`), reset at every note-on, then times min(gain, 1), then the declick weight. A note enters the mix `smoothingLatencySamples()` after its note-on (36 at 48 kHz), sample accurate across blocks.
+   The input of the smoothing stage is clamped to the voice's safety ceiling of 16, as today's voice output is (D-454).
 2. Sum: one verification stage (stage 2, ceiling -0.1 dBTP), always in the path, reset only when a note finds the engine idle. The fixed idle point of D-460 stays.
 3. Latency stays `TruePeakLimiter::latencySamples()`: 75 at 48 kHz.
 4. When no player is free, the one that will be quietest when the new note enters the mix is taken.
@@ -35,6 +36,12 @@ Live block of 128 samples under 133 us, and at most 1 us above the figure before
 
 ## Constraints
 No change to `ReferenceRenderer`, product B, golden files or `KM_DSP_VERSION`. Review by dsp-architect-reviewer, up to 3 rounds.
+
+## Amendment 1 (before implementation, D-454)
+- The clamp of rule 1 stays, because the existing case "every corpus entry through the facade" needs it for `eq_stack_extreme` above unity gain, and no existing test changes.
+- With the clamp the verification stage did not act on any probed state, so its presence and its reset are guarded by the source check in `tests/scripts/test_limiter_split_interface.py` and by row 1, not by a sound. It stays in the path as the guarantee.
+- Measured today: row 5 fails by 0.38 to 2.94 dB, row 3 by differences of -16.1 to -38.0 dBFS.
+- No existing oracle needs a rebuild. `tests/EngineHost.h` still models the old order and passes because the default kick is not limited; a comment says so.
 
 ## Not proven yet
 The ruling was measured on offline streams with the real limiter stages. The slot interface, the delayed entry and the choice of the player to take are designs until this PR builds them.
