@@ -13,8 +13,7 @@ D-370, D-009 (golden files are evaluator-only once they exist).
 - `render_cli --dsp-version` prints the number of that binary (CI smoke step).
 - `tests/golden/dsp_version.json` is the golden record (protected). It holds:
   - `dsp_version`, equal to the CMake number;
-  - `golden_files`: every other `tests/golden/*.json` with render hashes and the FNV-1a hash of its
-    bytes (CRLF read as LF);
+  - `golden_files`: every other `tests/golden/*.json` with render hashes and the FNV-1a hash of its bytes (CRLF read as LF);
   - `tables`: the hash of every generated coefficient table (`HalfbandCoeffs.h`, `BlepTables.h`,
     `TanhTables.h`, `WaveshaperTables.h`, `BandLimitCoeffs.h`, `BusBandLimitCoeffs.h`); exact everywhere;
   - `renders`: 15 renders of 0.5 s kicks, a hash per platform tag (exact) and every 64th sample
@@ -29,10 +28,11 @@ D-370, D-009 (golden files are evaluator-only once they exist).
     of a rendered block is rendered by no case, or a shaper is not driven outside its linear range.
 
 ## When to bump
-Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the
-order of operations, a new default inside a block, a fix that moves samples. A bump without a sound
-change is allowed; it only invalidates caches. Not a bump: the parameter schema version (its own
-constant, also in the key), comments, tests, docs, kicklab's `FEATURE_VERSION`.
+Bump when output changes for identical parameters: a coefficient, a constant, a formula, a table, the order of
+operations, a new default inside a block, a fix that moves samples. A bump without a sound change is allowed; it
+only invalidates caches. Not a bump: the parameter schema version (its own constant, also in the key), comments,
+tests, docs, kicklab's `FEATURE_VERSION`. A fix that moves only renders with values between display steps, which
+no key or golden file can hold, does not raise the version (D-495).
 
 A default value in the parameter registry counts too: the fingerprint kicks leave most parameters at
 their defaults, so changing one fails the fingerprint case although output for identical parameters

@@ -1,0 +1,1665 @@
+// P4-CCH-007 acceptance tests (docs/contracts/P4-CCH-007.md, D-420): the SPSC
+// queue, the handoff of finished renders to the audio side and of retired ones
+// back, and the per-instance render thread.
+//
+// Threading rules of this file: Catch2 macros run on the main thread only,
+// never inside an AudioThreadScope that another thread could count, and never
+// inside a KM_REALTIME lambda. Other threads record into atomics or into locals
+// that are read after the join. Every wait has a deadline (TSan is 10 times
+// slower or more), so a broken queue or worker ends the case with a failure
+// instead of hanging it. Back-off (yield) always happens outside the
+// KM_REALTIME lambda under test.
+//
+// "Created equals destroyed" is proved without hooks in the product code: by
+// counting what a test worker made against what it destroyed plus what the
+// cache still holds, by LeakSanitizer in the ASan job, and in plain glibc
+// builds by the heap in use (large entries, so one leaked entry shows).
+
+#include "AllocCounter.h"
+#include "ThreadCpuTime.h"
+#include "dsp/Denormals.h"
+#include "dsp/Realtime.h"
+#include "engine/InstanceRenderThread.h"
+#include "engine/RenderCache.h"
+#include "engine/RenderExecutor.h"
+#include "engine/RenderHandoff.h"
+#include "engine/SpscQueue.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <vector>
+
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
+// The guard of the use-after-push case below: page protection and single-step traps. RealtimeSanitizer
+// would report the handlers' system calls inside drain.
+#if defined(__linux__) && defined(__x86_64__) && !defined(KM_RTSAN)
+#define KM_TEST_PUBLISH_GUARD 1
+#include <csignal>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
+#endif
+
+namespace {
+
+using km::engine::CachedRender;
+using km::engine::InstanceRenderThread;
+using km::engine::RenderCache;
+using km::engine::RenderClient;
+using km::engine::RenderHandoff;
+using km::engine::RenderKey;
+using km::engine::SpscQueue;
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+// ---- compile-time part of row 5 ----------------------------------------------------------------
+
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+
+template <class T>
+concept QueueAccepts = requires { typename SpscQueue<T>; };
+
+struct NonTrivialCopy {
+    int value = 0;
+    NonTrivialCopy() = default;
+    NonTrivialCopy(const NonTrivialCopy& other) : value(other.value) {}
+    NonTrivialCopy& operator=(const NonTrivialCopy&) = default;
+};
+
+static_assert(QueueAccepts<std::uint64_t>);
+static_assert(QueueAccepts<CachedRender*>);
+static_assert(!QueueAccepts<std::string>);
+static_assert(!QueueAccepts<std::unique_ptr<int>>);
+static_assert(!QueueAccepts<std::vector<float>>);
+static_assert(!QueueAccepts<NonTrivialCopy>);
+
+// ---- waiting -----------------------------------------------------------------------------------
+
+/// No progress for this long is a failure. Generous: progress takes
+/// microseconds, TSan included.
+constexpr auto kStall = std::chrono::seconds(30);
+
+/// Back-off of a polling loop: spins a little, then yields. pause() is false
+/// once nothing has moved (no reset()) for kStall. Allocates nothing.
+class Backoff {
+public:
+    bool pause() noexcept {
+        if (++tries_ < 64) return true;
+        std::this_thread::yield();
+        if ((tries_ & 255u) != 0) return true;
+        const auto now = Clock::now();
+        if (!armed_) {
+            armed_ = true;
+            since_ = now;
+            return true;
+        }
+        return now - since_ < kStall;
+    }
+    void reset() noexcept {
+        tries_ = 0;
+        armed_ = false;
+    }
+
+private:
+    std::uint32_t tries_ = 0;
+    bool armed_ = false;
+    Clock::time_point since_{};
+};
+
+template <class Predicate> bool waitUntil(Predicate done) {
+    const auto start = Clock::now();
+    while (!done()) {
+        const auto waited = Clock::now() - start;
+        if (waited > kStall) return false;
+        if (waited < 5ms)
+            std::this_thread::yield();
+        else
+            std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+
+/// Short delay without the coarse sleep granularity of some platforms.
+void spinFor(std::chrono::microseconds duration) {
+    const auto end = Clock::now() + duration;
+    while (Clock::now() < end) std::this_thread::yield();
+}
+
+// ---- entries -----------------------------------------------------------------------------------
+
+std::uint64_t mix(std::uint64_t x) noexcept {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+/// A key that names the instance and the sequence number of its entry.
+RenderKey tagKey(std::uint64_t instance, std::uint64_t sequence) noexcept {
+    RenderKey key;
+    key.words = static_cast<std::uint32_t>(RenderKey::kHeaderWords);
+    key.data[0] = static_cast<std::int64_t>(instance);
+    key.data[1] = static_cast<std::int64_t>(sequence);
+    key.data[3] = 48'000'000; // sample rate word, mHz
+    key.hash = mix(mix(instance) ^ sequence);
+    return key;
+}
+
+/// Not real-time safe. The first two samples repeat the tag (frames at least
+/// 2).
+CachedRender* makeEntry(std::uint64_t instance, std::uint64_t sequence, std::size_t frames) noexcept {
+    CachedRender* entry = CachedRender::create(tagKey(instance, sequence), frames, 1);
+    if (entry != nullptr && frames >= 2) {
+        entry->samples()[0] = static_cast<float>(instance);
+        entry->samples()[1] = static_cast<float>(sequence);
+    }
+    return entry;
+}
+
+/// One entry through one handoff. Every case that uses a handoff runs this
+/// first, so a missing implementation fails here at once and no thread is
+/// started.
+void requireHandoffWorks() {
+    RenderHandoff handoff(2, 2);
+    RenderCache cache;
+    CachedRender* entry = makeEntry(999, 0, 16);
+    REQUIRE(entry != nullptr);
+    const bool delivered = handoff.tryDeliver(entry);
+    if (!delivered) CachedRender::destroy(entry);
+    REQUIRE(delivered);
+    REQUIRE(handoff.drain(cache) == 1u);
+    REQUIRE(cache.size() == 1u);
+}
+
+/// Bytes the C heap has in use. Only plain glibc builds: a sanitizer replaces
+/// malloc, and there LeakSanitizer judges instead.
+std::optional<long long> heapInUse() {
+#if defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 33)
+    if (km::test::allocCounterActive()) {
+        const auto info = ::mallinfo2();
+        return static_cast<long long>(info.uordblks) + static_cast<long long>(info.hblkhd);
+    }
+#endif
+#endif
+    return std::nullopt;
+}
+
+/// Frames of the large entries of the leak checks: 256 KiB of samples each.
+constexpr std::size_t kLargeFrames = std::size_t{1} << 16;
+constexpr long long kLeakLimit = 128 * 1024; // half of one large entry
+
+// ---- the worker side double --------------------------------------------------------------------
+
+/// A RenderClient whose work callback is `job`. Set `job` before start() and
+/// leave it alone.
+class TestClient final : public RenderClient {
+public:
+    explicit TestClient(std::size_t capBytes = RenderCache::kDefaultCapBytes,
+                        std::size_t finishedCapacity = RenderHandoff::kDefaultQueueCapacity,
+                        std::size_t freeCapacity = RenderHandoff::kDefaultQueueCapacity)
+        : handoff_(finishedCapacity, freeCapacity), cache_(capBytes) {}
+
+    CachedRender* renderNext() noexcept override {
+        if (inside.fetch_add(1) != 0) overlapped.store(true);
+        const std::thread::id me = std::this_thread::get_id();
+        std::thread::id expected{};
+        if (!worker.compare_exchange_strong(expected, me) && expected != me) secondThread.store(true);
+        if (!km::dsp::denormalsFlushed()) unflushed.fetch_add(1);
+#if defined(_WIN32)
+        priority.store(GetThreadPriority(GetCurrentThread()));
+#endif
+        calls.fetch_add(1);
+        CachedRender* result = job ? job() : nullptr;
+        inside.fetch_sub(1);
+        return result;
+    }
+    RenderHandoff& handoff() noexcept override { return handoff_; }
+    RenderCache& cache() noexcept override { return cache_; }
+
+    /// A job that makes entries numbered from 0, `limit` of them.
+    void produceNumbered(std::uint64_t instance, std::size_t frames, std::uint64_t limit) {
+        job = [this, instance, frames, limit]() -> CachedRender* {
+            const std::uint64_t next = produced.load();
+            if (next >= limit) return nullptr;
+            CachedRender* entry = makeEntry(instance, next, frames);
+            if (entry != nullptr) produced.store(next + 1);
+            return entry;
+        };
+    }
+
+    std::function<CachedRender*()> job;
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<std::uint64_t> produced{0};
+    std::atomic<int> inside{0};
+    std::atomic<bool> overlapped{false};
+    std::atomic<std::thread::id> worker{}; ///< reset between two starts
+    std::atomic<bool> secondThread{false};
+    std::atomic<std::uint64_t> unflushed{0};
+#if defined(_WIN32)
+    std::atomic<int> priority{THREAD_PRIORITY_NORMAL};
+#endif
+
+private:
+    RenderHandoff handoff_;
+    RenderCache cache_;
+};
+
+// ---- row 1 -------------------------------------------------------------------------------------
+
+/// The capacity 1024 run of contract row 1: never reduced.
+constexpr std::uint64_t kItems = 10'000'000;
+/// Capacities 1 and 2 hand every item or two from one core to the other: ten million took 7.0 s and 3.3 s
+/// on a quiet 4-core machine (0.4 s at capacity 1024), past the 5 s native budget of row 1. The fast suite
+/// runs a million; the full count runs in the [slow] cases, which the TSan job runs too ([threads-long]).
+constexpr std::uint64_t kSmallQueueItems = 1'000'000;
+
+struct StreamResult {
+    std::uint64_t received = 0;
+    std::uint64_t wrong = 0;
+    std::uint64_t firstWrong = 0;
+    std::uint64_t sizeAboveCapacity = 0;
+    bool stalled = false;
+    bool extraItem = false;
+    std::size_t sizeAtEnd = 0;
+};
+
+/// A producer thread pushes make(0) to make(items - 1); this thread pops and
+/// checks each.
+template <class T, class Make, class Check>
+StreamResult stream(std::size_t capacity, std::uint64_t items, Make make, Check check) {
+    SpscQueue<T> queue(capacity);
+    StreamResult result;
+    std::atomic<bool> abort{false};
+    std::uint64_t producerAbove = 0; // read after the join
+
+    std::thread producer([&] {
+        Backoff backoff;
+        std::uint64_t tries = 0;
+        for (std::uint64_t i = 0; i < items; ++i) {
+            const T item = make(i);
+            while (!queue.tryPush(item)) {
+                if ((++tries & 1023u) == 0 && queue.size() > queue.capacity()) ++producerAbove;
+                if (abort.load(std::memory_order_relaxed)) return;
+                if (!backoff.pause()) {
+                    abort.store(true);
+                    return;
+                }
+            }
+            backoff.reset();
+        }
+    });
+
+    Backoff backoff;
+    T item{};
+    std::uint64_t tries = 0;
+    while (result.received < items) {
+        if ((++tries & 1023u) == 0 && queue.size() > queue.capacity()) ++result.sizeAboveCapacity;
+        if (queue.tryPop(item)) {
+            if (!check(item, result.received)) {
+                if (result.wrong == 0) result.firstWrong = result.received;
+                ++result.wrong;
+            }
+            ++result.received;
+            backoff.reset();
+        } else if (abort.load(std::memory_order_relaxed) || !backoff.pause()) {
+            abort.store(true);
+            break;
+        }
+    }
+    producer.join();
+    result.stalled = abort.load();
+    result.sizeAboveCapacity += producerAbove;
+    result.extraItem = queue.tryPop(item);
+    result.sizeAtEnd = queue.size();
+    return result;
+}
+
+void checkStream(const StreamResult& result, std::uint64_t items) {
+    INFO("first wrong item at position " << result.firstWrong);
+    CHECK_FALSE(result.stalled);
+    CHECK(result.received == items);
+    CHECK(result.wrong == 0u);
+    CHECK_FALSE(result.extraItem);
+    CHECK(result.sizeAtEnd == 0u);
+    CHECK(result.sizeAboveCapacity == 0u);
+}
+
+/// One item there and back on the calling thread: a queue that does nothing
+/// fails here.
+void requireQueueWorks(std::size_t capacity) {
+    SpscQueue<std::uint64_t> queue(capacity);
+    std::uint64_t out = 0;
+    REQUIRE(queue.tryPush(7u));
+    REQUIRE(queue.tryPop(out));
+    REQUIRE(out == 7u);
+}
+
+void streamNumbers(std::size_t capacity, std::uint64_t items) {
+    requireQueueWorks(capacity);
+    const StreamResult result = stream<std::uint64_t>(
+        capacity, items, [](std::uint64_t i) { return i; },
+        [](std::uint64_t got, std::uint64_t expected) { return got == expected; });
+    checkStream(result, items);
+}
+
+struct Packet {
+    std::uint64_t sequence;
+    std::array<std::uint64_t, 6> payload;
+    std::uint64_t checksum;
+};
+static_assert(sizeof(Packet) == 64 && std::is_trivially_copyable_v<Packet>);
+
+std::uint64_t checksumOf(const Packet& p) noexcept {
+    std::uint64_t sum = mix(p.sequence);
+    for (std::size_t k = 0; k < p.payload.size(); ++k) sum = (sum ^ p.payload[k]) * 0x100000001B3ull;
+    return sum;
+}
+
+} // namespace
+
+TEST_CASE("ten million items cross the queue in order", "[p4-cch-007][threads]") { streamNumbers(1024, kItems); }
+
+TEST_CASE("a million items cross a one-slot queue in order", "[p4-cch-007][threads]") {
+    streamNumbers(1, kSmallQueueItems);
+}
+
+TEST_CASE("a million items cross a two-slot queue in order", "[p4-cch-007][threads]") {
+    streamNumbers(2, kSmallQueueItems);
+}
+
+TEST_CASE("ten million items cross a one-slot queue in order", "[p4-cch-007][slow][threads-long]") {
+    streamNumbers(1, kItems);
+}
+
+TEST_CASE("ten million items cross a two-slot queue in order", "[p4-cch-007][slow][threads-long]") {
+    streamNumbers(2, kItems);
+}
+
+TEST_CASE("ten million 64-byte items cross the queue whole and in order", "[p4-cch-007][threads]") {
+    requireQueueWorks(64);
+    const StreamResult result = stream<Packet>(
+        64, kItems,
+        [](std::uint64_t i) {
+            Packet p{};
+            p.sequence = i;
+            for (std::size_t k = 0; k < p.payload.size(); ++k) p.payload[k] = (i + 1) * (0x9E3779B97F4A7C15ull + 2 * k);
+            p.checksum = checksumOf(p);
+            return p;
+        },
+        [](const Packet& p, std::uint64_t expected) { return p.sequence == expected && p.checksum == checksumOf(p); });
+    checkStream(result, kItems);
+}
+
+// ---- row 2 -------------------------------------------------------------------------------------
+
+TEST_CASE("the audio side of the handoff neither allocates nor frees", "[p4-cch-007][threads]") {
+    constexpr std::uint64_t kEntries = 1'000'000;
+    constexpr std::size_t kCapBytes = std::size_t{1} << 20;
+    requireHandoffWorks();
+
+    RenderHandoff handoff;
+    RenderCache cache(kCapBytes);
+    std::atomic<bool> producedAll{false};
+    std::atomic<bool> audioDone{false};
+    std::atomic<bool> abort{false};
+    // Worker's, read after the join.
+    std::uint64_t created = 0;
+    std::uint64_t delivered = 0;
+    std::uint64_t destroyedByWorker = 0;
+    // Audio side's, read after the join.
+    std::uint64_t arrivals = 0;
+    std::size_t largestDrain = 0;
+
+    const long allocationsBefore = km::test::audioThreadAllocations();
+    const long deallocationsBefore = km::test::audioThreadDeallocations();
+
+    std::thread worker([&] {
+        std::mt19937 rng(20'070'002u);
+        Backoff backoff;
+        for (std::uint64_t i = 0; i < kEntries && !abort.load(std::memory_order_relaxed); ++i) {
+            destroyedByWorker += handoff.freeRetired();
+            const std::size_t frames = 16 + rng() % (4096 - 16 + 1);
+            CachedRender* entry = makeEntry(1, i, frames);
+            if (entry == nullptr) {
+                abort.store(true);
+                break;
+            }
+            ++created;
+            while (!handoff.tryDeliver(entry)) {
+                destroyedByWorker += handoff.freeRetired();
+                if (abort.load(std::memory_order_relaxed) || !backoff.pause()) {
+                    abort.store(true);
+                    CachedRender::destroy(entry);
+                    ++destroyedByWorker;
+                    entry = nullptr;
+                    break;
+                }
+            }
+            if (entry != nullptr) ++delivered;
+            backoff.reset();
+        }
+        producedAll.store(true, std::memory_order_release);
+        while (!audioDone.load(std::memory_order_acquire)) {
+            destroyedByWorker += handoff.freeRetired();
+            std::this_thread::yield();
+        }
+        destroyedByWorker += handoff.freeRetired();
+    });
+
+    std::thread audio([&] {
+        const auto block = [&]() noexcept KM_REALTIME { return handoff.drain(cache); };
+        const auto waiting = [&]() noexcept KM_REALTIME { return handoff.retiredWaiting(); };
+        {
+            const km::test::AudioThreadScope scope;
+            Backoff backoff;
+            while (!abort.load(std::memory_order_relaxed)) {
+                const bool all = producedAll.load(std::memory_order_acquire);
+                const std::size_t taken = block();
+                arrivals += taken;
+                largestDrain = std::max(largestDrain, taken);
+                if (taken != 0) {
+                    backoff.reset();
+                    std::this_thread::yield();
+                } else if (all && waiting() == 0) {
+                    break;
+                } else if (!backoff.pause()) {
+                    abort.store(true);
+                }
+            }
+        }
+        audioDone.store(true, std::memory_order_release);
+    });
+
+    audio.join();
+    worker.join();
+    const long allocations = km::test::audioThreadAllocations() - allocationsBefore;
+    const long deallocations = km::test::audioThreadDeallocations() - deallocationsBefore;
+
+    CHECK_FALSE(abort.load());
+    CHECK(created == kEntries);
+    CHECK(delivered == kEntries);
+    CHECK(arrivals == kEntries);
+    CHECK(largestDrain <= RenderHandoff::kMaxArrivalsPerDrain);
+    CHECK(handoff.retiredWaiting() == 0u);
+    CHECK(handoff.freeRetired() == 0u);
+    CHECK(cache.size() > 0u);
+    CHECK(cache.bytesUsed() <= kCapBytes);
+    // Created equals destroyed: whatever the worker has not destroyed is exactly
+    // what the cache holds.
+    CHECK(destroyedByWorker + cache.size() == created);
+    handoff.releaseAll(cache);
+    CHECK(cache.size() == 0u);
+
+    if (!km::test::allocCounterActive())
+        SKIP("allocation counter compiled out: the sanitizer of this build judges "
+             "the same code");
+    CHECK(allocations == 0);
+    CHECK(deallocations == 0);
+
+    // Control: a consumer that destroys what it takes is seen by the counter.
+    SpscQueue<CachedRender*> queue(4);
+    CachedRender* entry = makeEntry(1, 0, 16);
+    REQUIRE(entry != nullptr);
+    REQUIRE(queue.tryPush(entry));
+    const long controlBefore = km::test::audioThreadDeallocations();
+    {
+        const km::test::AudioThreadScope scope;
+        CachedRender* taken = nullptr;
+        if (queue.tryPop(taken)) CachedRender::destroy(taken);
+    }
+    CHECK(km::test::audioThreadDeallocations() - controlBefore > 0);
+}
+
+// ---- row 3 -------------------------------------------------------------------------------------
+
+TEST_CASE("a stalled worker never makes the audio side free or block", "[p4-cch-007][threads]") {
+    constexpr std::size_t kBlocks = 2000;
+    constexpr std::size_t kHeld = 6;
+    constexpr std::size_t kFreeCapacity = 8;
+    constexpr std::size_t kFrames = 64;
+    requireHandoffWorks();
+
+    RenderHandoff handoff(RenderHandoff::kDefaultQueueCapacity, kFreeCapacity);
+    RenderCache cache(kHeld * CachedRender::bytesFor(kFrames, 1));
+    for (std::size_t i = 0; i < kHeld; ++i) {
+        CachedRender* entry = makeEntry(3, i, kFrames);
+        REQUIRE(entry != nullptr);
+        REQUIRE(handoff.tryDeliver(entry));
+    }
+    REQUIRE(handoff.drain(cache) == kHeld);
+    REQUIRE(cache.size() == kHeld);
+    REQUIRE(handoff.retiredWaiting() == 0u);
+
+    std::vector<CachedRender*> entries(kBlocks, nullptr);
+    for (std::size_t i = 0; i < kBlocks; ++i) entries[i] = makeEntry(3, kHeld + i, kFrames);
+    REQUIRE(std::all_of(entries.begin(), entries.end(), [](const CachedRender* e) { return e != nullptr; }));
+
+    std::atomic<bool> finished{false};
+    std::size_t undelivered = 0;
+    std::size_t wrongArrivals = 0;
+    std::size_t wrongWaiting = 0;
+    const long allocationsBefore = km::test::audioThreadAllocations();
+    const long deallocationsBefore = km::test::audioThreadDeallocations();
+
+    // Delivery and drain run on this one thread (one caller at a time for each
+    // side); nobody frees.
+    std::thread audio([&] {
+        const auto block = [&]() noexcept KM_REALTIME { return handoff.drain(cache); };
+        {
+            const km::test::AudioThreadScope scope;
+            for (std::size_t i = 0; i < kBlocks; ++i) {
+                if (!handoff.tryDeliver(entries[i])) {
+                    ++undelivered;
+                    continue;
+                }
+                entries[i] = nullptr;
+                if (block() != 1u) ++wrongArrivals; // one arrival, so one eviction
+                const std::size_t evicted = i + 1;
+                if (handoff.retiredWaiting() != evicted - std::min(evicted, kFreeCapacity)) ++wrongWaiting;
+            }
+        }
+        finished.store(true, std::memory_order_release);
+    });
+
+    // A drain that waits for room would never end: after the deadline, free for
+    // it and report.
+    const bool inTime = waitUntil([&] { return finished.load(std::memory_order_acquire); });
+    std::size_t destroyed = 0;
+    while (!finished.load(std::memory_order_acquire)) {
+        destroyed += handoff.freeRetired();
+        std::this_thread::yield();
+    }
+    audio.join();
+    const long allocations = km::test::audioThreadAllocations() - allocationsBefore;
+    const long deallocations = km::test::audioThreadDeallocations() - deallocationsBefore;
+    for (CachedRender* entry : entries) CachedRender::destroy(entry); // only what was not delivered
+
+    CHECK(inTime);
+    CHECK(undelivered == 0u);
+    CHECK(wrongArrivals == 0u);
+    CHECK(wrongWaiting == 0u);
+    CHECK(handoff.retiredWaiting() == kBlocks - kFreeCapacity);
+    CHECK(cache.size() == kHeld);
+
+    // The worker resumes: everything retired comes back through the eight slots
+    // and is destroyed.
+    std::size_t rounds = 0;
+    std::size_t largestFree = 0;
+    const long resumedBefore = km::test::audioThreadDeallocations();
+    while (destroyed < kBlocks && rounds < kBlocks) {
+        const std::size_t freed = handoff.freeRetired();
+        largestFree = std::max(largestFree, freed);
+        destroyed += freed;
+        const km::test::AudioThreadScope scope;
+        (void)handoff.drain(cache);
+        ++rounds;
+    }
+    const long resumedDeallocations = km::test::audioThreadDeallocations() - resumedBefore;
+    CHECK(destroyed == kBlocks);
+    CHECK(largestFree == kFreeCapacity);
+    CHECK(rounds <= kBlocks / kFreeCapacity + 1);
+    CHECK(handoff.retiredWaiting() == 0u);
+    CHECK(handoff.freeRetired() == 0u);
+    CHECK(cache.size() == kHeld);
+    handoff.releaseAll(cache);
+    CHECK(cache.size() == 0u);
+
+    if (!km::test::allocCounterActive())
+        SKIP("allocation counter compiled out: the sanitizer of this build judges "
+             "the same code");
+    CHECK(allocations == 0);
+    // freeRetired of the resume loop runs outside the scope; the drains inside it
+    // free nothing.
+    CHECK(deallocations == 0);
+    CHECK(resumedDeallocations == 0);
+}
+
+TEST_CASE("one drain takes at most eight arrivals in the order they came", "[p4-cch-007][threads]") {
+    constexpr std::size_t kEntries = 30;
+    requireHandoffWorks();
+    RenderHandoff handoff;
+    RenderCache cache;
+    for (std::size_t i = 0; i < kEntries; ++i) {
+        CachedRender* entry = makeEntry(4, i, 16);
+        REQUIRE(entry != nullptr);
+        REQUIRE(handoff.tryDeliver(entry));
+    }
+    std::size_t total = 0;
+    for (const std::size_t expected :
+         {std::size_t{8}, std::size_t{8}, std::size_t{8}, std::size_t{6}, std::size_t{0}}) {
+        CHECK(handoff.drain(cache) == expected);
+        total += expected;
+        CHECK(cache.size() == total);
+        for (std::size_t i = 0; i < kEntries; ++i) {
+            INFO("entry " << i << " after " << total << " arrivals");
+            CHECK((cache.find(tagKey(4, i)) != nullptr) == (i < total));
+        }
+    }
+}
+
+TEST_CASE("a full finished queue keeps the result with the worker until there "
+          "is room",
+          "[p4-cch-007][threads]") {
+    constexpr std::uint64_t kEntries = 200;
+    requireHandoffWorks();
+
+    SECTION("tryDeliver says no and the caller keeps the entry") {
+        RenderHandoff handoff(4, 4);
+        RenderCache cache;
+        for (std::size_t i = 0; i < 4; ++i) {
+            CachedRender* entry = makeEntry(5, i, 16);
+            REQUIRE(entry != nullptr);
+            REQUIRE(handoff.tryDeliver(entry));
+        }
+        CachedRender* extra = makeEntry(5, 4, 16);
+        REQUIRE(extra != nullptr);
+        REQUIRE_FALSE(handoff.tryDeliver(extra));
+        CHECK(extra->samples()[1] == 4.0f);
+        CHECK(handoff.drain(cache) == 4u);
+        CHECK(cache.find(tagKey(5, 4)) == nullptr);
+        REQUIRE(handoff.tryDeliver(extra));
+        CHECK(handoff.drain(cache) == 1u);
+        CHECK(cache.size() == 5u);
+    }
+
+    SECTION("the worker delivers every entry exactly once") {
+        TestClient client(RenderCache::kDefaultCapBytes, 2, 4);
+        client.produceNumbered(5, 64, kEntries);
+        InstanceRenderThread thread;
+        REQUIRE(thread.start(client));
+        REQUIRE(waitUntil([&] { return client.produced.load() >= 3; })); // two queued, one held
+        std::this_thread::sleep_for(50ms);
+
+        std::uint64_t arrivals = 0;
+        std::uint64_t outOfOrder = 0;
+        const bool all = waitUntil([&] {
+            const std::size_t taken = client.handoff().drain(client.cache());
+            for (std::uint64_t s = arrivals; s < arrivals + taken; ++s)
+                if (client.cache().find(tagKey(5, s)) == nullptr) ++outOfOrder;
+            arrivals += taken;
+            return arrivals >= kEntries;
+        });
+        // Nothing comes a second time.
+        for (int i = 0; i < 10; ++i) {
+            std::this_thread::sleep_for(3ms);
+            arrivals += client.handoff().drain(client.cache());
+        }
+        CHECK(all);
+        CHECK(outOfOrder == 0u);
+        CHECK(arrivals == kEntries);
+        CHECK(client.produced.load() == kEntries);
+        CHECK(client.cache().size() == kEntries);
+        std::uint64_t missing = 0;
+        for (std::uint64_t s = 0; s < kEntries; ++s) {
+            const CachedRender* entry = client.cache().find(tagKey(5, s));
+            if (entry == nullptr || entry->samples()[1] != static_cast<float>(s)) ++missing;
+        }
+        CHECK(missing == 0u);
+        thread.stop(client);
+    }
+}
+
+TEST_CASE("renderNext is not called while a result waits for room", "[p4-cch-007][threads]") {
+    requireHandoffWorks();
+    TestClient client(RenderCache::kDefaultCapBytes, 1, 4);
+    client.produceNumbered(6, 16, 1000);
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    std::uint64_t arrivals = 0;
+    // One result fits the queue, the next one stays with the worker: no third
+    // call until a drain.
+    for (std::uint64_t round = 0; round < 5; ++round) {
+        INFO("round " << round);
+        REQUIRE(waitUntil([&] { return client.calls.load() >= arrivals + 2; }));
+        std::this_thread::sleep_for(60ms);
+        CHECK(client.calls.load() == arrivals + 2);
+        const std::size_t taken = client.handoff().drain(client.cache());
+        REQUIRE(taken == 1u);
+        arrivals += taken;
+    }
+    thread.stop(client);
+}
+
+namespace {
+
+// ---- use after push -----------------------------------------------------------------------------
+//
+// The worker may destroy an entry the moment drain has pushed it to the deferred-free queue, so drain must
+// not touch it from then on. A real worker cannot show a touch that follows the push by a few instructions,
+// and TSan checks only the first 1 KB of a freed block, which the header of an entry alone exceeds. So page
+// protection stands in for the worker, on one thread and in every run alike:
+//  - the slot array of the deferred-free queue is read-only, so the store that puts a pointer into a slot
+//    faults (SIGSEGV);
+//  - the handler lets that one store run with the trap flag set, and the trap right after it (SIGTRAP) takes
+//    every page of the published entry away and makes the slots read-only again;
+//  - any later read or write of the entry, of any field or sample, faults, is recorded and let through.
+// The slot array and each entry are larger than 32 MiB, so each has a mapping of its own: glibc maps such a
+// request unless the free top of its heap can hold it, which malloc_trim gives back first, and the sanitizers'
+// allocators always map it. Under a debugger that keeps SIGTRAP, or an emulator without the trap flag, the
+// case fails on its publication count.
+
+#if defined(KM_TEST_PUBLISH_GUARD)
+
+struct Pages {
+    std::uintptr_t begin = 0;
+    std::uintptr_t end = 0;
+    bool holds(std::uintptr_t address) const noexcept { return address >= begin && address < end; }
+    void protect(int access) const noexcept { (void)::mprotect(reinterpret_cast<void*>(begin), end - begin, access); }
+};
+
+/// Every mapped range of the process, in address order.
+std::vector<Pages> mappedPages() {
+    std::vector<Pages> pages;
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps, line);) {
+        std::istringstream fields(line);
+        Pages range;
+        char dash = 0;
+        if (fields >> std::hex >> range.begin >> dash >> range.end) pages.push_back(range);
+    }
+    return pages;
+}
+
+/// The ranges of at least `bytes` that are mapped in `after` and were not in `before`.
+std::vector<Pages> newPages(const std::vector<Pages>& before, const std::vector<Pages>& after, std::size_t bytes) {
+    std::vector<Pages> found;
+    const auto keep = [&](std::uintptr_t begin, std::uintptr_t end) {
+        if (end > begin && end - begin >= bytes) found.push_back({begin, end});
+    };
+    for (const Pages& range : after) {
+        std::uintptr_t from = range.begin;
+        for (const Pages& old : before) {
+            if (old.end <= from || old.begin >= range.end) continue;
+            keep(from, old.begin);
+            from = old.end;
+        }
+        keep(from, range.end);
+    }
+    return found;
+}
+
+constexpr std::size_t kGuarded = 3;
+
+/// What the two signal handlers work on. One guard at a time, on the thread that calls drain.
+struct PublishGuard {
+    Pages slots;                                  ///< the slot array of the deferred-free queue
+    std::array<CachedRender*, kGuarded> entry{};  ///< the entries that drain retires
+    std::array<Pages, kGuarded> pages{};          ///< the pages of each
+    std::array<bool, kGuarded> taken{};           ///< published and not touched since: no access
+    std::uintptr_t slot = 0;                      ///< the slot being written
+    int published = 0;
+    int reads = 0;                                ///< touches after the push
+    int writes = 0;
+    std::size_t firstEntry = 0;
+    std::size_t firstOffset = 0;
+    struct sigaction previousSegv{};
+    struct sigaction previousTrap{};
+};
+PublishGuard gGuard;
+
+constexpr greg_t kTrapFlag = 0x100; ///< EFLAGS.TF: a trap after the next instruction
+
+void onGuardFault(int, siginfo_t* info, void* context) {
+    greg_t* registers = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
+    const auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
+    const bool write = (registers[REG_ERR] & 2) != 0;
+    if (write && gGuard.slots.holds(address)) {
+        gGuard.slot = address & ~std::uintptr_t{sizeof(CachedRender*) - 1};
+        gGuard.slots.protect(PROT_READ | PROT_WRITE);
+        registers[REG_EFL] |= kTrapFlag;
+        return;
+    }
+    for (std::size_t i = 0; i < kGuarded; ++i) {
+        if (!gGuard.taken[i] || !gGuard.pages[i].holds(address)) continue;
+        if (gGuard.reads + gGuard.writes == 0) {
+            gGuard.firstEntry = i;
+            gGuard.firstOffset = address - reinterpret_cast<std::uintptr_t>(gGuard.entry[i]);
+        }
+        ++(write ? gGuard.writes : gGuard.reads);
+        gGuard.taken[i] = false;
+        gGuard.pages[i].protect(PROT_READ | PROT_WRITE);
+        return; // the access runs now
+    }
+    (void)::sigaction(SIGSEGV, &gGuard.previousSegv, nullptr); // not ours: it faults again, without us
+}
+
+void onGuardTrap(int, siginfo_t*, void* context) {
+    static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_EFL] &= ~kTrapFlag;
+    CachedRender* written = nullptr;
+    std::memcpy(&written, reinterpret_cast<const void*>(gGuard.slot), sizeof(written));
+    for (std::size_t i = 0; i < kGuarded; ++i) {
+        if (written != gGuard.entry[i] || gGuard.taken[i]) continue;
+        gGuard.taken[i] = true;
+        ++gGuard.published;
+        gGuard.pages[i].protect(PROT_NONE);
+    }
+    gGuard.slots.protect(PROT_READ);
+}
+
+/// Installs the handlers and write-protects `slots`; gives all of it back when it goes.
+class ArmedPublishGuard {
+public:
+    ArmedPublishGuard(const Pages& slots, const std::array<CachedRender*, kGuarded>& entries) {
+        gGuard = PublishGuard{};
+        gGuard.slots = slots;
+        const auto page = static_cast<std::uintptr_t>(::sysconf(_SC_PAGESIZE));
+        for (std::size_t i = 0; i < kGuarded; ++i) {
+            const auto first = reinterpret_cast<std::uintptr_t>(entries[i]);
+            gGuard.entry[i] = entries[i];
+            gGuard.pages[i] = {first / page * page, (first + entries[i]->bytes() + page - 1) / page * page};
+        }
+        struct sigaction action{};
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = SA_SIGINFO;
+        action.sa_sigaction = onGuardTrap;
+        installed_ = ::sigaction(SIGTRAP, &action, &gGuard.previousTrap) == 0;
+        action.sa_sigaction = onGuardFault;
+        installed_ = ::sigaction(SIGSEGV, &action, &gGuard.previousSegv) == 0 && installed_;
+        if (installed_) gGuard.slots.protect(PROT_READ);
+    }
+    ~ArmedPublishGuard() {
+        gGuard.slots.protect(PROT_READ | PROT_WRITE);
+        for (const Pages& pages : gGuard.pages) pages.protect(PROT_READ | PROT_WRITE);
+        (void)::sigaction(SIGSEGV, &gGuard.previousSegv, nullptr);
+        (void)::sigaction(SIGTRAP, &gGuard.previousTrap, nullptr);
+    }
+    ArmedPublishGuard(const ArmedPublishGuard&) = delete;
+    ArmedPublishGuard& operator=(const ArmedPublishGuard&) = delete;
+    bool installed() const noexcept { return installed_; }
+
+private:
+    bool installed_ = false;
+};
+
+#endif // KM_TEST_PUBLISH_GUARD
+
+} // namespace
+
+TEST_CASE("drain does not touch an entry after pushing it to the deferred-free queue", "[p4-cch-007][threads]") {
+#if !defined(KM_TEST_PUBLISH_GUARD)
+    SKIP("needs the page-protection guard: Linux on x86-64, without RealtimeSanitizer");
+#else
+    requireHandoffWorks();
+    constexpr std::size_t kSlots = std::size_t{1} << 22;  // 32 MiB of pointers
+    constexpr std::size_t kFrames = std::size_t{1} << 23; // 32 MiB of samples behind the header
+
+#if defined(__GLIBC__)
+    (void)::malloc_trim(0); // earlier cases of this process may have left a large free top
+#endif
+    std::array<CachedRender*, kGuarded> entries{};
+    for (std::size_t i = 0; i < kGuarded; ++i) {
+        entries[i] = makeEntry(16, i, kFrames);
+        REQUIRE(entries[i] != nullptr);
+    }
+    RenderCache cache(1); // every arrival is larger than the cap: the same drain retires and pushes it
+
+    const std::vector<Pages> before = mappedPages();
+    RenderHandoff handoff(kGuarded + 1, kSlots);
+    const std::vector<Pages> slots = newPages(before, mappedPages(), kSlots * sizeof(CachedRender*));
+    for (CachedRender* entry : entries) REQUIRE(handoff.tryDeliver(entry)); // the handoff owns them from here
+    REQUIRE(slots.size() == 1u); // the slot array of the deferred-free queue
+
+    std::size_t arrivals = 0;
+    {
+        const ArmedPublishGuard guard(slots.front(), entries);
+        REQUIRE(guard.installed());
+        arrivals = handoff.drain(cache);
+        arrivals += handoff.drain(cache); // nothing pending: the published entries are still not drain's
+
+        const int published = gGuard.published;
+        const int reads = gGuard.reads;
+        const int writes = gGuard.writes;
+        const std::size_t firstEntry = gGuard.firstEntry;
+        const std::size_t firstOffset = gGuard.firstOffset;
+
+        CHECK(arrivals == kGuarded);
+        CHECK(published == static_cast<int>(kGuarded)); // each was taken away right after its push
+        INFO("first touch after the push: entry " << firstEntry << " at byte " << firstOffset << " of "
+                                                  << CachedRender::bytesFor(kFrames, 1) << " (samples start at "
+                                                  << CachedRender::bytesFor(0, 1) << ")");
+        CHECK(reads == 0);
+        CHECK(writes == 0);
+
+        // Control: the guard does see a read of a header field and a write of the last sample. Both entries
+        // are published and untouched when drain is right; a planted touch has already failed above.
+        if (gGuard.taken[0] && gGuard.taken[1]) {
+            const volatile std::uint32_t pins = entries[0]->pins();
+            CHECK(pins == 0u);
+            *static_cast<volatile float*>(entries[1]->samples() + kFrames - 1) = 0.0f;
+            CHECK(gGuard.reads == reads + 1);
+            CHECK(gGuard.writes == writes + 1);
+        }
+    }
+    CHECK(handoff.freeRetired() == kGuarded);
+    CHECK(handoff.retiredWaiting() == 0u);
+#endif
+}
+
+// ---- stop under load ----------------------------------------------------------------------------
+
+TEST_CASE("stop is honoured while the worker always has work", "[p4-cch-007][threads]") {
+    constexpr std::uint64_t kCutOff = 6000; // the work ends here, so a stop() that waits for that ends too
+    constexpr auto kJob = 500us;            // at least 3 s of work in all
+    requireHandoffWorks();
+    // Room for every result: no pass of the worker is ever an idle one.
+    TestClient client(RenderCache::kDefaultCapBytes, 8192, 4);
+    client.job = [&]() -> CachedRender* {
+        const std::uint64_t next = client.produced.load();
+        if (next >= kCutOff) return nullptr;
+        spinFor(kJob);
+        CachedRender* entry = makeEntry(18, next, 16);
+        if (entry != nullptr) client.produced.store(next + 1);
+        return entry;
+    };
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    REQUIRE(waitUntil([&] { return client.produced.load() >= 3; }));
+    thread.stop(client);
+    INFO("results made when stop() returned: " << client.produced.load() << " of " << kCutOff);
+    CHECK(client.produced.load() < kCutOff);
+}
+
+TEST_CASE("the worker frees what the audio side retires", "[p4-cch-007][threads]") {
+    constexpr std::uint64_t kEntries = 40;
+    constexpr std::size_t kFrames = 64;
+    requireHandoffWorks();
+    TestClient client(2 * CachedRender::bytesFor(kFrames, 1), 64, 4);
+    client.produceNumbered(7, kFrames, kEntries);
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    std::uint64_t arrivals = 0;
+    // 38 entries are evicted and only four fit the deferred-free queue at a time.
+    const bool done = waitUntil([&] {
+        arrivals += client.handoff().drain(client.cache());
+        return arrivals == kEntries && client.handoff().retiredWaiting() == 0;
+    });
+    CHECK(done);
+    CHECK(arrivals == kEntries);
+    CHECK(client.handoff().retiredWaiting() == 0u);
+    CHECK(client.cache().size() == 2u);
+    thread.stop(client);
+    CHECK(client.cache().size() == 0u);
+}
+
+TEST_CASE("teardown frees what is left in both queues the retired list and the cache", "[p4-cch-007][threads]") {
+    requireHandoffWorks();
+    const std::size_t capBytes = 3 * CachedRender::bytesFor(kLargeFrames, 1);
+
+    // Cache: 3 entries (one pinned); deferred-free queue: 2; retired list: the
+    // rest; finished queue: 4.
+    const auto fill = [](RenderHandoff& handoff, RenderCache& cache) {
+        std::uint64_t made = 0;
+        const auto deliver = [&](std::size_t count) {
+            for (std::size_t i = 0; i < count; ++i) {
+                CachedRender* entry = makeEntry(8, made++, kLargeFrames);
+                if (entry == nullptr || !handoff.tryDeliver(entry)) {
+                    CachedRender::destroy(entry);
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (!deliver(8) || handoff.drain(cache) != 8u) return static_cast<CachedRender*>(nullptr);
+        CachedRender* pinned = cache.find(tagKey(8, 7));
+        if (pinned == nullptr || handoff.retiredWaiting() != 3u || !deliver(4))
+            return static_cast<CachedRender*>(nullptr);
+        cache.pin(pinned);
+        return pinned;
+    };
+
+    SECTION("releaseAll leaves only pinned entries in the cache") {
+        RenderHandoff handoff(16, 2);
+        RenderCache cache(capBytes);
+        const auto before = heapInUse();
+        CachedRender* pinned = fill(handoff, cache);
+        REQUIRE(pinned != nullptr);
+        handoff.releaseAll(cache);
+        const auto after = heapInUse();
+        CHECK(handoff.retiredWaiting() == 0u);
+        CHECK(handoff.freeRetired() == 0u);
+        CHECK(handoff.drain(cache) == 0u);
+        CHECK(cache.size() == 1u);
+        CHECK(cache.find(tagKey(8, 7)) == pinned);
+        CHECK(pinned->pins() == 1u);
+        CHECK(pinned->samples()[1] == 7.0f);
+        if (before && after) CHECK(*after - *before - static_cast<long long>(cache.bytesUsed()) < kLeakLimit);
+        cache.unpin(pinned);
+    }
+
+    SECTION("the destructor frees the queues and the retired list") {
+        RenderCache cache(capBytes);
+        const auto before = heapInUse();
+        {
+            RenderHandoff handoff(16, 2);
+            CachedRender* pinned = fill(handoff, cache);
+            REQUIRE(pinned != nullptr);
+            cache.unpin(pinned);
+        }
+        const auto after = heapInUse();
+        CHECK(cache.size() == 3u);
+        if (before && after) CHECK(*after - *before - static_cast<long long>(cache.bytesUsed()) < kLeakLimit);
+    }
+}
+
+// ---- row 4 -------------------------------------------------------------------------------------
+
+TEST_CASE("stop is clean at any moment", "[p4-cch-007][threads]") {
+    constexpr int kStops = 200;
+    constexpr int kWarmUp = 8;
+    constexpr auto kLongJob = 20ms;
+    constexpr std::uint64_t kQueue = 16;    // finished queue
+    constexpr std::uint64_t kLongCall = 13; // the call of this number within a run is slow (scenario 2)
+    constexpr std::uint64_t kInstance = 11;
+    requireHandoffWorks();
+
+    // The client outlives the executor, whose destructor must stop the worker if
+    // a check throws.
+    TestClient client(3 * CachedRender::bytesFor(kLargeFrames, 1), kQueue, 2);
+    std::atomic<std::uint64_t> runStart{0}; // calls before this run
+    std::atomic<std::uint64_t> longCall{0}; // which call of the run is slow, 0 for none
+    std::atomic<std::uint64_t> shortJobUs{0};
+    std::atomic<bool> longRunning{false};
+    client.job = [&]() -> CachedRender* {
+        const std::uint64_t call = client.calls.load() - runStart.load();
+        const std::uint64_t sequence = client.produced.load();
+        if (longCall.load() != 0 && call == longCall.load()) {
+            longRunning.store(true);
+            std::this_thread::sleep_for(kLongJob);
+            longRunning.store(false);
+        } else {
+            spinFor(std::chrono::microseconds(shortJobUs.load()));
+        }
+        CachedRender* entry = makeEntry(kInstance, sequence, kLargeFrames);
+        if (entry != nullptr) client.produced.store(sequence + 1);
+        return entry;
+    };
+    InstanceRenderThread thread;
+    RenderHandoff& handoff = client.handoff();
+    RenderCache& cache = client.cache();
+
+    std::mt19937 rng(20'070'004u);
+    const auto upTo = [&](std::uint32_t n) { return static_cast<std::uint32_t>(rng() % n); };
+
+    int startFailed = 0;
+    int stuck = 0;
+    int leftInFinished = 0;
+    int leftRetired = 0;
+    int leftToFree = 0;
+    int leftInCache = 0;
+    int pinnedDamaged = 0;
+    int calledAfterStop = 0;
+    int jobRunningAtStop = 0;
+    int heldAtStop = 0;
+    int pinnedRuns = 0;
+    double slowestStopMs = 0.0;
+    std::uint64_t callsAtStop = 0;
+    std::optional<long long> baseline;
+    std::optional<long long> atEnd;
+
+    for (int i = 0; i < kStops + kWarmUp; ++i) {
+        if (i == kWarmUp) {
+            baseline = heapInUse();
+            if (baseline) *baseline -= static_cast<long long>(cache.bytesUsed());
+        }
+        const int scenario = i % 4;
+        if (client.calls.load() != callsAtStop) ++calledAfterStop;
+        runStart.store(client.calls.load());
+        client.worker.store(std::thread::id{});
+        shortJobUs.store(upTo(300));
+        longCall.store(scenario == 2 ? kLongCall : 0);
+        if (!thread.start(client)) {
+            ++startFailed;
+            break;
+        }
+        const auto callsThisRun = [&] { return client.calls.load() - runStart.load(); };
+
+        std::uint64_t arrivals = 0;
+        if (scenario == 1) {
+            // Audio blocks at a random pace.
+            const std::uint32_t blocks = 1 + upTo(30);
+            for (std::uint32_t b = 0; b < blocks; ++b) {
+                arrivals += handoff.drain(cache);
+                spinFor(std::chrono::microseconds(upTo(200)));
+            }
+        } else if (scenario == 2) {
+            // Twelve results queued, a job running: one drain leaves four of them in
+            // the finished queue, fills the deferred-free queue and leaves entries on
+            // the retired list.
+            if (!waitUntil([&] { return longRunning.load(); })) ++stuck;
+            arrivals += handoff.drain(cache);
+            if (longRunning.load()) ++jobRunningAtStop;
+        } else if (scenario == 3) {
+            // The finished queue fills up and the worker holds one more.
+            if (!waitUntil([&] { return callsThisRun() >= kQueue + 1; })) ++stuck;
+            spinFor(std::chrono::microseconds(500));
+            if (upTo(2) == 0) arrivals += handoff.drain(cache);
+            ++heldAtStop;
+        }
+
+        CachedRender* pinned = nullptr;
+        std::uint64_t pinnedSequence = 0;
+        if (arrivals > 0 && upTo(2) == 0) {
+            const std::uint64_t produced = client.produced.load();
+            for (std::uint64_t back = 1; back <= 40 && back <= produced && pinned == nullptr; ++back) {
+                pinnedSequence = produced - back;
+                pinned = cache.find(tagKey(kInstance, pinnedSequence));
+            }
+            if (pinned != nullptr) {
+                cache.pin(pinned);
+                ++pinnedRuns;
+            }
+        }
+        if (scenario == 0 || scenario == 1) spinFor(std::chrono::microseconds(upTo(400)));
+
+        // Audio-side calls have stopped: the API contract of stop().
+        const auto t0 = Clock::now();
+        thread.stop(client);
+        slowestStopMs = std::max(slowestStopMs, std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        callsAtStop = client.calls.load();
+        if (i % 7 == 0) thread.stop(client); // a second stop does nothing
+
+        if (handoff.retiredWaiting() != 0) ++leftRetired;
+        if (handoff.freeRetired() != 0) ++leftToFree;
+        if (cache.size() != (pinned != nullptr ? 1u : 0u)) ++leftInCache;
+        if (handoff.drain(cache) != 0) ++leftInFinished;
+        if (pinned != nullptr) {
+            if (cache.find(tagKey(kInstance, pinnedSequence)) != pinned || pinned->pins() != 1u ||
+                pinned->samples()[1] != static_cast<float>(pinnedSequence))
+                ++pinnedDamaged;
+            else
+                cache.unpin(pinned);
+        }
+        if (stuck != 0) break; // one missed deadline is enough: not one per remaining iteration
+    }
+    atEnd = heapInUse();
+    if (atEnd) *atEnd -= static_cast<long long>(cache.bytesUsed());
+
+    CHECK(startFailed == 0); // start after stop works
+    CHECK(stuck == 0);
+    CHECK(leftInFinished == 0);
+    CHECK(leftRetired == 0);
+    CHECK(leftToFree == 0);
+    CHECK(leftInCache == 0);
+    CHECK(pinnedDamaged == 0);
+    CHECK(calledAfterStop == 0);
+    CHECK_FALSE(client.overlapped.load());
+    CHECK_FALSE(client.secondThread.load());
+    // The interesting points were really hit.
+    CHECK(jobRunningAtStop >= 40);
+    CHECK(heldAtStop >= 40);
+    CHECK(pinnedRuns >= 20);
+    INFO("slowest stop " << slowestStopMs << " ms");
+    CHECK(slowestStopMs <= 200.0 + std::chrono::duration<double, std::milli>(kLongJob).count());
+    // Created equals destroyed: a single entry left behind is twice the limit.
+    if (baseline && atEnd) CHECK(*atEnd - *baseline < kLeakLimit);
+}
+
+TEST_CASE("teardown takes over from an audio thread that has ended", "[p4-cch-007][threads]") {
+    // As in a host: audio callbacks on a thread of their own, stop() from another one after they ended. The
+    // worker's teardown then touches what the audio thread wrote (TSan judges the chain of hand-overs).
+    constexpr int kCycles = 100;
+    constexpr std::size_t kFrames = 64;
+    requireHandoffWorks();
+    TestClient client(4 * CachedRender::bytesFor(kFrames, 1), 4, 2);
+    client.produceNumbered(17, kFrames, std::numeric_limits<std::uint64_t>::max());
+    InstanceRenderThread thread;
+    RenderHandoff& handoff = client.handoff();
+    RenderCache& cache = client.cache();
+    int startFailed = 0, silent = 0, left = 0;
+    for (int i = 0; i < kCycles && startFailed == 0 && silent == 0; ++i) {
+        client.worker.store(std::thread::id{});
+        if (!thread.start(client)) {
+            ++startFailed;
+            break;
+        }
+        std::uint64_t arrivals = 0; // written by the audio thread, read after its join
+        std::thread audio([&] {
+            Backoff backoff;
+            const std::uint64_t wanted = 1 + static_cast<std::uint64_t>(i % 9);
+            while (arrivals < wanted && backoff.pause()) arrivals += handoff.drain(cache);
+        });
+        audio.join();
+        thread.stop(client);
+        if (arrivals == 0) ++silent;
+        if (cache.size() != 0 || handoff.retiredWaiting() != 0 || handoff.freeRetired() != 0 || handoff.drain(cache) != 0)
+            ++left;
+    }
+    CHECK(startFailed == 0);
+    CHECK(silent == 0);
+    CHECK(left == 0);
+}
+
+TEST_CASE("stop without start and a second stop do nothing", "[p4-cch-007][threads]") {
+    requireHandoffWorks();
+    TestClient client;
+    InstanceRenderThread thread;
+    const auto put = [&](std::uint64_t sequence) {
+        CachedRender* entry = makeEntry(12, sequence, 16);
+        if (entry == nullptr) return false;
+        if (!client.handoff().tryDeliver(entry)) {
+            CachedRender::destroy(entry);
+            return false;
+        }
+        return client.handoff().drain(client.cache()) == 1u;
+    };
+    REQUIRE(put(0));
+    thread.stop(client); // never started: the cache is not touched
+    CHECK(client.cache().size() == 1u);
+    CHECK(client.calls.load() == 0u);
+
+    REQUIRE(thread.start(client));
+    REQUIRE(waitUntil([&] { return client.calls.load() >= 1; }));
+    thread.stop(client);
+    CHECK(client.cache().size() == 0u);
+    REQUIRE(put(1));
+    thread.stop(client); // not served any more
+    CHECK(client.cache().size() == 1u);
+}
+
+TEST_CASE("start serves one client with one worker", "[p4-cch-007][threads]") {
+    TestClient first;
+    TestClient second;
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(first));
+    CHECK(thread.start(first)); // already served
+    CHECK_FALSE(thread.start(second));
+    REQUIRE(waitUntil([&] { return first.calls.load() >= 1; }));
+    std::this_thread::sleep_for(100ms);
+    CHECK_FALSE(first.secondThread.load());
+    CHECK_FALSE(first.overlapped.load());
+    CHECK(second.calls.load() == 0u);
+
+    thread.stop(second); // not the served client
+    const std::uint64_t before = first.calls.load();
+    CHECK(waitUntil([&] { return first.calls.load() > before; }));
+
+    thread.stop(first);
+    const std::uint64_t stopped = first.calls.load();
+    REQUIRE(thread.start(second));
+    CHECK(waitUntil([&] { return second.calls.load() >= 1; }));
+    CHECK(first.calls.load() == stopped);
+    thread.stop(second);
+}
+
+TEST_CASE("destroying the executor stops its worker", "[p4-cch-007][threads]") {
+    requireHandoffWorks();
+    TestClient client(2 * CachedRender::bytesFor(64, 1), 4, 2);
+    client.produceNumbered(13, 64, 1'000'000);
+    {
+        InstanceRenderThread thread;
+        REQUIRE(thread.start(client));
+        REQUIRE(waitUntil([&] { return client.calls.load() >= 5; }));
+        CHECK(client.handoff().drain(client.cache()) > 0u);
+    }
+    const std::uint64_t calls = client.calls.load();
+    std::this_thread::sleep_for(50ms);
+    CHECK(client.calls.load() == calls);
+    CHECK(client.handoff().retiredWaiting() == 0u);
+    CHECK(client.handoff().freeRetired() == 0u);
+    CHECK(client.cache().size() == 0u);
+    CHECK(client.handoff().drain(client.cache()) == 0u);
+}
+
+// ---- row 5 -------------------------------------------------------------------------------------
+
+TEST_CASE("full, empty and wrap", "[p4-cch-007][threads]") {
+    for (const std::size_t capacity : {std::size_t{1}, std::size_t{2}, std::size_t{8}}) {
+        INFO("capacity " << capacity);
+        SpscQueue<std::uint64_t> queue(capacity);
+        REQUIRE(queue.capacity() == capacity);
+        std::uint64_t out = 12345;
+        CHECK(queue.size() == 0u);
+        CHECK_FALSE(queue.tryPop(out));
+        CHECK(out == 12345u);
+        for (int round = 0; round < 3; ++round) {
+            for (std::size_t i = 0; i < capacity; ++i) {
+                REQUIRE(queue.tryPush(100 + i));
+                CHECK(queue.size() == i + 1);
+            }
+            CHECK_FALSE(queue.tryPush(999));
+            CHECK_FALSE(queue.tryPush(999));
+            CHECK(queue.size() == capacity);
+            for (std::size_t i = 0; i < capacity; ++i) {
+                REQUIRE(queue.tryPop(out));
+                CHECK(out == 100 + i);
+                CHECK(queue.size() == capacity - i - 1);
+            }
+            out = 12345;
+            CHECK_FALSE(queue.tryPop(out));
+            CHECK(out == 12345u);
+            CHECK(queue.size() == 0u);
+        }
+    }
+}
+
+TEST_CASE("the queue capacity is rounded up to a power of two", "[p4-cch-007][threads]") {
+    struct Case {
+        std::size_t asked, got;
+    };
+    for (const Case c : {Case{0, 1}, Case{1, 1}, Case{2, 2}, Case{3, 4}, Case{5, 8}, Case{8, 8}, Case{9, 16},
+                         Case{64, 64}, Case{1000, 1024}}) {
+        INFO("asked " << c.asked);
+        SpscQueue<std::uint32_t> queue(c.asked);
+        CHECK(queue.capacity() == c.got);
+        std::size_t accepted = 0;
+        while (accepted <= c.got && queue.tryPush(static_cast<std::uint32_t>(accepted))) ++accepted;
+        REQUIRE(accepted == c.got);
+        CHECK(queue.size() == c.got);
+    }
+}
+
+TEST_CASE("queue indices keep order across the 32-bit and 63-bit boundaries", "[p4-cch-007][threads]") {
+    for (const std::uint64_t boundary : {std::uint64_t{1} << 32, std::uint64_t{1} << 63}) {
+        for (const std::size_t capacity : {std::size_t{1}, std::size_t{8}}) {
+            INFO("boundary " << boundary << ", capacity " << capacity);
+            SpscQueue<std::uint64_t> queue(capacity, boundary - 1000);
+            REQUIRE(queue.size() == 0u);
+            std::deque<std::uint64_t> model;
+            std::mt19937 rng(20'070'005u);
+            std::uint64_t pushed = 0;
+            std::uint64_t wrong = 0;
+            for (int op = 0; op < 20'000; ++op) {
+                if (rng() % 2 == 0) {
+                    const bool accepted = queue.tryPush(pushed);
+                    if (accepted != (model.size() < capacity)) ++wrong;
+                    if (accepted) model.push_back(pushed++);
+                } else {
+                    std::uint64_t out = ~std::uint64_t{0};
+                    const bool popped = queue.tryPop(out);
+                    if (popped != !model.empty()) ++wrong;
+                    if (popped && !model.empty()) {
+                        if (out != model.front()) ++wrong;
+                        model.pop_front();
+                    } else if (!popped && out != ~std::uint64_t{0}) {
+                        ++wrong;
+                    }
+                }
+                if (queue.size() != model.size()) ++wrong;
+            }
+            CHECK(wrong == 0u);
+            CHECK(pushed > 2000u); // both indices went well past the boundary
+        }
+    }
+}
+
+// ---- row 6 -------------------------------------------------------------------------------------
+
+TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p4-cch-007][threads]") {
+    constexpr int kSamples = 21;
+    requireHandoffWorks();
+    // A new thread inherits the float state of its creator: the check below means
+    // nothing if this thread already flushes.
+    if constexpr (km::dsp::fpenv::kAvailable) REQUIRE_FALSE(km::dsp::denormalsFlushed());
+
+    TestClient client(RenderCache::kDefaultCapBytes, 1, 4);
+    std::atomic<int> wanted{0};
+    std::atomic<Clock::rep> finishedAt{0};
+    std::uint64_t sequence = 0; // worker only
+    client.job = [&]() -> CachedRender* {
+        if (wanted.load() <= 0) return nullptr;
+        wanted.fetch_sub(1);
+        CachedRender* entry = makeEntry(14, sequence++, 64);
+        finishedAt.store(Clock::now().time_since_epoch().count());
+        return entry;
+    };
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    REQUIRE(waitUntil([&] { return client.calls.load() >= 1; }));
+
+    const auto drainOne = [&] { return client.handoff().drain(client.cache()) == 1u; };
+    const auto millisecondsSince = [](Clock::time_point t) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+    };
+    const auto median = [](std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        return values[values.size() / 2];
+    };
+
+    std::mt19937 rng(20'070'006u);
+    std::vector<double> delivery;
+    for (int i = 0; i < kSamples; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(rng() % 15)); // any phase of the idle wait
+        wanted.store(1);
+        REQUIRE(waitUntil(drainOne));
+        delivery.push_back(millisecondsSince(Clock::time_point(Clock::duration(finishedAt.load()))));
+    }
+
+    // A held result: two wanted, one slot. Room appears with the drain of the
+    // first one.
+    std::vector<double> retry;
+    for (int i = 0; i < kSamples; ++i) {
+        const std::uint64_t before = client.calls.load();
+        wanted.store(2);
+        REQUIRE(waitUntil([&] { return wanted.load() == 0 && client.calls.load() > before; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5 + rng() % 15));
+        REQUIRE(drainOne());
+        const auto room = Clock::now();
+        REQUIRE(waitUntil(drainOne));
+        retry.push_back(millisecondsSince(room));
+    }
+    thread.stop(client);
+
+    // The median of 21: a loaded runner may preempt either thread now and then,
+    // while a worker that sleeps too long between callback and delivery shifts
+    // every sample.
+    INFO("median delivery " << median(delivery) << " ms, median retry " << median(retry) << " ms");
+    CHECK(median(delivery) <= 25.0);
+    CHECK(median(retry) <= 25.0);
+    CHECK(client.unflushed.load() == 0u);
+#if defined(_WIN32)
+    CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
+    CHECK(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_NORMAL); // only the worker is lowered
+#endif
+}
+
+TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
+    constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
+    constexpr int kAttempts = 5;          // noise only adds CPU time: the best window counts
+    (void)km::bench::threadCpuMs();       // calibrates once (Windows) on this thread, not on the worker
+
+    // One idle thread's CPU readings, written by it and read after it was joined.
+    struct Window {
+        double firstCpu = 0.0, lastCpu = 0.0;
+        Clock::time_point firstWall{}, lastWall{};
+        std::uint64_t calls = 0;
+        double wallMs() const { return std::chrono::duration<double, std::milli>(lastWall - firstWall).count(); }
+        double share() const { return (lastCpu - firstCpu) / wallMs(); }
+    };
+
+    // Waking from a 10 ms sleep costs CPU time whoever does it (about 25 us, 0.2 percent of a core, on some
+    // virtual machines). So a control thread does nothing but sleep kIdleWaitMs and make the same readings.
+    // Where it stays under the limit the worker must too (the contract's figure); elsewhere the worker may
+    // cost at most that figure more than the control.
+    double best = 1.0;
+    double bestWorker = 0.0, bestControl = 0.0; // of the attempt that decides
+    std::uint64_t bestCalls = 0;
+    std::vector<std::string> readings; // one per attempt, printed after the summary line
+    for (int attempt = 0; attempt < kAttempts && !(best < kIdleShare); ++attempt) {
+        std::atomic<bool> window{false};
+        std::atomic<bool> run{true};
+        const auto record = [&window](TestClient& client, Window& w) {
+            client.job = [&window, &w]() -> CachedRender* {
+                if (window.load()) {
+                    w.lastCpu = km::bench::threadCpuMs();
+                    w.lastWall = Clock::now();
+                    if (w.calls++ == 0) {
+                        w.firstCpu = w.lastCpu;
+                        w.firstWall = w.lastWall;
+                    }
+                }
+                return nullptr;
+            };
+        };
+        Window worker, control;
+        TestClient client;
+        TestClient sleeper;
+        record(client, worker);
+        record(sleeper, control);
+
+        InstanceRenderThread thread;
+        REQUIRE(thread.start(client));
+        std::thread sleeperThread([&] {
+            while (run.load()) {
+                (void)sleeper.renderNext();
+                std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs));
+            }
+        });
+        std::this_thread::sleep_for(200ms); // past the start-up cost
+        window.store(true);
+        std::this_thread::sleep_for(2050ms);
+        thread.stop(client);
+        run.store(false);
+        sleeperThread.join();
+#if defined(_WIN32)
+        CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+        INFO("calls " << worker.calls << ", window " << worker.wallMs() << " ms");
+        REQUIRE(worker.wallMs() >= 1900.0); // it still polls after two idle seconds
+        REQUIRE(worker.calls >= 40u);
+        REQUIRE(control.wallMs() >= 1900.0);
+        const double allowedExtra = control.share() < kIdleShare ? worker.share() : worker.share() - control.share();
+        std::ostringstream reading;
+        reading << "idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls
+                << " calls), bare 10 ms sleeper " << control.share() * 100.0 << " percent";
+        readings.push_back(reading.str());
+        if (allowedExtra < best) {
+            bestWorker = worker.share();
+            bestControl = control.share();
+            bestCalls = worker.calls;
+        }
+        best = std::min(best, allowedExtra);
+    }
+    // For the CI job log (scripts/print_readings.py): name, value, unit, limit, one reading per line. Straight
+    // to stdout and first: ctest may keep only the first 1024 bytes of a passing test's output, and a WARN
+    // wraps at 80 columns under a header.
+    const char* const reportOnly = km::test::allocCounterActive() ? "" : " (report only)";
+    std::cout << "KM_READING idle_extra_best " << best * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
+              << "\nKM_READING idle_attempts " << readings.size() << " attempts max " << kAttempts
+              << "\nKM_READING idle_sleeper " << bestControl * 100.0 << " percent none"
+              << "\nKM_READING idle_worker " << bestWorker * 100.0 << " percent none"
+              << "\nKM_READING idle_calls " << bestCalls << " calls min 40" << std::endl;
+    for (const std::string& reading : readings) WARN(reading);
+    // Hard in plain builds, report only under sanitizers (they run slow), as the other timing gates.
+    if (km::test::allocCounterActive()) CHECK(best < kIdleShare);
+}
+
+TEST_CASE("a worker holding a result does not spin", "[p4-cch-007][perf]") {
+    requireHandoffWorks();
+    (void)km::bench::threadCpuMs();
+    TestClient client(RenderCache::kDefaultCapBytes, 1, 4);
+    std::array<double, 3> cpu{}; // worker only, read after stop()
+    std::array<Clock::time_point, 3> at{};
+    std::uint64_t call = 0;
+    client.job = [&]() -> CachedRender* {
+        if (call >= 3) return nullptr;
+        cpu[call] = km::bench::threadCpuMs();
+        at[call] = Clock::now();
+        return makeEntry(15, call++, 16);
+    };
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    REQUIRE(waitUntil([&] { return client.calls.load() >= 2; })); // one queued, one held
+    std::this_thread::sleep_for(1000ms);
+    REQUIRE(client.handoff().drain(client.cache()) == 1u);
+    REQUIRE(waitUntil([&] { return client.calls.load() >= 3; }));
+    thread.stop(client);
+    const double wallMs = std::chrono::duration<double, std::milli>(at[2] - at[1]).count();
+    REQUIRE(wallMs >= 900.0);
+    // A busy loop would take close to the whole second; a timed wait takes about
+    // a millisecond.
+    if (km::test::allocCounterActive()) CHECK((cpu[2] - cpu[1]) / wallMs < 0.02);
+}
+
+// ---- row 7 -------------------------------------------------------------------------------------
+
+TEST_CASE("instances do not share queues", "[p4-cch-007][threads]") {
+    constexpr std::size_t kFrames = 64;
+    requireHandoffWorks();
+    const std::size_t capBytes = 32 * CachedRender::bytesFor(kFrames, 1);
+
+    struct Instance {
+        std::unique_ptr<TestClient> client;
+        InstanceRenderThread thread;
+        std::uint64_t arrivals = 0; // audio thread's, read after the join
+        std::uint64_t missing = 0;
+        std::uint64_t foreign = 0;
+    };
+    std::array<Instance, 2> instances; // each client is declared before its executor, so outlives it
+    std::atomic<bool> run{true};
+    for (std::size_t n = 0; n < instances.size(); ++n) {
+        instances[n].client = std::make_unique<TestClient>(capBytes);
+        instances[n].client->produceNumbered(21 + n, kFrames, ~std::uint64_t{0});
+    }
+    // Workers stop before the clients go, also when a check below throws.
+    struct StopAll {
+        std::array<Instance, 2>& all;
+        void operator()() {
+            for (Instance& it : all) it.thread.stop(*it.client);
+        }
+        ~StopAll() { (*this)(); }
+    } stopAll{instances};
+    for (Instance& it : instances) REQUIRE(it.thread.start(*it.client));
+
+    std::vector<std::thread> audio;
+    for (std::size_t n = 0; n < instances.size(); ++n) {
+        audio.emplace_back([&, n] {
+            Instance& it = instances[n];
+            const std::uint64_t own = 21 + n;
+            const std::uint64_t other = 21 + (1 - n);
+            const auto block = [&]() noexcept KM_REALTIME {
+                RenderHandoff& handoff = it.client->handoff();
+                RenderCache& cache = it.client->cache();
+                const std::size_t taken = handoff.drain(cache);
+                for (std::uint64_t s = it.arrivals; s < it.arrivals + taken; ++s) {
+                    const CachedRender* entry = cache.find(tagKey(own, s));
+                    if (entry == nullptr || entry->samples()[0] != static_cast<float>(own)) ++it.missing;
+                    if (cache.find(tagKey(other, s)) != nullptr) ++it.foreign;
+                }
+                it.arrivals += taken;
+                return taken;
+            };
+            while (run.load(std::memory_order_relaxed)) {
+                if (block() == 0) std::this_thread::yield();
+            }
+        });
+    }
+    std::this_thread::sleep_for(1000ms);
+    run.store(false);
+    for (std::thread& t : audio) t.join();
+    stopAll();
+
+    for (const Instance& it : instances) {
+        const std::uint64_t produced = it.client->produced.load();
+        INFO("arrivals " << it.arrivals << " of " << produced << " produced");
+        CHECK(it.arrivals >= 100u);
+        CHECK(it.missing == 0u);
+        CHECK(it.foreign == 0u);
+        CHECK(it.arrivals <= produced);
+        CHECK(produced - it.arrivals <= RenderHandoff::kDefaultQueueCapacity + 1); // queued or held
+        CHECK_FALSE(it.client->secondThread.load());
+        CHECK_FALSE(it.client->overlapped.load());
+    }
+}

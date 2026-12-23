@@ -4,10 +4,11 @@
 // - timbre: velocity quantised into vel.buckets (2..4) buckets; each bucket renders with a drive
 //   offset of kTimbreDriveRangeDb * timbreDepth * (q - 1), q = (bucket + 1) / buckets.
 // Velocities inside one bucket therefore share one rendered timbre buffer, which keeps the render
-// cache small (the cache key holds the bucket only when timbreDepth > 0).
+// cache small (the cache key holds the bucket only when the quantised timbreDepth > 0).
 // All functions are real-time safe.
 
 #include "dsp/Realtime.h"
+#include "engine/ParamRegistry.h"
 #include "engine/ParamValues.h"
 
 #include <algorithm>
@@ -38,6 +39,11 @@ inline float timbreDriveOffsetDb(int bucket, int buckets, float timbreDepth) noe
     return off == 0.0f ? 0.0f : off;
 }
 
-inline bool velocityAffectsTimbre(const ParamValues& v) noexcept KM_REALTIME { return v.get(pid::kVelTimbreDepth) > 0.0f; }
+/// Decided on the depth the voice renders, i.e. quantised to its display step (D-069): a depth that
+/// rounds to 0 changes no sample, so it puts no bucket in the key.
+inline bool velocityAffectsTimbre(const ParamValues& v) noexcept KM_REALTIME {
+    const ParamSpec* spec = ParamRegistry::instance().find(pid::kVelTimbreDepth);
+    return spec != nullptr && quantise(*spec, v.get(pid::kVelTimbreDepth)) > 0.0f;
+}
 
 } // namespace km::engine

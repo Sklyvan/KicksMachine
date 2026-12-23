@@ -5,6 +5,7 @@
 #include "dsp/Denormals.h"
 #include "dsp/WindowedDc.h"
 #include "engine/DcPasses.h"
+#include "engine/RenderKey.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ ReferenceRenderer::~ReferenceRenderer() = default;
 
 void ReferenceRenderer::prepare(double sampleRate) {
     if (!rateSupported(sampleRate)) return; // render() refuses such a rate anyway
-    impl_->prepare(sampleRate);
+    impl_->prepare(quantiseSampleRate(sampleRate)); // the rate render() compares with
 }
 
 bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest& rq, std::vector<float>& out,
@@ -77,7 +78,11 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
         return false;
     }
     auto& m = *impl_;
-    if (!m.voice || m.sr != rq.sampleRate) m.prepare(rq.sampleRate);
+    // Only what the render key holds reaches the sound (D-069): the rate rounded to the key's mHz and
+    // the parameters at their display steps. Below, read `params` and m.sr, never `effective` or rq.sampleRate.
+    const double sampleRate = quantiseSampleRate(rq.sampleRate);
+    const ParamValues params = effective.quantised();
+    if (!m.voice || m.sr != sampleRate) m.prepare(sampleRate);
     const dsp::ScopedNoDenormals guard;
     const std::size_t chunk = opt.blockSize ? opt.blockSize : 512;
 
@@ -86,7 +91,7 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
     // Rendering silence is cheap next to the kick, so the length does not depend on the passes run.
     KickVoice& voice = *m.voice;
     voice.reset();
-    voice.setParams(effective);
+    voice.setParams(params);
     voice.setTempo(rq.bpm); // quantiseBpm clamps (clampBpm) like the key
     voice.noteOn(std::clamp(rq.note, 0, 127), std::clamp(rq.velocity, 1, 127));
     const auto n = static_cast<std::size_t>(std::max<std::int64_t>(0, voice.lengthSamples()));
@@ -112,10 +117,10 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
     m.subsonic.process(w, n, n, endFade);
 
     // 2. Normaliser gain: analyse exactly the kick, read the gain once, scale everything.
-    rep.normalised = effective.getBool(pid::fx(pid::Fx::Output, pid::kFxEnabled));
+    rep.normalised = params.getBool(pid::fx(pid::Fx::Output, pid::kFxEnabled));
     if (rep.normalised) {
         m.normaliser.reset();
-        m.normaliser.setTargetLufs(effective.get(pid::fx(pid::Fx::Output, kOutTargetLufsSlot)));
+        m.normaliser.setTargetLufs(params.get(pid::fx(pid::Fx::Output, kOutTargetLufsSlot)));
         Impl::inChunks(n, chunk, [&](std::size_t i, std::size_t k) { m.normaliser.analyse(w + i, k); });
         rep.measuredLufs = m.normaliser.measuredLufs();
         rep.normaliserGainDb = m.normaliser.gainDb();

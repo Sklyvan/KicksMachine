@@ -229,6 +229,21 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Fix before P4 wires automation to `setParams`:** cache the bound per bell (recompute only when that bell's settings change), or bound only the rates in use (host rate and its oversampled rates). Also: round the stored `GraphBlock::bound` up when it is narrowed to float (today it can sit up to 1e-7 relative below the double bound); and a finite, decay-dependent reverb bound in place of `kUnboundedLevel` to recover Live CPU after reverbs.
 - **Gate (to add with P4/P6):** a per-preset budget check: every committed style preset renders a 2 s kick within the background budget (60 ms standard, 150 ms reference) and its live p99 block stays under 5 percent of a core on the reference machine; a preset over budget fails CI. Optimisation waits for that gate (D-254 changed the worst legal patch). A per-preset gate does not protect a hand-dialled patch: a user can still build the worst legal graph above, which stays over the live budget until the graph is optimised or the editor warns (P6).
 
+## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
+- **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
+- **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
+- **Where to read it:** the case prints five `KM_READING` lines, and CI shows them in the step "Measured readings" of each build job (`scripts/print_readings.py`), Windows included.
+- **Fallback if it is over:** a longer wait after several idle passes (planner decision), or the shared pool (P4-CCH-008).
+- **Also open there:** the p99 of `RenderCache::find` (budget 0.5 us, D-491) and the p99 of `RenderCache::insert` with one eviction (budget 2 us). Both were only measured as medians on a cloud VM (0.28 and 0.17 us).
+
+## OPEN P4-CCH-003 contract (demands of the cache lane to move into it)
+`feat/limiter-per-note` edits `docs/contracts/P4-CCH-003.md`, so the demands are recorded here and the orchestrator moves them. Then this entry goes.
+- **Bytes in flight (D-494):** cap them. The finished queue bounds entries (64), not bytes: 64 renders of 0.77 MB are about 50 MB beside the 32 MiB cache when callbacks stop while jobs keep coming.
+- **Shutdown exclusion (D-494):** `stop()` hands the audio thread's data to the worker, so no audio callback may overlap it, whatever the host does; an overlap is a use after free. The client outlives the executor.
+- **Pins (D-491):** `clear()` and `stop()` keep pinned entries, so the engine unpins every voice when it resets them.
+- **Cache fill (D-495):** always the default ceiling and `applyPlaybackGain` false, because neither `RenderOptions::ceilingDb` nor the playback gain is in the key.
+- **Sample rate (D-495):** `KickVoice::prepare` takes the raw rate. The live path passes `quantiseSampleRate(rate)`, so that a live note and a cached one render at the same rate.
+
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
 - Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Notch and band-pass bell types pass through (reserved, `kIssueReservedBlock`), as do vocoder, formant, multiband and transient. The fitter must hold these at their defaults until their mapping lands.
 

@@ -10,6 +10,10 @@ add_library(km_engine STATIC
     RenderKey.cpp
     KickVoice.cpp
     LayerGraph.cpp
+    # Render cache and its thread handoff (P4-CCH-002, P4-CCH-007)
+    RenderCache.cpp
+    RenderHandoff.cpp
+    InstanceRenderThread.cpp
     # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)
     HostParams.cpp
     KickEngine.cpp
@@ -21,3 +25,6 @@ target_link_libraries(km_engine PUBLIC km::dsp km::xxhash PRIVATE km::options)
 # that includes engine/RenderKey.h builds without taking the warning and sanitizer flags of
 # km::options. Same number as km_options (root CMakeLists.txt); CMake merges the equal definitions.
 target_compile_definitions(km_engine PUBLIC KM_DSP_VERSION=${KM_DSP_VERSION})
+# std::thread of the background render thread (P4-CCH-007).
+find_package(Threads REQUIRED)
+target_link_libraries(km_engine PUBLIC Threads::Threads)

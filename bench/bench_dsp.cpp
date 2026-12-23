@@ -30,6 +30,10 @@
 #include "engine/KickVoice.h"
 #include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
+#include "engine/RenderCache.h"
+#include "engine/RenderHandoff.h"
+#include "engine/RenderKey.h"
+#include "engine/SpscQueue.h"
 
 #include <benchmark/benchmark.h>
 
@@ -49,6 +53,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -3100,6 +3105,144 @@ static void BM_BusBandlimit(benchmark::State& state) {
 #endif
 }
 BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
+// ---------------------------------------- render cache (P4-CCH-001, P4-CCH-002)
+// P4-CCH-001: one render key, as at every note-on. Budget 5 us median, report only (D-140).
+static void BM_MakeRenderKey(benchmark::State& state) {
+    const km::engine::ParamValues values;
+    km::engine::RenderContext ctx;
+    const auto key = std::make_unique<km::engine::RenderKey>();
+    for (auto _ : state) {
+        ctx.note = 36 + (ctx.note + 1) % 24;
+        km::engine::makeRenderKey(values, ctx, *key);
+        benchmark::DoNotOptimize(key->hash);
+        benchmark::ClobberMemory();
+    }
+    state.counters["words"] = static_cast<double>(key->words);
+}
+BENCHMARK(BM_MakeRenderKey)->Unit(benchmark::kMicrosecond);
+
+// P4-CCH-002: the render cache with every slot taken, on the audio thread. Budgets: find at most
+// 0.5 us, insert with one eviction at most 2 us, report only (D-140).
+namespace cache_bench {
+/// A full cache plus one entry more than fits, each under its own key.
+struct FullCache {
+    static constexpr std::size_t kEntries = km::engine::RenderCache::kMaxEntries;
+    std::vector<km::engine::RenderKey> keys = std::vector<km::engine::RenderKey>(kEntries + 1);
+    std::unique_ptr<km::engine::RenderCache> cache = std::make_unique<km::engine::RenderCache>();
+    km::engine::RetiredList retired;
+    km::engine::CachedRender* spare = nullptr;
+
+    FullCache() {
+        const km::engine::ParamValues values;
+        km::engine::RenderContext ctx;
+        for (std::size_t i = 0; i <= kEntries; ++i) {
+            ctx.curvesHash = i + 1;
+            km::engine::makeRenderKey(values, ctx, keys[i]);
+            spare = km::engine::CachedRender::create(keys[i], 64, 1);
+            if (spare != nullptr && i < kEntries) cache->insert(spare, retired);
+        }
+    }
+    ~FullCache() { km::engine::CachedRender::destroy(spare); }
+    FullCache(const FullCache&) = delete;
+    FullCache& operator=(const FullCache&) = delete;
+    [[nodiscard]] bool ready() const { return spare != nullptr && cache->size() == kEntries && retired.empty(); }
+};
+} // namespace cache_bench
+
+// Hits in seeded random order, so the hit is at any recency (a fixed cycle would always hit the oldest).
+static void BM_RenderCacheFind(benchmark::State& state) {
+    cache_bench::FullCache full;
+    if (!full.ready()) return state.SkipWithError("the cache is not full");
+    std::mt19937 rng(0x2B17);
+    std::vector<std::size_t> order(4096);
+    for (auto& i : order) i = rng() % cache_bench::FullCache::kEntries;
+    std::size_t n = 0, misses = 0;
+    for (auto _ : state) {
+        km::engine::CachedRender* hit = full.cache->find(full.keys[order[n++ % order.size()]]);
+        benchmark::DoNotOptimize(hit);
+        misses += hit == nullptr ? 1 : 0;
+    }
+    if (misses > 0) state.SkipWithError("a stored key was not found");
+}
+BENCHMARK(BM_RenderCacheFind)->Unit(benchmark::kMicrosecond);
+
+// The evicted entry is the next one inserted: its key has just left, so every insert evicts one.
+static void BM_RenderCacheInsertEvict(benchmark::State& state) {
+    cache_bench::FullCache full;
+    if (!full.ready()) return state.SkipWithError("the cache is not full");
+    std::size_t wrong = 0;
+    for (auto _ : state) {
+        const auto result = full.cache->insert(full.spare, full.retired);
+        full.spare = full.retired.popFront();
+        benchmark::DoNotOptimize(full.spare);
+        wrong += result != km::engine::RenderCache::InsertResult::Stored || !full.retired.empty() ? 1 : 0;
+    }
+    if (wrong > 0) state.SkipWithError("an insert did not evict exactly one entry");
+}
+BENCHMARK(BM_RenderCacheInsertEvict)->Unit(benchmark::kMicrosecond);
+
+// P4-CCH-007: the audio side of the render handoff, once per block. The argument is the number of
+// arrivals, each of which evicts one entry of a full cache. Budgets: nothing pending at most 20 ns,
+// 8 arrivals plus 8 retirements at most 4 us p99, report only (D-140).
+static void BM_HandoffDrain(benchmark::State& state) {
+    using km::engine::CachedRender;
+    const auto arrivals = static_cast<std::size_t>(state.range(0));
+    cache_bench::FullCache full;
+    if (!full.ready()) return state.SkipWithError("the cache is not full");
+    km::engine::RenderHandoff handoff;
+    std::vector<double> times; // seconds per drain, for the p99
+    times.reserve(std::size_t{1} << 20);
+    std::uint64_t sequence = 0;
+    std::size_t wrong = 0;
+    const auto drain = [&] {
+        std::size_t taken = handoff.drain(*full.cache);
+        benchmark::DoNotOptimize(taken);
+        wrong += taken != arrivals ? 1 : 0;
+    };
+    if (arrivals == 0) {
+        for (auto _ : state) drain();
+    } else {
+        // The worker side runs untimed between two drains, on this thread: fresh keys in, evicted out.
+        km::engine::RenderKey key = full.keys[0];
+        for (auto _ : state) {
+            for (std::size_t i = 0; i < arrivals; ++i) {
+                key.data[0] = static_cast<std::int64_t>(++sequence);
+                key.hash = sequence * 0x9E3779B97F4A7C15ull;
+                CachedRender* entry = CachedRender::create(key, 64, 1);
+                if (entry == nullptr || !handoff.tryDeliver(entry)) {
+                    CachedRender::destroy(entry);
+                    ++wrong;
+                }
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            drain();
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            state.SetIterationTime(seconds);
+            if (times.size() < times.capacity()) times.push_back(seconds);
+            wrong += handoff.freeRetired() != arrivals ? 1 : 0;
+        }
+        const auto p99 = times.begin() + static_cast<std::ptrdiff_t>(times.size() * 99 / 100);
+        std::nth_element(times.begin(), p99, times.end());
+        state.counters["p99_ns"] = *p99 * 1e9;
+    }
+    if (wrong > 0) state.SkipWithError("a drain did not move exactly the entries it should");
+}
+BENCHMARK(BM_HandoffDrain)->Arg(0);
+BENCHMARK(BM_HandoffDrain)->Arg(8)->UseManualTime();
+
+// One push and one pop on one thread (no cache line moves between cores). Budget: each at most 50 ns.
+static void BM_SpscPushPop(benchmark::State& state) {
+    km::engine::SpscQueue<std::uint64_t> queue(km::engine::RenderHandoff::kDefaultQueueCapacity);
+    std::uint64_t next = 0, out = 0, wrong = 0;
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(queue.tryPush(next));
+        benchmark::DoNotOptimize(queue.tryPop(out));
+        wrong += out != next++ ? 1 : 0;
+    }
+    if (wrong > 0) state.SkipWithError("an item came out wrong");
+}
+BENCHMARK(BM_SpscPushPop);
 
 // ---------------------------------------------------------------------------------------------
 // P3-DSP-012 reference formant shifter (D-502): its share of the 150 ms reference render of a 2 s
