@@ -835,19 +835,12 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
 
     std::atomic<std::uint64_t> epoch{0}; // odd while load() runs
     std::atomic<bool> done{false};
-    // The glue reads the host array and then calls processBlock. A load() that already counts writes
-    // made between the two would be told by the older array that the host has moved back, which no
-    // loader can tell apart from automation. So a load waits while such an array is in use.
-    std::atomic<std::uint64_t> writes{0}, arrayStamp{0};
-    std::atomic<bool> arrayInUse{false};
     int refused = 0;
     std::thread loading([&] {
         std::vector<float> now(count);
         std::minstd_rand rng(5);
         for (int i = 0; i < kThreadedLoads; ++i) {
             const auto& p = plans[i % 2 == 0 ? 1u : 0u];
-            while (arrayInUse.load() && arrayStamp.load() != writes.load())
-                std::this_thread::yield();
             for (std::size_t j = 0; j < count; ++j)
                 now[j] = live[j].load(std::memory_order_relaxed);
             epoch.fetch_add(1);
@@ -860,7 +853,6 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
                     std::this_thread::yield();
             }
             loader->hostValuesWritten();
-            writes.fetch_add(1);
         }
         done.store(true);
     });
@@ -907,8 +899,12 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
             addCell(0);
         while (nextCell < pos + static_cast<std::int64_t>(n))
             addCell(static_cast<int>(nextCell - pos));
-        arrayStamp.store(writes.load());
-        arrayInUse.store(true);
+        {
+            // As the processor does: from here to the end of processBlock() a load waits, so the
+            // array below is never older than a load that has started.
+            const AudioThreadScope audio;
+            loader->beginBlock();
+        }
         for (std::size_t i = 0; i < count; ++i)
             host[i] = live[i].load(std::memory_order_relaxed);
         std::array<float, kSilent.size() + 1> automation{};
@@ -925,7 +921,6 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
             loader->processBlock(out.data(), n, host.data(), 150.0, events.data(), events.size());
         }
         const auto after = epoch.load();
-        arrayInUse.store(false);
 
         for (std::size_t j = 0; j < autoSlot.size(); ++j)
             if (engine->effectiveValues().get(autoId[j]) != automation[j])

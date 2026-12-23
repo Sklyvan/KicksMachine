@@ -104,7 +104,8 @@ At checkpoint A an item that is not available yet is skipped, not failed.
 - There is no designed UI yet: the window is plain controls. The sound is mono (the same left and right).
 - Presets are marked unverified: written by hand, not yet fitted to measurements or approved by ear.
 - The first hit of a changed sound is computed on the fly and later ones replayed, so they may differ very slightly.
-- Before the milestone, a reopened set may not bring back the whole preset.
+- While a macro knob controls a parameter, that parameter's own slider or automation does nothing: the knob sets it. The parameter list in the plugin window greys it out and names the macro. Automate the macro knob instead.
+- Until the milestone (feature P5-PLG-004), a reopened set shows "Init" in the preset drop-down, whatever preset was saved. The slider and knob positions come back, but the rest of the preset does not, so it sounds different. Choose the preset again; that also resets the knobs you had moved.
 
 ## Results
 
