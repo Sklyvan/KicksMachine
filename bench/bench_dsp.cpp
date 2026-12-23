@@ -27,6 +27,7 @@
 #include "engine/KickEngine.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
+#include "engine/Macros.h"
 #include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
 
@@ -577,6 +578,31 @@ static void BM_EnginePrepare(benchmark::State& state) {
     for (auto _ : state) benchmark::DoNotOptimize(engine.prepare(static_cast<double>(state.range(0)), 512));
 }
 BENCHMARK(BM_EnginePrepare)->Arg(48000)->Arg(192000)->Unit(benchmark::kMillisecond);
+
+// P5-PAR-004: the macro pass of one block in which a host value changed, at its largest: eight macros of
+// eight curved targets each, all on different parameters. Budget 3 us.
+static void BM_ApplyMacros(benchmark::State& state) {
+    const auto& reg = km::engine::ParamRegistry::instance();
+    km::engine::MacroSet set;
+    std::size_t next = 0;
+    for (std::size_t m = 0; m < km::engine::kMaxMacros; ++m) {
+        km::engine::Macro macro{"bench"};
+        while (macro.targetCount < km::engine::kMaxMacroTargets) {
+            const auto& spec = reg[reg.automatable()[next++]];
+            if (km::engine::isMacroParam(spec.id)) continue;
+            macro.addTarget({spec.id, spec.min, spec.max, 0.5f});
+        }
+        set.add(macro);
+    }
+    km::engine::ParamValues base, effective;
+    for (std::uint32_t m = 0; m < km::engine::kMaxMacros; ++m) base.set(km::engine::pid::macro(m), 0.3f);
+    for (auto _ : state) {
+        km::engine::applyMacros(set, base, effective);
+        benchmark::DoNotOptimize(effective);
+        benchmark::ClobberMemory();
+    }
+}
+BENCHMARK(BM_ApplyMacros);
 
 // Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
 // 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,
