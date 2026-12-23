@@ -2401,6 +2401,23 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Amends D-511 and D-512:** they said no detector is changed to pass, and this step was added after the first measurement missed. It is allowed here only because the cause was shown to be the filter and not the pitch program.
 - **Revert:** pass `dcHz` 0 to `zeroCrossings`; rows 2, 6 and 8 then fail as listed in the contract.
 
+## D-520 The load latch sits in front of the engine facade (P5-PRE-001, amends D-481)
+- **Decision:** `engine/PresetLoader` wraps `KickEngine::processBlock()` and chooses the host values that belong to the snapshot the engine holds. `KickEngine` is not changed.
+- **Why:** `KickEngine.*` is being rewritten in another lane (D-452), and the engine takes a snapshot inside its own call, where the caller cannot see it. The loader announces a load and waits for the running block to end; only a block that starts during the handover (microseconds) starts its notes in zero-length calls and checks `effectiveValues()` after each. It relies on public behaviour that has tests: a zero-length block is legal, and of two notes on one sample only the second is heard.
+- **Simpler later:** a load flag and the host values inside `EngineSnapshot`, latched in `KickEngine::updateValues()`, would replace the check. Proposed to the owner of `KickEngine`.
+- **Revert:** publish, then write the host parameters; a note in between plays a mix.
+
+## D-521 A load writes every host parameter
+- **Decision:** loading a preset writes all 208 host parameters, each inside a change gesture only when its value changes, and nothing is written when a preset is unknown. The current preset is not part of the saved state until P5-PLG-004: a reopened set has its values and shows "Init".
+
+## D-522 JUCE without its network code (P5-PRV-001)
+- **Decision:** at configure time `cmake/JuceWithoutNetwork.cmake` replaces the includes of the network sources in the pinned `juce_core.cpp` by `cmake/juce/NoNetwork.cpp`, which refuses every call. Configure fails when an expected include is not found exactly once, so a JUCE update has to look at it again.
+- **Why:** no JUCE option leaves the code out, and linker settings are no proof. The plugin uses none of it.
+- **Revert:** remove the include in `cmake/Dependencies.cmake`.
+
+## D-523 The binary check runs from ctest (P5-PRV-001)
+- **Decision:** `no_network_binaries` runs `scripts/check_no_network.py --binary` on the VST3, the Standalone and the probe in every plugin build, next to `plugin_probe` (D-464).
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

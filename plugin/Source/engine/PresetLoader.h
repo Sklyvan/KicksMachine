@@ -1,0 +1,113 @@
+#pragma once
+// Atomic preset loads around KickEngine (feature P5-PRE-001, D-481, D-520).
+//
+// A preset reaches the engine in two halves: a snapshot (internal parameters, macros) through
+// KickEngine::publish(), and one host value per automatable parameter, which the host gets one by one.
+// A note between the two would play a mix. PresetLoader sits between the glue and
+// KickEngine::processBlock() and picks the host values that belong to the snapshot the engine holds, so
+// every note plays the complete old state or the complete new one. A sounding kick is never changed.
+//
+// Which host value counts. From the block that takes a load on, each parameter has the preset's value
+// until its host value differs from the one it had when load() was called (the write arrived, or
+// automation moved it) or until hostValuesWritten(); from then on the host rules again.
+//
+// The race. The engine takes a published snapshot inside processBlock(), so the audio thread cannot see
+// beforehand whether it will. load() therefore announces itself and waits for the running block to end:
+//  - a block that starts without an announced load cannot meet a new snapshot, and is passed on whole;
+//  - a block that starts while a load is being handed over (microseconds) starts its notes one by one in
+//    zero-length calls, looks at effectiveValues() and, if the engine's state is not a complete one,
+//    starts the note again with the other host values. The voice drops a kick that has not sounded yet
+//    (P5-PLG-002 row 3), so only the last start is heard. At most five per note.
+//
+// Threads: load() and hostValuesWritten() off the audio thread, from any thread (a mutex the audio thread
+// never takes). processBlock() on the audio thread: no allocation, lock or I/O. KickEngine::publish()
+// must not be called next to a PresetLoader.
+
+#include "dsp/Realtime.h"
+#include "engine/KickEngine.h"
+#include "engine/Macros.h"
+#include "engine/ParamValues.h"
+#include "engine/Preset.h"
+#include "engine/TripleBuffer.h"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+
+namespace km::engine {
+
+class PresetLoader {
+public:
+    /// The engine must outlive the loader.
+    explicit PresetLoader(KickEngine& engine);
+
+    /// Hands over a preset. Its automatable values must be on their display step (Session::planFor), as the
+    /// host's are. hostValuesNow: the host's plain values at this moment, in hostParams() order. Then
+    /// write the host parameters and call hostValuesWritten(). Waits for the running block to end;
+    /// false, with nothing changed, when that takes over a second.
+    bool load(const EngineSnapshot& snapshot, const float* hostValuesNow);
+    /// The host parameters now hold the values of the last load.
+    void hostValuesWritten() noexcept;
+
+    /// KickEngine::processBlock() with the host values that belong to the engine's snapshot. hostValues
+    /// may be nullptr only before the first load.
+    void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                      const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
+
+    /// Notes that no complete state was found for: always 0 (diagnostic, audio thread).
+    [[nodiscard]] std::uint64_t unresolvedNotes() const noexcept { return unresolved_; }
+
+private:
+    using HostArray = std::array<float, kMaxAutomatable>;
+
+    /// The part of a load that decides the sound.
+    struct State {
+        std::uint64_t generation = 0; ///< 0: the engine's own defaults
+        ParamValues values;
+        MacroSet macros;
+        HostArray hostBefore{}; ///< the host values when it was loaded
+    };
+    /// The engine can hold the newest load or, while that one is on its way, the one before.
+    struct Loads {
+        State previous, newest;
+    };
+
+    /// Host values for a load that is not held yet, as from its first block.
+    void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;
+    void hold(const State& state) noexcept KM_REALTIME;
+    /// Host values of the held state in this block; drops the latches the host has overtaken.
+    const float* heldHostValues(const float* hostValues) noexcept KM_REALTIME;
+    [[nodiscard]] bool engineHas(const State& state, const HostArray& host) noexcept KM_REALTIME;
+    void processDuringLoad(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                           const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
+    void startNotes(float* at, const float* hostValues, double bpm, const MidiEvent* events,
+                    std::size_t numEvents) noexcept KM_REALTIME;
+
+    KickEngine& engine_;
+    std::array<std::size_t, kMaxAutomatable> hostIndex_{}; ///< registry index of each host slot
+    std::size_t hostCount_ = 0;
+
+    // Shared.
+    std::atomic<std::uint64_t> blocks_{0};   ///< odd while processBlock() runs
+    std::atomic<bool> loading_{false};       ///< a load is being handed over
+    std::atomic<std::uint64_t> written_{0};  ///< generation whose host values are all written
+    TripleBuffer<Loads> loads_;              ///< published before the engine's snapshot
+
+    // Loading side, under mutex_.
+    std::mutex mutex_;
+    State lastLoad_;
+
+    // Audio thread.
+    State held_;                      ///< what the engine plays
+    std::array<bool, kMaxAutomatable> latched_{}; ///< the preset's value counts, not the host's
+    bool anyLatched_ = false;
+    std::uint64_t writtenSeen_ = 0;   ///< written_ at the end of the last block: this block's values are newer
+    HostArray heldHost_{}, tryHost_{};
+    ParamValues base_, expected_;     ///< scratch of engineHas()
+    std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock> notes_{};
+    std::uint64_t unresolved_ = 0;
+};
+
+} // namespace km::engine
