@@ -1,0 +1,181 @@
+#include "engine/PresetLoader.h"
+
+#include "engine/HostParams.h"
+
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
+namespace km::engine {
+
+PresetLoader::PresetLoader(KickEngine& engine) : engine_(engine) {
+    const auto list = hostParams();
+    hostCount_ = std::min(list.size(), hostIndex_.size());
+    for (std::size_t i = 0; i < hostCount_; ++i) hostIndex_[i] = list[i].index;
+}
+
+// ---- Loading side ----
+
+bool PresetLoader::load(const EngineSnapshot& snapshot, const float* hostValuesNow) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    // Sequentially consistent on both sides: either this thread sees the running block and waits for its
+    // end, or that block sees the announcement.
+    loading_.store(true, std::memory_order_seq_cst);
+    const std::uint64_t running = blocks_.load(std::memory_order_seq_cst);
+    if (running % 2 == 1) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (blocks_.load(std::memory_order_seq_cst) == running) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                loading_.store(false, std::memory_order_seq_cst);
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    }
+    Loads& loads = loads_.writeBuffer();
+    loads.previous = lastLoad_;
+    ++lastLoad_.generation;
+    lastLoad_.values = snapshot.values;
+    lastLoad_.macros = snapshot.macros;
+    std::copy_n(hostValuesNow, hostCount_, lastLoad_.hostBefore.begin());
+    loads.newest = lastLoad_;
+    loads_.publish(); // first: whoever finds the snapshot in the engine finds this too
+    engine_.publish(snapshot);
+    published_.store(lastLoad_.generation, std::memory_order_seq_cst);
+    loading_.store(false, std::memory_order_seq_cst);
+    return true;
+}
+
+void PresetLoader::hostValuesWritten() noexcept {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    written_.store(lastLoad_.generation, std::memory_order_release);
+}
+
+// ---- Audio thread ----
+
+void PresetLoader::firstHostValues(const State& state, const float* hostValues,
+                                   HostArray& out) const noexcept KM_REALTIME {
+    const bool written = writtenSeen_ >= state.generation;
+    for (std::size_t i = 0; i < hostCount_; ++i) {
+        const bool moved = hostValues[i] != state.hostBefore[i];
+        out[i] = written || moved ? hostValues[i] : state.values.at(hostIndex_[i]);
+    }
+}
+
+void PresetLoader::hold(const State& state) noexcept KM_REALTIME {
+    held_ = state;
+    latched_.fill(true);
+    anyLatched_ = true; // heldHostValues() drops what the host already overtook
+}
+
+const float* PresetLoader::heldHostValues(const float* hostValues) noexcept KM_REALTIME {
+    if (anyLatched_ && writtenSeen_ >= held_.generation) anyLatched_ = false;
+    if (!anyLatched_) return hostValues;
+    bool any = false;
+    for (std::size_t i = 0; i < hostCount_; ++i) {
+        latched_[i] = latched_[i] && hostValues[i] == held_.hostBefore[i];
+        heldHost_[i] = latched_[i] ? held_.values.at(hostIndex_[i]) : hostValues[i];
+        any = any || latched_[i];
+    }
+    anyLatched_ = any;
+    return heldHost_.data();
+}
+
+bool PresetLoader::engineHas(const State& state, const HostArray& host) noexcept KM_REALTIME {
+    base_ = state.values;
+    for (std::size_t i = 0; i < hostCount_; ++i) base_.setAt(hostIndex_[i], host[i]);
+    applyMacros(state.macros, base_, expected_);
+    return engine_.effectiveValues() == expected_;
+}
+
+void PresetLoader::startNotes(float* at, const float* hostValues, double bpm, const MidiEvent* events,
+                              std::size_t numEvents) noexcept KM_REALTIME {
+    const float* host = heldHostValues(hostValues);
+    std::copy_n(host, hostCount_, tryHost_.begin());
+    engine_.processBlock(at, 0, tryHost_.data(), bpm, events, numEvents);
+    if (engineHas(held_, tryHost_)) return;
+    // The engine has taken a newer load, so its State is readable by now. It holds the newest one, or the
+    // one before while the newest is on its way; that one can still arrive between two starts.
+    for (int round = 0; round < 2; ++round) {
+        loads_.acquire();
+        const Loads& loads = loads_.readBuffer();
+        for (const State* state : {&loads.previous, &loads.newest}) {
+            if (state->generation <= held_.generation) continue;
+            firstHostValues(*state, hostValues, tryHost_);
+            engine_.processBlock(at, 0, tryHost_.data(), bpm, events, numEvents);
+            if (!engineHas(*state, tryHost_)) continue;
+            hold(*state);
+            return;
+        }
+    }
+    ++unresolved_;
+}
+
+void PresetLoader::processDuringLoad(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                                     const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+    // The block's note-ons in offset order, as KickEngine sorts them.
+    const std::int64_t last = numSamples > 0 ? static_cast<std::int64_t>(numSamples) - 1 : 0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < numEvents && count < notes_.size(); ++i) {
+        MidiEvent e = events[i];
+        if ((e.status & 0xF0u) != 0x90u || e.data1 > 127 || e.data2 == 0 || e.data2 > 127) continue;
+        e.offset = static_cast<std::int32_t>(std::clamp<std::int64_t>(e.offset, 0, last));
+        std::size_t at = count++;
+        for (; at > 0 && notes_[at - 1].offset > e.offset; --at) notes_[at] = notes_[at - 1];
+        notes_[at] = e;
+    }
+    // A load that finished since the last block is certainly in the engine. It has to be held before the
+    // notes start: the load on its way may bring the snapshot of the old held state back, and engineHas()
+    // would then find that state with the host values of the load in between. No further load gets past
+    // the wait in load() while this block runs, so the generation is one of the two here.
+    if (const std::uint64_t published = published_.load(std::memory_order_seq_cst); published > held_.generation) {
+        loads_.acquire();
+        const Loads& loads = loads_.readBuffer();
+        hold(loads.newest.generation == published ? loads.newest : loads.previous);
+    }
+    std::size_t pos = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto offset = static_cast<std::size_t>(notes_[i].offset);
+        if (i + 1 < count && notes_[i + 1].offset == notes_[i].offset) continue; // only the last is heard
+        // What sounds already does not depend on the values.
+        if (offset > pos) engine_.processBlock(mono + pos, offset - pos, heldHostValues(hostValues), bpm, nullptr, 0);
+        pos = offset;
+        MidiEvent note = notes_[i];
+        note.offset = 0;
+        startNotes(mono + pos, hostValues, bpm, &note, 1);
+    }
+    engine_.processBlock(mono + pos, numSamples - pos, heldHostValues(hostValues), bpm, nullptr, 0);
+}
+
+void PresetLoader::beginBlock() noexcept KM_REALTIME {
+    if (begun_) return;
+    begun_ = true;
+    blocks_.fetch_add(1, std::memory_order_seq_cst); // odd: a load() from here on waits
+    writtenSeen_ = written_.load(std::memory_order_acquire);
+}
+
+void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                                const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+    if (!begun_) blocks_.fetch_add(1, std::memory_order_seq_cst); // these values are older: writtenSeen_ stays
+    const bool loading = loading_.load(std::memory_order_seq_cst);
+    // An engine that is not prepared (latency 0) takes no snapshot and starts no note.
+    if (loading && hostValues != nullptr && engine_.latencySamples() > 0) {
+        processDuringLoad(mono, numSamples, hostValues, bpm, events, numEvents);
+    } else {
+        // No load can start in this block, and the snapshot of a finished one is already waiting in the
+        // engine: this call takes both.
+        if (hostValues != nullptr) {
+            if (!loading) {
+                loads_.acquire();
+                if (loads_.readBuffer().newest.generation > held_.generation) hold(loads_.readBuffer().newest);
+            }
+            hostValues = heldHostValues(hostValues);
+        }
+        engine_.processBlock(mono, numSamples, hostValues, bpm, events, numEvents);
+    }
+    writtenSeen_ = written_.load(std::memory_order_acquire);
+    begun_ = false;
+    blocks_.fetch_add(1, std::memory_order_seq_cst);
+}
+
+} // namespace km::engine

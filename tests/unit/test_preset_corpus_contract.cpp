@@ -7,8 +7,12 @@
 // P3-PRE-001: "Load, save, load yields byte-identical canonical JSON" for every corpus file.
 // P3-PAR-003: "Each style preset family declares macros; count between 4 and 8" and "Moving a macro
 // changes at least one underlying parameter monotonically" for every shipped style preset.
+// P5-PAR-004 (D-526): every named macro of a shipped preset is heard, and its whole range is usable.
 
 #include "PresetCorpus.h"
+#include "RenderHelpers.h"
+#include "RenderInvariants.h"
+#include "TestUtils.h"
 
 #include "engine/Json.h"
 #include "engine/Macros.h"
@@ -17,10 +21,17 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace km::engine;
 
@@ -36,6 +47,52 @@ std::size_t pluginPresetCount() {
     std::size_t n = 0;
     for (const auto& e : km::test::corpus()) n += e.fixture ? 0 : 1;
     return n;
+}
+
+constexpr double kRate = 48000.0;
+
+/// The delivered kick of a preset at F#1 and 150 BPM with one knob moved.
+std::vector<float> renderKnob(const Preset& p, std::size_t macro, float knob) {
+    ParamValues in = p.values;
+    in.set(pid::macro(static_cast<std::uint32_t>(macro)), knob);
+    ParamValues out;
+    applyMacros(p.macros, in, out);
+    const auto d = km::test::renderReference(out, 30, 127, 150.0, kRate, true);
+    REQUIRE(d.ok);
+    return d.x;
+}
+
+/// Energy per sixth-octave band from 30 Hz to 14 kHz.
+std::array<double, 54> bandEnergies(const std::vector<float>& x) {
+    constexpr std::size_t kSize = 1u << 17;
+    REQUIRE(x.size() <= kSize);
+    std::vector<std::complex<double>> a(kSize);
+    for (std::size_t i = 0; i < x.size(); ++i) a[i] = static_cast<double>(x[i]);
+    km::test::fftInPlace(a);
+    std::array<double, 54> bands{};
+    for (std::size_t k = 1; k < kSize / 2; ++k) {
+        const double f = static_cast<double>(k) * kRate / static_cast<double>(kSize);
+        const double b = std::floor(6.0 * std::log2(f / 30.0) + 0.5);
+        if (b >= 0.0 && b < 54.0) bands[static_cast<std::size_t>(b)] += std::norm(a[k]);
+    }
+    return bands;
+}
+
+/// RMS over the bands of the level change in dB. Bands more than 40 dB under the loudest are left out:
+/// a change nobody hears there must not count. A NaN in either sound gives NaN.
+double audibleChangeDb(const std::vector<float>& x, const std::vector<float>& y) {
+    const auto a = bandEnergies(x), b = bandEnergies(y);
+    double loudest = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) loudest = std::max({loudest, a[i], b[i]});
+    double sum = 0.0;
+    int n = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::max(a[i], b[i]) < loudest * 1e-4) continue;
+        const double d = 10.0 * std::log10((b[i] + 1e-12) / (a[i] + 1e-12));
+        sum += d * d;
+        ++n;
+    }
+    return std::sqrt(sum / n);
 }
 } // namespace
 
@@ -119,5 +176,65 @@ TEST_CASE("moving a shipped preset's macro changes at least one parameter monoto
             CHECK(moved);
             CHECK(monotonic);
         }
+    }
+}
+
+TEST_CASE("every named macro of a shipped preset is heard between 0 and 1", "[p5-par-004][macros][corpus]") {
+    // The quietest good macro, Boost of euphoric_01, reads about 0.76 dB. The two of zaag_01 that nobody
+    // could hear (D-526) read 0.17 and 0.02 dB.
+    constexpr double kAudibleDb = 0.4;
+    for (const auto& e : km::test::corpus()) {
+        if (e.fixture) continue;
+        for (std::size_t m = 0; m < e.preset.macros.count; ++m) {
+            const double change = audibleChangeDb(renderKnob(e.preset, m, 0.0f), renderKnob(e.preset, m, 1.0f));
+            INFO(e.name << " macro " << e.preset.macros.macros[m].name() << ": " << change << " dB");
+            CHECK(change >= kAudibleDb); // false for NaN
+        }
+    }
+}
+
+TEST_CASE("the audibility meter can fail (controls)", "[p5-par-004][macros][corpus]") {
+    const auto x = km::test::sine(1000.0, kRate, 24000, 0.5);
+    CHECK(audibleChangeDb(x, x) == 0.0);
+    auto louder = x;
+    for (auto& v : louder) v *= 2.0f;
+    CHECK(std::abs(audibleChangeDb(x, louder) - 6.02) < 0.05);
+    auto broken = x;
+    broken[100] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(audibleChangeDb(x, broken) >= 0.4);
+    CHECK_FALSE(audibleChangeDb(broken, broken) >= 0.4);
+}
+
+TEST_CASE("a shipped preset's macros are usable over their whole range", "[p5-par-004][macros][corpus]") {
+    for (const auto& e : km::test::corpus()) {
+        if (e.fixture) continue;
+        for (std::size_t m = 0; m < e.preset.macros.count; ++m)
+            for (const float knob : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+                const auto x = renderKnob(e.preset, m, knob);
+                const double level = km::test::inv::rmsDb(x), dc = km::test::inv::dcAfter100ms(x, kRate);
+                const double peak = km::test::truePeakDb4x(x, kRate);
+                INFO(e.name << " macro " << e.preset.macros.macros[m].name() << " at " << knob << ": rms " << level
+                            << " dBFS, true peak " << peak << " dBTP, dc " << dc);
+                CHECK(km::test::inv::allFinite(x));
+                CHECK(level > -30.0);
+                CHECK(peak <= -0.1 + 1e-3); // the ceiling every reference render is delivered under
+                CHECK(dc < km::test::inv::kDcLimit);
+            }
+    }
+}
+
+TEST_CASE("a shipped preset's macros stand where its parameters are", "[p5-par-004][macros][corpus]") {
+    // The file holds both the knob and the parameter it sets. They must say the same, or the preset
+    // sounds different from the values written in it.
+    for (const auto& e : km::test::corpus()) {
+        if (e.fixture) continue;
+        for (std::size_t m = 0; m < e.preset.macros.count; ++m)
+            for (std::size_t t = 0; t < e.preset.macros.macros[m].targetCount; ++t) {
+                const auto id = e.preset.macros.macros[m].targets[t].param;
+                const float written = e.preset.values.get(id), mapped = e.effective.get(id);
+                INFO(e.name << " macro " << e.preset.macros.macros[m].name() << " target " << t << ": " << written
+                            << " in the file, " << mapped << " from the knob");
+                CHECK(std::abs(mapped - written) <= 1e-5f * std::max(1.0f, std::abs(written)));
+            }
     }
 }

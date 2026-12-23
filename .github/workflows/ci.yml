@@ -151,6 +151,8 @@ jobs:
         run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
       - name: pluginval (strictness 10)
         # The explicit bash shell sets pipefail, so a pluginval failure survives the tee.
+        # The GUI tests run on both systems (the plugin has a real editor). The hosted macOS images
+        # log the runner user into a desktop session (actions/runner-images, configure-autologin.sh).
         shell: bash
         run: |
           mkdir -p plugin-checks
@@ -163,7 +165,7 @@ jobs:
             Windows) 7z x -y pv.zip > /dev/null ;;
             *) unzip -q -o pv.zip ;;
           esac
-          "$bin" --strictness-level 10 --validate-in-process --skip-gui-tests --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
+          "$bin" --strictness-level 10 --validate-in-process --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
       - name: Plugin probe, parameter list (P5-PAR-001 row 1, P5-PLG-001 row 9)
         shell: bash
         run: |
@@ -184,6 +186,25 @@ jobs:
           "$probe" --state-roundtrip > plugin-checks/state.json
           python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
             --state plugin-checks/state.json | tee plugin-checks/state-check.txt
+      - name: No network code in the built binaries (P5-PRV-001)
+        shell: bash
+        env:
+          VST3: ${{ steps.vst3.outputs.path }}
+        # Fails also when the system's own curl passes the check (--control) or dumpbin is missing.
+        run: |
+          app=build/plugin/KicksMachine_artefacts/Release/Standalone/KicksMachine
+          probe=build/plugin/probe/km_plugin_probe
+          if [ "$RUNNER_OS" = Windows ]; then
+            app="$app.exe"; probe="$probe.exe"; tool=(--tool dumpbin)
+          else
+            app="$app.app"; tool=()
+          fi
+          code=0
+          python scripts/check_no_network.py --binary "$VST3" "$app" "$probe" --control "${tool[@]}" \
+            | tee no-network.txt || code=$?
+          { echo "### Imported libraries and network check"; echo '```'; cat no-network.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - name: Upload VST3
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

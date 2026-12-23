@@ -1,18 +1,30 @@
-// km_plugin_probe (D-424): the plugin's processor, headless and without an editor, as JSON on stdout.
+// km_plugin_probe (D-424): the plugin's processor, headless, as JSON on stdout.
 //   --params            parameter IDs, latency, bus layouts and 100 blocks through the real glue
 //   --state-roundtrip   save, randomise, restore, and states a host should never send
-// scripts/check_plugin_probe.py compares the output with the parameter schema. Exit code 1 when the
-// glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
+//   --presets           every bundled preset through loadPreset(), and the host tempo (P5-PRE-001)
+//   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
+//   --screenshot FILE   a PNG of the editor for people; alone or after --editor
+// scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
+// code 1 when the glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
 
+#include "AllocCounter.h"
+#include "Sha256.h"
+#include "engine/BundledPresets.h"
+#include "engine/ParamRegistry.h"
 #include "plugin/PluginProcessor.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -25,34 +37,27 @@ constexpr int kBlocks = 100;
 using Values = std::vector<float>;
 
 struct FixedTempo final : juce::AudioPlayHead {
+    explicit FixedTempo(double tempo = 150.0) : bpm(tempo) {}
     juce::Optional<PositionInfo> getPosition() const override {
         PositionInfo info;
-        info.setBpm(150.0);
+        info.setBpm(bpm);
         return info;
     }
+    double bpm;
 };
 
 /// Plain values by parameter ID.
 using Knobs = std::vector<std::pair<const char*, float>>;
 
-/// total samples of one kick through a fresh processor, blocks of `block` samples, note at `noteAt`.
-/// Throws when the channels differ or a sample is not finite.
-Values renderKick(int total, int block, int noteAt, int velocity, bool tempo, int channel = 1, const Knobs& knobs = {}) {
-    // On the heap everywhere: the processor is about 860 KB, too big for the 1 MB stack Windows gives.
-    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
-    KicksMachineProcessor& processor = *processorOwner;
-    for (const auto& [id, plain] : knobs) {
-        juce::RangedAudioParameter* parameter = nullptr;
-        for (auto* p : processor.getParameters())
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p); ranged != nullptr && ranged->paramID == id)
-                parameter = ranged;
-        if (parameter == nullptr) throw std::runtime_error(std::string("no such parameter: ") + id);
-        parameter->setValueNotifyingHost(parameter->convertTo0to1(plain));
-    }
-    FixedTempo head;
-    if (tempo) processor.setPlayHead(&head);
+void prepare(KicksMachineProcessor& processor) {
     processor.setRateAndBufferSizeDetails(kSampleRate, kBlock);
     processor.prepareToPlay(kSampleRate, kBlock);
+}
+
+/// total samples of one kick through a prepared processor, blocks of `block` samples, note at `noteAt`.
+/// Throws when the channels differ or a sample is not finite.
+Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock, int noteAt = 0, int velocity = 127,
+                int channel = 1) {
     Values out;
     juce::AudioBuffer<float> buffer(2, block);
     for (int at = 0; at < total; at += block) {
@@ -67,6 +72,26 @@ Values renderKick(int total, int block, int noteAt, int velocity, bool tempo, in
             out.push_back(left);
         }
     }
+    return out;
+}
+
+/// playKick() on a fresh processor.
+Values renderKick(int total, int block, int noteAt, int velocity, bool tempo, int channel = 1, const Knobs& knobs = {}) {
+    // On the heap everywhere: the processor is about 860 KB, too big for the 1 MB stack Windows gives.
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
+    for (const auto& [id, plain] : knobs) {
+        juce::RangedAudioParameter* parameter = nullptr;
+        for (auto* p : processor.getParameters())
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p); ranged != nullptr && ranged->paramID == id)
+                parameter = ranged;
+        if (parameter == nullptr) throw std::runtime_error(std::string("no such parameter: ") + id);
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(plain));
+    }
+    FixedTempo head;
+    if (tempo) processor.setPlayHead(&head);
+    prepare(processor);
+    Values out = playKick(processor, total, block, noteAt, velocity, channel);
     processor.setPlayHead(nullptr);
     return out;
 }
@@ -191,14 +216,31 @@ void randomise(KicksMachineProcessor& p, juce::Random& random) {
     for (auto* parameter : p.getParameters()) parameter->setValueNotifyingHost(random.nextFloat());
 }
 
+/// Of normalised values; 1, the largest there is, for lists of different lengths and for a value that is
+/// not finite (std::max alone would pass over a NaN).
 double largestError(const Values& a, const Values& b) {
-    double e = a.size() == b.size() ? 0.0 : 1.0;
-    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i)
-        e = std::max(e, std::abs(static_cast<double>(a[i]) - static_cast<double>(b[i])));
+    if (a.size() != b.size()) return 1.0;
+    double e = 0.0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const double d = std::abs(static_cast<double>(a[i]) - static_cast<double>(b[i]));
+        if (!std::isfinite(d)) return 1.0;
+        e = std::max(e, d);
+    }
     return e;
 }
 
+/// The comparison every check below rests on can fail, wherever the bad value stands.
+void checkLargestError() {
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    const Values good{0.0f, 0.5f, 1.0f};
+    for (const Values& bad : {Values{nan, 0.5f, 1.0f}, Values{0.0f, nan, 1.0f}, Values{0.0f, 0.5f, inf}, Values{0.0f, 0.5f}})
+        if (!(largestError(good, bad) > 0.5) || !(largestError(bad, good) > 0.5))
+            throw std::runtime_error("the probe's comparison passes over a bad value");
+    if (largestError(good, good) > 0.0) throw std::runtime_error("the probe's comparison finds a difference in equal lists");
+}
+
 int runStateRoundtrip() {
+    checkLargestError();
     juce::Random random(20261222);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
@@ -288,18 +330,476 @@ int runStateRoundtrip() {
     return 0;
 }
 
+// ---- Presets ----
+
+const km::engine::PresetEntry& entryOf(std::string_view id) {
+    const auto* entry = KicksMachineProcessor::catalogue().find(id);
+    if (entry == nullptr) throw std::runtime_error("no such preset: " + std::string(id));
+    return *entry;
+}
+
+/// Largest normalised distance of the host parameters from a preset's own values on their display step.
+double hostError(const KicksMachineProcessor& processor, const km::engine::PresetEntry& entry) {
+    Values want;
+    for (const auto& p : km::engine::hostParams()) {
+        const auto& spec = km::engine::ParamRegistry::instance()[p.index];
+        want.push_back(km::engine::hostToNormalised(p, km::engine::quantise(spec, entry.preset.values.at(p.index))));
+    }
+    return largestError(valuesOf(processor), want);
+}
+
+juce::StringArray idsOf(const KicksMachineProcessor& processor) {
+    juce::StringArray ids;
+    for (const auto* p : processor.getParameters())
+        if (const auto* withId = dynamic_cast<const juce::AudioProcessorParameterWithID*>(p)) ids.add(withId->paramID);
+    return ids;
+}
+
+/// Samples until a kick has died away to nothing, at a host tempo.
+int kickLength(std::string_view preset, double bpm) {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    if (!processor->loadPreset(preset)) throw std::runtime_error("the tempo preset does not load");
+    FixedTempo head(bpm);
+    processor->setPlayHead(&head);
+    prepare(*processor);
+    const Values kick = playKick(*processor, 10 * static_cast<int>(kSampleRate));
+    processor->setPlayHead(nullptr);
+    const auto last = std::find_if(kick.rbegin(), kick.rend(), [](float x) { return !juce::exactlyEqual(x, 0.0f); });
+    if (last == kick.rend() || last == kick.rbegin()) throw std::runtime_error("the tempo kick is silent or does not end");
+    return static_cast<int>(std::distance(last, kick.rend()));
+}
+
+/// A preset whose tail length counts in beats.
+std::string beatPreset() {
+    const auto& registry = km::engine::ParamRegistry::instance();
+    const auto index = registry.indexOf("tail.lengthMode");
+    if (index)
+        for (const auto& entry : KicksMachineProcessor::catalogue().entries())
+            if (registry[*index].choices.at(static_cast<std::size_t>(entry.preset.values.at(*index))) == "beats") return entry.id;
+    throw std::runtime_error("no bundled preset has tail.lengthMode in beats");
+}
+
+/// The first kick after a preset load was undone, with or without blocks between the load and the undo.
+Values kickAfterUndo(bool blocksInBetween) {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    prepare(*processor);
+    processor->loadPreset("raw_01");
+    playKick(*processor, kBlock, kBlock, kBlock); // no note yet
+    juce::MemoryBlock state;
+    processor->getStateInformation(state);
+    processor->loadPreset("zaag_01");
+    if (blocksInBetween) playKick(*processor, 4 * kBlock, kBlock, 4 * kBlock);
+    processor->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    return playKick(*processor, static_cast<int>(kSampleRate));
+}
+
+/// Follows one parameter: a host records a change only when it lies inside a gesture.
+struct GestureWatch final : juce::AudioProcessorParameter::Listener {
+    void parameterValueChanged(int, float) override { ++(open ? inside : outside); }
+    void parameterGestureChanged(int, bool starting) override {
+        balanced = balanced && open != starting;
+        open = starting;
+        gestures += starting ? 1 : 0;
+    }
+    bool open = false, balanced = true;
+    int inside = 0, outside = 0, gestures = 0;
+};
+
+/// A load changes each host parameter in one gesture of its own and leaves the others alone (D-521).
+void checkLoadGestures() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    const auto& parameters = processor->getParameters();
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        std::vector<GestureWatch> watches(static_cast<std::size_t>(parameters.size()));
+        const Values before = valuesOf(*processor);
+        for (int i = 0; i < parameters.size(); ++i) parameters[i]->addListener(&watches[static_cast<std::size_t>(i)]);
+        const bool loaded = processor->loadPreset(entry.id);
+        for (int i = 0; i < parameters.size(); ++i) parameters[i]->removeListener(&watches[static_cast<std::size_t>(i)]);
+        const Values after = valuesOf(*processor);
+        bool right = loaded;
+        int changed = 0;
+        for (std::size_t i = 0; i < watches.size(); ++i) {
+            const auto& w = watches[i];
+            const int want = juce::exactlyEqual(before[i], after[i]) ? 0 : 1;
+            changed += want;
+            right = right && w.balanced && !w.open && w.outside == 0 && w.inside == want && w.gestures == want;
+        }
+        // Init comes first and finds its own values.
+        if (!right || (changed == 0) != (entry.id == km::engine::kInitPresetId))
+            throw std::runtime_error("a load does not write the host parameters in gestures: " + entry.id);
+    }
+}
+
+/// Restoring a state keeps the loaded preset: its name, its internal parameters and its macros (D-525).
+void checkRestoreKeepsPreset() {
+    constexpr int kHit = static_cast<int>(kSampleRate);
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    prepare(*processor);
+    if (!processor->loadPreset("zaag_01")) throw std::runtime_error("the preset to keep does not load");
+    const Values hit = playKick(*processor, kHit);
+    juce::MemoryBlock state;
+    processor->getStateInformation(state);
+    processor->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    if (processor->session().current().id != "zaag_01") throw std::runtime_error("a state restore changes the current preset");
+    if (playKick(*processor, kHit) != hit) throw std::runtime_error("a state restore drops the loaded preset's snapshot");
+    // The same state without the preset sounds different, or the line above proves nothing.
+    const auto fresh = std::make_unique<KicksMachineProcessor>();
+    prepare(*fresh);
+    fresh->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    if (fresh->session().current().id != km::engine::kInitPresetId || playKick(*fresh, kHit) == hit)
+        throw std::runtime_error("the restore check cannot tell the preset from Init");
+}
+
+int runPresets() {
+    checkLoadGestures();
+    checkRestoreKeepsPreset();
+    juce::Random random(20261223);
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
+    prepare(processor);
+    const juce::StringArray idsBefore = idsOf(processor);
+    juce::Array<juce::var> list;
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        randomise(processor, random);
+        if (!processor.loadPreset(entry.id) || processor.session().current().id != entry.id)
+            throw std::runtime_error("a listed preset does not load: " + entry.id);
+        const double error = hostError(processor, entry);
+        if (entry.id == km::engine::kInitPresetId) {
+            if (!(error <= 1e-6)) throw std::runtime_error("init does not give the defaults");
+            list.add(object({{"id", juce::String(entry.id)}, {"sha256", ""}}));
+            continue;
+        }
+        const auto bundled = km::engine::bundledPresets();
+        const auto bytes = std::find_if(bundled.begin(), bundled.end(), [&](const auto& b) { return b.id == entry.id; });
+        list.add(object({{"id", juce::String(entry.id)},
+                         {"sha256", juce::String(km::test::sha256Hex(bytes->json.data(), bytes->json.size()))},
+                         {"maxHostError", error},
+                         {"unverified", entry.unverified}}));
+    }
+
+    if (kickAfterUndo(false) != kickAfterUndo(true))
+        throw std::runtime_error("a load undone while the host is stopped still plays in the first block (beginBlock)");
+
+    randomise(processor, random);
+    const Values before = valuesOf(processor);
+    const std::string current = processor.session().current().id;
+    bool ignored = true;
+    for (const char* id : {"no_such_preset", "", "../zaag_01", "ZAAG_01"})
+        ignored = !processor.loadPreset(id) && valuesOf(processor) == before && processor.session().current().id == current && ignored;
+
+    const std::string tempoPreset = beatPreset();
+    std::cout << juce::JSON::toString(
+                     object({{"mode", "presets"},
+                             {"presets", list},
+                             {"rejected", static_cast<int>(KicksMachineProcessor::catalogue().rejected())},
+                             {"parameterCountAfterLoads", processor.getParameters().size()},
+                             {"parameterIdsUnchanged", idsOf(processor) == idsBefore},
+                             {"tempo", object({{"preset", juce::String(tempoPreset)},
+                                               {"samplesAt90", kickLength(tempoPreset, 90.0)},
+                                               {"samplesAt150", kickLength(tempoPreset, 150.0)}})},
+                             {"unknownPresetIgnored", ignored}}))
+              << "\n";
+    return 0;
+}
+
+// ---- Editor ----
+
+constexpr const char* kMacroPreset = "zaag_01";
+
+template <typename Visit> void visitAll(juce::Component& root, const Visit& visit) {
+    for (auto* child : root.getChildren()) {
+        visit(*child);
+        visitAll(*child, visit);
+    }
+}
+
+template <typename T> T& control(juce::Component& root, const juce::String& id) {
+    T* found = nullptr;
+    visitAll(root, [&](juce::Component& c) {
+        if (auto* match = dynamic_cast<T*>(&c); match != nullptr && c.getComponentID() == id) found = match;
+    });
+    if (found == nullptr) throw std::runtime_error("the editor has no " + id.toStdString());
+    return *found;
+}
+
+/// Closes the editor as a host does.
+struct CloseEditor {
+    void operator()(juce::AudioProcessorEditor* editor) const {
+        editor->processor.editorBeingDeleted(editor);
+        delete editor;
+    }
+};
+using Editor = std::unique_ptr<juce::AudioProcessorEditor, CloseEditor>;
+
+Editor openEditor(KicksMachineProcessor& processor) {
+    Editor editor(processor.createEditorAndMakeActive());
+    if (editor == nullptr) throw std::runtime_error("no editor");
+    return editor;
+}
+
+bool isControl(const juce::Component& c) {
+    return dynamic_cast<const juce::ComboBox*>(&c) != nullptr || dynamic_cast<const juce::Slider*>(&c) != nullptr ||
+           dynamic_cast<const juce::Button*>(&c) != nullptr;
+}
+
+juce::String labelOf(juce::Component& editor, const juce::Component& owner) {
+    juce::String label;
+    visitAll(editor, [&](juce::Component& c) {
+        if (auto* l = dynamic_cast<juce::Label*>(&c); l != nullptr && l->getAttachedComponent() == &owner) label = l->getText();
+    });
+    return label;
+}
+
+/// Presses the left button in the middle of a knob, drags it up or down and lets go.
+void dragKnob(juce::Slider& knob, float distance) {
+    const auto start = knob.getLocalBounds().getCentre().toFloat();
+    const auto now = juce::Time::getCurrentTime();
+    auto event = [&](float dy) {
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), start.translated(0.0f, dy),
+                                juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &knob, &knob, now,
+                                start, now, 1, !juce::exactlyEqual(dy, 0.0f));
+    };
+    knob.mouseDown(event(0.0f));
+    knob.mouseDrag(event(0.5f * distance));
+    knob.mouseDrag(event(distance));
+    knob.mouseUp(event(distance));
+}
+
+struct GestureCount final : juce::AudioProcessorParameter::Listener {
+    void parameterValueChanged(int, float) override {}
+    void parameterGestureChanged(int, bool starting) override { ++(starting ? begun : ended); }
+    int begun = 0, ended = 0;
+};
+
+/// Whether every parameter list entry and macro knob shows what the preset maps.
+bool showsMapping(juce::Component& editor, const km::engine::PresetEntry& entry) {
+    const auto& registry = km::engine::ParamRegistry::instance();
+    const km::engine::MacroSet& macros = entry.preset.macros;
+    std::map<juce::String, juce::Component*> controls;
+    visitAll(control<juce::Viewport>(editor, "paramList"), [&](juce::Component& c) {
+        if (isControl(c)) controls[c.getComponentID()] = &c;
+    });
+    bool right = true;
+    for (const auto& p : km::engine::hostParams()) {
+        juce::String wanted;
+        for (std::size_t m = macros.count; m-- > 0;)
+            for (std::size_t t = 0; t < macros.macros[m].targetCount; ++t)
+                if (macros.macros[m].targets[t].param == registry[p.index].id)
+                    wanted = "macro: " + juce::String(std::string(macros.macros[m].name()));
+        const auto found = controls.find(p.id);
+        if (found == controls.end()) throw std::runtime_error("the list lacks " + p.id);
+        juce::Component& c = *found->second;
+        juce::String shown;
+        for (auto* sibling : c.getParentComponent()->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*>(sibling); l != nullptr && l->getText().startsWith("macro: ")) shown = l->getText();
+        right = right && shown == wanted && c.isEnabled() == wanted.isEmpty();
+    }
+    for (std::size_t m = 0; m < km::engine::kMaxMacros; ++m) {
+        const bool used = m < macros.count;
+        auto& knob = control<juce::Slider>(editor, "macroKnob" + juce::String(m + 1));
+        const juce::String name = used ? juce::String(std::string(macros.macros[m].name())) : juce::String("unused");
+        right = right && knob.isEnabled() == used && labelOf(editor, knob) == juce::String(m + 1) + " " + name;
+    }
+    return right;
+}
+
+/// Every label has room for its text.
+void checkLabelsFit(juce::Component& editor) {
+    visitAll(editor, [](juce::Component& c) {
+        const auto* l = dynamic_cast<juce::Label*>(&c);
+        if (l == nullptr || l->getText().isEmpty()) return;
+        const auto room = l->getBorderSize().subtractedFrom(l->getLocalBounds());
+        const float width = juce::GlyphArrangement::getStringWidth(l->getFont(), l->getText());
+        if (width > static_cast<float>(room.getWidth()) || l->getFont().getHeight() > static_cast<float>(room.getHeight()))
+            throw std::runtime_error("a label is cut off: " + l->getText().toStdString());
+    });
+}
+
+/// Opens and closes the editor while another thread plays.
+struct Cycles {
+    int done = 0;
+    int allocations = 0; ///< of the playing thread, inside processBlock()
+};
+Cycles openAndClose(KicksMachineProcessor& processor, int cycles) {
+    if (!km::test::allocCounterActive()) throw std::runtime_error("this build cannot count allocations");
+    std::atomic<bool> stop{false};
+    std::atomic<int> blocks{0};
+    const long before = km::test::audioThreadAllocations();
+    std::thread audio([&] {
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        while (!stop) {
+            juce::MidiBuffer midi;
+            if (blocks % 50 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), 5);
+            {
+                const km::test::AudioThreadScope scope;
+                processor.processBlock(buffer, midi);
+            }
+            ++blocks;
+        }
+    });
+    const auto entries = KicksMachineProcessor::catalogue().entries();
+    bool fine = true;
+    Cycles result;
+    for (int i = 0; i < cycles; ++i) {
+        const Editor editor = openEditor(processor);
+        const auto& entry = entries[static_cast<std::size_t>(i) % entries.size()];
+        fine = processor.loadPreset(entry.id) && showsMapping(*editor, entry) && fine;
+        if (i % 10 == 0) fine = editor->createComponentSnapshot(editor->getLocalBounds()).isValid() && fine;
+        const int seen = blocks;
+        while (blocks < seen + 2) std::this_thread::yield(); // blocks run in every cycle
+        ++result.done;
+    }
+    stop = true;
+    audio.join();
+    if (!fine) throw std::runtime_error("the editor does not follow a preset loaded while audio runs");
+    result.allocations = static_cast<int>(km::test::audioThreadAllocations() - before);
+    return result;
+}
+
+int runEditor() {
+    constexpr int kHit = 3 * static_cast<int>(kSampleRate);
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
+    prepare(processor);
+    Editor editor = openEditor(processor);
+
+    // The drop-down: what it lists, then every item chosen through it.
+    auto& select = control<juce::ComboBox>(*editor, "presetSelect");
+    juce::Array<juce::var> items;
+    juce::StringArray chosen;
+    double worstError = 0.0;
+    bool selects = true;
+    select.setSelectedItemIndex(select.getNumItems() - 1, juce::sendNotificationSync); // so "Init" is a change too
+    juce::String heading;
+    for (juce::PopupMenu::MenuItemIterator it(*select.getRootMenu()); it.next();) {
+        const auto& item = it.getItem();
+        if (item.isSectionHeader) heading = item.text;
+        if (item.isSectionHeader || item.isSeparator) continue;
+        select.setSelectedId(item.itemID, juce::sendNotificationSync);
+        const auto& current = processor.session().current();
+        const double error = hostError(processor, current);
+        worstError = std::max(worstError, error);
+        selects = selects && error <= 1e-6 && item.text.startsWith(juce::String(current.preset.meta.name)) &&
+                  select.getText() == item.text && chosen.addIfNotAlreadyThere(juce::String(current.id));
+        checkLabelsFit(*editor);
+        items.add(object({{"id", juce::String(current.id)}, {"text", item.text}, {"heading", heading}}));
+    }
+
+    bool topMost = true;
+    const int selectBottom = editor->getLocalArea(&select, select.getLocalBounds()).getBottom();
+    visitAll(*editor, [&](juce::Component& c) {
+        if (&c != &select && isControl(c) && c.findParentComponentOfClass<juce::Viewport>() == nullptr)
+            topMost = topMost && editor->getLocalArea(&c, c.getLocalBounds()).getY() >= selectBottom;
+    });
+    auto& list = control<juce::Viewport>(*editor, "paramList");
+    topMost = topMost && editor->getLocalArea(&list, list.getLocalBounds()).getY() >= selectBottom;
+
+    int paramControls = 0;
+    const juce::StringArray ids = idsOf(processor);
+    visitAll(list, [&](juce::Component& c) { paramControls += isControl(c) && ids.contains(c.getComponentID()) ? 1 : 0; });
+
+    // The macro knobs. A load that does not come from the drop-down has to show as well.
+    if (!processor.loadPreset(km::engine::kInitPresetId) || !showsMapping(*editor, entryOf(km::engine::kInitPresetId)) ||
+        select.getText() != "Init")
+        throw std::runtime_error("the editor does not follow a preset loaded elsewhere");
+    if (!processor.loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
+    const bool mapped = showsMapping(*editor, entryOf(kMacroPreset));
+    juce::Array<juce::var> knobs;
+    juce::StringArray groups;
+    int enabledKnobs = 0;
+    for (int m = 1; m <= 8; ++m) {
+        const juce::String component = "macroKnob" + juce::String(m);
+        auto& knob = control<juce::Slider>(*editor, component);
+        const auto* group = knob.findParentComponentOfClass<juce::GroupComponent>();
+        groups.addIfNotAlreadyThere(group != nullptr ? group->getText() : juce::String());
+        const Values before = valuesOf(processor);
+        const double value = knob.getValue();
+        juce::StringArray moved; // the parameters this knob moves
+        {
+            const juce::Slider::ScopedDragNotification drag(knob);
+            knob.setValue(value > 0.5 ? 0.25 : 0.75, juce::sendNotificationSync);
+            const Values after = valuesOf(processor);
+            for (std::size_t i = 0; i < after.size(); ++i)
+                if (!juce::exactlyEqual(after[i], before[i])) moved.add(ids[static_cast<int>(i)]);
+            knob.setValue(value, juce::sendNotificationSync);
+        }
+        enabledKnobs += knob.isEnabled() ? 1 : 0;
+        knobs.add(object({{"component", component},
+                          {"parameter", moved.joinIntoString(" ")},
+                          {"label", labelOf(*editor, knob)},
+                          {"enabled", knob.isEnabled()}}));
+    }
+
+    // One knob moved with the mouse, heard on the next hit.
+    const Values firstHit = playKick(processor, kHit);
+    if (playKick(processor, kHit) != firstHit) throw std::runtime_error("two equal hits differ");
+    auto& knob = control<juce::Slider>(*editor, "macroKnob1");
+    auto& parameter = processor.hostParameter(static_cast<std::size_t>(ids.indexOf("macro1")));
+    const float valueBefore = parameter.getValue();
+    GestureCount gestures;
+    parameter.addListener(&gestures);
+    dragKnob(knob, valueBefore > 0.5f ? 80.0f : -80.0f);
+    parameter.removeListener(&gestures);
+    const bool changesHost = std::abs(parameter.getValue() - valueBefore) > 0.05f &&
+                             std::abs(knob.getValue() - static_cast<double>(parameter.getValue())) < 1e-6;
+    const bool changesSound = playKick(processor, kHit) != firstHit;
+    editor.reset();
+    if (processor.onPresetChanged) throw std::runtime_error("a closed editor is still called at a preset change");
+
+    const Cycles cycles = openAndClose(processor, 50);
+    std::cout << juce::JSON::toString(object({{"mode", "editor"},
+                                              {"presetItems", items},
+                                              {"selectSetsPreset", selects},
+                                              {"maxHostError", worstError},
+                                              {"presetSelectIsTopMost", topMost},
+                                              {"paramControls", paramControls},
+                                              {"macroPreset", kMacroPreset},
+                                              {"macroKnobs", knobs},
+                                              {"macroCount", enabledKnobs},
+                                              {"macroGroup", groups.joinIntoString(" | ")},
+                                              {"gestureBegin", gestures.begun},
+                                              {"gestureEnd", gestures.ended},
+                                              {"moveChangesHost", changesHost},
+                                              {"moveChangesSound", changesSound},
+                                              {"mappedDisabled", mapped},
+                                              {"openCloseCycles", cycles.done},
+                                              {"audioAllocations", cycles.allocations}}))
+              << "\n";
+    return 0;
+}
+
+int saveScreenshot(const juce::String& path) {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    if (!processor->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
+    const Editor editor = openEditor(*processor);
+    const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(path);
+    file.deleteFile();
+    juce::FileOutputStream out(file);
+    if (!out.openedOk() ||
+        !juce::PNGImageFormat().writeImageToStream(editor->createComponentSnapshot(editor->getLocalBounds()), out))
+        throw std::runtime_error("the screenshot cannot be written");
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const juce::ScopedJuceInitialiser_GUI juceRuntime;
-    const juce::String mode = argc == 2 ? argv[1] : "";
+    const juce::StringArray args(argv + 1, argc - 1);
     try {
-        if (mode == "--params") return runParams();
-        if (mode == "--state-roundtrip") return runStateRoundtrip();
+        if (args == juce::StringArray{"--params"}) return runParams();
+        if (args == juce::StringArray{"--state-roundtrip"}) return runStateRoundtrip();
+        if (args == juce::StringArray{"--presets"}) return runPresets();
+        if (args == juce::StringArray{"--editor"}) return runEditor();
+        if (args.size() == 2 && args[0] == "--screenshot") return saveScreenshot(args[1]);
+        if (args.size() == 3 && args[0] == "--editor" && args[1] == "--screenshot") {
+            runEditor();
+            return saveScreenshot(args[2]);
+        }
     } catch (const std::exception& e) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }

@@ -2473,6 +2473,62 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Amends D-511 and D-512:** they said no detector is changed to pass, and this step was added after the first measurement missed. It is allowed here only because the cause was shown to be the filter and not the pitch program.
 - **Revert:** pass `dcHz` 0 to `zeroCrossings`; rows 2, 6 and 8 then fail as listed in the contract.
 
+## D-520 The load latch sits in front of the engine facade (P5-PRE-001, amends D-481)
+- **Decision:** `engine/PresetLoader` wraps `KickEngine::processBlock()` and chooses the host values that belong to the snapshot the engine holds. `KickEngine` is not changed.
+- **Why:** `KickEngine.*` is being rewritten in another lane (D-452), and the engine takes a snapshot inside its own call, where the caller cannot see it. The loader announces a load and waits for the running block to end; only a block that starts during the handover (microseconds) starts its notes in zero-length calls and checks `effectiveValues()` after each. It relies on public behaviour that has tests: a zero-length block is legal, and of two notes on one sample only the second is heard.
+- **Simpler later:** a load flag and the host values inside `EngineSnapshot`, latched in `KickEngine::updateValues()`, would replace the check. Proposed to the owner of `KickEngine`.
+- **Revert:** publish, then write the host parameters; a note in between plays a mix.
+
+## D-521 A load writes every host parameter
+- **Decision:** loading a preset writes all 208 host parameters, each inside a change gesture only when its value changes, and nothing is written when a preset is unknown. The current preset is not part of the saved state until P5-PLG-004: a reopened set has its values and shows "Init".
+
+## D-522 JUCE without its network code (P5-PRV-001)
+- **Decision:** at configure time `cmake/JuceWithoutNetwork.cmake` replaces the includes of the network sources in the pinned `juce_core.cpp` by `cmake/juce/NoNetwork.cpp`, which refuses every call. Configure fails when an expected include is not found exactly once, so a JUCE update has to look at it again.
+- **Why:** no JUCE option leaves the code out, and linker settings are no proof. The plugin uses none of it.
+- **WebKit on macOS:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says. `km_juce_without_webkit()` takes the entry out at configure time and fails when it is not there exactly once. With `JUCE_WEB_BROWSER=0` every JUCE source that uses WebKit is left out, so nothing needs the symbols. Not `-dead_strip_dylibs`: it would drop any unused library and hide the next one of this kind.
+- **Others of the kind:** read in all JUCE modules the plugin links. macOS: no other denied framework is named. Windows: no module names a denied library in its header; `wininet.lib` and `ws2_32.lib` are offered to the linker by `#pragma comment`, which makes no import without a call, and the calls are gone. `km_refuse_network_links()` walks everything the plugin's targets link and fails configure on a denied name, on every system; a `#pragma comment` is seen only by the check of the built binary. The HTTP part of opusfile is off (`OP_ENABLE_HTTP`).
+- **Revert:** remove the include in `cmake/Dependencies.cmake`.
+
+## D-523 The binary check runs from ctest (P5-PRV-001)
+- **Decision:** `no_network_binaries` runs `scripts/check_no_network.py --binary` on the VST3, the Standalone and the probe in every plugin build, next to `plugin_probe` (D-464).
+- **In the workflows:** `ci.yml` (Windows and macOS) and `release.yml` (the bundle before packaging) run the script again with `--control`, because ctest hides the output of a passing test: the import list and the control belong in the log and the job summary. The control is the system's own curl, which must be refused for a library it imports.
+- **No stand-in for dumpbin:** with MSVC the check asks for `dumpbin` and fails without it. An `objdump` on the path does not list delay loads.
+- **Revert:** remove the two steps; the ctest stays.
+
+## D-524 What the load latch guarantees, and the limit that stays (P5-PRE-001)
+- **Decision:** the glue calls `PresetLoader::beginBlock()` before it reads the host values. A load that starts after it waits for the block, so values read before a load never meet its snapshot, and values read after `hostValuesWritten()` are known to be newer than the load. Without it, a load undone while the host is stopped would play the preset's values in the first block.
+- **Limits accepted:**
+  - In a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`, a diagnostic.
+  - When `hostValuesWritten()` and an undo that puts host values back both fall between `beginBlock()` and the read of the values (microseconds), "put back" looks like "not written yet": that one block plays the preset's value for those parameters. The next block is right.
+  - On ARM the order of the block counter and the relaxed reads of the parameters is not guaranteed by the letter of the C++ memory model. The window is nanoseconds, against microseconds between the last write of a load and the next load.
+- **Keep:** no early return between `beginBlock()` and `processBlock()` in the glue. The counter would stay odd and every later load be refused after a second.
+- **Also fixed before the review:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
+
+## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
+- **Decision:** `setStateInformation()` sets the host parameters only, as before. The preset that is loaded stays, with its internal parameters and macros.
+- **Why:** hosts restore states for undo in a running session, where the mapping must stay. In a reopened set no preset is loaded, so the internal parameters and macros are the defaults and the kick does not sound as it was saved, until P5-PLG-004 stores them.
+
+## D-526 Drive and Boost of zaag_01 reach past the clipper (P5-PAR-004)
+- **Found by the evaluator:** over their full range both knobs were practically inaudible (0.17 and 0.02 dB rms over the sixth-octave bands; the quietest other macro, Boost of `euphoric_01`, has 0.76 dB).
+- **Cause, by experiment:** a square into a hard clipper is flat-topped already at the lowest drive, and the bus clipper levels most of what is left. With a saw, triangle or sine source the same knobs give 3.0 to 4.2 dB (Drive) and 0.4 to 0.5 dB (Boost); without the bus clipper Drive gives 2.0 dB.
+- **Decision:** Drive moves `shpA.drive` 0 to 18 dB and `busClip.drive` 2.5 to 15 dB, the same pair of parameters as in `raw_01` and `uptempo_01`, with its own ranges. Boost keeps the 800 Hz bell before the clipper and adds the 2.2 kHz bell after it (`eq09.gain` 0 to 5.5020633 dB). Now 6.1 and 2.6 dB.
+- **The preset itself does not change:** at the stored knob positions 120 renders (four qualities, five notes, three tempos, two velocities) are bit-identical to before. The odd end value of `eq09.gain` makes the knob give the 4 dB written in the file, which the test asks for; the render itself rounds gains to 0.01 dB.
+- **Guard:** "every named macro of a shipped preset is heard between 0 and 1" asks for 0.4 dB from every macro of every bundled preset. Level changes count: a Tail or Sub knob is allowed to be mainly a level.
+- **Accepted:** Drive is 5.5 dB louder at 1 than at 0 (`uptempo_01`: 6.8 dB). While this preset is loaded, `busClip.drive` and `eq09.gain` follow their knobs, so their own host values do nothing.
+- **Revert:** the two mappings in `plugin/presets/zaag_01.json`.
+
+## D-527 pluginval runs its GUI tests on Windows and macOS (P5-PRE-001, P5-PLG-010)
+- **Decision:** the pluginval step of `ci.yml` and `release.yml` no longer passes `--skip-gui-tests`, on either system. D-489 decided this for Windows; macOS is added.
+- **Why macOS can:** the hosted macOS images log the runner user into the desktop (actions/runner-images, `configure-autologin.sh`, used by the macOS-15 template), and a public JUCE plugin template (sudara/pamplejuce) runs pluginval v1.0.4 on `macos-15` without the flag. Both were read, not run here.
+- **Not verified:** the changed step on a hosted runner, with this plugin, on either system.
+- **Revert:** put the flag back for one system in both workflows, say why next to it, and change `tests/scripts/test_ci_pluginval_gui.py` to match only for that reason.
+
+## D-528 The no-network check reads every architecture of a universal binary (P5-PRV-001)
+- **Problem:** `otool -L` and `nm -u` without an architecture show one part of a universal file. A library that calls `socket()` in the other part only passed (reproduced with LLVM 18).
+- **Decision:** `check_no_network.py` reads the architecture table itself, writes each part to a temporary file and lists it on its own. A cut, mislabelled, repeated, foreign or uncounted part is exit 2, and `--control` must be refused in every architecture. Report lines and violations name the architecture.
+- **Not chosen:** `-arch all`. LLVM 18's `otool` accepts it and still shows one part; Apple's manual could not be read from here.
+- **Revert:** none; the older check misses imports.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

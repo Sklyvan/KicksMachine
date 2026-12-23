@@ -353,7 +353,19 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
 - The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
 
-## OPEN P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
+## CLOSED P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
 - **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).
 - **To do (P5-PRE-001, once the processor loads presets):** in `checkGlue()` of `plugin/probe/ProbeMain.cpp`, load a preset with `tail.lengthMode` in beats and require different kick lengths at 90 and 150 BPM. Prove it by planting the defect: the tempo read, but NaN passed to the engine.
 - **Close when:** that case is in the probe.
+- **Closed 2026-12-23:** `km_plugin_probe --presets` plays `frenchcore_01` through the real processor and its play head: 41370 samples at 90 BPM, 25370 at 150. With the defect planted (tempo read, NaN passed on) both are 31370, which `check_plugin_probe.py` rejects (at least 1.3 times as long is required).
+
+## OPEN The preset catalogue is over its budget at 200 presets (P5-PRE-001, budget 50 ms)
+- **What:** building a catalogue of 200 presets takes 84 ms (median) on a shared cloud VM, about 0.42 ms per preset. The six bundled presets take 2.5 ms, once per process. Not measured on the reference machine, which the budget names.
+- **Why:** 80 percent is `json::parse`: a string stream for every number, many small allocations, and `Value::set()` comparing each new key with all earlier ones. An index for the keys alone gives 0.34 ms per preset (tried, not committed).
+- **To do (before P6 ships more than about 100 presets):** measure on the reference machine; if it is over there too, make the number parsing in `engine/Json.cpp` cheaper and index the keys while parsing, with bit-identical values.
+- **Close when:** 200 presets are at most 50 ms on the reference machine.
+
+## CLOSED P5-PRV-001 the macOS plugin is expected to link WebKit (row 8)
+- **What it was:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says.
+- **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
+- **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.

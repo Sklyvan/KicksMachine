@@ -1,9 +1,11 @@
 #include "plugin/PluginProcessor.h"
 
+#include "engine/BundledPresets.h"
 #include "engine/ParamRegistry.h"
 #include "plugin/PluginEditor.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <memory>
 
 namespace {
@@ -73,8 +75,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
 KicksMachineProcessor::KicksMachineProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters_(*this, nullptr, "PARAMETERS", makeLayout()) {
-    for (const HostParam& p : km::engine::hostParams())
+    for (const HostParam& p : km::engine::hostParams()) {
+        hostParameters_[parameterCount_] = parameters_.getParameter(juce::String(p.id));
         cached_[parameterCount_++] = parameters_.getRawParameterValue(juce::String(p.id));
+    }
 }
 
 bool KicksMachineProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -91,6 +95,7 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     if (buffer.getNumChannels() == 0) return;
 
+    loader_.beginBlock(); // before the values are read; processBlock() below ends the block
     for (std::size_t i = 0; i < parameterCount_; ++i) values_[i] = cached_[i]->load(std::memory_order_relaxed);
 
     double bpm = std::numeric_limits<double>::quiet_NaN(); // no tempo from the host
@@ -106,7 +111,7 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     }
 
     const int numSamples = buffer.getNumSamples();
-    engine_.processBlock(buffer.getWritePointer(0), static_cast<std::size_t>(numSamples), values_.data(), bpm,
+    loader_.processBlock(buffer.getWritePointer(0), static_cast<std::size_t>(numSamples), values_.data(), bpm,
                          events_.data(), count);
     for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
         buffer.copyFrom(channel, 0, buffer, 0, 0, numSamples);
@@ -115,6 +120,41 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 void KicksMachineProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     if (!engine_.isIdle()) engine_.reset();
     buffer.clear();
+}
+
+bool KicksMachineProcessor::loadPreset(std::string_view id) {
+    const auto plan = session_.planFor(id);
+    if (!plan) return false;
+    std::array<float, km::engine::kMaxAutomatable> before{};
+    for (std::size_t i = 0; i < parameterCount_; ++i) before[i] = cached_[i]->load(std::memory_order_relaxed);
+    if (!loader_.load(plan->snapshot, before.data())) return false;
+    for (std::size_t i = 0; i < parameterCount_; ++i) {
+        // Compared as the host sees it: a switch at 0.3 plays as off, but is not the preset's 0.
+        juce::RangedAudioParameter& parameter = *hostParameters_[i];
+        const float value = parameter.convertTo0to1(plan->hostValues[i]);
+        if (juce::exactlyEqual(parameter.getValue(), value)) continue;
+        parameter.beginChangeGesture();
+        parameter.setValueNotifyingHost(value);
+        parameter.endChangeGesture();
+    }
+    loader_.hostValuesWritten();
+    session_.setCurrent(id);
+    if (onPresetChanged) onPresetChanged();
+    return true;
+}
+
+const km::engine::PresetCatalog& KicksMachineProcessor::catalogue() {
+    static const km::engine::PresetCatalog shared(km::engine::bundledPresets());
+    return shared;
+}
+
+km::engine::Favourites& KicksMachineProcessor::favourites() {
+    if (!favourites_) {
+        const auto folder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("KicksMachine");
+        const juce::String path = folder.getFullPathName();
+        favourites_.emplace(std::filesystem::path(reinterpret_cast<const char8_t*>(path.toRawUTF8())));
+    }
+    return *favourites_;
 }
 
 juce::AudioProcessorEditor* KicksMachineProcessor::createEditor() { return new KicksMachineEditor(*this); }

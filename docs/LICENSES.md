@@ -35,6 +35,8 @@ KicksMachine is AGPL-3.0-only (see `LICENSE`). Every third-party component is li
 
 Fonts (added in P7) and any other data must be added to this table first.
 
+JUCE is built with one change: `cmake/JuceWithoutNetwork.cmake` compiles a copy of `juce_core.cpp` whose network source files are replaced by `cmake/juce/NoNetwork.cpp` (D-522). The fetched JUCE sources stay as they are.
+
 ## Model weights (kicklab offline analysis only)
 
 No model weights are committed to this repository, shipped in the plugin or used at plugin runtime. kicklab

@@ -17,6 +17,11 @@ add_library(km_engine STATIC
     # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)
     HostParams.cpp
     KickEngine.cpp
+    # Preset catalogue, favourites, load plan and atomic load (P5-PRE-001)
+    PresetCatalog.cpp
+    Favourites.cpp
+    Session.cpp
+    PresetLoader.cpp
 )
 add_library(km::engine ALIAS km_engine)
 target_include_directories(km_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
