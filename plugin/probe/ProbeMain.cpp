@@ -35,7 +35,9 @@ struct FixedTempo final : juce::AudioPlayHead {
 /// total samples of one kick through a fresh processor, blocks of `block` samples, note at `noteAt`.
 /// Throws when the channels differ or a sample is not finite.
 Values renderKick(int total, int block, int noteAt, int velocity, bool tempo) {
-    KicksMachineProcessor processor;
+    // On the heap everywhere: the processor is about 860 KB, too big for the 1 MB stack Windows gives.
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
     FixedTempo head;
     if (tempo) processor.setPlayHead(&head);
     processor.setRateAndBufferSizeDetails(kSampleRate, kBlock);
@@ -87,7 +89,8 @@ juce::var object(std::initializer_list<std::pair<const char*, juce::var>> fields
 
 int runParams() {
     checkGlue();
-    KicksMachineProcessor processor;
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
     processor.setRateAndBufferSizeDetails(kSampleRate, kBlock);
     processor.prepareToPlay(kSampleRate, kBlock);
     juce::AudioBuffer<float> buffer(2, kBlock);
@@ -148,7 +151,8 @@ double largestError(const Values& a, const Values& b) {
 
 int runStateRoundtrip() {
     juce::Random random(20261222);
-    KicksMachineProcessor processor;
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
     randomise(processor, random);
     const Values saved = valuesOf(processor);
     juce::MemoryBlock state;
@@ -162,7 +166,8 @@ int runStateRoundtrip() {
     // checker reads one, so an input tried in several sizes reports its worst.
     juce::Array<juce::var> bad;
     auto errorFromDefault = [&](const juce::MemoryBlock& data) {
-        KicksMachineProcessor victim;
+        const auto victimOwner = std::make_unique<KicksMachineProcessor>();
+        KicksMachineProcessor& victim = *victimOwner;
         randomise(victim, random);
         victim.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
         return largestError(valuesOf(victim), defaultsOf(victim));
@@ -197,7 +202,8 @@ int runStateRoundtrip() {
         edit(*xml);
         juce::MemoryBlock block;
         juce::AudioProcessor::copyXmlToBinary(*xml, block);
-        KicksMachineProcessor target;
+        const auto targetOwner = std::make_unique<KicksMachineProcessor>();
+        KicksMachineProcessor& target = *targetOwner;
         randomise(target, random);
         target.setStateInformation(block.getData(), static_cast<int>(block.getSize()));
         return valuesOf(target);
