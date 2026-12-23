@@ -2525,7 +2525,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-528 The no-network check reads every architecture of a universal binary (P5-PRV-001)
 - **Problem:** `otool -L` and `nm -u` without an architecture show one part of a universal file. A library that calls `socket()` in the other part only passed (reproduced with LLVM 18).
-- **Decision:** `check_no_network.py` reads the architecture table itself, writes each part to a temporary file and lists it on its own. A cut, mislabelled, repeated or foreign part is exit 2. Report lines and violations name the architecture.
+- **Decision:** `check_no_network.py` reads the architecture table itself, writes each part to a temporary file and lists it on its own. A cut, mislabelled, repeated, foreign or uncounted part is exit 2, and `--control` must be refused in every architecture. Report lines and violations name the architecture.
 - **Not chosen:** `-arch all`. LLVM 18's `otool` accepts it and still shows one part; Apple's manual could not be read from here.
 - **Revert:** none; the older check misses imports.
 

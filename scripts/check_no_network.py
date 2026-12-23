@@ -307,6 +307,7 @@ def macho_slices(data: bytes) -> list[tuple[str, bytes]]:
     if len(data) < table:
         raise CheckError("the architecture table is cut off")
     out: dict[str, bytes] = {}
+    first = len(data)
     for at in range(8, table, entry):
         cpu, subtype = (
             int.from_bytes(data[at + i : at + i + 4], order) for i in (0, 4)
@@ -325,6 +326,10 @@ def macho_slices(data: bytes) -> list[tuple[str, bytes]]:
         if name in out:
             raise CheckError(f"the architecture {name} is there twice")
         out[name] = part
+        first = min(first, start)
+    # An arm64 entry can follow the counted ones (lipo -hideARM64).
+    if data[table:first].strip(b"\0"):
+        raise CheckError("there is data between the architecture table and the parts")
     return list(out.items())
 
 
@@ -505,7 +510,9 @@ def check_control(given: dict[str, str]) -> list[str]:
     _, found = check_binary(path.name, path, given)
     wanted = f"{path.name}: imports the library {library}".lower()
     reasons = [line for line in found if line.lower().startswith(wanted)]
-    if not reasons:
+    data = path.read_bytes()
+    archs = [a for a, _ in macho_slices(data)] if data[:4] in MACHO_FAT else [""]
+    if not all(any(r.endswith(f"({a})") or not a for r in reasons) for a in archs):
         return [
             f"control: {path.name} was not refused for {library}: the check is blind"
         ]
@@ -535,8 +542,13 @@ def check_universal(
     with tempfile.TemporaryDirectory() as folder:
         for number, (arch, part) in enumerate(macho_slices(data)):
             file = Path(folder) / str(number) / path.name
-            file.parent.mkdir()
-            file.write_bytes(part)
+            try:
+                file.parent.mkdir()
+                file.write_bytes(part)
+            except OSError as error:
+                raise CheckError(
+                    f"a part was not written ({type(error).__name__})"
+                ) from None
             try:
                 libraries, calls = macho_imports(file, given)
             except CheckError as error:

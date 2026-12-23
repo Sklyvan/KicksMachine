@@ -623,10 +623,46 @@ def test_a_network_import_in_one_half_is_found(
 GOOD = [(a, thin(a)) for a in ("x86_64", "arm64")]
 
 
+def hidden(wide: bool = False) -> bytes:
+    """Two parts, of which the table counts one."""
+    data = universal(GOOD, wide)
+    return data[:4] + (1).to_bytes(4, "big") + data[8:]
+
+
+def test_a_part_that_cannot_be_written_is_not_a_pass(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Full:
+        def __enter__(self) -> str:
+            return str(tmp_path / "missing")
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    monkeypatch.setattr(net.tempfile, "TemporaryDirectory", Full)
+    code, out, _ = universal_run(tmp_path, capsys, universal(GOOD), {})
+    assert code == 2, out
+
+
+@pytest.mark.parametrize("halves", [("x86_64",), ("arm64",), ("x86_64", "arm64")])
+def test_the_control_must_be_refused_in_every_architecture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, halves: tuple[str, ...]
+) -> None:
+    curl = tmp_path / "curl"
+    curl.write_bytes(universal(GOOD))
+    reasons = [f"curl: imports the library libcurl.4.dylib ({a})" for a in halves]
+    monkeypatch.setattr(net, "control_binary", lambda: (curl, "libcurl"))
+    monkeypatch.setattr(net, "check_binary", lambda *_: ([], reasons))
+    assert bool(net.check_control({})) == (len(halves) < 2)
+
+
 @pytest.mark.parametrize(
     "data",
     [
-        universal(GOOD)[:4100],  # the second half is cut off
+        universal(GOOD)[:4100],  # the first part is cut off
+        universal(GOOD)[:-4090],  # the second part is cut off
+        hidden(),  # an arm64 entry after the counted ones (lipo -hideARM64)
+        hidden(wide=True),
         universal(GOOD)[:20],  # the table is cut off
         universal([GOOD[0], ("arm64", b"?" * 64)]),  # not a Mach-O file
         universal([GOOD[0], ("arm64", thin("x86_64"))]),  # the table names another one
@@ -634,7 +670,18 @@ GOOD = [(a, thin(a)) for a in ("x86_64", "arm64")]
         universal([GOOD[0], ("arm64", b"")]),
         universal([GOOD[0], ("arm64", universal(GOOD))]),  # nested
     ],
-    ids=["cut", "cut table", "foreign", "mislabelled", "twice", "empty", "nested"],
+    ids=[
+        "cut",
+        "cut second",
+        "hidden",
+        "hidden64",
+        "cut table",
+        "foreign",
+        "mislabelled",
+        "twice",
+        "empty",
+        "nested",
+    ],
 )
 def test_a_universal_file_that_cannot_be_read_whole_is_not_a_pass(
     tmp_path: Path, capsys, data: bytes
@@ -671,13 +718,19 @@ def test_real_universal_libraries(tmp_path: Path, capsys, bad: str | None) -> No
             f"void* f(void) {{ {call} return malloc(4); }}\n",
             encoding="utf-8",
         )
-        for command in (
-            f"{LLVM['clang']} -target {arch}-apple-macos11 -c f.c -o f.o",
-            f"{LLVM['ld64.lld']} -dylib -arch {arch} -platform_version macos 11 11"
-            + " -install_name /x/f.dylib -o f.dylib f.o system.tbd",
+        for tool, options in (
+            ("clang", f"-target {arch}-apple-macos11 -c f.c -o f.o"),
+            (
+                "ld64.lld",
+                f"-dylib -arch {arch} -platform_version macos 11 11"
+                + " -install_name /x/f.dylib -o f.dylib f.o system.tbd",
+            ),
         ):
             done = subprocess.run(
-                command.split(), cwd=tmp_path, capture_output=True, check=False
+                [str(LLVM[tool]), *options.split()],
+                cwd=tmp_path,
+                capture_output=True,
+                check=False,
             )
             assert done.returncode == 0, done.stderr
         parts.append((arch, (tmp_path / "f.dylib").read_bytes()))
