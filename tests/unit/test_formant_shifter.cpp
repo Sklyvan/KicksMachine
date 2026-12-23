@@ -656,6 +656,28 @@ TEST_CASE("FormantShifter: shift and mix steps do not click", "[formant]") {
     }
 }
 
+TEST_CASE("FormantShifter: the return to shift 0 fades into the bypass", "[formant]") {
+    // Once the shift is back at 0 the block hands over from its filter to the plain delay with a
+    // crossfade over one hop. On a low sine the two still differ then: without the fade the output
+    // jumps at the hand-over. Read as the largest step of the difference from the plain delay (which
+    // the sine's own slope does not hide), against the sine's largest step.
+    const double sr = 48000.0;
+    const std::size_t c = samples(0.5, sr);
+    const auto x = sine(50.0, sr, samples(1.2, sr), 0.5);
+    auto f = make(sr, 7.0f);
+    const auto latency = static_cast<std::size_t>(f->latency());
+    const auto y = runAutomated(*f, x, {64}, {Change{c, 0.0f, 1.0f}});
+    REQUIRE(allFinite(y));
+    std::vector<float> extra(y.size(), 0.0f);
+    for (std::size_t i = latency; i < y.size(); ++i) extra[i] = y[i] - x[i - latency];
+    const float own = maxStep(x, 1, x.size());
+    const float step = maxStep(extra, c + samples(0.02, sr), extra.size());
+    INFO("extra step " << step / own << " of the sine's " << own << ", while shifted " << maxStep(extra, c - samples(0.1, sr), c) / own);
+    CHECK(peakIn(extra, c - samples(0.1, sr), c) > 0.01f);          // the shift was heard before
+    CHECK(peakIn(extra, y.size() - samples(0.1, sr), y.size()) == 0.0f); // and the bypass is reached
+    CHECK(step <= 0.25f * own); // 0.02 with the fade, 0.86 without it
+}
+
 TEST_CASE("FormantShifter: non-finite and out-of-range parameters", "[formant]") {
     const double sr = 48000.0;
     const auto x = sawVowelA(110.0, sr, samples(0.3, sr)).render();
