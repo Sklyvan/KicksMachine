@@ -706,6 +706,13 @@ void requireStillHit(Rig& r, int note = 29, int velocity = 127) {
     checkSame(got.out, hitOracle(p, g, total));
 }
 
+/// The render that the last miss asked for: what is stored is of the new state too.
+void requireHitOfNewState(Rig& r) {
+    REQUIRE(r.exec.serve());
+    settle(r);
+    requireStillHit(r);
+}
+
 } // namespace
 
 TEST_CASE("a changed parameter never plays the old buffer", "[p4-cch-004][engine]") {
@@ -767,6 +774,7 @@ TEST_CASE("a changed parameter never plays the old buffer: macro, snapshot and "
         r.set("macro1", knob < 0.5f ? knob + 0.5f : knob - 0.5f);
         REQUIRE_FALSE(keyOf(valuesOf(original)) == keyOf(r.values()));
         requireLiveOfNewState(r);
+        requireHitOfNewState(r);
     }
     SECTION("a published snapshot with another macro mapping, host values "
             "untouched") {
@@ -778,10 +786,12 @@ TEST_CASE("a changed parameter never plays the old buffer: macro, snapshot and "
         REQUIRE_FALSE(keyOf(valuesOf(original)) == keyOf(valuesOf(p)));
         r.load(p);
         requireLiveOfNewState(r);
+        requireHitOfNewState(r);
     }
     SECTION("a published snapshot of another preset") {
         r.load(patchOf("raw_01"));
         requireLiveOfNewState(r);
+        requireHitOfNewState(r);
     }
     SECTION("a drawn curve") {
         Preset p = r.patch;

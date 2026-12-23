@@ -17,6 +17,7 @@
 
 #include "CacheHost.h"
 
+#include "engine/CallbackGate.h"
 #include "engine/InstanceRenderThread.h"
 #include "engine/ParamIds.h"
 
@@ -1358,6 +1359,99 @@ TEST_CASE(
   refusing.refuse = true;
   EngineHost c(48000.0, 64, &refusing);
   livePlaysOnly(c);
+}
+
+// ---- D-531: the gate by itself
+// ------------------------------------------------------------------
+
+TEST_CASE("closing the gate waits for the callback that is inside",
+          "[p4-cch-003][engine][threads]") {
+  km::engine::CallbackGate gate;
+  REQUIRE(gate.enter());
+  std::atomic<bool> closing{false}, closed{false}, open{false};
+  std::thread host([&] {
+    closing.store(true);
+    const km::engine::CallbackGate::Closed hold(gate);
+    closed.store(true);
+    while (!open.load())
+      std::this_thread::sleep_for(100us);
+  });
+  while (!closing.load())
+    std::this_thread::sleep_for(100us);
+  std::this_thread::sleep_for(20ms);
+  const bool closedEarly = closed.load(); // judged after the join: a REQUIRE must not leave the thread
+  gate.leave();
+  const bool closedInTheEnd = waitUntil([&] { return closed.load(); });
+  const bool turnedAway = !gate.enter(); // and it does not count as inside
+  open.store(true);
+  host.join();
+  CHECK_FALSE(closedEarly);
+  CHECK(closedInTheEnd);
+  CHECK(turnedAway);
+  CHECK(gate.enter());
+  gate.leave();
+}
+
+// ---- D-535: the rate of the engine is the rate its key names
+// -----------------------------------------------------------------
+
+TEST_CASE("a fractional rate plays and renders at the rate of its key",
+          "[p4-cch-003][engine]") {
+  constexpr double kFractional = 48000.00049; // the key counts in mHz: 48000
+  REQUIRE(km::engine::quantiseSampleRate(kFractional) == split::kSr);
+  const Patch patch;
+  const Product want = productOf(patch);
+  ManualExecutor exec;
+  EngineHost h(kFractional, 512, &exec);
+  REQUIRE(h.prepared);
+  patch.apply(h);
+  playMiss(h, 29);
+  REQUIRE(exec.render());
+  CHECK(exec.held->key() == keyFor(patch));
+  CHECK(exec.held->sampleRate() == split::kSr);
+  CHECK(sameAudio({exec.held->samples(), exec.held->samples() + exec.held->frames()}, want.samples));
+}
+
+// ---- P4-CCH-004: a new state while the worker renders the old one
+// -----------------------------------------------------------------
+
+TEST_CASE("a job posted during a render changes neither render",
+          "[p4-cch-004][engine][threads]") {
+  const Patch longState{8.0f, 0.0f, false}, shortState;
+  WatchedThread worker;
+  EngineHost h(48000.0, 64, &worker);
+  REQUIRE(h.prepared);
+
+  // The long render takes tens of milliseconds; when it still ends before the next job is posted,
+  // another uncached pair of notes is tried.
+  int note = 31;
+  bool overlapped = false;
+  for (; note < 41; ++note) {
+    longState.apply(h);
+    playMiss(h, note);
+    REQUIRE(waitUntil([&] { return worker.midJob(); }));
+    shortState.apply(h);
+    playMiss(h, note);
+    overlapped = worker.insideRender();
+    if (overlapped)
+      break;
+  }
+  REQUIRE(overlapped);
+
+  const auto checkEntry = [&](const Patch &patch) {
+    const CachedRender *entry = nullptr;
+    REQUIRE(waitUntil([&] {
+      h.block(64);
+      entry = worker.client()->cache().find(keyFor(patch, note));
+      return entry != nullptr;
+    }));
+    const Product want = productOf(patch, note);
+    REQUIRE(entry->frames() == want.samples.size());
+    CHECK(sameAudio({entry->samples(), entry->samples() + entry->frames()},
+                    want.samples));
+  };
+  checkEntry(shortState); // first: a render of the long state must not be found here
+  checkEntry(longState);
 }
 
 // ---- shutdown
