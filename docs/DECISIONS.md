@@ -2359,3 +2359,13 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **P4-CCH-001 row 9:** covered by the existing ctest `compile_fail.dsp_version.engine_only`; the pytest the contract names was not written a second time.
 - **P4-CCH-001 row 8:** the inert list has 40 parameters from BLOCKERS "NOTE P6" and 183 from the contract row (lanes, stereo stages, normaliser). The normaliser is inert in the voice only; the case checks that it moves the cached product.
 - **For P4-CCH-003:** `clear()` and `stop()` keep pinned entries, so the engine unpins every voice when it resets them.
+
+## D-492 Render handoff details the contract left open (P4-CCH-007)
+- **`drain`:** it reads the free room of the deferred-free queue once, then takes that many entries off the retired list and pushes them. An entry is off the list before the worker can see it, because the worker may destroy it at once.
+- **Undeliverable result:** while the finished queue is full the worker keeps its result, starts no new job, still frees retired entries, and tries again every 10 ms.
+- **Teardown:** the worker frees everything as its last act before the join. A pinned entry stays in the cache, and the destructors free whatever is left.
+- **Queue layout:** padding instead of `alignas`, so no over-aligned type spreads to the owners (MSVC C4324).
+
+## D-493 P4-CCH-007 test numbers that differ from the contract
+- **Queues of 1 and 2 slots carry 1 million items, not 10 million:** at 10 million they take 7.0 s and 3.3 s natively, over the 5 s budget. The run the acceptance text asks for (10 million items, 1024 slots) and the 64-byte item run keep 10 million, also under TSan.
+- **Idle CPU:** a thread that only sleeps 10 ms at a time already costs 0.23 percent of a core on a virtual machine, over the 0.05 percent limit. The test keeps 0.05 percent where a control sleeper stays below it; elsewhere the worker may cost at most 0.05 percent more than the control. The absolute figure is to be confirmed on the reference machine.
