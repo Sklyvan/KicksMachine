@@ -30,11 +30,27 @@ constexpr double kHop = 1.0 / 150.0; // shorter follows a pitch sweep better, lo
 constexpr double kWindow = 0.050;
 constexpr double kWindowPeak = 0.57;
 constexpr double kWindowPower = 1.3; // of the Hann shape
-// Largest gain of the filter, |A / A'| g' / g: 18 dB for formants, less where only the fundamental of
-// a kick lives. A nearly pure tone has a tall narrow envelope peak, and a tone that sweeps into the
-// place that peak was moved to would come out at the full height of the peak.
-constexpr double kMaxGain = 8.0, kMaxGainLow = 2.0;
+// Largest gain of one frozen filter, |A / A'| g' / g: 17 dB for formants, less where only the
+// fundamental of a kick lives. It does not bound the filter while it moves: a sweeping tone leaks
+// through the notch of A, which trails it, and rings up a pole of A' that travels along (27 times
+// the input with this cap alone). Hence the two measures below. Known limit with them, measured:
+// 3.7 times the input for tones with up to tanh drive 4 that fall from 300 to 3000 Hz to 50 Hz at 4
+// to 40 octaves per second, shifts of -12 to +12; 6.7 times for driven tones that rise that fast.
+constexpr double kMaxGain = 7.0, kMaxGainLow = 2.0;
 constexpr double kMaxGainHz = 330.0; // kMaxGain from here up, 12 dB per octave down to kMaxGainLow
+// Peakiness: arithmetic over geometric mean of the power on the warped axis. Noise has 2 to 6 dB, saw
+// vowels 10 to 12, a kick with formants 26 to 34, a sine 38. A steady lone tone has no formants to
+// shift: its filter is blended with an identity, not all the way, so that it stays a filter.
+constexpr double kPeakinessFloor = 1e-4; // of the mean
+constexpr double kToneFromDb = 36.0, kToneToDb = 38.0, kToneMost = 0.98;
+// Motion: how much worse the model of kMotionFrames hops ago predicts the new spectrum than its own
+// model does. 0 dB for a steady sound, up to 1.4 for noise, 2 to 4 for a kick, 5 to 19 for sweeps.
+// It counts for more in a lone tone, and for less in the first frames of a sound, which are compared
+// with a flat model. Motion closes kMaxGain to 1, so that the old formant is still taken out, and
+// widens every resonance of A and A' with a shorter lag window, so that nothing can ring up.
+constexpr double kMotionFromDb = 2.8, kMotionToDb = 5.0, kMotionOnset = 0.45;
+constexpr double kMotionToneDb = 32.0, kMotionPerToneDb = 0.4;
+constexpr double kMotionLagWindowHz = 120.0;
 constexpr double kDcBlockHz = 10.0;
 // How much the warped axis stretches the lowest frequencies, per Hz of sample rate. With kOrder it
 // sets the longest lag of the model there: 36 x 6.27 / 48 kHz = 4.7 ms. Longer locks onto the
@@ -154,6 +170,8 @@ void FormantShifter::prepare(double sampleRate, int /*maxBlock*/) {
     for (std::size_t k = 0; k <= kOrder; ++k) {
         const double u = 2.0 * pi * kLagWindowHz / sr_ * stretch * static_cast<double>(k);
         lag_[k] = std::exp(-0.5 * u * u);
+        const double wide = u * (kMotionLagWindowHz / kLagWindowHz);
+        lagMoving_[k] = std::exp(-0.5 * wide * wide);
     }
     double q = 1.0;
     for (double& v : power_) v = q *= -l;
@@ -176,6 +194,7 @@ void FormantShifter::reset() noexcept KM_REALTIME {
     dryPos_ = inputPos_ = hopPos_ = 0;
     from_ = Model{};
     to_ = Model{};
+    forgetPast();
     x_ = Chain{};
     y_ = Chain{};
     active_ = closing_ = steady_ = silent_ = false;
@@ -345,10 +364,10 @@ void FormantShifter::cosineSums(const GridRow& spectrum) noexcept {
     r_[kOrder] = sumAndStep(even, evenOld);
 }
 
-// The regularised autocorrelation of a spectrum on the grid, and its model.
-void FormantShifter::fit(const GridRow& spectrum, double floor, Row& reflection) noexcept {
+// The regularised autocorrelation of a spectrum on the grid, and its model. `motion` widens it.
+void FormantShifter::fit(const GridRow& spectrum, double floor, double motion, Row& reflection) noexcept {
     cosineSums(spectrum);
-    for (std::size_t k = 0; k <= kOrder; ++k) r_[k] *= lag_[k];
+    for (std::size_t k = 0; k <= kOrder; ++k) r_[k] *= lag_[k] + motion * (lagMoving_[k] - lag_[k]);
     r_[0] = r_[0] * (1.0 + kNoiseFloor) + floor;
     error_ = levinson(reflection);
 }
@@ -360,6 +379,7 @@ bool FormantShifter::analyse(Row& reflection) noexcept {
     const float peak = peakOf(x, window_);
     if (!(peak > kSilence)) {
         reflection.fill(0.0);
+        forgetPast();
         return false;
     }
     const float scale = 1.0f / peak;
@@ -410,7 +430,8 @@ bool FormantShifter::analyse(Row& reflection) noexcept {
 
     const double quiet = kAbsoluteFloor * static_cast<double>(scale);
     const double floor = quiet * quiet * static_cast<double>(window_ * bins_);
-    fit(spectrum_, floor, reflection);
+    fit(spectrum_, floor, 0.0, reflection);
+    measureTone();
     // LPC of a harmonic sound leans towards the strongest harmonics, because the valleys between
     // them count as envelope. Fill whatever lies below the model with the model and fit again.
     for (int pass = 0; pass < kEnvelopePasses; ++pass) {
@@ -422,9 +443,52 @@ bool FormantShifter::analyse(Row& reflection) noexcept {
             const double model = level / filled_[i];
             filled_[i] = model > spectrum_[i] ? model : spectrum_[i];
         }
-        fit(filled_, floor, reflection);
+        fit(filled_, floor, motion_, reflection);
     }
     return true;
+}
+
+void FormantShifter::forgetPast() noexcept {
+    for (auto& past : past_) past.fill(0.0); // a model has past[0] >= 1
+    motion_ = tone_ = 0.0;
+}
+
+// tone_ and motion_ of the newest window, from the power on the grid and its first model (r_, up_
+// and error_). Ratios only, so neither depends on the level.
+void FormantShifter::measureTone() noexcept {
+    double sum = 0.0;
+    for (const double v : spectrum_) sum += v;
+    if (!(sum > 0.0)) {
+        motion_ = tone_ = 0.0;
+        return;
+    }
+    // The geometric mean as one product, its exponent taken out before it can overflow.
+    const double scale = static_cast<double>(kGrid + 1) / sum;
+    double product = 1.0;
+    int exponent = 0;
+    for (std::size_t i = 0; i <= kGrid; ++i) {
+        product *= spectrum_[i] * scale + kPeakinessFloor;
+        if (i % 8 == 7 || i == kGrid) {
+            int e = 0;
+            product = std::frexp(product, &e);
+            exponent += e;
+        }
+    }
+    constexpr double kDbPerOctave = 3.0102999566398120; // of power
+    const double peakiness = -kDbPerOctave * (std::log2(product) + exponent) / static_cast<double>(kGrid + 1);
+
+    // Power that the old A leaves of the new spectrum, over the least that any A leaves.
+    auto& past = past_[pastPos_];
+    pastPos_ = (pastPos_ + 1) % kMotionFrames;
+    const bool onset = past[0] == 0.0;
+    const double left = onset ? r_[0] : dot(past.data(), r_.data(), kOrder + 1);
+    const double change = (onset ? kMotionOnset : 1.0) * kDbPerOctave * std::log2(std::max(left / error_, 1.0));
+    past[0] = dot(up_.data(), up_.data(), kOrder + 1);
+    for (std::size_t k = 1; k <= kOrder; ++k) past[k] = 2.0 * dot(up_.data(), up_.data() + k, kOrder + 1 - k);
+
+    const double motion = change + kMotionPerToneDb * std::max(peakiness - kMotionToneDb, 0.0);
+    motion_ = std::clamp((motion - kMotionFromDb) / (kMotionToDb - kMotionFromDb), 0.0, 1.0);
+    tone_ = kToneMost * std::clamp((peakiness - kToneFromDb) / (kToneToDb - kToneFromDb), 0.0, 1.0);
 }
 
 // The points of the warped grid divided by the shift ratio, clamped at Nyquist, and the emphasis at
@@ -458,18 +522,23 @@ void FormantShifter::envelope(const GridRow& cosines, GridRow& out, std::array<d
     for (std::size_t i = 0; i <= kGrid; ++i) out[i] = std::max(c0 + cosines[i] * b[i] - a[i], least);
 }
 
-// P'(f) = P(f / ratio) on the grid, at most the allowed gain above P(f), refitted: A' and the gain of the model whose A is in up_.
+// P'(f) = P(f / ratio) on the grid, at most the allowed gain above P(f), refitted: A' and the
+// gain of the model whose A is in up_, blended with an identity for a lone tone.
 void FormantShifter::warp(Model& model) noexcept {
     if (shift_ != mapShift_) updateMap();
     envelope(mapCos_, spectrum_, work0_);
     envelope(gridCos_, filled_, work0_);
-    for (std::size_t i = 0; i <= kGrid; ++i)
-        spectrum_[i] = error_ * std::min(mapWeight_[i] / spectrum_[i], gridCap_[i] / filled_[i]);
+    for (std::size_t i = 0; i <= kGrid; ++i) {
+        const double cap = 1.0 + (1.0 - motion_) * (gridCap_[i] - 1.0);
+        spectrum_[i] = error_ * std::min(mapWeight_[i] / spectrum_[i], cap / filled_[i]);
+    }
     spectrum_[0] *= 0.5;
     spectrum_[kGrid] *= 0.5;
     cosineSums(spectrum_);
     const double e = levinson(model.pole) / static_cast<double>(kGrid);
     model.gain = std::sqrt(e / error_);
+    model.gain += tone_ * (1.0 - model.gain);
+    for (std::size_t i = 0; i < kOrder; ++i) model.pole[i] += tone_ * (model.zero[i] - model.pole[i]);
 }
 
 // Runs at every hop boundary: advances the shift glide, enters or leaves the bypass, and puts the
@@ -482,6 +551,7 @@ void FormantShifter::frame() noexcept {
     silent_ = false;
     if (!active_ && (mix_.settledAt(0.0f) || flat)) return;
 
+    if (!active_) forgetPast(); // from before the bypass
     from_ = to_;
     const bool sound = analyse(to_.zero);
     if (sound && shift_ != 0.0f) {
@@ -501,7 +571,13 @@ void FormantShifter::frame() noexcept {
     // Silence at both ends: the filter is an identity, and all the audio path reads until the next
     // frame lies inside this silent window as long as the look-ahead covers a hop. Skip the filter.
     silent_ = !sound && steady_ && latency_ >= hop_;
-    if (silent_) x_ = y_ = Chain{};
+    // The analysis hears no DC, so silence can be a constant: D(1) = 1, the chains settle at it.
+    if (silent_) {
+        const double constant = static_cast<double>(flushTiny(dry_[dryPos_]));
+        x_.section.fill(constant);
+        x_.input = constant;
+        y_ = x_;
+    }
     quietFrames_ = flat ? quietFrames_ + 1 : 0;
     closing_ = quietFrames_ > kSettleFrames;
 }

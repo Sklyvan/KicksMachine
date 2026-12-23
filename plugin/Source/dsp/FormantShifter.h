@@ -1,6 +1,7 @@
 #pragma once
 // FormantShifter: reference formant shifter, an LPC envelope warp with a minimum-phase filter.
-// BRIEF 6.1, DECISIONS D-501, D-502, D-506. Used by: color punch, gated reverb (offline render).
+// BRIEF 6.1, DECISIONS D-501, D-502, D-506, D-508. Meant for the offline render of the color punch
+// and the gated reverb; nothing uses it yet, except as the reference in the LiveFormant tests.
 //
 // Every hop (6.7 ms, on a grid counted from reset()):
 //   1. the last 50 ms under a window give a power spectrum, slightly emphasised towards 1.5 kHz,
@@ -8,11 +9,15 @@
 //   2. Levinson gives the model A, the envelope is P(f) = g^2 / |A(f)|^2; two more passes fill the
 //      valleys between harmonics with the model, so that it follows the envelope and not them;
 //   3. P'(f) = P(f / r), r = 2^(st / 12), clamped at Nyquist, goes back to an autocorrelation and
-//      a second Levinson gives A' (stable by construction) and g'.
+//      a second Levinson gives A' (stable by construction) and g'. P' stays within a fixed gain of
+//      P. While the spectrum moves fast that gain closes and all resonances widen, so that they do
+//      not ring up on a sweeping tone; for a steady lone tone the filter is almost an identity.
 // The signal is filtered with y = (g' / g) A / A' x. The filter is causal and minimum phase, so
 // nothing sounds before a kick's onset, and the harmonics stay where they are. Between frames the
-// reflection coefficients of both models are interpolated per sub-block: values inside (-1, 1)
-// stay there, so every filter in between is stable too.
+// reflection coefficients of both models are interpolated per sub-block and turned into the
+// polynomials of a direct form I over two allpass chains, not run as a lattice. Coefficients inside
+// (-1, 1) stay there, so each frozen filter in between is stable; that does not bound the gain of
+// the filter while it moves, which is measured instead (D-508).
 //
 // The models live on a frequency-warped axis: A is a polynomial in the allpass
 // D(z) = (z^-1 - l) / (1 - l z^-1) instead of z^-1, with l chosen per sample rate. That gives an
@@ -20,9 +25,10 @@
 // 500 at 192 kHz in z^-1, and the same analysis at every rate.
 //
 // The only latency is the look-ahead: the audio path runs latency() samples behind the analysis.
-// Mix 0 and a settled shift of 0 copy the delayed input bit for bit and skip the analysis. The
-// filter is entered as an identity (equal models, output history = input history) and left by a
-// crossfade of one hop, so neither handover clicks.
+// Mix 0 and a settled shift of 0 copy the delayed input bit for bit. That skips the
+// analysis and the output chain, not the input chain: its history is what the filter is entered
+// with, as an identity (equal models, output history = input history). It is left by a crossfade of
+// one hop, so neither handover clicks.
 
 #include "dsp/ParamRamp.h"
 #include "dsp/Realtime.h"
@@ -57,6 +63,7 @@ private:
     static constexpr std::size_t kGrid = 256;     // intervals from 0 to pi on the warped axis
     static constexpr std::size_t kSubBlocks = 8;  // coefficient updates per hop
     static constexpr int kGlideFrames = 4;        // a new shift is reached over this many hops
+    static constexpr std::size_t kMotionFrames = 4; // hops over which a change of the spectrum is measured
     static constexpr int kSettleFrames = 4;       // hops at shift 0 before the crossfade to dry
 
     using Row = std::array<double, kOrder>;
@@ -77,11 +84,13 @@ private:
     void warp(Model& model) noexcept;
     void envelope(const GridRow& cosines, GridRow& out, std::array<double, kGrid + 2>& work) noexcept;
     void updateMap() noexcept;
+    void measureTone() noexcept;
+    void forgetPast() noexcept;
     void updateFilter(std::size_t subBlock) noexcept;
     void filter(const float* dry, float* wet, std::size_t n) noexcept;
     void transform() noexcept;
     void cosineSums(const GridRow& spectrum) noexcept;
-    void fit(const GridRow& spectrum, double floor, Row& reflection) noexcept;
+    void fit(const GridRow& spectrum, double floor, double motion, Row& reflection) noexcept;
     double levinson(Row& reflection) noexcept;
     void stepUp(const Row& reflection) noexcept;
 
@@ -101,10 +110,15 @@ private:
     GridRow omega_{}, gridCos_{}, gridWeight_{}, gridCap_{}, spectrum_{}, filled_{};
     std::array<double, kGrid / 2 + 1> gridCos2_{};
     std::array<double, kGrid + 2> work0_{}, work1_{};
-    std::array<double, kOrder + 1> lag_{}, r_{};
+    std::array<double, kOrder + 1> lag_{}, lagMoving_{}, r_{};
     std::array<double, kOrder + 2> up_{};
     std::array<double, 2 * kOrder + 4> down_{};
     double error_ = 0.0;                                     // prediction error of the model in up_
+    // Autocorrelations of the coefficients of A in the last frames; how fast the spectrum moves, and
+    // how much it is one steady tone (0 to 1).
+    std::array<std::array<double, kOrder + 1>, kMotionFrames> past_{};
+    std::size_t pastPos_ = 0;
+    double motion_ = 0.0, tone_ = 0.0;
     GridRow mapCos_{}, mapWeight_{};                         // the warped axis for mapRatio_
     float mapShift_ = 0.0f;
 
