@@ -13,11 +13,16 @@
 namespace km::engine {
 
 void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept KM_REALTIME {
+    makeRenderKey(effective, ctx, out, kDspVersion);
+}
+
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out,
+                   std::int64_t dspVersion) noexcept KM_REALTIME {
     const auto& reg = ParamRegistry::instance();
     std::uint32_t n = 0;
     auto put = [&](std::int64_t w) { out.data[n++] = w; };
 
-    put(kDspVersion);
+    put(dspVersion);
     put(kParamSchemaVersion);
     put(ctx.note);
     put(std::llround(ctx.sampleRate * 1000.0));
