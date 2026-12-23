@@ -1104,8 +1104,10 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
   (void)ParamRegistry::instance(); // shared by all engines, not part of one
   constexpr std::size_t kMegabyte = 1000 * 1000;
   constexpr std::size_t kEntryLimit = std::size_t{7} * 256 * 1024;
-  const Patch patch{2.35f, 0.0f, false};
-  REQUIRE(CachedRender::bytesFor(451200, 1) <= kEntryLimit);
+  // The longest kick that is cached (no other parameter changes what a voice or a renderer holds).
+  const Patch patch{2.37f, 0.0f, false};
+  REQUIRE(CachedRender::bytesFor(455040, 1) <= kEntryLimit);
+  REQUIRE(CachedRender::bytesFor(455040 + 1920, 1) > kEntryLimit);
 
   ManualExecutor exec;
   const std::size_t before = heap();
@@ -1543,5 +1545,177 @@ TEST_CASE(
   const LargeBlocks blocks;
   const long before = LargeBlocks::live();
   round();
+  CHECK(LargeBlocks::live() == before);
+}
+
+// ---- what the review asked for on top
+// ----------------------------------------------------------
+
+TEST_CASE("a stored render over the safety ceiling is clamped on every path",
+          "[p4-cch-003][engine]") {
+  // No renderer makes such an entry: the clamp to 16 (D-454) is what keeps it off the output if one ever
+  // does. The oracle is the same entry clamped beforehand.
+  const Patch patch;
+  const auto stream = [&](float master, bool clampedBefore) {
+    ManualExecutor exec;
+    EngineHost h(48000.0, 64, &exec);
+    patch.apply(h);
+    h.set("master.gain", master);
+    playMiss(h, 29);
+    REQUIRE(exec.render());
+    float *x = exec.held->samples();
+    for (std::size_t i = 0; i < exec.held->frames(); ++i) {
+      x[i] *= i % 700 < 90 ? 4e16f : 30.0f;
+      if (clampedBefore)
+        x[i] = std::clamp(x[i], -16.0f, 16.0f);
+    }
+    exec.deliver();
+    h.block(64);
+    h.engine->reset();
+    // Alone, then faster than three players can end: a taken player's last samples count too.
+    auto out = playHit(h, 29, 4096);
+    for (int i = 0; i < 6; ++i) {
+      const auto part = playHit(h, 29, 64);
+      out.insert(out.end(), part.begin(), part.end());
+    }
+    extend(h, out, out.size() + 2048);
+    return out;
+  };
+  for (const float master : {-6.0f, 0.0f, 12.0f}) {
+    INFO("master " << master);
+    const auto want = stream(master, true);
+    REQUIRE(km::test::largest(want) > 0.1f);
+    if (master <= 0.0f) // above 0 dB the gain comes before the clamp, so the two differ on purpose
+      CHECK(sameAudio(stream(master, false), want));
+    else
+      CHECK(boundedBy(stream(master, false), 0.99f));
+  }
+}
+
+TEST_CASE("a callback that meets prepare() in mid-kick is silent and the next note is right",
+          "[p4-cch-003][engine]") {
+  const Patch patch;
+  const auto expected = loneHit(productOf(patch));
+  EngineHost fresh(48000.0, 64);
+  patch.apply(fresh);
+  auto live = fresh.block(64, {noteAt(0, 36)});
+  extend(fresh, live, expected.size());
+
+  StopProbe probe;
+  EngineHost h(48000.0, 64, &probe);
+  patch.apply(h);
+  for (const bool cached : {false, true}) {
+    INFO("the kick that prepare() meets is " << (cached ? "cached" : "live"));
+    if (cached) {
+      playHit(h, 29, 1024); // stored in the first round
+    } else {
+      auto out = playMiss(h, 29);
+      extend(h, out, 1024);
+    }
+    REQUIRE_FALSE(h.engine->isIdle());
+    bool silent = false;
+    probe.duringStop = [&] { silent = allZero(h.block(64, {noteAt(0, 29)})); };
+    REQUIRE(h.prepare(48000.0, 64));
+    probe.duringStop = nullptr;
+    CHECK(silent);
+    CHECK(h.engine->isIdle());
+    CHECK(allZero(h.block(512))); // nothing resumes
+
+    auto out = playMiss(h, 36);
+    extend(h, out, live.size());
+    CHECK(sameAudio(out, live));
+    REQUIRE(toIdle(h));
+    warm(h, probe.inner, 29);
+    CHECK(sameAudio(playHit(h, 29, expected.size()), expected));
+    REQUIRE(toIdle(h));
+  }
+  CHECK(probe.leftPinned == 0u);
+}
+
+TEST_CASE("a burst of changes with a note on each: the newest is rendered first and none starves",
+          "[p4-cch-004][engine]") {
+  constexpr int kStates = 12;
+  const auto state = [](int i) { return Patch{kShort, -0.5f * static_cast<float>(i), true}; };
+  ManualExecutor exec;
+  EngineHost h(48000.0, 64, &exec);
+  // The worker finishes one job per burst. The state asked for last is served, so each burst stores the
+  // last one that is still missing.
+  for (int burst = 0; burst < kStates; ++burst) {
+    const Counters before = counters(h);
+    for (int i = 0; i < kStates; ++i) {
+      state(i).apply(h);
+      h.block(64, {noteAt(0, 29)});
+    }
+    CHECK(h.engine->cacheHits() - before.hits == static_cast<std::uint64_t>(burst));
+    REQUIRE(exec.render());
+    CHECK(exec.held->key() == keyFor(state(kStates - 1 - burst)));
+    exec.deliver();
+    h.block(64);
+  }
+  for (int i = 0; i < kStates; ++i) {
+    REQUIRE(toIdle(h));
+    const Patch patch = state(i);
+    patch.apply(h);
+    const auto expected = loneHit(productOf(patch));
+    CHECK(sameAudio(playHit(h, 29, expected.size()), expected));
+  }
+}
+
+TEST_CASE("an entry three players play stays while the cache is full",
+          "[p4-cch-003][engine]") {
+  const Patch patch;
+  ManualExecutor plainExec, exec;
+  EngineHost plain(48000.0, 64, &plainExec), h(48000.0, 64, &exec);
+  patch.apply(plain);
+  patch.apply(h);
+  warm(plain, plainExec, 29);
+  warm(h, exec, 29);
+  Pressure pressure;
+  auto want = playHit(plain, 29);
+  auto got = playHit(h, 29);
+  for (int i = 0; i < 2; ++i) { // 64 samples apart: each fade takes 144
+    auto part = playHit(plain, 29);
+    want.insert(want.end(), part.begin(), part.end());
+    part = playHit(h, 29);
+    got.insert(got.end(), part.begin(), part.end());
+  }
+  CachedRender *entry = entryOf(exec, keyFor(patch));
+  REQUIRE(entry->pins() == 3u);
+  while (entry->pins() > 0u) {
+    REQUIRE_FALSE(pressure.apply(exec.client->cache(), entry));
+    REQUIRE(got.size() < 2 * kShortFrames);
+    extend(plain, want, want.size() + 64);
+    extend(h, got, got.size() + 64);
+  }
+  CHECK(sameAudio(got, want));
+  CHECK(pressure.apply(exec.client->cache(), entry));
+}
+
+TEST_CASE("shutdown with a finished render that nobody took",
+          "[p4-cch-003][engine]") {
+  const Patch patch;
+  makeLazyStatics();
+  const LargeBlocks blocks;
+  const long before = LargeBlocks::live();
+  for (const bool delivered : {false, true})
+    for (const bool destroy : {false, true}) {
+      INFO("delivered " << delivered << ", destroy " << destroy);
+      ManualExecutor exec;
+      auto h = std::make_unique<EngineHost>(48000.0, 64, &exec);
+      patch.apply(*h);
+      playMiss(*h, 29);
+      REQUIRE(exec.render());
+      if (delivered)
+        exec.deliver(); // it waits in the queue
+      if (!destroy) {
+        REQUIRE(h->prepare(48000.0, 64));
+        h->block(64);
+        CHECK(exec.client->cache().size() == 0u); // it does not reach the new cache
+        playMiss(*h, 29);
+      }
+      h.reset();
+      CHECK(exec.client == nullptr);
+      CHECK(exec.held == nullptr);
+    }
   CHECK(LargeBlocks::live() == before);
 }

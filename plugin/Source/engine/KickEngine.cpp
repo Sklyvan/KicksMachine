@@ -242,7 +242,9 @@ void KickEngine::readSource(std::size_t p, float* out, std::size_t n, bool alone
         const std::size_t from = player.readPos + lead - delay;
         const std::size_t count = lead < n && from < frames ? std::min(n - lead, frames - from) : 0;
         std::fill_n(out, lead, 0.0f);
-        if (count > 0) std::copy_n(player.render->samples() + from, count, out + lead);
+        // Clamped here and not only before a smoothing stage: a gain of 1 or less has none (D-454).
+        const float* const stored = player.render->samples() + from;
+        for (std::size_t i = 0; i < count; ++i) out[lead + i] = std::clamp(stored[i], -kSafetyCeiling, kSafetyCeiling);
         std::fill(out + lead + count, out + n, 0.0f);
         player.readPos += n;
         return;
