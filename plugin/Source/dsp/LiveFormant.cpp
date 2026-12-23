@@ -34,10 +34,10 @@ constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 24.0f;
 constexpr float kMinLogQ = 0.0f, kMaxLogQ = 3.6f;
 constexpr float kMatchOctaves = 0.42f, kApartOctaves = 0.25f; // follow a peak; least distance of a new track
 constexpr float kFadeOut = 0.4f;            // per hop, for a formant that is gone
-// Gain bound (balance): the most a restore bell adds relative to what its cancel bell takes out,
-// averaged and for sudden changes, and the weight of the newest tick in the second.
-constexpr float kMaxReturn = 1.1f, kMaxJump = 1.6f, kInstant = 0.25f;
-constexpr double kSlowSeconds = 0.012, kRemovedSeconds = 0.010, kAddedSeconds = 0.004;
+// Gain bound (balance): the most a restore bell adds relative to what its cancel bell takes out, as
+// an average and as held peaks.
+constexpr float kMaxReturn = 1.1f, kMaxJump = 1.3f;
+constexpr double kSlowSeconds = 0.012, kRemovedSeconds = 0.015, kAddedSeconds = 0.004;
 constexpr double kShiftGlideSeconds = 0.008, kMixGlideSeconds = 0.004, kFadeSeconds = 0.015;
 
 /// tan(x) on [0, 1.45]: sine over cosine polynomials, no libm call.
@@ -123,8 +123,8 @@ void LiveFormant::prepare(double sampleRate, int /*maxBlock*/) {
     shiftGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kShiftGlideSeconds));
     mixGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kMixGlideSeconds));
     slowGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kSlowSeconds));
-    removedGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kRemovedSeconds));
-    addedGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kAddedSeconds));
+    removedHold_ = static_cast<float>(std::exp(-1.0 / (sr_ * kRemovedSeconds)));
+    addedHold_ = static_cast<float>(std::exp(-1.0 / (sr_ * kAddedSeconds)));
     fadeStep_ = static_cast<float>(std::min(1.0, tickSeconds / kFadeSeconds));
     reset();
 }
@@ -223,6 +223,8 @@ void LiveFormant::push(const float* data, std::size_t n) noexcept {
 void LiveFormant::render(float* data, std::size_t n) noexcept {
     std::array<Svf, kMaxFormants> cancel = cancel_, restore = restore_;
     std::array<float, kMaxFormants> removed = removed_, added = added_, trim = trim_;
+    std::array<float, kMaxFormants> removedPeak = removedPeak_, addedPeak = addedPeak_;
+    const float removedHold = removedHold_, addedHold = addedHold_;
     float wet = wet_;
     const auto band = [](Svf& s, float in) {
         const float v3 = in - s.s2;
@@ -238,13 +240,17 @@ void LiveFormant::render(float* data, std::size_t n) noexcept {
         for (std::size_t k = 0; k < kMaxFormants; ++k) {
             const float d = band(cancel[k], y);
             removed[k] += d * d;
+            removedPeak[k] = std::max(std::abs(d), removedPeak[k] * removedHold);
             y += d;
         }
         for (std::size_t k = kMaxFormants; k-- > 0;) { // reverse order: each undoes its own cancel first
             const float d = band(restore[k], y);
             added[k] += d * d;
             trim[k] += trimStep_[k];
-            y += trim[k] * d;
+            addedPeak[k] = std::max(std::abs(d), addedPeak[k] * addedHold);
+            const float limit = kMaxJump * removedPeak[k];
+            const float gain = addedPeak[k] > limit ? limit / addedPeak[k] : 1.0f;
+            y += std::min(gain, trim[k]) * d;
         }
         wet += wetStep_;
         data[i] = x + wet * (y - x);
@@ -253,6 +259,8 @@ void LiveFormant::render(float* data, std::size_t n) noexcept {
     cancel_ = cancel;
     restore_ = restore;
     removed_ = removed;
+    removedPeak_ = removedPeak;
+    addedPeak_ = addedPeak;
     added_ = added;
     trim_ = trim;
 }
@@ -260,7 +268,7 @@ void LiveFormant::render(float* data, std::size_t n) noexcept {
 void LiveFormant::clearSections() noexcept {
     for (std::size_t k = 0; k < kMaxFormants; ++k) {
         cancel_[k].s1 = cancel_[k].s2 = restore_[k].s1 = restore_[k].s2 = 0.0f;
-        removed_[k] = added_[k] = removedPower_[k] = addedPower_[k] = removedFast_[k] = addedFast_[k] = 0.0f;
+        removed_[k] = added_[k] = removedPower_[k] = addedPower_[k] = removedPeak_[k] = addedPeak_[k] = 0.0f;
         trimStep_[k] = 0.0f;
         trim_[k] = 1.0f;
     }
@@ -271,20 +279,17 @@ void LiveFormant::balance() noexcept {
     // formant comes back at about the level it left with. A line that moves into a restore bell, or
     // that a late track points at, has no such source and would only be boosted. That average runs
     // over a pitch period: a faster one would follow the pulses of a voice and turn them into
-    // sidebands. Sudden changes are caught by a second, faster and looser ratio. Both are ratios of
-    // two levels of the same signal, so the input level does not matter.
+    // sidebands. An average reacts late, so render() also compares held peaks on every sample: a
+    // tone that crosses the cancel bell and then meets the restore bell is stopped there. Both are
+    // ratios of two levels of the same signal, so the input level does not matter.
     const float perSample = 1.0f / static_cast<float>(tickSamples_);
     for (std::size_t k = 0; k < kMaxFormants; ++k) {
         const float out = removed_[k] * perSample, in = added_[k] * perSample;
         removed_[k] = added_[k] = 0.0f;
         removedPower_[k] += slowGlide_ * (out - removedPower_[k]);
         addedPower_[k] += slowGlide_ * (in - addedPower_[k]);
-        removedFast_[k] += removedGlide_ * (out - removedFast_[k]);
-        addedFast_[k] += addedGlide_ * (in - addedFast_[k]);
-        const float jump = std::max(addedFast_[k], kInstant * in);
-        const float slow = kMaxReturn * kMaxReturn * removedPower_[k], fast = kMaxJump * kMaxJump * removedFast_[k];
-        float goal = addedPower_[k] > slow ? std::sqrt(slow / addedPower_[k]) : 1.0f;
-        if (jump > fast) goal = std::min(goal, std::sqrt(fast / jump));
+        const float allowed = kMaxReturn * kMaxReturn * removedPower_[k];
+        const float goal = addedPower_[k] > allowed ? std::sqrt(allowed / addedPower_[k]) : 1.0f;
         trimStep_[k] = (goal - trim_[k]) * perSample;
         if (goal == 1.0f && std::abs(goal - trim_[k]) < 1e-6f) {
             trim_[k] = 1.0f;
