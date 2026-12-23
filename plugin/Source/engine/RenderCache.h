@@ -102,7 +102,8 @@ public:
     /// The entry stored under exactly this key, made most recently used; nullptr on a miss. The pointer
     /// is valid until the next insert or clear, or for as long as the caller holds a pin.
     [[nodiscard]] CachedRender* find(const RenderKey& key) noexcept KM_REALTIME;
-    /// Takes ownership of `entry` (not null, not pinned, on no list).
+    /// Takes ownership of `entry` (not null, not pinned, on no list). An entry that is already stored
+    /// is a Duplicate and stays where it is.
     InsertResult insert(CachedRender* entry, RetiredList& retired) noexcept KM_REALTIME;
     /// Counted: one pin per voice core that plays the entry. A pinned entry is never retired.
     void pin(CachedRender* entry) noexcept KM_REALTIME;

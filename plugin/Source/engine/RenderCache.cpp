@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <new>
@@ -13,6 +14,12 @@ namespace km::engine {
 namespace {
 constexpr std::size_t kSampleRateWord = 3; ///< RenderKey::data: sample rate in mHz (RenderKey.h)
 static_assert(kSampleRateWord < RenderKey::kHeaderWords);
+
+/// operator== of RenderKey as one memcmp: the key is 4.6 KB and find() runs at every note-on.
+bool sameKey(const RenderKey& a, const RenderKey& b) noexcept KM_REALTIME {
+    return a.hash == b.hash && a.words == b.words &&
+           std::memcmp(a.data.data(), b.data.data(), std::size_t{a.words} * sizeof(a.data[0])) == 0;
+}
 } // namespace
 
 // samples() starts right behind the header, and plain operator new aligns the block.
@@ -75,7 +82,7 @@ RenderCache::~RenderCache() {
 
 CachedRender* RenderCache::find(const RenderKey& key) noexcept KM_REALTIME {
     for (std::size_t i = 0; i < size_; ++i) {
-        if (slots_[i].hash != key.hash || !(slots_[i].entry->key() == key)) continue;
+        if (slots_[i].hash != key.hash || !sameKey(slots_[i].entry->key(), key)) continue;
         const Slot hit = slots_[i]; // becomes the most recent: the slots behind it move up
         std::copy(slots_.data() + i + 1, slots_.data() + size_, slots_.data() + i);
         slots_[size_ - 1] = hit;
@@ -107,8 +114,7 @@ RenderCache::InsertResult RenderCache::insert(CachedRender* entry, RetiredList& 
         return InsertResult::TooLarge;
     }
     if (const CachedRender* stored = find(entry->key_); stored != nullptr) {
-        assert(stored != entry);
-        retired.pushBack(entry);
+        if (stored != entry) retired.pushBack(entry); // already ours: retiring it would free a stored render
         return InsertResult::Duplicate;
     }
     // Decide first, evict after: `end` is how far from the least recently used end the unpinned

@@ -967,6 +967,23 @@ TEST_CASE("an entry in use is never retired", "[p4-cch-002][cache]") {
     }
 }
 
+TEST_CASE("inserting an entry that is already stored changes nothing", "[p4-cch-002][cache]") {
+    // Retiring it would let the worker free a render the cache still points to.
+    auto cache = std::make_unique<RenderCache>(2 * entryBytes(64, 1));
+    RetiredList retired;
+    const KeyPtr key = makeKey(1);
+    CachedRender* e = CachedRender::create(*key, 64, 1);
+    REQUIRE(e != nullptr);
+    REQUIRE(cache->insert(e, retired) == Result::Stored);
+    CHECK(cache->insert(e, retired) == Result::Duplicate);
+    const bool kept = retired.empty();
+    CHECK(kept);
+    if (!kept) retired.popFront(); // stored as well: the destructor frees it
+    CHECK(cache->size() == 1);
+    CHECK(cache->bytesUsed() == entryBytes(64, 1));
+    CHECK(cache->find(*key) == e);
+}
+
 TEST_CASE("the destructor frees what remains, pinned entries too", "[p4-cch-002][cache]") {
     auto cache = std::make_unique<RenderCache>(5 * entryBytes(64, 1));
     RetiredList retired;

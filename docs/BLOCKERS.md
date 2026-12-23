@@ -229,6 +229,10 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Fix before P4 wires automation to `setParams`:** cache the bound per bell (recompute only when that bell's settings change), or bound only the rates in use (host rate and its oversampled rates). Also: round the stored `GraphBlock::bound` up when it is narrowed to float (today it can sit up to 1e-7 relative below the double bound); and a finite, decay-dependent reverb bound in place of `kUnboundedLevel` to recover Live CPU after reverbs.
 - **Gate (to add with P4/P6):** a per-preset budget check: every committed style preset renders a 2 s kick within the background budget (60 ms standard, 150 ms reference) and its live p99 block stays under 5 percent of a core on the reference machine; a preset over budget fails CI. Optimisation waits for that gate (D-254 changed the worst legal patch). A per-preset gate does not protect a hand-dialled patch: a user can still build the worst legal graph above, which stays over the live budget until the graph is optimised or the editor warns (P6).
 
+## OPEN DSP version record (PR 56, seen from feat/p4-cch)
+- **What fails:** "the DSP fingerprint matches the golden record" and "the golden record carries the DSP version of this build", on every branch based on `feat/p1-eng-011`: `tests/golden/dsp_version.json` is at version 5, the build at 6. No cache code is involved.
+- **Unblocks it:** the evaluator commits the version 6 record (D-450). Until then the stop hook reports these two cases after every C++ change on such a branch.
+
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
 - Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Notch and band-pass bell types pass through (reserved, `kIssueReservedBlock`), as do vocoder, formant, multiband and transient. The fitter must hold these at their defaults until their mapping lands.
 

@@ -257,9 +257,10 @@ ParamValues allOnBase(std::size_t b) {
     return v;
 }
 
-/// The keyed parameters that change no sample of the voice render. Written from
-/// docs/BLOCKERS.md "NOTE P6" and the contract row 8: blocks and settings the
-/// graph keeps but does not render.
+/// The keyed parameters that change no sample of the voice render (processTimbre). Two sources: the
+/// first groups are docs/BLOCKERS.md "NOTE P6"; the stereo stages, the lanes and the normaliser are
+/// the rest of contract row 8 (KickVoice.h: "Lanes are not processed here yet"). out.normalise and
+/// out.targetLufs are inert in the voice only: ReferenceRenderer applies them, checked in the case.
 std::set<std::string> expectedInert() {
     std::set<std::string> s;
     auto add = [&](const std::string& prefix, std::initializer_list<const char*> names) {
@@ -279,7 +280,7 @@ std::set<std::string> expectedInert() {
     add("mb",
         {".enabled", ".route", ".position", ".depth", ".upward", ".downward", ".time", ".lowX", ".highX", ".outGain"});
     add("transient", {".enabled", ".route", ".position", ".attack", ".sustain"});
-    // Not in the voice: stereo stages, the lanes, the loudness normaliser
+    // Contract row 8, not in NOTE P6. Not in the voice: stereo stages, the lanes, the loudness normaliser
     // (ReferenceRenderer only).
     add("widener", {".enabled", ".width", ".lowBypass"});
     add("monoBelow", {".enabled", ".freq"});
@@ -570,6 +571,41 @@ TEST_CASE("the key follows the display step, exactly as the render does", "[p4-c
     CHECK(floats > 300);
     CHECK(equalPairs > floats); // both directions of "if and only if" were exercised
     CHECK(unequalPairs > floats);
+}
+
+// The same over 0.25 s: hold times, beat lengths and retrigger offsets act long after the 16 ms above. Base 0
+// holds in milliseconds, base 2 in beats.
+TEST_CASE("two values inside one display step render the same kick to its end", "[p4-cch-001][cachekey][params][slow]") {
+    constexpr std::size_t kSamples = 12000;
+    const auto& reg = ParamRegistry::instance();
+    VoiceRenderer voice;
+    std::vector<float> outA(kSamples), outB(kSamples);
+    std::size_t compared = 0;
+    for (const std::size_t b : {std::size_t{0}, std::size_t{2}}) {
+        const ParamValues base = allOnBase(b);
+        for (std::size_t i = 0; i < reg.size(); ++i) {
+            const ParamSpec& s = reg[i];
+            if (!s.keyed || s.type != ParamType::Float)
+                continue;
+            // The base's own step (moved off the ends of the range), so times stay inside the window.
+            const double step = s.step;
+            const double centre = std::clamp(std::round(base.at(i) / step), std::ceil(s.min / step) + 1.0,
+                                             std::floor(s.max / step) - 1.0) * step;
+            ParamValues va = base, vb = base;
+            va.setAt(i, static_cast<float>(centre - 0.3 * step));
+            vb.setAt(i, static_cast<float>(centre + 0.3 * step));
+            INFO("base " << b << " " << s.key << " " << va.at(i) << " and " << vb.at(i));
+            REQUIRE(va.at(i) != vb.at(i));
+            REQUIRE(quantisedSteps(s, va.at(i)) == quantisedSteps(s, vb.at(i)));
+            voice.start(va);
+            voice.voice->processTimbre(outA.data(), kSamples);
+            voice.start(vb);
+            voice.voice->processTimbre(outB.data(), kSamples);
+            CHECK(sameBits(outA, outB));
+            ++compared;
+        }
+    }
+    CHECK(compared > 600);
 }
 
 // ---------------------------------------- row 4
@@ -974,6 +1010,19 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
             CHECK(sameBits(again, productB));
         }
     }
+    // The normaliser is not in the voice but is in the cacheable product: both of its parameters move
+    // product B and the key.
+    ParamValues normalised = base;
+    put(normalised, "out.normalise", 1.0f);
+    ParamValues quieter = normalised;
+    put(quieter, "out.targetLufs", normalised.at(indexOfKey("out.targetLufs")) - 3.0f);
+    std::vector<float> productNormalised, productQuieter;
+    REQUIRE(renderer.render(normalised, request, productNormalised));
+    REQUIRE(renderer.render(quieter, request, productQuieter));
+    CHECK_FALSE(sameBits(productNormalised, productB));
+    CHECK_FALSE(sameBits(productQuieter, productNormalised));
+    CHECK_FALSE(*keyOf(normalised, ctx) == *refKey);
+    CHECK_FALSE(*keyOf(quieter, ctx) == *keyOf(normalised, ctx));
     // Control: the probe is real, the delivered kick (playback gain applied) does
     // move.
     RenderOptions delivered;

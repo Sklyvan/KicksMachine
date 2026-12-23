@@ -2352,3 +2352,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Recency:** the slots are kept in recency order instead of carrying a tick (D-419 text). Same behaviour, but evicting many entries and `clear()` are one pass over 256 slots, and there is no counter to wrap.
 - **Rejected inserts change nothing:** whether the entry fits is decided before the first eviction. The result says why (`TooLarge`, `NoRoom`, `Duplicate`).
 - **Revert:** none needed, the class is new.
+
+## D-491 Render cache review follow-ups (P4-CCH-001, P4-CCH-002)
+- **Key compare:** `RenderCache::find` compares the stored key with one `memcmp` over its words, the same rule as `RenderKey::operator==`. Median hit in a full cache 0.43 to 0.28 us on a 2.1 GHz VM. The p99 budget (0.5 us, reference machine) is still to be measured there; a hit whose header is out of the CPU caches read about 2 us on the VM before this change.
+- **Double insert:** inserting an entry that is already stored is a `Duplicate` that changes nothing; it used to retire a stored render in Release builds.
+- **P4-CCH-001 row 9:** covered by the existing ctest `compile_fail.dsp_version.engine_only`; the pytest the contract names was not written a second time.
+- **P4-CCH-001 row 8:** the inert list has 40 parameters from BLOCKERS "NOTE P6" and 183 from the contract row (lanes, stereo stages, normaliser). The normaliser is inert in the voice only; the case checks that it moves the cached product.
+- **For P4-CCH-003:** `clear()` and `stop()` keep pinned entries, so the engine unpins every voice when it resets them.
