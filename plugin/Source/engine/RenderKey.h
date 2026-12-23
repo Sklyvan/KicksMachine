@@ -20,11 +20,15 @@
 #include <cstdint>
 
 #ifndef KM_DSP_VERSION
-#define KM_DSP_VERSION 1
+#error "KM_DSP_VERSION is not defined: link km::options, which passes set(KM_DSP_VERSION N) of the root CMakeLists.txt (docs/DSP_VERSION.md)"
 #endif
 
 namespace km::engine {
 
+/// The DSP version of this build (P1-ENG-011, docs/DSP_VERSION.md): bumped in the root CMakeLists.txt
+/// whenever output changes for identical parameters. Word 0 of every render key, so a cache entry of
+/// another DSP never matches; also recorded in tests/golden/dsp_version.json. No fallback: a build
+/// without the definition stops at the #error above instead of keying renders under a stale version.
 inline constexpr std::int64_t kDspVersion = KM_DSP_VERSION;
 
 struct RenderContext {
@@ -63,6 +67,12 @@ constexpr std::int64_t qualityKeyWord(dsp::RenderQuality q) noexcept {
     return -2; // out-of-range value: never equal to a valid quality's word
 }
 
+/// The key of this build: makeRenderKey(effective, ctx, out, kDspVersion).
 void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out) noexcept KM_REALTIME;
+
+/// The key under an explicit DSP version (word 0); every other word is the same as above. For tests
+/// and tools that reason about keys of another version; the audio path uses the overload above.
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out,
+                   std::int64_t dspVersion) noexcept KM_REALTIME;
 
 } // namespace km::engine

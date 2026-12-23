@@ -17,3 +17,7 @@ add_library(km_engine STATIC
 add_library(km::engine ALIAS km_engine)
 target_include_directories(km_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(km_engine PUBLIC km::dsp km::xxhash PRIVATE km::options)
+# P1-ENG-011 (review N1): every consumer of km::engine gets the one DSP version, so a plugin source
+# that includes engine/RenderKey.h builds without taking the warning and sanitizer flags of
+# km::options. Same number as km_options (root CMakeLists.txt); CMake merges the equal definitions.
+target_compile_definitions(km_engine PUBLIC KM_DSP_VERSION=${KM_DSP_VERSION})

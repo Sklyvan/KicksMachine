@@ -45,6 +45,29 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/ci_changes.py --event "$EVENT" --base "$BASE" >> "$GITHUB_OUTPUT"
 
+  dsp-version:
+    # A changed golden value needs a higher KM_DSP_VERSION (P1-ENG-011, docs/DSP_VERSION.md).
+    name: check_dsp_version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Compare with the base
+        env:
+          BEFORE: ${{ github.event.before }}
+        # On a pull request HEAD is the merge commit, so HEAD^1 is exactly what the run merges into.
+        # The base SHA of the event can be older than that, which would count main's own version
+        # bumps as the pull request's. A push compares with the commit before it; nightly and manual
+        # runs have none and compare with the previous commit.
+        run: |
+          BASE=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE=$BEFORE
+          fi
+          python3 -I -S scripts/check_dsp_version.py --repo . --base "$BASE"
+
   build:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
@@ -112,6 +135,7 @@ jobs:
         run: |
           exe=build/render_cli/render_cli; [ -f "$exe.exe" ] && exe="$exe.exe"
           mkdir -p renders && "$exe" --note F#1 --out renders/smoke.wav && test -s renders/smoke.wav
+          "$exe" --dsp-version | tr -d '\r' | grep -E '^[0-9]+$'
       - name: Locate VST3 bundle
         id: vst3
         shell: bash
@@ -211,7 +235,7 @@ jobs:
 
   ci-result:
     name: ci result
-    needs: [changes, build]
+    needs: [changes, dsp-version, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -221,9 +245,11 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           CPP: ${{ needs.changes.outputs.cpp }}
+          VERSION: ${{ needs.dsp-version.result }}
           BUILD: ${{ needs.build.result }}
         run: |
-          echo "changes=$CHANGES cpp=$CPP build=$BUILD"
+          echo "changes=$CHANGES cpp=$CPP dsp-version=$VERSION build=$BUILD"
           [ "$CHANGES" = "success" ] || exit 1
+          [ "$VERSION" = "success" ] || exit 1
           want=success; [ "$CPP" != "false" ] || want=skipped
           [ "$BUILD" = "$want" ]
