@@ -38,6 +38,8 @@ target_link_libraries(KicksMachine
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags)
 
+km_refuse_network_links(KicksMachine KicksMachine_VST3 KicksMachine_Standalone) # P5-PRV-001, D-522
+
 # Headless probe of the built processor (D-424): parameter list, latency, state round trip as JSON.
 if(KM_BUILD_TESTS)
     enable_testing() # this directory is added before the root calls it

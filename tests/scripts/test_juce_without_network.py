@@ -28,23 +28,43 @@ _spec.loader.exec_module(net)
 
 DENIED = sorted(name.removesuffix(".framework") for name in net.DENIED_FRAMEWORKS)
 
-# The macOS link lists of the pinned JUCE (9.0.6), as juce_add_module writes them.
-JUCE = {
-    "juce_core": ["-framework Cocoa", "-framework IOKit", "-framework Security"],
-    "juce_gui_basics": ["-framework Cocoa", "-weak_framework Metal", "juce_core"],
-    "juce_gui_extra": [
-        "-framework WebKit",
-        "-weak_framework UserNotifications",
-        "juce_gui_basics",
-    ],
-    "juce_audio_utils": ["-framework CoreAudioKit", "juce_gui_extra"],
+# The plugin's part of the link graph of the pinned JUCE (9.0.6) on macOS, as its CMake code writes it.
+# KicksMachine and its VST3 target are ordinary targets; the rest are interface libraries.
+PLUGIN = {
+    "KicksMachine_VST3": ["KicksMachine", "juce_audio_plugin_client_VST3"],
+    "KicksMachine": ["juce_audio_plugin_client", "juce_audio_utils"],
 }
+JUCE = {
+    "juce_core": [
+        "-framework Cocoa",
+        "-framework Foundation",
+        "-framework IOKit",
+        "-framework Security",
+    ],
+    "juce_gui_basics": [
+        "-framework Cocoa",
+        "-framework QuartzCore",
+        "-weak_framework Metal",
+        "-weak_framework MetalKit",
+        "juce_core",
+    ],
+    "juce_gui_extra": ["-framework WebKit", "juce_gui_basics"],
+    "juce_audio_processors": ["juce_gui_extra"],
+    "juce_audio_utils": [
+        "-framework CoreAudioKit",
+        "-framework DiscRecording",
+        "juce_audio_processors",
+    ],
+    "juce_audio_plugin_client": ["juce_audio_processors"],
+    "juce_audio_plugin_client_VST3": [],
+}
+NAMED_ONCE = "expected '-framework WebKit' once"
 
 
 def configure(
     tmp_path: Path, modules: dict[str, list[str]], system: str = "Darwin"
 ) -> tuple[int, str, dict[str, list[str]]]:
-    """Exit code, output, and the link list of every module afterwards."""
+    """Exit code, output on one line, and the link list of every module afterwards."""
     cmake = shutil.which("cmake")
     assert cmake, "cmake is not on the path"
     lines = [
@@ -53,11 +73,20 @@ def configure(
         f'set(CMAKE_SYSTEM_NAME "{system}")',
         f'include("{SCRIPT.as_posix()}")',
     ]
+    lines += [f"add_library({name} INTERFACE)" for name in modules]
+    # Custom targets keep LINK_LIBRARIES without a compiler, like the plugin's own targets.
+    lines += [f"add_custom_target({name})" for name in PLUGIN]
     for name, links in modules.items():
-        lines.append(f"add_library({name} INTERFACE)")
-        for link in links:
-            lines.append(f'target_link_libraries({name} INTERFACE "{link}")')
+        lines.append(
+            f"set_target_properties({name} PROPERTIES "
+            f'INTERFACE_LINK_LIBRARIES "{";".join(links)}")'
+        )
+    for name, links in PLUGIN.items():
+        lines.append(
+            f'set_target_properties({name} PROPERTIES LINK_LIBRARIES "{";".join(links)}")'
+        )
     lines.append("km_juce_without_webkit()")
+    lines.append("km_refuse_network_links(KicksMachine_VST3)")
     for name in modules:
         lines.append(f"get_target_property(_links {name} INTERFACE_LINK_LIBRARIES)")
         lines.append(f'file(WRITE "${{CMAKE_BINARY_DIR}}/{name}.links" "${{_links}}")')
@@ -71,12 +100,13 @@ def configure(
         text=True,
         check=False,
     )
-    links = {
-        name: (build / f"{name}.links").read_text(encoding="utf-8").split(";")
-        for name in modules
-        if (build / f"{name}.links").is_file()
-    }
-    return done.returncode, done.stdout + done.stderr, links
+    links = {}
+    for name in modules:
+        written = build / f"{name}.links"
+        if written.is_file():
+            text = written.read_text(encoding="utf-8")
+            links[name] = [e for e in text.split(";") if e]
+    return done.returncode, " ".join((done.stdout + done.stderr).split()), links
 
 
 def test_no_module_links_a_denied_framework(tmp_path: Path) -> None:
@@ -96,43 +126,72 @@ def test_everything_else_is_linked_as_before(tmp_path: Path) -> None:
     assert links == want
 
 
-@pytest.mark.parametrize("times", [0, 2])
+@pytest.mark.parametrize(
+    "webkit",
+    [
+        [],
+        ["-framework WebKit", "-framework WebKit"],
+        ["-framework WebKit", "-weak_framework WebKit"],
+        ["-weak_framework WebKit"],
+    ],
+    ids=["none", "twice", "also weak", "only weak"],
+)
 def test_configure_fails_unless_webkit_is_named_once(
-    tmp_path: Path, times: int
+    tmp_path: Path, webkit: list[str]
 ) -> None:
-    rest = [e for e in JUCE["juce_gui_extra"] if e != "-framework WebKit"]
-    # Two spellings: CMake may merge equal entries.
-    extra = ["-framework WebKit", "-weak_framework WebKit"][:times]
-    code, output, _ = configure(tmp_path, {**JUCE, "juce_gui_extra": extra + rest})
+    modules = {**JUCE, "juce_gui_extra": [*webkit, "juce_gui_basics"]}
+    code, output, _ = configure(tmp_path, modules)
     assert code != 0
-    assert "D-522" in output and "WebKit" in output
+    assert "D-522" in output and NAMED_ONCE in output
 
 
-@pytest.mark.parametrize("name", DENIED)
-@pytest.mark.parametrize("module", ["juce_core", "juce_audio_utils"])
-@pytest.mark.parametrize("form", ["-framework {}", "-weak_framework {}"])
-def test_configure_fails_for_a_denied_framework_in_any_other_module(
-    tmp_path: Path, name: str, module: str, form: str
+@pytest.mark.parametrize("module", [m for m in JUCE if m != "juce_gui_extra"])
+def test_the_guard_reaches_every_module_the_plugin_links(
+    tmp_path: Path, module: str
 ) -> None:
-    entry = form.format(name)
-    # The checker compares in lower case; the frameworks have their own spelling.
-    entry = entry.replace("webkit", "WebKit").replace("cfnetwork", "CFNetwork")
-    entry = entry.replace("network", "Network") if name == "network" else entry
-    code, output, _ = configure(tmp_path, {**JUCE, module: [*JUCE[module], entry]})
-    assert code != 0, f"{module} may link {entry}"
-    assert module in " ".join(output.split()) and "D-522" in output
+    modules = {**JUCE, module: [*JUCE[module], "-framework Network"]}
+    code, output, _ = configure(tmp_path, modules)
+    assert code != 0, f"{module} may link Network"
+    assert f"{module} links '-framework Network'" in output
 
 
-def test_other_systems_are_left_alone(tmp_path: Path) -> None:
-    modules = {name: [e for e in v if "framework" not in e] for name, v in JUCE.items()}
-    modules["juce_core"] = ["rt"]
+@pytest.mark.parametrize(
+    "entry",
+    [form.format(n) for n in DENIED for form in ("-framework {}", "-weak_framework {}")]
+    + ["-framework CFNetwork", "-Wl,-framework,WebKit", "$<LINK_ONLY:curl>"]
+    + ["curl", "-lcurl", "/usr/lib/libcurl.4.dylib"]
+    + [form.format(n) for n in net.WINDOWS_LIBRARIES for form in ("{}", "{}.lib")],
+)
+def test_configure_fails_for_every_denied_name(tmp_path: Path, entry: str) -> None:
+    code, output, _ = configure(
+        tmp_path, {**JUCE, "juce_core": [*JUCE["juce_core"], entry]}
+    )
+    assert code != 0, f"juce_core may link {entry}"
+    assert "juce_core links" in output and "D-522" in output
+
+
+@pytest.mark.parametrize("entry", ["-framework NetworkExtension", "curlicue"])
+def test_a_longer_name_is_not_refused(tmp_path: Path, entry: str) -> None:
+    code, output, _ = configure(
+        tmp_path, {**JUCE, "juce_core": [*JUCE["juce_core"], entry]}
+    )
+    assert code == 0, output
+
+
+def test_other_systems_keep_their_links(tmp_path: Path) -> None:
+    modules = {n: [e for e in v if "framework" not in e] for n, v in JUCE.items()}
+    modules["juce_core"] = ["rt", "dl", "pthread"]
     code, output, links = configure(tmp_path, modules, system="Linux")
     assert code == 0, output
-    assert links["juce_audio_utils"] == ["juce_gui_extra"]
+    assert links == modules
 
 
-def test_the_build_uses_it() -> None:
+def test_the_build_uses_both() -> None:
     text = (REPO / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
     assert text.index("FetchContent_MakeAvailable(JUCE)") < text.index(
         "km_juce_without_webkit()"
+    )
+    plugin = (REPO / "plugin" / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert plugin.index("target_link_libraries(KicksMachine") < plugin.index(
+        "km_refuse_network_links(KicksMachine KicksMachine_VST3 KicksMachine_Standalone)"
     )
