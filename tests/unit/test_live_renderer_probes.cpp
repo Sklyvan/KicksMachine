@@ -9,6 +9,7 @@
 
 #include "dsp/AllpassDisperser.h"
 #include "dsp/Denormals.h"
+#include "dsp/NonlinearStage.h"
 #include "dsp/Phaser.h"
 #include "engine/KickVoice.h"
 #include "engine/LayerGraph.h"
@@ -324,12 +325,52 @@ TEST_CASE("disperser cap: bound, latency and hold use the stages that run", "[p4
     CHECK(describeGraph(v128, CurveSet{}).at(Route::Punch, 0).bound > describeGraph(v32, CurveSet{}).at(Route::Punch, 0).bound);
 }
 
+TEST_CASE("disperser cap: with no shaper behind it the bus clipper judges the stages that run",
+          "[p4-eng-001][fast][live][disperser][probe]") {
+    // disperserKick() has a tanh behind the disperser, and a tanh bounds its output whatever comes in:
+    // a live bound taken at the requested stages does not show there. Here the disperser's bound is the
+    // punch chain's output bound and reaches the bus clipper, whose 4x or 8x follows from it (D-254).
+    auto kick = [](int stages) {
+        ParamValues v = disperserKick(stages);
+        v.set(pid::shaper(0, pid::ShaperSlot::Enabled), 0.0f);
+        v.set(fx(Fx::Disperser, 5), 0.05f); // 32 stages leave the clipper at 4x, 128 would ask for 8x
+        v.set(fx(Fx::BusClip, pid::kBusClipDrive), 0.0f);
+        return v;
+    };
+    auto bound = [&](RenderQuality q, int stages) {
+        auto g = std::make_unique<LayerGraph>();
+        g->prepare(kSr, 32, q);
+        const ParamValues v = kick(stages).quantised();
+        g->configure(v, CurveSet{}, describeGraph(v, CurveSet{}), 36);
+        return g->outputBound();
+    };
+    // Controls: Reference runs the requested stages, and there the two counts lie on either
+    // side of the clipper's switch at 0 dB of drive: a bus bound of 2 x 10^(3/20) = 2.825 (D-249).
+    constexpr double kSwitch = KickVoice::kBusPeakAllowance * km::dsp::kLiveHqGainThreshold;
+    REQUIRE(bound(RenderQuality::Reference, 32) < kSwitch);
+    REQUIRE(bound(RenderQuality::Reference, 128) > kSwitch);
+    REQUIRE(makeVoice(kick(32), RenderQuality::Live, 36, 127, 150.0, kSr)->clipOversampling() == 4);
+
+    for (const auto q : kLive) {
+        const double b32 = bound(q, 32);
+        const std::vector<float> cap = renderLive(kick(32), q, 36, 127, 150.0, kSr, 64);
+        const int factor = makeVoice(kick(32), q, 36, 127, 150.0, kSr)->clipOversampling();
+        for (const int stages : {33, 128}) {
+            INFO("quality " << qualityName(q) << " stages " << stages << " bound at 32 stages " << b32);
+            CHECK(bound(q, stages) == b32);
+            CHECK(makeVoice(kick(stages), q, 36, 127, 150.0, kSr)->clipOversampling() == factor);
+            CHECK(sameBytes(renderLive(kick(stages), q, 36, 127, 150.0, kSr, 64), cap));
+        }
+    }
+}
+
 TEST_CASE("disperser stage changes between note-ons leave no trace", "[p4-eng-001][fast][live][disperser][probe]") {
     // One voice through a sequence of stage counts, a kick at a time; each kick must be the fresh
     // voice's, whatever the core ran before and whatever the host block size.
     constexpr std::array<int, 6> kSequence{128, 1, 33, 32, 64, 8};
     for (const auto q : kAll) {
-        KickVoice voice;
+        const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+        KickVoice& voice = *voiceHeap;
         voice.prepare(kSr, 1031, q);
         voice.setTempo(150.0);
         std::size_t block = 1;
@@ -358,7 +399,8 @@ TEST_CASE("the voice's bell cache never changes a kick", "[p4-eng-001][fast][liv
     // bells changed while off, switched back, moved, set out of range, minus zero gain, reset() and a
     // second prepare() between, setParams before the first prepare().
     std::mt19937 rng(771u);
-    KickVoice warm;
+    const auto warmHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+    KickVoice& warm = *warmHeap;
     ParamValues v;
     v.set(pid::kVoiceLengthSec, 0.15f);
     for (std::uint32_t g = 0; g < 2; ++g) {
