@@ -746,7 +746,7 @@ inline Poisoned poisonAt(const std::vector<float>& x, const std::vector<std::siz
 struct Garbage {
     const char* name;
     float value;
-    std::size_t count;
+    std::size_t count, flip = 300; // samples, and samples between two changes of sign
 };
 /// Around 2^126 the reciprocal of a float stops being a normal number and a flush makes it 0.
 inline constexpr Garbage kGarbage[] = {{"1e12", 1e12f, 1},
@@ -759,10 +759,12 @@ inline constexpr Garbage kGarbage[] = {{"1e12", 1e12f, 1},
                                        {"-Inf", -kInf, 1},
                                        {"NaN", kNaN, 1},
                                        {"burst of 8.4e37", 8.4e37f, 2000},
-                                       {"burst of the largest float", std::numeric_limits<float>::max(), 2000}};
+                                       {"burst of the largest float", std::numeric_limits<float>::max(), 2000},
+                                       // Dry and wet far apart: the mix of the two leaves the range of a float.
+                                       {"fast burst of the largest float", std::numeric_limits<float>::max(), 2000, 20}};
 
 inline std::vector<float> withGarbage(std::vector<float> x, const Garbage& g, std::size_t at) {
-    for (std::size_t i = 0; i < g.count; ++i) x[at + i] = (i / 300) % 2 == 0 ? g.value : -g.value;
+    for (std::size_t i = 0; i < g.count; ++i) x[at + i] = (i / g.flip) % 2 == 0 ? g.value : -g.value;
     return x;
 }
 

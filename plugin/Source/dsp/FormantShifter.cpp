@@ -603,7 +603,7 @@ void FormantShifter::updateFilter(std::size_t subBlock) noexcept {
 namespace {
 
 // The nearest finite float: the gain can carry a huge input past the range of a float.
-inline float finite(double v) noexcept {
+inline float toFloatRange(double v) noexcept {
     constexpr double most = std::numeric_limits<float>::max();
     return static_cast<float>(std::clamp(v, -most, most));
 }
@@ -665,7 +665,7 @@ void FormantShifter::filter(const float* dry, float* wet, std::size_t n) noexcep
         const double y = (u - dot(den_.data(), s.data(), kOrder)) * norm_;
         feed<kOrder>(y_.section.data(), s.data(), power_.data(), y);
         y_.input = y;
-        wet[i] = finite(y);
+        wet[i] = toFloatRange(y);
     }
 }
 
@@ -694,8 +694,8 @@ void FormantShifter::process(float* data, std::size_t n) noexcept KM_REALTIME {
             const float mix = mix_.next();
             if (!active_ || mix == 0.0f) continue;
             float w = wet_[i];
-            if (closing_) w = finite(w + static_cast<float>(hopPos_ + i + 1) / static_cast<float>(hop_) * (data[i] - w));
-            data[i] = mix == 1.0f ? w : finite(data[i] + mix * (w - data[i]));
+            if (closing_) w = toFloatRange(w + static_cast<float>(hopPos_ + i + 1) / static_cast<float>(hop_) * (data[i] - w));
+            data[i] = mix == 1.0f ? w : toFloatRange(data[i] + mix * (w - data[i]));
         }
         hopPos_ += m;
         if (hopPos_ == hop_) hopPos_ = 0;

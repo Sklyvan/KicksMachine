@@ -45,6 +45,7 @@ constexpr float kSilentBelow = 1e-8f;
 constexpr double kDcError = 1e-3, kDcDrift = 1e-4;
 constexpr float kClickRatio = 1.5f, kConvergeError = 1e-3f;
 constexpr double kConvergeSeconds = 0.5;
+constexpr double kSameEnvelopeDb = 0.5;
 constexpr double kLoneLineDb = -2.5; // -3.8 to -6.5 measured, -1.4 to +1.3 without the RMS bound
 
 constexpr double kSr = 48000.0;
@@ -761,6 +762,18 @@ TEST_CASE("LiveFormant: huge input samples do not latch", "[formant][live]") {
             CHECK(allFinite(y));
             CHECK(error <= kConvergeError);
         }
+    }
+    // Input above 1e12 counts as 0, so 1e12 is the entry that shakes the tracks. They come back in
+    // other slots, and the gain bounds depend on the order (D-509): at +3 st that hardly shows in the
+    // samples above, at other shifts the samples differ and the envelope is what has to come back.
+    for (const float st : {-12.0f, -4.0f, 7.0f}) {
+        const auto clean = live(sr, st, x), y = live(sr, st, withGarbage(x, kGarbage[0], at));
+        const auto tail = static_cast<std::ptrdiff_t>(samples(1.0, sr));
+        const double db = bandEnvelopeDistanceDb({y.begin() + tail, y.end()}, {clean.begin() + tail, clean.end()}, sr);
+        INFO("1e12 at shift " << st << ": envelope " << db << " dB from the clean one, "
+                              << bandEnvelopeDistanceDb(x, clean, sr) << " dB for dry");
+        CHECK(allFinite(y));
+        CHECK(db <= kSameEnvelopeDb);
     }
     // The bypass copies every finite input, also this one.
     auto top = x;
