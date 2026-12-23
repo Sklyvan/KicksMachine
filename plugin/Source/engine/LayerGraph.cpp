@@ -16,6 +16,7 @@
 #include "dsp/Waveshapers.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -178,23 +179,20 @@ void walkShaper(const S& s, Walk& w, bool countIt) noexcept {
     w.composite *= gc * std::abs(static_cast<double>(s.outputGain()));
 }
 
+/// Rates the bell bound covers: every host rate from 32 to 384 kHz and the oversampled rates of
+/// the segments (up to 8x 192 kHz), where a bell inside a segment runs.
+constexpr std::array<double, 11> kBoundRates = {32000.0,  44100.0,  48000.0,  88200.0,  96000.0,  176400.0,
+                                                192000.0, 352800.0, 384000.0, 768000.0, 1536000.0};
+constexpr std::size_t kNumBoundRates = kBoundRates.size();
+
 /// L1 norm (sum of |h[n]|) of a biquad's impulse response: the largest output peak for any input
 /// bounded by 1. The first kHead (32) samples exactly, then a closed-form bound of the tail from the
 /// poles: the free response of the recursion from the state at kHead. For complex poles r e^(+-jt)
 /// the tail is 2 Re(w p^n), at most 2 |w| / (1 - r); for real poles u1 p1^n + u2 p2^n, at most
 /// |u1| / (1 - |p1|) + |u2| / (1 - |p2|); always also at most (|y[m]| + |a2 y[m-1]|) times the L1
 /// norm of the all-pole response, which is at most 1 / ((1 - |p1|)(1 - |p2|)). The smaller is taken.
-double biquadL1(const dsp::RbjCoefs& c) noexcept {
-    constexpr int kHead = 32;
-    double s1 = 0.0, s2 = 0.0, sum = 0.0, y = 0.0, yPrev = 0.0;
-    for (int n = 0; n < kHead; ++n) {
-        const double x = n == 0 ? 1.0 : 0.0;
-        yPrev = y;
-        y = c.b0 * x + s1;
-        s1 = c.b1 * x - c.a1 * y + s2;
-        s2 = c.b2 * x - c.a2 * y;
-        sum += std::abs(y);
-    }
+/// This part is the tail: `y` and `yPrev` are the last two of the kHead samples.
+double biquadL1Tail(const dsp::RbjCoefs& c, double y, double yPrev) noexcept {
     // From n = kHead on the input is 0: y[n] = -a1 y[n-1] - a2 y[n-2], started from y[kHead-1] = y
     // and y[kHead-2] = yPrev. Next value and the one after, to solve the modes.
     const double y0 = -c.a1 * y - c.a2 * yPrev; // y[kHead]
@@ -225,27 +223,81 @@ double biquadL1(const dsp::RbjCoefs& c) noexcept {
         const double alt = (std::abs(y0) + std::abs(c.a2 * y)) / ((1.0 - rho1) * (1.0 - rho2));
         tail = std::min(tail, alt);
     }
-    return sum + tail;
+    return tail;
 }
 
-/// Rates the bell bound covers: every host rate from 32 to 384 kHz and the oversampled rates of
-/// the segments (up to 8x 192 kHz), where a bell inside a segment runs.
-constexpr std::array<double, 11> kBoundRates = {32000.0,  44100.0,  48000.0,  88200.0,  96000.0,  176400.0,
-                                                192000.0, 352800.0, 384000.0, 768000.0, 1536000.0};
+/// The largest L1 norm over the bound rates, at least 1. The kHead samples of the eleven responses
+/// run side by side (one plain loop per sample over the rates, padded to an even lane count): each
+/// rate does the same operations in the same order as alone, so the values are the same bits, but
+/// the recursions vectorise instead of waiting for one another (D-445).
+double worstL1(const std::array<dsp::RbjCoefs, kNumBoundRates>& c) noexcept {
+    constexpr int kHead = 32;
+    constexpr std::size_t kLanes = kNumBoundRates + 1; // the last lane repeats the last rate, unused
+    using Lanes = std::array<double, kLanes>;
+    alignas(32) Lanes a1, a2, s1, s2, sum, y, yPrev{};
+    for (std::size_t r = 0; r < kLanes; ++r) {
+        // Sample 0, the impulse: y = b0, s1 = b1 - a1 y, s2 = b2 - a2 y.
+        const dsp::RbjCoefs& k = c[std::min(r, kNumBoundRates - 1)];
+        a1[r] = k.a1;
+        a2[r] = k.a2;
+        y[r] = k.b0;
+        s1[r] = k.b1 - k.a1 * k.b0;
+        s2[r] = k.b2 - k.a2 * k.b0;
+        sum[r] = std::abs(k.b0);
+    }
+    for (int n = 1; n < kHead; ++n) {
+        for (std::size_t r = 0; r < kLanes; ++r) {
+            const double out = s1[r], next = s2[r];
+            yPrev[r] = y[r];
+            y[r] = out;
+            s1[r] = next - a1[r] * out;
+            s2[r] = -(a2[r] * out);
+            sum[r] += std::abs(out);
+        }
+    }
+    double worst = 1.0;
+    for (std::size_t r = 0; r < kNumBoundRates; ++r) worst = std::max(worst, sum[r] + biquadL1Tail(c[r], y[r], yPrev[r]));
+    return worst;
+}
+
+/// Narrowing that never goes below the double value: the nearest float, or the next one up (D-445).
+float roundUp(double x) noexcept {
+    const float f = static_cast<float>(x);
+    return static_cast<double>(f) < x ? std::nextafter(f, std::numeric_limits<float>::infinity()) : f;
+}
 
 /// A bell's bound: its biquad's L1 norm with StaticEq's sanitising, the largest over kBoundRates.
-/// Reserved types pass through (1).
-double bellBound(const ParamValues& v, std::uint32_t b) noexcept {
-    const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
+/// Reserved types pass through (1). The bound depends on these four fields only (BellBoundCache).
+double bellBound(int type, float freqHz, float gainDb, float qValue) noexcept {
     if (bellTypeReserved(type)) return 1.0;
     const dsp::RbjType t = rbjTypeFor(type);
     const bool cut = t == dsp::RbjType::LowCut || t == dsp::RbjType::HighCut;
-    const double q = std::clamp(static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Q))), 0.1, 40.0);
-    const double gain = cut ? 0.0 : std::clamp(static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Gain))), -36.0, 36.0);
-    const double hz = static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Freq)));
-    double worst = 1.0;
-    for (double fs : kBoundRates) worst = std::max(worst, biquadL1(dsp::rbjCoefs(t, fs, std::clamp(hz, 10.0, 0.49 * fs), gain, q)));
-    return worst;
+    const double q = std::clamp(static_cast<double>(qValue), 0.1, 40.0);
+    const double gain = cut ? 0.0 : std::clamp(static_cast<double>(gainDb), -36.0, 36.0);
+    const double hz = static_cast<double>(freqHz);
+    std::array<dsp::RbjCoefs, kNumBoundRates> c;
+    for (std::size_t r = 0; r < kNumBoundRates; ++r)
+        c[r] = dsp::rbjCoefs(t, kBoundRates[r], std::clamp(hz, 10.0, 0.49 * kBoundRates[r]), gain, q);
+    return worstL1(c);
+}
+
+/// Bell b's stored bound, from the cache when the four fields are the ones it was computed for.
+float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cache) noexcept {
+    const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
+    if (bellTypeReserved(type)) return 1.0f;
+    const float freq = v.get(pid::bell(b, pid::BellSlot::Freq)), gain = v.get(pid::bell(b, pid::BellSlot::Gain)),
+                q = v.get(pid::bell(b, pid::BellSlot::Q));
+    if (cache == nullptr) return roundUp(bellBound(type, freq, gain, q));
+    // The key is the bits of the fields, so equal keys mean equal arguments whatever the values are.
+    const auto freqBits = std::bit_cast<std::uint32_t>(freq), gainBits = std::bit_cast<std::uint32_t>(gain),
+               qBits = std::bit_cast<std::uint32_t>(q);
+    const std::uint32_t bit = 1u << b;
+    BellBoundCache::Entry& e = cache->entries[b];
+    if ((cache->valid & bit) != 0u && e.type == type && e.freq == freqBits && e.gain == gainBits && e.q == qBits) return e.bound;
+    e = BellBoundCache::Entry{type, freqBits, gainBits, qBits, roundUp(bellBound(type, freq, gain, q))};
+    cache->valid |= bit;
+    cache->lastEvaluated |= bit;
+    return e.bound;
 }
 
 /// Envelope constants of the measured L1 norms (D-254 round 2; probe over 44.1, 48 and 192 kHz,
@@ -256,14 +308,30 @@ double bellBound(const ParamValues& v, std::uint32_t b) noexcept {
 /// at 16, 32.98 at 128).
 constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kDisperserL1 = 4.0, kDisperserExp = 0.46;
 
-/// Peak bound of a base-rate block for any input bounded by 1 (GraphBlock::bound, D-254 round 2).
+/// Disperser stages a render runs: the registry value, at most kMaxLiveStages at the live qualities
+/// (BRIEF 6.1, D-415). The one place the cap is applied; the block, its bound and the warning use it.
+int disperserStages(const ParamValues& v, int cap) noexcept {
+    return std::clamp(v.getInt(pid::fx(pid::Fx::Disperser, 4)), 0, cap);
+}
+constexpr int disperserCap(RenderQuality q) noexcept {
+    return q == RenderQuality::Reference ? dsp::AllpassDisperser::kMaxStages : dsp::AllpassDisperser::kMaxLiveStages;
+}
+
+/// Bound of a disperser of `stages` stages at the snapshot's mix. Grows with the stages.
+double disperserBound(const ParamValues& v, int stages) noexcept {
+    const double mix = std::clamp(static_cast<double>(v.get(pid::fx(pid::Fx::Disperser, 5))), 0.0, 1.0);
+    if (stages == 0) return 1.0;
+    return (1.0 - mix) + mix * kDisperserL1 * std::pow(static_cast<double>(stages), kDisperserExp);
+}
+
+/// Peak bound of a base-rate block other than a bell (bellBoundStored) for any input bounded by 1
+/// (GraphBlock::bound, D-254 round 2). A disperser is bounded at the stages Reference runs.
 double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
     using pid::Fx;
     using pid::fx;
     if (!b.active) return 1.0;
     switch (b.kind) {
     case BlockKind::ShaperGroup: return static_cast<double>(dbToGain(v.get(pid::shaper(b.index, pid::ShaperSlot::OutGain))));
-    case BlockKind::EqBell: return bellBound(v, b.index);
     case BlockKind::Flanger: {
         const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Flanger, 7))), 0.0, 1.0);
         const double g = std::clamp(static_cast<double>(v.get(fx(Fx::Flanger, 5))), 0.0, 0.95);
@@ -274,12 +342,7 @@ double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
         const double r = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 3))), 0.0, 0.98);
         return mix > 0.0 ? kPhaserL1 / (1.0 - r) : 1.0;
     }
-    case BlockKind::Disperser: {
-        const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Disperser, 5))), 0.0, 1.0);
-        const int stages = std::clamp(v.getInt(fx(Fx::Disperser, 4)), 0, dsp::AllpassDisperser::kMaxStages);
-        if (stages == 0) return 1.0;
-        return (1.0 - mix) + mix * kDisperserL1 * std::pow(static_cast<double>(stages), kDisperserExp);
-    }
+    case BlockKind::Disperser: return disperserBound(v, disperserStages(v, disperserCap(RenderQuality::Reference)));
     case BlockKind::RingMod: return 1.0; // (1 - mix) x + mix x cos: |y| <= |x|
     case BlockKind::Resonator: return v.get(fx(Fx::Resonator, 7)) > 0.0f ? kUnboundedLevel : 1.0;
     case BlockKind::ReverbA: return v.get(fx(Fx::ReverbA, 8)) > 0.0f ? kUnboundedLevel : 1.0;
@@ -332,9 +395,10 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
 /// through every block (gain groups, bells, effects, the output bound of each segment). With
 /// `issues`, applies the layout rule to each segment at the level that reaches it: a rejected
 /// segment loses the last pass of its last running group, then the group (kIssueLayoutRejected).
-/// `segIn` receives each segment's judged input level (at least 1). Returns the chain's output bound.
+/// `segWalk` receives each segment's walk from its judged input level (at least 1). Returns the
+/// chain's output bound.
 double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, double inLevel, std::uint32_t* issues,
-                 std::array<double, kMaxSegments>* segIn, std::uint32_t* warnings = nullptr) noexcept {
+                 std::array<Walk, kMaxSegments>* segWalk, std::uint32_t* warnings = nullptr) noexcept {
     double level = std::abs(inLevel);
     std::size_t seg = 0, i = 0;
     while (i < count) {
@@ -358,7 +422,7 @@ double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, do
             continue; // walk the shortened segment again
         }
         if (warnings && w.over16) *warnings |= kWarnLiveQualityReduced;
-        if (segIn && seg < kMaxSegments) (*segIn)[seg] = judged;
+        if (segWalk && seg < kMaxSegments) (*segWalk)[seg] = w;
         ++seg;
         level = w.level;
         i = last + 1;
@@ -386,11 +450,8 @@ struct Candidate {
     GraphBlock block;
 };
 
-} // namespace
-
-// ================================================================== description
-
-GraphDesc describeGraph(const ParamValues& v, const CurveSet&) noexcept KM_REALTIME {
+/// Both describeGraph overloads; `cache` may be null (the pure one).
+GraphDesc describeWith(const ParamValues& v, BellBoundCache* cache) noexcept KM_REALTIME {
     GraphDesc d;
     std::array<std::array<Candidate, 40>, kNumRoutes> cand{};
     std::array<std::size_t, kNumRoutes> n{};
@@ -405,7 +466,11 @@ GraphDesc describeGraph(const ParamValues& v, const CurveSet&) noexcept KM_REALT
         if (kindReserved(k)) b.active = false;
         if (k == BlockKind::EqBell && bellTypeReserved(v.getInt(pid::bell(index, pid::BellSlot::Type)))) b.active = false;
         if (!b.active) d.issues |= kIssueReservedBlock;
-        b.bound = static_cast<float>(blockBound(v, b));
+        b.bound = k == BlockKind::EqBell ? bellBoundStored(v, index, cache) : roundUp(blockBound(v, b));
+        // The description does not know the quality: the bit says what a live render does.
+        if (k == BlockKind::Disperser &&
+            v.getInt(pid::fx(pid::Fx::Disperser, 4)) > dsp::AllpassDisperser::kMaxLiveStages)
+            d.warnings |= kWarnLiveStagesReduced;
         cand[r][n[r]++] = Candidate{v.getInt(keys.position), stableId, b};
     };
     std::uint16_t id = 0;
@@ -445,6 +510,17 @@ GraphDesc describeGraph(const ParamValues& v, const CurveSet&) noexcept KM_REALT
         if (r < kNumSources && v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled))) busIn += out;
     }
     return d;
+}
+
+} // namespace
+
+// ================================================================== description
+
+GraphDesc describeGraph(const ParamValues& v, const CurveSet&) noexcept KM_REALTIME { return describeWith(v, nullptr); }
+
+GraphDesc describeGraph(const ParamValues& v, const CurveSet&, BellBoundCache& cache) noexcept KM_REALTIME {
+    cache.lastEvaluated = 0;
+    return describeWith(v, &cache);
 }
 
 GraphLoadResult loadGraphJson(std::string_view json, Preset& preset, GraphDesc& desc) {
@@ -528,6 +604,12 @@ struct Align {
     bool fracOn = false;
     float a = 0.0f, x1 = 0.0f, y1 = 0.0f;
 };
+
+/// Zeroes what a delay line starting at pos 0 can read before it has written it: the last `whole`
+/// samples of the ring. The rest is written before it is read (D-445).
+void clearAlign(const Align& a, std::vector<float>& ring) noexcept {
+    std::fill(ring.end() - static_cast<std::ptrdiff_t>(std::min(a.whole, ring.size())), ring.end(), 0.0f);
+}
 
 } // namespace
 
@@ -666,7 +748,7 @@ void LayerGraph::reset() noexcept KM_REALTIME {
         Align& A = P.align[l];
         A.pos = 0;
         A.x1 = A.y1 = 0.0f;
-        if (A.on) std::fill(P.alignBuf[l].begin(), P.alignBuf[l].end(), 0.0f);
+        if (A.on) clearAlign(A, P.alignBuf[l]);
     }
 }
 
@@ -675,20 +757,31 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
     const dsp::ScopedNoDenormals noDenormals;
     Pool& P = *pool_;
     desc_ = desc;
+    const int stageCap = disperserCap(quality_);
+    if (quality_ != RenderQuality::Reference) {
+        // The description bounds a disperser at the stages Reference runs. Judge this graph's
+        // levels (segment tiers, outputBound()) at the stages it runs (D-415, D-446). The chain is
+        // the description's: passes its layout rule dropped at the requested stages stay dropped.
+        for (std::size_t r = 0; r < kNumRoutes; ++r)
+            for (std::size_t i = 0; i < desc_.count[r]; ++i) {
+                GraphBlock& b = desc_.blocks[r][i];
+                if (b.kind == BlockKind::Disperser && b.active) b.bound = roundUp(disperserBound(v, disperserStages(v, stageCap)));
+            }
+    }
     P.numSegs = 0;
     const float noteHz = static_cast<float>(440.0 * std::exp2((midiNote - 69) / 12.0));
     const float fixedHz = static_cast<float>(440.0 * std::exp2((41 - 69) / 12.0));
 
-    // The level bound reaching each segment (D-254): the same walk as describeGraph, from the
+    // The walk of each segment at the level that reaches it (D-254): the same as describeGraph, from the
     // layer source gains; the bus from the summed output bounds of the layer chains.
-    std::array<std::array<double, kMaxSegments>, kNumRoutes> segIn{};
+    std::array<std::array<Walk, kMaxSegments>, kNumRoutes> segWalk{};
     {
         const auto src = sourceLevels(v);
         double busIn = 0.0;
         for (std::size_t r = 0; r < kNumRoutes; ++r) {
             if (r < kNumSources) P.layerOn[r] = v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled));
             const double in = r == static_cast<std::size_t>(Route::Bus) ? busIn : src[r];
-            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, &segIn[r]);
+            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, &segWalk[r]);
             if (r < kNumSources && P.layerOn[r]) busIn += out;
             if (r == static_cast<std::size_t>(Route::Bus)) P.outBound = out;
         }
@@ -714,7 +807,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                 const std::size_t s = P.numSegs++;
                 Segment& S = P.segs[s];
                 S.band = routeSeg == 0; // D-355: the route's first segment sees the raw source
-                const Walk w = walkSegment(v, blocks, i, last, segIn[r][std::min(routeSeg++, kMaxSegments - 1)]);
+                const Walk& w = segWalk[r][std::min(routeSeg++, kMaxSegments - 1)];
                 S.tier = !P.switches ? 0 : (w.hq || w.overDrive3dB || w.over16) ? 1 : 0;
                 S.route = r;
                 S.first = static_cast<std::uint8_t>(i);
@@ -820,7 +913,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         auto& a = P.disperser;
                         a.setFrequency(v.get(fx(Fx::Disperser, 2)));
                         a.setSpread(v.get(fx(Fx::Disperser, 3)));
-                        a.setStages(v.getInt(fx(Fx::Disperser, 4)));
+                        a.setStages(disperserStages(v, stageCap));
                         P.disperserMix = std::clamp(v.get(fx(Fx::Disperser, 5)), 0.0f, 1.0f);
                         a.reset();
                         break;
@@ -910,7 +1003,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
             A.a = static_cast<float>((1.0 - d) / (1.0 + d));
         }
         A.whole = std::min(A.whole, kMaxAlign - 1);
-        std::fill(P.alignBuf[l].begin(), P.alignBuf[l].end(), 0.0f);
+        clearAlign(A, P.alignBuf[l]);
     }
     P.pos = 0;
 }

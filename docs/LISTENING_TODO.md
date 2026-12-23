@@ -3,7 +3,7 @@
 Things only a listener can judge, most urgent first. Renders go to `renders/` (git-ignored); never commit audio.
 
 ## Milestone presets (D-412)
-Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one needs a yes or no: does it sound like its style? If yes, set `"verified": true` in its metadata (or ask for it); if no, write what is wrong (punch, tail tone, length, loudness). Measured descriptors against the style targets are in the PR that added them. Common to all: none has even harmonics yet (the live DC rule of the bus clipper, BLOCKERS P4-ENG-001), and each layer has one distortion stage only, so the first 100 ms are less bright than the library median. The bus clipper is held at or below +24 dB of argument, so Zaag, Frenchcore and Euphoric are 0.7 to 1.7 LU quieter than with the harder bus clip they had first; say if one of them now sounds too soft. Re-listen after P4-ENG-001 merges: its high-pass changes every clipped waveform. Commands from the repo root after `.\scripts\build.ps1`:
+Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one needs a yes or no: does it sound like its style? If yes, set `"verified": true` in its metadata (or ask for it); if no, write what is wrong (punch, tail tone, length, loudness). Measured descriptors against the style targets are in the PR that added them. Common to all: none has even harmonics yet (the live DC rule of the bus clipper, BLOCKERS P4-ENG-001), and each layer has one distortion stage only, so the first 100 ms are less bright than the library median. The bus clipper is held at or below +24 dB of argument, so Zaag, Frenchcore and Euphoric are 0.7 to 1.7 LU quieter than with the harder bus clip they had first; say if one of them now sounds too soft. P4-ENG-001 does not change these six: it adds no high-pass (D-440), and all six render bit-identical before and after it. The onset item below does concern them. Commands from the repo root after `.\scripts\build.ps1`:
 
 1. **Euphoric** (`euphoric_01.json`, 150 BPM). Listen for a clean, warm front and a tonal tail that follows the note.
    `build\render_cli\render_cli.exe --preset plugin\presets\euphoric_01.json --note F#1 --bpm 150 --quality reference --out renders\euphoric_01_F#1.wav`
@@ -17,6 +17,30 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
    `build\render_cli\render_cli.exe --preset plugin\presets\frenchcore_01.json --note F#1 --bpm 200 --quality reference --out renders\frenchcore_01_F#1.wav`
 6. **Uptempo** (`uptempo_01.json`, 200 BPM). Played on D2 to A#2, the tail sounds an octave lower (F#2 gives an F#1 tail). Listen for a minimal, rough kick with a sine sub under the distorted tail.
    `build\render_cli\render_cli.exe --preset plugin\presets\uptempo_01.json --note F#2 --bpm 200 --quality reference --out renders\uptempo_01_F#2.wav`
+
+## Onset overshoot of the presets through the limiter (D-441)
+- **Claim to check:** the bus clipper holds the tail at its ceiling (-0.3 dBFS in all six presets), but a clipped wide-band onset leaves it above the ceiling, because the decimator removes the harmonics above the base band. The true-peak limiter (-0.1 dBTP) then turns the attack down. Measured at the note and tempo of the list above, velocity 127, 48 kHz, Live (LiveHq reads the same). "Held" is the time the limiter takes off more than 1 dB:
+
+| Preset | Peak over the bus ceiling | At | Delivered true peak | Limiter takes off, live | Held | Reference takes off |
+|---|---|---|---|---|---|---|
+| `euphoric_01` | 1.31 x (+2.3 dB) | 9.9 ms | +2.2 dBTP | 2.5 dB | 76 ms | 2.6 dB |
+| `raw_01` | 1.15 x (+1.2 dB) | 0.3 ms | +0.9 dBTP | 1.2 dB | 13 ms | 1.4 dB |
+| `zaag_01` | 1.07 x (+0.6 dB) | 108 ms | +0.4 dBTP | 0.7 dB | none | 1.1 dB |
+| `gabber_01` | 0.95 x | 293 ms | -0.8 dBTP | 0 dB | none | 0 dB |
+| `frenchcore_01` | 1.38 x (+2.8 dB) | 5.6 ms | +2.7 dBTP | 2.9 dB | 81 ms | 3.1 dB |
+| `uptempo_01` | 1.00 x | 5.4 ms | -0.3 dBTP | 0 dB | none | 0 dB |
+
+  Higher notes overshoot more: at G2 `frenchcore_01` 1.50 x, `euphoric_01` 1.38 x, `raw_01` 1.32 x.
+- **Render:** the commands of the milestone presets for Euphoric, Raw and Frenchcore (the reference render goes through the same limiter), and the same with the bus clipper ceiling 3 dB lower as the version that is hardly limited.
+- **Compare:** level matched. Listen for a softer or ducked attack and a tail that swells back in over the first 80 ms.
+- **Problem if:** the attack is reliably softer on Euphoric or Frenchcore. Then lower the bus clipper ceiling of those presets, or tame the onset before the clipper.
+
+## Phaser on a tail or rumble at a high break (D-444)
+- **Claim to check:** the 6 Hz loop corner moves the phaser's low resonance from a few Hz to the fundamentals of low kicks. With 12 stages, a 4 kHz break, resonance 0.95 and mix 0.8 the gain rises from +16.6 to +24.5 dB at C1 and from +13.6 to +18.6 dB at F1. Through the bus clipper less of it is left: on Raw with the phaser on the tail the fundamental after 100 ms rises by 3.1 dB at C1, 1.0 at F1 and 0.2 at A1; on a C1 rumble by 5.7 dB (whole signal +1.6 dB).
+- **Render:** copy `plugin\presets\raw_01.json` to `renders\phaser_tail.json` and set `phaser.enabled` true, `phaser.route` "tail", `phaser.freq` 4000, `phaser.resonance` 0.95, `phaser.stages` 12, `phaser.mix` 0.8. Copy `tests\fixtures\presets\layer_rumble_fixed_c1.json` to `renders\phaser_rumble.json` with the same six values and `phaser.route` "rumble".
+  `build\render_cli\render_cli.exe --preset renders\phaser_tail.json --note C1 --bpm 150 --quality live --out renders\phaser_tail_C1_after.wav`, then notes F1 and A1, then the rumble preset at C1. Before: the same commands with a `render_cli` built from commit 9550e2a (`KM_DSP_VERSION` 6), files ending in `_before.wav`.
+- **Compare:** before against after, level matched, on a system that plays 30 Hz. Listen for a boomy or uneven sub (one note much louder than the next), a clipper driven harder by the sub, and whether the phaser colour itself changes.
+- **Problem if:** single low notes boom, or the phaser sounds like a sub boost. Then answer the open question of D-444 with no: the loop needs another filter, not another corner.
 
 ## Eco quality (IIR 2x + ADAA1), D-151
 Eco is outside the -60 dBFS live aliasing gate and stays out of every default; only an explicit user choice selects it. Its aliasing is measurable (worst tone of the 1 to 20 kHz sweep at 0 dBFS):
