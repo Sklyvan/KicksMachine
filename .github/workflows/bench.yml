@@ -86,6 +86,13 @@ jobs:
           path: bench-micro.json
           if-no-files-found: error
           retention-days: 7
+      # After the upload, so a failing check still leaves the JSON to look at. The first call reads
+      # the sources (a DSP block with no benchmark), the second the run (a block with no
+      # ns_per_sample); the second alone only looks for the blocks already mapped (P3-PRF-001).
+      - name: Check that every DSP block has a benchmark and a time per sample
+        run: |
+          python bench/check_inventory.py
+          python bench/check_inventory.py --json bench-micro.json
 
   gate:
     name: Reference gate (${{ github.event_name == 'pull_request' && 'sampled' || 'full' }})
