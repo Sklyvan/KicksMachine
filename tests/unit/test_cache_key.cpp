@@ -133,7 +133,21 @@ bool sameBits(const std::vector<float>& a, const std::vector<float>& b) {
     return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
 }
 
+std::size_t nonFiniteSamples(const float* a, std::size_t n) {
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < n; ++i) // the exponent bits, independent of the compiler's float mode
+        bad += (std::bit_cast<std::uint32_t>(a[i]) & 0x7F800000u) == 0x7F800000u ? 1u : 0u;
+    return bad;
+}
+
+std::size_t nonFiniteSamples(const std::vector<float>& a) {
+    return nonFiniteSamples(a.data(), a.size());
+}
+
+/// NaN when any sample is not finite, so a lower limit guard cannot pass over one (std::max drops it).
 float peakOf(const std::vector<float>& a) {
+    if (nonFiniteSamples(a) != 0)
+        return std::numeric_limits<float>::quiet_NaN();
     float p = 0.0f;
     for (float x : a)
         p = std::max(p, std::abs(x));
@@ -437,8 +451,11 @@ TEST_CASE("every keyed parameter moves the hash", "[p4-cch-001][cachekey][params
     const RenderContext ctx = context(kNote, 127, kBpm);
     // What the two conditional header words must read for a state (contract row 4
     // and 5 rules).
+    const ParamSpec& depth = reg[indexOfKey("vel.timbreDepth")];
     auto velocityWord = [&](const ParamValues& v) -> std::int64_t {
-        return v.get(pid::kVelTimbreDepth) > 0.0f ? velocityBucket(ctx.velocity, v.getInt(pid::kVelBuckets)) : -1;
+        return quantise(depth, v.get(pid::kVelTimbreDepth)) > 0.0f
+                   ? velocityBucket(ctx.velocity, v.getInt(pid::kVelBuckets))
+                   : -1;
     };
     auto tempoWord = [&](const ParamValues& v) -> std::int64_t {
         bool synced = v.getBool(pid::retrig(pid::RetrigSlot::Enabled));
@@ -500,7 +517,11 @@ TEST_CASE("every keyed parameter moves the hash", "[p4-cch-001][cachekey][params
 
 // ---------------------------------------- row 3
 
-TEST_CASE("the key follows the display step, exactly as the render does", "[p4-cch-001][cachekey][params]") {
+namespace {
+
+/// Contract row 3. Every keyed Float parameter gets the key checks; every `renderEvery`th of them
+/// also the two renders inside one step.
+void keyFollowsDisplayStep(std::size_t renderEvery) {
     constexpr std::uint64_t kSeed = 0x57E95;
     constexpr std::size_t kSamples = 768;
     INFO("seed " << kSeed);
@@ -515,7 +536,7 @@ TEST_CASE("the key follows the display step, exactly as the render does", "[p4-c
 
     auto ka = std::make_unique<RenderKey>();
     auto kb = std::make_unique<RenderKey>();
-    std::size_t floats = 0, equalPairs = 0, unequalPairs = 0;
+    std::size_t floats = 0, equalPairs = 0, unequalPairs = 0, renderedPairs = 0;
     for (std::size_t i = 0; i < reg.size(); ++i) {
         const ParamSpec& s = reg[i];
         if (!s.keyed || s.type != ParamType::Float)
@@ -562,19 +583,36 @@ TEST_CASE("the key follows the display step, exactly as the render does", "[p4-c
         makeRenderKey(vb, ctx, *kb);
         CHECK(*ka == *kb);
         CHECK(ka->hash == kb->hash);
-        voice.start(va);
-        voice.voice->processTimbre(outA.data(), kSamples);
-        voice.start(vb);
-        voice.voice->processTimbre(outB.data(), kSamples);
-        CHECK(sameBits(outA, outB));
+        if ((floats - 1) % renderEvery == 0) {
+            voice.start(va);
+            voice.voice->processTimbre(outA.data(), kSamples);
+            voice.start(vb);
+            voice.voice->processTimbre(outB.data(), kSamples);
+            CHECK(nonFiniteSamples(outA) == 0);
+            CHECK(nonFiniteSamples(outB) == 0);
+            CHECK(sameBits(outA, outB));
+            ++renderedPairs;
+        }
         vb.setAt(i, z);
         makeRenderKey(vb, ctx, *kb);
         CHECK_FALSE(*ka == *kb);
         CHECK(ka->hash != kb->hash);
     }
     CHECK(floats > 300);
+    CHECK(renderedPairs == (floats + renderEvery - 1) / renderEvery);
     CHECK(equalPairs > floats); // both directions of "if and only if" were exercised
     CHECK(unequalPairs > floats);
+}
+
+} // namespace
+
+TEST_CASE("the key follows the display step, exactly as the render does", "[p4-cch-001][cachekey][params]") {
+    keyFollowsDisplayStep(4);
+}
+
+TEST_CASE("the key follows the display step, with a render pair for every parameter",
+          "[p4-cch-001][cachekey][params][slow]") {
+    keyFollowsDisplayStep(1);
 }
 
 // The same over 0.25 s: hold times, beat lengths and retrigger offsets act long after the 16 ms above. Base 0
@@ -605,6 +643,8 @@ TEST_CASE("two values inside one display step render the same kick to its end", 
             voice.voice->processTimbre(outA.data(), kSamples);
             voice.start(vb);
             voice.voice->processTimbre(outB.data(), kSamples);
+            CHECK(nonFiniteSamples(outA) == 0);
+            CHECK(nonFiniteSamples(outB) == 0);
             CHECK(sameBits(outA, outB));
             ++compared;
         }
@@ -617,17 +657,22 @@ TEST_CASE("two values inside one display step render the same kick to its end", 
 TEST_CASE("velocity is in the key only when it changes the timbre", "[p4-cch-001][cachekey]") {
     constexpr std::size_t kSamples = 2048;
     VoiceRenderer voice;
+    auto render = [&](const ParamValues& v, int vel) {
+        std::vector<float> out = voice.render(v, kSamples, kNote, vel);
+        CHECK(nonFiniteSamples(out) == 0);
+        return out;
+    };
     ParamValues flat; // timbre depth 0 (the gain depth stays at its default, 1)
     REQUIRE(flat.get(pid::kVelTimbreDepth) == 0.0f);
     REQUIRE(flat.get(pid::kVelGainDepth) > 0.0f);
     const KeyPtr flatRef = keyOf(flat, context(kNote, 127));
-    const auto flatAudio = voice.render(flat, kSamples, kNote, 127);
+    const auto flatAudio = render(flat, 127);
     REQUIRE(peakOf(flatAudio) > 0.1f);
     CHECK(flatRef->data[kWordVelocity] == -1);
     for (int vel = 1; vel <= 127; ++vel) {
         INFO("velocity " << vel);
         CHECK(*keyOf(flat, context(kNote, vel)) == *flatRef);
-        CHECK(sameBits(voice.render(flat, kSamples, kNote, vel), flatAudio));
+        CHECK(sameBits(render(flat, vel), flatAudio));
     }
 
     ParamValues shaped;
@@ -637,7 +682,7 @@ TEST_CASE("velocity is in the key only when it changes the timbre", "[p4-cch-001
     std::vector<std::vector<float>> audio;
     for (int vel = 1; vel <= 127; ++vel) {
         keys.push_back(keyOf(shaped, context(kNote, vel)));
-        audio.push_back(voice.render(shaped, kSamples, kNote, vel));
+        audio.push_back(render(shaped, vel));
     }
     auto at = [](int vel) { return static_cast<std::size_t>(vel - 1); };
     for (const int a : {1, 31, 32, 33, 64, 127})
@@ -664,7 +709,11 @@ TEST_CASE("velocity is in the key only when it changes the timbre", "[p4-cch-001
 TEST_CASE("tempo is in the key only when something is synced", "[p4-cch-001][cachekey]") {
     constexpr std::size_t kSamples = 16384; // past the beat-held holds and the first retrigger hit
     VoiceRenderer voice;
-    auto render = [&](const ParamValues& v, double bpm) { return voice.render(v, kSamples, kNote, kVelocity, bpm); };
+    auto render = [&](const ParamValues& v, double bpm) {
+        std::vector<float> out = voice.render(v, kSamples, kNote, kVelocity, bpm);
+        CHECK(nonFiniteSamples(out) == 0);
+        return out;
+    };
     auto key = [&](const ParamValues& v, double bpm) { return keyOf(v, context(kNote, kVelocity, bpm)); };
 
     // Nothing synced, although beat lengths and beat lanes exist on things that
@@ -892,6 +941,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
             // pass through).
             CHECK(active == 31);
             refs.push_back(voice.render(bases.back(), kSamples));
+            REQUIRE(nonFiniteSamples(refs.back()) == 0);
             REQUIRE(peakOf(refs.back()) > 0.05f);
             REQUIRE(sameBits(voice.render(bases.back(), kSamples), refs.back()));
         }
@@ -906,6 +956,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
     std::vector<char> audible(keyed.size(), 0);
     std::atomic<std::size_t> next{0};
     std::atomic<std::size_t> dirty{0}; // voices whose reuse changed a base render
+    std::atomic<std::size_t> nonFinite{0}; // NaN or infinite samples in any probe render
     auto work = [&] {
         VoiceRenderer voice;
         std::vector<float> out(kChunk);
@@ -919,6 +970,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
                     for (std::size_t at = 0; at < kSamples && !audible[n]; at += kChunk) {
                         const std::size_t m = std::min(kChunk, kSamples - at);
                         voice.voice->processTimbre(out.data(), m);
+                        nonFinite += nonFiniteSamples(out.data(), m);
                         if (std::memcmp(out.data(), refs[b].data() + at, m * sizeof(float)) != 0)
                             audible[n] = 1;
                     }
@@ -941,6 +993,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
     // A reused voice renders every base as before, so a difference above came
     // from the parameter.
     REQUIRE(dirty.load() == 0);
+    CHECK(nonFinite.load() == 0);
 
     std::string audibleButListed, inertButNotListed;
     std::size_t inert = 0;
@@ -969,6 +1022,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
             ParamValues off = bases[0];
             put(off, k + ".enabled", 0.0f);
             const auto without = voice.render(off, kSamples);
+            CHECK(nonFiniteSamples(without) == 0);
             for (const float type : {5.0f, 6.0f}) {
                 ParamValues v = bases[0];
                 put(v, k + ".type", type);
@@ -1001,6 +1055,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
     const KeyPtr refKey = keyOf(base, ctx);
     std::vector<float> productB, again;
     REQUIRE(renderer.render(base, request, productB));
+    CHECK(nonFiniteSamples(productB) == 0);
     REQUIRE(peakOf(productB) > 0.05f);
     for (const auto& k : outside) {
         const std::size_t i = indexOfKey(k);
@@ -1011,6 +1066,7 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
             v.setAt(i, x);
             CHECK(*keyOf(v, ctx) == *refKey);
             REQUIRE(renderer.render(v, request, again));
+            CHECK(nonFiniteSamples(again) == 0);
             CHECK(sameBits(again, productB));
         }
     }
@@ -1023,6 +1079,8 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
     std::vector<float> productNormalised, productQuieter;
     REQUIRE(renderer.render(normalised, request, productNormalised));
     REQUIRE(renderer.render(quieter, request, productQuieter));
+    CHECK(nonFiniteSamples(productNormalised) == 0);
+    CHECK(nonFiniteSamples(productQuieter) == 0);
     CHECK_FALSE(sameBits(productNormalised, productB));
     CHECK_FALSE(sameBits(productQuieter, productNormalised));
     CHECK_FALSE(*keyOf(normalised, ctx) == *refKey);
@@ -1036,6 +1094,8 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
     put(v, "master.gain", -12.0f);
     REQUIRE(renderer.render(base, request, loud, nullptr, delivered));
     REQUIRE(renderer.render(v, request, quiet, nullptr, delivered));
+    CHECK(nonFiniteSamples(loud) == 0);
+    CHECK(nonFiniteSamples(quiet) == 0);
     CHECK_FALSE(sameBits(loud, quiet));
 }
 
@@ -1107,13 +1167,6 @@ std::size_t differingSamples(const std::vector<float>& a, const std::vector<floa
     for (std::size_t i = 0; i < n; ++i)
         d += std::bit_cast<std::uint32_t>(a[i]) != std::bit_cast<std::uint32_t>(b[i]) ? 1u : 0u;
     return d;
-}
-
-std::size_t nonFiniteSamples(const std::vector<float>& a) {
-    std::size_t n = 0;
-    for (const float x : a) // the exponent bits, independent of the compiler's float mode
-        n += (std::bit_cast<std::uint32_t>(x) & 0x7F800000u) == 0x7F800000u ? 1u : 0u;
-    return n;
 }
 
 struct ProductB {
@@ -1235,16 +1288,16 @@ void requireNormaliserRan(const km::test::CorpusEntry& e, const RenderReport& r)
     REQUIRE(r.normaliserGainDb != 0.0);
 }
 
-} // namespace
-
-TEST_CASE("values inside one display step share a key and a reference render over the corpus",
-          "[p4-cch-001][cachekey][params][product]") {
+/// Every corpus state gets the two keys; the states named in `renderOnly` (all of them when it is
+/// empty) also the three renders.
+void valuesInsideOneStepOverTheCorpus(const std::set<std::string>& renderOnly) {
     constexpr std::uint64_t kSeed = 0x0FF57E9;
     INFO("seed " << kSeed);
     std::mt19937_64 rng(kSeed);
     REQUIRE(km::test::corpus().size() > km::test::kExpectedFixtureCount);
     ReferenceRenderer renderer;
     const RenderRequest request = requestFor();
+    std::size_t rendered = 0;
     for (const auto& e : km::test::corpus()) {
         INFO("state " << e.name);
         REQUIRE(e.load.ok);
@@ -1262,6 +1315,9 @@ TEST_CASE("values inside one display step share a key and a reference render ove
             INFO("lower edge: " << differingKeyWords(*k, *kDown));
             CHECK(*kDown == *k);
         }
+        if (!renderOnly.empty() && renderOnly.count(e.name) == 0)
+            continue;
+        ++rendered;
         const ProductB a = productB(renderer, base, request);
         const ProductB b = productB(renderer, up, request);
         const ProductB c = productB(renderer, down, request);
@@ -1278,6 +1334,19 @@ TEST_CASE("values inside one display step share a key and a reference render ove
         CHECK(differingSamples(c.audio, a.audio) == 0);
         CHECK(differingSamples(c.audio, b.audio) == 0); // both off step
     }
+    REQUIRE(rendered == (renderOnly.empty() ? km::test::corpus().size() : renderOnly.size()));
+}
+
+} // namespace
+
+TEST_CASE("values inside one display step share a key over the corpus and one reference render",
+          "[p4-cch-001][cachekey][params][product]") {
+    valuesInsideOneStepOverTheCorpus({"effects_all_on"});
+}
+
+TEST_CASE("values inside one display step share a key and a reference render over the corpus",
+          "[p4-cch-001][cachekey][params][product][slow]") {
+    valuesInsideOneStepOverTheCorpus({});
 }
 
 TEST_CASE("two normaliser targets inside one display step render the same bits",
@@ -1312,8 +1381,12 @@ TEST_CASE("two normaliser targets inside one display step render the same bits",
     }
 }
 
-TEST_CASE("a different sounding reference render has a different key", "[p4-cch-001][cachekey][params][product]") {
-    const auto& corpus = km::test::corpus();
+namespace {
+
+/// The converse over `states`: at least `minSounding` of them sound different one normaliser step
+/// away, and at least `minPairs` pairs of them sound different from each other.
+void differentRenderDifferentKey(const std::vector<const km::test::CorpusEntry*>& states, std::size_t minSounding,
+                                 std::size_t minPairs) {
     const std::size_t target = indexOfKey("out.targetLufs");
     const ParamSpec& s = ParamRegistry::instance()[target];
     ReferenceRenderer renderer;
@@ -1321,7 +1394,8 @@ TEST_CASE("a different sounding reference render has a different key", "[p4-cch-
     std::vector<std::vector<float>> audio;
     std::vector<KeyPtr> keys;
     std::size_t sounding = 0;
-    for (const auto& e : corpus) {
+    for (const auto* entry : states) {
+        const km::test::CorpusEntry& e = *entry;
         INFO("state " << e.name);
         const ParamValues base = normalisedState(e.effective);
         const ProductB a = productB(renderer, base, request);
@@ -1344,18 +1418,40 @@ TEST_CASE("a different sounding reference render has a different key", "[p4-cch-
             CHECK_FALSE(*productKey(moved, request) == *keys.back());
         }
     }
-    // The two silent states and a state whose gain sits on the maximum cut do not move.
-    CHECK(sounding + 3 >= corpus.size());
-    // And between any two states of the corpus.
+    CHECK(sounding >= minSounding);
+    // And between any two of the states.
     std::size_t differentPairs = 0;
-    for (std::size_t i = 0; i < corpus.size(); ++i)
-        for (std::size_t j = i + 1; j < corpus.size(); ++j)
+    for (std::size_t i = 0; i < states.size(); ++i)
+        for (std::size_t j = i + 1; j < states.size(); ++j)
             if (differingSamples(audio[i], audio[j]) != 0) {
                 ++differentPairs;
-                INFO("states " << corpus[i].name << " and " << corpus[j].name);
+                INFO("states " << states[i]->name << " and " << states[j]->name);
                 CHECK_FALSE(*keys[i] == *keys[j]);
             }
-    CHECK(differentPairs > corpus.size());
+    CHECK(differentPairs >= minPairs);
+}
+
+} // namespace
+
+TEST_CASE("a different sounding reference render has a different key", "[p4-cch-001][cachekey][params][product]") {
+    std::vector<const km::test::CorpusEntry*> states;
+    for (const char* name : {"all_layers_default", "effects_all_on", "heavy_drive_chain"}) {
+        const auto* e = km::test::findEntry(name);
+        REQUIRE(e != nullptr);
+        REQUIRE(e->load.ok);
+        states.push_back(e);
+    }
+    differentRenderDifferentKey(states, 3, 3); // every one moves, every pair differs
+}
+
+TEST_CASE("a different sounding reference render has a different key over the corpus",
+          "[p4-cch-001][cachekey][params][product][slow]") {
+    std::vector<const km::test::CorpusEntry*> states;
+    for (const auto& e : km::test::corpus())
+        states.push_back(&e);
+    // The two silent states and a state whose gain sits on the maximum cut do not move.
+    REQUIRE(states.size() > 3);
+    differentRenderDifferentKey(states, states.size() - 3, states.size() + 1);
 }
 
 TEST_CASE("seeded jitter rounds over the corpus keep key and reference render",
@@ -1519,7 +1615,11 @@ TEST_CASE("a velocity timbre depth inside the zero step keys and sounds like zer
     REQUIRE(quantisedSteps(s, one.at(depth)) == 1);
 
     VoiceRenderer voice;
-    auto timbre = [&](const ParamValues& v, int vel) { return voice.render(v, kSamples, kNote, vel); };
+    auto timbre = [&](const ParamValues& v, int vel) {
+        std::vector<float> out = voice.render(v, kSamples, kNote, vel);
+        CHECK(nonFiniteSamples(out) == 0);
+        return out;
+    };
     for (const int vel : {1, 31, 32, 64, 96, 127}) {
         INFO("velocity " << vel);
         const KeyPtr k0 = keyOf(zero, context(kNote, vel)), k1 = keyOf(one, context(kNote, vel));
@@ -1555,27 +1655,26 @@ TEST_CASE("a velocity timbre depth inside the zero step keys and sounds like zer
     REQUIRE(a.ok);
     REQUIRE(b.ok);
     CHECK(nonFiniteSamples(a.audio) == 0);
+    CHECK(nonFiniteSamples(b.audio) == 0);
     CHECK(differingSamples(a.audio, b.audio) == 0);
     CHECK(*productKey(zero, soft) == *productKey(third, soft));
 }
 
-TEST_CASE("sample rates that share a key word render the same bits", "[p4-cch-001][cachekey][product]") {
-    struct Pair {
-        double a, b;
-    };
-    constexpr std::array<Pair, 5> kPairs{{{48000.0, 48000.0004},
-                                          {47999.9996, 48000.0004},
-                                          {44100.0, 44100.0004},
-                                          {96000.0, 95999.9996},
-                                          {192000.0, 192000.0004}}};
+namespace {
+
+struct RatePair {
+    double a, b;
+};
+
+void ratesSharingAWordRenderTheSameBits(const std::vector<const char*>& states, const std::vector<RatePair>& pairs) {
     ReferenceRenderer renderer;
-    for (const char* name : {"all_layers_default", "effects_all_on"}) {
+    for (const char* name : states) {
         INFO("state " << name);
         const auto* e = km::test::findEntry(name);
         REQUIRE(e != nullptr);
         REQUIRE(e->load.ok);
         const ParamValues v = e->effective;
-        for (const Pair& p : kPairs) {
+        for (const RatePair& p : pairs) {
             INFO("rates " << std::to_string(p.a) << " and " << std::to_string(p.b));
             REQUIRE(p.a != p.b);
             REQUIRE(std::llround(p.a * 1000.0) == std::llround(p.b * 1000.0));
@@ -1589,12 +1688,29 @@ TEST_CASE("sample rates that share a key word render the same bits", "[p4-cch-00
             REQUIRE(peakOf(a.audio) > 0.05f);
             CHECK(nonFiniteSamples(a.audio) == 0);
             CHECK(nonFiniteSamples(b.audio) == 0);
+            CHECK(nonFiniteSamples(again.audio) == 0);
             CHECK(differingSamples(again.audio, a.audio) == 0); // control: the renderer repeats itself
             CHECK(differingSamples(b.audio, a.audio) == 0);
         }
         // Control: another rate word is another key.
         CHECK_FALSE(*productKey(v, requestFor(48000.0)) == *productKey(v, requestFor(48000.001)));
     }
+}
+
+} // namespace
+
+TEST_CASE("sample rates that share a key word render the same bits", "[p4-cch-001][cachekey][product]") {
+    // Neither rate of the pair is the one its key word names.
+    ratesSharingAWordRenderTheSameBits({"all_layers_default"}, {{47999.9996, 48000.0004}});
+}
+
+TEST_CASE("sample rates that share a key word render the same bits at every standard rate",
+          "[p4-cch-001][cachekey][product][slow]") {
+    ratesSharingAWordRenderTheSameBits({"all_layers_default", "effects_all_on"}, {{48000.0, 48000.0004},
+                                                                                  {47999.9996, 48000.0004},
+                                                                                  {44100.0, 44100.0004},
+                                                                                  {96000.0, 95999.9996},
+                                                                                  {192000.0, 192000.0004}});
 }
 
 TEST_CASE("a rate just outside the bounds is refused although it shares a key word", "[p4-cch-001][cachekey][product]") {
@@ -1615,5 +1731,6 @@ TEST_CASE("a rate just outside the bounds is refused although it shares a key wo
         CHECK(out.empty());
         CHECK(renderer.render(e->effective, requestFor(edge.bound), out));
         CHECK_FALSE(out.empty());
+        CHECK(nonFiniteSamples(out) == 0);
     }
 }

@@ -143,6 +143,7 @@ struct Rig {
     std::map<int, CachedRender*> bySerial;
     std::map<int, KeyPtr> keys;
     Serials history; ///< every retirement, in order
+    std::array<int, 4> outcomes{}; ///< inserts so far by the result the model expects
     int nextSerial = 0;
 
     explicit Rig(std::size_t cap) : cache(std::make_unique<RenderCache>(cap)), model{cap} {}
@@ -203,6 +204,7 @@ struct Rig {
         bySerial[serial] = e;
         Serials expected;
         const Result want = model.insert({serial, keyId, entryBytes(frames, channels)}, expected);
+        ++outcomes[static_cast<std::size_t>(want)];
         const Result got = cache->insert(e, retired);
         INFO("insert serial " << serial << " key " << keyId);
         CHECK(static_cast<int>(got) == static_cast<int>(want));
@@ -838,6 +840,25 @@ TEST_CASE("entries at the edges of the cap", "[p4-cch-002][cache]") {
     }
 }
 
+TEST_CASE("an insert too large for the cap does not refresh the stored entry of its key", "[p4-cch-002][cache]") {
+    // TooLarge leaves the cache unchanged, its recency order included.
+    const std::size_t unit = entryBytes(1000, 1);
+    const std::size_t tooMany = 3 * unit / sizeof(float); // the samples alone fill the cap
+    Rig rig(3 * unit);
+    const int s0 = rig.insert(0, 1000), s1 = rig.insert(1, 1000), s2 = rig.insert(2, 1000);
+    REQUIRE(entryBytes(tooMany, 1) > rig.cache->capBytes());
+    const int big = rig.insert(0, tooMany);
+    CHECK(rig.outcomes[static_cast<std::size_t>(Result::TooLarge)] == 1);
+    CHECK(rig.history == Serials{big});
+    SECTION("the next eviction still takes it first") {
+        rig.insert(3, 1000);
+        CHECK(rig.history == Serials{big, s0});
+    }
+    SECTION("clear still hands it back first") {
+        CHECK(rig.clear() == Serials{s0, s1, s2});
+    }
+}
+
 // ---------------------------------------- row 6
 
 TEST_CASE("an entry in use is never retired", "[p4-cch-002][cache]") {
@@ -982,6 +1003,129 @@ TEST_CASE("inserting an entry that is already stored changes nothing", "[p4-cch-
     CHECK(cache->size() == 1);
     CHECK(cache->bytesUsed() == entryBytes(64, 1));
     CHECK(cache->find(*key) == e);
+}
+
+TEST_CASE("an older entry inserted again stays, in a full cache and among pins too", "[p4-cch-002][cache]") {
+    const std::size_t unit = entryBytes(64, 1);
+    for (const bool othersPinned : {false, true})
+        for (const int again : {0, 1, 2}) { // the oldest, the middle one, the newest
+            INFO("entry " << again << ", others pinned " << othersPinned);
+            Rig rig(3 * unit);
+            for (int k = 0; k < 3; ++k)
+                rig.insert(k, 64);
+            for (int k = 0; k < 3; ++k)
+                if (othersPinned && k != again)
+                    rig.pin(k);
+            CachedRender* e = rig.entry(again);
+            CHECK(static_cast<int>(rig.cache->insert(e, rig.retired)) == static_cast<int>(Result::Duplicate));
+            REQUIRE(rig.retired.empty()); // retiring it would free a render the cache still holds
+            rig.checkTotals();
+            CHECK(rig.find(again) == e); // the find settles the recency, whether the insert refreshed or not
+            for (int k = 0; k < 3; ++k)
+                if (othersPinned && k != again)
+                    rig.unpin(k);
+            CHECK(rig.clear().size() == 3);
+        }
+}
+
+TEST_CASE("a duplicate refreshes a pinned entry like any other", "[p4-cch-002][cache]") {
+    // The pin only protects it now; the recency it got shows once it is unpinned.
+    Rig rig(3 * entryBytes(256, 1));
+    const int s0 = rig.insert(0, 256), s1 = rig.insert(1, 256), s2 = rig.insert(2, 256);
+    rig.pin(0);
+    const int twin = rig.insert(0, 256);
+    rig.unpin(0);
+    CHECK(rig.history == Serials{twin});
+    CHECK(rig.clear() == Serials{s1, s2, s0});
+}
+
+TEST_CASE("a duplicate of another size changes neither the entries nor the bytes", "[p4-cch-002][cache]") {
+    const std::size_t unit = entryBytes(1000, 1);
+    for (const std::size_t cap : {3 * unit, 10 * unit}) // full, and with room to spare
+        for (const std::size_t frames : {std::size_t{0}, std::size_t{10}, std::size_t{2000}}) {
+            INFO("cap " << cap << ", duplicate of " << frames << " frames");
+            Rig rig(cap);
+            for (int k = 0; k < 3; ++k)
+                rig.insert(k, 1000);
+            const int twin = rig.insert(0, frames);
+            CHECK(rig.outcomes[static_cast<std::size_t>(Result::Duplicate)] == 1);
+            CHECK(rig.history == Serials{twin});
+            CHECK(rig.cache->size() == 3);
+            CHECK(rig.cache->bytesUsed() == 3 * unit);
+            CHECK(rig.entry(0)->frames() == 1000);
+            CHECK(rig.clear().size() == 3);
+            CHECK(rig.cache->bytesUsed() == 0);
+        }
+}
+
+TEST_CASE("seeded pins, duplicates and double inserts agree with the model", "[p4-cch-002][cache]") {
+    constexpr std::uint64_t kSeed = 0xD0B1E;
+    constexpr std::size_t kMaxPinned = 5;
+    INFO("seed " << kSeed);
+    const std::size_t cap = 8 * entryBytes(64, 1);
+    Rig rig(cap);
+    std::mt19937_64 rng(kSeed);
+    std::uniform_int_distribution<int> percent(0, 99), channels(1, 2);
+    // Small entries, and a few of up to a little over the cap: they meet the pins, or the cap alone.
+    std::uniform_int_distribution<std::size_t> small(0, 128), wide(0, cap / sizeof(float));
+    auto keysWhere = [&](int low, int high) { // stored keys with low <= pins <= high
+        std::vector<int> out;
+        for (const auto& i : rig.model.lru)
+            if (i.pins >= low && i.pins <= high)
+                out.push_back(i.key);
+        return out;
+    };
+    auto oneOf = [&](const std::vector<int>& v) {
+        return v[std::uniform_int_distribution<std::size_t>(0, v.size() - 1)(rng)];
+    };
+    int nextKey = 0, doubles = 0, pinnedDuplicates = 0, clears = 0;
+    for (int s = 0; s < 4000; ++s) {
+        INFO("step " << s);
+        const auto stored = keysWhere(0, INT_MAX), pinned = keysWhere(1, INT_MAX), loose = keysWhere(0, 0);
+        const int roll = percent(rng);
+        if (roll < 30 || stored.empty()) {
+            const std::size_t frames = percent(rng) < 15 ? wide(rng) : small(rng);
+            rig.insert(nextKey++, frames, channels(rng));
+        } else if (roll < 45) { // a duplicate, of any size
+            const int key = oneOf(stored);
+            pinnedDuplicates += rig.entry(key)->pins() > 0 ? 1 : 0;
+            const std::size_t frames = percent(rng) < 25 ? wide(rng) : small(rng);
+            rig.insert(key, frames, channels(rng));
+        } else if (roll < 55) { // the stored entry itself (never a pinned one: precondition)
+            if (!loose.empty()) {
+                const int key = oneOf(loose);
+                CachedRender* e = rig.entry(key);
+                CHECK(static_cast<int>(rig.cache->insert(e, rig.retired)) == static_cast<int>(Result::Duplicate));
+                REQUIRE(rig.retired.empty());
+                CHECK(rig.find(key) == e); // settles the recency
+                ++doubles;
+            }
+        } else if (roll < 65) {
+            rig.find(oneOf(stored));
+        } else if (roll < 80) {
+            const int key = oneOf(stored);
+            if (pinned.size() < kMaxPinned || rig.entry(key)->pins() > 0)
+                rig.pin(key);
+        } else if (roll < 97) {
+            if (!pinned.empty())
+                rig.unpin(oneOf(pinned));
+        } else {
+            rig.clear();
+            ++clears;
+        }
+        rig.checkTotals();
+    }
+    // Every outcome of insert, and the situations this case is here for, happened.
+    for (const int n : rig.outcomes)
+        CHECK(n > 40);
+    CHECK(doubles > 200);
+    CHECK(pinnedDuplicates > 100);
+    CHECK(clears > 40);
+    for (const int k : keysWhere(1, INT_MAX))
+        while (rig.entry(k)->pins() > 0)
+            rig.unpin(k);
+    rig.clear();
+    CHECK(rig.cache->size() == 0);
 }
 
 TEST_CASE("the destructor frees what remains, pinned entries too", "[p4-cch-002][cache]") {
