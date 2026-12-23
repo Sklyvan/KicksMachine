@@ -67,4 +67,6 @@ if(KM_BUILD_PLUGIN)
         GIT_TAG ${KM_JUCE_COMMIT}
         GIT_SHALLOW FALSE)
     FetchContent_MakeAvailable(JUCE)
+    include(JuceWithoutNetwork)
+    km_juce_without_network()
 endif()
