@@ -2307,3 +2307,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-427 Automation lane targets
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
+
+## D-440 No high-pass after the bus clipper (P4-ENG-001, D-416 step 4)
+- **Decision:** the stop rule of D-416 applies before implementation. The only variant that met the DC rule (third order, 15 Hz, windowed) needs 4.9 to 5.8 dB of trim against the 3 dB limit, and lifts the sustained body of all six presets by 9 to 75 percent. All six presets pass the DC rule without it (at most 0.41 x the limit). The phaser fix, the disperser cap and the bell bound cache go ahead; the feature stays `passes: false` for Joan to decide. Work that depends on it is built and merged on merit (D-410). Revert: take step 3 with a trim above 3 dB.
+
+## D-441 Bus ceiling clause (P4-ENG-001 row 1)
+- **Decision:** the ceiling is gated on content slower than the decimator's band. Clipped wide-band onsets exceed it on main (up to 1.52 x live, +3.2 dBTP) because the decimator removes the harmonics above the base band; the limiter of D-421 bounds them. The overshoot is reported per entry.
+
+## D-442 Phaser gate (P4-ENG-001 row 5)
+- **Decision:** the undefined 0.02 becomes the DC rule on the voice and the bound of D-058 on the loop response below 15 Hz. Both fail on main (4.31 x the limit; 18.2 against 10).
+
+## D-443 Strict live DC tests wait for their own feature
+- **Decision:** the strict case, the check against `[!shouldfail]` and the saw tail with positive flanger feedback (71 x the limit on main) are kept on branch `tests/p4-live-dc-strict`. The combinations join the list of known failures, so nothing is hidden. A fix that keeps flat tops (a bias before the clipper) needs its own feature.
