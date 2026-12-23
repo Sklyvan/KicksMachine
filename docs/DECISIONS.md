@@ -2309,7 +2309,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
 
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
-- **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. Open: a limited kick below velocity 127 is louder live than cached; the orchestrator settles this before the tests are written. Revert: null executor.
+- **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 
 ## D-471 Reading of the bounce acceptance line (P4-CCH-004)
 - **Decision:** bit equal to live with the executor off; with it on, each note equals its own state's live render or its own state's reference render, and no other state's.
@@ -2367,3 +2367,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-489 pluginval settings (P5-PLG-010)
 - **Decision:** strictness 10 on Windows with GUI tests on, a fixed seed, rates up to 192 kHz and blocks of 32 to 2048. The macOS half is read from `main`.
+
+## D-452 One smoothing stage per note, one verification stage on the sum
+- **Decision:** the live path becomes: timbre times max(gain, 1), the note's own smoothing stage, times min(gain, 1), declick weight, sum, one shared verification stage. Amends D-421 ("limiter last" becomes "verification stage last") and D-460 (every note resets its own smoothing stage), closes the open point of D-470. The latency stays 75 samples at 48 kHz, equal for a hit and a miss. Contract: `docs/contracts/limiter-per-note.md`, its own PR before P4-CCH-003.
+- **Measured:** hit and miss agree within 0.06 dB where today's order is 0.67 to 2.70 dB apart; from the first sample after the fade every hit of a roll has the bits of the first; in 731,472 overlaps of non-extreme states the verification stage never acted. About 0.3 us more per 128-sample block.
+- **Rejected:** a full limiter per note plus the final stage (latency 114, or 64 us more in the note-on block), a full limiter on the sum (not transparent), no final stage (no guarantee).
+- **Limit:** a runaway state (`eq_stack_extreme`, timbre above +330 dBFS) stays bounded but can still differ in level between hit and miss.
