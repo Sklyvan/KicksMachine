@@ -236,3 +236,101 @@ def test_redacted_labels_are_salted_per_run(repo: Path) -> None:
     first, second = labels(), labels()
     assert len(first) == 1 and len(second) == 1
     assert first != second
+
+
+# --- pull request text (D-456) ---------------------------------------------------------------------
+# The footer the PR tool appends, built at runtime so this file does not hold the attribution line.
+FOOTER_LINE = "_Gener" + "ated by [Cla" + "ude Code](https://cla" + "ude.ai/code)_"
+FOOTER = f"\n\n---\n{FOOTER_LINE}"
+PR_BODY = "fix: a title\n## Summary\n- one change\n\n---\n\nMore text."
+
+
+def scan_bytes(repo: Path, mode: str, text: str) -> subprocess.CompletedProcess:
+    """Like ``scan``, but the text reaches the script byte for byte (no newline translation)."""
+    env = {k: v for k, v in os.environ.items() if k != "KICKLAB_LIBRARY_ROOT"}
+    return subprocess.run(
+        [sys.executable, str(repo / "scripts" / "privacy_scan.py"), mode],
+        check=False,
+        cwd=repo,
+        input=text.encode("utf-8"),
+        capture_output=True,
+        env=env,
+    )
+
+
+@pytest.mark.parametrize("tail", ["", "\n", " \t\n\n"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_pr_text_mode_ignores_the_footer_at_the_end(
+    repo: Path, newline: str, tail: str
+) -> None:
+    text = (PR_BODY + FOOTER + tail).replace("\n", newline)
+    proc = scan_bytes(repo, "--pr-text", text)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_pr_text_mode_passes_clean_text_without_the_footer(repo: Path) -> None:
+    assert scan_bytes(repo, "--pr-text", PR_BODY).returncode == 0
+
+
+PR_TEXT_FINDINGS = {
+    "co_author_trailer": (
+        f"{PR_BODY}\n\nCo-authored-by: " + "Cla" + f"ude <noreply@example.com>{FOOTER}",
+        "attribution",
+    ),
+    "robot_line": (
+        f"{PR_BODY}\n\n{chr(0x1F916)} Gener" + f"ated with a tool{FOOTER}",
+        "attribution",
+    ),
+    "footer_in_the_middle": (f"{PR_BODY}{FOOTER}\n\nMore text.", "attribution"),
+    "footer_twice": (f"{PR_BODY}{FOOTER}{FOOTER}", "attribution"),
+    "text_after_it_on_its_line": (f"{PR_BODY}{FOOTER} and more", "attribution"),
+    "text_before_it_on_its_line": (
+        f"{PR_BODY}\n\n---\nNote: {FOOTER_LINE}",
+        "attribution",
+    ),
+    "another_link": (
+        PR_BODY + FOOTER.replace("/code)", "/code/session_1)"),
+        "attribution",
+    ),
+    "no_rule_above_it": (f"{PR_BODY}\n\n{FOOTER_LINE}", "attribution"),
+    "no_blank_line_above_it": (f"{PR_BODY}\n---\n{FOOTER_LINE}", "attribution"),
+    "em_dash": (f"{PR_BODY} a {EM_DASH} b{FOOTER}", "em-dash"),
+    "home_path": (f"{PR_BODY} in /" + f"home/someone/music{FOOTER}", "home-path"),
+    "private_name": (f"{PR_BODY} from {FAKE_PACK}{FOOTER}", "private-name"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PR_TEXT_FINDINGS))
+def test_pr_text_mode_keeps_every_other_rule(repo: Path, name: str) -> None:
+    text, rule = PR_TEXT_FINDINGS[name]
+    proc = scan_bytes(repo, "--pr-text", text)
+    assert proc.returncode == 1
+    assert f"[{rule}]" in proc.stderr.decode("utf-8")
+
+
+def test_the_footer_is_still_a_finding_in_every_other_mode(repo: Path) -> None:
+    text = PR_BODY + FOOTER + "\n"
+    plant(repo, "docs/a.md", text)
+    for proc in (
+        scan_bytes(repo, "--stdin", text),
+        scan(repo, "--all"),
+        scan(repo, "--staged"),
+        scan(repo, "--files", "docs/a.md"),
+    ):
+        assert proc.returncode == 1
+        assert "[attribution]" in str(proc.stderr)
+
+
+def test_only_the_pull_request_step_uses_the_pr_text_mode() -> None:
+    root = SCRIPT.parents[1]
+    steps = (root / ".github/workflows/privacy.yml").read_text("utf-8").split("- name:")
+    using = [s for s in steps if "--pr-text" in s]
+    assert [s.splitlines()[0].strip() for s in using] == [
+        "Scan pull request title and body"
+    ]
+    assert "--stdin" not in using[0]
+    commits = [s for s in steps if s.startswith(" Scan commit messages")]
+    assert len(commits) == 1 and "privacy_scan.py --stdin" in commits[0]
+    for other in (root / ".github/workflows").glob("*.yml"):
+        if other.name != "privacy.yml":
+            assert "--pr-text" not in other.read_text("utf-8"), other.name
