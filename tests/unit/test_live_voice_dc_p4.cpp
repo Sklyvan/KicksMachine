@@ -52,8 +52,10 @@ struct Combo {
 };
 
 /// The live-path combinations whose DC is over the threshold today (48 kHz, D-260 meter): the bus
-/// clipper's intermodulation (asym_diode_dc 0.026 to 0.029, heavy_drive_chain C2 7.3e-3) and the
-/// phaser's ringing (effects_all_on 4.3e-3 and 1.2e-2), plus reverb_fdn_long 6.0e-3. BLOCKERS P4-ENG-001.
+/// clipper's intermodulation (asym_diode_dc 0.026 to 0.029, heavy_drive_chain C2 7.3e-3,
+/// effects_all_on 3.0e-3 at F1 and 1.25e-2 at C2), plus reverb_fdn_long 6.0e-3. The phaser's ringing
+/// was part of the effects_all_on reading until its loop corner went to 6 Hz (D-444); what is left
+/// there is the clipper's. BLOCKERS P4-ENG-001.
 constexpr std::array<Combo, 21> kKnownFailing{{
     {"asym_diode_dc", 29, RenderQuality::Eco},      {"asym_diode_dc", 29, RenderQuality::Live},
     {"asym_diode_dc", 29, RenderQuality::LiveHq},   {"asym_diode_dc", 36, RenderQuality::Eco},
