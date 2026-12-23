@@ -14,9 +14,9 @@
 // an allpass peaks at DC (1 / (1 - r), +34 dB at r = 0.98). The high-pass brings DC itself to unity
 // gain (D-058), but it does not remove the resonance: its phase lead (about fc / f) cancels the
 // chain's lag (about 2 N f / fb) near f = sqrt(fc fb / (2 N)), and the loop peaks there instead.
-// The lower the corner fc, the nearer that peak stays to 1 / (1 - r): with 1 Hz
-// it was 18.2 (+25 dB) at 6.5 Hz for r 0.95, 12 stages and a 1 kHz break, and a kick rang there
-// (P4-ENG-001). With 6 Hz nothing below 15 Hz exceeds 9.1 there (D-444).
+// The lower the corner fc, the nearer that peak stays to 1 / (1 - r): with 1 Hz it was 18.2
+// (+25 dB) at 6.5 Hz for r 0.95, 12 stages and a 1 kHz break, and a kick rang there (P4-ENG-001).
+// With 6 Hz nothing below 15 Hz exceeds 9.2 at that setting (D-444).
 // The price is a small move of the designed peaks, about r / (1 - r) times the filter's phase:
 // against 1 Hz, +5 cents and -0.04 dB on the lowest peak of that setting (268 Hz), +23 cents and
 // -1.8 dB at 300 Hz, 16 stages and r 0.98 (60 Hz). Peaks near or below the corner (a break near
@@ -24,6 +24,11 @@
 // zeros of 1 + A, whatever the loop filter does to u.
 // The coefficient a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
+// Tails (D-051, D-189, D-444): every loop state is flushed, so it rests on multiples of 2^-90
+// (8.1e-28). The output is a sum of those states with coefficients off that grid, so a tail that
+// rests on a limit cycle could still nearly cancel to any small value; the output is therefore
+// flushed too, as the disperser's (D-175): a sample is exactly 0 or at least 8.1e-28. Nothing
+// above about 1.7e-13 changes, so mix 0 passes any audible input bit for bit.
 
 #include "dsp/ParamRamp.h"
 
@@ -39,7 +44,7 @@ public:
     // but its tail at 300 Hz and 12 stages is still at -93 dBFS 10 s after a burst (-168 at 0.98),
     // so the D-051 silence check of P3-DSP-027 fails there.
     static constexpr float kMaxResonance = 0.98f;
-    static constexpr double kFeedbackHighPassHz = 6.0; // D-444, by measurement
+    static constexpr double kFeedbackHighPassHz = 6.0; // by measurement, D-444
 
     void prepare(double sampleRate, int maxBlock) noexcept;
     void reset() noexcept;
@@ -51,6 +56,10 @@ public:
 
     int stages() const noexcept { return stages_; }
     float resonance() const noexcept { return res_.target(); }
+
+    /// Diagnostics and tests: the stage states and the loop high-pass state.
+    const std::array<float, kMaxStages>& stageStates() const noexcept { return s_; }
+    float loopFilterState() const noexcept { return hpS_; }
 
     /// Predicted notch m (0-based) in Hz at mix 0.5, or a negative value if it does not exist.
     double notchHz(int m) const noexcept;

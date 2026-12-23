@@ -53,7 +53,7 @@ void setPhaser(Phaser& p, double sr, int stages, float hz, float r, float mix) {
 
 // ----------------------------------------------------------------------------------------- phaser
 
-TEST_CASE("phaser: the graph's level bound holds with the 6 Hz loop high-pass", "[p4-eng-001][fast][phaser][probe]") {
+TEST_CASE("phaser: the graph's level bound holds with the raised loop high-pass", "[p4-eng-001][fast][phaser][probe]") {
     // LayerGraph bounds the phaser by 10.8 / (1 - r) (D-254, fitted with the 1 Hz corner). The L1 norm
     // of the impulse response is the largest peak any input bounded by 1 can give.
     const km::dsp::ScopedNoDenormals guard;
@@ -122,6 +122,73 @@ TEST_CASE("phaser: ramps between the ends of every setting stay bounded and die 
             CHECK(peakAbs(std::vector<float>(tail.end() - 1024, tail.end())) < 1e-6f);
         }
     }
+}
+
+namespace {
+
+/// Zero or a multiple of 2^-90, the grid (v + 1e-20) - 1e-20 leaves while the sum stays in the
+/// binade of 1e-20, that is for |v| up to about 3e-21. Larger values are not checked.
+bool onFlushGrid(float v) {
+    if (std::abs(v) >= 3.0e-21f) return true;
+    const double steps = std::ldexp(static_cast<double>(v), 90);
+    return steps == std::nearbyint(steps);
+}
+
+} // namespace
+
+TEST_CASE("phaser: states and output rest on the flush grid at every setting", "[p4-eng-001][fast][phaser][tails][probe]") {
+    // "Feedback tails: comb and phaser rest on the flush floor" (P3) failed once the loop corner went
+    // up: every state was flushed, but the output is their sum with coefficients off the grid and a
+    // limit cycle can nearly cancel in it (5.4e-32 at 300 Hz, r 0.9, 12 stages). Over a wider grid
+    // that happened at every corner from 5 to 7 Hz, so the output is flushed as well. The output flush
+    // would hide a missing state flush from the P3 case: the states are pinned here directly.
+    std::size_t rows = 0, stray = 0, offGrid = 0, reached = 0;
+    for (const double sr : {48000.0, 96000.0}) {
+        for (const float hz : {150.0f, 300.0f, 1000.0f, 8000.0f}) {
+            for (const float r : {0.0f, 0.5f, 0.9f}) {
+                for (const int stages : {2, 12, 16}) {
+                    for (const float mix : {0.5f, 0.8f}) {
+                        Phaser p;
+                        setPhaser(p, sr, stages, hz, r, mix);
+                        auto x = noise(static_cast<std::size_t>(4.0 * sr), 1.0f, 5u);
+                        const auto end = static_cast<std::size_t>(0.1 * sr);
+                        std::fill(x.begin() + static_cast<std::ptrdiff_t>(end), x.end(), 0.0f);
+                        constexpr std::size_t kBlock = 1024;
+                        for (std::size_t i = 0; i < x.size(); i += kBlock) {
+                            p.process(x.data() + i, std::min(kBlock, x.size() - i));
+                            for (const float s : p.stageStates()) offGrid += onFlushGrid(s) ? 0u : 1u;
+                            offGrid += onFlushGrid(p.loopFilterState()) ? 0u : 1u;
+                        }
+                        bool low = false;
+                        for (std::size_t i = end; i < x.size(); ++i) {
+                            const float a = std::abs(x[i]);
+                            stray += a != 0.0f && a < 8.0e-28f ? 1u : 0u;
+                            low = low || a < 1.0e-20f;
+                        }
+                        reached += low ? 1u : 0u;
+                        ++rows;
+                    }
+                }
+            }
+        }
+    }
+    INFO(rows << " settings, " << reached << " reached the grid");
+    CHECK(stray == 0);
+    CHECK(offGrid == 0);
+    CHECK(reached >= rows / 2);
+}
+
+TEST_CASE("phaser: mix 0 passes the input bit for bit", "[p4-eng-001][fast][phaser][probe]") {
+    // The output flush may not touch anything near audio: down to 1e-12 (-240 dBFS).
+    Phaser p;
+    setPhaser(p, kSr, 12, 300.0f, 0.95f, 0.0f);
+    std::vector<float> x;
+    for (const float amp : {1.0f, 1.0e-6f, 1.0e-12f}) {
+        for (const float v : noise(4096, 1.0f, 3u)) x.push_back(amp * (v < 0.0f ? v - 1.0f : v + 1.0f));
+    }
+    auto y = x;
+    p.process(y.data(), y.size());
+    CHECK(sameBytes(x, y));
 }
 
 // -------------------------------------------------------------------------------------- disperser
