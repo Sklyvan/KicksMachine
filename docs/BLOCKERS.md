@@ -361,7 +361,8 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Close when:** one of them is decided, and row 26 or a probe row holds it.
 
 ## OPEN The idle cost of the render thread on the reference machine (P4-CCH-003)
-- **What:** an idle instance wakes its render thread 100 times a second. On a shared cloud VM that costs 0.32 percent of one core per instance (with other work running). Not measured on the reference machine.
+- **What:** an idle instance wakes its render thread 100 times a second (`InstanceRenderThread::kIdleWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
+- **If it is over there:** wait longer the longer nothing was asked for (10 to 100 ms; on the VM 0.06 percent at 100 ms). The price is that much delay before the first render after a pause.
 - **Close when:** it is measured there. One thread for all instances is P4-CCH-008.
 
 ## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
