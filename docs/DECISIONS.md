@@ -2345,7 +2345,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** lanes target layer level, bell gain and frequency, shaper group drive and reverb mix. Any other target leaves the lane inactive and sets an issue bit, never silently ignored. A lane value v in 0 to 1 moves the target by depth times v times the parameter range from its base value, clamped.
 
 ## D-440 No high-pass after the bus clipper (P4-ENG-001, D-416 step 4)
-- **Decision:** the stop rule of D-416 applies before implementation. The only variant that met the DC rule (third order, 15 Hz, windowed) needs 4.9 to 5.8 dB of trim against the 3 dB limit, and lifts the sustained body of all six presets by 9 to 75 percent. All six presets pass the DC rule without it (at most 0.41 x the limit). The phaser fix, the disperser cap and the bell bound cache go ahead; the feature stays `passes: false` for Joan to decide (decided: D-453). Work that depends on it is built and merged on merit (D-410). Revert: take step 3 with a trim above 3 dB.
+- **Decision:** the stop rule of D-416 applies before implementation. The only variant that met the DC rule (third order, 15 Hz, windowed) needs 4.9 to 5.8 dB of trim against the 3 dB limit, and lifts the sustained body of all six presets by 9 to 75 percent. All six presets pass the DC rule without it (at most 0.558 x the limit, uptempo_01 at note 36, on the evaluator's grid of 288 cases; the first figure here, 0.41, came from a narrower grid). The phaser fix, the disperser cap and the bell bound cache go ahead; the feature stays `passes: false` for Joan to decide (decided: D-453). Work that depends on it is built and merged on merit (D-410). Revert: take step 3 with a trim above 3 dB.
 
 ## D-441 Bus ceiling clause (P4-ENG-001 row 1)
 - **Decision:** the ceiling is gated on content slower than the decimator's band. Clipped wide-band onsets exceed it on main (up to 1.52 x live, +3.2 dBTP) because the decimator removes the harmonics above the base band; the limiter of D-421 bounds them. The overshoot is reported per entry.
@@ -2408,6 +2408,13 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Measured on the corpus:** of the 25 entries (3 notes, 44.1 and 48 kHz, four qualities, 600 renders against main 9550e2a) only `effects_all_on` changes; every other render is bit-identical.
 - **Golden files that move:** `dsp_version.json` (the version and all 15 renders, each with a phaser on; no table) and `reference_renderer_default.json` (case 3 only, the heavy graph with a phaser, by up to 0.034). With the phaser off, or put back as it was, all 15 renders of the record equal main 8d2e076 bit for bit. The evaluator regenerates both (D-009, `docs/DSP_VERSION.md`). `layer_graph_default_voice.json` does not move. The tests that fail until then are listed in BLOCKERS "OPEN P4-ENG-001".
 - **Mutant list:** the output flush changed the source line of the `phaser` mutant in `scripts/dsp_version_mutants.py`, so its search text follows; the mutation (wet path x 0.999) is the same and still moves all 15 renders.
+
+## D-448 Reference golden for KM_DSP_VERSION 7 (evaluator, P4-ENG-001; model D-280)
+- **Decision:** the evaluator regenerated `reference_renderer_default.json` with its documented case "regenerate the reference renderer golden file" (`KM_REGEN_REFERENCE_GOLDEN`, D-255). No Windows machine was at hand, so the generating build was a mingw cross-build run under wine with Microsoft's UCRT maths. No tolerance changed.
+- **Why that build may write the file (the evaluator's checks):** the same setup regenerates main's committed file byte for byte, and its renders match Windows clang on 15 of 15 kicks of the DSP version record.
+- **What moved:** the case "heavy graph, ceiling -1 dBTP" only, hash 5644187696e83410 to e3bc8e675620f8dd, by up to 0.034, caused by the phaser alone (D-444, D-447). The other three cases, and every length and latency, are unchanged.
+- **The record:** `dsp_version.json` was then rebuilt for version 7 in CI (D-450); the MSVC and clang hashes are equal on all 15 renders.
+- **Revert:** the previous files together with a revert of D-444 and `KM_DSP_VERSION` 6.
 
 ## D-510 P1-DSP-008: the 0.5 ms attack is the punch amplitude attack
 - **Decision:** BRIEF 4 "0.5 ms attack, ~290 ms decay to coarse pitch" is read as amplitude attack 0.5 ms (`ampAttack`, already the punch default) and one falling pitch segment of 290 ms (`pitchTime`). No rising pitch segment is added.

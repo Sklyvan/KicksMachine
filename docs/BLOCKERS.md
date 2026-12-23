@@ -246,7 +246,8 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - Separately, the phaser's near-5 Hz resonance is a P3 phaser defect worth fixing at its cause (a steeper loop high-pass or a high-pass at its output), whatever is chosen above.
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
-## OPEN P4-ENG-001 (two golden files wait for the evaluator, KM_DSP_VERSION 7)
+## RESOLVED P4-ENG-001 (two golden files waited for the evaluator, KM_DSP_VERSION 7)
+- **Resolved 2026-12-23:** the evaluator regenerated both files (D-448); the four tests and the version gate below pass. The rest of this entry is the record of why they failed.
 - **What fails until then, after the merge of main 8d2e076:** ctest fast, exactly 4 of 815, and the version gate:
 
 | Test or gate | File | Reason |
