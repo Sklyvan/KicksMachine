@@ -298,7 +298,8 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Done for now:** its own ctest `TIMEOUT` of 1200 s (`tests/CMakeLists.txt`). No assertion changed.
 - **To do (test-engineer):** split it into several test cases (by parameter group, keeping the check that every parameter is covered exactly once), then remove the override.
 
-## OPEN P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
+## CLOSED P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
 - **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).
 - **To do (P5-PRE-001, once the processor loads presets):** in `checkGlue()` of `plugin/probe/ProbeMain.cpp`, load a preset with `tail.lengthMode` in beats and require different kick lengths at 90 and 150 BPM. Prove it by planting the defect: the tempo read, but NaN passed to the engine.
 - **Close when:** that case is in the probe.
+- **Closed 2026-12-23:** `km_plugin_probe --presets` plays `frenchcore_01` through the real processor and its play head: 41370 samples at 90 BPM, 25370 at 150. With the defect planted (tempo read, NaN passed on) both are 31370, which `check_plugin_probe.py` rejects (at least 1.3 times as long is required).
