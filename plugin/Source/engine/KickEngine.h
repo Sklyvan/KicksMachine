@@ -233,6 +233,7 @@ private:
     double sampleRate_ = 48000.0;
     State state_ = State::Idle; ///< set through setState()
     std::atomic<bool> idle_{true}; ///< state_ == Idle, for isIdle() on any thread
+    static_assert(std::atomic<bool>::is_always_lock_free);
     std::size_t gridPos_ = 0;  ///< samples since the last note-on, modulo KickVoice::kSubBlock
     std::size_t flushLeft_ = 0; ///< Flushing: samples until both stages hold only zeros
     int latency_ = 0;

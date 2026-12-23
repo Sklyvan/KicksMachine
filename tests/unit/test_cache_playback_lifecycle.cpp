@@ -1111,6 +1111,7 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
   const std::size_t before = heap();
   EngineHost h(192000.0, 512, &exec);
   REQUIRE(h.prepared);
+  const std::size_t prepared = heap() - before;
   patch.apply(h);
 
   // More of the longest kicks than the cache holds, so it is full, one more finished render that waits
@@ -1134,6 +1135,11 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
   UNSCOPED_INFO("largest heap of one engine: " << most << " bytes");
   CHECK(most > 40 * kMegabyte); // the measurement sees the cache, the voice and the renderer
   CHECK(most < 64 * kMegabyte);
+
+  h.engine->release(); // back to what a prepared engine takes: no entry, renderer or output buffer
+  const std::size_t left = heap() - before;
+  UNSCOPED_INFO("prepared " << prepared << " bytes, after release() " << left);
+  CHECK(left < prepared + kMegabyte);
 #else
   SKIP("needs mallinfo2 of the GNU C library");
 #endif
@@ -1419,7 +1425,7 @@ TEST_CASE("closing the gate waits for the callback that is inside",
 // ---- D-535: the rate of the engine is the rate its key names
 // -----------------------------------------------------------------
 
-TEST_CASE("a fractional rate plays and renders at the rate of its key",
+TEST_CASE("a render at a fractional rate is the render its key names",
           "[p4-cch-003][engine]") {
   constexpr double kFractional = 48000.00049; // the key counts in mHz: 48000
   REQUIRE(km::engine::quantiseSampleRate(kFractional) == split::kSr);
