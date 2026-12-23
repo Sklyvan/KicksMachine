@@ -2867,6 +2867,72 @@ static void BM_BusBandlimit(benchmark::State& state) {
 }
 BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
+// ---- Block inventory (P3-PRF-001, D-513): time per sample of blocks whose other benchmarks cannot
+// give it. No time gate; 48 kHz, 128-sample blocks, the input copied in fresh every iteration.
+// MinTime keeps all of them together under 10 s in the micro run of CI (5 repetitions).
+
+// The bus band-limiter with items per second (BM_BusBandlimit has manual time and its own gate).
+static void BM_BusBandLimitBlock(benchmark::State& state) {
+    km::dsp::BusBandLimit filter;
+    filter.prepare(48000.0, 128);
+    const auto in = benchNoise(128);
+    std::vector<float> buf(128);
+    for (auto _ : state) {
+        buf = in;
+        filter.process(buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_BusBandLimitBlock)->MinTime(0.1);
+
+// ADAA1 and ADAA2 tanh, drive 4, on a sine with exactly 3 periods per block (1125 Hz). BM_Adaa1Tanh
+// and BM_Adaa2Tanh shape their own output again, which ends in a constant and in silence.
+template <typename Shaper>
+static void BM_AdaaTanhBlock(benchmark::State& state) {
+    Shaper shaper;
+    shaper.prepare(48000.0, 128);
+    std::vector<float> in(128), buf(128);
+    for (std::size_t i = 0; i < in.size(); ++i)
+        in[i] = static_cast<float>(0.9 * std::sin(2.0 * std::numbers::pi * 3.0 * static_cast<double>(i) / 128.0));
+    for (auto _ : state) {
+        buf = in;
+        shaper.process(buf.data(), buf.size(), 4.0f);
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK_TEMPLATE(BM_AdaaTanhBlock, km::dsp::Adaa1<km::dsp::shape::Tanh>)->MinTime(0.1);
+BENCHMARK_TEMPLATE(BM_AdaaTanhBlock, km::dsp::Adaa2<km::dsp::shape::Tanh>)->MinTime(0.1);
+
+// The repitcher alone, per output sample, reading a sine from a table (32 periods in 4096 samples).
+// BM_Repitcher also times the std::sin of its source, once per input sample.
+// Args: semitones, quality (1 = live 32 taps, 3 = reference 64 taps).
+static void BM_RepitcherBlock(benchmark::State& state) {
+    km::dsp::Repitcher rp;
+    rp.setKernel(state.range(1) == 3 ? &km::dsp::SincKernel::reference() : &km::dsp::SincKernel::live());
+    rp.start(std::exp2(static_cast<double>(state.range(0)) / 12.0));
+    std::vector<float> table(4096), buf(128);
+    for (std::size_t i = 0; i < table.size(); ++i)
+        table[i] = static_cast<float>(0.9 * std::sin(2.0 * std::numbers::pi * 32.0 * static_cast<double>(i) / 4096.0));
+    std::size_t pos = 0;
+    auto src = [&table, &pos](float* d, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) {
+            d[i] = table[pos];
+            pos = (pos + 1) % 4096;
+        }
+    };
+    for (auto _ : state) {
+        rp.process(src, buf.data(), buf.size());
+        benchmark::DoNotOptimize(buf.data());
+        benchmark::ClobberMemory();
+    }
+    state.SetItemsProcessed(state.iterations() * 128);
+}
+BENCHMARK(BM_RepitcherBlock)->Args({12, 1})->Args({24, 1})->Args({12, 3})->Args({24, 3})->MinTime(0.1);
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.

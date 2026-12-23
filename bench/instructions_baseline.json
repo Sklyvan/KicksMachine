@@ -1,0 +1,10 @@
+{
+  "instructions": 99082223,
+  "workload": "bench/instr_workload.cpp",
+  "workload_sha256": "c4a6b2ff512df182da36a4244186e51d79d2a68287b25259c95916101b6b1e8c",
+  "target": "km_instr",
+  "compiler": "GCC 15.2.0",
+  "image": "ubuntu-26.04",
+  "build": "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKM_BUILD_PLUGIN=OFF -DKM_BUILD_TESTS=OFF -DKM_BUILD_BENCH=ON",
+  "check_run": "158114764138"
+}
