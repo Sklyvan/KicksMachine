@@ -113,6 +113,8 @@ add_executable(km_tests
     unit/test_render_cli_batch.cpp
     unit/test_golden_harness.cpp
     unit/test_preset_schema_sync.cpp
+    # P1-ENG-011: DSP version in the golden record and the cache key (docs/contracts/P1-ENG-011.md).
+    unit/test_dsp_version.cpp
     # Evaluator acceptance over the real preset files (P3-PRE-001, P3-PAR-003).
     unit/test_preset_corpus_contract.cpp
 )
@@ -120,6 +122,8 @@ add_executable(km_tests
 target_include_directories(km_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
 # Protected golden files (tests/golden/, D-009): read-only inputs of the snapshot tests.
 target_compile_definitions(km_tests PRIVATE KM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+# P1-ENG-011: the version test reads the number out of the root CMakeLists.txt.
+target_compile_definitions(km_tests PRIVATE KM_ROOT_CMAKELISTS="${PROJECT_SOURCE_DIR}/CMakeLists.txt")
 # The shared engine corpus (D-259): the committed fixtures (a glob that re-runs CMake when a file is added
 # or removed, its count compiled in so a wrong path cannot give an empty corpus), the plugin presets
 # read at run time, and the render_cli binary the CLI and determinism tests start as a process.
@@ -228,6 +232,31 @@ foreach(_km_form IN ITEMS adaa1 adaa2 shaper_stage control)
             PASS_REGULAR_EXPRESSION "ADAA must not run inside a feedback loop")
     endif()
 endforeach()
+# P1-ENG-011: a translation unit that includes engine/RenderKey.h without KM_DSP_VERSION must stop at
+# its #error (no silent fallback version); the control variant must build. km::options defines the
+# macro, so the failing variant takes it away again (the -U or /U follows the definitions).
+foreach(_km_form IN ITEMS missing control)
+    set(_km_target km_compile_fail_dsp_version_${_km_form})
+    add_executable(${_km_target} EXCLUDE_FROM_ALL compile_fail/dsp_version_define.cpp)
+    target_link_libraries(${_km_target} PRIVATE km::engine km::options)
+    add_test(NAME compile_fail.dsp_version.${_km_form}
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${_km_target} --config $<CONFIG>)
+    set_tests_properties(compile_fail.dsp_version.${_km_form} PROPERTIES LABELS "fast" RESOURCE_LOCK km_build_tree)
+endforeach()
+if(MSVC)
+    target_compile_options(km_compile_fail_dsp_version_missing PRIVATE /UKM_DSP_VERSION)
+else()
+    target_compile_options(km_compile_fail_dsp_version_missing PRIVATE -UKM_DSP_VERSION)
+endif()
+set_tests_properties(compile_fail.dsp_version.missing PROPERTIES
+    PASS_REGULAR_EXPRESSION "KM_DSP_VERSION is not defined")
+# Review N1: km::engine alone carries the version, so a consumer that links only km::engine (the
+# plugin target) builds a source that includes engine/RenderKey.h.
+add_executable(km_compile_dsp_version_engine_only EXCLUDE_FROM_ALL compile_fail/dsp_version_define.cpp)
+target_link_libraries(km_compile_dsp_version_engine_only PRIVATE km::engine)
+add_test(NAME compile_fail.dsp_version.engine_only
+         COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target km_compile_dsp_version_engine_only --config $<CONFIG>)
+set_tests_properties(compile_fail.dsp_version.engine_only PROPERTIES LABELS "fast" RESOURCE_LOCK km_build_tree)
 catch_discover_tests(km_tests_refmath
     TEST_PREFIX "refmath: "
     PROPERTIES LABELS "fast"
