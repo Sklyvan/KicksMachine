@@ -353,11 +353,24 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
 - The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
 
-## OPEN the glue of cached playback (P4-CCH-003, Amendment 3)
-- **What:** the plugin builds its `KickEngine` without an executor, so it plays live only until `plugin/Source/plugin` passes an `InstanceRenderThread` (declared before the engine) and calls `release()` in `releaseResources()`.
-- **Threads:** the gate of the engine knows one audio thread: `processBlock()`, `isIdle()` with `reset()` in the bypass path, never two of them at once.
-- **Before that:** measure the idle CPU of the render thread on the reference machine.
-- **Close when:** a `plugin_probe` case proves that the second hit of a note comes from the cache in the plugin.
+## OPEN The memory of a whole plugin instance is near its budget at 192 kHz (P4-CCH-003, budget 64 MB)
+- **What:** measured on Linux with a cache full of the longest cacheable kicks (2.37 s): largest reading 60.4 MB with the editor closed and 62.7 MB with it open and drawn. The readings are samples, not the worst order of events: the engine alone reaches 62.5 MB in row 26, which forces that order. With the rest of the processor (0.3 MB) and the drawn editor (4.1 MB) the sum is 66.9 MB, 2.9 over the budget.
+- **Parts of the 66.9 MB:** cache 23.1, renderer of the worker 22.7 and its output 1.8, engine 11.8, two entries between queues 3.6 (measured together 62.5), editor 1.7 open and 2.4 more once drawn, processor 0.3. Not counted: about 8 MB that JUCE keeps once per process after the first drawing.
+- **At 48 kHz** there is no question: voice and renderer take about 9 MB instead of 36.
+- **Choices:** a cache of 19 MiB (`kCacheBytes`, 50 kicks of 2 s at 48 kHz instead of 58), or a budget that leaves the open editor out.
+- **Close when:** one of them is decided, and row 26 or a probe row holds it.
+
+## OPEN The idle cost of the render thread on the reference machine (P4-CCH-003)
+- **What:** an idle instance wakes its render thread 100 times a second. On a shared cloud VM that costs 0.32 percent of one core per instance (with other work running). Not measured on the reference machine.
+- **Close when:** it is measured there. One thread for all instances is P4-CCH-008.
+
+## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
+- **What:** `KickEngine::reset()`, `release()` and `prepare()` silence a kick at once, without a fade. The cut itself is a step, and the true-peak meter sees it ring: 5 of 40 random sessions with cuts were over -0.1 dBTP, 150 sessions without cuts were not. No sample is over: the largest is -0.256 dBFS in all five.
+- **Seeds and size (true peak):** 9001 +0.82 dBTP, 9007 -0.006, 9019 -0.098, 9021 -0.002, 9031 -0.049. In each the peak is at a cut, and with the 64 samples before every cut faded all five are at -0.250. Without the cache the same sessions are over as well (+0.82 to -0.007).
+- **Smallest case:** one kick of `raw_01` at 48 kHz, `reset()` 5933 samples after its note: +0.55 dBTP. `heavy_drive_chain`, 1991 samples: +0.11.
+- **Can a host do it in normal use:** yes, when it stops, bypasses or changes the sample rate while a kick sounds. It is heard as the click of the cut, once, and only if the host keeps playing the stream after it. Notes, automation and preset loads never do it.
+- **To do:** a short fade in the bypass path and in `reset()`. That is a new rule for "silence at once" (D-421), so it is not done in this lane.
+- **Close when:** a reset in mid-kick ends in a fade and a test holds the ceiling over it.
 
 ## CLOSED P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
 - **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).

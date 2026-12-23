@@ -14,7 +14,7 @@ description: How the render cache, live vs reference equivalence tolerance and t
 - Automation inside a kick: crossfade (5 ms) from cache to live at the change point.
 - Debounce: background render only after 150 to 250 ms of stable parameters; at most one pending render per instance.
 - State restore and sample-rate change invalidate the cache and pre-warm up to 12 recent notes.
-- LRU cap 32 MB per instance; shared pool deduplicates identical keys across instances.
+- LRU cap 22 MiB per instance (D-536); shared pool deduplicates identical keys across instances.
 - TSan job covers render thread, audio thread and UI reader.
 
 ## Equivalence (tests/golden/tolerances.json, protected)

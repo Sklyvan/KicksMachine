@@ -2508,6 +2508,13 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not covered:** `out.targetLufs` stays in the key, so a change of it alone renders the same kick once more. Nothing in the plugin can change it.
 - **Revert:** the one line in `KickEngine::updateValues`; row 27 then fails.
 
+## D-538 The plugin owns one render thread per instance (P4-CCH-003, glue)
+- **Decision:** `KicksMachineProcessor` declares an `InstanceRenderThread` ahead of its `KickEngine` and hands it over, so the engine stops it before it is destroyed. `releaseResources()` calls `KickEngine::release()`: a deactivated plugin keeps no stored render, and is silent until `prepareToPlay()`. `engine()` gives the probe read access to the counters.
+- **Proof:** `km_plugin_probe --cache` compares whole kicks of the real processor, sample for sample, with a render made without it: every bundled preset live first and then stored, 80 state changes with a render under way, and 40 rounds of editor, prepare, release and destruction during a render.
+- **Probe comparisons:** a live kick and its stored render differ by design, so the editor mode now compares two stored kicks where it compared any two.
+- **A stored render is clamped to the safety ceiling (16, D-454) where it is read**, so the way round the smoothing stage has the clamp as well. No renderer makes a louder entry; the test forges one.
+- **Revert:** build `engine_` without the executor; every note then plays live.
+
 ## D-520 The load latch sits in front of the engine facade (P5-PRE-001, amends D-481)
 - **Decision:** `engine/PresetLoader` wraps `KickEngine::processBlock()` and chooses the host values that belong to the snapshot the engine holds. `KickEngine` is not changed.
 - **Why:** `KickEngine.*` is being rewritten in another lane (D-452), and the engine takes a snapshot inside its own call, where the caller cannot see it. The loader announces a load and waits for the running block to end; only a block that starts during the handover (microseconds) starts its notes in zero-length calls and checks `effectiveValues()` after each. It relies on public behaviour that has tests: a zero-length block is legal, and of two notes on one sample only the second is heard.
