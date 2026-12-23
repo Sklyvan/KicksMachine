@@ -1,28 +1,126 @@
 #pragma once
-// LiveFormant: zero-latency formant shift for the live renderer (P3-DSP-013,
-// docs/contracts/P3-DSP-013.md).
+// LiveFormant: zero-latency formant shift for the live renderer, the approximation of
+// FormantShifter (P3-DSP-013, docs/contracts/P3-DSP-013.md, D-504). Used by: vocal, screech.
 //
-// STUB, NOT IMPLEMENTED: pass-through with latency 0 and no tracked formants, only so that the
-// acceptance tests build and fail for the right reason. Replace it with the tracked resonances of
-// D-504.
+// Audio path: up to 3 tracked formants, each one resonant section in two TPT state-variable filters
+// (A. Simper's form) in series: a peak bell at f with the inverse gain, which cancels the input's
+// peak, and the same bell at r f, r = 2^(st / 12), which puts it back shifted:
+//   bell(f, G, Q): (s^2 + s A/Q + 1) / (s^2 + s / (A Q) + 1), A = 10^(G / 40)  = x + m band(x)
+// Both are 1 at DC and at Nyquist. At r = 1 the two filters run the same state trajectory and
+// cancel exactly, also while f, G and Q move, so a shift that glides away from 0 starts with no
+// transient. At G = 0 a section is the identity: formants appear and vanish by fading G.
+//
+// Analysis (causal, never delays the audio): decimation to about 12 kHz, a one-sided window of
+// about 40 ms with a 5 ms fall at the newest samples, first difference, autocorrelation with a lag
+// window, LPC, log envelope on a logarithmic frequency grid, peak picking, bell fit, tracking.
+// One hop is 64 decimated samples (5.3 ms) and its work is split into 32 ticks, one step per tick.
+//
+// Everything that moves (tracks, shift, mix) advances once per tick. Ticks are counted in samples
+// from reset(), so the output does not depend on the block sizes. Shift settled at 0, or mix
+// settled at 0, leaves the buffer untouched; only the analysis keeps running.
 
+#include "dsp/Realtime.h"
+
+#include <array>
 #include <cstddef>
+#include <vector>
 
 namespace km::dsp {
 
 class LiveFormant {
 public:
-    void prepare(double sampleRate, int maxBlock);
-    void reset() noexcept;
+    static constexpr int kMaxFormants = 3;
 
-    void setShift(float semitones) noexcept; // -24 to 24; non-finite values are ignored
-    void setMix(float wet) noexcept;         // 0 to 1; non-finite values are ignored
+    void prepare(double sampleRate, int maxBlock); // allocates here only
+    void reset() noexcept KM_REALTIME;             // clears state, snaps shift and mix to the targets
 
-    int latency() const noexcept;              // always 0
-    int formantCount() const noexcept;         // tracked input formants, 0 to 3
-    float formantHz(int index) const noexcept; // ascending, 0 for an index out of range
+    void setShift(float semitones) noexcept KM_REALTIME; // -24 to 24; non-finite values are ignored
+    void setMix(float wet) noexcept KM_REALTIME;         // 0 to 1; non-finite values are ignored
 
-    void process(float* data, std::size_t n) noexcept; // in place, any n
+    int latency() const noexcept KM_REALTIME { return 0; }
+    int formantCount() const noexcept KM_REALTIME;         // tracked input formants, 0 to 3
+    float formantHz(int index) const noexcept KM_REALTIME; // ascending, 0 for an index out of range
+
+    void process(float* data, std::size_t n) noexcept KM_REALTIME; // in place, any n
+
+    /// Heap memory owned after prepare(), in bytes.
+    std::size_t heapBytes() const noexcept;
+
+private:
+    static constexpr int kOrder = 14;       // LPC order at the decimated rate
+    static constexpr int kGrid = 64;        // envelope points
+    static constexpr int kTicksPerHop = 32; // one tick is 2 decimated samples
+    static constexpr int kMaxPeaks = 4;     // envelope peaks fitted per frame
+    static constexpr int kFitSteps = 4;
+
+    /// Peak bell: log2 of the centre in Hz, gain in dB, log2 of Q.
+    struct Bell {
+        float pitch = 0.0f, gain = 0.0f, logQ = 0.0f;
+    };
+    /// A tracked formant. The audio path runs at `now`, which reaches `goal` at the end of the hop.
+    struct Track {
+        Bell now, goal, step;
+        bool used = false;    // holds a formant, or one that is fading out
+        bool matched = false; // seen in the last frame
+    };
+    /// TPT state-variable bell: coefficients and integrator states.
+    struct Svf {
+        float a1 = 1.0f, a2 = 0.0f, a3 = 0.0f, m = 0.0f;
+        float s1 = 0.0f, s2 = 0.0f;
+    };
+
+    void push(const float* data, std::size_t n) noexcept;
+    void render(float* data, std::size_t n) noexcept;
+    void beginTick() noexcept;
+    void decimate() noexcept;
+    void analyse(int tick) noexcept;
+    void updateSections() noexcept;
+    void clearSections() noexcept;
+    void design(Svf& s, float pitch, float gain, float logQ) const noexcept;
+
+    void windowFrame() noexcept;
+    void solveLpc() noexcept;
+    void envelope() noexcept;
+    void findPeaks() noexcept;
+    void fitBells() noexcept;
+    void track() noexcept;
+
+    double sr_ = 48000.0;
+    int factor_ = 4;            // decimation factor
+    int tickSamples_ = 8;       // 2 * factor_
+    float gridStart_ = 0.0f;    // log2 Hz of grid point 0
+    float gridStep_ = 0.1f;     // octaves per grid point
+    float maxPitch_ = 14.0f;    // highest log2 Hz a section may be tuned to
+    float piOverSr_ = 0.0f;
+
+    std::vector<float> taps_;    // decimation low-pass, symmetric
+    std::vector<float> input_;   // the newest taps + tick input samples, written twice (contiguous reads)
+    std::vector<float> window_;  // analysis window, oldest sample first
+    std::vector<float> history_; // decimated samples, written twice
+    std::vector<float> frame_;   // windowed frame with a zero pad for the lags
+    std::vector<float> cosines_; // kGrid rows of cos(k w), k = 1 to kOrder, stored by k
+
+    int inputAt_ = 0, historyAt_ = 0;
+    int inTick_ = 0;  // samples into the current tick
+    int tick_ = 0;    // tick of the hop
+    float framePeak_ = 0.0f;
+    bool frameLive_ = false;
+    std::array<double, kOrder + 1> corr_{};
+    std::array<double, kOrder + 1> lagWindow_{};
+    std::array<float, kOrder + 1> polyCorr_{};
+    std::array<float, kGrid> level_{};
+    std::array<Bell, kMaxPeaks> peaks_{};
+    int peakCount_ = 0;
+
+    std::array<Track, kMaxFormants> tracks_{};
+    std::array<Svf, 2 * kMaxFormants> svf_{};
+
+    float shiftTarget_ = 0.0f, shift_ = 0.0f; // semitones
+    float mixTarget_ = 1.0f, mix_ = 1.0f;
+    float fade_ = 0.0f;              // 0 when the shift is settled at 0
+    float wet_ = 0.0f, wetStep_ = 0.0f;
+    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
+    bool bypassed_ = true;
 };
 
 } // namespace km::dsp
