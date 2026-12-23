@@ -132,7 +132,7 @@ jobs:
         run: python3 scripts/release_notes.py "${GITHUB_REF_NAME}" > notes.md && cat notes.md
       - name: Privacy scan release notes
         run: python3 scripts/privacy_scan.py --stdin < notes.md
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           body_path: notes.md
           files: dist/*
