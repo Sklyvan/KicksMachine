@@ -2,10 +2,12 @@
 // docs/contracts/P4-ENG-001.md. This file holds the acceptance tests that compile against main; the
 // ones that need the new interfaces are in test_live_renderer_api.cpp.
 //
-//   row 1   finite, bounded, silent after the end, and the bus ceiling (48 kHz fast, 44.1 and 96 slow)
+//   row 1   finite, bounded, silent after the end (48 kHz fast, 44.1 and 96 slow), and the bus
+//           ceiling on a sine tail, with the overshoot of every corpus entry reported
 //   row 2   the voice allocates nothing after prepare (the cached describeGraph is in the api file)
-//   row 5   the phaser's sub-15 Hz ringing through the voice (the block case is in test_phaser.cpp)
-//   row 7   retriggers and fades keep the DC rule, stay click free and end on a fresh note
+//   row 5   the voice keeps the DC rule with the phaser on (the block case is in test_phaser.cpp)
+//   row 7   retriggers and fades keep the DC rule (but for the listed known failures), stay click free
+//           and end on a fresh note
 //   row 8   at most 32 disperser stages at the live qualities (the warning bit is in the api file)
 //   row 9   the stored bell bound is never below the double bound
 //
@@ -113,55 +115,109 @@ TEST_CASE("every corpus entry is finite and bounded at the live qualities at 44.
 
 namespace {
 
-void checkTimbreCeiling(double sr) {
-    // The literal ceiling rule of row 1: with the bus clipper on, processTimbre() peaks at most at the
-    // bus ceiling x 1.001. In its own case because it is not the guard the contract expected.
-    // Readings on main: 8 entries over it (frenchcore_01 1.59, heavy_drive_chain 1.52, decay_short_clipped
-    // 1.51, the least asym_diode_dc 1.10): the clipped flat tops overshoot in the linear filters after the tanh (decimator and D-356).
+/// A sine tail alone, every other layer off, through the bus clipper at `driveDb` (Amendment 1).
+ParamValues sineTail(float driveDb) {
+    ParamValues v;
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
+        v.set(pid::layer(static_cast<Layer>(l), LayerSlot::Enabled), static_cast<Layer>(l) == Layer::Tail ? 1.0f : 0.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::Waveform), 0.0f); // sine
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpHold), 250.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpDecay), 400.0f);
+    v.set(pid::kVoiceLengthSec, 0.5f);
+    v.set(fx(Fx::BusClip, pid::kFxEnabled), 1.0f);
+    v.set(fx(Fx::BusClip, pid::kBusClipDrive), driveDb);
+    return v;
+}
+
+double busCeiling(const ParamValues& quantised) {
+    return std::pow(10.0, static_cast<double>(quantised.get(fx(Fx::BusClip, pid::kBusClipCeiling))) / 20.0);
+}
+
+/// max |x| of processTimbre() over the whole kick, in blocks of 64. The voice is reset first.
+double timbrePeak(KickVoice& voice, const ParamValues& v, int note, int velocity) {
+    voice.reset();
+    voice.setParams(v);
+    voice.noteOn(note, velocity);
+    std::vector<float> x(static_cast<std::size_t>(voice.lengthSamples()));
+    for (std::size_t i = 0; i < x.size(); i += 64) voice.processTimbre(x.data() + i, std::min<std::size_t>(64, x.size() - i));
+    return inv::maxAbs(x);
+}
+
+/// The gated clause: content slower than the decimator's band stays under the ceiling.
+void checkSineTailCeiling(double sr) {
     constexpr double kRule = 1.001;
-    std::size_t clipped = 0;
+    std::size_t checked = 0;
     for (const auto q : kLiveQualities) {
         KickVoice voice;
         voice.prepare(sr, 64, q);
         voice.setTempo(150.0);
-        for (const auto& e : corpus()) {
-            const ParamValues p = e.effective.quantised();
-            if (!p.getBool(fx(Fx::BusClip, pid::kFxEnabled)) || e.silentByDesign()) continue;
-            const double ceiling = std::pow(10.0, static_cast<double>(p.get(fx(Fx::BusClip, pid::kBusClipCeiling))) / 20.0);
-            // Velocity 1 is another timbre only when the preset sends velocity to the bus drive.
-            const bool timbreFollowsVelocity = p.get(pid::kVelTimbreDepth) > 0.0f;
-            double peak = 0.0;
-            int at = 0;
+        for (const float driveDb : {12.0f, 24.0f}) {
+            const ParamValues v = sineTail(driveDb);
+            const double ceiling = busCeiling(v.quantised());
+            for (const int note : kNotes) {
+                const double peak = timbrePeak(voice, v, note, 127);
+                INFO("sine tail, drive " << driveDb << " dB, quality " << qualityName(q) << " rate " << sr << " note " << note
+                                         << " peak " << peak << " ceiling " << ceiling << " ratio " << peak / ceiling);
+                CHECK(peak <= ceiling * kRule);
+                CHECK(peak >= 0.9 * ceiling); // control: the clipper is really driven
+                ++checked;
+            }
+        }
+    }
+    CHECK(checked == 3 * 2 * kNotes.size());
+}
+
+/// Reported, not gated (D-441): the clipper's decimator lifts clipped wide-band onsets above the
+/// ceiling, and the limiter of D-421 bounds them. One WARN line per rate, worst quality and note per
+/// corpus entry.
+void reportTimbreOvershoot(double sr) {
+    std::string list;
+    std::size_t entries = 0;
+    for (const auto& e : corpus()) {
+        const ParamValues p = e.effective.quantised();
+        if (!p.getBool(fx(Fx::BusClip, pid::kFxEnabled)) || e.silentByDesign()) continue;
+        const double ceiling = busCeiling(p);
+        // Velocity 1 is another timbre only when the preset sends velocity to the bus drive.
+        const bool timbreFollowsVelocity = p.get(pid::kVelTimbreDepth) > 0.0f;
+        double worst = 0.0;
+        int at = 0;
+        RenderQuality atQuality = RenderQuality::Eco;
+        for (const auto q : kLiveQualities) {
+            KickVoice voice;
+            voice.prepare(sr, 64, q);
+            voice.setTempo(150.0);
             for (const int velocity : {1, 127}) {
                 if (velocity == 1 && !timbreFollowsVelocity) continue;
                 for (const int note : kNotes) {
-                    voice.reset();
-                    voice.setParams(e.effective);
-                    voice.noteOn(note, velocity);
-                    std::vector<float> x(static_cast<std::size_t>(voice.lengthSamples()));
-                    for (std::size_t i = 0; i < x.size(); i += 64) voice.processTimbre(x.data() + i, std::min<std::size_t>(64, x.size() - i));
-                    const double m = inv::maxAbs(x);
-                    if (m > peak) {
-                        peak = m;
+                    const double peak = timbrePeak(voice, e.effective, note, velocity);
+                    if (peak > worst) {
+                        worst = peak;
                         at = note;
+                        atQuality = q;
                     }
                 }
             }
-            INFO("entry " << e.name << " quality " << qualityName(q) << " rate " << sr << " worst note " << at << " peak " << peak
-                          << " ceiling " << ceiling << " ratio " << peak / ceiling);
-            CHECK(peak <= ceiling * kRule);
-            ++clipped;
         }
+        list += "\n  " + e.name + ": peak / bus ceiling " + std::to_string(worst / ceiling) + " (" + qualityName(atQuality) +
+                " note " + std::to_string(at) + ")";
+        ++entries;
     }
-    CHECK(clipped >= 3 * 20);
+    WARN("live timbre overshoot per corpus entry at " << sr << " Hz (reported, not gated):" << list);
+    CHECK(entries >= 20);
 }
 
 } // namespace
 
-TEST_CASE("the live timbre stays under the bus ceiling", "[p4-eng-001][fast][live]") { checkTimbreCeiling(48000.0); }
+TEST_CASE("the live timbre of a sine tail stays under the bus ceiling", "[p4-eng-001][fast][live]") {
+    checkSineTailCeiling(48000.0);
+    reportTimbreOvershoot(48000.0);
+}
 
-TEST_CASE("the live timbre stays under the bus ceiling at 44.1 and 96 kHz", "[p4-eng-001][slow][live]") {
-    for (const double sr : {44100.0, 96000.0}) checkTimbreCeiling(sr);
+TEST_CASE("the live timbre of a sine tail stays under the bus ceiling at 44.1 and 96 kHz", "[p4-eng-001][slow][live]") {
+    for (const double sr : {44100.0, 96000.0}) {
+        checkSineTailCeiling(sr);
+        reportTimbreOvershoot(sr);
+    }
 }
 
 // ------------------------------------------------------------------------------------------- row 2
@@ -259,9 +315,11 @@ TEST_CASE("the live path allocates nothing after prepare, with every graph block
 
 // ------------------------------------------------------------------------------------------- row 5
 
-TEST_CASE("the phaser of effects_all_on leaves no content below 15 Hz", "[p4-eng-001][fast][live][phaser]") {
-    // Bus clipper off, so this reads the phaser's own ringing (resonance 0.95, 12 stages). On main
-    // 0.0752 at F1 and 0.0322 at C2; with the phaser off 0.0082 and 0.0081 (the control).
+TEST_CASE("the phaser of effects_all_on keeps the DC rule on the voice", "[p4-eng-001][fast][live][phaser]") {
+    // Bus clipper off, so this reads the phaser's own ringing (resonance 0.95, 12 stages), with the
+    // phaser off as the control. The block's bound is in test_phaser.cpp. On main, times the DC limit,
+    // the same at the three qualities: F1 4.31, A1 1.61, C2 0.05, G2 1.34; phaser off 0.85, 0.75, 0.78,
+    // 0.24. The content below 15 Hz is reported, not gated.
     const CorpusEntry* e = findEntry("effects_all_on");
     REQUIRE(e != nullptr);
     ParamValues on = e->effective;
@@ -269,74 +327,164 @@ TEST_CASE("the phaser of effects_all_on leaves no content below 15 Hz", "[p4-eng
     REQUIRE(on.getBool(fx(Fx::Phaser, pid::kFxEnabled)));
     ParamValues off = on;
     off.set(fx(Fx::Phaser, pid::kFxEnabled), 0.0f);
+    std::string readings;
     for (const auto q : kLiveQualities) {
-        for (const int note : {29, 36}) {
-            const double wet = subsonicRms(renderLive(on, q, note, 127, 150.0, kSr, 512), kSr);
-            const double dry = subsonicRms(renderLive(off, q, note, 127, 150.0, kSr, 512), kSr);
-            INFO("quality " << qualityName(q) << " note " << note << ": below 15 Hz " << wet << ", phaser off " << dry);
-            CHECK(wet <= 0.02);
-            CHECK(dry <= 0.02); // control: the rest of the fixture is under the limit
+        for (const int note : kNotes) {
+            const std::vector<float> wet = renderLive(on, q, note, 127, 150.0, kSr, 512);
+            const std::vector<float> dry = renderLive(off, q, note, 127, 150.0, kSr, 512);
+            const double wetTimes = inv::dcAfter100ms(wet, kSr) / dcLimit(inv::maxAbs(wet));
+            const double dryTimes = inv::dcAfter100ms(dry, kSr) / dcLimit(inv::maxAbs(dry));
+            const std::string at = std::string(qualityName(q)) + " note " + std::to_string(note);
+            readings += "\n  " + at + ": DC " + std::to_string(wetTimes) + " x the limit, below 15 Hz " +
+                        std::to_string(subsonicRms(wet, kSr)) + "; phaser off " + std::to_string(dryTimes) + " x, " +
+                        std::to_string(subsonicRms(dry, kSr));
+            INFO(at << ": DC times the limit " << wetTimes << ", phaser off " << dryTimes);
+            CHECK(wetTimes < 1.0);
+            CHECK(dryTimes < 1.0); // control: the rest of the fixture keeps the rule
         }
     }
+    WARN("effects_all_on, bus clipper off:" << readings);
 }
 
 // ------------------------------------------------------------------------------------------- row 7
 
-TEST_CASE("retriggers and fades keep the DC rule and stay click free", "[p4-eng-001][fast][live][retrigger]") {
-    // retrig_hits_repitch at 60 and 150 BPM, bus ceiling -6 dBFS for the step rule. A kick, then three
-    // note-ons inside 5 ms. On main the DC rule fails at 60 BPM (default ceiling: F1 3.5e-3, C2 2.4e-3,
-    // -6 dBFS: 2.0e-3 and 1.4e-3); the step and bit-identity rules pass.
+namespace {
+
+/// retrig_hits_repitch: the note alone, and the same note at the end of a kick followed by three
+/// note-ons inside 5 ms (the third is the note itself).
+struct Retrig {
+    std::vector<float> fresh;
+    std::vector<float> all;
+    std::size_t first = 0, last = 0; ///< where the first and the last of the three note-ons land in `all`
+};
+
+Retrig renderRetrig(RenderQuality q, double bpm, int note, float ceilingDb) {
     const CorpusEntry* e = findEntry("retrig_hits_repitch");
     REQUIRE(e != nullptr);
-    for (const auto q : kLiveQualities) {
-        for (const double bpm : {60.0, 150.0}) {
-            for (const int note : {29, 36}) {
-                for (const float ceilingDb : {-1.0f, -6.0f}) {
-                    ParamValues v = e->effective;
-                    v.set(fx(Fx::BusClip, pid::kBusClipCeiling), ceilingDb);
-                    const std::vector<float> fresh = renderLive(v, q, note, 127, bpm, kSr, 512);
-                    const std::size_t L = fresh.size();
+    ParamValues v = e->effective;
+    v.set(fx(Fx::BusClip, pid::kBusClipCeiling), ceilingDb);
+    Retrig r;
+    r.fresh = renderLive(v, q, note, 127, bpm, kSr, 512);
+    auto voice = makeVoice(v, q, 41, 127, bpm, kSr);
+    auto pull = [&](std::size_t n) {
+        const std::size_t at = r.all.size();
+        r.all.resize(at + n);
+        for (std::size_t i = 0; i < n; i += 61) voice->process(r.all.data() + at + i, std::min<std::size_t>(61, n - i));
+    };
+    pull(6000);
+    r.first = r.all.size();
+    voice->noteOn(43, 127);
+    pull(80);
+    voice->noteOn(38, 127);
+    pull(100); // 180 samples = 3.75 ms from the first to the third note-on
+    r.last = r.all.size();
+    voice->noteOn(note, 127);
+    pull(r.fresh.size());
+    return r;
+}
 
-                    auto voice = makeVoice(v, q, 41, 127, bpm, kSr);
-                    std::vector<float> x;
-                    auto pull = [&](std::size_t n) {
-                        const std::size_t at = x.size();
-                        x.resize(at + n);
-                        for (std::size_t i = 0; i < n; i += 61) voice->process(x.data() + at + i, std::min<std::size_t>(61, n - i));
-                    };
-                    pull(6000);
-                    const std::size_t first = x.size();
-                    voice->noteOn(43, 127);
-                    pull(80);
-                    voice->noteOn(38, 127);
-                    pull(100); // 180 samples = 3.75 ms from the first to the third note-on
-                    const std::size_t last = x.size();
-                    voice->noteOn(note, 127);
-                    pull(L);
+std::vector<float> lastKick(const Retrig& r) { return {r.all.begin() + static_cast<std::ptrdiff_t>(r.last), r.all.end()}; }
 
-                    const std::vector<float> kick(x.begin() + static_cast<std::ptrdiff_t>(last), x.end());
-                    const double freshDc = inv::dcAfter100ms(fresh, kSr), kickDc = inv::dcAfter100ms(kick, kSr);
-                    INFO("quality " << qualityName(q) << " bpm " << bpm << " note " << note << " ceiling " << ceilingDb
-                                    << " dB: fresh dc " << freshDc << ", after the retriggers " << kickDc);
-                    CHECK(freshDc < dcLimit(inv::maxAbs(fresh)));
-                    CHECK(kickDc < dcLimit(inv::maxAbs(kick)));
+struct RetrigCombo {
+    RenderQuality quality;
+    double bpm;
+    int note;
+    float ceilingDb;
+};
 
-                    const auto fade = static_cast<std::size_t>(std::lround(KickVoice::kMaxDeclickSeconds * kSr));
-                    if (ceilingDb == -6.0f) {
-                        double step = 0.0;
-                        for (std::size_t i = first - 64; i < last + 2 * fade; ++i)
-                            step = std::max(step, std::abs(static_cast<double>(x[i]) - static_cast<double>(x[i - 1])));
-                        INFO("max step " << step);
-                        CHECK(step < 0.1);
-                    }
-                    // After the longest fade the output is the fresh note, bit for bit (per-core state).
-                    std::size_t differing = 0;
-                    for (std::size_t i = fade + 1; i < L; ++i) differing += kick[i] == fresh[i] ? 0u : 1u;
-                    CHECK(differing == 0);
-                }
-            }
+bool operator==(const RetrigCombo& a, const RetrigCombo& b) {
+    return a.quality == b.quality && a.bpm == b.bpm && a.note == b.note && a.ceilingDb == b.ceilingDb;
+}
+
+std::vector<RetrigCombo> retrigGrid() {
+    std::vector<RetrigCombo> grid;
+    for (const auto q : kLiveQualities)
+        for (const double bpm : {60.0, 150.0})
+            for (const int note : {29, 36})
+                for (const float ceilingDb : {-1.0f, -6.0f}) grid.push_back({q, bpm, note, ceilingDb});
+    return grid;
+}
+
+/// Known failures of the DC rule in row 7 (Amendment 1): at 60 BPM the kick's DC is the bus clipper's,
+/// which this feature no longer fixes (D-440, D-443). Both the fresh note and the kick after the
+/// retriggers fail. Readings on main, times the limit, the same at the three qualities:
+///   note F1: ceiling -1 dB 3.52, ceiling -6 dB 1.98
+///   note C2: ceiling -1 dB 2.41, ceiling -6 dB 1.36
+/// (150 BPM reads 0.12 to 0.45 and stays strict.)
+constexpr std::array<RetrigCombo, 12> kRetrigDcFailing{{
+    {RenderQuality::Eco, 60.0, 29, -1.0f}, {RenderQuality::Eco, 60.0, 29, -6.0f},
+    {RenderQuality::Eco, 60.0, 36, -1.0f}, {RenderQuality::Eco, 60.0, 36, -6.0f},
+    {RenderQuality::Live, 60.0, 29, -1.0f}, {RenderQuality::Live, 60.0, 29, -6.0f},
+    {RenderQuality::Live, 60.0, 36, -1.0f}, {RenderQuality::Live, 60.0, 36, -6.0f},
+    {RenderQuality::LiveHq, 60.0, 29, -1.0f}, {RenderQuality::LiveHq, 60.0, 29, -6.0f},
+    {RenderQuality::LiveHq, 60.0, 36, -1.0f}, {RenderQuality::LiveHq, 60.0, 36, -6.0f},
+}};
+
+bool retrigDcListed(const RetrigCombo& c) {
+    return std::find(kRetrigDcFailing.begin(), kRetrigDcFailing.end(), c) != kRetrigDcFailing.end();
+}
+
+std::string describe(const RetrigCombo& c) {
+    return std::string(qualityName(c.quality)) + " bpm " + std::to_string(c.bpm) + " note " + std::to_string(c.note) + " ceiling " +
+           std::to_string(c.ceilingDb) + " dB";
+}
+
+} // namespace
+
+TEST_CASE("retriggers and fades keep the DC rule and stay click free", "[p4-eng-001][fast][live][retrigger]") {
+    // retrig_hits_repitch at 60 and 150 BPM, bus ceiling -1 and -6 dBFS. The step and bit-identity
+    // rules hold for every combination; the DC rule for every combination not listed above.
+    std::size_t dcStrict = 0;
+    for (const RetrigCombo& c : retrigGrid()) {
+        const Retrig r = renderRetrig(c.quality, c.bpm, c.note, c.ceilingDb);
+        const std::vector<float> kick = lastKick(r);
+        const std::size_t L = r.fresh.size();
+        INFO(describe(c));
+
+        if (!retrigDcListed(c)) {
+            const double freshDc = inv::dcAfter100ms(r.fresh, kSr), kickDc = inv::dcAfter100ms(kick, kSr);
+            INFO("fresh dc " << freshDc << ", after the retriggers " << kickDc);
+            CHECK(freshDc < dcLimit(inv::maxAbs(r.fresh)));
+            CHECK(kickDc < dcLimit(inv::maxAbs(kick)));
+            ++dcStrict;
         }
+
+        const auto fade = static_cast<std::size_t>(std::lround(KickVoice::kMaxDeclickSeconds * kSr));
+        if (c.ceilingDb == -6.0f) {
+            double step = 0.0;
+            for (std::size_t i = r.first - 64; i < r.last + 2 * fade; ++i)
+                step = std::max(step, std::abs(static_cast<double>(r.all[i]) - static_cast<double>(r.all[i - 1])));
+            INFO("max step " << step);
+            CHECK(step < 0.1);
+        }
+        // After the longest fade the output is the fresh note, bit for bit (per-core state).
+        std::size_t differing = 0;
+        for (std::size_t i = fade + 1; i < L; ++i) differing += kick[i] == r.fresh[i] ? 0u : 1u;
+        CHECK(differing == 0);
     }
+    // The strict and listed combinations together are the whole grid (a list entry outside it, or one
+    // written twice, shows here).
+    CHECK(dcStrict + kRetrigDcFailing.size() == retrigGrid().size());
+}
+
+TEST_CASE("every listed retrigger DC failure still fails on its own", "[p4-eng-001][fast][live][retrigger][live-dc]") {
+    // The guard of the list, as in test_live_voice_dc_p4.cpp: a listed combination that keeps the rule
+    // now, in either reading, must leave the list, which puts it under the strict check. The list can
+    // only shrink.
+    std::size_t failing = 0;
+    for (const RetrigCombo& c : kRetrigDcFailing) {
+        const Retrig r = renderRetrig(c.quality, c.bpm, c.note, c.ceilingDb);
+        const std::vector<float> kick = lastKick(r);
+        const double freshTimes = inv::dcAfter100ms(r.fresh, kSr) / dcLimit(inv::maxAbs(r.fresh));
+        const double kickTimes = inv::dcAfter100ms(kick, kSr) / dcLimit(inv::maxAbs(kick));
+        INFO("listed " << describe(c) << ": fresh " << freshTimes << " x the limit, after the retriggers " << kickTimes
+                       << ": it passes now, take it off the list");
+        CHECK(freshTimes >= 1.0);
+        CHECK(kickTimes >= 1.0);
+        failing += freshTimes >= 1.0 && kickTimes >= 1.0 ? 1u : 0u;
+    }
+    CHECK(failing == kRetrigDcFailing.size());
+    CHECK(kRetrigDcFailing.size() <= 12);
 }
 
 // ------------------------------------------------------------------------------------------- row 8

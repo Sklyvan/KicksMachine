@@ -2,9 +2,7 @@
 // resonance, robustness. BRIEF 6.1, DECISIONS D-054.
 #include "dsp/Phaser.h"
 #include "PresetCorpus.h"
-#include "RenderHelpers.h"
 #include "ResponseUtils.h"
-#include "SubsonicMeter.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -257,29 +255,36 @@ TEST_CASE("Phaser: non-finite parameters are ignored, NaN input does not latch",
     CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*p, in, 64)) == 0.0f);
 }
 
-TEST_CASE("Phaser: no ringing below 15 Hz on the bus of effects_all_on", "[phaser][p4-eng-001][fast]") {
-    // P4-ENG-001 row 5, the block alone: the bus signal the phaser of that fixture gets (every later
-    // bus block and the bus clipper off), through a Phaser with the fixture's settings. The loop
-    // high-pass at 1 Hz (D-058) lets the loop ring near 5 Hz at resonance 0.95 and 12 stages. What the
-    // input itself holds below 15 Hz is taken out first, so the output reading is the phaser's own.
+TEST_CASE("Phaser: the response below 15 Hz stays within the loop bound", "[phaser][p4-eng-001][fast]") {
+    // P4-ENG-001 row 5, the block alone at the settings of effects_all_on: magnitude below 15 Hz at
+    // most 0.5 / (1 - r), half of the peak 1 / (1 - r) a loop without the DC fix would have (D-058).
+    // On main the 1 Hz loop high-pass moves that peak to a few Hz instead of removing it: 18.2
+    // against a bound of 10 (+25.2 dB against +20 dB).
     namespace eng = km::engine;
     const CorpusEntry* e = findEntry("effects_all_on");
     REQUIRE(e != nullptr);
-    const auto fx = [](eng::pid::Fx f, std::uint32_t slot) { return eng::pid::fx(f, slot); };
     const eng::ParamValues p = e->effective.quantised();
-    eng::ParamValues bus = e->effective;
-    for (const auto f : {eng::pid::Fx::Phaser, eng::pid::Fx::Resonator, eng::pid::Fx::ReverbB, eng::pid::Fx::BusClip})
-        bus.set(fx(f, eng::pid::kFxEnabled), 0.0f);
-    for (int note : {29, 36}) {
-        auto x = renderLive(bus, RenderQuality::Live, note, 127, 150.0, 48000.0, 512);
-        const auto low = subsonicPart(x, 48000.0);
-        for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(static_cast<double>(x[i]) - low[i]);
-        auto ph = make(48000.0, p.getInt(fx(eng::pid::Fx::Phaser, 4)), p.get(fx(eng::pid::Fx::Phaser, 2)),
-                       p.get(fx(eng::pid::Fx::Phaser, 3)), p.get(fx(eng::pid::Fx::Phaser, 6)));
-        const auto y = processChunked(*ph, x, 64);
-        const double in = subsonicRms(x, 48000.0), out = subsonicRms(y, 48000.0);
-        INFO("note " << note << ": below 15 Hz in " << in << " out " << out);
-        CHECK(in <= 0.02); // control: the input is clean
-        CHECK(out <= 0.02);
+    const auto slot = [&](std::uint32_t s) { return eng::pid::fx(eng::pid::Fx::Phaser, s); };
+    const float r = p.get(slot(3));
+    REQUIRE(r > 0.9f); // the fixture still asks for a high resonance
+    REQUIRE(r <= Phaser::kMaxResonance);
+    const double bound = 0.5 / (1.0 - static_cast<double>(r));
+    constexpr double kSr = 48000.0;
+    auto ph = make(kSr, p.getInt(slot(4)), p.get(slot(2)), r, p.get(slot(6)));
+    std::vector<float> h(std::size_t(1) << 19, 0.0f); // 10.9 s
+    h[0] = 1.0f;
+    ph->process(h.data(), h.size());
+    REQUIRE(peakAbs(std::vector<float>(h.end() - 8192, h.end())) < 1e-6f); // the response is complete
+    double worst = 0.0, worstHz = 0.0;
+    for (int i = 0; i <= 300; ++i) {
+        const double hz = 0.05 * i;
+        const double m = dtftMag(h, hz, kSr);
+        if (m > worst) {
+            worst = m;
+            worstHz = hz;
+        }
     }
+    INFO("largest response below 15 Hz " << worst << " (" << toDb(worst) << " dB) at " << worstHz << " Hz, bound " << bound << " ("
+                                         << toDb(bound) << " dB)");
+    CHECK(worst <= bound);
 }
