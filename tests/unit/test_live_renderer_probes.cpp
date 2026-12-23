@@ -350,6 +350,9 @@ TEST_CASE("disperser cap: with no shaper behind it the bus clipper judges the st
     REQUIRE(bound(RenderQuality::Reference, 32) < kSwitch);
     REQUIRE(bound(RenderQuality::Reference, 128) > kSwitch);
     REQUIRE(makeVoice(kick(32), RenderQuality::Live, 36, 127, 150.0, kSr)->clipOversampling() == 4);
+    ParamValues louder = kick(32); // and the voice does read the bound: 3.58 at 32 stages and mix 0.1
+    louder.set(fx(Fx::Disperser, 5), 0.1f);
+    REQUIRE(makeVoice(louder, RenderQuality::Live, 36, 127, 150.0, kSr)->clipOversampling() == 8);
 
     for (const auto q : kLive) {
         const double b32 = bound(q, 32);

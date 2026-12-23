@@ -574,8 +574,8 @@ static void BM_EngineNoteOnWithChange(benchmark::State& state) {
 BENCHMARK(BM_EngineNoteOnWithChange)->Unit(benchmark::kMicrosecond);
 
 static void BM_EnginePrepare(benchmark::State& state) {
-    km::engine::KickEngine engine;
-    for (auto _ : state) benchmark::DoNotOptimize(engine.prepare(static_cast<double>(state.range(0)), 512));
+    const auto engine = std::make_unique<km::engine::KickEngine>(); // 0.9 MB: too close to a 1 MB stack
+    for (auto _ : state) benchmark::DoNotOptimize(engine->prepare(static_cast<double>(state.range(0)), 512));
 }
 BENCHMARK(BM_EnginePrepare)->Arg(48000)->Arg(192000)->Unit(benchmark::kMillisecond);
 
