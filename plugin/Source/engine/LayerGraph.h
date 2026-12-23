@@ -78,7 +78,8 @@ struct GraphBlock {
     /// finite bound is claimed). Ring modulator: 1. Shaper groups that run are bounded by the
     /// segment walk instead. 1 for an inactive block. Rounded up when narrowed to float, so it is
     /// never below the double bound (D-445). A disperser's bound here is for the requested stages
-    /// (Reference); a live graph judges its own copy at the stages it runs.
+    /// (Reference), and the layout rule is judged with it; a live graph takes its segment tiers and
+    /// output bound from its own copy at the stages it runs, on the chain described here (D-446).
     float bound = 1.0f;
 
     friend bool operator==(const GraphBlock&, const GraphBlock&) = default;
@@ -102,6 +103,8 @@ enum GraphWarning : std::uint32_t {
     kWarnLiveQualityReduced = 1u << 0,
     /// An enabled disperser asks for more than dsp::AllpassDisperser::kMaxLiveStages (32) stages: a
     /// live render (Eco, Live, LiveHq) runs 32, a Reference render all of them (BRIEF 6.1, D-415).
+    /// The layout rule stays on the requested stages: kIssueLayoutRejected can drop shaper passes
+    /// that a request for 32 stages keeps, in every quality (D-446).
     kWarnLiveStagesReduced = 1u << 1,
 };
 

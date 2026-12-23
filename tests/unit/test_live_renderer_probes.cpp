@@ -98,6 +98,45 @@ TEST_CASE("phaser: the loop bound below 15 Hz holds at every rate", "[p4-eng-001
     }
 }
 
+TEST_CASE("phaser: the loop's low peak sits where D-444 says", "[p4-eng-001][fast][phaser][probe]") {
+    // The loop high-pass moves the resonance next to DC up and lowers it; it does not remove it. The
+    // cases that stop at 15 Hz read only its skirt, so the peak itself is pinned here, searched up to
+    // the first notch. With the 1 Hz corner: 18.2 at 6.5 Hz and 21.1 at 13.2 Hz.
+    struct Row {
+        float breakHz;
+        double peak, peakHz; // D-444
+        double c1Db, f1Db;   // gain at the fundamentals of C1 and F1
+        bool withinBound;    // the row 5 bound, 0.5 / (1 - r), wherever the peak lies
+    };
+    // 12 stages, r 0.95, mix 0.8: the settings of effects_all_on at three rates, then a 4 kHz break
+    // at 48 kHz only (at 96 kHz the break is warped less: 16.67, and up to 0.24 dB at F1).
+    for (const Row& row : {Row{1000.0f, 9.67, 15.9, 5.3, 1.6, true}, Row{4000.0f, 16.74, 32.3, 24.5, 18.6, false}}) {
+        for (const double sr : {48000.0, 44100.0, 96000.0}) {
+            if (row.breakHz > 1000.0f && sr != kSr) continue;
+            Phaser p;
+            setPhaser(p, sr, 12, row.breakHz, 0.95f, 0.8f);
+            std::vector<float> h(static_cast<std::size_t>(3.0 * sr), 0.0f);
+            h[0] = 1.0f;
+            p.process(h.data(), h.size());
+            REQUIRE(peakAbs(std::vector<float>(h.end() - 8192, h.end())) < 1e-6f);
+            double peak = 0.0, peakHz = 0.0;
+            for (double hz = 0.0; hz < p.notchHz(0); hz += hz < 60.0 ? 0.2 : 5.0) {
+                const double m = dtftMag(h, hz, sr);
+                if (m > peak) {
+                    peak = m;
+                    peakHz = hz;
+                }
+            }
+            INFO("sr " << sr << " break " << row.breakHz << " peak " << peak << " at " << peakHz << " Hz");
+            CHECK(std::abs(peak - row.peak) < 0.05);
+            CHECK(std::abs(peakHz - row.peakHz) < 0.5);
+            CHECK(std::abs(toDb(dtftMag(h, 32.703, sr)) - row.c1Db) < 0.1);
+            CHECK(std::abs(toDb(dtftMag(h, 43.654, sr)) - row.f1Db) < 0.1);
+            if (row.withinBound) CHECK(peak <= 0.5 / (1.0 - 0.95));
+        }
+    }
+}
+
 TEST_CASE("phaser: ramps between the ends of every setting stay bounded and die out", "[p4-eng-001][fast][phaser][probe]") {
     std::mt19937 rng(4444u);
     for (const double sr : {44100.0, 192000.0}) {
@@ -213,9 +252,12 @@ ParamValues disperserKick(int stages, float driveDb = 6.0f) {
 
 } // namespace
 
-TEST_CASE("disperser cap: above 32 stages a live kick is the 32-stage kick", "[p4-eng-001][fast][live][disperser][probe]") {
-    // Everything that depends on the stage count must use the count that runs: the block, the level
-    // bound (segment tier, the bus clipper's level), latency and hold.
+TEST_CASE("disperser cap: above 32 stages a live kick is the 32-stage kick when the layout rule keeps the same passes",
+          "[p4-eng-001][fast][live][disperser][probe]") {
+    // On one chain, everything that depends on the stage count must use the count that runs: the
+    // block, the level bound (segment tier, the bus clipper's level), latency and hold. The chain
+    // itself comes from the description, which judges the layout rule at the requested stages: one
+    // pass is never rejected, so it cannot differ here. The next case pins where it does (D-446).
     for (const auto q : kLive) {
         for (const float driveDb : {0.0f, 6.0f, 18.0f}) {
             const std::vector<float> cap = renderLive(disperserKick(32, driveDb), q, 36, 127, 150.0, kSr, 64);
@@ -227,6 +269,38 @@ TEST_CASE("disperser cap: above 32 stages a live kick is the 32-stage kick", "[p
     }
     CHECK_FALSE(sameBytes(renderLive(disperserKick(128), RenderQuality::Reference, 36, 127, 150.0, kSr, 64),
                           renderLive(disperserKick(32), RenderQuality::Reference, 36, 127, 150.0, kSr, 64)));
+}
+
+TEST_CASE("disperser cap: a layout rejected at the requested stages stays rejected live", "[p4-eng-001][fast][live][disperser][probe]") {
+    // The exception to the case above (D-446). Two tanh passes behind a disperser at mix 0.05: the
+    // bound of 128 stages makes the layout rule drop the second pass, the bound of 32 does not. The
+    // live graph keeps the description's chain, the one Reference runs, so the 128-stage kick is the
+    // 32-stage kick with one pass, not with two.
+    auto kick = [](int stages, int passes) {
+        ParamValues v = disperserKick(stages, 2.0f);
+        v.set(fx(Fx::Disperser, 5), 0.05f);
+        v.set(pid::shaper(0, pid::ShaperSlot::Type), 1.0f); // tanh
+        v.set(pid::shaper(0, pid::ShaperSlot::Passes), static_cast<float>(passes));
+        return v;
+    };
+    const GraphDesc d32 = describeGraph(kick(32, 2).quantised(), CurveSet{});
+    const GraphDesc d128 = describeGraph(kick(128, 2).quantised(), CurveSet{});
+    CHECK((d32.issues & kIssueLayoutRejected) == 0u);
+    CHECK((d128.issues & kIssueLayoutRejected) != 0u);
+    CHECK((d128.warnings & kWarnLiveStagesReduced) != 0u);
+    REQUIRE(d32.at(Route::Punch, 1).kind == BlockKind::ShaperGroup);
+    CHECK(d32.at(Route::Punch, 1).passes == 2);
+    CHECK(d128.at(Route::Punch, 1).passes == 1);
+    for (const auto q : kLive) {
+        const std::vector<float> asked = renderLive(kick(128, 2), q, 36, 127, 150.0, kSr, 64);
+        const std::vector<float> two = renderLive(kick(32, 2), q, 36, 127, 150.0, kSr, 64);
+        REQUIRE(asked.size() == two.size());
+        float worst = 0.0f;
+        for (std::size_t i = 0; i < two.size(); ++i) worst = std::max(worst, std::abs(asked[i] - two[i]));
+        INFO("quality " << qualityName(q) << " largest difference to two passes " << worst);
+        CHECK(worst > 0.05f); // 0.116
+        CHECK(sameBytes(asked, renderLive(kick(32, 1), q, 36, 127, 150.0, kSr, 64)));
+    }
 }
 
 TEST_CASE("disperser cap: bound, latency and hold use the stages that run", "[p4-eng-001][fast][live][disperser][probe]") {
@@ -299,7 +373,7 @@ TEST_CASE("the voice's bell cache never changes a kick", "[p4-eng-001][fast][liv
     int graphOn = 0;
     for (int round = 0; round < 40; ++round) {
         for (int k = 0; k < 4; ++k) {
-            const std::uint32_t b = rng() % 6u;
+            const auto b = static_cast<std::uint32_t>(rng() % 6u);
             switch (rng() % 5u) {
             case 0: v.set(pid::bell(b, BellSlot::Enabled), static_cast<float>(rng() % 2u)); break;
             case 1: v.set(pid::bell(b, BellSlot::Type), static_cast<float>(rng() % 7u)); break;

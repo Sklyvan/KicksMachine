@@ -16,12 +16,17 @@
 // chain's lag (about 2 N f / fb) near f = sqrt(fc fb / (2 N)), and the loop peaks there instead.
 // The lower the corner fc, the nearer that peak stays to 1 / (1 - r): with 1 Hz it was 18.2
 // (+25 dB) at 6.5 Hz for r 0.95, 12 stages and a 1 kHz break, and a kick rang there (P4-ENG-001).
-// With 6 Hz nothing below 15 Hz exceeds 9.2 at that setting (D-444).
-// The price is a small move of the designed peaks, about r / (1 - r) times the filter's phase:
-// against 1 Hz, +5 cents and -0.04 dB on the lowest peak of that setting (268 Hz), +23 cents and
-// -1.8 dB at 300 Hz, 16 stages and r 0.98 (60 Hz). Peaks near or below the corner (a break near
-// 20 Hz) are damped on purpose. The notches do not move at all: with the D-164 dry tap they are
-// zeros of 1 + A, whatever the loop filter does to u.
+// 6 Hz moves this peak up and lowers it, it does not remove it: 9.7 (+19.7 dB) at 15.9 Hz there
+// (D-444), and higher for fewer stages or a higher break: 15.4 at 27.7 Hz for 4 stages and 1 kHz,
+// 16.7 at 32.3 Hz for 12 stages and 4 kHz.
+// The price: for breaks of about 1 kHz and up at high resonance the peak now lies on the
+// fundamentals of low kicks, and the gain there changes a lot. Against 1 Hz, 12 stages, 4 kHz and
+// r 0.95: +16.6 to +24.5 dB at C1, +13.6 to +18.6 dB at F1 (table in D-444). The designed peaks
+// above the first notch move little, about r / (1 - r) times the filter's phase: +5 cents and
+// -0.04 dB on the lowest peak of the first setting (268 Hz), +23 cents and -1.8 dB at 300 Hz,
+// 16 stages and r 0.98 (60 Hz). Designed peaks near or below the corner (a break near 20 Hz) are
+// damped. The notches do not move at all: with the D-164 dry tap they are zeros of 1 + A,
+// whatever the loop filter does to u.
 // The coefficient a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
 // Tails (D-051, D-189, D-444): every loop state is flushed, so it rests on multiples of 2^-90
