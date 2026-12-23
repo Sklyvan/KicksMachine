@@ -27,6 +27,10 @@ void setAudioThread(bool) noexcept {}
 void setHeapFill(std::uint8_t) noexcept {}
 void clearHeapFill() noexcept {}
 bool heapFillActive() noexcept { return false; }
+void failAllocation(std::size_t, int) noexcept {}
+bool allocationFailed() noexcept { return false; }
+void trackLargeBlocks(std::size_t) noexcept {}
+long liveLargeBlocks() noexcept { return 0; }
 } // namespace km::test
 
 #else
@@ -52,9 +56,56 @@ void* poison(void* p, std::size_t n) noexcept {
     return p;
 }
 
+// Fault injection (failAllocation), per thread.
+thread_local std::size_t tFailAtLeast = 0; // 0: not armed
+thread_local int tFailSkip = 0;
+thread_local bool tFailed = false;
+
+bool refused(std::size_t n) noexcept {
+    if (tFailAtLeast == 0 || n < tFailAtLeast) return false;
+    if (tFailSkip > 0) {
+        --tFailSkip;
+        return false;
+    }
+    tFailAtLeast = 0;
+    tFailed = true;
+    return true;
+}
+
+// Live large blocks (trackLargeBlocks): a fixed table, so tracking never allocates.
+constexpr std::size_t kTracked = 4096;
+std::atomic<std::size_t> gTrackAtLeast{0}; // 0: off
+std::atomic<std::size_t> gTrackedEnd{0};   // slots ever used; 0 keeps the free path at one load
+std::atomic<bool> gTrackOverflow{false};
+std::atomic<void*> gTracked[kTracked];
+
+void* track(void* p, std::size_t n) noexcept {
+    const std::size_t atLeast = gTrackAtLeast.load();
+    if (p == nullptr || atLeast == 0 || n < atLeast) return p;
+    for (std::size_t i = 0; i < kTracked; ++i) {
+        void* expected = nullptr;
+        if (!gTracked[i].compare_exchange_strong(expected, p)) continue;
+        for (std::size_t end = gTrackedEnd.load(); end < i + 1 && !gTrackedEnd.compare_exchange_weak(end, i + 1);) {}
+        return p;
+    }
+    gTrackOverflow.store(true);
+    return p;
+}
+
+void untrack(const void* p) noexcept {
+    const std::size_t end = gTrackedEnd.load();
+    if (p == nullptr) return;
+    for (std::size_t i = 0; i < end; ++i) {
+        if (gTracked[i].load() != p) continue;
+        gTracked[i].store(nullptr);
+        return;
+    }
+}
+
 void* countedAlloc(std::size_t n) {
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
-    return poison(std::malloc(n == 0 ? 1 : n), n);
+    if (refused(n)) return nullptr;
+    return track(poison(std::malloc(n == 0 ? 1 : n), n), n);
 }
 
 void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
@@ -62,10 +113,11 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
     const auto a = static_cast<std::size_t>(al);
     if (n == 0) n = 1;
     if (n > static_cast<std::size_t>(-1) - a) return nullptr; // the round up below would wrap to a tiny block
+    if (refused(n)) return nullptr;
 #if defined(_WIN32)
-    return poison(_aligned_malloc(n, a), n);
+    return track(poison(_aligned_malloc(n, a), n), n);
 #else
-    return poison(std::aligned_alloc(a, (n + a - 1) / a * a), n); // size must be a multiple of the alignment
+    return track(poison(std::aligned_alloc(a, (n + a - 1) / a * a), n), n); // size must be a multiple of the alignment
 #endif
 }
 
@@ -75,11 +127,13 @@ void countFree(const void* p) noexcept {
 
 void countedFree(void* p) noexcept {
     countFree(p);
+    untrack(p); // before the free: the address may be handed out again at once
     std::free(p);
 }
 
 void alignedFree(void* p) noexcept {
     countFree(p);
+    untrack(p);
 #if defined(_WIN32)
     _aligned_free(p);
 #else
@@ -96,6 +150,26 @@ void setAudioThread(bool on) noexcept { tAudio = on; }
 void setHeapFill(std::uint8_t byte) noexcept { gHeapFill.store(byte, std::memory_order_relaxed); }
 void clearHeapFill() noexcept { gHeapFill.store(-1, std::memory_order_relaxed); }
 bool heapFillActive() noexcept { return true; }
+void failAllocation(std::size_t atLeastBytes, int skip) noexcept {
+    tFailAtLeast = atLeastBytes;
+    tFailSkip = skip;
+    if (atLeastBytes > 0) tFailed = false;
+}
+bool allocationFailed() noexcept { return tFailed; }
+void trackLargeBlocks(std::size_t atLeastBytes) noexcept {
+    gTrackAtLeast.store(atLeastBytes);
+    if (atLeastBytes > 0) return;
+    for (auto& slot : gTracked) slot.store(nullptr);
+    gTrackedEnd.store(0);
+    gTrackOverflow.store(false);
+}
+long liveLargeBlocks() noexcept {
+    if (gTrackOverflow.load()) return -1;
+    long live = 0;
+    for (std::size_t i = 0; i < gTrackedEnd.load(); ++i)
+        if (gTracked[i].load() != nullptr) ++live;
+    return live;
+}
 } // namespace km::test
 
 void* operator new(std::size_t n) {
