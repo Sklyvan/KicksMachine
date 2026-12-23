@@ -65,10 +65,11 @@ Preset patchOf(const std::string& name, float master = 0.0f) {
     return p;
 }
 
-/// After the macros: what a note of this patch plays.
+/// After the macros, the normaliser off (D-537, row 27): what a note of this patch plays.
 ParamValues valuesOf(const Preset& p) {
     ParamValues effective;
     applyMacros(p.macros, p.values, effective);
+    effective.setAt(paramIndex("out.normalise"), 0.0f);
     return effective;
 }
 
@@ -850,7 +851,9 @@ TEST_CASE("the normaliser switch changes neither a miss nor a hit", "[p4-cch-003
     put(off, "out.normalise", 0.0f);
     const Product& p = productOf(valuesOf(off));
     REQUIRE_FALSE(p.report.normalised);
-    REQUIRE(differs(productOf(valuesOf(on)).samples, p.samples)); // the renderer alone still has it
+    ParamValues withSwitch = valuesOf(on);
+    withSwitch.setAt(paramIndex("out.normalise"), 1.0f);
+    REQUIRE(differs(productOf(withSwitch).samples, p.samples)); // the renderer alone still has it
     const float g = gainOf(valuesOf(off));
     REQUIRE(g <= 1.0f);
     const std::int64_t total = sizeOf(p.samples) + 300;
