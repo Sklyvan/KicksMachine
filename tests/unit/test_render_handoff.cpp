@@ -33,12 +33,16 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -46,6 +50,16 @@
 
 #if defined(__GLIBC__)
 #include <malloc.h>
+#endif
+
+// The guard of the use-after-push case below: page protection and single-step traps. RealtimeSanitizer
+// would report the handlers' system calls inside drain.
+#if defined(__linux__) && defined(__x86_64__) && !defined(KM_RTSAN)
+#define KM_TEST_PUBLISH_GUARD 1
+#include <csignal>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -729,6 +743,245 @@ TEST_CASE("renderNext is not called while a result waits for room", "[p4-cch-007
     thread.stop(client);
 }
 
+namespace {
+
+// ---- use after push -----------------------------------------------------------------------------
+//
+// The worker may destroy an entry the moment drain has pushed it to the deferred-free queue, so drain must
+// not touch it from then on. A real worker cannot show a touch that follows the push by a few instructions,
+// and TSan checks only the first 1 KB of a freed block, which the header of an entry alone exceeds. So page
+// protection stands in for the worker, on one thread and in every run alike:
+//  - the slot array of the deferred-free queue is read-only, so the store that puts a pointer into a slot
+//    faults (SIGSEGV);
+//  - the handler lets that one store run with the trap flag set, and the trap right after it (SIGTRAP) takes
+//    every page of the published entry away and makes the slots read-only again;
+//  - any later read or write of the entry, of any field or sample, faults, is recorded and let through.
+// The slot array and each entry are larger than 32 MiB, so each has a mapping of its own: glibc maps such a
+// request unless the free top of its heap can hold it, which malloc_trim gives back first, and the sanitizers'
+// allocators always map it. Under a debugger that keeps SIGTRAP, or an emulator without the trap flag, the
+// case fails on its publication count.
+
+#if defined(KM_TEST_PUBLISH_GUARD)
+
+struct Pages {
+    std::uintptr_t begin = 0;
+    std::uintptr_t end = 0;
+    bool holds(std::uintptr_t address) const noexcept { return address >= begin && address < end; }
+    void protect(int access) const noexcept { (void)::mprotect(reinterpret_cast<void*>(begin), end - begin, access); }
+};
+
+/// Every mapped range of the process, in address order.
+std::vector<Pages> mappedPages() {
+    std::vector<Pages> pages;
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps, line);) {
+        std::istringstream fields(line);
+        Pages range;
+        char dash = 0;
+        if (fields >> std::hex >> range.begin >> dash >> range.end) pages.push_back(range);
+    }
+    return pages;
+}
+
+/// The ranges of at least `bytes` that are mapped in `after` and were not in `before`.
+std::vector<Pages> newPages(const std::vector<Pages>& before, const std::vector<Pages>& after, std::size_t bytes) {
+    std::vector<Pages> found;
+    const auto keep = [&](std::uintptr_t begin, std::uintptr_t end) {
+        if (end > begin && end - begin >= bytes) found.push_back({begin, end});
+    };
+    for (const Pages& range : after) {
+        std::uintptr_t from = range.begin;
+        for (const Pages& old : before) {
+            if (old.end <= from || old.begin >= range.end) continue;
+            keep(from, old.begin);
+            from = old.end;
+        }
+        keep(from, range.end);
+    }
+    return found;
+}
+
+constexpr std::size_t kGuarded = 3;
+
+/// What the two signal handlers work on. One guard at a time, on the thread that calls drain.
+struct PublishGuard {
+    Pages slots;                                  ///< the slot array of the deferred-free queue
+    std::array<CachedRender*, kGuarded> entry{};  ///< the entries that drain retires
+    std::array<Pages, kGuarded> pages{};          ///< the pages of each
+    std::array<bool, kGuarded> taken{};           ///< published and not touched since: no access
+    std::uintptr_t slot = 0;                      ///< the slot being written
+    int published = 0;
+    int reads = 0;                                ///< touches after the push
+    int writes = 0;
+    std::size_t firstEntry = 0;
+    std::size_t firstOffset = 0;
+    struct sigaction previousSegv{};
+    struct sigaction previousTrap{};
+};
+PublishGuard gGuard;
+
+constexpr greg_t kTrapFlag = 0x100; ///< EFLAGS.TF: a trap after the next instruction
+
+void onGuardFault(int, siginfo_t* info, void* context) {
+    greg_t* registers = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
+    const auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
+    const bool write = (registers[REG_ERR] & 2) != 0;
+    if (write && gGuard.slots.holds(address)) {
+        gGuard.slot = address & ~std::uintptr_t{sizeof(CachedRender*) - 1};
+        gGuard.slots.protect(PROT_READ | PROT_WRITE);
+        registers[REG_EFL] |= kTrapFlag;
+        return;
+    }
+    for (std::size_t i = 0; i < kGuarded; ++i) {
+        if (!gGuard.taken[i] || !gGuard.pages[i].holds(address)) continue;
+        if (gGuard.reads + gGuard.writes == 0) {
+            gGuard.firstEntry = i;
+            gGuard.firstOffset = address - reinterpret_cast<std::uintptr_t>(gGuard.entry[i]);
+        }
+        ++(write ? gGuard.writes : gGuard.reads);
+        gGuard.taken[i] = false;
+        gGuard.pages[i].protect(PROT_READ | PROT_WRITE);
+        return; // the access runs now
+    }
+    (void)::sigaction(SIGSEGV, &gGuard.previousSegv, nullptr); // not ours: it faults again, without us
+}
+
+void onGuardTrap(int, siginfo_t*, void* context) {
+    static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_EFL] &= ~kTrapFlag;
+    CachedRender* written = nullptr;
+    std::memcpy(&written, reinterpret_cast<const void*>(gGuard.slot), sizeof(written));
+    for (std::size_t i = 0; i < kGuarded; ++i) {
+        if (written != gGuard.entry[i] || gGuard.taken[i]) continue;
+        gGuard.taken[i] = true;
+        ++gGuard.published;
+        gGuard.pages[i].protect(PROT_NONE);
+    }
+    gGuard.slots.protect(PROT_READ);
+}
+
+/// Installs the handlers and write-protects `slots`; gives all of it back when it goes.
+class ArmedPublishGuard {
+public:
+    ArmedPublishGuard(const Pages& slots, const std::array<CachedRender*, kGuarded>& entries) {
+        gGuard = PublishGuard{};
+        gGuard.slots = slots;
+        const auto page = static_cast<std::uintptr_t>(::sysconf(_SC_PAGESIZE));
+        for (std::size_t i = 0; i < kGuarded; ++i) {
+            const auto first = reinterpret_cast<std::uintptr_t>(entries[i]);
+            gGuard.entry[i] = entries[i];
+            gGuard.pages[i] = {first / page * page, (first + entries[i]->bytes() + page - 1) / page * page};
+        }
+        struct sigaction action{};
+        sigemptyset(&action.sa_mask);
+        action.sa_flags = SA_SIGINFO;
+        action.sa_sigaction = onGuardTrap;
+        installed_ = ::sigaction(SIGTRAP, &action, &gGuard.previousTrap) == 0;
+        action.sa_sigaction = onGuardFault;
+        installed_ = ::sigaction(SIGSEGV, &action, &gGuard.previousSegv) == 0 && installed_;
+        if (installed_) gGuard.slots.protect(PROT_READ);
+    }
+    ~ArmedPublishGuard() {
+        gGuard.slots.protect(PROT_READ | PROT_WRITE);
+        for (const Pages& pages : gGuard.pages) pages.protect(PROT_READ | PROT_WRITE);
+        (void)::sigaction(SIGSEGV, &gGuard.previousSegv, nullptr);
+        (void)::sigaction(SIGTRAP, &gGuard.previousTrap, nullptr);
+    }
+    ArmedPublishGuard(const ArmedPublishGuard&) = delete;
+    ArmedPublishGuard& operator=(const ArmedPublishGuard&) = delete;
+    bool installed() const noexcept { return installed_; }
+
+private:
+    bool installed_ = false;
+};
+
+#endif // KM_TEST_PUBLISH_GUARD
+
+} // namespace
+
+TEST_CASE("drain does not touch an entry after pushing it to the deferred-free queue", "[p4-cch-007][threads]") {
+#if !defined(KM_TEST_PUBLISH_GUARD)
+    SKIP("needs the page-protection guard: Linux on x86-64, without RealtimeSanitizer");
+#else
+    requireHandoffWorks();
+    constexpr std::size_t kSlots = std::size_t{1} << 22;  // 32 MiB of pointers
+    constexpr std::size_t kFrames = std::size_t{1} << 23; // 32 MiB of samples behind the header
+
+#if defined(__GLIBC__)
+    (void)::malloc_trim(0); // earlier cases of this process may have left a large free top
+#endif
+    std::array<CachedRender*, kGuarded> entries{};
+    for (std::size_t i = 0; i < kGuarded; ++i) {
+        entries[i] = makeEntry(16, i, kFrames);
+        REQUIRE(entries[i] != nullptr);
+    }
+    RenderCache cache(1); // every arrival is larger than the cap: the same drain retires and pushes it
+
+    const std::vector<Pages> before = mappedPages();
+    RenderHandoff handoff(kGuarded + 1, kSlots);
+    const std::vector<Pages> slots = newPages(before, mappedPages(), kSlots * sizeof(CachedRender*));
+    for (CachedRender* entry : entries) REQUIRE(handoff.tryDeliver(entry)); // the handoff owns them from here
+    REQUIRE(slots.size() == 1u); // the slot array of the deferred-free queue
+
+    std::size_t arrivals = 0;
+    {
+        const ArmedPublishGuard guard(slots.front(), entries);
+        REQUIRE(guard.installed());
+        arrivals = handoff.drain(cache);
+        arrivals += handoff.drain(cache); // nothing pending: the published entries are still not drain's
+
+        const int published = gGuard.published;
+        const int reads = gGuard.reads;
+        const int writes = gGuard.writes;
+        const std::size_t firstEntry = gGuard.firstEntry;
+        const std::size_t firstOffset = gGuard.firstOffset;
+
+        CHECK(arrivals == kGuarded);
+        CHECK(published == static_cast<int>(kGuarded)); // each was taken away right after its push
+        INFO("first touch after the push: entry " << firstEntry << " at byte " << firstOffset << " of "
+                                                  << CachedRender::bytesFor(kFrames, 1) << " (samples start at "
+                                                  << CachedRender::bytesFor(0, 1) << ")");
+        CHECK(reads == 0);
+        CHECK(writes == 0);
+
+        // Control: the guard does see a read of a header field and a write of the last sample. Both entries
+        // are published and untouched when drain is right; a planted touch has already failed above.
+        if (gGuard.taken[0] && gGuard.taken[1]) {
+            const volatile std::uint32_t pins = entries[0]->pins();
+            CHECK(pins == 0u);
+            *static_cast<volatile float*>(entries[1]->samples() + kFrames - 1) = 0.0f;
+            CHECK(gGuard.reads == reads + 1);
+            CHECK(gGuard.writes == writes + 1);
+        }
+    }
+    CHECK(handoff.freeRetired() == kGuarded);
+    CHECK(handoff.retiredWaiting() == 0u);
+#endif
+}
+
+// ---- stop under load ----------------------------------------------------------------------------
+
+TEST_CASE("stop is honoured while the worker always has work", "[p4-cch-007][threads]") {
+    constexpr std::uint64_t kCutOff = 6000; // the work ends here, so a stop() that waits for that ends too
+    constexpr auto kJob = 500us;            // at least 3 s of work in all
+    requireHandoffWorks();
+    // Room for every result: no pass of the worker is ever an idle one.
+    TestClient client(RenderCache::kDefaultCapBytes, 8192, 4);
+    client.job = [&]() -> CachedRender* {
+        const std::uint64_t next = client.produced.load();
+        if (next >= kCutOff) return nullptr;
+        spinFor(kJob);
+        CachedRender* entry = makeEntry(18, next, 16);
+        if (entry != nullptr) client.produced.store(next + 1);
+        return entry;
+    };
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    REQUIRE(waitUntil([&] { return client.produced.load() >= 3; }));
+    thread.stop(client);
+    INFO("results made when stop() returned: " << client.produced.load() << " of " << kCutOff);
+    CHECK(client.produced.load() < kCutOff);
+}
+
 TEST_CASE("the worker frees what the audio side retires", "[p4-cch-007][threads]") {
     constexpr std::uint64_t kEntries = 40;
     constexpr std::size_t kFrames = 64;
@@ -1241,6 +1494,9 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     // Where it stays under the limit the worker must too (the contract's figure); elsewhere the worker may
     // cost at most that figure more than the control.
     double best = 1.0;
+    double bestWorker = 0.0, bestControl = 0.0; // of the attempt that decides
+    std::uint64_t bestCalls = 0;
+    std::vector<std::string> readings; // one per attempt, printed after the summary line
     for (int attempt = 0; attempt < kAttempts && !(best < kIdleShare); ++attempt) {
         std::atomic<bool> window{false};
         std::atomic<bool> run{true};
@@ -1285,10 +1541,27 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
         REQUIRE(worker.calls >= 40u);
         REQUIRE(control.wallMs() >= 1900.0);
         const double allowedExtra = control.share() < kIdleShare ? worker.share() : worker.share() - control.share();
-        WARN("idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls
-                            << " calls), bare 10 ms sleeper " << control.share() * 100.0 << " percent");
+        std::ostringstream reading;
+        reading << "idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls
+                << " calls), bare 10 ms sleeper " << control.share() * 100.0 << " percent";
+        readings.push_back(reading.str());
+        if (allowedExtra < best) {
+            bestWorker = worker.share();
+            bestControl = control.share();
+            bestCalls = worker.calls;
+        }
         best = std::min(best, allowedExtra);
     }
+    // For the CI job log (scripts/print_readings.py): name, value, unit, limit, one reading per line. Straight
+    // to stdout and first: ctest may keep only the first 1024 bytes of a passing test's output, and a WARN
+    // wraps at 80 columns under a header.
+    const char* const reportOnly = km::test::allocCounterActive() ? "" : " (report only)";
+    std::cout << "KM_READING idle_extra_best " << best * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
+              << "\nKM_READING idle_attempts " << readings.size() << " attempts max " << kAttempts
+              << "\nKM_READING idle_sleeper " << bestControl * 100.0 << " percent none"
+              << "\nKM_READING idle_worker " << bestWorker * 100.0 << " percent none"
+              << "\nKM_READING idle_calls " << bestCalls << " calls min 40" << std::endl;
+    for (const std::string& reading : readings) WARN(reading);
     // Hard in plain builds, report only under sanitizers (they run slow), as the other timing gates.
     if (km::test::allocCounterActive()) CHECK(best < kIdleShare);
 }
