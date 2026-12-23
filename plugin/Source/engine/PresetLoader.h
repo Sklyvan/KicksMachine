@@ -20,8 +20,9 @@
 //    on one sample be heard, and the kicks that sound do not notice (P5-PLG-002 row 3). At most five
 //    starts per note.
 //
-// Limit (D-524): in a block next to a load, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out
-// without being counted.
+// Limits (D-524): in a block next to a load, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out
+// without being counted. An undo that lands together with hostValuesWritten() between beginBlock() and the
+// read of the host values is heard one block later.
 //
 // Threads: load(), the host writes and hostValuesWritten() off the audio thread, one such sequence at a
 // time (load() takes a mutex the audio thread never takes). beginBlock() and processBlock() on the audio

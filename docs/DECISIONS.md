@@ -2420,7 +2420,11 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-524 What the load latch guarantees, and the limit that stays (P5-PRE-001)
 - **Decision:** the glue calls `PresetLoader::beginBlock()` before it reads the host values. A load that starts after it waits for the block, so values read before a load never meet its snapshot, and values read after `hostValuesWritten()` are known to be newer than the load. Without it, a load undone while the host is stopped would play the preset's values in the first block.
-- **Limit accepted:** in a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`, a diagnostic.
+- **Limits accepted:**
+  - In a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`, a diagnostic.
+  - When `hostValuesWritten()` and an undo that puts host values back both fall between `beginBlock()` and the read of the values (microseconds), "put back" looks like "not written yet": that one block plays the preset's value for those parameters. The next block is right.
+  - On ARM the order of the block counter and the relaxed reads of the parameters is not guaranteed by the letter of the C++ memory model. The window is nanoseconds, against microseconds between the last write of a load and the next load.
+- **Keep:** no early return between `beginBlock()` and `processBlock()` in the glue. The counter would stay odd and every later load be refused after a second.
 - **Also fixed before the review:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
 
 ## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
