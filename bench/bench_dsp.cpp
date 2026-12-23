@@ -27,7 +27,9 @@
 #include "engine/KickVoice.h"
 #include "engine/ReferenceRenderer.h"
 #include "engine/RenderCache.h"
+#include "engine/RenderHandoff.h"
 #include "engine/RenderKey.h"
+#include "engine/SpscQueue.h"
 
 #include <benchmark/benchmark.h>
 
@@ -2945,6 +2947,68 @@ static void BM_RenderCacheInsertEvict(benchmark::State& state) {
     if (wrong > 0) state.SkipWithError("an insert did not evict exactly one entry");
 }
 BENCHMARK(BM_RenderCacheInsertEvict)->Unit(benchmark::kMicrosecond);
+
+// P4-CCH-007: the audio side of the render handoff, once per block. The argument is the number of
+// arrivals, each of which evicts one entry of a full cache. Budgets: nothing pending at most 20 ns,
+// 8 arrivals plus 8 retirements at most 4 us p99, report only (D-140).
+static void BM_HandoffDrain(benchmark::State& state) {
+    using km::engine::CachedRender;
+    const auto arrivals = static_cast<std::size_t>(state.range(0));
+    cache_bench::FullCache full;
+    if (!full.ready()) return state.SkipWithError("the cache is not full");
+    km::engine::RenderHandoff handoff;
+    std::vector<double> times; // seconds per drain, for the p99
+    times.reserve(std::size_t{1} << 20);
+    std::uint64_t sequence = 0;
+    std::size_t wrong = 0;
+    const auto drain = [&] {
+        std::size_t taken = handoff.drain(*full.cache);
+        benchmark::DoNotOptimize(taken);
+        wrong += taken != arrivals ? 1 : 0;
+    };
+    if (arrivals == 0) {
+        for (auto _ : state) drain();
+    } else {
+        // The worker side runs untimed between two drains, on this thread: fresh keys in, evicted out.
+        km::engine::RenderKey key = full.keys[0];
+        for (auto _ : state) {
+            for (std::size_t i = 0; i < arrivals; ++i) {
+                key.data[0] = static_cast<std::int64_t>(++sequence);
+                key.hash = sequence * 0x9E3779B97F4A7C15ull;
+                CachedRender* entry = CachedRender::create(key, 64, 1);
+                if (entry == nullptr || !handoff.tryDeliver(entry)) {
+                    CachedRender::destroy(entry);
+                    ++wrong;
+                }
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            drain();
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            state.SetIterationTime(seconds);
+            if (times.size() < times.capacity()) times.push_back(seconds);
+            wrong += handoff.freeRetired() != arrivals ? 1 : 0;
+        }
+        const auto p99 = times.begin() + static_cast<std::ptrdiff_t>(times.size() * 99 / 100);
+        std::nth_element(times.begin(), p99, times.end());
+        state.counters["p99_ns"] = *p99 * 1e9;
+    }
+    if (wrong > 0) state.SkipWithError("a drain did not move exactly the entries it should");
+}
+BENCHMARK(BM_HandoffDrain)->Arg(0);
+BENCHMARK(BM_HandoffDrain)->Arg(8)->UseManualTime();
+
+// One push and one pop on one thread (no cache line moves between cores). Budget: each at most 50 ns.
+static void BM_SpscPushPop(benchmark::State& state) {
+    km::engine::SpscQueue<std::uint64_t> queue(km::engine::RenderHandoff::kDefaultQueueCapacity);
+    std::uint64_t next = 0, out = 0, wrong = 0;
+    for (auto _ : state) {
+        benchmark::DoNotOptimize(queue.tryPush(next));
+        benchmark::DoNotOptimize(queue.tryPop(out));
+        wrong += out != next++ ? 1 : 0;
+    }
+    if (wrong > 0) state.SkipWithError("an item came out wrong");
+}
+BENCHMARK(BM_SpscPushPop);
 
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of

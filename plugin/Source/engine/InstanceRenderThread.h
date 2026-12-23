@@ -24,11 +24,14 @@ public:
     void stop(RenderClient& client) noexcept override;
 
 private:
-    RenderClient* client_ = nullptr; ///< message thread
+    void run(RenderClient& client) noexcept; ///< the worker
+    bool stopRequested(bool idle) noexcept;  ///< worker: when idle, waits up to kIdleWaitMs for the request
+
+    RenderClient* client_ = nullptr; ///< the client served, message thread only
     std::thread thread_;
-    std::mutex mutex_; ///< guards stopRequested_; never taken on the audio thread
+    std::mutex mutex_; ///< guards stop_; never taken on the audio thread
     std::condition_variable wake_;
-    bool stopRequested_ = false;
+    bool stop_ = false;
 };
 
 } // namespace km::engine

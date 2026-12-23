@@ -45,6 +45,8 @@ public:
     void releaseAll(RenderCache& cache) noexcept;
 
 private:
+    void releaseQueues() noexcept; ///< destroys what the queues and the retired list hold
+
     SpscQueue<CachedRender*> finished_;
     SpscQueue<CachedRender*> toFree_;
     RetiredList retired_; ///< audio side
