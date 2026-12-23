@@ -112,6 +112,11 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         buffer.copyFrom(channel, 0, buffer, 0, 0, numSamples);
 }
 
+void KicksMachineProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    if (!engine_.isIdle()) engine_.reset();
+    buffer.clear();
+}
+
 juce::AudioProcessorEditor* KicksMachineProcessor::createEditor() { return new KicksMachineEditor(*this); }
 
 void KicksMachineProcessor::getStateInformation(juce::MemoryBlock& destData) {

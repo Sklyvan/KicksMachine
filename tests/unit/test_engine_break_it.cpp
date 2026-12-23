@@ -136,3 +136,114 @@ TEST_CASE("the idle point is the same sample for every block size", "[p5-plg-001
     CHECK(carried > 0);
     CHECK(restarted > 0);
 }
+
+namespace {
+
+/// A hot kick cut off at full level after 0.1 s: whether the limiter was reset is audible.
+void makeCutOff(EngineHost& h) {
+    h.set("master.gain", 12.0f);
+    h.set("tail.ampHold", 4000.0f);
+    h.setInternal("voice.length", 0.1f);
+}
+
+/// Renders sample by sample until the engine is idle, then checks that it stays idle and that the
+/// voice does no more work. Returns how many samples it took, or -1.
+std::int64_t samplesToIdle(EngineHost& h) {
+    std::int64_t n = 0;
+    while (!h.engine->isIdle()) {
+        if (++n > 20000) return -1;
+        h.block(1);
+    }
+    const auto work = h.engine->subBlocksRendered();
+    for (int i = 0; i < 100; ++i) h.block(1);
+    CHECK(h.engine->isIdle());
+    CHECK(h.engine->subBlocksRendered() == work);
+    return n;
+}
+
+} // namespace
+
+// The grid of D-460 is counted from the last note-on: neither an earlier note nor what sounded before
+// a reset may move the idle point.
+TEST_CASE("the idle point is counted from the last note-on", "[p5-plg-001][engine][breakit]") {
+    auto start = [](EngineHost& h) {
+        makeCutOff(h);
+        h.block(1, {noteAt(0)});
+    };
+    EngineHost fresh;
+    start(fresh);
+    const std::int64_t want = samplesToIdle(fresh);
+    REQUIRE(want > 4800);
+
+    for (const std::size_t offset : {1, 17, 31, 33}) {
+        INFO("offset " << offset);
+        EngineHost retriggered;
+        makeCutOff(retriggered);
+        retriggered.block(offset, {noteAt(0)});
+        retriggered.block(1, {noteAt(0)});
+        CHECK(samplesToIdle(retriggered) == want);
+
+        EngineHost restarted;
+        makeCutOff(restarted);
+        restarted.block(offset, {noteAt(0)});
+        restarted.engine->reset();
+        restarted.block(1, {noteAt(0)});
+        CHECK(samplesToIdle(restarted) == want);
+    }
+}
+
+TEST_CASE("a retrigger in front does not move the idle point", "[p5-plg-001][engine][breakit]") {
+    ParamValues held;
+    held.set(pid::kMasterGain, 12.0f);
+    held.set(pid::layer(pid::Layer::Tail, pid::LayerSlot::AmpHold), 4000.0f);
+    held.set(pid::kVoiceLengthSec, 0.1f);
+    const std::int64_t len = kickLength(held);
+
+    // The note after the gap, as it sounds after one kick at `last`, or after a kick at 0 and one at `last`.
+    auto run = [&](bool retrigger, std::int64_t last, std::int64_t gap, std::size_t block) {
+        EngineHost host;
+        makeCutOff(host);
+        std::vector<Midi> notes{noteOn(last), noteOn(last + len + gap)};
+        if (retrigger) notes.push_back(noteOn(0));
+        return slice(host.render(last + len + gap + 2000, notes, Chunking::of(block)), last + len + gap, 2000);
+    };
+    const auto fresh = run(false, 17, 5000, 512);
+    for (const std::int64_t last : {17, 33}) {
+        int carried = 0, restarted = 0;
+        for (std::int64_t gap = 60; gap < 160; ++gap) {
+            INFO("last note at " << last << ", gap " << gap);
+            const auto got = run(true, last, gap, 1);
+            CHECK(firstMismatch(run(true, last, gap, 50), got) == -1);
+            CHECK(firstMismatch(run(true, last, gap, 512), got) == -1);
+            const bool idle = firstMismatch(got, fresh) == -1;
+            CHECK(idle == (firstMismatch(run(false, last, gap, 512), fresh) == -1));
+            (idle ? restarted : carried) += 1;
+        }
+        CHECK(carried > 0); // self-check, as above
+        CHECK(restarted > 0);
+    }
+}
+
+TEST_CASE("a failed prepare reports no latency", "[p5-plg-001][engine][breakit]") {
+    EngineHost host;
+    REQUIRE(host.engine->latencySamples() == 75);
+    CHECK_FALSE(host.prepare(8000.0, 512));
+    CHECK(host.engine->latencySamples() == 0);
+    REQUIRE(host.prepare(48000.0, 512));
+    CHECK(host.engine->latencySamples() == 75);
+}
+
+TEST_CASE("notes that share a sample cost one note-on", "[p5-plg-002][engine][breakit]") {
+    // The voice primes its latency at every note-on it gets, which its sub-block counter shows.
+    auto work = [](std::size_t notes) {
+        EngineHost host;
+        host.block(64, {noteAt(0)});
+        const auto before = host.engine->subBlocksRendered();
+        std::vector<MidiEvent> events;
+        for (std::size_t i = 0; i < notes; ++i) events.push_back(noteAt(5, 20 + static_cast<int>(i % 40)));
+        events.push_back(noteAt(5));
+        host.block(64, events);
+        return host.engine->subBlocksRendered() - before;
+    };
+    CHECK(work(200) == work(0));
+}

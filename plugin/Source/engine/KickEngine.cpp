@@ -19,6 +19,7 @@ KickEngine::KickEngine() {
 bool KickEngine::prepare(double sampleRate, int maxBlock) {
     prepared_ = false;
     state_ = State::Idle;
+    latency_ = 0;
     if (!(sampleRate >= kMinSampleRate && sampleRate <= kMaxSampleRate)) return false; // NaN too
     const int block = std::max(1, maxBlock);
     voice_.prepare(sampleRate, block, dsp::RenderQuality::Live);
@@ -133,6 +134,8 @@ void KickEngine::processBlock(float* mono, std::size_t numSamples, const float* 
     for (std::size_t i = 0; i < count; ++i) {
         render(mono + pos, notes_[i].offset - pos);
         pos = notes_[i].offset;
+        // Of notes on one sample only the last is heard: the voice drops a kick that never sounded.
+        if (i + 1 < count && notes_[i + 1].offset == pos) continue;
         startNote(notes_[i]);
     }
     render(mono + pos, numSamples - pos);

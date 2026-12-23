@@ -56,6 +56,7 @@ public:
     bool prepare(double sampleRate, int maxBlock);
     /// Hands over internal parameters, macros and curves; taken at the start of the next block.
     void publish(const EngineSnapshot& snapshot) { handoff_.publish(snapshot); }
+    /// The limiter's; 0 before the first prepare() and after a failed one.
     [[nodiscard]] int latencySamples() const noexcept { return latency_; }
 
     /// Writes numSamples samples to mono. hostValues: hostParams().size() plain values in that order.

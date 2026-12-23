@@ -81,6 +81,34 @@ void checkGlue() {
         throw std::runtime_error("the default kick depends on whether the host has a tempo");
 }
 
+/// Bypass is silent and drops the kick, and the latency follows prepareToPlay, also when it fails.
+void checkBypassAndLatency() {
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
+    processor.setRateAndBufferSizeDetails(kSampleRate, kBlock);
+    processor.prepareToPlay(kSampleRate, kBlock);
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    auto run = [&](bool bypassed, bool note) {
+        juce::MidiBuffer midi;
+        if (note) midi.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), 0);
+        for (int ch = 0; ch < 2; ++ch) juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 0.5f, kBlock);
+        if (bypassed) processor.processBlockBypassed(buffer, midi);
+        else processor.processBlock(buffer, midi);
+        return buffer.getMagnitude(0, kBlock);
+    };
+    run(false, true);
+    if (!(run(false, false) > 0.1f)) throw std::runtime_error("no kick to bypass");
+    if (run(true, true) > 0.0f) throw std::runtime_error("a bypassed block is not silent");
+    for (int i = 0; i < 4; ++i)
+        if (run(false, false) > 0.0f) throw std::runtime_error("a kick resumes after bypass");
+    run(false, true);
+    if (!(run(false, false) > 0.1f)) throw std::runtime_error("no kick after bypass");
+
+    if (processor.getLatencySamples() <= 0) throw std::runtime_error("no latency reported");
+    processor.prepareToPlay(8000.0, kBlock);
+    if (processor.getLatencySamples() != 0) throw std::runtime_error("a failed prepare leaves the old latency reported");
+}
+
 juce::var object(std::initializer_list<std::pair<const char*, juce::var>> fields) {
     auto* o = new juce::DynamicObject();
     for (const auto& [key, value] : fields) o->setProperty(key, value);
@@ -89,6 +117,7 @@ juce::var object(std::initializer_list<std::pair<const char*, juce::var>> fields
 
 int runParams() {
     checkGlue();
+    checkBypassAndLatency();
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
     processor.setRateAndBufferSizeDetails(kSampleRate, kBlock);
