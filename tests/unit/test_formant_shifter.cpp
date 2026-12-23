@@ -14,9 +14,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace km::test;
@@ -36,6 +38,7 @@ constexpr float kSilentBelow = 1e-8f;
 constexpr double kDcDrift = 1e-4;
 constexpr float kClickRatio = 1.5f, kConvergeError = 1e-3f;
 constexpr double kConvergeSeconds = 0.25;
+constexpr double kLevelToleranceDb = 2.0;
 constexpr double kMaxLatencySeconds = 0.0107;
 constexpr int kMaxLatencyAt192k = 2048;
 
@@ -400,6 +403,7 @@ TEST_CASE("FormantShifter: nothing before the onset", "[formant]") {
                     const std::size_t first = onset + r.latency;
                     INFO("sr " << sr << " onset " << onset << " shift " << st);
                     CHECK(peakIn(r.y, 0, first) == 0.0f);
+                    CHECK(allFinite(r.y));
                     CHECK(processesVowel(sr, st));
                 }
             }
@@ -641,7 +645,8 @@ TEST_CASE("FormantShifter: shift and mix steps do not click", "[formant]") {
         Change from, to;
     };
     for (const Step s : {Step{{0, 0.0f, 1.0f}, {0, 7.0f, 1.0f}}, Step{{0, 7.0f, 1.0f}, {0, -12.0f, 1.0f}},
-                         Step{{0, 7.0f, 0.0f}, {0, 7.0f, 1.0f}}, Step{{0, 7.0f, 1.0f}, {0, 7.0f, 0.0f}}}) {
+                         Step{{0, 7.0f, 0.0f}, {0, 7.0f, 1.0f}}, Step{{0, 7.0f, 1.0f}, {0, 7.0f, 0.0f}},
+                         Step{{0, 7.0f, 1.0f}, {0, 0.0f, 1.0f}}}) {
         const auto g = glide<FormantShifter>(sr, x, s.from, s.to, kConvergeSeconds);
         INFO("shift " << s.from.shift << " to " << s.to.shift << ", mix " << s.from.mix << " to " << s.to.mix << ": step "
                       << g.step << " settled " << g.settled << " error " << g.error << " change " << g.change);
@@ -734,4 +739,116 @@ TEST_CASE("FormantShifter: no allocation after prepare", "[formant][rt]") {
     CHECK(audioThreadAllocations() == before);
     const auto y = sawVowelA(110.0, sr, samples(0.2, sr)).render();
     CHECK(processed(y, run(sr, 7.0f, y)));
+}
+
+// ---- gaps the evaluation found ----
+
+TEST_CASE("FormantShifter: huge input samples do not latch", "[formant]") {
+    // A float above 2^126 has no normal reciprocal: a level taken as 1 / peak flushes to 0.
+    const double sr = 48000.0;
+    const std::size_t at = samples(0.1, sr) + 7, again = samples(2.0, sr);
+    const auto x = sawVowelA(110.0, sr, samples(2.5, sr)).render();
+    for (const float mix : {1.0f, 0.5f}) {
+        const auto clean = processChunked(*make(sr, 3.0f, mix), x, 128);
+        CHECK(changeDb(x, clean, static_cast<std::size_t>(make(sr, 3.0f)->latency())) > kProcessedChangeDb);
+        for (const Garbage& g : kGarbage) {
+            const auto y = processChunked(*make(sr, 3.0f, mix), withGarbage(x, g, at), 128);
+            float error = 0.0f;
+            for (std::size_t i = again; i < y.size(); ++i) error = worse(error, std::abs(y[i] - clean[i]));
+            INFO(g.name << ", mix " << mix << ": error " << error << " from 1.9 s after it");
+            CHECK(allFinite(y));
+            CHECK(error <= kConvergeError);
+        }
+    }
+    // The bypass copies every finite input, also this one.
+    auto top = x;
+    for (std::size_t i = at; i < top.size(); i += 997) top[i] = i % 2 == 0 ? std::numeric_limits<float>::max() : -1e38f;
+    for (const Change s : {Change{0, 7.0f, 0.0f}, Change{0, 0.0f, 1.0f}}) {
+        auto f = make(sr, s.shift, s.mix);
+        const auto latency = static_cast<std::ptrdiff_t>(f->latency());
+        const auto y = processChunked(*f, top, 128);
+        CHECK(firstBitDifference({y.begin() + latency, y.end()}, {top.begin(), top.end() - latency}) == -1);
+    }
+}
+
+TEST_CASE("FormantShifter: non-finite input around the bypass", "[formant]") {
+    const double sr = 48000.0;
+    const std::size_t c = samples(0.3, sr) + 11;
+    const auto x = sawVowelA(110.0, sr, samples(0.8, sr)).render();
+    const auto poison = poisonAt(x, {c - 2400, c - 700, c - 330, c - 12, c - 1, c, c + 1, c + 13, c + 321, c + 600});
+    // Into the bypass by shift and by mix, and out of it.
+    for (const auto& [from, to] : {std::pair{Change{0, 0.0f, 1.0f}, Change{c, 7.0f, 1.0f}}, {Change{0, 7.0f, 0.0f}, Change{c, 7.0f, 1.0f}},
+                                   {Change{0, 7.0f, 1.0f}, Change{c, 0.0f, 1.0f}}, {Change{0, 7.0f, 1.0f}, Change{c, 7.0f, 0.0f}}}) {
+        INFO("shift " << from.shift << " to " << to.shift << ", mix " << from.mix << " to " << to.mix);
+        const auto a = runAutomated(*make(sr, from.shift, from.mix), poison.bad, {64}, {to});
+        const auto b = runAutomated(*make(sr, from.shift, from.mix), poison.zeroed, {64}, {to});
+        CHECK(allFinite(a));
+        CHECK(firstBitDifference(a, b) == -1);
+    }
+}
+
+TEST_CASE("FormantShifter: reset and prepare forget everything", "[formant]") {
+    // The lengths end inside a hop, a tick and every ring buffer, and the rates change their sizes.
+    const auto forget = [](double rate, std::size_t length, double sr, bool prepareAgain) {
+        const auto x = automated(sr);
+        auto f = make(rate, -5.0f);
+        (void)processChunked(*f, noise(length, 0.7f, 3u), 128);
+        if (prepareAgain) f->prepare(sr, 128);
+        f->setShift(5.0f);
+        f->reset();
+        return firstBitDifference(runAutomated(*make(sr, 5.0f), x.x, {128}, x.changes), runAutomated(*f, x.x, {128}, x.changes));
+    };
+    for (const std::size_t length : {std::size_t{1}, std::size_t{37}, std::size_t{7020}, std::size_t{12345}}) {
+        INFO("after " << length << " samples");
+        CHECK(forget(48000.0, length, 48000.0, false) == -1);
+        CHECK(forget(192000.0, length, 44100.0, true) == -1);
+        CHECK(forget(44100.0, length, 192000.0, true) == -1);
+    }
+}
+
+TEST_CASE("FormantShifter: no allocation on the way into and out of the bypass", "[formant][rt]") {
+    if (!allocCounterActive()) SKIP("the allocation counter is compiled out (sanitizer build)");
+    const double sr = 48000.0;
+    const auto x = sawVowelA(110.0, sr, samples(0.3, sr)).render();
+    auto f = make(sr, 3.0f, 1.0f, 128);
+    const auto latency = static_cast<std::size_t>(f->latency());
+    // Each setting is held until it has settled: the output proves that the block got there.
+    for (const Change s : {Change{0, 0.0f, 1.0f}, Change{0, 5.0f, 1.0f}, Change{0, 5.0f, 0.0f}, Change{0, 5.0f, 1.0f}}) {
+        auto y = x;
+        const long before = audioThreadAllocations();
+        {
+            const AudioThreadScope audio;
+            f->setShift(s.shift);
+            f->setMix(s.mix);
+            for (std::size_t i = 0; i < y.size(); i += 128) f->process(y.data() + i, std::min<std::size_t>(128, y.size() - i));
+        }
+        INFO("to shift " << s.shift << ", mix " << s.mix);
+        CHECK(audioThreadAllocations() == before);
+        const auto tail = static_cast<std::ptrdiff_t>(samples(0.05, sr)), delay = static_cast<std::ptrdiff_t>(latency);
+        const bool bypassed = firstBitDifference({y.end() - tail, y.end()}, {x.end() - tail - delay, x.end() - delay}) == -1;
+        CHECK(bypassed == (s.shift == 0.0f || s.mix == 0.0f));
+    }
+}
+
+TEST_CASE("FormantShifter: the level follows the moved envelope", "[formant]") {
+    // Noise through a one-pole low-pass at 1 kHz. The ideal shifter moves the corner: the plateau
+    // below it keeps its level, the slope above it moves up or down.
+    const double sr = 48000.0, corner = 1000.0;
+    const std::size_t n = samples(4.5, sr);
+    auto source = noiseSource(n, 3u);
+    std::vector<float> x(n);
+    const double g = 1.0 - std::exp(-2.0 * std::numbers::pi * corner / sr);
+    double s = 0.0;
+    for (std::size_t i = 0; i < n; ++i) x[i] = static_cast<float>(0.2 * (s += g * (source[i] - s)));
+    const auto dry = noiseSpectrum(x, samples(0.2, sr), sr);
+    for (const float st : {-12.0f, 12.0f}) {
+        const auto r = run(sr, st, x);
+        const auto wet = noiseSpectrum(r.y, r.latency + samples(0.2, sr), sr);
+        const auto slope = [&](double f) { return -10.0 * std::log10(1.0 + (f / corner) * (f / corner)); };
+        for (const double f : {150.0, 5000.0}) {
+            const double got = wet.levelDb(f, 1.0) - dry.levelDb(f, 1.0), ideal = slope(f / ratio(st)) - slope(f);
+            INFO("shift " << st << " at " << f << " Hz: " << got << " dB, ideal " << ideal << " dB");
+            CHECK(std::abs(got - ideal) <= kLevelToleranceDb);
+        }
+    }
 }

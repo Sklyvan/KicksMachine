@@ -17,8 +17,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
+#include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace km::test;
@@ -41,6 +44,7 @@ constexpr float kSilentBelow = 1e-8f;
 constexpr double kDcError = 1e-3, kDcDrift = 1e-4;
 constexpr float kClickRatio = 1.5f, kConvergeError = 1e-3f;
 constexpr double kConvergeSeconds = 0.5;
+constexpr double kLoneLineDb = -2.5; // -3.8 to -6.5 measured, -1.4 to +1.3 without the RMS bound
 
 constexpr double kSr = 48000.0;
 constexpr double kRates[] = {44100.0, 48000.0, 96000.0, 192000.0};
@@ -431,6 +435,7 @@ TEST_CASE("LiveFormant: unity gain at DC, no drift over 10 s", "[formant][live]"
     for (const float st : {-12.0f, 3.0f, 12.0f}) {
         const auto y = live(kSr, st, flat);
         INFO("shift " << st);
+        CHECK(allFinite(y));
         std::vector<double> means;
         for (std::size_t s = 2; s < 10; ++s) {
             double m = 0.0;
@@ -457,7 +462,8 @@ TEST_CASE("LiveFormant: shift and mix steps do not click", "[formant][live]") {
         Change from, to;
     };
     for (const Step s : {Step{{0, 0.0f, 1.0f}, {0, 7.0f, 1.0f}}, Step{{0, 7.0f, 1.0f}, {0, -12.0f, 1.0f}},
-                         Step{{0, 7.0f, 0.0f}, {0, 7.0f, 1.0f}}, Step{{0, 7.0f, 1.0f}, {0, 7.0f, 0.0f}}}) {
+                         Step{{0, 7.0f, 0.0f}, {0, 7.0f, 1.0f}}, Step{{0, 7.0f, 1.0f}, {0, 7.0f, 0.0f}},
+                         Step{{0, 7.0f, 1.0f}, {0, 0.0f, 1.0f}}}) {
         const auto g = glide<LiveFormant>(kSr, x, s.from, s.to, kConvergeSeconds);
         INFO("shift " << s.from.shift << " to " << s.to.shift << ", mix " << s.from.mix << " to " << s.to.mix << ": step "
                       << g.step << " settled " << g.settled << " error " << g.error << " change " << g.change);
@@ -725,6 +731,217 @@ TEST_CASE("LiveFormant: no block index costs more than 1% of a core", "[formant]
             CHECK(us < kP99BudgetUs);
         } else {
             WARN("debug or instrumented build, report only: " << m.name << " costliest block index " << us << " us");
+        }
+    }
+}
+
+// ---- gaps the evaluation found ----
+
+TEST_CASE("LiveFormant: huge input samples do not latch", "[formant][live]") {
+    // A float above 2^126 has no normal reciprocal: a level taken as 1 / peak flushes to 0.
+    const double sr = 48000.0;
+    const std::size_t at = samples(0.1, sr) + 7, again = samples(2.0, sr);
+    const auto x = sawVowelA(110.0, sr, samples(2.5, sr)).render();
+    for (const float mix : {1.0f, 0.5f}) {
+        const auto clean = processChunked(*make(sr, 3.0f, mix), x, 128);
+        CHECK(changeDb(x, clean, static_cast<std::size_t>(make(sr, 3.0f)->latency())) > kProcessedChangeDb);
+        for (const Garbage& g : kGarbage) {
+            const auto y = processChunked(*make(sr, 3.0f, mix), withGarbage(x, g, at), 128);
+            float error = 0.0f;
+            for (std::size_t i = again; i < y.size(); ++i) error = worse(error, std::abs(y[i] - clean[i]));
+            INFO(g.name << ", mix " << mix << ": error " << error << " from 1.9 s after it");
+            CHECK(allFinite(y));
+            CHECK(error <= kConvergeError);
+        }
+    }
+    // The bypass copies every finite input, also this one.
+    auto top = x;
+    for (std::size_t i = at; i < top.size(); i += 997) top[i] = i % 2 == 0 ? std::numeric_limits<float>::max() : -1e38f;
+    for (const Change s : {Change{0, 7.0f, 0.0f}, Change{0, 0.0f, 1.0f}}) {
+        auto f = make(sr, s.shift, s.mix);
+        const auto latency = static_cast<std::ptrdiff_t>(f->latency());
+        const auto y = processChunked(*f, top, 128);
+        CHECK(firstBitDifference({y.begin() + latency, y.end()}, {top.begin(), top.end() - latency}) == -1);
+    }
+}
+
+TEST_CASE("LiveFormant: non-finite input around the bypass", "[formant][live]") {
+    const double sr = 48000.0;
+    const std::size_t c = samples(0.3, sr) + 11;
+    const auto x = sawVowelA(110.0, sr, samples(0.8, sr)).render();
+    const auto poison = poisonAt(x, {c - 2400, c - 700, c - 330, c - 12, c - 1, c, c + 1, c + 13, c + 321, c + 600});
+    // Into the bypass by shift and by mix, and out of it.
+    for (const auto& [from, to] : {std::pair{Change{0, 0.0f, 1.0f}, Change{c, 7.0f, 1.0f}}, {Change{0, 7.0f, 0.0f}, Change{c, 7.0f, 1.0f}},
+                                   {Change{0, 7.0f, 1.0f}, Change{c, 0.0f, 1.0f}}, {Change{0, 7.0f, 1.0f}, Change{c, 7.0f, 0.0f}}}) {
+        INFO("shift " << from.shift << " to " << to.shift << ", mix " << from.mix << " to " << to.mix);
+        const auto a = runAutomated(*make(sr, from.shift, from.mix), poison.bad, {64}, {to});
+        const auto b = runAutomated(*make(sr, from.shift, from.mix), poison.zeroed, {64}, {to});
+        // The bypass copies its input as it is: it ends with the first tick (12 samples) after c.
+        const bool leaves = from.shift == 0.0f || from.mix == 0.0f;
+        const auto first = static_cast<std::ptrdiff_t>(leaves ? c + 12 : 0);
+        CHECK(allFinite({a.begin() + first, a.end()}));
+        CHECK(firstBitDifference({a.begin() + first, a.end()}, {b.begin() + first, b.end()}) == -1);
+    }
+}
+
+TEST_CASE("LiveFormant: reset and prepare forget everything", "[formant][live]") {
+    // The lengths end inside a hop, a tick and every ring buffer, and the rates change their sizes.
+    const auto forget = [](double rate, std::size_t length, double sr, bool prepareAgain) {
+        const auto x = automated(sr);
+        auto f = make(rate, -5.0f);
+        (void)processChunked(*f, noise(length, 0.7f, 3u), 128);
+        if (prepareAgain) f->prepare(sr, 128);
+        f->setShift(5.0f);
+        f->reset();
+        return firstBitDifference(runAutomated(*make(sr, 5.0f), x.x, {128}, x.changes), runAutomated(*f, x.x, {128}, x.changes));
+    };
+    for (const std::size_t length : {std::size_t{1}, std::size_t{37}, std::size_t{7020}, std::size_t{12345}}) {
+        INFO("after " << length << " samples");
+        CHECK(forget(48000.0, length, 48000.0, false) == -1);
+        CHECK(forget(192000.0, length, 44100.0, true) == -1);
+        CHECK(forget(44100.0, length, 192000.0, true) == -1);
+    }
+}
+
+TEST_CASE("LiveFormant: no allocation on the way into and out of the bypass", "[formant][live][rt]") {
+    if (!allocCounterActive()) SKIP("the allocation counter is compiled out (sanitizer build)");
+    const double sr = 48000.0;
+    const auto x = sawVowelA(110.0, sr, samples(0.3, sr)).render();
+    auto f = make(sr, 3.0f, 1.0f, 128);
+    const auto latency = static_cast<std::size_t>(f->latency());
+    // Each setting is held until it has settled: the output proves that the block got there.
+    for (const Change s : {Change{0, 0.0f, 1.0f}, Change{0, 5.0f, 1.0f}, Change{0, 5.0f, 0.0f}, Change{0, 5.0f, 1.0f}}) {
+        auto y = x;
+        const long before = audioThreadAllocations();
+        {
+            const AudioThreadScope audio;
+            f->setShift(s.shift);
+            f->setMix(s.mix);
+            for (std::size_t i = 0; i < y.size(); i += 128) f->process(y.data() + i, std::min<std::size_t>(128, y.size() - i));
+        }
+        INFO("to shift " << s.shift << ", mix " << s.mix);
+        CHECK(audioThreadAllocations() == before);
+        const auto tail = static_cast<std::ptrdiff_t>(samples(0.05, sr)), delay = static_cast<std::ptrdiff_t>(latency);
+        const bool bypassed = firstBitDifference({y.end() - tail, y.end()}, {x.end() - tail - delay, x.end() - delay}) == -1;
+        CHECK(bypassed == (s.shift == 0.0f || s.mix == 0.0f));
+    }
+}
+
+TEST_CASE("LiveFormant: the shifted path is not late", "[formant][live]") {
+    for (const float st : {-7.0f, 3.0f, 7.0f}) {
+        INFO("shift " << st);
+        // Before the first formant is found nothing is taken out or put back: the input, bit for bit.
+        const auto onset = noise(samples(0.01, kSr), 0.5f, 5u);
+        CHECK(firstBitDifference(onset, live(kSr, st, onset)) == -1);
+        // With formants moving, the noise between them still lines up with the input.
+        const auto x = whisperA(kSr, samples(1.0, kSr)).render();
+        const auto y = live(kSr, st, x);
+        CHECK(processed(x, y));
+        const auto match = [&](int lag) {
+            double sum = 0.0;
+            for (std::size_t i = samples(0.2, kSr); i + 8 < x.size(); ++i)
+                sum += static_cast<double>(x[i]) * y[static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) + lag)];
+            return sum;
+        };
+        for (const int lag : {-3, -2, -1, 1, 2, 3}) {
+            INFO("lag " << lag << ": " << match(lag) << " against " << match(0));
+            CHECK(match(lag) < 0.5 * match(0));
+        }
+    }
+}
+
+TEST_CASE("LiveFormant: a new shift is glided to", "[formant][live]") {
+    // 1 ms after the change the output is still nearer the old setting than the new one is.
+    const std::size_t c = samples(0.6, kSr), end = c + samples(0.001, kSr), n = samples(0.7, kSr);
+    for (const auto& x : {softA55(kSr, n).render(), a110(kSr, n).render()}) {
+        for (const auto& [from, to] : {std::pair{0.0f, 7.0f}, {7.0f, -12.0f}, {-12.0f, 12.0f}, {7.0f, 0.0f}}) {
+            const auto y = runAutomated(*make(kSr, from), x, {64}, {{c, to, 1.0f}});
+            const auto before = live(kSr, from, x), after = live(kSr, to, x);
+            double moved = 0.0, way = 0.0;
+            for (std::size_t i = c; i < end; ++i) {
+                moved += std::pow(static_cast<double>(y[i]) - before[i], 2.0);
+                way += std::pow(static_cast<double>(after[i]) - before[i], 2.0);
+            }
+            INFO("shift " << from << " to " << to << ": " << std::sqrt(moved / way) << " of the way");
+            REQUIRE(way > 0.0);
+            CHECK(std::sqrt(moved / way) < 0.5);
+        }
+    }
+}
+
+TEST_CASE("LiveFormant: as close to the reference at the other rates", "[formant][live]") {
+    for (const double sr : {44100.0, 96000.0, 192000.0}) {
+        const std::size_t n = samples(1.5, sr);
+        for (const auto& s : {Signal{"a_110", a110(sr, n)}, Signal{"i_150", i150(sr, n)}, Signal{"punch_55", punch55(sr, n)},
+                              Signal{"pulse_80", pulse80(sr, n)}, Signal{"noise_900_2400", noise900x2400(sr, n)}}) {
+            const auto x = s.fixture.render();
+            for (const float st : {3.0f, -4.0f}) {
+                const auto ref = reference(x, sr, st);
+                const auto y = live(sr, st, x);
+                REQUIRE(allFinite(y));
+                const double got = bandEnvelopeDistanceDb(y, ref, sr), dry = bandEnvelopeDistanceDb(x, ref, sr);
+                INFO(s.name << " at " << sr << " Hz, shift " << st << ": live " << got << " dB, dry " << dry << " dB");
+                CHECK(got < kFrozenEnvelopeDistanceDb);
+                CHECK(got < dry);
+            }
+        }
+    }
+}
+
+// Each of the three gain bounds of D-504 on a signal where it acts alone: without it the row fails.
+
+TEST_CASE("LiveFormant: the peak bound stops a tone that jumps to the moved formant", "[formant][live]") {
+    // 700 and 1400 Hz in turns of 0.1 s with a little noise: the restore bell meets a tone the cancel
+    // bell no longer takes out. 1.9x with the bound, 4.4x without.
+    const std::size_t n = samples(0.6, kSr), turn = samples(0.1, kSr);
+    const auto hiss = noiseSource(n, 4u);
+    std::vector<float> x(n);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        phase += 2.0 * std::numbers::pi * ((i / turn) % 2 == 0 ? 700.0 : 1400.0) / kSr;
+        x[i] = static_cast<float>(0.4 * std::sin(phase) + 0.02 * hiss[i]);
+    }
+    const auto y = live(kSr, 12.0f, x);
+    INFO("peak " << peakAbs(y) << " for input " << peakAbs(x));
+    CHECK(peakAbs(y) <= kPeakGain * peakAbs(x));
+    CHECK(processed(x, y));
+}
+
+TEST_CASE("LiveFormant: the RMS bound holds a line at the moved formant down", "[formant][live]") {
+    // Sparse pulses through a formant: high peaks, little power. A steady line where that formant
+    // moves to may come back with the power of what was taken out, not with its peaks.
+    for (const double rate : {40.0, 60.0, 80.0}) {
+        for (const float st : {7.0f, 12.0f}) {
+            const std::size_t n = samples(1.5, kSr), period = samples(1.0 / rate, kSr);
+            const double hz = 1500.0 * ratio(st);
+            std::vector<double> pulses(n, 0.0);
+            for (std::size_t i = 0; i < n; i += period) pulses[i] = 1.0;
+            auto x = makeFixture(std::move(pulses), {{1500.0, 24.0, 6.0}}, kSr).render();
+            for (std::size_t i = 0; i < n; ++i)
+                x[i] += static_cast<float>(0.05 * std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / kSr));
+            const auto y = live(kSr, st, x);
+            const std::size_t from = samples(0.5, kSr), count = period * (40000 / period);
+            const double db = 20.0 * std::log10(toneMagnitude(y, from, count, hz, kSr) / toneMagnitude(x, from, count, hz, kSr));
+            INFO(rate << " Hz pulses, shift " << st << ": the line at " << hz << " Hz changes by " << db << " dB");
+            CHECK(db <= kLoneLineDb);
+            CHECK(processed(x, y));
+        }
+    }
+}
+
+TEST_CASE("LiveFormant: no bell takes out more than 24 dB", "[formant][live]") {
+    for (const double hz : {700.0, 1500.0}) {
+        for (const double gainDb : {40.0, 50.0}) {
+            const auto x = makeFixture(noiseSource(samples(4.5, kSr), 3u), {{hz, gainDb, 10.0}}, kSr).render();
+            const auto dry = noiseSpectrum(x, samples(0.2, kSr), kSr);
+            for (const float st : {-7.0f, 7.0f}) {
+                const auto y = live(kSr, st, x);
+                const auto wet = noiseSpectrum(y, samples(0.2, kSr), kSr);
+                const double db = wet.levelDb(hz, 0.05) - dry.levelDb(hz, 0.05);
+                INFO(gainDb << " dB formant at " << hz << " Hz, shift " << st << ": " << db << " dB there");
+                CHECK(db >= -24.0);
+                CHECK(db <= -10.0); // and it does take the formant out
+            }
         }
     }
 }

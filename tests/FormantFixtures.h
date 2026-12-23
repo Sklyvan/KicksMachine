@@ -26,6 +26,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <vector>
@@ -633,16 +634,21 @@ inline double changeDb(const std::vector<float>& x, const std::vector<float>& y,
 /// than this.
 inline constexpr double kProcessedChangeDb = -40.0;
 
+// std::max drops a NaN, and a bound checked against the result would pass. These readings are NaN
+// when a sample is, so that every comparison with them fails.
+
+/// The larger of a and b, NaN when one of them is NaN.
+inline float worse(float a, float b) { return std::isnan(a) || std::isnan(b) ? kNaN : std::max(a, b); }
+
 inline float peakIn(const std::vector<float>& x, std::size_t from, std::size_t to) {
     float p = 0.0f;
-    for (std::size_t i = from; i < to && i < x.size(); ++i) p = std::max(p, std::abs(x[i]));
+    for (std::size_t i = from; i < to && i < x.size(); ++i) p = worse(p, std::abs(x[i]));
     return p;
 }
 
 inline float maxStep(const std::vector<float>& x, std::size_t from, std::size_t to) {
     float p = 0.0f;
-    for (std::size_t i = std::max<std::size_t>(from, 1); i < to && i < x.size(); ++i)
-        p = std::max(p, std::abs(x[i] - x[i - 1]));
+    for (std::size_t i = std::max<std::size_t>(from, 1); i < to && i < x.size(); ++i) p = worse(p, std::abs(x[i] - x[i - 1]));
     return p;
 }
 
@@ -723,6 +729,43 @@ inline std::vector<float> levelSteps(std::vector<float> x, std::size_t segment) 
     return x;
 }
 
+/// `x` with NaN, +Inf and -Inf in turn at the given samples, and the same with zeros there.
+struct Poisoned {
+    std::vector<float> bad, zeroed;
+};
+inline Poisoned poisonAt(const std::vector<float>& x, const std::vector<std::size_t>& at) {
+    Poisoned p{x, x};
+    for (std::size_t k = 0; k < at.size(); ++k) {
+        p.bad[at[k]] = k % 3 == 0 ? kNaN : k % 3 == 1 ? kInf : -kInf;
+        p.zeroed[at[k]] = 0.0f;
+    }
+    return p;
+}
+
+/// One garbage input: a sample (or a burst of alternating sign) that a float can hold, or cannot.
+struct Garbage {
+    const char* name;
+    float value;
+    std::size_t count;
+};
+/// Around 2^126 the reciprocal of a float stops being a normal number and a flush makes it 0.
+inline constexpr Garbage kGarbage[] = {{"1e12", 1e12f, 1},
+                                       {"8.4e37", 8.4e37f, 1},
+                                       {"8.6e37", 8.6e37f, 1},
+                                       {"1e38", 1e38f, 1},
+                                       {"largest float", std::numeric_limits<float>::max(), 1},
+                                       {"lowest float", -std::numeric_limits<float>::max(), 1},
+                                       {"Inf", kInf, 1},
+                                       {"-Inf", -kInf, 1},
+                                       {"NaN", kNaN, 1},
+                                       {"burst of 8.4e37", 8.4e37f, 2000},
+                                       {"burst of the largest float", std::numeric_limits<float>::max(), 2000}};
+
+inline std::vector<float> withGarbage(std::vector<float> x, const Garbage& g, std::size_t at) {
+    for (std::size_t i = 0; i < g.count; ++i) x[at + i] = (i / 300) % 2 == 0 ? g.value : -g.value;
+    return x;
+}
+
 struct GlideReading {
     float step;    // largest sample-to-sample step in the 100 ms after the change
     float settled; // the larger settled step, before the change and at the target
@@ -731,7 +774,7 @@ struct GlideReading {
 };
 
 /// Runs `from`, switches to `to` at 0.5 s, and compares with instances that held each setting all
-/// along.
+/// along. A NaN or Inf anywhere in the three outputs makes every reading NaN.
 template <class Block> GlideReading glide(double sr, const std::vector<float>& x, Change from, Change to, double converge) {
     const std::size_t c = samples(0.5, sr);
     to.at = c;
@@ -742,9 +785,10 @@ template <class Block> GlideReading glide(double sr, const std::vector<float>& x
     auto t = makeBlock<Block>(sr, to.shift, to.mix);
     const auto target = runAutomated(*t, x, {64});
     const std::size_t end = c + samples(0.1, sr) + static_cast<std::size_t>(a->latency());
-    GlideReading r{maxStep(y, c, end), std::max(maxStep(y, c - samples(0.1, sr), c), maxStep(target, c, end)), 0.0f, 0.0f};
-    for (std::size_t i = c + samples(converge, sr); i < y.size(); ++i) r.error = std::max(r.error, std::abs(y[i] - target[i]));
-    for (std::size_t i = c; i < y.size(); ++i) r.change = std::max(r.change, std::abs(before[i] - target[i]));
+    if (!allFinite(y) || !allFinite(before) || !allFinite(target)) return {kNaN, kNaN, kNaN, kNaN};
+    GlideReading r{maxStep(y, c, end), worse(maxStep(y, c - samples(0.1, sr), c), maxStep(target, c, end)), 0.0f, 0.0f};
+    for (std::size_t i = c + samples(converge, sr); i < y.size(); ++i) r.error = worse(r.error, std::abs(y[i] - target[i]));
+    for (std::size_t i = c; i < y.size(); ++i) r.change = worse(r.change, std::abs(before[i] - target[i]));
     return r;
 }
 
