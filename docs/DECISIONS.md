@@ -2418,6 +2418,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-523 The binary check runs from ctest (P5-PRV-001)
 - **Decision:** `no_network_binaries` runs `scripts/check_no_network.py --binary` on the VST3, the Standalone and the probe in every plugin build, next to `plugin_probe` (D-464).
 
+## D-524 Three limits of the load latch are accepted (P5-PRE-001)
+- **Decision:** (1) the glue reads the host values just before `PresetLoader::processBlock()`; when all writes of one load and the start of the next fall between that read and the call, the older values pass for automation and the next note can play a mix. (2) In a block that starts during a handover, note-ons past 256 are left out without being counted in `droppedNoteOns()`. (3) A knob that is back at its value from before the load, with no block since `hostValuesWritten()`, plays the preset's value for one more block.
+- **Why:** (1) needs two complete loads within the microseconds between two lines of the audio callback, and one kick is affected. Closing it needs the host values read inside the loader. (2) is a diagnostic, (3) lasts one block. The change proposed in D-520 removes all three.
+- **Not accepted, fixed:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader now records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
+
+## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
+- **Decision:** `setStateInformation()` sets the host parameters only, as before. The preset that is loaded stays, with its internal parameters and macros.
+- **Why:** hosts restore states for undo in a running session, where the mapping must stay. In a reopened set no preset is loaded, so the internal parameters and macros are the defaults and the kick does not sound as it was saved, until P5-PLG-004 stores them.
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

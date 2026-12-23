@@ -80,6 +80,7 @@ private:
     /// drop counter decide first.
     static constexpr std::size_t kMaxEvents = 2 * km::engine::KickEngine::kMaxNoteOnsPerBlock;
 
+    // Declaration order matters: what the engine uses goes above it, what uses the engine below it.
     km::engine::KickEngine engine_;
     km::engine::PresetLoader loader_{engine_};
     km::engine::Session session_{catalogue()};
