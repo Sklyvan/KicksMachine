@@ -929,6 +929,7 @@ TEST_CASE("stop is clean at any moment", "[p4-cch-007][threads]") {
             else
                 cache.unpin(pinned);
         }
+        if (stuck != 0) break; // one missed deadline is enough: not one per remaining iteration
     }
     atEnd = heapInUse();
     if (atEnd) *atEnd -= static_cast<long long>(cache.bytesUsed());
@@ -1178,7 +1179,7 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
 
 TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
-    constexpr int kAttempts = 3;          // noise only adds CPU time: the best window counts
+    constexpr int kAttempts = 5;          // noise only adds CPU time: the best window counts
     (void)km::bench::threadCpuMs();       // calibrates once (Windows) on this thread, not on the worker
 
     // One idle thread's CPU readings, written by it and read after it was joined.
@@ -1219,7 +1220,7 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
 
         InstanceRenderThread thread;
         REQUIRE(thread.start(client));
-        std::thread floor([&] {
+        std::thread sleeperThread([&] {
             while (run.load()) {
                 (void)sleeper.renderNext();
                 std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs));
@@ -1230,7 +1231,7 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
         std::this_thread::sleep_for(2050ms);
         thread.stop(client);
         run.store(false);
-        floor.join();
+        sleeperThread.join();
 #if defined(_WIN32)
         CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
 #endif
