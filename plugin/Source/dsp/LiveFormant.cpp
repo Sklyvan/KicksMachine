@@ -13,11 +13,11 @@ namespace km::dsp {
 
 namespace {
 
-constexpr double kAnalysisHz = 9600.0;
+constexpr double kAnalysisHz = 8500.0;
 constexpr int kTapsPerPhase = 16;
 constexpr double kCutoff = 0.46, kGridTop = 0.44; // of the decimated rate
 constexpr double kWindowSeconds = 0.040, kWindowFallSeconds = 0.005;
-constexpr double kLagWindowHz = 60.0;
+constexpr double kLagWindowHz = 20.0;
 constexpr double kNoiseFloor = 1e-4;        // white-noise correction, -40 dB
 constexpr float kTonalDb = 30.0f, kTonalFadeDb = 6.0f; // prediction gain above which formants fade out
 constexpr double kDampPitch = 40.0; // bell fit, in units of one grid point's weight
@@ -30,7 +30,7 @@ constexpr float kSilence = 1e-9f;           // frame peak below this: no formant
 constexpr float kMaxInput = 1e18f;          // keeps every product finite
 constexpr double kGridLowHz = 100.0;
 constexpr float kFadeInPitch = 7.4f, kFadeInOctaves = 0.6f; // no formant at 169 Hz, full from 256 Hz
-constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 24.0f;
+constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 30.0f;
 constexpr float kMinLogQ = 0.0f, kMaxLogQ = 3.6f;
 constexpr float kMatchOctaves = 0.42f;
 constexpr double kShiftGlideSeconds = 0.008, kMixGlideSeconds = 0.004, kFadeSeconds = 0.015;
