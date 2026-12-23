@@ -1596,3 +1596,24 @@ TEST_CASE("sample rates that share a key word render the same bits", "[p4-cch-00
         CHECK_FALSE(*productKey(v, requestFor(48000.0)) == *productKey(v, requestFor(48000.001)));
     }
 }
+
+TEST_CASE("a rate just outside the bounds is refused although it shares a key word", "[p4-cch-001][cachekey][product]") {
+    // D-495: the D-257 bounds check the raw rate. A refused render leaves nothing to store under the shared key.
+    struct Edge {
+        double outside, bound;
+    };
+    constexpr std::array<Edge, 2> kEdges{{{44099.9996, 44100.0}, {384000.0004, 384000.0}}};
+    const auto* e = km::test::findEntry("all_layers_default");
+    REQUIRE(e != nullptr);
+    REQUIRE(e->load.ok);
+    for (const Edge& edge : kEdges) {
+        INFO("rate " << std::to_string(edge.outside));
+        CHECK(*productKey(e->effective, requestFor(edge.outside)) == *productKey(e->effective, requestFor(edge.bound)));
+        ReferenceRenderer renderer;
+        std::vector<float> out(16, 1.0f);
+        CHECK_FALSE(renderer.render(e->effective, requestFor(edge.outside), out));
+        CHECK(out.empty());
+        CHECK(renderer.render(e->effective, requestFor(edge.bound), out));
+        CHECK_FALSE(out.empty());
+    }
+}

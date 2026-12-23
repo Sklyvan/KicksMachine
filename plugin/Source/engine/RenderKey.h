@@ -61,7 +61,7 @@ struct RenderKey {
 /// share a key always render bit-identically (D-069, as quantiseBpm and bpmKeyWord do for the tempo).
 inline constexpr double kSampleRateResolution = 1000.0;
 
-/// Integer key word for a sample rate (mHz).
+/// Integer key word for a sample rate (mHz). Finite rates only: the renderer refuses the others.
 inline std::int64_t sampleRateKeyWord(double sampleRate) noexcept KM_REALTIME {
     return std::llround(sampleRate * kSampleRateResolution);
 }
