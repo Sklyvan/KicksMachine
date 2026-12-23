@@ -252,7 +252,8 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
   - Separately, the phaser's near-5 Hz resonance is a P3 phaser defect worth fixing at its cause (a steeper loop high-pass or a high-pass at its output), whatever is chosen above.
 - **Flag that hides it:** none; the fast cases "every corpus entry ... no DC after 100 ms", "the live voice path keeps the invariants", "other requests keep the invariants" and the fuzz case stay red on DC only (every other invariant passes).
 
-## OPEN P4-ENG-001 (two golden files wait for the evaluator, KM_DSP_VERSION 7)
+## RESOLVED P4-ENG-001 (two golden files waited for the evaluator, KM_DSP_VERSION 7)
+- **Resolved 2026-12-23:** the evaluator regenerated both files (D-448, D-450); the four tests and the version gate below pass. The rest of this entry is the record of why they failed.
 - **What fails until then, after the merge of main 8d2e076:** ctest fast, exactly 4 of 815, and the version gate:
 
 | Test or gate | File | Reason |
@@ -330,6 +331,18 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **What:** `every parameter that changes the render changes the key, and a parameter outside the key changes neither` (`tests/unit/test_render_key_coverage.cpp`) took 587 s in the Linux Debug job against `ctest --timeout 600`. It grows with every new parameter.
 - **Done for now:** its own ctest `TIMEOUT` of 1200 s (`tests/CMakeLists.txt`). No assertion changed.
 - **To do (test-engineer):** split it into several test cases (by parameter group, keeping the check that every parameter is covered exactly once), then remove the override.
+
+## NOTE P3-DSP-012, P3-DSP-013 (formant shift on driven kicks, for the feature that wires the blocks in)
+- **What is weak:** both blocks shift vowels, pulse trains and noise as specified, but do little on a kick. A single sweeping tone cannot be told from a moving formant, and shifting it gave up to 27x the input level, so both blocks hold back while the pitch falls fast (D-504, D-508). BRIEF 6.1 names the color punch as a user.
+- **Before wiring:** listen to a color punch with the shift placed after the distortion (`docs/LISTENING_TODO.md`). If it is too weak, a control input with the voice's known pitch envelope would let the block separate tone from formant; that is a new API, not a threshold change.
+- **Budget for the wiring:** the reference costs 22 ms for 2 s of sustained sound at 48 kHz, not the 7 ms of the gated kick, and twice that with a second instance on the gated style's second reverb. Its latency (512 samples at 48 kHz) must go into the layer alignment.
+- **Note-on:** the voice must call `reset()` on the formant block at every note-on, with an acceptance row "the same note after different histories is bit-identical". If the block is ever placed where it is not reset per note, the slot order must be fixed first (D-509). Without the reset the live analysis of an onset depends on inaudible residue of the previous hit around its -180 dBFS gate, and on which slots the tracks took after a pause (D-509).
+- **Broken input:** after input near the largest float the reference puts out up to the largest float and rings for up to 1.7 s, so the next stage needs a guard or the block a `reset()`. In bypass `LiveFormant` passes NaN and Inf through, while `FormantShifter` counts them as 0 at every setting.
+- **Judge the wiring feature on the color punch:** its acceptance has to include the color punch of BRIEF 6.1, measured and by listening, not only vowels and noise. On a driven fast sweep both blocks have little effect, and Live ends up to 2.18 dB farther from the reference than the dry signal does (hard kick with vowel bells, +4 semitones). A gate that only asks for "no harm" would pass a block that is not heard.
+
+## NOTE P3-DSP-013 (the raw worst-block timing row fails on a busy machine)
+- "LiveFormant: p99 per 128-sample block under 1% of a core" (label `perf`) also bounds the raw worst block at 53.3 us. On a shared virtual machine that figure is scheduler time: 52 to 370 us, in runs where the costliest block index, minimum of 5 repetitions, took 6.6 to 7.9 us and p99 10 to 16.4 us.
+- The limit is unchanged (rule 8). "costliest block index" is an added, tighter row that filters interruptions. Decided in D-509: with `KM_BENCH_REPORT_ONLY=1` the raw row prints its reading; without it the row still gates, so set the variable where the machine is not the reference machine.
 
 ## OPEN P5-PRE-001 must add a probe case for the host tempo (evaluation of PR #71, G4)
 - **What:** the plugin glue could read the host tempo and not pass it on, and every check would stay green. The default kick does not depend on the tempo, the tempo-synced modes are not host parameters, and the glue cannot load a preset yet, so nothing audible shows it. The engine side is covered (`test_engine_midi.cpp`).

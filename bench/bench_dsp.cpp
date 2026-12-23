@@ -11,6 +11,7 @@
 #include "dsp/DrawnCurve.h"
 #include "dsp/Envelope.h"
 #include "dsp/FastMath.h"
+#include "dsp/FormantShifter.h"
 #include "dsp/Loudness.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
@@ -665,8 +666,8 @@ static void BM_EngineNoteOnMiss(benchmark::State& state) {
 BENCHMARK(BM_EngineNoteOnMiss)->Arg(0)->Arg(1)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 static void BM_EnginePrepare(benchmark::State& state) {
-    km::engine::KickEngine engine;
-    for (auto _ : state) benchmark::DoNotOptimize(engine.prepare(static_cast<double>(state.range(0)), 512));
+    const auto engine = std::make_unique<km::engine::KickEngine>(); // 0.9 MB: too close to a 1 MB stack
+    for (auto _ : state) benchmark::DoNotOptimize(engine->prepare(static_cast<double>(state.range(0)), 512));
 }
 BENCHMARK(BM_EnginePrepare)->Arg(48000)->Arg(192000)->Unit(benchmark::kMillisecond);
 
@@ -1888,6 +1889,109 @@ static void BM_Phaser(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_Phaser)->Arg(6)->Arg(12)->Arg(16);
+
+// P3-DSP-013 live formant approximation (D-505). Arg 0: 0 = steady vowel saw (110 Hz, formants at
+// 700, 1220 and 2600 Hz) at +3 st, 1 = kick retriggered every 0.4 s (the cheapest path: mostly one
+// envelope peak, or silence, so the bell fit is small), 2 = the vowel saw with a shift change on every
+// block, 3 = noise with formants at 350, 800, 1700 and 3000 Hz (four peaks to fit in every frame, the
+// most expensive path). Arg 1: sample rate; the budget of 1 percent of one core holds at
+// 48 kHz, higher rates are reported only (within_budget is not set). Thread CPU time per
+// 128-sample block, 4000 blocks per iteration. Own includes, one self-contained section.
+#include "dsp/LiveFormant.h"
+#include "dsp/RbjBiquad.h"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace {
+
+std::vector<float> liveFormantInput(int mode, double sr) {
+    const bool kick = mode == 1, hiss = mode == 3;
+    unsigned seed = 9u;
+    const auto n = static_cast<std::size_t>(2.0 * sr), period = static_cast<std::size_t>(0.4 * sr);
+    std::vector<double> x(n, 0.0);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (kick) {
+            const double t = static_cast<double>(i % period) / sr;
+            if (i % period == 0) phase = std::numbers::pi / 2.0;
+            const double level = t < 0.35 ? (std::exp(-t / 0.08) - std::exp(-0.35 / 0.08)) / (1.0 - std::exp(-0.35 / 0.08)) : 0.0;
+            x[i] = 0.8 * level * std::tanh(4.0 * std::sin(phase));
+            phase += 2.0 * std::numbers::pi * 200.0 * std::pow(0.25, std::min(t / 0.2, 1.0)) / sr;
+        } else if (hiss) {
+            seed = seed * 1664525u + 1013904223u;
+            x[i] = static_cast<double>(seed >> 8) / 8388608.0 - 1.0;
+        } else {
+            for (int k = 1; k * 110.0 < 12000.0; ++k)
+                x[i] += std::sin(2.0 * std::numbers::pi * std::fmod(110.0 * k * static_cast<double>(i) / sr, 1.0)) / k;
+        }
+    }
+    if (!kick) {
+        using Bells = std::vector<std::pair<double, double>>;
+        for (const auto& [hz, gainDb] : hiss ? Bells{{350.0, 18.0}, {800.0, 18.0}, {1700.0, 16.0}, {3000.0, 16.0}}
+                                             : Bells{{700.0, 18.0}, {1220.0, 14.0}, {2600.0, 10.0}}) {
+            const auto c = km::dsp::rbjCoefs(km::dsp::RbjType::Peak, sr, hz, gainDb, 6.0);
+            double s1 = 0.0, s2 = 0.0;
+            for (double& v : x) {
+                const double y = c.b0 * v + s1;
+                s1 = c.b1 * v - c.a1 * y + s2;
+                s2 = c.b2 * v - c.a2 * y;
+                v = y;
+            }
+        }
+    }
+    double peak = 0.0;
+    for (const double v : x) peak = std::max(peak, std::abs(v));
+    std::vector<float> out(n);
+    for (std::size_t i = 0; i < n; ++i) out[i] = static_cast<float>(0.5 * x[i] / peak);
+    return out;
+}
+
+} // namespace
+
+static void BM_LiveFormant(benchmark::State& state) {
+    constexpr double kBudgetUs = 26.67; // 1% of one core at 48 kHz / 128
+    constexpr std::size_t kBlocks = 4000, kBlock = 128;
+    const auto mode = state.range(0);
+    const auto sr = static_cast<double>(state.range(1));
+    const auto in = liveFormantInput(static_cast<int>(mode), sr);
+    std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(kBlocks * 8);
+    for (auto _ : state) {
+        km::dsp::LiveFormant f;
+        f.prepare(sr, static_cast<int>(kBlock));
+        f.setShift(3.0f);
+        f.reset();
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            const std::size_t from = (b * kBlock) % (in.size() - kBlock);
+            std::copy_n(in.data() + from, kBlock, buf.data());
+            const double t0 = km::bench::threadCpuMs();
+            if (mode == 2) f.setShift(b % 2 == 0 ? 3.0f : -4.0f);
+            f.process(buf.data(), kBlock);
+            us.push_back((km::bench::threadCpuMs() - t0) * 1e3);
+            benchmark::DoNotOptimize(buf.data());
+        }
+        state.counters["heap_bytes"] = static_cast<double>(f.heapBytes());
+    }
+    std::sort(us.begin(), us.end());
+    const auto at = [&](double q) { return us[static_cast<std::size_t>(q * static_cast<double>(us.size() - 1))]; };
+    state.counters["p50_us"] = at(0.50);
+    state.counters["p99_us"] = at(0.99);
+    state.counters["max_us"] = us.back();
+    if (sr == 48000.0) {
+        state.counters["budget_us"] = kBudgetUs;
+        state.counters["within_budget"] = at(0.99) < kBudgetUs ? 1.0 : 0.0;
+    }
+    state.SetItemsProcessed(static_cast<int64_t>(us.size() * kBlock));
+}
+BENCHMARK(BM_LiveFormant)
+    ->ArgsProduct({{0, 1, 2, 3}, {48000}})
+    ->Args({0, 96000})
+    ->Args({0, 192000})
+    ->Iterations(2)
+    ->Unit(benchmark::kMillisecond);
 
 // Args: resonators, path.
 static void BM_ResonatorBank(benchmark::State& state) {
@@ -3226,6 +3330,116 @@ static void BM_SpscPushPop(benchmark::State& state) {
     if (wrong > 0) state.SkipWithError("an item came out wrong");
 }
 BENCHMARK(BM_SpscPushPop);
+
+// ---------------------------------------------------------------------------------------------
+// P3-DSP-012 reference formant shifter (D-502): its share of the 150 ms reference render of a 2 s
+// kick is 15 ms of thread CPU at 48 kHz (mono, shift +3, mix 1, 128-sample blocks, median of 5
+// renders). The kick is silent after 0.35 s and silence skips most of the work, so the gate covers a
+// typical render, not the worst one: sustained_cpu_ms (a saw over the full 2 s) and bypass_cpu_ms
+// (the kick at shift 0) are reported without a gate. The 192 kHz row has no gate at all.
+namespace formant_bench {
+
+/// Kick-like burst of the acceptance tests (tests/FormantFixtures.h kick_like): sweep 200 to 50 Hz
+/// in 0.2 s, tanh drive 4, exponential decay to an exact zero at 0.35 s, peak 0.8.
+std::vector<float> kickLike(double sr, std::size_t n) {
+    std::vector<float> x(n, 0.0f);
+    const double tau = 0.08, length = 0.35, floor = std::exp(-length / tau);
+    double phase = std::numbers::pi / 2.0;
+    for (std::size_t i = 0; i < std::min(n, static_cast<std::size_t>(length * sr)); ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double env = std::max(0.0, (std::exp(-t / tau) - floor) / (1.0 - floor));
+        x[i] = static_cast<float>(0.8 * env * std::tanh(4.0 * std::sin(phase)) / std::tanh(4.0));
+        phase += 2.0 * std::numbers::pi * 200.0 * std::pow(0.25, std::min(t / 0.2, 1.0)) / sr;
+    }
+    return x;
+}
+
+/// A plain 110 Hz saw at peak 0.5 without a pause: every frame is analysed and warped.
+std::vector<float> sustainedSaw(double sr, std::size_t n) {
+    std::vector<float> x(n);
+    for (std::size_t i = 0; i < n; ++i) x[i] = static_cast<float>(std::fmod(static_cast<double>(i) * 110.0 / sr, 1.0) - 0.5);
+    return x;
+}
+
+/// Thread CPU of one render of `in` in 128-sample blocks.
+double renderMs(km::dsp::FormantShifter& f, const std::vector<float>& in) {
+    auto buf = in;
+    f.reset();
+    const double t0 = km::bench::threadCpuMs();
+    for (std::size_t pos = 0; pos < buf.size(); pos += 128) f.process(buf.data() + pos, std::min<std::size_t>(128, buf.size() - pos));
+    const double ms = km::bench::threadCpuMs() - t0;
+    benchmark::DoNotOptimize(buf.data());
+    return ms;
+}
+
+double medianOf(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return v[v.size() / 2];
+}
+
+} // namespace formant_bench
+
+static void BM_FormantShifter2s(benchmark::State& state) {
+    constexpr double kBudgetMs = 15.0;
+    const double sr = static_cast<double>(state.range(0));
+    const auto in = formant_bench::kickLike(sr, static_cast<std::size_t>(2.0 * sr));
+    const auto saw = formant_bench::sustainedSaw(sr, in.size());
+    km::dsp::FormantShifter f, bypass;
+    for (auto* shifter : {&f, &bypass}) {
+        shifter->prepare(sr, 128);
+        shifter->setShift(shifter == &f ? 3.0f : 0.0f);
+        shifter->setMix(1.0f);
+    }
+    std::vector<double> ms, sustained, bypassed;
+    for (auto _ : state) {
+        ms.push_back(formant_bench::renderMs(f, in));
+        state.PauseTiming();
+        sustained.push_back(formant_bench::renderMs(f, saw));
+        bypassed.push_back(formant_bench::renderMs(bypass, in));
+        state.ResumeTiming();
+    }
+    const double median = formant_bench::medianOf(ms);
+    state.counters["cpu_ms"] = median;
+    state.counters["sustained_cpu_ms"] = formant_bench::medianOf(sustained);
+    state.counters["bypass_cpu_ms"] = formant_bench::medianOf(bypassed);
+    state.counters["memory_bytes"] = static_cast<double>(f.memoryBytes());
+    if (state.range(0) == 48000) {
+        state.counters["budget_ms"] = kBudgetMs;
+        state.counters["within_budget"] = median <= kBudgetMs ? 1.0 : 0.0;
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(in.size()));
+}
+BENCHMARK(BM_FormantShifter2s)->Arg(48000)->Arg(192000)->Iterations(5)->Unit(benchmark::kMillisecond);
+
+// One 128-sample block at 48 kHz over 4000 blocks of a kick every 0.4 s, thread time, reported only:
+// an analysis frame lands in about every third block, and the block runs on render threads.
+static void BM_FormantShifterBlock(benchmark::State& state) {
+    constexpr std::size_t kBlock = 128, kBlocks = 4000;
+    const auto kick = formant_bench::kickLike(48000.0, 19200);
+    km::dsp::FormantShifter f;
+    f.prepare(48000.0, static_cast<int>(kBlock));
+    f.setShift(3.0f);
+    f.setMix(1.0f);
+    f.reset();
+    std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(kBlocks);
+    for (auto _ : state) {
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            for (std::size_t i = 0; i < kBlock; ++i) buf[i] = kick[(b * kBlock + i) % kick.size()];
+            const double t0 = threadTimeNs();
+            f.process(buf.data(), kBlock);
+            us.push_back((threadTimeNs() - t0) / 1000.0);
+            benchmark::DoNotOptimize(buf.data());
+        }
+    }
+    std::sort(us.begin(), us.end());
+    state.counters["p50_us"] = us[us.size() / 2];
+    state.counters["p99_us"] = us[us.size() * 99 / 100];
+    state.counters["max_us"] = us.back();
+    state.SetItemsProcessed(static_cast<int64_t>(us.size() * kBlock));
+}
+BENCHMARK(BM_FormantShifterBlock)->Iterations(1)->Unit(benchmark::kMillisecond);
 
 // ---- Block inventory (P3-PRF-001, D-513): time per sample of blocks whose other benchmarks cannot
 // give it. No time gate; 48 kHz, 128-sample blocks, the input copied in fresh every iteration.

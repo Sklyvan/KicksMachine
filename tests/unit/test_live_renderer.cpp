@@ -64,7 +64,8 @@ void checkFiniteAndBounded(double sr) {
     constexpr std::size_t kBlock = 64;
     std::size_t kicks = 0;
     for (const auto q : kLiveQualities) {
-        KickVoice voice;
+        const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+        KickVoice& voice = *voiceHeap;
         voice.prepare(sr, static_cast<int>(kBlock), q);
         voice.setTempo(150.0);
         for (const auto& e : corpus()) {
@@ -148,7 +149,8 @@ void checkSineTailCeiling(double sr) {
     constexpr double kRule = 1.001;
     std::size_t checked = 0;
     for (const auto q : kLiveQualities) {
-        KickVoice voice;
+        const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+        KickVoice& voice = *voiceHeap;
         voice.prepare(sr, 64, q);
         voice.setTempo(150.0);
         for (const float driveDb : {12.0f, 24.0f}) {
@@ -183,7 +185,8 @@ void reportTimbreOvershoot(double sr) {
         int at = 0;
         RenderQuality atQuality = RenderQuality::Eco;
         for (const auto q : kLiveQualities) {
-            KickVoice voice;
+            const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+            KickVoice& voice = *voiceHeap;
             voice.prepare(sr, 64, q);
             voice.setTempo(150.0);
             for (const int velocity : {1, 127}) {
@@ -245,7 +248,8 @@ TEST_CASE("the live path allocates nothing after prepare, with every graph block
             rounds[r].set(fx(Fx::BusClip, pid::kBusClipDrive), r == 1 ? 24.0f : 0.0f);
         }
         for (const auto q : kLiveQualities) {
-            KickVoice voice;
+            const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+            KickVoice& voice = *voiceHeap;
             voice.prepare(kSr, 1031, q);
             std::array<int, 3> factor{};
             long allocations = 0;
@@ -285,7 +289,8 @@ TEST_CASE("the live path allocates nothing after prepare, with every graph block
     const CorpusEntry* quiet = findEntry("layer_tail_sine_beats");
     REQUIRE(quiet != nullptr);
     ParamValues v = quiet->effective;
-    KickVoice voice;
+    const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
+    KickVoice& voice = *voiceHeap;
     voice.prepare(kSr, 512, RenderQuality::Live);
     int low = 0, high = 0;
     long allocations = 0;
