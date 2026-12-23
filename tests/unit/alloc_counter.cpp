@@ -69,7 +69,7 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
 }
 
 void countFree(const void* p) noexcept {
-    if (tAudio && p) gAudioFrees.fetch_add(1, std::memory_order_relaxed);
+    if (p && tAudio) gAudioFrees.fetch_add(1, std::memory_order_relaxed);
 }
 
 void countedFree(void* p) noexcept {
