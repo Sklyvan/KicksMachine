@@ -2974,7 +2974,9 @@ BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
 // ---------------------------------------------------------------------------------------------
 // P3-DSP-012 reference formant shifter (D-502): its share of the 150 ms reference render of a 2 s
 // kick is 15 ms of thread CPU at 48 kHz (mono, shift +3, mix 1, 128-sample blocks, median of 5
-// renders). The 192 kHz row has no gate.
+// renders). The kick is silent after 0.35 s and silence skips most of the work, so the gate covers a
+// typical render, not the worst one: sustained_cpu_ms (a saw over the full 2 s) and bypass_cpu_ms
+// (the kick at shift 0) are reported without a gate. The 192 kHz row has no gate at all.
 namespace formant_bench {
 
 /// Kick-like burst of the acceptance tests (tests/FormantFixtures.h kick_like): sweep 200 to 50 Hz
@@ -2992,28 +2994,54 @@ std::vector<float> kickLike(double sr, std::size_t n) {
     return x;
 }
 
+/// A plain 110 Hz saw at peak 0.5 without a pause: every frame is analysed and warped.
+std::vector<float> sustainedSaw(double sr, std::size_t n) {
+    std::vector<float> x(n);
+    for (std::size_t i = 0; i < n; ++i) x[i] = static_cast<float>(std::fmod(static_cast<double>(i) * 110.0 / sr, 1.0) - 0.5);
+    return x;
+}
+
+/// Thread CPU of one render of `in` in 128-sample blocks.
+double renderMs(km::dsp::FormantShifter& f, const std::vector<float>& in) {
+    auto buf = in;
+    f.reset();
+    const double t0 = km::bench::threadCpuMs();
+    for (std::size_t pos = 0; pos < buf.size(); pos += 128) f.process(buf.data() + pos, std::min<std::size_t>(128, buf.size() - pos));
+    const double ms = km::bench::threadCpuMs() - t0;
+    benchmark::DoNotOptimize(buf.data());
+    return ms;
+}
+
+double medianOf(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return v[v.size() / 2];
+}
+
 } // namespace formant_bench
 
 static void BM_FormantShifter2s(benchmark::State& state) {
     constexpr double kBudgetMs = 15.0;
     const double sr = static_cast<double>(state.range(0));
     const auto in = formant_bench::kickLike(sr, static_cast<std::size_t>(2.0 * sr));
-    km::dsp::FormantShifter f;
-    f.prepare(sr, 128);
-    f.setShift(3.0f);
-    f.setMix(1.0f);
-    std::vector<double> ms;
-    for (auto _ : state) {
-        auto buf = in;
-        f.reset();
-        const double t0 = km::bench::threadCpuMs();
-        for (std::size_t pos = 0; pos < buf.size(); pos += 128) f.process(buf.data() + pos, std::min<std::size_t>(128, buf.size() - pos));
-        ms.push_back(km::bench::threadCpuMs() - t0);
-        benchmark::DoNotOptimize(buf.data());
+    const auto saw = formant_bench::sustainedSaw(sr, in.size());
+    km::dsp::FormantShifter f, bypass;
+    for (auto* shifter : {&f, &bypass}) {
+        shifter->prepare(sr, 128);
+        shifter->setShift(shifter == &f ? 3.0f : 0.0f);
+        shifter->setMix(1.0f);
     }
-    std::sort(ms.begin(), ms.end());
-    const double median = ms[ms.size() / 2];
+    std::vector<double> ms, sustained, bypassed;
+    for (auto _ : state) {
+        ms.push_back(formant_bench::renderMs(f, in));
+        state.PauseTiming();
+        sustained.push_back(formant_bench::renderMs(f, saw));
+        bypassed.push_back(formant_bench::renderMs(bypass, in));
+        state.ResumeTiming();
+    }
+    const double median = formant_bench::medianOf(ms);
     state.counters["cpu_ms"] = median;
+    state.counters["sustained_cpu_ms"] = formant_bench::medianOf(sustained);
+    state.counters["bypass_cpu_ms"] = formant_bench::medianOf(bypassed);
     state.counters["memory_bytes"] = static_cast<double>(f.memoryBytes());
     if (state.range(0) == 48000) {
         state.counters["budget_ms"] = kBudgetMs;
