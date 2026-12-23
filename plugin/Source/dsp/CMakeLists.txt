@@ -17,7 +17,7 @@ add_library(km_dsp STATIC
     Phaser.cpp
     ResonatorBank.cpp
     RingModulator.cpp
-    # P3 formant shifter (P3-DSP-012, D-501; STUB until implemented).
+    # P3 reference formant shifter (P3-DSP-012, D-501).
     FormantShifter.cpp
     # P3 live formant approximation (P3-DSP-013, D-504; STUB until implemented).
     LiveFormant.cpp

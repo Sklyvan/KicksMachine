@@ -11,6 +11,7 @@
 #include "dsp/DrawnCurve.h"
 #include "dsp/Envelope.h"
 #include "dsp/FastMath.h"
+#include "dsp/FormantShifter.h"
 #include "dsp/Loudness.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
@@ -2866,6 +2867,88 @@ static void BM_BusBandlimit(benchmark::State& state) {
 #endif
 }
 BENCHMARK(BM_BusBandlimit)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
+// ---------------------------------------------------------------------------------------------
+// P3-DSP-012 reference formant shifter (D-502): its share of the 150 ms reference render of a 2 s
+// kick is 15 ms of thread CPU at 48 kHz (mono, shift +3, mix 1, 128-sample blocks, median of 5
+// renders). The 192 kHz row has no gate.
+namespace formant_bench {
+
+/// Kick-like burst of the acceptance tests (tests/FormantFixtures.h kick_like): sweep 200 to 50 Hz
+/// in 0.2 s, tanh drive 4, exponential decay to an exact zero at 0.35 s, peak 0.8.
+std::vector<float> kickLike(double sr, std::size_t n) {
+    std::vector<float> x(n, 0.0f);
+    const double tau = 0.08, length = 0.35, floor = std::exp(-length / tau);
+    double phase = std::numbers::pi / 2.0;
+    for (std::size_t i = 0; i < std::min(n, static_cast<std::size_t>(length * sr)); ++i) {
+        const double t = static_cast<double>(i) / sr;
+        const double env = std::max(0.0, (std::exp(-t / tau) - floor) / (1.0 - floor));
+        x[i] = static_cast<float>(0.8 * env * std::tanh(4.0 * std::sin(phase)) / std::tanh(4.0));
+        phase += 2.0 * std::numbers::pi * 200.0 * std::pow(0.25, std::min(t / 0.2, 1.0)) / sr;
+    }
+    return x;
+}
+
+} // namespace formant_bench
+
+static void BM_FormantShifter2s(benchmark::State& state) {
+    constexpr double kBudgetMs = 15.0;
+    const double sr = static_cast<double>(state.range(0));
+    const auto in = formant_bench::kickLike(sr, static_cast<std::size_t>(2.0 * sr));
+    km::dsp::FormantShifter f;
+    f.prepare(sr, 128);
+    f.setShift(3.0f);
+    f.setMix(1.0f);
+    std::vector<double> ms;
+    for (auto _ : state) {
+        auto buf = in;
+        f.reset();
+        const double t0 = km::bench::threadCpuMs();
+        for (std::size_t pos = 0; pos < buf.size(); pos += 128) f.process(buf.data() + pos, std::min<std::size_t>(128, buf.size() - pos));
+        ms.push_back(km::bench::threadCpuMs() - t0);
+        benchmark::DoNotOptimize(buf.data());
+    }
+    std::sort(ms.begin(), ms.end());
+    const double median = ms[ms.size() / 2];
+    state.counters["cpu_ms"] = median;
+    state.counters["memory_bytes"] = static_cast<double>(f.memoryBytes());
+    if (state.range(0) == 48000) {
+        state.counters["budget_ms"] = kBudgetMs;
+        state.counters["within_budget"] = median <= kBudgetMs ? 1.0 : 0.0;
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<int64_t>(in.size()));
+}
+BENCHMARK(BM_FormantShifter2s)->Arg(48000)->Arg(192000)->Iterations(5)->Unit(benchmark::kMillisecond);
+
+// One 128-sample block at 48 kHz over 4000 blocks of a kick every 0.4 s, thread time, reported only:
+// an analysis frame lands in about every third block, and the block runs on render threads.
+static void BM_FormantShifterBlock(benchmark::State& state) {
+    constexpr std::size_t kBlock = 128, kBlocks = 4000;
+    const auto kick = formant_bench::kickLike(48000.0, 19200);
+    km::dsp::FormantShifter f;
+    f.prepare(48000.0, static_cast<int>(kBlock));
+    f.setShift(3.0f);
+    f.setMix(1.0f);
+    f.reset();
+    std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(kBlocks);
+    for (auto _ : state) {
+        for (std::size_t b = 0; b < kBlocks; ++b) {
+            for (std::size_t i = 0; i < kBlock; ++i) buf[i] = kick[(b * kBlock + i) % kick.size()];
+            const double t0 = threadTimeNs();
+            f.process(buf.data(), kBlock);
+            us.push_back((threadTimeNs() - t0) / 1000.0);
+            benchmark::DoNotOptimize(buf.data());
+        }
+    }
+    std::sort(us.begin(), us.end());
+    state.counters["p50_us"] = us[us.size() / 2];
+    state.counters["p99_us"] = us[us.size() * 99 / 100];
+    state.counters["max_us"] = us.back();
+    state.SetItemsProcessed(static_cast<int64_t>(us.size() * kBlock));
+}
+BENCHMARK(BM_FormantShifterBlock)->Iterations(1)->Unit(benchmark::kMillisecond);
 
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
