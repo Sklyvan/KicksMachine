@@ -267,13 +267,17 @@ add_executable(km_facade_tests
     unit/test_host_params.cpp
     unit/test_engine_midi.cpp
     unit/test_engine_break_it.cpp
+    unit/test_preset_catalog.cpp
+    unit/test_preset_load_atomic.cpp
+    unit/test_engine_macros.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_facade_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(km_facade_tests PRIVATE
     KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
     KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
-target_link_libraries(km_facade_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+target_link_libraries(km_facade_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain
+    Threads::Threads)
 if(MINGW)
     target_link_options(km_facade_tests PRIVATE -static)
 endif()
