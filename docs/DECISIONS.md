@@ -2347,6 +2347,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-450 DSP version record built in CI
 - **Decision:** without a Windows machine, `.github/workflows/dsp-record.yml` builds the DSP version record on `windows-latest` with MSVC and with llvm-mingw 20261202 (LLVM 23.1.7, UCRT x86_64, pinned by SHA-256) and uploads it as an artifact. It never writes to the repository, so the evaluator still commits the record (D-009). It runs on manual dispatch and on pull requests that change the workflow file, and compiles without sccache so no cached object enters a record.
 
+## D-451 Mutant run on both Windows tags in CI
+- **Decision:** `.github/workflows/dsp-mutants.yml` runs the whole mutant list with MSVC and with the llvm-mingw release of D-450 against the committed record, in 4 shards per compiler (8 Windows jobs, computed from `--list`), without sccache. Its last job fails unless each compiler killed every mutant. It runs on manual dispatch and on pull requests that change the workflow file.
+
 ## D-490 Render cache details the contract left open (P4-CCH-002)
 - **Teardown:** `RenderCache` never frees in `find`, `insert`, `pin`, `unpin` or `clear` (D-419). Its destructor, which runs off the audio thread after audio stopped, frees whatever is still stored, pinned or not, so no shutdown order leaks.
 - **Recency:** the slots are kept in recency order instead of carrying a tick (D-419 text). Same behaviour, but evicting many entries and `clear()` are one pass over 256 slots, and there is no counter to wrap.

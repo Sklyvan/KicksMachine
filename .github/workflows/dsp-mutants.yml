@@ -1,0 +1,226 @@
+name: dsp-mutants
+
+# Runs every mutant of scripts/dsp_version_mutants.py on both Windows tags, windows-x64-msvc and
+# windows-x64-clang, against the committed tests/golden/dsp_version.json (D-451, docs/DSP_VERSION.md).
+# The mutant list is split into shards; the last job fails unless each compiler killed every mutant.
+# It never writes to the repository.
+
+on:
+  workflow_dispatch:
+  # A dispatch works only once this file is on main, so a change to this file also runs it.
+  pull_request:
+    paths: [".github/workflows/dsp-mutants.yml"]
+
+concurrency:
+  group: dsp-mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Two compilers times this many shards: at most 8 Windows jobs.
+  SHARDS: "4"
+  # The same llvm-mingw release as dsp-record.yml, which built the windows-x64-clang hashes.
+  LLVM_MINGW_NAME: llvm-mingw-20261202-ucrt-x86_64
+  LLVM_MINGW_TAG: "20261202"
+  LLVM_MINGW_SHA256: 89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158
+
+jobs:
+  plan:
+    name: plan shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Split the mutant list into shards
+        id: split
+        run: |
+          python3 scripts/dsp_version_mutants.py --list > list.txt
+          python3 - list.txt "$SHARDS" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import re
+          import sys
+
+          # Lines of equivalent mutants carry no source path after the name and are not run.
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          names = [m[1] for m in (re.match(r"(\S+)\s+plugin/Source/", line) for line in lines) if m]
+          count = min(int(sys.argv[2]), len(names))
+          parts = [names[i::count] for i in range(count)]
+          assert names and len(set(names)) == len(names), names
+          assert sorted(n for p in parts for n in p) == sorted(names), parts
+          print(f"{len(names)} mutants in {count} shards of {[len(p) for p in parts]}", file=sys.stderr)
+          shards = [{"id": i + 1, "args": " ".join(f"--only {n}" for n in p)} for i, p in enumerate(parts)]
+          print(f"shards={json.dumps(shards)}")
+          PY
+
+  mutants:
+    name: ${{ matrix.compiler }} mutants, shard ${{ matrix.shard.id }}
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [msvc, clang]
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.deps
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements-build.txt
+      - name: Install CMake and Ninja (pinned)
+        run: python -m pip install -r tools/requirements-build.txt
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: matrix.compiler == 'msvc'
+      # Sources only: no object file of an earlier build takes part.
+      - name: Cache third-party sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps/*-src
+          key: deps-src-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
+      - name: Prepare the work folder
+        run: |
+          echo "WORK=$(cygpath -m "$RUNNER_TEMP")/dsp-mutants" >> "$GITHUB_ENV"
+          # The Visual Studio shell has its own CMake; the pinned one must come first.
+          scripts="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+          echo "PY_SCRIPTS=$(cygpath -u "$scripts")" >> "$GITHUB_ENV"
+      - name: Download llvm-mingw (pinned, SHA-256 verified)
+        if: matrix.compiler == 'clang'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o llvm-mingw.zip \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_TAG}/${LLVM_MINGW_NAME}.zip"
+          echo "${LLVM_MINGW_SHA256}  llvm-mingw.zip" | sha256sum -c -
+          7z x -y llvm-mingw.zip > /dev/null
+      # The script first requires the fingerprint case to pass unchanged against the committed record
+      # (exit 2 if not), then requires it to fail for each mutant.
+      - name: Run the mutants of this shard
+        env:
+          COMPILER: ${{ matrix.compiler }}
+          SHARD: ${{ matrix.shard.id }}
+          ONLY: ${{ matrix.shard.args }}
+        run: |
+          export PATH="$PY_SCRIPTS:$PATH"
+          if [ "$COMPILER" = msvc ]; then
+            c=cl; cxx=cl
+          else
+            # Full paths, and first on PATH: the runner's own LLVM targets MSVC and would give the
+            # wrong tag. The toolchain's bin also holds the MinGW runtime DLLs.
+            tc="$(cygpath -m "$RUNNER_TEMP")/$LLVM_MINGW_NAME/bin"
+            export PATH="$(cygpath -u "$tc"):$PATH"
+            c="$tc/clang.exe"; cxx="$tc/clang++.exe"
+            "$cxx" --version
+          fi
+          cmake --version
+          mkdir -p results
+          # shellcheck disable=SC2086
+          python -u scripts/dsp_version_mutants.py $ONLY --work "$WORK" \
+            "--cmake-arg=-DCMAKE_C_COMPILER=$c" "--cmake-arg=-DCMAKE_CXX_COMPILER=$cxx" \
+            "--cmake-arg=-DFETCHCONTENT_BASE_DIR=$(cygpath -m "$FETCHCONTENT_BASE_DIR")" \
+            2>&1 | tee "results/results-$COMPILER-$SHARD.txt"
+      - name: Check that the exact hashes of this tag were compared
+        if: always()
+        env:
+          COMPILER: ${{ matrix.compiler }}
+        run: |
+          python - "$WORK/build" "$COMPILER" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          build, compiler = Path(sys.argv[1]), sys.argv[2]
+          found = list(build.glob("CMakeFiles/*/CMakeCXXCompiler.cmake"))
+          assert len(found) == 1, found
+          text = found[0].read_text(encoding="utf-8")
+
+          def value(name):
+              m = re.search(rf'set\({name} "([^"]*)"\)', text)
+              return m[1] if m else ""
+
+          path, ident, like = (value(f"CMAKE_CXX_{n}") for n in ("COMPILER", "COMPILER_ID", "SIMULATE_ID"))
+          print(f"compiler {path}: id {ident!r}, simulates {like!r}")
+          if compiler == "msvc":
+              assert ident == "MSVC", ident
+          else:
+              assert ident == "Clang" and like != "MSVC" and "llvm-mingw" in path, (path, ident, like)
+          tag = f"windows-x64-{compiler}"
+          record = json.loads(Path("tests/golden/dsp_version.json").read_text(encoding="utf-8"))
+          missing = [r["name"] for r in record["renders"] if not r["hashes"].get(tag)]
+          assert record["renders"] and not missing, missing
+          print(f"dsp_version {int(record['dsp_version'])}: {len(record['renders'])} exact hashes for {tag}")
+          PY
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dsp-mutants-${{ matrix.compiler }}-${{ matrix.shard.id }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  report:
+    name: every mutant killed on both compilers
+    needs: [plan, mutants]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dsp-mutants-*
+          path: results
+          merge-multiple: true
+      - name: Collect the results per compiler
+        env:
+          MUTANTS_RESULT: ${{ needs.mutants.result }}
+        run: |
+          python3 scripts/dsp_version_mutants.py --list > list.txt
+          python3 - list.txt results <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+          names = [m[1] for m in (re.match(r"(\S+)\s+plugin/Source/", line) for line in lines) if m]
+          assert names, "the mutant list is empty"
+          out, ok = [], True
+          for compiler in ("msvc", "clang"):
+              seen = {name: [] for name in names}
+              for path in sorted(Path(sys.argv[2]).glob(f"results-{compiler}-*.txt")):
+                  for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                      m = re.fullmatch(r"(\S+)\s+(killed|survived|build error|error)", line.rstrip())
+                      if m and m[1] in seen:
+                          seen[m[1]].append(m[2])
+              rows = {n: " and ".join(r) if r else "not run" for n, r in seen.items()}
+              killed = sum(r == "killed" for r in rows.values())
+              ok &= killed == len(names)
+              out += [f"### windows-x64-{compiler}: {killed} of {len(names)} mutants killed", "",
+                      "| mutant | result |", "| --- | --- |"]
+              out += [f"| {n} | {r} |" for n, r in rows.items()] + [""]
+          text = "\n".join(out)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(text + "\n")
+          result = os.environ["MUTANTS_RESULT"]
+          if not ok or result != "success":
+              sys.exit(f"not proven: every mutant killed={ok}, shard jobs={result}")
+          PY
