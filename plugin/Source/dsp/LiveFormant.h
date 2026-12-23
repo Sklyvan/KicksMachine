@@ -12,11 +12,12 @@
 // 1e-7), also while f, G and Q move, so a shift that glides away from 0 starts with no transient.
 // At G = 0 a pair is the identity: formants appear and vanish by fading G.
 //
-// Gain bound: a restore bell adds at most kMaxReturn times the RMS level its cancel bell takes out
-// of the same signal, measured over 4 to 10 ms in the audio path. A formant leaves and comes back at
-// about the same level. A line that sweeps into a restore bell, or that a late track points at, was
-// not taken out anywhere and is not boosted. The rule is a ratio of two levels: scaling the input
-// scales the output, it is no limiter.
+// Gain bound: no bell exceeds 24 dB, and a restore bell adds at most 1.1 times the RMS level its
+// cancel bell takes out of the same signal (12 ms average, measured in the audio path; a looser and
+// faster ratio catches sudden changes). A formant leaves and comes back at about the same level. A
+// line that sweeps into a restore bell, or that a late track points at, was not taken out anywhere
+// and is not boosted. The rule is a ratio of two levels: scaling the input scales the output, it is
+// no limiter.
 //
 // Analysis (causal, never delays the audio): decimation to about 8.5 kHz, a one-sided window of
 // about 40 ms with a 5 ms fall at the newest samples, pre-emphasis, autocorrelation with a lag
@@ -131,14 +132,15 @@ private:
     std::array<Track, kMaxFormants> tracks_{};
     std::array<Svf, kMaxFormants> cancel_{}, restore_{};
     std::array<float, kMaxFormants> removed_{}, added_{};           // energy in this tick
-    std::array<float, kMaxFormants> removedPower_{}, addedPower_{}; // smoothed
-    std::array<float, kMaxFormants> trim_{}, trimStep_{}, trimFloor_{}; // gain of what a restore bell adds
+    std::array<float, kMaxFormants> removedPower_{}, addedPower_{}; // smoothed over about a pitch period
+    std::array<float, kMaxFormants> removedFast_{}, addedFast_{};   // smoothed over a few ms
+    std::array<float, kMaxFormants> trim_{}, trimStep_{};           // gain of what a restore bell adds
 
     float shiftTarget_ = 0.0f, shift_ = 0.0f; // semitones
     float mixTarget_ = 1.0f, mix_ = 1.0f;
     float fade_ = 0.0f;              // 0 when the shift is settled at 0
     float wet_ = 0.0f, wetStep_ = 0.0f;
-    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, removedGlide_ = 0.1f, addedGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
+    float shiftGlide_ = 0.1f, mixGlide_ = 0.1f, slowGlide_ = 0.1f, removedGlide_ = 0.1f, addedGlide_ = 0.1f, fadeStep_ = 0.1f; // per tick
     bool bypassed_ = true;
 };
 

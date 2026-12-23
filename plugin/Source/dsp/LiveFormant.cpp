@@ -30,13 +30,14 @@ constexpr float kSilence = 1e-9f;           // frame peak below this: no formant
 constexpr float kMaxInput = 1e12f;          // keeps every product and power finite
 constexpr double kGridLowHz = 100.0;
 constexpr float kFadeInPitch = 7.4f, kFadeInOctaves = 0.6f; // no formant at 169 Hz, full from 256 Hz
-constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 30.0f;
+constexpr float kMinGainDb = 2.0f, kDropGainDb = 1.0f, kMaxGainDb = 24.0f;
 constexpr float kMinLogQ = 0.0f, kMaxLogQ = 3.6f;
 constexpr float kMatchOctaves = 0.42f, kApartOctaves = 0.25f; // follow a peak; least distance of a new track
 constexpr float kFadeOut = 0.4f;            // per hop, for a formant that is gone
-constexpr float kMaxReturn = 1.1f;          // most a restore bell adds, relative to what was cancelled
-constexpr float kInstant = 0.5f;            // weight of the newest tick against the smoothed added power
-constexpr double kRemovedSeconds = 0.010, kAddedSeconds = 0.004;
+// Gain bound (balance): the most a restore bell adds relative to what its cancel bell takes out,
+// averaged and for sudden changes, and the weight of the newest tick in the second.
+constexpr float kMaxReturn = 1.1f, kMaxJump = 1.6f, kInstant = 0.25f;
+constexpr double kSlowSeconds = 0.012, kRemovedSeconds = 0.010, kAddedSeconds = 0.004;
 constexpr double kShiftGlideSeconds = 0.008, kMixGlideSeconds = 0.004, kFadeSeconds = 0.015;
 
 /// tan(x) on [0, 1.45]: sine over cosine polynomials, no libm call.
@@ -121,6 +122,7 @@ void LiveFormant::prepare(double sampleRate, int /*maxBlock*/) {
     const double tickSeconds = tickSamples_ / sr_;
     shiftGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kShiftGlideSeconds));
     mixGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kMixGlideSeconds));
+    slowGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kSlowSeconds));
     removedGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kRemovedSeconds));
     addedGlide_ = static_cast<float>(1.0 - std::exp(-tickSeconds / kAddedSeconds));
     fadeStep_ = static_cast<float>(std::min(1.0, tickSeconds / kFadeSeconds));
@@ -241,7 +243,7 @@ void LiveFormant::render(float* data, std::size_t n) noexcept {
         for (std::size_t k = kMaxFormants; k-- > 0;) { // reverse order: each undoes its own cancel first
             const float d = band(restore[k], y);
             added[k] += d * d;
-            trim[k] = std::max(trim[k] + trimStep_[k], trimFloor_[k]);
+            trim[k] += trimStep_[k];
             y += trim[k] * d;
         }
         wet += wetStep_;
@@ -258,27 +260,32 @@ void LiveFormant::render(float* data, std::size_t n) noexcept {
 void LiveFormant::clearSections() noexcept {
     for (std::size_t k = 0; k < kMaxFormants; ++k) {
         cancel_[k].s1 = cancel_[k].s2 = restore_[k].s1 = restore_[k].s2 = 0.0f;
-        removed_[k] = added_[k] = removedPower_[k] = addedPower_[k] = trimStep_[k] = trimFloor_[k] = 0.0f;
+        removed_[k] = added_[k] = removedPower_[k] = addedPower_[k] = removedFast_[k] = addedFast_[k] = 0.0f;
+        trimStep_[k] = 0.0f;
         trim_[k] = 1.0f;
     }
 }
 
 void LiveFormant::balance() noexcept {
-    // A restore bell may add at most kMaxReturn times the level its cancel bell takes out. A formant
-    // comes back at about the level it left with. A line that moves into a restore bell, or that a
-    // late track points at, has no such source and would only be boosted. The rule is a ratio of
-    // two levels, so it does not depend on the input level.
+    // A restore bell may add at most kMaxReturn times the RMS level its cancel bell takes out. A
+    // formant comes back at about the level it left with. A line that moves into a restore bell, or
+    // that a late track points at, has no such source and would only be boosted. That average runs
+    // over a pitch period: a faster one would follow the pulses of a voice and turn them into
+    // sidebands. Sudden changes are caught by a second, faster and looser ratio. Both are ratios of
+    // two levels of the same signal, so the input level does not matter.
     const float perSample = 1.0f / static_cast<float>(tickSamples_);
     for (std::size_t k = 0; k < kMaxFormants; ++k) {
         const float out = removed_[k] * perSample, in = added_[k] * perSample;
         removed_[k] = added_[k] = 0.0f;
-        removedPower_[k] += removedGlide_ * (out - removedPower_[k]);
-        addedPower_[k] += addedGlide_ * (in - addedPower_[k]);
-        const float allowed = kMaxReturn * kMaxReturn * removedPower_[k], wanted = std::max(addedPower_[k], kInstant * in);
-        const float goal = wanted > allowed ? std::sqrt(allowed / wanted) : 1.0f;
-        // Down in a quarter of a tick, so that a click or a hard onset is caught early; up in a tick.
-        trimStep_[k] = (goal - trim_[k]) * perSample * (goal < trim_[k] ? 4.0f : 1.0f);
-        trimFloor_[k] = goal < trim_[k] ? goal : 0.0f;
+        removedPower_[k] += slowGlide_ * (out - removedPower_[k]);
+        addedPower_[k] += slowGlide_ * (in - addedPower_[k]);
+        removedFast_[k] += removedGlide_ * (out - removedFast_[k]);
+        addedFast_[k] += addedGlide_ * (in - addedFast_[k]);
+        const float jump = std::max(addedFast_[k], kInstant * in);
+        const float slow = kMaxReturn * kMaxReturn * removedPower_[k], fast = kMaxJump * kMaxJump * removedFast_[k];
+        float goal = addedPower_[k] > slow ? std::sqrt(slow / addedPower_[k]) : 1.0f;
+        if (jump > fast) goal = std::min(goal, std::sqrt(fast / jump));
+        trimStep_[k] = (goal - trim_[k]) * perSample;
         if (goal == 1.0f && std::abs(goal - trim_[k]) < 1e-6f) {
             trim_[k] = 1.0f;
             trimStep_[k] = 0.0f;
