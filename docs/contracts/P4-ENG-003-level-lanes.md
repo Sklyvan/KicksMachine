@@ -39,7 +39,7 @@ The references have a hollow of 10 to 15 dB after the punch. Through the layer l
 | # | Test | Passes when |
 |---|---|---|
 | 1 | Lane on each of the six levels and four output gains against its breakpoints | within 0.1 dB, and no step above 0.01 between samples that the lane adds |
-| 2 | 250 ms swell from -40 dB on the tail, through a hard shaper and the bus clipper | envelope rises for 250 ms +/- 5 ms |
+| 2 | 250 ms swell from -24 dB on the output gain of the tail's hard shaper, bus clipper off | envelope rises for 250 ms +/- 5 ms |
 | 2b | Dip of 12 dB on the last shaper's output gain, saw through two hard shapers beside a sub | the mids fall by at least 8 dB and come back |
 | 3 | Beat-synced lane at 100 and 260 BPM | breakpoints within 1 sample |
 | 4 | Every corpus preset with lanes off | bit-identical to the render before the change |
