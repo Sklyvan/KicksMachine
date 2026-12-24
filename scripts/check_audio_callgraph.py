@@ -126,12 +126,16 @@ EVERYWHERE = (
     r"std\s*::\s*(?:async|thread)",
     rf"(?:(?<=\.)|(?<=->))(?:{METHODS})(?=\s*\()",
 )
-IN_THE_ENGINE = (r"executor_",)
-IN_THE_GLUE = (
+JUCE = (
+    r"on[A-Z]\w*Changed?|handleAsyncUpdate",  # what the processor tells the open editor with
     r"repaint|triggerAsyncUpdate|handleUpdateNowIfNeeded|sendChangeMessage|sendSynchronousChangeMessage",
     r"callAsync|callFunctionOnMessageThread|MessageManager\w*|getActiveEditor|postMessage|updateHostDisplay",
     r"setLatencySamples|suspendProcessing|startTimer(?:Hz)?|getCallbackLock|ValueTree|File|FileOutputStream",
     r"setValueNotifyingHost|sendValueChangedMessageToListeners|beginChangeGesture|endChangeGesture|DBG|\w*Logger",
+)
+IN_THE_ENGINE = (r"executor_", *JUCE)  # a template there can be handed the processor
+IN_THE_GLUE = (
+    *JUCE,
     r"(?:(?<=\.)|(?<=->))(?:enter|tryEnter|exit|enterRead|enterWrite|setProperty|notify\w*|start\w*Thread)(?=\s*\()",
 )
 
@@ -293,7 +297,9 @@ def visible(callee: Function, caller: Function, sources: dict[str, Source]) -> b
         header = there if there.endswith((".h", ".hpp", ".inl")) else ""
     if here in (there, header) or not header or header in sources[here].includes:
         return True
-    in_sight = {here} | sources[here].includes
+    in_sight = (
+        {here} | sources[here].includes
+    ) & sources.keys()  # not a header of another folder
     return callee.free and any(callee.name in sources[f].declares for f in in_sight)
 
 

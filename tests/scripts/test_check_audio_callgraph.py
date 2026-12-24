@@ -127,6 +127,9 @@ def test_each_way_to_hide_a_call_is_found(tmp_path: Path, code: dict) -> None:
         "std::fputs(x, stderr);",
         "std::cout << 1;",
         "std::this_thread::sleep_for(a);",
+        "onPresetChanged();",
+        "if (onPresetChanged) onPresetChanged();",
+        "handleAsyncUpdate();",
         # Without the type in sight:
         "stateMutex_.lock();",
         "if (mutex_.try_lock()) {}",
@@ -163,6 +166,26 @@ def test_a_broadcaster_fails(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert any("ChangeBroadcaster" in v for v in violations(root))
+
+
+def test_a_header_of_another_folder_does_not_stop_the_check(tmp_path: Path) -> None:
+    root = plant(tmp_path)
+    (root / "plugin" / "Source" / "ui").mkdir()
+    (root / "plugin" / "Source" / "ui" / "Theme.h").write_text(
+        "int colour();\n", encoding="utf-8"
+    )
+    source = root / "plugin" / "Source" / "plugin" / "Processor.cpp"
+    source.write_text(
+        '#include "ui/Theme.h"\n' + source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    engine = root / "plugin" / "Source" / "engine"
+    engine.mkdir()
+    (engine / "A.h").write_text("inline void push() {}\n", encoding="utf-8")
+    (engine / "B.h").write_text("inline void push() {}\n", encoding="utf-8")
+    source.write_text(
+        '#include "engine/A.h"\n' + source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    assert violations(root) == []
 
 
 def test_an_empty_tree_does_not_pass(tmp_path: Path) -> None:
@@ -205,6 +228,7 @@ def copied(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ("engine/KickEngine.cpp", "reset", "cv_.notify_one();"),
         ("engine/InstanceRenders.cpp", "request", "executor_->stop(*this);"),
         ("engine/InstanceRenders.cpp", "request", "::SetEvent(event_);"),
+        ("engine/InstanceRenders.cpp", "request", "p.triggerAsyncUpdate();"),
         ("engine/InstanceRenders.cpp", "request", "::syscall(SYS_futex, &word_);"),
         ("engine/KickVoice.cpp", "noteOnSlot", "std::printf(text);"),
         # Not marked, with the name of a marked function:
