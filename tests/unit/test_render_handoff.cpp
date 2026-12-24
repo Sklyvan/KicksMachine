@@ -1524,6 +1524,7 @@ struct IdleWindow {
     double longestGapMs = 0.0; // between two calls
     double wallMs() const { return std::chrono::duration<double, std::milli>(lastWall - firstWall).count(); }
     double share() const { return (lastCpu - firstCpu) / wallMs(); }
+    double wakeUs() const { return calls > 1 ? (lastCpu - firstCpu) * 1000.0 / static_cast<double>(calls - 1) : 0.0; }
 };
 struct IdlePair {
     IdleWindow worker, control;
@@ -1637,9 +1638,9 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
         // The control tells a slow worker from a system that ends every timed wait late (D-457).
         std::ostringstream reading;
         reading << "idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls << " calls in "
-                << worker.wallMs() << " ms, longest gap " << worker.longestGapMs << " ms), bare 10 ms wait "
-                << control.share() * 100.0 << " percent (" << control.calls << " calls, longest gap "
-                << control.longestGapMs << " ms)" << (alike ? "" : ", not compared");
+                << worker.wallMs() << " ms, " << worker.wakeUs() << " us per wake, longest gap " << worker.longestGapMs
+                << " ms), bare 10 ms wait " << control.share() * 100.0 << " percent (" << control.calls << " calls, "
+                << control.wakeUs() << " us per wake, longest gap " << control.longestGapMs << " ms)" << (alike ? "" : ", not compared");
         readings.push_back(reading.str());
         const double judged = judgedShare(pair);
         if (compared == 0 || (alike && judged < best)) shown = pair;
@@ -1662,6 +1663,8 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
               << "\nKM_READING idle_worker " << shown.worker.share() * 100.0 << " percent none"
               << "\nKM_READING idle_calls " << shown.worker.calls << " calls min 40"
               << "\nKM_READING idle_sleeper_calls " << shown.control.calls << " calls none"
+              << "\nKM_READING idle_wake " << shown.worker.wakeUs() << " us none"
+              << "\nKM_READING idle_sleeper_wake " << shown.control.wakeUs() << " us none"
               << "\nKM_READING idle_gap " << shown.worker.longestGapMs << " ms none"
               << "\nKM_READING idle_sleeper_gap " << shown.control.longestGapMs << " ms none" << std::endl;
     for (const std::string& reading : readings) WARN(reading);
