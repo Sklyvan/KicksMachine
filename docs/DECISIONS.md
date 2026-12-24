@@ -2556,10 +2556,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Benchmarks:** `BM_StateSave` 0.53 ms and `BM_StateLoad` 0.36 ms for `raw_01` on a shared cloud VM, not the reference machine.
 - **Partly done for P5-PLG-005:** rate change, order of calls and use without an editor are tested against a fresh engine, bit for bit. The comparison with `ReferenceRenderer` at 96 kHz within the live tolerance is not written.
 
-## D-545 A rare crash of pluginval on Linux is its own
-- **Seen:** pluginval 1.0.4 ends now and then with a segmentation fault after "Fuzz parameters" when the machine is overloaded. With 20 at a time on 4 cores under a debugger: 10 of 160 runs with this change, 5 of 160 with main at 3ecaac4.
-- **Cause:** its window thread is still in its event loop (`juce::RunLoop`) while its test thread closes down. No code of the plugin is on that stack.
-- **Decision:** no change here. A red Linux job with exactly this end may be this fault; look at the log before running it again.
+## D-545 A crash of pluginval on a loaded Linux machine is its own
+- **Seen:** pluginval 1.0.4 ends with a segmentation fault when the machine is overloaded. The evaluator, under load: 42 of 80 runs with P5-PLG-004, 43 of 80 with a build without the state code, nearly all at "Open plugin (cold)" or "(warm)". Ours, 20 at a time on 4 cores under a debugger: 10 of 160 with the change, 5 of 160 with main at 3ecaac4, all with "Fuzz parameters" as the last test in the log. So neither the rate nor the test it ends in tells it apart.
+- **The sign:** `juce::RunLoop` of pluginval on the faulting stack, on its window thread, and no code of the plugin there.
+- **Decision:** no change here. A red Linux job may be this fault only when the stack shows that sign; without a stack it counts as ours until a run under a debugger says otherwise.
 
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
