@@ -35,7 +35,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: the beta version, any crash report, and whether Live 12 does the same (the beta may be at fault).
 - [ ] **3. MIDI clip in key: the tail follows the note.**
   Available from: checkpoint A.
-  1. In the plugin window, choose Euphoric from the preset drop-down at the top. Set 150 BPM and create a MIDI clip (a block of notes on the timeline).
+  1. In the plugin window, choose "Euphoric 01 (unverified)" from the preset drop-down at the top. Set 150 BPM and create a MIDI clip (a block of notes on the timeline).
   2. Draw F1, A1, C2 one bar apart. Live names octaves one lower, so in its piano roll draw F0, A0, C1 (MIDI notes 29, 33, 36).
   3. Put Live's Tuner effect after KicksMachine and play the clip.
 
@@ -43,7 +43,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: the preset, the note drawn and what the Tuner or your ears got.
 - [ ] **4. Tempo changes.**
   Available from: checkpoint A.
-  1. Choose Frenchcore from the preset drop-down at the top of the plugin window (its tail length is set in beats) and loop a clip with one note per bar.
+  1. Choose "Frenchcore 01 (unverified)" from the preset drop-down at the top of the plugin window (its tail length is set in beats) and loop a clip with one note per bar.
   2. While it plays, change the tempo from 150 to 200 BPM, then to 100.
 
   Expected: from the next hit the tail is shorter in time at 200 and longer at 100. No click, cut-off or stuck sound.
@@ -54,7 +54,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   2. Right-click the track title, Freeze Track, and play.
   3. Flatten replaces the plugin with that audio: right-click, Flatten (Bounce Track in Place from Live 12.2). Ctrl+Z undoes it.
 
-  Expected: frozen and flattened audio match playback: same kicks, places, pitch, level and tail length.
+  Expected: by ear, frozen and flattened audio match playback: same kicks, places, pitch and tail length. Single hits may be up to about 0.5 dB louder or quieter (see "Live and stored hits" below).
   If not, note: which step differed and how (missing hit, late, cut off, different tone).
 - [ ] **6. Export.**
   Available from: checkpoint A.
@@ -62,7 +62,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   2. Play the file and the MIDI track one at a time and compare sound and timing.
   3. Change the buffer size (samples per request from Live; Settings, Audio, maybe under Hardware Setup) and export again.
 
-  Expected: both files match playback and each other, with kicks on the same grid lines.
+  Expected: by ear, both files match playback and each other, with kicks on the same grid lines. They are not identical sample by sample, and single hits may differ by up to about 0.5 dB (see "Live and stored hits" below).
   If not, note: both buffer sizes and what differs.
 - [ ] **7. Save and reload the set.**
   Available from: the milestone.
@@ -74,7 +74,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   If not, note: which values came back wrong and the Live version.
 - [ ] **8. Macro automation.**
   Available from: checkpoint A.
-  1. On the device click Configure, move a macro knob in the plugin window so Live lists it (Macro 1 to 8), click Configure.
+  1. Choose "Euphoric 01 (unverified)" from the preset drop-down: a new instance starts on Init, whose knobs all read "unused" and cannot be moved. On the device click Configure, move a macro knob that has a name so Live lists it (Macro 1 to 8), click Configure.
   2. In Arrangement view press A (Shift+A with the computer keyboard on) and draw a ramp for it over four bars of kicks.
   3. Play (automation is Live moving the knob along your line).
 
@@ -101,11 +101,12 @@ At checkpoint A an item that is not available yet is skipped, not failed.
 - A kick ignores note-off (the MIDI message for a released key): it plays its full length however short the note is, so it may ring on after you stop the clip. Other MIDI messages are ignored too.
 - A parameter, preset or tempo change is heard on the next hit; a kick already sounding never changes.
 - Reported latency is about 1.6 ms: the built-in peak limiter (it keeps the level under full scale) looks that far ahead. Live compensates for it.
+- A kick that is cut off while it sounds (device switched off, sample rate changed) can end in one click, with a peak slightly over full scale between two samples.
 - There is no designed UI yet: the window is plain controls. The sound is mono (the same left and right).
 - Presets are marked unverified: written by hand, not yet fitted to measurements or approved by ear.
-- The first hit of a changed sound is computed on the fly and later ones replayed, so they may differ very slightly.
+- **Live and stored hits:** the first hit of each new sound, note or tempo is computed on the fly (live), and so is the first one after a reload or a buffer change. Once a stored version is ready, later hits replay it. A live hit can be up to about 0.5 dB louder. When Live renders faster than real time (freeze, export), several hits can be live before the stored version is ready, and while a macro is automated every hit can be. So two exports of one set can differ slightly.
 - While a macro knob controls a parameter, that parameter's own slider or automation does nothing: the knob sets it. The parameter list in the plugin window greys it out and names the macro. Automate the macro knob instead.
-- A set saved with a build before the full state (feature P5-PLG-004) opens as "Init": its slider and knob positions come back, but not the rest of the preset, so it sounds different. Choose the preset again and save the set. When a later version changes a preset, an older set keeps its sound and shows the name with "(as saved)".
+- A set saved with a build before the full state (feature P5-PLG-004) opens as "Init": its slider and knob positions come back, but not the rest of the preset, so it sounds different. Choose the preset again (this also resets the knobs you moved) and save the set. When a later version changes a preset, an older set keeps its sound and shows the name with "(as saved)".
 
 ## Results
 
