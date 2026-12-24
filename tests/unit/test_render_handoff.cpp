@@ -1604,9 +1604,9 @@ IdlePair measureIdle(double extraCpuMs) {
     return pair;
 }
 
-/// The control only measures what a wake costs if it wakes as often as the worker: one that wakes n percent
-/// less often reads n percent too low. Within 10 percent that is at most a fifth of the limit at a control
-/// of 0.1 percent, while one wake that the system ends 100 ms late (5 percent) does not waste the attempt.
+/// The control only measures what a wake costs if it wakes as often as the worker. One that wakes n percent
+/// less often reads n percent too low, which is only harder on the worker; judgedShare() takes the other
+/// direction out. One wake that the system ends 100 ms late (5 percent) does not waste the attempt.
 bool wakeEquallyOften(const IdlePair& pair) {
     const auto w = static_cast<double>(pair.worker.calls), c = static_cast<double>(pair.control.calls);
     return std::abs(w - c) <= 0.1 * std::max(w, c);
@@ -1616,15 +1616,21 @@ constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
 
 /// Waking from a 10 ms sleep costs CPU time whoever does it (about 25 us, 0.2 percent of a core, on some
 /// virtual machines). Where the control stays under the limit the worker must too (the contract's figure);
-/// elsewhere the worker may cost at most that figure more than the control.
+/// elsewhere the worker may cost at most that figure more than the control. A control that woke more often is
+/// scaled down to the worker's rate, or it would pay for wakes the worker never made; it is never scaled up.
 double judgedShare(const IdlePair& pair) {
-    return pair.control.share() < kIdleShare ? pair.worker.share() : pair.worker.share() - pair.control.share();
+    const auto rate = [](const IdleWindow& w) { return static_cast<double>(w.calls - 1) / w.wallMs(); };
+    const double scale = pair.worker.calls > 1 && pair.control.calls > 1
+                             ? std::min(1.0, rate(pair.worker) / rate(pair.control))
+                             : 0.0;
+    const double control = pair.control.share() * scale;
+    return control < kIdleShare ? pair.worker.share() : pair.worker.share() - control;
 }
 
 } // namespace
 
 TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
-    constexpr int kAttempts = 5;    // noise only adds CPU time: the best window counts
+    constexpr int kAttempts = 5;    // noise mostly adds CPU time: the best window counts
     (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread, not on the worker
 
     double best = 1.0;
@@ -1659,6 +1665,7 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     const char* const reportOnly = km::test::allocCounterActive() ? "" : " (report only)";
     std::cout << "KM_READING idle_extra_best " << best * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
               << "\nKM_READING idle_attempts " << readings.size() << " attempts max " << kAttempts
+              << "\nKM_READING idle_compared " << compared << " attempts min 1"
               << "\nKM_READING idle_sleeper " << shown.control.share() * 100.0 << " percent none"
               << "\nKM_READING idle_worker " << shown.worker.share() * 100.0 << " percent none"
               << "\nKM_READING idle_calls " << shown.worker.calls << " calls min 40"
@@ -1678,7 +1685,7 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     }
 }
 
-TEST_CASE("the idle check sees a costly wake and a control that sleeps too long", "[p4-cch-007][perf]") {
+TEST_CASE("the idle check sees a costly wake and a control that wakes at another rate", "[p4-cch-007][perf]") {
     (void)km::bench::threadCpuMs();
     // 20 us more per wake: 0.13 percent of a core on Windows' 15.6 ms tick, 0.2 elsewhere.
     double judged = 0.0;
@@ -1702,6 +1709,22 @@ TEST_CASE("the idle check sees a costly wake and a control that sleeps too long"
     CHECK_FALSE(wakeEquallyOften(late));
     late.worker.calls = late.control.calls - 10;
     CHECK(wakeEquallyOften(late));
+
+    // 28.5 us per wake against 20: 0.065 percent too much at 157 calls in two seconds. A control that woke
+    // 174 times must not hide it; one that woke less often may only make it look worse.
+    const auto made = [](std::uint64_t calls, double wakeUs) {
+        IdleWindow w;
+        w.calls = calls;
+        w.lastWall = w.firstWall + 2000ms;
+        w.lastCpu = static_cast<double>(calls - 1) * wakeUs / 1000.0;
+        return w;
+    };
+    for (const std::uint64_t controlCalls : {174u, 157u, 145u}) {
+        const IdlePair pair{made(157, 28.5), made(controlCalls, 20.0)};
+        INFO("control calls " << controlCalls);
+        CHECK(wakeEquallyOften(pair));
+        CHECK(judgedShare(pair) > 0.00066);
+    }
 }
 
 TEST_CASE("a worker holding a result does not spin", "[p4-cch-007][perf]") {

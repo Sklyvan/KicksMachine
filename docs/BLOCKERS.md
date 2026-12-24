@@ -232,7 +232,7 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 ## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
 - **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
 - **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
-- **Where to read it:** the case prints five `KM_READING` lines, and CI shows them in the step "Measured readings" of each build job (`scripts/print_readings.py`), Windows included.
+- **Where to read it:** the case prints `KM_READING` lines, and CI shows them in the step "Measured readings" of each build job (`scripts/print_readings.py`), Windows included.
 - **Fallback if it is over:** a longer wait after several idle passes (planner decision), or the shared pool (P4-CCH-008).
 - **Also open there:** the p99 of `RenderCache::find` (budget 0.5 us, D-491) and the p99 of `RenderCache::insert` with one eviction (budget 2 us). Both were only measured as medians on a cloud VM (0.28 and 0.17 us).
 
