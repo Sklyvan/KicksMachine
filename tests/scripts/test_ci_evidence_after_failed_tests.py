@@ -176,3 +176,15 @@ def test_no_check_may_turn_red_into_green() -> None:
     assert "continue-on-error" not in job
     allowed = [s["name"] for s in job["steps"] if "continue-on-error" in s]
     assert allowed == [ALWAYS[0]]
+
+
+def test_a_hung_pluginval_leaves_the_tests_their_time() -> None:
+    # Longest durations in seconds of the runs 51518500544 and 51501800002, Windows and macOS.
+    build, tests, pluginval, rest = 776, 1800, 60, 120
+    job = build_job()
+    step = next(s for s in job["steps"] if s.get("name") == PLUGINVAL)
+    limit = step.get("timeout-minutes")
+    assert limit is not None, "a hang would use up the job's time"
+    # Room for a slow runner, and the job still finishes when pluginval hits its limit.
+    assert limit * 60 >= 3 * pluginval
+    assert build + limit * 60 + tests + rest <= job["timeout-minutes"] * 60

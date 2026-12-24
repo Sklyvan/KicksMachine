@@ -147,6 +147,9 @@ jobs:
             >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
       - name: pluginval (strictness 10)
+        # A hang must fail this step, not use up the job: the tests run later. The longest run seen
+        # took 60 s (macOS), 17 s on Windows.
+        timeout-minutes: 5
         # The explicit bash shell sets pipefail, so a pluginval failure survives the tee.
         # The GUI tests run on both systems (the plugin has a real editor). The hosted macOS images
         # log the runner user into a desktop session (actions/runner-images, configure-autologin.sh).
