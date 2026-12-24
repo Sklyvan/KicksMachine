@@ -1,4 +1,4 @@
-# Runs km_plugin_probe in its four modes and checks what it printed against render_cli's schema and the
+# Runs km_plugin_probe in its five modes and checks what it printed against render_cli's schema and the
 # preset files (ctest plugin_probe; D-424). No mode needs a display: the editor is never put on a screen.
 file(MAKE_DIRECTORY "${OUT}")
 function(km_run)
@@ -16,7 +16,9 @@ km_run(COMMAND "${RENDER_CLI}" --param-schema "${OUT}/schema.json")
 km_run(COMMAND "${PROBE}" --params STDOUT "${OUT}/params.json")
 km_run(COMMAND "${PROBE}" --state-roundtrip STDOUT "${OUT}/state.json")
 km_run(COMMAND "${PROBE}" --presets STDOUT "${OUT}/presets.json")
+km_run(COMMAND "${PROBE}" --cache STDOUT "${OUT}/cache.json")
 km_run(COMMAND "${PROBE}" --editor STDOUT "${OUT}/editor.json")
 km_run(COMMAND "${PYTHON}" "${CHECKER}" --schema "${OUT}/schema.json"
     --params "${OUT}/params.json" --state "${OUT}/state.json"
-    --presets "${OUT}/presets.json" --preset-dir "${PRESET_DIR}" --editor "${OUT}/editor.json")
+    --presets "${OUT}/presets.json" --preset-dir "${PRESET_DIR}" --editor "${OUT}/editor.json"
+    --cache "${OUT}/cache.json")

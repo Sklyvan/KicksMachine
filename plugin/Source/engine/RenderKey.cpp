@@ -40,7 +40,7 @@ void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, Rende
     out.hash = XXH3_64bits(out.data.data(), static_cast<std::size_t>(n) * sizeof(std::int64_t));
 }
 
-std::uint64_t hashCurves(const CurveSet& curves) noexcept {
+std::uint64_t hashCurves(const CurveSet& curves) noexcept KM_REALTIME {
     if (curves.empty()) return 0;
     constexpr std::size_t kWords = pid::kNumShaperGroups * (1 + 3 * kMaxCurvePoints);
     std::array<std::uint32_t, kWords> buf{};

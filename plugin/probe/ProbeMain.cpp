@@ -3,6 +3,7 @@
 //   --state-roundtrip   save, randomise, restore, reopen every preset in a new instance, states of older
 //                       versions, and states a host should never send (P5-PLG-004, P5-PLG-005)
 //   --presets           every bundled preset through loadPreset(), and the host tempo (P5-PRE-001)
+//   --cache             stored renders in the real processor: hits, changes and shutdown (P4-CCH-003, P4-CCH-004)
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
 // scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
@@ -10,14 +11,19 @@
 
 #include "AllocCounter.h"
 #include "Sha256.h"
+#include "dsp/TruePeak.h"
 #include "engine/BundledPresets.h"
 #include "engine/Json.h"
+#include "engine/Macros.h"
+#include "engine/ParamIds.h"
 #include "engine/ParamRegistry.h"
 #include "engine/PluginState.h"
+#include "engine/ReferenceRenderer.h"
 #include "plugin/PluginProcessor.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -36,6 +42,7 @@ namespace {
 constexpr double kSampleRate = 48000.0;
 constexpr int kBlock = 128;
 constexpr int kBlocks = 100;
+constexpr const char* kMacroPreset = "zaag_01";
 
 using Values = std::vector<float>;
 
@@ -67,7 +74,10 @@ Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock,
         juce::MidiBuffer midi;
         if (noteAt >= at && noteAt < at + block)
             midi.addEvent(juce::MidiMessage::noteOn(channel, 29, static_cast<juce::uint8>(velocity)), noteAt - at);
-        processor.processBlock(buffer, midi);
+        {
+            const km::test::AudioThreadScope scope;
+            processor.processBlock(buffer, midi);
+        }
         for (int i = 0; i < block; ++i) {
             const float left = buffer.getSample(0, i);
             if (!std::isfinite(left)) throw std::runtime_error("a sample is not finite");
@@ -76,6 +86,22 @@ Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock,
         }
     }
     return out;
+}
+
+/// playKick() from silence, again and again until the note comes from the render cache. A live kick and
+/// its stored render differ by design, so only two of a kind can be compared.
+Values cachedKick(KicksMachineProcessor& processor, int total, int* liveNotes = nullptr) {
+    for (int i = 0; i < 2000; ++i) {
+        processor.reset();
+        const auto hits = processor.engine().cacheHits();
+        Values kick = playKick(processor, total);
+        if (processor.engine().cacheHits() > hits) {
+            if (liveNotes != nullptr) *liveNotes = i;
+            return kick;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    throw std::runtime_error("a repeated note never comes from the render cache");
 }
 
 /// playKick() on a fresh processor.
@@ -485,6 +511,14 @@ void checkReopenedSets() {
         p.setRateAndBufferSizeDetails(rate, kBlock);
         p.prepareToPlay(rate, kBlock);
     };
+    // The macro preset with one value moved: no state below is this one.
+    const auto moved = std::make_unique<KicksMachineProcessor>();
+    if (!moved->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
+    moved->hostParameter(static_cast<std::size_t>(idsOf(*moved).indexOf("punch.fine"))).setValueNotifyingHost(0.9f);
+    const juce::MemoryBlock other = stateOf(*moved);
+    prepareAt(*moved, kSampleRate);
+    const Values otherHit = playKick(*moved, kHit);
+    if (peak(otherHit) <= 0.1f) throw std::runtime_error("the moved preset is silent");
     Values init;
     for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
         const auto saving = std::make_unique<KicksMachineProcessor>();
@@ -496,7 +530,9 @@ void checkReopenedSets() {
         prepareAt(*saving, 96000.0);
         const Values at96 = playKick(*saving, kHit);
         prepareAt(*saving, kSampleRate);
-        const Values hit = playKick(*saving, kHit);
+        const Values hit = playKick(*saving, kHit); // live: prepareToPlay() empties the cache
+        const Values stored = cachedKick(*saving, kHit);
+        if (stored == hit || hit == otherHit) throw std::runtime_error("the live and the stored kick cannot be told apart: " + entry.id);
         if (entry.id == km::engine::kInitPresetId) init = hit;
         else if (hit == init) throw std::runtime_error("a preset sounds like Init: " + entry.id);
         const Values values = valuesOf(*saving);
@@ -527,6 +563,16 @@ void checkReopenedSets() {
         restore(*opened, state); // undo in a running session
         prepareAt(*opened, kSampleRate); // the kick before is longer than kHit
         if (playKick(*opened, kHit) != hit) throw std::runtime_error("the same state again sounds different: " + entry.id);
+        if (cachedKick(*opened, kHit) != stored) throw std::runtime_error("a reopened set stores another kick: " + entry.id);
+        // Another state and back, with no prepareToPlay() that would empty the cache.
+        restore(*opened, other);
+        opened->reset();
+        const auto hits = opened->engine().cacheHits();
+        if (playKick(*opened, kHit) != otherHit || opened->engine().cacheHits() != hits)
+            throw std::runtime_error("a restored state plays a stored kick of the state before: " + entry.id);
+        restore(*opened, state);
+        opened->reset();
+        if (playKick(*opened, kHit) != stored) throw std::runtime_error("a state that returns lost its stored kick: " + entry.id);
         if (opened->getActiveEditor() != nullptr) throw std::runtime_error("a restore opens the editor");
     }
 }
@@ -609,7 +655,6 @@ int runPresets() {
 
 // ---- Editor ----
 
-constexpr const char* kMacroPreset = "zaag_01";
 
 template <typename Visit> void visitAll(juce::Component& root, const Visit& visit) {
     for (auto* child : root.getChildren()) {
@@ -883,7 +928,7 @@ int runEditor() {
     }
 
     // One knob moved with the mouse, heard on the next hit.
-    const Values firstHit = playKick(processor, kHit);
+    const Values firstHit = cachedKick(processor, kHit);
     if (playKick(processor, kHit) != firstHit) throw std::runtime_error("two equal hits differ");
     auto& knob = control<juce::Slider>(*editor, "macroKnob1");
     auto& parameter = processor.hostParameter(static_cast<std::size_t>(ids.indexOf("macro1")));
@@ -894,7 +939,7 @@ int runEditor() {
     parameter.removeListener(&gestures);
     const bool changesHost = std::abs(parameter.getValue() - valueBefore) > 0.05f &&
                              std::abs(knob.getValue() - static_cast<double>(parameter.getValue())) < 1e-6;
-    const bool changesSound = playKick(processor, kHit) != firstHit;
+    const bool changesSound = cachedKick(processor, kHit) != firstHit;
     editor.reset();
     if (processor.onPresetChanged) throw std::runtime_error("a closed editor is still called at a preset change");
 
@@ -921,6 +966,190 @@ int runEditor() {
     return 0;
 }
 
+// ---- Render cache ----
+
+/// What the plugin is set to: a preset, and its first macro moved or not (below 0).
+struct Sound {
+    std::string preset;
+    float macro = -1.0f;
+    bool operator==(const Sound&) const = default;
+};
+
+void setSound(KicksMachineProcessor& processor, const Sound& sound) {
+    if (!processor.loadPreset(sound.preset)) throw std::runtime_error("a preset does not load: " + sound.preset);
+    if (sound.macro < 0.0f) return;
+    processor.hostParameter(static_cast<std::size_t>(idsOf(processor).indexOf("macro1"))).setValueNotifyingHost(sound.macro);
+}
+
+/// What one lone note 29 at full velocity must sound like, live and stored. Made without the processor
+/// under test: the stored one by the reference renderer from the preset's own values, the live one by a
+/// processor that has never played anything else.
+struct Expected {
+    Sound sound;
+    Values live, stored;
+    juce::MemoryBlock state; ///< as a host saves it
+};
+
+Expected expect(const Sound& sound) {
+    namespace pid = km::engine::pid;
+    const auto& preset = entryOf(sound.preset).preset;
+    km::engine::ParamValues base = preset.values, effective;
+    if (sound.macro >= 0.0f) base.setAt(km::engine::ParamRegistry::instance().indexOf("macro1").value(), sound.macro);
+    km::engine::applyMacros(preset.macros, base, effective);
+    effective.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 0.0f); // D-537
+
+    static const auto renderer = std::make_unique<km::engine::ReferenceRenderer>();
+    Values render;
+    km::engine::RenderReport report;
+    if (!renderer->render(effective, {29, 127, 150.0, kSampleRate}, render, &report))
+        throw std::runtime_error("the reference renderer refuses " + sound.preset);
+    km::dsp::TruePeakLimiter limiter;
+    limiter.setCeilingDb(km::engine::KickEngine::kCeilingDb);
+    limiter.prepare(kSampleRate, kBlock);
+    const auto delay = static_cast<std::size_t>(limiter.smoothingLatencySamples());
+    const std::size_t total = (render.size() / kBlock + 2) * kBlock;
+    Expected e{sound, {}, Values(total, 0.0f), {}};
+    const auto gain = static_cast<float>(report.playbackGain);
+    for (std::size_t i = 0; i < render.size(); ++i) e.stored[i + (gain > 1.0f ? 0 : delay)] = render[i] * gain;
+    if (gain > 1.0f) limiter.processSmoothingOnly(e.stored.data(), total);
+    limiter.processVerificationOnly(e.stored.data(), total);
+
+    const auto fresh = std::make_unique<KicksMachineProcessor>();
+    FixedTempo head;
+    fresh->setPlayHead(&head);
+    prepare(*fresh);
+    setSound(*fresh, sound);
+    e.state = stateOf(*fresh);
+    e.live = playKick(*fresh, static_cast<int>(total));
+    fresh->setPlayHead(nullptr);
+    if (!(peak(e.live) > 0.1f && peak(e.stored) > 0.1f) || e.live == e.stored)
+        throw std::runtime_error("the live and the stored kick of " + sound.preset + " cannot be told apart");
+    return e;
+}
+
+/// Plays one note from silence, which must be exactly the live or the stored kick of `e`, as the engine
+/// says. Returns whether it was the stored one.
+bool checkNote(KicksMachineProcessor& processor, const Expected& e) {
+    processor.reset();
+    const auto& engine = processor.engine();
+    const auto hits = engine.cacheHits(), misses = engine.cacheMisses();
+    const Values kick = playKick(processor, static_cast<int>(e.live.size()));
+    const bool hit = engine.cacheHits() == hits + 1;
+    if (!hit && engine.cacheMisses() != misses + 1) throw std::runtime_error("a note is neither a hit nor a miss");
+    if (kick != (hit ? e.stored : e.live))
+        throw std::runtime_error(std::string("a ") + (hit ? "stored" : "live") + " kick is not the one of the current state: " +
+                                 e.sound.preset);
+    return hit;
+}
+
+/// Starts a note and leaves right after its render was asked for.
+void askForRender(KicksMachineProcessor& processor, int note) {
+    const auto posted = processor.engine().jobsPosted();
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, note, juce::uint8{127}), 0);
+    processor.processBlock(buffer, midi);
+    if (processor.engine().jobsPosted() != posted + 1) throw std::runtime_error("a new note asks for no render");
+}
+
+int runCache() {
+    juce::Random random(20261224);
+    const long allocationsBefore = km::test::audioThreadAllocations();
+    std::vector<Expected> expected;
+    juce::Array<juce::var> list;
+    FixedTempo head;
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        expected.push_back(expect({entry.id}));
+        if (entry.preset.macros.count > 0) expected.push_back(expect({entry.id, 0.25f}));
+    }
+
+    // A repeated note is live first and then the reference render, sample for sample.
+    for (const Expected& e : expected) {
+        if (e.sound.macro >= 0.0f) continue;
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setPlayHead(&head);
+        prepare(*processor);
+        setSound(*processor, e.sound);
+        const bool liveFirst = !checkNote(*processor, e);
+        int liveNotes = 0;
+        const bool same = cachedKick(*processor, static_cast<int>(e.stored.size()), &liveNotes) == e.stored;
+        list.add(object({{"id", juce::String(e.sound.preset)}, {"liveFirst", liveFirst}, {"hitIsReference", same && checkNote(*processor, e)}}));
+        processor->setPlayHead(nullptr);
+    }
+
+    // The state changes while the render of the state before it is on its way. Every note, stored or live,
+    // is the kick of the state it was played in; the late renders are found when their state comes back.
+    int changes = 0, changedHits = 0, changedMisses = 0;
+    {
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setPlayHead(&head);
+        prepare(*processor);
+        const Expected* current = nullptr;
+        for (; changes < 80; ++changes) {
+            const Expected* next = current;
+            while (next == current) next = &expected[static_cast<std::size_t>(random.nextInt(static_cast<int>(expected.size())))];
+            current = next;
+            if (random.nextBool()) setSound(*processor, current->sound);
+            else restore(*processor, current->state);
+            ++(checkNote(*processor, *current) ? changedHits : changedMisses);
+            askForRender(*processor, 40 + changes); // a job of this state is pending when the next one is set
+            std::this_thread::sleep_for(std::chrono::milliseconds(random.nextInt(30)));
+        }
+        for (const Expected& e : expected) {
+            setSound(*processor, e.sound);
+            if (cachedKick(*processor, static_cast<int>(e.stored.size())) != e.stored)
+                throw std::runtime_error("a stored kick is not the one of its state: " + e.sound.preset);
+        }
+        processor->setPlayHead(nullptr);
+    }
+
+    // Everything a host does to an instance, with a render under way; the pause moves it through the render.
+    int rounds = 0;
+    for (; rounds < 40; ++rounds) {
+        const Expected& e = expected[static_cast<std::size_t>(rounds) % expected.size()];
+        auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setPlayHead(&head);
+        prepare(*processor);
+        setSound(*processor, e.sound);
+        cachedKick(*processor, kBlock);
+        askForRender(*processor, 50);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3 * (rounds / 4)));
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), 0);
+        bool stored = false; // whether the next note must be a hit
+        switch (rounds % 4) {
+        case 0: openEditor(*processor).reset(); stored = true; break;
+        case 1: prepare(*processor); break;
+        case 2:
+            processor->releaseResources();
+            processor->processBlock(buffer, midi);
+            if (buffer.getMagnitude(0, kBlock) > 0.0f) throw std::runtime_error("a released plugin is not silent");
+            prepare(*processor);
+            break;
+        default:
+            processor->processBlockBypassed(buffer, midi);
+            processor.reset(); // destroyed with the render under way
+            continue;
+        }
+        if (checkNote(*processor, e) != stored) throw std::runtime_error("prepare or release keeps a stored kick, or an editor loses it");
+        if (cachedKick(*processor, static_cast<int>(e.stored.size())) != e.stored)
+            throw std::runtime_error("no right stored kick after prepare, release or an editor");
+        processor->setPlayHead(nullptr);
+    }
+
+    std::cout << juce::JSON::toString(object(
+                     {{"mode", "cache"},
+                      {"presets", list},
+                      {"changesDuringRender", changes},
+                      {"hitsAfterChange", changedHits},
+                      {"missesAfterChange", changedMisses},
+                      {"lifecycleRounds", rounds},
+                      {"audioAllocations", static_cast<int>(km::test::audioThreadAllocations() - allocationsBefore)}}))
+              << "\n";
+    return 0;
+}
+
 int saveScreenshot(const juce::String& path) {
     const auto processor = std::make_unique<KicksMachineProcessor>();
     if (!processor->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
@@ -943,6 +1172,7 @@ int main(int argc, char** argv) {
         if (args == juce::StringArray{"--params"}) return runParams();
         if (args == juce::StringArray{"--state-roundtrip"}) return runStateRoundtrip();
         if (args == juce::StringArray{"--presets"}) return runPresets();
+        if (args == juce::StringArray{"--cache"}) return runCache();
         if (args == juce::StringArray{"--editor"}) return runEditor();
         if (args.size() == 2 && args[0] == "--screenshot") return saveScreenshot(args[1]);
         if (args.size() == 3 && args[0] == "--editor" && args[1] == "--screenshot") {
@@ -953,6 +1183,6 @@ int main(int argc, char** argv) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | [--editor] [--screenshot FILE.png]\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }

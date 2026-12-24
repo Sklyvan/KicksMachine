@@ -104,7 +104,12 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
     if (m.kept.capacity() < total) m.kept.reserve(total);
     std::fill(m.scratch.begin(), m.scratch.end(), 0.0f);
     float* const w = m.scratch.data();
+    const std::uint64_t subBlocks = voice.subBlocksRendered();
     Impl::inChunks(total, chunk, [&](std::size_t i, std::size_t k) { voice.processTimbre(w + i, k); });
+    // The voice renders sub-blocks until it goes idle, so their number says when that was (D-534). It
+    // leaves out the rest of the one the note-on began: within a sub-block of the end means the end.
+    const std::uint64_t sounding = KickVoice::kSubBlock * (voice.subBlocksRendered() - subBlocks);
+    rep.soundingSamples = static_cast<std::int64_t>(sounding + KickVoice::kSubBlock > n ? n : sounding);
 
     // 1b. Zero-phase DC and subsonic removal (D-265), offline over the whole timbre, before the
     // normaliser so the loudness is measured on the waveform that is delivered. The bus clipper makes

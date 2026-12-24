@@ -9,16 +9,21 @@
 // case loads from a second thread while blocks run and judges every note by its
 // samples, because effectiveValues() is only as of the end of a block.
 
+#include "CacheHost.h"
 #include "EngineHost.h"
 #include "PresetCorpus.h"
 
 #include "engine/BundledPresets.h"
+#include "engine/InstanceRenderThread.h"
 #include "engine/Macros.h"
+#include "engine/ParamIds.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
 #include "engine/Session.h"
+#include "engine/SessionController.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -54,7 +59,9 @@ constexpr int kThreadedLoads = 10000; // contract row 8
 std::size_t hostCount() { return hostParams().size(); }
 
 /// A plan made the way Session::planFor has to make one: host values on the
-/// display step, and the same numbers in the snapshot.
+/// display step, and the same numbers in the snapshot. The normaliser is on in
+/// all of them: the engine plays as if it were off (D-537), and the loader must
+/// still recognise the state.
 LoadPlan makePlan(const Preset& p) {
     const auto& reg = ParamRegistry::instance();
     LoadPlan plan;
@@ -66,6 +73,7 @@ LoadPlan makePlan(const Preset& p) {
         plan.snapshot.values.setAt(h.index, v);
         plan.hostValues.push_back(v);
     }
+    plan.snapshot.values.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 1.0f);
     return plan;
 }
 
@@ -77,6 +85,7 @@ ParamValues effectiveOf(const LoadPlan& plan, const std::vector<float>& host) {
     for (std::size_t i = 0; i < list.size(); ++i)
         base.setAt(list[i].index, host[i]);
     applyMacros(plan.snapshot.macros, base, out);
+    out.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 0.0f);
     return out;
 }
 
@@ -757,7 +766,142 @@ TEST_CASE("a load waits for a block whose host values are being read", "[p5-pre-
     CHECK(rig.loader->unresolvedNotes() == 0u);
 }
 
+TEST_CASE("a reset() on a third thread loses a note at most: none mixes two presets",
+          "[p5-pre-001][p4-cch-003][p5-plg-004][threads][engine]") {
+    const bool restores = GENERATE(false, true); // saved states through the SessionController, or bare loads
+    INFO("restores " << restores);
+    const std::array<LoadPlan, 2> plans{audible(false), audible(true)};
+    const int latency = EngineHost{}.engine->latencySamples();
+    // The live and the stored kick of each preset, and proof that half a load is heard as something else.
+    std::array<Window, 4> whole{};
+    for (std::size_t preset = 0; preset < 2; ++preset) {
+        const auto host = [&](std::size_t hostSide, km::engine::RenderExecutor* executor) {
+            auto h = std::make_unique<EngineHost>(48000.0, 512, executor);
+            h->engine->publish(plans[preset].snapshot);
+            std::copy(plans[hostSide].hostValues.begin(), plans[hostSide].hostValues.end(), h->values.begin());
+            return h;
+        };
+        const std::vector<Midi> notes{noteOn(0)};
+        cached::ManualExecutor exec;
+        const auto h = host(preset, &exec);
+        whole[preset] = windowAt(h->render(kCell + latency, notes), 0, latency);
+        REQUIRE(exec.serve());
+        h->engine->reset();
+        h->block(64);
+        whole[preset + 2] = windowAt(h->render(kCell + latency, notes), 0, latency);
+        REQUIRE(h->engine->cacheHits() == 1u);
+        const auto half = windowAt(host(1 - preset, nullptr)->render(kCell + latency, notes), 0, latency);
+        REQUIRE(half != whole[preset]);
+        REQUIRE(half != whole[preset + 2]);
+    }
+    REQUIRE(whole[0] != whole[1]);
+    InstanceRenderThread worker;
+    auto engine = std::make_unique<KickEngine>(&worker);
+    REQUIRE(engine->prepare(48000.0, 2 * kCell));
+    auto loader = std::make_unique<PresetLoader>(*engine);
+    const std::size_t count = hostCount();
+    std::array<std::atomic<float>, kMaxAutomatable> live{};
+    for (std::size_t i = 0; i < count; ++i)
+        live[i].store(plans[0].hostValues[i]);
+    REQUIRE(loader->load(plans[0].snapshot, plans[0].hostValues.data()));
+    loader->hostValuesWritten();
+    const PresetCatalog catalogue(bundledPresets());
+    SessionController controller(*loader, catalogue,
+                                 {[&](float* v) {
+                                      for (std::size_t j = 0; j < count; ++j)
+                                          v[j] = live[j].load();
+                                  },
+                                  [&](const float* v, SessionController::Write) {
+                                      for (std::size_t j = 0; j < count; ++j)
+                                          live[j].store(v[j]);
+                                  }});
+    std::array<std::string, 2> states;
+    for (std::size_t s = 0; s < 2; ++s) {
+        PluginState state;
+        state.presetId = "some_preset"; // one name: only the content tells the two apart
+        state.preset.values = plans[s].snapshot.values;
+        state.preset.macros = plans[s].snapshot.macros;
+        states[s] = saveState(state);
+    }
+
+    std::atomic<bool> done{false};
+    int refused = 0;
+    std::thread loading([&] {
+        std::vector<float> now(count);
+        for (int i = 0; i < 400; ++i) {
+            if (restores) {
+                refused += !controller.restore(states[i % 2 == 0 ? 1u : 0u]).ok;
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+                continue;
+            }
+            const auto& p = plans[i % 2 == 0 ? 1u : 0u];
+            for (std::size_t j = 0; j < count; ++j)
+                now[j] = live[j].load();
+            refused += !loader->load(p.snapshot, now.data());
+            for (std::size_t j = 0; j < count; ++j)
+                live[j].store(p.hostValues[j]);
+            loader->hostValuesWritten();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        done.store(true);
+    });
+    std::thread resetting([&] {
+        std::minstd_rand random(3);
+        while (!done.load()) {
+            for (int i = 0; i < 30; ++i)
+                engine->reset();
+            std::this_thread::sleep_for(std::chrono::microseconds(random() % 200));
+        }
+    });
+
+    std::vector<float> host(count), out(2 * kCell); // the window of its note is inside
+    const std::vector<MidiEvent> note{noteAt(0, 29)};
+    long started = 0, ended = 0, lost = 0, mixed = 0, lostButHeard = 0, bad = 0;
+    int tail = 50;
+    while (!done.load() || tail-- > 0) {
+        loader->beginBlock();
+        for (std::size_t i = 0; i < count; ++i)
+            host[i] = live[i].load();
+        const auto starts = engine->cacheHits() + engine->cacheMisses(), unresolved = loader->unresolvedNotes();
+        loader->processBlock(out.data(), out.size(), host.data(), 150.0, note.data(), note.size());
+        for (const float x : out)
+            bad += !(std::abs(x) <= 1.0f);
+        if (engine->cacheHits() + engine->cacheMisses() == starts || loader->unresolvedNotes() != unresolved) {
+            ++lost;
+            lostButHeard += std::any_of(out.begin(), out.end(), [](float x) { return x != 0.0f; });
+        } else {
+            ++started;
+            // Whole, or ended by the reset(): one that meets this block is served before its next sample.
+            const Window w = windowAt(out, 0, latency);
+            const bool silent = w == Window{};
+            ended += silent;
+            mixed += !silent && std::find(whole.begin(), whole.end(), w) == whole.end();
+        }
+    }
+    loading.join();
+    resetting.join();
+    INFO(started << " notes started, " << ended << " of them ended at once, " << lost << " lost to a reset()");
+    // Afterwards the note is of the state that was set last, whatever was stored on the way.
+    for (std::size_t preset : {1u, 0u, 1u}) {
+        REQUIRE(controller.restore(states[preset]).ok);
+        engine->reset();
+        for (std::size_t i = 0; i < count; ++i)
+            host[i] = live[i].load();
+        loader->processBlock(out.data(), out.size(), host.data(), 150.0, note.data(), note.size());
+        const Window w = windowAt(out, 0, latency);
+        CHECK((w == whole[preset] || w == whole[preset + 2]));
+    }
+    CHECK(refused == 0);
+    CHECK(started - ended > 100);
+    CHECK(mixed == 0);
+    CHECK(lostButHeard == 0);
+    CHECK(bad == 0);
+}
+
 TEST_CASE("a note never mixes two presets while another thread loads them", "[p5-pre-001][threads][engine]") {
+    // With the render thread a note plays live or stored, and either has to be of one preset.
+    const bool cached = GENERATE(false, true);
+    INFO("render thread " << cached);
     const std::array<LoadPlan, 2> plans{audible(false), audible(true)};
     const std::array<ParamValues, 2> want{effectiveOf(plans[0], plans[0].hostValues),
                                           effectiveOf(plans[1], plans[1].hostValues)};
@@ -772,6 +916,22 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
         std::copy(v.begin(), v.end(), h.values.begin());
         h.values[heardSlot] = kHeardValues[value];
         return windowAt(h.render(kCell + latency, {noteOn(0, kPitches[pitch])}), 0, latency);
+    };
+
+    const auto storedReference = [&](std::size_t preset, std::size_t pitch, std::size_t value) {
+        cached::ManualExecutor exec;
+        EngineHost h(48000.0, 512, &exec);
+        h.engine->publish(plans[preset].snapshot);
+        const auto& v = plans[preset].hostValues;
+        std::copy(v.begin(), v.end(), h.values.begin());
+        h.values[heardSlot] = kHeardValues[value];
+        h.block(64, {noteAt(0, kPitches[pitch])});
+        REQUIRE(exec.serve());
+        h.block(64);
+        h.engine->reset();
+        const auto window = windowAt(h.render(kCell + latency, {noteOn(0, kPitches[pitch])}), 0, latency);
+        REQUIRE(h.engine->cacheHits() == 1u);
+        return window;
     };
 
     // Reference windows [preset][pitch][automation value], and the proof that a half-loaded state or
@@ -791,6 +951,12 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
             }
         }
     }
+    auto stored = ref;
+    if (cached)
+        for (std::size_t preset = 0; preset < 2; ++preset)
+            for (std::size_t n = 0; n < kPitches.size(); ++n)
+                for (std::size_t v = 0; v < kHeardValues.size(); ++v)
+                    stored[preset][n][v] = storedReference(preset, n, v);
     // A retriggered kick has the same window as a fresh one, or the windows prove nothing.
     {
         EngineHost h;
@@ -805,7 +971,8 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
             REQUIRE(windowAt(out, c * kCell, latency) == ref[1][static_cast<std::size_t>(c) % 3][2]);
     }
 
-    auto engine = std::make_unique<KickEngine>();
+    InstanceRenderThread worker;
+    auto engine = std::make_unique<KickEngine>(cached ? &worker : nullptr);
     REQUIRE(engine->prepare(48000.0, 2048));
     auto loader = std::make_unique<PresetLoader>(*engine);
     const std::size_t count = hostCount();
@@ -910,7 +1077,7 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
         std::array<float, kSilent.size() + 1> automation{};
         for (std::size_t j = 0; j < autoSlot.size(); ++j) {
             const auto& spec = ParamRegistry::instance()[hostParams()[autoSlot[j]].index];
-            const float v = j < kSilent.size() ? kSilent[j].base + static_cast<float>(k % 499) * kSilent[j].step
+            const float v = j < kSilent.size() ? kSilent[j].base + static_cast<float>(cached ? 0 : k % 499) * kSilent[j].step
                                                : kHeardValues[heardValue];
             automation[j] = quantise(spec, v);
             host[autoSlot[j]] = automation[j];
@@ -948,9 +1115,9 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
             Window w{};
             for (int i = 0; i < kTo - kFrom; ++i)
                 w[static_cast<std::size_t>(i)] = ring[static_cast<std::size_t>(c.at + latency + kFrom + i) % kRing];
-            if (w == ref[0][c.pitch][c.value])
+            if (w == ref[0][c.pitch][c.value] || w == stored[0][c.pitch][c.value])
                 ++heard[0];
-            else if (w == ref[1][c.pitch][c.value])
+            else if (w == ref[1][c.pitch][c.value] || w == stored[1][c.pitch][c.value])
                 ++heard[1];
             else if (mixedNotes++ == 0)
                 firstMixed = c.at;
@@ -970,6 +1137,7 @@ TEST_CASE("a note never mixes two presets while another thread loads them", "[p5
     CHECK(mixedStates == 0);
     CHECK(automationLost == 0);
     CHECK(loader->unresolvedNotes() == 0u);
+    CHECK((engine->cacheHits() > 100u) == cached);
     // Self-checks: both presets sounded, and loads did run while blocks ran.
     CHECK(heard[0] > kThreadedLoads / 10);
     CHECK(heard[1] > kThreadedLoads / 10);

@@ -629,6 +629,93 @@ static void BM_EngineNoteOnWithChange(benchmark::State& state) {
 }
 BENCHMARK(BM_EngineNoteOnWithChange)->Unit(benchmark::kMicrosecond);
 
+// Cached playback (P4-CCH-003). The executor of these benchmarks works on this thread, between the timed
+// blocks, so nothing runs beside them. Budgets at 48 kHz: 8 us per 128 samples of a hit; on top of a live
+// note-on the key at most 5 us, find 0.5 us and the job 10 us p99. Reported here, gated in P4-PRF-002.
+namespace {
+struct StepExecutor final : km::engine::RenderExecutor {
+    km::engine::RenderClient* client = nullptr;
+    bool start(km::engine::RenderClient& c) noexcept override {
+        client = &c;
+        return true;
+    }
+    void stop(km::engine::RenderClient& c) noexcept override { c.handoff().releaseAll(c.cache()); }
+    void serve() {
+        client->handoff().freeRetired();
+        if (auto* entry = client->renderNext(); entry != nullptr && !client->handoff().tryDeliver(entry))
+            km::engine::CachedRender::destroy(entry);
+    }
+};
+struct CachedRig {
+    StepExecutor executor;
+    km::engine::KickEngine engine;
+    std::array<float, km::engine::kMaxAutomatable> values{};
+    std::array<float, 128> buf{};
+    explicit CachedRig(bool cached = true) : engine(cached ? &executor : nullptr) {
+        const auto& reg = km::engine::ParamRegistry::instance();
+        const auto list = km::engine::hostParams();
+        for (std::size_t i = 0; i < list.size(); ++i) values[i] = reg[list[i].index].def;
+        engine.prepare(48000.0, 128);
+    }
+    void block(int note = -1) {
+        const km::engine::MidiEvent on{0, 0x90, static_cast<std::uint8_t>(note), 100};
+        engine.processBlock(buf.data(), buf.size(), values.data(), 150.0, &on, note >= 0 ? 1 : 0);
+        benchmark::DoNotOptimize(buf.data());
+    }
+};
+void reportP99(benchmark::State& state, std::vector<double>& times) {
+    if (times.empty()) return;
+    const auto p99 = times.begin() + static_cast<std::ptrdiff_t>(times.size() * 99 / 100);
+    std::nth_element(times.begin(), p99, times.end());
+    state.counters["p99_us"] = *p99 * 1e6;
+}
+} // namespace
+
+// One 128-sample block in the first 150 ms of a hit; with argument 1 the block that starts it.
+static void BM_EngineCachedBlock(benchmark::State& state) {
+    const auto rig = std::make_unique<CachedRig>();
+    rig->block(29);
+    rig->executor.serve();
+    std::vector<double> times;
+    times.reserve(std::size_t{1} << 20);
+    const bool noteOn = state.range(0) == 1;
+    int i = 0;
+    for (auto _ : state) {
+        if (noteOn || i++ % 56 == 0) {
+            rig->engine.reset();
+            if (!noteOn) rig->block(29);
+        }
+        const double t0 = km::bench::threadCpuMs();
+        rig->block(noteOn ? 29 : -1);
+        const double seconds = 1e-3 * (km::bench::threadCpuMs() - t0);
+        state.SetIterationTime(seconds);
+        if (times.size() < times.capacity()) times.push_back(seconds);
+    }
+    if (rig->engine.cacheHits() == 0 || rig->engine.cacheMisses() != 1) state.SkipWithError("not a hit");
+    reportP99(state, times);
+}
+BENCHMARK(BM_EngineCachedBlock)->Arg(0)->Arg(1)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
+// The block of a note that misses, another note each time; without a worker (0) and with one that never
+// answers (1): the difference is key, lookup and job.
+static void BM_EngineNoteOnMiss(benchmark::State& state) {
+    const auto rig = std::make_unique<CachedRig>(state.range(0) == 1);
+    std::vector<double> times;
+    times.reserve(std::size_t{1} << 20);
+    int i = 0;
+    for (auto _ : state) {
+        rig->engine.reset();
+        const double t0 = km::bench::threadCpuMs();
+        rig->block(24 + i++ % 2);
+        const double seconds = 1e-3 * (km::bench::threadCpuMs() - t0);
+        state.SetIterationTime(seconds);
+        if (times.size() < times.capacity()) times.push_back(seconds);
+    }
+    if (state.range(0) == 1 && rig->engine.jobsPosted() != rig->engine.cacheMisses()) state.SkipWithError("a miss without a job");
+    reportP99(state, times);
+}
+BENCHMARK(BM_EngineNoteOnMiss)->Arg(0)->Arg(1)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
 static void BM_EnginePrepare(benchmark::State& state) {
     const auto engine = std::make_unique<km::engine::KickEngine>(); // 0.9 MB: too close to a 1 MB stack
     for (auto _ : state) benchmark::DoNotOptimize(engine->prepare(static_cast<double>(state.range(0)), 512));

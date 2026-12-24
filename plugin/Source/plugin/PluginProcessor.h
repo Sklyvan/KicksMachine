@@ -5,6 +5,7 @@
 
 #include "engine/Favourites.h"
 #include "engine/HostParams.h"
+#include "engine/InstanceRenderThread.h"
 #include "engine/KickEngine.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
@@ -27,7 +28,8 @@ public:
     ~KicksMachineProcessor() override { cancelPendingUpdate(); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    /// Frees the stored renders. Silence until the next prepareToPlay().
+    void releaseResources() override { engine_.release(); }
     void reset() override { engine_.reset(); }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -71,6 +73,8 @@ public:
 
     /// The bundled presets, one catalogue for all instances.
     [[nodiscard]] static const km::engine::PresetCatalog& catalogue();
+    /// For its diagnostics, read by the probe between two blocks.
+    [[nodiscard]] const km::engine::KickEngine& engine() const noexcept { return engine_; }
     /// Finds the settings folder at the first call, so a plugin scan touches no file.
     [[nodiscard]] km::engine::Favourites& favourites();
     /// In hostParams() order.
@@ -88,7 +92,8 @@ private:
     static constexpr std::size_t kMaxEvents = 2 * km::engine::KickEngine::kMaxNoteOnsPerBlock;
 
     // Declaration order matters: what the engine uses goes above it, what uses the engine below it.
-    km::engine::KickEngine engine_;
+    km::engine::InstanceRenderThread renderThread_; ///< runs from prepareToPlay() to releaseResources()
+    km::engine::KickEngine engine_{&renderThread_};
     km::engine::PresetLoader loader_{engine_};
     km::engine::SessionController controller_{
         loader_, catalogue(), {[this](float* v) { readHostParameters(v); },
