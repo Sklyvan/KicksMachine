@@ -2986,3 +2986,19 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** the live and cached figures of BRIEF 9b mean the p99 over all sounding blocks, as the host simulator prints it. The blocks in which a note starts get a limit of their own, set after the reading on the reference machine. Until then they are reported, never hidden.
 - **Why:** they are under 1 percent of all blocks and cost far more, so one figure cannot judge both (D-571).
 - **Not changed:** no limit is added now. The reference machine decides whether the live budget is missed.
+
+## D-580 The window reads the host values, it does not listen (P5-PAR-004, amendment 2)
+- **Decision:** `ParameterBinding` replaces JUCE's parameter attachments. It registers no listener; the window compares all host values as the display refreshes, at most about 30 times a second, and moves the controls that differ. Controls write as before: begin, value, end.
+- **Why:** JUCE's VST3 wrapper calls listeners on the audio thread when the host automates (figures in BLOCKERS).
+- **Not a timer,** as first planned: BRIEF 12 wants a single `VBlankAttachment` and no timer while nothing changes. In three rounds on Linux a timer added 0.2 to 0.5 points of a core to the idle window, the refresh 0.04 to 0.2; an idle look takes 0.25 us. A window that is not on a screen reads nothing.
+- **Other than before, on purpose:** a control that is dragged or typed into is not moved by automation (JUCE's attachment moved it and threw the typed number away), and a window that closes during a drag still ends the gesture (JUCE's left it open). Automation shows up to 0.05 s later.
+- **Revert:** the attachments; `plugin_automation` then fails.
+
+## D-581 A VST3 host of our own as the test of automation
+- `km_automation_host` loads the built plugin, creates its window and automates it. It counts by replacing `malloc`, `pthread_mutex_lock` and `write`, which the plugin takes from its host, so the shipped binary is measured. glibc only, no display needed.
+- **Negative test:** the same plugin objects with a `ParameterAttachment` planted on each parameter (`PlantedListener.cpp`, never shipped).
+- The first change on the thread is left out of the count (the `thread_local` above).
+
+## D-582 What the tests of the window cannot show
+- The parameter list has no drop-down and no switch today: no choice or switch is a host parameter. Their bindings are tested on controls of the test.
+- That the window refreshes by itself needs a display: Windows always, Linux when there is one, macOS never in the probe.

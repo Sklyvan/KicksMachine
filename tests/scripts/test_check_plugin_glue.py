@@ -324,3 +324,34 @@ def test_the_bypassed_block_is_audio_code_too(tmp_path: Path, line: str) -> None
 def test_message_thread_calls_elsewhere_pass(tmp_path: Path, line: str) -> None:
     source = SOURCE + f"void E::refresh() {{ {line} }}\n"
     assert glue.check(plant(tmp_path, source=source)) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "std::unique_ptr<juce::SliderParameterAttachment> a_;",
+        "juce::ParameterAttachment a_;",
+        "juce::AudioProcessorValueTreeState::SliderAttachment a_;",
+        "class W : juce::AudioProcessorParameter::Listener {};",
+        "class W : juce::AudioProcessorValueTreeState::Listener {};",
+        "class W : juce::AudioProcessorListener {};",
+        'void f() { parameters_.addParameterListener("macro1", this); }',
+        "void f() { hostParameter(0).addListener(this); }",
+        "auto* e = new juce::GenericAudioProcessorEditor(p);",
+    ],
+)
+def test_nobody_listens_to_a_parameter(tmp_path: Path, line: str) -> None:
+    root = plant(tmp_path)
+    editor = root / "plugin" / "Source" / "plugin" / "PluginEditor.cpp"
+    editor.write_text(f'#include "plugin/PluginEditor.h"\n{line}\n', encoding="utf-8")
+    assert any("runs on the audio thread" in v for v in glue.check(root))
+
+
+def test_the_display_refresh_is_no_listener(tmp_path: Path) -> None:
+    root = plant(tmp_path)
+    editor = root / "plugin" / "Source" / "plugin" / "PluginEditor.cpp"
+    editor.write_text(
+        '#include "plugin/PluginEditor.h"\n// no ParameterAttachment\njuce::VBlankAttachment d_;\n',
+        encoding="utf-8",
+    )
+    assert glue.check(root) == []

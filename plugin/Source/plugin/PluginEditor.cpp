@@ -5,7 +5,7 @@
 #include "engine/Session.h"
 #include "plugin/PluginProcessor.h"
 
-#include <optional>
+#include <limits>
 #include <string_view>
 
 namespace {
@@ -24,6 +24,7 @@ const juce::Colour kYellow(0xffffe135);
 
 constexpr int kMargin = 16;
 constexpr int kRowHeight = 30;
+constexpr double kRefreshSeconds = 0.03; ///< at least, between two looks at the host values
 
 juce::String text(std::string_view s) { return juce::String::fromUTF8(s.data(), static_cast<int>(s.size())); }
 
@@ -54,14 +55,14 @@ public:
         switch (spec.type) {
         case ParamType::Bool: {
             auto button = std::make_unique<juce::ToggleButton>();
-            button_.emplace(parameter, *button);
+            binding_.emplace(parameter, *button);
             control_ = std::move(button);
             break;
         }
         case ParamType::Choice: {
             auto box = std::make_unique<juce::ComboBox>();
             for (const auto& choice : spec.choices) box->addItem(text(choice), box->getNumItems() + 1);
-            box_.emplace(parameter, *box);
+            binding_.emplace(parameter, *box);
             control_ = std::move(box);
             break;
         }
@@ -71,7 +72,7 @@ public:
             slider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 110, kRowHeight - 6);
             if (!p.unit.empty()) slider->setTextValueSuffix(" " + text(p.unit));
             slider->setScrollWheelEnabled(false); // the wheel scrolls the list
-            slider_.emplace(parameter, *slider);
+            binding_.emplace(parameter, *slider);
             control_ = std::move(slider);
             break;
         }
@@ -90,6 +91,8 @@ public:
         note_.setText(macro ? "macro: " + text(session.macroName(*macro)) : juce::String(), juce::dontSendNotification);
     }
 
+    bool showParameter() { return binding_->show(); }
+
     void resized() override {
         auto area = getLocalBounds().reduced(0, 3);
         name_.setBounds(area.removeFromLeft(240));
@@ -101,10 +104,7 @@ private:
     km::engine::ParamId id_ = 0;
     juce::Label name_, note_;
     std::unique_ptr<juce::Component> control_;
-    // One of them; they let go of the control before it goes.
-    std::optional<juce::SliderParameterAttachment> slider_;
-    std::optional<juce::ComboBoxParameterAttachment> box_;
-    std::optional<juce::ButtonParameterAttachment> button_;
+    std::optional<ParameterBinding> binding_; ///< lets go of the control before it goes
 };
 
 KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
@@ -149,13 +149,15 @@ KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
         k.slider.setComponentID("macroKnob" + juce::String(knob + 1));
         k.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         k.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 22);
-        k.attachment = std::make_unique<juce::SliderParameterAttachment>(parameter, k.slider);
+        k.slot = i;
+        k.binding.emplace(parameter, k.slider);
         macroGroup_.addAndMakeVisible(k.slider);
         setUp(k.label, {}, 16.0f);
         k.label.setJustificationType(juce::Justification::centred);
         k.label.attachToComponent(&k.slider, false);
         macroGroup_.addAndMakeVisible(k.label);
     }
+    shown_.fill(std::numeric_limits<float>::quiet_NaN()); // equal to no value: the first tick looks at all
     list_.setComponentID("paramList");
     list_.setScrollBarsShown(true, false);
     list_.setViewedComponent(&rowHolder_, false);
@@ -167,6 +169,7 @@ KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
 }
 
 KicksMachineEditor::~KicksMachineEditor() {
+    display_ = {};
     processor_.onPresetChanged = nullptr;
     setLookAndFeel(nullptr);
 }
@@ -207,6 +210,26 @@ void KicksMachineEditor::showPreset() {
         knobs_[i].label.setEnabled(used);
     }
     for (const auto& row : rows_) row->showMacro(session);
+    showParameters();
+}
+
+void KicksMachineEditor::refresh(double seconds) {
+    if (seconds >= refreshed_ && seconds < refreshed_ + kRefreshSeconds) return; // also when that clock jumps back
+    refreshed_ = seconds;
+    showParameters();
+}
+
+void KicksMachineEditor::showParameters() {
+    // One pass over plain numbers: a tick with nothing new stays out of the controls and their memory.
+    std::array<float, km::engine::kMaxAutomatable> now;
+    processor_.readHostParameters(now.data());
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        if (juce::exactlyEqual(now[i], shown_[i])) continue;
+        bool shown = rows_[i]->showParameter();
+        for (auto& k : knobs_)
+            if (k.slot == i) shown = k.binding->show() && shown;
+        if (shown) shown_[i] = now[i];
+    }
 }
 
 void KicksMachineEditor::paint(juce::Graphics& g) { g.fillAll(kBlack); }

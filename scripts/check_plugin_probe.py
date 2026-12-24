@@ -45,7 +45,7 @@ Probe output (JSON on stdout):
                      "enabled": true}, ... 8 entries],
      "macroCount": 6, "macroGroup": "Macro knobs", "gestureBegin": 1, "gestureEnd": 1,
      "moveChangesHost": true, "moveChangesSound": true, "mappedDisabled": true,
-     "openCloseCycles": 50, "audioAllocations": 0}
+     "windowRefreshes": true, "openCloseCycles": 50, "audioAllocations": 0}
 
 ``km_plugin_probe --cache`` (P4-CCH-003, P4-CCH-004; the probe itself fails on a wrong sample)::
 
@@ -476,6 +476,8 @@ def check_editor(
         value = report.get(field)
         if not (integer(value) and value == 1):
             out.append(f"editor: {field} is {value}, one move sends one")
+    if not isinstance(report.get("windowRefreshes"), bool):  # false without a display
+        out.append("editor: windowRefreshes is missing")
     cycles = report.get("openCloseCycles")
     if not (integer(cycles) and cycles >= MIN_OPEN_CLOSE):
         out.append(f"editor: {cycles} open and close cycles, at least {MIN_OPEN_CLOSE}")
