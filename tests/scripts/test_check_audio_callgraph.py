@@ -207,6 +207,10 @@ def copied(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ("engine/InstanceRenders.cpp", "request", "::SetEvent(event_);"),
         ("engine/InstanceRenders.cpp", "request", "::syscall(SYS_futex, &word_);"),
         ("engine/KickVoice.cpp", "noteOnSlot", "std::printf(text);"),
+        # Not marked, with the name of a marked function:
+        ("dsp/Oscillator.cpp", "reset", "const std::lock_guard lock(m);"),
+        ("dsp/Oversampler.cpp", "process", "std::printf(text);"),
+        ("engine/KickVoice.cpp", "dbToGain", "std::printf(text);"),
         # Called by a header only, defined in the source file of that header:
         ("dsp/Oversampler.cpp", "upsample", "std::printf(text);"),
         ("dsp/Oversampler.cpp", "downsample", "const std::lock_guard lock(m);"),

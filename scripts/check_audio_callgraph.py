@@ -6,8 +6,8 @@ The call graph is read from the sources: the bodies of ``processBlock``, ``proce
 and under ``plugin/Source/engine/`` and ``dsp/``. A name stands for every function that has it, and a type for
 its constructors and destructor; operators are always followed. So the graph is too large rather than too
 small; only ``x.load()`` and ``x.load(std::memory_order...)`` are known to be an atomic's. In the engine, where
-many functions share a name, a function counts when the calling file can see it (included or declared), and of
-several with one name those marked KM_REALTIME, if any is. The virtual calls to the render thread, which
+many functions share a name, a function counts when the calling file can see it (included or declared); one name
+needs the mark KM_REALTIME as well (MARKED_ONLY). The virtual calls to the render thread, which
 includes do not show, are those through ``executor_``: forbidden here by that name. A definition in a form this
 script does not know is an error.
 Code of every platform is read, whatever ``#if`` it is in: RealtimeSanitizer checks the same rules at run
@@ -116,6 +116,10 @@ CALLS = (
 )
 # Too short to forbid as a word: only as x.name( or x->name(.
 METHODS = r"lock|unlock|try_lock\w*|lock_shared|unlock_shared|wait|signal|set_value\w*|set_exception|detach|join|notify"
+# Names of an audio-side function and of one for other threads: only those marked KM_REALTIME count.
+MARKED_ONLY = {
+    "publish": "TripleBuffer's is the audio side's; PresetHandoff's is for the other threads and takes a mutex",
+}
 EVERYWHERE = (
     *TYPES,
     *CALLS,
@@ -323,9 +327,7 @@ def reach(
                     and visible(f, caller, sources)
                 )
             ]
-            if word != "operator" and any(
-                realtime(f) for f in callees if f.area == ENGINE
-            ):
+            if word in MARKED_ONLY:
                 callees = [f for f in callees if f.area == GLUE or realtime(f)]
             for callee in callees:
                 if callee.area == GLUE and caller.area == ENGINE:
