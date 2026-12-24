@@ -11,6 +11,8 @@
 //                       lock or log the host's play head breaks the rules inside processBlock(): proof
 //                       that the check is on
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
+//   --controls          of --editor only the controls against the host values (P5-PAR-004 rows 12 to 16):
+//                       runs in sanitizer builds, which cannot count allocations
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
 // scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
 // code 1 when the glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
@@ -1310,6 +1312,13 @@ juce::Array<juce::var> checkHeadless() {
     return list;
 }
 
+/// Whether the refresh could be tried.
+bool checkControls() {
+    checkControlsFollow();
+    checkControlsInUse();
+    return checkWindowRefreshes();
+}
+
 int runEditor() {
     constexpr int kHit = 3 * static_cast<int>(kSampleRate);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
@@ -1403,9 +1412,7 @@ int runEditor() {
 
     const Cycles cycles = openAndClose(processor, 50);
     checkEditorFollowsRestore();
-    checkControlsFollow();
-    checkControlsInUse();
-    const bool refreshes = checkWindowRefreshes();
+    const bool refreshes = checkControls();
     std::cout << juce::JSON::toString(object({{"mode", "editor"},
                                               {"presetItems", items},
                                               {"selectSetsPreset", selects},
@@ -1778,6 +1785,10 @@ int main(int argc, char** argv) {
             juce::StringArray{"alloc", "lock", "log"}.contains(args[2]))
             return runRtMidi(args[2]);
         if (args == juce::StringArray{"--editor"}) return runEditor();
+        if (args == juce::StringArray{"--controls"}) {
+            std::cout << "controls right, " << (checkControls() ? "window refreshes" : "no display") << "\n";
+            return 0;
+        }
         if (args.size() == 2 && args[0] == "--screenshot") return saveScreenshot(args[1]);
         if (args.size() == 3 && args[0] == "--editor" && args[1] == "--screenshot") {
             runEditor();
@@ -1787,6 +1798,6 @@ int main(int argc, char** argv) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | [--editor] [--screenshot FILE.png]\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | --controls | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }
