@@ -108,15 +108,32 @@ def test_no_audio_is_left_behind(fake, tmp_path: Path, monkeypatch) -> None:
     assert not list(tmp_path.rglob("*.wav"))
 
 
-@pytest.mark.parametrize(("result", "code"), [(([], 5), 0), (([JOBS[0]], 5), 1)])
+PRESETS = len(cr.preset_files())
+RENDERS = len(cr.grid(cr.preset_files()))
+
+
+@pytest.mark.parametrize(
+    ("differing", "distinct", "code"),
+    [
+        ([], RENDERS // 2, 0),
+        ([JOBS[0]], RENDERS // 2, 1),
+        ([], 1, 2),  # silence, or one sound whatever is asked for
+        ([], PRESETS * (4 * 3 + 2), 2),  # the quality is ignored
+        ([], PRESETS * (4 * 3 + 4), 2),  # the note is ignored
+        ([], PRESETS * (4 * 4 + 4), 2),  # tempo and velocity are ignored
+        ([JOBS[0]], 1, 1),  # a render that moved says more than the count
+    ],
+)
 def test_exit_code_and_summary(
-    result, code: int, tmp_path: Path, monkeypatch, capsys
+    differing, distinct: int, code: int, tmp_path: Path, monkeypatch, capsys
 ) -> None:
     exe = tmp_path / "render_cli"
     exe.write_text("")
-    monkeypatch.setattr(cr, "compare", lambda *_: result)
+    monkeypatch.setattr(cr, "compare", lambda *_: (differing, distinct))
     assert cr.main(["--old", str(exe), "--new", str(exe)]) == code
-    assert f"5 distinct outputs, {len(result[0])} differ" in capsys.readouterr().out
+    out, err = capsys.readouterr()
+    assert f"{distinct} distinct outputs, {len(differing)} differ" in out
+    assert ("too few different outputs" in err) == (code == 2)
 
 
 def test_a_missing_tool_is_a_usage_error(tmp_path: Path) -> None:

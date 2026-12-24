@@ -11,7 +11,8 @@ Usage
 
 Grid (standard): every preset at the four qualities, notes 24, 30, 36 and 43, and three pairs of tempo and
 velocity at 48 kHz, plus Reference and Live at 44.1 and 96 kHz. Both builds must come from the same compiler
-and flags. Exit codes: 0 all equal, 1 a render differs, 2 usage error or a render that failed.
+and flags. Exit codes: 0 all equal, 1 a render differs, 2 usage error, a render that failed, or too few
+different outputs to say anything.
 """
 
 from __future__ import annotations
@@ -30,6 +31,9 @@ NOTES = (24, 30, 36, 43)
 TEMPO_VELOCITY = ((150, 127), (97.3, 80), (220, 1))
 OTHER_RATES = (44100, 96000)
 CHUNK = 150  # renders on disk at one time, per build
+# Least share of different outputs. A tool that ignores the quality, the note, or tempo and velocity gives at
+# most 27, 31 and 38 percent on this grid; silence gives one output. The presets of today give 48 percent.
+MIN_DISTINCT = 0.4
 
 
 def preset_files(root: Path = REPO) -> list[Path]:
@@ -163,7 +167,15 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(presets)} presets, {len(jobs)} renders per build, {distinct} distinct outputs, "
         f"{len(differing)} differ"
     )
-    return 1 if differing else 0
+    if differing:
+        return 1
+    if distinct < MIN_DISTINCT * len(jobs):
+        print(
+            "compare_renders: too few different outputs, the renders are silent or ignore their settings",
+            file=sys.stderr,
+        )
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
