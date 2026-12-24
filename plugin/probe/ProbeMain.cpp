@@ -1165,6 +1165,54 @@ void checkControlsInUse() {
     typed.hideEditor(false);
     require(std::abs(macro.getValue() - 0.6f) < 1e-6f, "a number typed during automation is lost");
     tick(*editor);
+    // While one of a macro's two controls is in use, the value goes away and comes back to where it was: the
+    // other control went along and has to come back as well.
+    auto* macroRow = dynamic_cast<juce::Slider*>(&rowControl(*editor, "macro1"));
+    require(macroRow != nullptr, "the row of a macro is no slider");
+    const auto bothRight = [&](const std::string& what) {
+        tick(*editor);
+        require(wrongControl(*editor, *processor).isEmpty(), what + " leaves a wrong control");
+    };
+    const auto thereAndBack = [&] {
+        for (const float value : {0.8f, 0.3f}) {
+            macro.setValueNotifyingHost(value);
+            tick(*editor);
+        }
+    };
+    for (juce::Slider* slider : {&knob, macroRow}) {
+        const std::string name = slider == &knob ? "a macro's knob" : "a macro's row";
+        const auto from = slider == &knob ? middle : juce::Point<float>(20.0f, middle.y / 4.0f);
+        const auto to = from.translated(slider == &knob ? 0.0f : 40.0f, slider == &knob ? -40.0f : 0.0f);
+        macro.setValueNotifyingHost(0.3f);
+        bothRight("automation");
+        slider->mouseDown(mouseAt(*slider, from, from));
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        slider->mouseDrag(mouseAt(*slider, from, from));
+        const float start = macro.getValue(); // where this place of the mouse is, for a row and a knob alike
+        tick(*editor);
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        tick(*editor);
+        slider->mouseDrag(mouseAt(*slider, from, from));
+        require(juce::exactlyEqual(macro.getValue(), start), "a drag back does not come back");
+        slider->mouseUp(mouseAt(*slider, from, from));
+        bothRight(name + " dragged there and back");
+
+        macro.setValueNotifyingHost(0.3f);
+        bothRight("automation");
+        slider->mouseDown(mouseAt(*slider, from, from));
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        macro.setValueNotifyingHost(0.3f);
+        tick(*editor);
+        thereAndBack();
+        slider->mouseUp(mouseAt(*slider, to, from));
+        bothRight(name + " held during automation there and back");
+
+        auto& number = textBoxOf(*slider);
+        number.showEditor();
+        thereAndBack();
+        number.hideEditor(true);
+        bothRight(name + " typed into during automation there and back");
+    }
     { // no choice and no switch is a host parameter yet; the bindings for them are there
         juce::ComboBox box;
         box.addItemList({"a", "b", "c"}, 1);

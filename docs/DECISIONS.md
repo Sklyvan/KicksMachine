@@ -3002,3 +3002,6 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-582 What the tests of the window cannot show
 - The parameter list has no drop-down and no switch today: no choice or switch is a host parameter. Their bindings are tested on controls of the test.
 - That the window refreshes by itself needs a display: Windows always, Linux when there is one, macOS never in the probe.
+- `km_plugin_probe --controls` runs the control checks alone, for ASan and TSan builds. By hand only: no CI job builds the plugin with those two.
+- `km_automation_host` does not count `mmap`, aligned allocations, other kinds of locks or other system calls. The reviewer traced the audio threads once with strace: none but their own start, end and pauses.
+- Two hands on one parameter (a knob dragged while the number in its row is confirmed, or a preset loaded during a drag) nest their gestures at the host, as with JUCE's attachments.

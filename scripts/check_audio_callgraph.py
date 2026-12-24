@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 SOURCES = Path("plugin") / "Source"
-GLUE = "plugin"
+GLUE = "plugin"  # and every folder that is not named below
 ENGINE = "engine"  # and dsp/, which follows the same rules
 SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
 ROOTS = ("processBlock", "processBlockBypassed", "reset")
@@ -258,22 +258,23 @@ def read(root: Path) -> tuple[list[Function], dict[str, Source]]:
         if path.suffix in SUFFIXES:
             text = path.read_text(encoding="utf-8", errors="replace")
             classes.update(CLASS.findall(code_only(text)))
-    for folder, area in ((GLUE, GLUE), (ENGINE, ENGINE), ("dsp", ENGINE)):
-        directory = root / SOURCES / folder
-        for path in sorted(directory.rglob("*")) if directory.is_dir() else []:
-            if path.suffix in SUFFIXES:
-                text = path.read_text(encoding="utf-8", errors="replace")
-                where = path.relative_to(root).as_posix()
-                code = code_only(text)
-                found += functions(code, where, area, classes)
-                declares[where] = set(DECLARED.findall(code))
-                near = [path.parent / name for name in INCLUDE.findall(text)]
-                far = [root / SOURCES / name for name in INCLUDE.findall(text)]
-                includes[where] = {
-                    p.relative_to(root).as_posix()
-                    for p in (q.resolve() for q in near + far)
-                    if p.is_file() and p.is_relative_to(root)
-                }
+    # A folder nobody named here, such as a later ui/, is read as glue.
+    for path in sorted((root / SOURCES).rglob("*")):
+        area = path.relative_to(root / SOURCES).parts[0]
+        area = ENGINE if area in (ENGINE, "dsp") else GLUE
+        if path.suffix in SUFFIXES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            where = path.relative_to(root).as_posix()
+            code = code_only(text)
+            found += functions(code, where, area, classes)
+            declares[where] = set(DECLARED.findall(code))
+            near = [path.parent / name for name in INCLUDE.findall(text)]
+            far = [root / SOURCES / name for name in INCLUDE.findall(text)]
+            includes[where] = {
+                p.relative_to(root).as_posix()
+                for p in (q.resolve() for q in near + far)
+                if p.is_file() and p.is_relative_to(root)
+            }
     grown = True
     while grown:
         grown = False

@@ -227,8 +227,9 @@ void KicksMachineEditor::showParameters() {
         if (juce::exactlyEqual(now[i], shown_[i])) continue;
         bool shown = rows_[i]->showParameter();
         for (auto& k : knobs_)
-            if (k.slot == i) shown = k.binding->show() && shown;
-        if (shown) shown_[i] = now[i];
+            if (k.binding && k.slot == i) shown = k.binding->show() && shown;
+        // One control in use: look again at every tick, or the other one stays behind when the value returns.
+        shown_[i] = shown ? now[i] : std::numeric_limits<float>::quiet_NaN();
     }
 }
 

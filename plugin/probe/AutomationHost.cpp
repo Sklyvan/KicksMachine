@@ -6,9 +6,9 @@
 //   km_automation_host PLUGIN.so [BLOCKS]
 //
 // Per case and parameter change: no allocation, no write to a descriptor, no lock another thread holds, and
-// no more locks than JUCE's own three: one per process(), two per change. Exit 1 with a line on stderr otherwise, 2 when the
-// plugin cannot be hosted. The report on stdout is for people. Linux with glibc only: malloc, the mutexes
-// and write() are replaced here, and the plugin takes them from its host. No display is needed: the window
+// no more locks than JUCE's own three: one per process(), two per change. Exit 1 with a line on stderr
+// otherwise, 2 when the plugin cannot be hosted. The report on stdout is for people. Linux with glibc only:
+// malloc, the mutexes and write() are replaced here, and the plugin takes them from its host. No display is needed: the window
 // is created, never attached.
 
 #include "pluginterfaces/base/funknown.h"
