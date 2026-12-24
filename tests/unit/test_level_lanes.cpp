@@ -971,10 +971,21 @@ ParamValues withLanes(ParamValues v, double dbLevel = -7.2, double dbOutput = -1
     return v;
 }
 
-struct Row7 {
-    double lsd = 0.0, clean = 0.0, dc = 0.0, referenceDc = 0.0, truePeak = 0.0;
-};
-Row7 row7(const ParamValues& v, int n) {
+/// The caps of row 7 and one kick's readings, in the same order.
+enum Cap : std::size_t { kDistance, kCleanPeak, kLiveDc, kReferenceDc, kTruePeak, kNumCaps };
+constexpr std::array<const char*, kNumCaps> kCapNames{"distance dB", "clean peak", "live DC", "reference DC", "true peak dB"};
+using Readings = std::array<double, kNumCaps>;
+
+bool inside(std::size_t cap, double x) {
+    switch (cap) {
+    case kDistance: return x <= equivalence::kLsdCapDb;
+    case kCleanPeak: return x <= equivalence::kPeakCap;
+    case kTruePeak: return x <= -0.1 + 0.001;
+    default: return x < inv::kDcLimit;
+    }
+}
+
+Readings readings(const ParamValues& v, int n) {
     const equivalence::Note note{n, kSr, 150.0, 127};
     const auto reference = equivalence::heardReference(v, note);
     REQUIRE(reference.ok);
@@ -984,19 +995,80 @@ Row7 row7(const ParamValues& v, int n) {
             inv::dcAfter100ms(reference.x, kSr), truePeakDb4x(reference.x, kSr)};
 }
 
-void print(const char* what, const std::string& name, int note, const Row7& r) {
-    std::printf("%-8s %-28s note %d: %.3f dB from reference, clean peak %.5f, live DC %.2e, true peak %.3f dB\n", what, name.c_str(),
-                note, r.lsd, r.clean, r.dc, r.truePeak);
-}
+/// The kicks left out of one cap of row 7 (D-576), with the reading without lanes on the day of the entry. An entry
+/// excuses this cap only. The list may only shrink: a kick back inside its cap fails until its line is gone.
+struct LeftOut {
+    const char* name;
+    int note;
+    Cap cap;
+    double reading;
+};
+const std::vector<LeftOut> kLeftOut{
+    {"all_layers_default", 36, kDistance, 1.005},
+    {"asym_diode_dc", 29, kDistance, 3.802},
+    {"asym_diode_dc", 29, kLiveDc, 0.02877},
+    {"asym_diode_dc", 36, kDistance, 3.449},
+    {"asym_diode_dc", 36, kLiveDc, 0.02622},
+    {"decay_short_clipped", 29, kDistance, 5.201},
+    {"decay_short_clipped", 36, kDistance, 3.531},
+    {"decay_short_sine", 29, kDistance, 1.227},
+    {"decay_short_sine", 36, kDistance, 1.179},
+    {"effects_all_on", 29, kDistance, 5.139},
+    {"effects_all_on", 29, kCleanPeak, 0.2141},
+    {"effects_all_on", 29, kLiveDc, 0.003047},
+    {"effects_all_on", 36, kDistance, 5.507},
+    {"effects_all_on", 36, kCleanPeak, 0.1879},
+    {"effects_all_on", 36, kLiveDc, 0.0125},
+    {"eq_stack_extreme", 29, kDistance, 18.94},
+    {"eq_stack_extreme", 29, kCleanPeak, 1.031e+11},
+    {"eq_stack_extreme", 29, kLiveDc, 0.01449},
+    {"eq_stack_extreme", 36, kDistance, 5.101},
+    {"eq_stack_extreme", 36, kCleanPeak, 1.718e+11},
+    {"eq_stack_extreme", 36, kLiveDc, 0.009902},
+    {"heavy_drive_chain", 29, kDistance, 3.899},
+    {"heavy_drive_chain", 36, kDistance, 2.784},
+    {"heavy_drive_chain", 36, kLiveDc, 0.007259},
+    {"layer_noise_seeded", 29, kDistance, 1.995},
+    {"layer_noise_seeded", 36, kDistance, 1.995},
+    {"layer_tick_saw", 29, kDistance, 6.224},
+    {"layer_tick_saw", 36, kDistance, 6.244},
+    {"layer_tok_square", 29, kDistance, 1.784},
+    {"layer_tok_square", 36, kDistance, 1.787},
+    {"normalise_boost", 29, kDistance, 31.91},
+    {"normalise_boost", 36, kDistance, 29.37},
+    {"retrig_hits_repitch", 29, kCleanPeak, 0.0321},
+    {"retrig_hits_repitch", 36, kCleanPeak, 0.03276},
+    {"reverb_fdn_long", 29, kLiveDc, 0.005956},
+    {"reverb_fdn_long", 36, kLiveDc, 0.006028},
+    {"euphoric_01", 29, kDistance, 2.137},
+    {"euphoric_01", 36, kDistance, 2.877},
+    {"frenchcore_01", 29, kDistance, 1.74},
+    {"frenchcore_01", 36, kDistance, 2.471},
+    {"raw_01", 29, kDistance, 2.364},
+    {"raw_01", 36, kDistance, 2.58},
+    {"zaag_01", 29, kCleanPeak, 0.01789},
+};
 
-/// The caps of row 7. `clean` false: the clean peak of this kick is over its cap without lanes already.
-void checkCaps(const Row7& r, bool clean) {
-    CHECK(r.lsd <= equivalence::kLsdCapDb);
-    if (clean) CHECK(r.clean <= equivalence::kPeakCap);
-    CHECK(r.dc < inv::kDcLimit);
-    CHECK(r.referenceDc < inv::kDcLimit);
-    CHECK(r.truePeak <= -0.1 + 0.001);
-}
+/// Fixture kicks where a lane breaks the rule of row 7: it takes a kick over a cap that is inside it without lanes,
+/// or, lowering, makes the reading of a cap in kLeftOut worse. Same discipline; no bundled preset may be here.
+struct LaneBreaks {
+    const char* name;
+    int note;
+    Cap cap;
+    bool lifts;
+    double reading;
+};
+const std::vector<LaneBreaks> kLaneBreaks{
+    {"decay_short_clipped", 36, kDistance, false, 4.308},
+    {"effects_all_on", 29, kDistance, false, 5.298},
+    {"heavy_drive_chain", 29, kLiveDc, false, 0.001819},
+    {"layer_tick_saw", 29, kDistance, false, 6.245},
+    {"normalise_boost", 29, kDistance, false, 33.42},
+    {"normalise_boost", 36, kDistance, false, 30.9},
+    {"retrig_hits_repitch", 29, kLiveDc, false, 0.001032},
+    {"reverb_plate_wet", 29, kLiveDc, true, 0.00105},
+    {"reverb_plate_wet", 36, kLiveDc, true, 0.00105},
+};
 
 const CorpusEntry& corpusEntry(const std::string& name) {
     for (const CorpusEntry& e : corpus())
@@ -1009,85 +1081,73 @@ constexpr double kLiftDb = 6.0; ///< of the lifting lanes, on every layer level 
 
 } // namespace
 
-TEST_CASE("row 7: a kick inside the caps stays inside them while lanes move", "[p4-eng-003][lanes][equivalence]") {
-    struct Carrier {
-        const char* name;
-        int note;
-        bool clean = true;
-        bool lift = true;
-    };
-    // Every corpus kick at notes 29 and 36 that is inside every cap without lanes, and zaag_01 at 29, which is
-    // inside all but the clean peak. The reverb kick has its lifting lanes in the case below.
-    const Carrier carriers[] = {{"gabber_01", 29}, {"gabber_01", 36}, {"uptempo_01", 29}, {"uptempo_01", 36}, {"zaag_01", 29, false},
-                                {"zaag_01", 36}, {"all_layers_default", 29}, {"layer_punch_triangle_repitch", 29},
-                                {"layer_punch_triangle_repitch", 36}, {"layer_rumble_fixed_c1", 29}, {"layer_rumble_fixed_c1", 36},
-                                {"layer_tail_sine_beats", 29}, {"layer_tail_sine_beats", 36}, {"reverb_plate_wet", 29, true, false},
-                                {"reverb_plate_wet", 36, true, false}};
-    int liftedLevels = 0, liftedOutputs = 0;
-    for (const Carrier& c : carriers) {
-        INFO(c.name << " note " << c.note);
-        const ParamValues still = lanesOff(corpusEntry(c.name).effective);
-        {
-            INFO("without lanes: a carrier must be inside the caps");
-            const Row7 r = row7(still, c.note);
-            print("still", c.name, c.note, r);
-            checkCaps(r, c.clean);
-        }
-        {
-            INFO("falling lanes");
-            const Row7 r = row7(withLanes(still), c.note);
-            print("falling", c.name, c.note, r);
-            checkCaps(r, c.clean);
-        }
-        if (!c.lift) continue;
-        INFO("lifting lanes");
-        const ParamValues lifted = withLanes(still, kLiftDb, kLiftDb);
+namespace {
+
+/// Row 7 on every audible corpus kick of one directory at notes 29 and 36: without lanes, lowering and lifting.
+void checkRow7(bool fixtures) {
+    std::size_t leftOut = 0, breaks = 0, liftedLevels = 0, liftedOutputs = 0;
+    for (const CorpusEntry& e : corpus()) {
+        if (e.fixture != fixtures || e.silentByDesign()) continue;
+        const ParamValues still = lanesOff(e.effective), lowered = withLanes(still), lifted = withLanes(still, kLiftDb, kLiftDb);
         for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
-            liftedLevels += highestLevelDb(lifted, level(static_cast<Layer>(l))) > still.get(level(static_cast<Layer>(l))) + 5.0f ? 1 : 0;
+            liftedLevels += highestLevelDb(lifted, level(static_cast<Layer>(l))) > still.get(level(static_cast<Layer>(l))) + 5.0f ? 1u : 0u;
         for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g)
-            liftedOutputs += highestLevelDb(lifted, outGain(g)) > still.get(outGain(g)) + 5.0f ? 1 : 0;
-        const Row7 r = row7(lifted, c.note);
-        print("lifting", c.name, c.note, r);
-        checkCaps(r, c.clean);
+            liftedOutputs += highestLevelDb(lifted, outGain(g)) > still.get(outGain(g)) + 5.0f ? 1u : 0u;
+        for (const int note : {29, 36}) {
+            const Readings base = readings(still, note), low = readings(lowered, note), high = readings(lifted, note);
+            for (std::size_t cap = 0; cap < kNumCaps; ++cap) {
+                std::printf("row 7 | %s | %d | %s | %.4g | %.4g | %.4g\n", e.name.c_str(), note, kCapNames[cap], base[cap], low[cap], high[cap]);
+                INFO(e.name << " note " << note << ", " << kCapNames[cap] << ": " << base[cap] << " without lanes, " << low[cap]
+                            << " lowering, " << high[cap] << " lifting");
+                const bool listed = std::any_of(kLeftOut.begin(), kLeftOut.end(), [&](const LeftOut& x) {
+                    return e.name == x.name && note == x.note && cap == x.cap;
+                });
+                leftOut += listed ? 1u : 0u;
+                CHECK(inside(cap, base[cap]) != listed); // over a cap: in the list; inside it: not in the list
+                for (const bool lifts : {false, true}) {
+                    const double x = lifts ? high[cap] : low[cap];
+                    // A kick left out of this cap: lowering makes it no worse, lifting is only printed.
+                    const bool good = listed ? lifts || x <= base[cap] : inside(cap, x);
+                    const bool known = std::any_of(kLaneBreaks.begin(), kLaneBreaks.end(), [&](const LaneBreaks& b) {
+                        return e.name == b.name && note == b.note && cap == b.cap && lifts == b.lifts;
+                    });
+                    breaks += known ? 1u : 0u;
+                    INFO((lifts ? "lifting" : "lowering"));
+                    CHECK(good != known);
+                }
+            }
+        }
     }
-    CHECK(liftedLevels >= 13);
-    CHECK(liftedOutputs >= 6); // the three bundled presets at both notes
+    // Every line of both lists names a kick of the corpus.
+    auto isFixture = [](const char* name) { return corpusEntry(name).fixture; };
+    CHECK(leftOut == static_cast<std::size_t>(std::count_if(kLeftOut.begin(), kLeftOut.end(), [&](const LeftOut& x) { return isFixture(x.name) == fixtures; })));
+    CHECK(breaks == (fixtures ? kLaneBreaks.size() : 0u));
+    CHECK(liftedLevels >= 6);
+    CHECK(liftedOutputs >= 4);
+}
+
+} // namespace
+
+TEST_CASE("row 7: live against reference, DC and true peak while lanes move, bundled presets", "[p4-eng-003][lanes][equivalence]") {
+    checkRow7(false);
+}
+
+TEST_CASE("row 7: live against reference, DC and true peak while lanes move, fixture presets", "[p4-eng-003][lanes][equivalence]") {
+    checkRow7(true);
 }
 
 TEST_CASE("the live DC of a plate reverb grows with a lifted level, by a lane no more than by a constant one",
           "[p4-eng-003][lanes][equivalence]") {
-    // Not row 7: 6 dB more take the live DC of this kick over the limit (P4-ENG-001), however they come.
+    // Why reverb_plate_wet is in kLaneBreaks: 6 dB more take its live DC over the limit (P4-ENG-001), however they come.
     for (const int note : {29, 36}) {
         const ParamValues still = lanesOff(corpusEntry("reverb_plate_wet").effective), lifted = withLanes(still, kLiftDb, kLiftDb);
         ParamValues constant = still;
         for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
             constant.set(level(static_cast<Layer>(l)), highestLevelDb(lifted, level(static_cast<Layer>(l))));
-        const Row7 lane = row7(lifted, note), fixed = row7(constant, note);
-        print("lifting", "reverb_plate_wet", note, lane);
-        print("constant", "reverb_plate_wet", note, fixed);
-        CHECK(lane.dc <= fixed.dc);
-        CHECK(lane.lsd <= equivalence::kLsdCapDb);
-        CHECK(lane.clean <= equivalence::kPeakCap);
-        CHECK(lane.referenceDc < inv::kDcLimit);
-        CHECK(lane.truePeak <= -0.1 + 0.001);
+        const double lane = readings(lifted, note)[kLiveDc], fixed = readings(constant, note)[kLiveDc];
+        INFO("lane " << lane << ", constant " << fixed);
+        CHECK(lane <= fixed);
     }
-}
-
-TEST_CASE("bundled kicks over a cap without lanes get no worse with falling lanes", "[p4-eng-003][lanes][equivalence]") {
-    // Not row 7: these are over a cap without any lane (P4-ENG-002, BLOCKERS).
-    for (const char* name : {"euphoric_01", "frenchcore_01", "raw_01", "zaag_01"})
-        for (const int note : {29, 36}) {
-            const ParamValues still = lanesOff(corpusEntry(name).effective);
-            const Row7 before = row7(still, note), r = row7(withLanes(still), note);
-            print("still", name, note, before);
-            print("falling", name, note, r);
-            INFO(name << " note " << note);
-            CHECK(r.lsd <= std::max(equivalence::kLsdCapDb, before.lsd));
-            CHECK(r.clean <= std::max(equivalence::kPeakCap, before.clean));
-            CHECK(r.dc < inv::kDcLimit);
-            CHECK(r.referenceDc < inv::kDcLimit);
-            CHECK(r.truePeak <= -0.1 + 0.001);
-        }
 }
 
 TEST_CASE("the render key changes with every lane field", "[p4-eng-003][lanes][cachekey]") {
