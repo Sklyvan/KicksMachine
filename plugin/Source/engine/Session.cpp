@@ -31,13 +31,15 @@ bool sameCurves(const CurveSet& a, const CurveSet& b) {
     return true;
 }
 
-/// Equal in all it says, values as they are played.
+/// Equal in name and style and in all that is heard or set. Author, description, tags and the verified flag
+/// may be revised without making a saved set differ.
 bool samePreset(const Preset& a, const Preset& b) {
     const auto& registry = ParamRegistry::instance();
     for (std::size_t i = 0; i < registry.size(); ++i)
         if (quantise(registry[i], a.values.at(i)) != quantise(registry[i], b.values.at(i)))
             return false;
-    return a.meta == b.meta && sameMacros(a.macros, b.macros) && sameCurves(a.curves, b.curves);
+    return a.meta.name == b.meta.name && a.meta.style == b.meta.style && a.meta.family == b.meta.family &&
+           sameMacros(a.macros, b.macros) && sameCurves(a.curves, b.curves);
 }
 
 } // namespace

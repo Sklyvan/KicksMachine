@@ -395,6 +395,30 @@ TEST_CASE("one revised host value is enough to be named as saved, a moved knob i
     }
 }
 
+TEST_CASE("a preset marked verified or described anew is still the same preset", "[p5-plg-004][engine]") {
+    for (const BundledPreset& bundled : bundledPresets()) {
+        INFO(bundled.id);
+        Preset revised;
+        REQUIRE(loadPreset(bundled.json, revised).ok);
+        const PresetCatalog was(std::span(&bundled, 1));
+        Instance before(was);
+        REQUIRE(before.controller.loadPreset(bundled.id));
+        revised.meta.verified = !revised.meta.verified;
+        revised.meta.author += "x";
+        revised.meta.description += "x";
+        revised.meta.tags.push_back("x");
+        for (const bool renamed : {false, true}) {
+            if (renamed) revised.meta.name += "x";
+            const std::string text = savePreset(revised);
+            const BundledPreset next{bundled.id, text};
+            const PresetCatalog later(std::span(&next, 1));
+            Instance after(later);
+            REQUIRE(after.controller.restore(before.controller.save()).ok);
+            CHECK(after.controller.session().isOwnCopy() == renamed);
+        }
+    }
+}
+
 TEST_CASE("odd entries under moved", "[p5-plg-004][engine]") {
     Instance instance;
     REQUIRE(instance.controller.loadPreset("raw_01"));

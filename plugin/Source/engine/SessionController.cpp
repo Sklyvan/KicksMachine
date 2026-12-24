@@ -1,5 +1,7 @@
 #include "engine/SessionController.h"
 
+#include "engine/HostParams.h"
+
 #include <array>
 #include <chrono>
 #include <utility>
@@ -7,7 +9,9 @@
 namespace km::engine {
 
 SessionController::SessionController(PresetLoader& loader, const PresetCatalog& catalogue, Host host)
-    : loader_(loader), host_(std::move(host)), session_(catalogue) {}
+    : loader_(loader), host_(std::move(host)), session_(catalogue) {
+    underway_.reserve(hostParams().size()); // so that nothing in apply() can throw half way
+}
 
 bool SessionController::loadPreset(std::string_view id) {
     Session next = session();
