@@ -1,4 +1,9 @@
 # JUCE plugin target: VST3 + Standalone (BRIEF 8). JUCE glue only; DSP lives in km::engine.
+if(KM_SANITIZE STREQUAL "rtsan") # the plugin and its probe do not take km::options (P5-PLG-009)
+    add_compile_options(-fsanitize=realtime)
+    add_link_options(-fsanitize=realtime)
+    add_compile_definitions(KM_RTSAN=1)
+endif()
 juce_add_plugin(KicksMachine
     COMPANY_NAME "Sklyvan"
     COMPANY_WEBSITE "https://github.com/Sklyvan/KicksMachine"

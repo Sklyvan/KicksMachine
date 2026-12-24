@@ -7,7 +7,7 @@ add_executable(km_plugin_probe ProbeMain.cpp ${PROJECT_SOURCE_DIR}/tests/unit/al
 target_include_directories(km_plugin_probe PRIVATE
     $<TARGET_PROPERTY:KicksMachine,INCLUDE_DIRECTORIES>
     ${PROJECT_SOURCE_DIR}/tests)
-target_compile_definitions(km_plugin_probe PRIVATE KM_FROZEN_DIR="${KM_FROZEN_DIR}")
+target_compile_definitions(km_plugin_probe PRIVATE KM_FROZEN_DIR="${KM_FROZEN_DIR}" KM_COUNT_MALLOC=1)
 target_link_libraries(km_plugin_probe PRIVATE KicksMachine km::engine km::presets)
 
 # The checks run with every ctest of a plugin build, next to pluginval.
@@ -27,6 +27,25 @@ if(KM_BUILD_TESTS)
             "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/out"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/RunProbe.cmake")
     set_tests_properties(plugin_probe PROPERTIES LABELS "fast" TIMEOUT 300)
+
+    # The real-time rules in the real processor (P5-PLG-009, D-478): clean with MIDI, dead when they are broken.
+    if(KM_SANITIZE STREQUAL "rtsan")
+        foreach(_km_plant IN ITEMS "" alloc lock log)
+            set(_km_name plugin_rt_midi)
+            set(_km_args "--rt-midi")
+            set(_km_message "")
+            if(_km_plant)
+                set(_km_name plugin_rt_midi.plant.${_km_plant})
+                set(_km_args "--rt-midi --plant ${_km_plant}")
+                set(_km_message "RealtimeSanitizer: unsafe-library-call")
+            endif()
+            add_test(NAME ${_km_name}
+                COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:km_plugin_probe>" "-DARGS=${_km_args}"
+                    "-DMESSAGE=${_km_message}" -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
+            set_tests_properties(${_km_name} PROPERTIES LABELS "fast" TIMEOUT 600
+                ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1")
+        endforeach()
+    endif()
 
     # No binary of the build reaches the network (P5-PRV-001, D-523). MSVC: dumpbin or a failure.
     include(ListingTool)

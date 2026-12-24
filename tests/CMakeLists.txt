@@ -284,6 +284,7 @@ catch_discover_tests(km_tests_refmath
 # option to switch it on: until engine/KickEngine.h and engine/HostParams.h exist the build fails here.
 add_executable(km_facade_tests
     unit/test_kick_engine.cpp
+    unit/test_engine_latency.cpp
     unit/test_host_params.cpp
     unit/test_engine_midi.cpp
     unit/test_engine_break_it.cpp
@@ -381,6 +382,73 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         TEST_PREFIX "threads: "
         PROPERTIES LABELS "threads"
         DISCOVERY_MODE PRE_TEST)
+endif()
+
+# Real-time safety (docs/contracts/P4-CI-001.md, D-477): the host simulator under RTSan and under the
+# allocation guard.
+add_executable(km_rt_tests
+    unit/test_rt_host.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_rt_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_rt_tests PRIVATE
+    KM_COUNT_MALLOC=1 # the C allocator is counted too (glibc)
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_rt_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_rt_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_rt_tests
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_rt_tests
+        TEST_SPEC "[threads]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+endif()
+
+# Planted violations: proof in every run that RTSan and the guard see what they are there for.
+add_executable(rt_probe rtsafety/rt_probe.cpp unit/alloc_counter.cpp unit/no_error_dialogs.cpp)
+target_include_directories(rt_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(rt_probe PRIVATE KM_COUNT_MALLOC=1)
+target_link_libraries(rt_probe PRIVATE km::engine km::dsp km::options Threads::Threads)
+if(MINGW)
+    target_link_options(rt_probe PRIVATE -static)
+endif()
+function(km_rt_probe_test name message)
+    add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:rt_probe>" "-DARGS=${ARGN}"
+        "-DMESSAGE=${message}" -P "${CMAKE_CURRENT_SOURCE_DIR}/rtsafety/RunRtProbe.cmake")
+    set_tests_properties(${name} PROPERTIES LABELS "fast" TIMEOUT 60 ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1")
+endfunction()
+if(KM_SANITIZE STREQUAL "rtsan")
+    foreach(_km_mode IN ITEMS malloc new vector-growth mutex fwrite sleep)
+        km_rt_probe_test(rtsan.selftest.${_km_mode} "RealtimeSanitizer: unsafe-library-call" ${_km_mode} inside)
+        km_rt_probe_test(rtsan.selftest.outside.${_km_mode} "" ${_km_mode} before)
+    endforeach()
+    km_rt_probe_test(rtsan.selftest.clean "" clean inside)
+    # The engine library of this build carries the mark: RTSan would be blind without it.
+    km_rt_probe_test(rtsan.selftest.engine "RealtimeSanitizer: unsafe-library-call" engine inside)
+elseif(KM_ALLOC_GUARD AND NOT KM_SANITIZE)
+    set(_km_modes new vector-growth delete)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # the C allocator is guarded on glibc only
+        list(APPEND _km_modes malloc free)
+        km_rt_probe_test(allocguard.negative.engine "audio-thread allocation" engine inside)
+    endif()
+    foreach(_km_mode IN LISTS _km_modes)
+        set(_km_message "audio-thread allocation")
+        if(_km_mode MATCHES "free|delete")
+            set(_km_message "audio-thread free")
+        endif()
+        km_rt_probe_test(allocguard.negative.${_km_mode} "${_km_message}" ${_km_mode} inside)
+        foreach(_km_where IN ITEMS before after thread)
+            km_rt_probe_test(allocguard.outside.${_km_mode}.${_km_where} "" ${_km_mode} ${_km_where})
+        endforeach()
+    endforeach()
+    km_rt_probe_test(allocguard.clean "" clean inside)
 endif()
 
 # The limiter split (docs/contracts/limiter-per-note.md, D-452): its own binary, so km_tests and

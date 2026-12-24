@@ -34,6 +34,8 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 Write-Step 'Plugin glue'
+& $VenvPython (Join-Path $RepoRoot 'scripts\check_audio_callgraph.py')
+if ($LASTEXITCODE -ne 0) { $failed += 'audio_callgraph' }
 & $VenvPython (Join-Path $RepoRoot 'scripts\check_plugin_glue.py')
 if ($LASTEXITCODE -ne 0) { $failed += 'plugin_glue' }
 

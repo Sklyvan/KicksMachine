@@ -5,6 +5,11 @@
 //                       editor against the bare engine (P5-PLG-004, P5-PLG-005)
 //   --presets           every bundled preset through loadPreset(), and the host tempo (P5-PRE-001)
 //   --cache             stored renders in the real processor: hits, changes and shutdown (P4-CCH-003, P4-CCH-004)
+//   --latency           the reported latency at every rate, before and after all that must not change it (P5-PLG-003)
+//   --rt-midi           blocks full of MIDI while another thread writes parameters, states and presets
+//                       (P5-PLG-009); under RealtimeSanitizer every block is checked. With --plant alloc,
+//                       lock or log the host's play head breaks the rules inside processBlock(): proof
+//                       that the check is on
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
 // scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
@@ -32,6 +37,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1313,6 +1319,143 @@ int runCache() {
     return 0;
 }
 
+int runLatency() {
+    juce::Array<juce::var> rates;
+    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
+        km::dsp::TruePeakLimiter limiter; // the engine has nothing else that delays (D-488)
+        limiter.prepare(rate, kBlock);
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setRateAndBufferSizeDetails(rate, kBlock);
+        processor->prepareToPlay(rate, kBlock);
+        juce::Array<juce::var> reported{processor->getLatencySamples()};
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        for (int b = 0; b < kBlocks; ++b) {
+            juce::MidiBuffer midi;
+            if (b % 20 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), b);
+            processor->processBlock(buffer, midi);
+        }
+        reported.add(processor->getLatencySamples());
+        const juce::MemoryBlock state = stateOf(*processor);
+        for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+            if (!processor->loadPreset(entry.id)) throw std::runtime_error("a bundled preset does not load");
+            reported.add(processor->getLatencySamples());
+        }
+        restore(*processor, state);
+        reported.add(processor->getLatencySamples());
+        openEditor(*processor).reset();
+        reported.add(processor->getLatencySamples());
+        rates.add(object({{"sampleRate", rate}, {"limiter", limiter.latencySamples()}, {"reported", reported}}));
+    }
+    std::cout << juce::JSON::toString(object({{"mode", "latency"}, {"rates", rates}})) << "\n";
+    return 0;
+}
+
+/// A host's play head. Asked inside processBlock(), it can break the rules there.
+struct PlantingHead final : juce::AudioPlayHead {
+    explicit PlantingHead(const juce::String& what) : plant(what) {}
+    juce::Optional<PositionInfo> getPosition() const override {
+        if (plant == "alloc") {
+            kept.reset(new int(1));
+            block.malloc(16); // JUCE's own way, past operator new
+            ++calls;
+        }
+        if (plant == "lock") const std::lock_guard lock(mutex);
+        if (plant == "log") std::fputs("planted\n", stderr);
+        PositionInfo info;
+        info.setBpm(bpm.load());
+        return info;
+    }
+    juce::String plant;
+    std::atomic<double> bpm{150.0};
+    mutable std::unique_ptr<int> kept;
+    mutable juce::HeapBlock<char> block;
+    mutable int calls = 0;
+    mutable std::mutex mutex;
+};
+
+int runRtMidi(const juce::String& plant) {
+    constexpr int blocksPerSize = 4000;
+    const long allocationsBefore = km::test::audioThreadAllocations(), freesBefore = km::test::audioThreadDeallocations();
+    juce::Array<juce::var> list;
+    int planted = 0;
+    for (const int size : {64, 128}) {
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        PlantingHead head(plant);
+        processor->setPlayHead(&head);
+        processor->setRateAndBufferSizeDetails(kSampleRate, size);
+        processor->prepareToPlay(kSampleRate, size);
+        std::vector<char> sysex(1024, 0x11);
+        const juce::MemoryBlock state = stateOf(*processor);
+
+        std::atomic<bool> done{false};
+        float peak = 0.0f;
+        bool finite = true;
+        std::thread audio([&] {
+            juce::Random random(size);
+            juce::AudioBuffer<float> whole(2, 2 * size);
+            for (int b = 0; b < blocksPerSize; ++b) {
+                const int n = b % 101 == 0 ? 0 : b % 97 == 0 ? 2 * size : size;
+                juce::MidiBuffer midi;
+                const auto noteAt = [&](int offset) {
+                    midi.addEvent(juce::MidiMessage::noteOn(1 + random.nextInt(16), 24 + random.nextInt(30),
+                                                            static_cast<juce::uint8>(1 + random.nextInt(127))), offset);
+                };
+                const int last = std::max(0, n - 1);
+                if (b % 16 == 0) noteAt(0);
+                if (b % 16 == 3) noteAt(std::min(1, last));
+                if (b % 16 == 6) noteAt(last);
+                if (b % 64 == 9) { noteAt(0); noteAt(last); }
+                midi.addEvent(juce::MidiMessage::noteOff(1, 29), last);
+                midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, b % 128), 0);
+                midi.addEvent(juce::MidiMessage::pitchWheel(1, b % 16384), last / 2);
+                if (b % 10 == 0) midi.addEvent(juce::MidiMessage::createSysExMessage(sysex.data(), static_cast<int>(sysex.size())), 0);
+                head.bpm = 60.0 + b % 200;
+                processor->setNonRealtime(b / 200 % 2 == 1);
+                juce::AudioBuffer<float> block(whole.getArrayOfWritePointers(), 2, n);
+                {
+                    const km::test::AudioThreadScope scope;
+                    if (b % 500 == 499) processor->processBlockBypassed(block, midi);
+                    else processor->processBlock(block, midi);
+                    if (b % 700 == 699) processor->reset();
+                }
+                const float magnitude = n > 0 ? block.getMagnitude(0, n) : 0.0f;
+                finite = finite && std::isfinite(magnitude);
+                peak = std::max(peak, magnitude);
+                if (b % 8 == 0) std::this_thread::sleep_for(std::chrono::microseconds(500)); // the others get a turn
+            }
+            done = true;
+        });
+        const auto entries = KicksMachineProcessor::catalogue().entries();
+        juce::Random random(size + 1);
+        int changes = 0;
+        for (; !done; ++changes) {
+            if (changes % 40 == 13) restore(*processor, state);
+            else if (changes % 40 == 27) processor->loadPreset(entries[static_cast<std::size_t>(random.nextInt(static_cast<int>(entries.size())))].id);
+            else processor->hostParameter(static_cast<std::size_t>(random.nextInt(static_cast<int>(idsOf(*processor).size())))).setValueNotifyingHost(random.nextFloat());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        audio.join();
+        processor->setPlayHead(nullptr);
+        planted += head.calls;
+        if (!finite || !(peak > 0.1f)) throw std::runtime_error("no kick, or a sample that is not finite");
+        if (changes < 80) throw std::runtime_error("the host hardly changed anything meanwhile");
+        list.add(object({{"blockSize", size}, {"blocks", blocksPerSize}, {"hostChanges", changes}}));
+    }
+    const auto allocations = static_cast<int>(km::test::audioThreadAllocations() - allocationsBefore);
+    const auto frees = static_cast<int>(km::test::audioThreadDeallocations() - freesBefore);
+    if (plant.isEmpty() && (allocations != 0 || frees != 0)) throw std::runtime_error("the audio thread allocates or frees");
+#if defined(__GLIBC__)
+    constexpr int seenPerCall = 2;
+#else
+    constexpr int seenPerCall = 1; // operator new only
+#endif
+    if (plant == "alloc" && km::test::allocCounterActive() && (planted == 0 || allocations != planted * seenPerCall))
+        throw std::runtime_error("the counter does not see the planted allocations");
+    std::cout << juce::JSON::toString(object({{"mode", "rt-midi"}, {"runs", list}, {"audioAllocations", allocations}, {"audioFrees", frees}}))
+              << "\n";
+    return 0;
+}
+
 int saveScreenshot(const juce::String& path) {
     const auto processor = std::make_unique<KicksMachineProcessor>();
     if (!processor->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
@@ -1336,6 +1479,11 @@ int main(int argc, char** argv) {
         if (args == juce::StringArray{"--state-roundtrip"}) return runStateRoundtrip();
         if (args == juce::StringArray{"--presets"}) return runPresets();
         if (args == juce::StringArray{"--cache"}) return runCache();
+        if (args == juce::StringArray{"--latency"}) return runLatency();
+        if (args == juce::StringArray{"--rt-midi"}) return runRtMidi({});
+        if (args.size() == 3 && args[0] == "--rt-midi" && args[1] == "--plant" &&
+            juce::StringArray{"alloc", "lock", "log"}.contains(args[2]))
+            return runRtMidi(args[2]);
         if (args == juce::StringArray{"--editor"}) return runEditor();
         if (args.size() == 2 && args[0] == "--screenshot") return saveScreenshot(args[1]);
         if (args.size() == 3 && args[0] == "--editor" && args[1] == "--screenshot") {
@@ -1346,6 +1494,6 @@ int main(int argc, char** argv) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | [--editor] [--screenshot FILE.png]\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }

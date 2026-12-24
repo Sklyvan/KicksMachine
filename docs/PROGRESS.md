@@ -1,6 +1,13 @@
 # Progress
 
 ## Now
+- **Audio thread proven, one latency (P4-CI-001, P5-PLG-009, P5-PLG-003, D-565 to D-569), built, waits for CI; `passes` untouched:**
+  - The whole engine with cache and worker, and the real `processBlock` with MIDI, run under RealtimeSanitizer without a report on Linux. Planted allocations, locks and prints are caught in every run, so the check is known to be on. In a Debug build with `KM_ALLOC_GUARD` an allocation on the audio thread ends the program.
+  - `scripts/check_audio_callgraph.py`: found nothing the audio callbacks can reach that repaints, triggers an async update, locks, or wakes the render thread, in the code of all three platforms. It reads names, not types; its limits are in D-566.
+  - The host is told one latency per sample rate (75 samples at 48 kHz), the same in Eco, Live and LiveHq, and a kick starts exactly that many samples after its note. The sound of the plugin did not change.
+  - Review by dsp-architect-reviewer: blocked twice, on the proofs and not on the audio path, approved in round 3. Its last suggestion (functions without the real-time mark are read as well) went in after that.
+  - Evaluator (562165f, the script again on 1609f75): P4-CI-001 and P5-PLG-009 PASS on merit on Linux except for the CI jobs, which have not run yet; P5-PLG-003 PASS on Linux. Windows and macOS are open. Its follow-ups on the script are in.
+  - **Not covered:** the Standalone app itself (needs an audio device), RTSan on Windows and macOS (Linux only), a real host, and parameter changes that JUCE delivers on the audio thread before `processBlock` while the editor is open (BLOCKERS).
 - **Host simulator (P4-PRF-001, contract `P4-PRF-001.md`, D-570 to D-572, branch feat/bench-host-simulator), built, not evaluated:** `km_bench` plays a MIDI pattern through every bundled preset at 48 kHz with blocks of 128 and 64 and writes the p99 thread time per block to `bench.json`, for live hits, cached hits and idle. `scripts\bench.ps1 -HostSimulator` runs it alone and prints a table (FOR_JOAN section 7). It sets no limit.
   - First readings, three runs of 5 repetitions, clang 18 Release, **on a shared 2.1 GHz cloud VM, not the reference machine**. p99 of all sounding blocks, in percent of a core: live 3.6 to 6.8 at 128 samples and 3.7 to 6.9 at 64 (budget 5; only `gabber_01` is under it), cached 0.31 to 0.36 at 128 and 0.20 to 0.24 at 64 (budget 0.3), idle at most 0.02 and 0.04 (budget 0.05).
   - The cached p99 is not a steady figure: it varies by up to 38 percent between repetitions at 64 samples. Blocks in which a note starts are 0.84 percent of all, so the p99 sits just beside them. The table marks such figures.

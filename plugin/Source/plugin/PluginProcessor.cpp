@@ -80,7 +80,7 @@ void KicksMachineProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     setLatencySamples(engine_.latencySamples());
 }
 
-void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) KM_REALTIME {
     juce::ScopedNoDenormals noDenormals;
     if (buffer.getNumChannels() == 0) return;
 
@@ -106,7 +106,7 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         buffer.copyFrom(channel, 0, buffer, 0, 0, numSamples);
 }
 
-void KicksMachineProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+void KicksMachineProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) KM_REALTIME {
     if (!engine_.isIdle()) engine_.reset();
     buffer.clear();
 }
