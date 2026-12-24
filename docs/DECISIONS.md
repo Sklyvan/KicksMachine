@@ -2569,6 +2569,11 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** each defect must read above the cap against the reference, and above the stop rule (0.8 dB) against the live render without it. In the gate the two smallest must be above the frozen value by themselves.
 - **Why:** at F1 four bundled presets are over the cap with nothing planted, so the first check alone proves nothing there. Smallest reading by itself: bus drive +1 dB on `frenchcore_01`, 0.91 dB.
 
+## D-549 The subsonic stage on both heard signals (P4-ENG-002, corrects D-473)
+- **Decision:** at point H both sides pass the renderer's subsonic stage before the distance is taken. The level difference and the limiter stay as heard.
+- **Why:** the Hann window leaks content below 20 Hz into the lowest bins, so the band edge did not leave it out as D-473 meant. Corrected before any freeze.
+- **What moved:** the tail region only. `gabber_01` 1.21 to 0.54, drafts Raw 3.16 to 2.58 and Uptempo 1.71 to 1.49, `raw_01` 0.30 to 0.36, `uptempo_01` 0.60 to 0.65. Every planted defect still reads above its limit.
+
 ## D-547 The gate waits on its branch, the metric can merge (P4-ENG-002)
 - **Decision:** what passes without frozen values (metric, planted defects, loader of the section, label) is a commit of its own for main. The gate (`test_equivalence.cpp`, `test_equivalence_freeze.py`) stays on `feat/live-equivalence`, red, until the freeze. Nothing is skipped or marked as an expected failure.
 - **Not frozen:** the stop rule of the contract is met (BLOCKERS P4-ENG-002), and the preset set will change (D-458).
