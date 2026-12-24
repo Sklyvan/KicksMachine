@@ -338,6 +338,32 @@ catch_discover_tests(km_limiter_split_tests
     PROPERTIES LABELS "slow"
     DISCOVERY_MODE PRE_TEST)
 
+# Live against reference (P4-ENG-002, D-479): its own binary, registered twice, under "fast" and, with a
+# name prefix, under "equivalence".
+add_executable(km_equivalence_tests
+    unit/test_equivalence_metric.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_equivalence_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_equivalence_tests PRIVATE
+    KM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets"
+    KM_PRESET_DRAFT_DIR="${PROJECT_SOURCE_DIR}/docs/drafts/presets"
+    KM_CALIBRATION_FILE="${CMAKE_BINARY_DIR}/equivalence_calibration.json")
+target_link_libraries(km_equivalence_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_equivalence_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_equivalence_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_equivalence_tests
+    TEST_SPEC "[p4-eng-002]"
+    TEST_PREFIX "equivalence: "
+    PROPERTIES LABELS "equivalence"
+    DISCOVERY_MODE PRE_TEST)
+
 # Tests with their own time limit. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
 # registers the tests only when ctest runs, so the property is set in a script ctest includes after the
 # discovery scripts above (keep this below every catch_discover_tests call).

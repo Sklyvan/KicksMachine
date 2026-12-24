@@ -2561,6 +2561,18 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Cause:** its window thread is still in its event loop (`juce::RunLoop`) while its test thread closes down. No code of the plugin is on that stack.
 - **Decision:** no change here. A red Linux job with exactly this end may be this fault; look at the log before running it again.
 
+## D-546 Four details of the equivalence metric (P4-ENG-002, completes D-472)
+- **Decision:** the 60 dB floor, the loudest frame and the active frames are taken over both signals, not over the reference alone; bins at the floor on both sides are left out of the mean; frames are centred, with zeros outside the signal; NaN or a length mismatch fails.
+- **Why:** the measure is then symmetric and sees sound the live path adds where the reference is silent, and empty bins do not dilute a difference. Fixed before any reading of live against reference.
+
+## D-548 Planted defects are also read against live itself (P4-ENG-002 row 9)
+- **Decision:** each defect must read above the cap against the reference, and above the stop rule (0.8 dB) against the live render without it. In the gate the two smallest must be above the frozen value by themselves.
+- **Why:** at F1 four bundled presets are over the cap with nothing planted, so the first check alone proves nothing there. Smallest reading by itself: bus drive +1 dB on `frenchcore_01`, 0.91 dB.
+
+## D-547 The gate waits on its branch, the metric can merge (P4-ENG-002)
+- **Decision:** what passes without frozen values (metric, planted defects, loader of the section, label) is a commit of its own for main. The gate (`test_equivalence.cpp`, `test_equivalence_freeze.py`) stays on `feat/live-equivalence`, red, until the freeze. Nothing is skipped or marked as an expected failure.
+- **Not frozen:** the stop rule of the contract is met (BLOCKERS P4-ENG-002), and the preset set will change (D-458).
+
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
 

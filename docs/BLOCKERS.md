@@ -369,3 +369,30 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **What it was:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says.
 - **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
 - **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.
+
+## OPEN P4-ENG-002 live against reference is over the stop rule, so nothing is frozen
+Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BPM. Worst note of F1, A1, C2 and G2 (`uptempo` also D2, F#2 and A#2, where it is played). LSD in dB per time region, worst STFT size. Limits: cap 1.0, stop rule 0.8; clean peak 0.01, stop rule 0.008.
+
+| Preset | 0 to 20 ms | 20 to 150 ms | from 150 ms | Level, dB | Clean peak |
+|---|---|---|---|---|---|
+| `euphoric_01` | 3.12 | 1.12 | 0.06 | +0.14 | 0.0003 |
+| `frenchcore_01` | 2.99 | 1.38 | 1.55 | +0.48 | 0.0052 |
+| `gabber_01` | 0.06 | 0.14 | 1.21 | +0.03 | 0.0000 |
+| `raw_01` | 3.09 | 0.94 | 0.29 | +0.11 | 0.0001 |
+| `uptempo_01` | 0.44 | 0.42 | 0.60 | +0.14 | 0.0000 |
+| `zaag_01` | 0.70 | 0.80 | 0.79 | +0.39 | 0.0179 |
+| `euphoric_01_draft1` | 3.49 | 1.03 | 0.05 | +0.11 | 0.0000 |
+| `frenchcore_01_draft1` | 1.53 | 0.78 | 0.85 | +0.17 | 0.0028 |
+| `raw_01_draft1` | 3.00 | 1.24 | 3.16 | +1.09 | 0.0032 |
+| `uptempo_01_draft1` | 0.72 | 0.62 | 1.71 | +0.71 | 0.0052 |
+| `zaag_01_draft1` | 1.81 | 0.83 | 0.66 | +0.23 | 0.0179 |
+
+- **Onset (every preset with a punch into a driven bus clipper).** The live oversamplers are IIR, the reference's are linear phase. Before the bus clipper both sides have the same magnitudes (within 0.06 dB for `euphoric_01`), but other phases above about 6 kHz, and the clipper turns that into other levels. Proof: the reference's own clipper path fed with the two inputs reads 1.0 to 1.2 dB on `euphoric_01`. With one filter type on both sides (scratch build) its onset falls from 2.1 to 3.1 dB to 0.9 to 1.4, `raw_01` from 2.4 to 3.1 to 0.9 to 1.2. The rest is ADAA order, the second band-limit of the reference and the limiter behind higher reference peaks (D-441). More oversampling does not help: 16x IIR reads worse than 4x.
+- **Tail (saw tail into the bus clipper: drafts Raw and Uptempo).** The clipper leaves content below 20 Hz that the reference's zero-phase stage takes out afterwards. That raises the reference's peaks (G2 on the Raw draft: +2.31 against +0.78 dBTP after 150 ms), its limiter pulls it down, and live is up to 1.1 dB louder. With the same stage on the live side, ahead of its limiter, the Raw tail falls from 3.16 to 0.56 dB (G2). A causal high-pass after the clipper (3, 7 or 12 Hz) makes it worse overall. With a triangle tail instead of a saw the tail region reads 0.10 instead of 3.16 (Raw draft, G2) and 0.35 instead of 1.46 (Uptempo draft, D2).
+- **Tail of `gabber_01` (1.21).** Partly the metric: the Hann window leaks content below 20 Hz into the lowest bins, so the band edge of D-473 does not exclude it fully. With the subsonic stage on both heard signals it reads 0.54; no other bundled preset moves by more than 0.07 dB, the Raw draft goes to 2.58 and the Uptempo draft to 1.49. The metric is unchanged; that is a decision for the freeze.
+- **Tail of `frenchcore_01` (1.55).** Not isolated. The stage makes no difference; it falls to 0.5 to 0.8 with the bus clipper off (drive 24 dB), and live lacks 1 to 3 dB above 12.8 kHz.
+- **Clean peak of `zaag_01` and its draft at F1: 0.0179.** The repitched square tail through the live varispeed kernel; 0 with `tail.repitch` off, 0.0044 at 96 kHz.
+- **Note 60 (row 6).** Of the bundled presets only `uptempo_01` is inside the caps (`gabber_01` fails on the clean peak alone, 0.0177): live reads its base render at most +12 semitones up, the reference up to +24 (D-083). With the reference held to +12 the tail difference goes from 0.56 to 0.06 dB on `raw_01`; the onset stays.
+- **Domain (row 7).** `zaag_01` with macro 2 above 0.92 carries `kWarnLiveQualityReduced` (saved at 0.80). The drafts Euphoric, Raw and Uptempo carry it as saved, each through shaper A behind its EQ boost.
+- **Why a wider cap alone is no answer:** the smallest planted defect of row 9 (bus drive +1 dB on `zaag_01`) reads 1.6 dB against the reference, and on `frenchcore_01` that defect is worth only 0.91 dB against live itself. A frozen value near 3.5 would hide it, and so would 1.0.
+- **Close when:** the orchestrator has chosen between a change of the live or reference path and a metric or cap with readings behind it (contract, freeze step 4), and the final presets read under the stop rule. Not measured: Windows and macOS.
