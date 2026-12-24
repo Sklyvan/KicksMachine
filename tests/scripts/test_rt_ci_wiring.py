@@ -129,7 +129,9 @@ ALLOCATORS = re.compile(
 def allocators_in(root: Path) -> list[str]:
     found = []
     for path in sorted(p for p in root.rglob("*") if p.suffix in {".h", ".cpp", ".mm"}):
-        code = re.sub(r"//[^\n]*|/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        code = re.sub(
+            r"//[^\n]*|/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL
+        )
         found += [f"{path.name}: {m}" for m in ALLOCATORS.findall(code)]
     return found
 
@@ -137,9 +139,17 @@ def allocators_in(root: Path) -> list[str]:
 def test_operator_new_is_the_only_allocator_of_our_sources(tmp_path: Path) -> None:
     # The guard knows operator new everywhere, but the C allocator on glibc only.
     assert allocators_in(SOURCES) == []
-    for line in ("std::malloc(8);", "free (p);", "aligned_alloc(64, n);", "xsimd::aligned_allocator<float> a;",
-                 "_aligned_malloc(n, 64);", "::posix_memalign(&p, 64, n);"):
-        (tmp_path / "a.cpp").write_text(f"void f() {{ {line} }} // malloc(", encoding="utf-8")
+    for line in (
+        "std::malloc(8);",
+        "free (p);",
+        "aligned_alloc(64, n);",
+        "xsimd::aligned_allocator<float> a;",
+        "_aligned_malloc(n, 64);",
+        "::posix_memalign(&p, 64, n);",
+    ):
+        (tmp_path / "a.cpp").write_text(
+            f"void f() {{ {line} }} // malloc(", encoding="utf-8"
+        )
         assert len(allocators_in(tmp_path)) == 1, line
 
 
