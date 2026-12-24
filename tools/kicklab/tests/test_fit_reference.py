@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from kicklab.fit import constructions, loss, outside, result, search, space
+from kicklab.fit import constructions, loss, outside, proof, result, search, space
 from kicklab.fit.loss import ReferenceLoss, estimate_note
 
 SR = loss.SR
@@ -458,3 +458,21 @@ def test_written_files_hold_no_name_and_the_comparison_is_reference_gap_render(
     assert np.max(np.abs(ab)) <= 1.0
     middle = ab[len(ref) + 10 : len(ref) + gap - 1000]
     assert np.max(np.abs(middle)) == 0.0
+
+
+@pytest.mark.parametrize("name", ["zaag_swell", "level_wobble", "growl", "falling_filter"])
+def test_a_fit_that_ignores_the_feature_is_seen_as_such(name: str) -> None:
+    """The control in place of the fit scores a low loss for some kicks, but does not follow the movement."""
+    kicks = outside.make_all()
+    target, control = kicks[name], kicks[outside.CONTROL[name]]
+    ignored = proof.against_control(target, control, control)
+    assert ignored["fit_movement"] == ignored["control_movement"]
+    assert max(ignored["control_movement"].values()) > 1.0
+    exact = proof.against_control(target, control, target)
+    assert max(exact["fit_movement"].values()) == 0.0
+    assert exact["control_loss"] == pytest.approx(ReferenceLoss(target)(control[: len(target)]), abs=1e-3)
+
+
+def test_movement_ignores_the_overall_level() -> None:
+    x = outside.make_all()["zaag_swell"]
+    assert max(proof.movement_error(x, 0.25 * x).values()) < 0.05

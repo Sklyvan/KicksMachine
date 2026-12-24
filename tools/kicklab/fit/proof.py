@@ -4,6 +4,10 @@
   is left is the search's own error.
 * the kicks of :mod:`kicklab.fit.outside`: made in numpy. What is left above the search's error is
   what the signal chain does not reach (or the search does not find, which another seed helps to tell).
+
+A low loss alone does not show that a feature was reached (D-578): several of these kicks differ from their
+control by less than the search's own error. :func:`against_control` says what ignoring the feature costs and
+how far the fit follows its movement.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ import numpy as np
 
 from kicklab.fit import constructions, outside, result, run, search
 from kicklab.fit.engine import Engine
-from kicklab.fit.loss import ReferenceLoss
+from kicklab.fit.loss import SR, ReferenceLoss
 
 LOG = logging.getLogger("kicklab.fit")
 HIDDEN = ("sine_2", "layers_split", "reverb_2")
@@ -38,6 +42,41 @@ def own_kicks() -> dict[str, np.ndarray]:
             moved["tune.cents"] = 0.0
             out[f"own_{name}"] = engine.render([c.values(moved)])[0]
     return out
+
+
+def movement(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Level (dB) and centre of gravity (semitones) of 250 Hz to 8 kHz, every 20 ms."""
+    hop = int(0.02 * SR)
+    window = np.hanning(2 * hop)
+    f = np.fft.rfftfreq(2 * hop, 1 / SR)
+    band = (f >= 250) & (f <= 8000)
+    frames = np.stack([x[i : i + 2 * hop] * window for i in range(0, len(x) - 2 * hop + 1, hop)])
+    power = np.abs(np.fft.rfft(frames, axis=1))[:, band] ** 2 + 1e-9
+    total = power.sum(axis=1)
+    return 10 * np.log10(total), 12 * (power @ np.log2(f[band])) / total
+
+
+def movement_error(reference: np.ndarray, x: np.ndarray) -> dict[str, float]:
+    """RMS distance of the two movements where the reference sounds; constant offsets do not count."""
+    n = min(len(reference), len(x))
+    ref, got = movement(reference[:n]), movement(x[:n])
+    loud = ref[0] > ref[0].max() - 30
+    out = {}
+    for name, a, b in zip(("level_db", "centroid_st"), ref, got, strict=True):
+        d = (a - b)[loud]
+        out[name] = round(float(np.sqrt(np.mean((d - d.mean()) ** 2))), 2)
+    return out
+
+
+def against_control(reference: np.ndarray, control: np.ndarray, render: np.ndarray) -> dict:
+    """What the same kick without its feature scores, and whether the fit follows the feature's movement."""
+    n = len(reference)
+    plain = np.pad(control, (0, max(0, n - len(control))))[:n]
+    return {
+        "control_loss": round(float(ReferenceLoss(reference)(plain)), 3),
+        "control_movement": movement_error(reference, plain),
+        "fit_movement": movement_error(reference, render),
+    }
 
 
 def scaled(effort: float) -> search.Budget:
@@ -70,6 +109,8 @@ def run_proof(effort: float = 1.0, only: list[str] | None = None, seed: int = 1)
         if name in outside.RANDOM:  # what two takes of the same noise differ by: no fit can beat it
             report["noise_floor"] = ReferenceLoss(x)(outside.RANDOM[name](seed=99))
         report["control"] = outside.CONTROL.get(name)
+        if report["control"]:
+            report["feature"] = against_control(x, outside.make_all()[report["control"]], render)
         summary[f"{name}/{seed}"] = report
         path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         worst = sorted(report["parts"].items(), key=lambda kv: -kv[1]["abs_db"])[:2]
