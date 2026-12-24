@@ -75,6 +75,7 @@ void KickVoice::prepare(double sampleRate, int maxBlock, dsp::RenderQuality qual
         if (usesHqSwitch(quality_)) c.clipHq.prepare(sampleRate_, sub, dsp::RenderQuality::LiveHq);
         c.hq = false;
         c.graph.prepare(sampleRate_, sub, quality_);
+        c.lanes.prepare(sampleRate_);
         c.dc.prepare(sampleRate_, sub, params_.get(pid::fx(pid::Fx::Output, pid::kOutDcHz)));
         c.band.prepare(sampleRate_, sub);
         c.post.prepare(sampleRate_, sub);
@@ -117,6 +118,8 @@ void KickVoice::resetCore(Core& c) noexcept KM_REALTIME {
     c.clipHq.reset();
     c.graph.reset();
     c.graphOn = false;
+    c.lanes.reset();
+    c.laneOn.fill(false);
     c.dc.reset();
     c.band.reset();
     c.post.reset();
@@ -365,13 +368,22 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
                                             layerHoldSeconds(p, Layer::Noise, bpm_));
     }
 
+    // The lanes of this note (D-563): the voice takes those of the layers that are on, the graph the rest.
+    c.lanes.start(p, bpm_);
+    std::array<double, kNumSources> peakLift{}; // highest level a lane reaches against the base level
+    for (std::size_t l = 0; l < kNumSources; ++l) {
+        const ParamId id = pid::layer(static_cast<Layer>(l), LayerSlot::Level);
+        c.laneOn[l] = (l < c.layers.size() ? c.layers[l].on : N.on) && c.lanes.use(id, 0.0);
+        peakLift[l] = c.laneOn[l] ? std::pow(10.0, static_cast<double>(highestLevelDb(p, id) - p.get(id)) / 20.0) : 1.0;
+    }
+
     // The layer graph (D-253) is configured for this note before the clipper: its output bound
     // feeds the clipper's level (D-254 round 2).
     {
         bool on = false;
         for (std::size_t r = 0; r < kNumRoutes; ++r) on = on || desc_.activeCount(static_cast<Route>(r)) > 0;
         c.graphOn = on;
-        if (on) c.graph.configure(params_, curves_, desc_, midiNote);
+        if (on) c.graph.configure(params_, curves_, desc_, midiNote, &c.lanes);
     }
 
     const int buckets = p.getInt(pid::kVelBuckets);
@@ -389,9 +401,12 @@ void KickVoice::startCore(Core& c, int midiNote, int velocity) noexcept KM_REALT
     // NaN gives LiveHq, as in liveQualityForGain().
     static_assert(dsp::smallSignalGain<dsp::shape::Tanh>() == 1.0 &&
                   dsp::shape::Tanh::kLiveHqSwitchLevel == dsp::kLiveHqGainThreshold);
-    double busPeak = (N.on ? static_cast<double>(N.gain) : 0.0);
-    for (const auto& L : c.layers) busPeak += (L.on ? static_cast<double>(L.gain) : 0.0);
-    for (const auto& H : c.hits) busPeak += (H.on ? static_cast<double>(H.gain) : 0.0);
+    // A lane counts at the highest level it reaches (D-563).
+    double busPeak = (N.on ? static_cast<double>(N.gain) * peakLift[static_cast<std::size_t>(Layer::Noise)] : 0.0);
+    for (std::size_t l = 0; l < c.layers.size(); ++l)
+        busPeak += (c.layers[l].on ? static_cast<double>(c.layers[l].gain) * peakLift[l] : 0.0);
+    for (const auto& H : c.hits)
+        busPeak += (H.on ? static_cast<double>(H.gain) * peakLift[static_cast<std::size_t>(Layer::Punch)] : 0.0);
     // With the layer graph on, the bus also carries the graph's gain (gain groups, bells, effects):
     // the level walk's bound of the graph output, when it is the larger (D-254 round 2).
     if (c.graphOn) busPeak = std::max(busPeak, c.graph.outputBound());
@@ -543,11 +558,11 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
     }
     bool sounding = false;
     // Graph on: every layer renders into its own source buffer (hits into the punch's); off: all
-    // into out, the original sum.
+    // into out, the original sum, but for a layer with a lane.
     std::array<float*, kNumSources> dst{};
     for (std::size_t l = 0; l < kNumSources; ++l) {
         dst[l] = out;
-        if (c.graphOn) {
+        if (c.graphOn || c.laneOn[l]) {
             dst[l] = srcBuf_[l].data();
             std::fill_n(dst[l], n, 0.0f);
         }
@@ -597,6 +612,14 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
             N.lpS = lp + v2;
             noiseDst[i] += lp * ampBuf_[i] * N.gain;
         }
+    }
+    for (std::size_t l = 0; l < kNumSources; ++l) {
+        if (!c.laneOn[l]) continue;
+        std::array<float, kSubBlock> f;
+        c.lanes.factors(pid::layer(static_cast<Layer>(l), LayerSlot::Level), f.data(), n);
+        for (std::size_t i = 0; i < n; ++i) dst[l][i] *= f[i];
+        if (!c.graphOn)
+            for (std::size_t i = 0; i < n; ++i) out[i] += dst[l][i];
     }
     bool graphLoud = false; // the graph output of this sub-block is above kGraphHoldFloor
     if (c.graphOn) {
@@ -670,6 +693,8 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
     }
     c.renderPos += static_cast<std::int64_t>(n);
     c.layerPos += static_cast<std::int64_t>(n);
+
+    sounding = sounding || c.renderPos < c.lanes.endSample(); // D-563: a lane is still running
 
     // The graph may hold delayed signal (latency, reverb predelay, flanger delay) after the last
     // sounding source: the core counts as sounding for holdSamples() more (D-254), restarted by
