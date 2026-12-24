@@ -212,6 +212,16 @@ inline void subsonicStage(std::vector<float>& x, double rate) {
     stage.process(x.data(), x.size(), x.size(), std::max(1.0, KickVoice::kEndFadeSeconds * rate));
 }
 
+/// The distance at point H. Both sides pass the stage first (D-549): the window leaks what is below
+/// 20 Hz into the lowest bins, so the band edge alone does not leave it out.
+inline Distance heardDistance(std::vector<float> a, std::vector<float> b, double rate) {
+    if (!a.empty() && a.size() == b.size()) {
+        subsonicStage(a, rate);
+        subsonicStage(b, rate);
+    }
+    return logSpectralDistance(a, b, rate);
+}
+
 inline std::size_t indexOf(std::string_view key) { return engine::ParamRegistry::instance().indexOf(key).value(); }
 inline ParamValues with(ParamValues v, std::string_view key, float value) {
     v.setAt(indexOf(key), value);

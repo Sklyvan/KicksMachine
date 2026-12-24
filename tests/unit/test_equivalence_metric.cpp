@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstdio>
+#include <numbers>
 #include <fstream>
 #include <random>
 
@@ -81,6 +82,32 @@ TEST_CASE("the distance reads what it should", "[p4-eng-002][engine]") {
     CHECK(logSpectralDistance(ghost, kick, sr).lsdDb > 4.0 * kLsdCapDb);
 }
 
+TEST_CASE("the distance leaves out what is below the band", "[p4-eng-002][engine]") {
+    // D-549: a slow wave no one hears, as the live bus clipper leaves one behind.
+    constexpr double sr = 48000.0;
+    const auto kick = heardLive(committedPresets().front()->effective, Note{});
+    REQUIRE(kick.size() > 9600);
+    auto wave = [&](double hz) {
+        auto x = kick;
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] += static_cast<float>(0.05 * std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / sr));
+        return x;
+    };
+    const double below = heardDistance(kick, wave(5.0), sr).lsdDb, inside = heardDistance(kick, wave(60.0), sr).lsdDb;
+    INFO(below << " and " << inside << " dB, without the stage " << logSpectralDistance(kick, wave(5.0), sr).lsdDb);
+    CHECK(below < 0.5 * logSpectralDistance(kick, wave(5.0), sr).lsdDb);
+    CHECK(inside > kLsdCapDb);
+    std::printf("5 Hz %.3f (without the stage %.3f), 60 Hz %.3f\n", below, logSpectralDistance(kick, wave(5.0), sr).lsdDb, inside);
+    // The stage takes nothing else away and hides no broken signal.
+    CHECK(heardDistance(kick, kick, sr).lsdDb == 0.0);
+    CHECK(std::abs(heardDistance(kick, scaled(kick, 1.5), sr).lsdDb - 1.5) < 0.05);
+    CHECK_FALSE(heardDistance(kick, {}, sr).ok());
+    CHECK_FALSE(heardDistance({}, {}, sr).ok());
+    auto broken = kick;
+    broken[1000] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(heardDistance(kick, broken, sr).ok());
+}
+
 TEST_CASE("defects the gate must catch", "[p4-eng-002][engine]") {
     // Read against the cap: what the frozen threshold can be at most.
     const auto presets = committedPresets();
@@ -93,10 +120,10 @@ TEST_CASE("defects the gate must catch", "[p4-eng-002][engine]") {
         const auto live = heardLive(v, f1);
         // Against the live render without the defect too: where live is over the cap by itself, the
         // distance to the reference alone would pass with nothing planted.
-        std::printf("%-14s %-42s %6.3f dB\n", e->name.c_str(), "no defect", logSpectralDistance(live, reference.x, f1.rate).lsdDb);
+        std::printf("%-14s %-42s %6.3f dB\n", e->name.c_str(), "no defect", heardDistance(live, reference.x, f1.rate).lsdDb);
         auto check = [&](const char* what, const std::vector<float>& planted, const std::vector<float>& against) {
-            const auto d = logSpectralDistance(planted, against, f1.rate);
-            const auto own = logSpectralDistance(planted, live, f1.rate);
+            const auto d = heardDistance(planted, against, f1.rate);
+            const auto own = heardDistance(planted, live, f1.rate);
             INFO(e->name << ", " << what << ": " << d.lsdDb << " dB");
             CHECK(d.ok());
             CHECK(d.lsdDb > kLsdCapDb);
