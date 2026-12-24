@@ -116,8 +116,109 @@ jobs:
           # shellcheck disable=SC2086
           cmake "${args[@]}" $CMAKE_EXTRA
       - name: Build
+        id: build
         run: cmake --build build --parallel
+      # A red step must not take the evidence with it: what follows depends on the build, and the
+      # tests run after the plugin steps. pluginval and the network check have no condition (the
+      # default success() applies), so the network check comes first: a pluginval failure then
+      # cannot skip it.
+      - name: Locate VST3 bundle
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: vst3
+        shell: bash
+        run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
+      - name: No network code in the built binaries (P5-PRV-001)
+        shell: bash
+        env:
+          VST3: ${{ steps.vst3.outputs.path }}
+        # Fails also when the system's own curl passes the check (--control) or dumpbin is missing.
+        run: |
+          app=build/plugin/KicksMachine_artefacts/Release/Standalone/KicksMachine
+          probe=build/plugin/probe/km_plugin_probe
+          if [ "$RUNNER_OS" = Windows ]; then
+            app="$app.exe"; probe="$probe.exe"; tool=(--tool dumpbin)
+          else
+            app="$app.app"; tool=()
+          fi
+          code=0
+          python scripts/check_no_network.py --binary "$VST3" "$app" "$probe" --control "${tool[@]}" \
+            | tee no-network.txt || code=$?
+          { echo "### Imported libraries and network check"; echo '```'; cat no-network.txt; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - name: pluginval (strictness 10)
+        # The explicit bash shell sets pipefail, so a pluginval failure survives the tee.
+        # The GUI tests run on both systems (the plugin has a real editor). The hosted macOS images
+        # log the runner user into a desktop session (actions/runner-images, configure-autologin.sh).
+        shell: bash
+        run: |
+          mkdir -p plugin-checks
+          case "${{ runner.os }}" in
+            Windows) asset=pluginval_Windows.zip; bin=./pluginval.exe ;;
+            macOS) asset=pluginval_macOS.zip; bin=./pluginval.app/Contents/MacOS/pluginval ;;
+          esac
+          curl -fsSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${asset}"
+          case "${{ runner.os }}" in
+            Windows) 7z x -y pv.zip > /dev/null ;;
+            *) unzip -q -o pv.zip ;;
+          esac
+          "$bin" --strictness-level 10 --validate-in-process --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
+      - name: Plugin probe, parameter list (P5-PAR-001 row 1, P5-PLG-001 row 9)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          probe=build/plugin/probe/km_plugin_probe; [ -f "$probe.exe" ] && probe="$probe.exe"
+          cli=build/render_cli/render_cli; [ -f "$cli.exe" ] && cli="$cli.exe"
+          mkdir -p plugin-checks
+          "$cli" --param-schema plugin-checks/schema.json
+          "$probe" --params > plugin-checks/params.json
+          python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
+            --params plugin-checks/params.json --pluginval-log plugin-checks/pluginval.log \
+            | tee plugin-checks/params-check.txt
+          grep -i -E '(num|number of) +parameters *[:=]' plugin-checks/pluginval.log \
+            || echo "pluginval printed no parameter count; the count is checked by the probe only" \
+            | tee -a plugin-checks/params-check.txt
+      - name: Plugin probe, state round trip (P5-PAR-001 row 8)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          probe=build/plugin/probe/km_plugin_probe; [ -f "$probe.exe" ] && probe="$probe.exe"
+          "$probe" --state-roundtrip > plugin-checks/state.json
+          python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
+            --state plugin-checks/state.json | tee plugin-checks/state-check.txt
+      - name: Upload VST3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.vst3.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KicksMachine-vst3-${{ matrix.key }}
+          path: ${{ steps.vst3.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Locate Standalone app
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: standalone
+        shell: bash
+        run: |
+          dir=build/plugin/KicksMachine_artefacts/Release/Standalone
+          if [ -d "$dir/KicksMachine.app" ]; then
+            # upload-artifact drops the executable bit, so the .app travels as a tar.
+            path=KicksMachine-standalone.tar.gz
+            tar -C "$dir" -czf "$path" KicksMachine.app
+          else
+            path="$dir/KicksMachine.exe"
+          fi
+          test -s "$path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+      - name: Upload Standalone
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.standalone.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: KicksMachine-Standalone-${{ matrix.key }}
+          path: ${{ steps.standalone.outputs.path }}
+          if-no-files-found: error
+          retention-days: 7
       - name: Tests (unit, golden, tolerance, aliasing)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           # Shared runner, not the reference machine: the raw worst-block row of test_live_formant.cpp
           # reports only (D-509). Every other gate of the suite ignores the variable.
@@ -140,99 +241,12 @@ jobs:
             cat ./*.md
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Render smoke test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
           exe=build/render_cli/render_cli; [ -f "$exe.exe" ] && exe="$exe.exe"
           mkdir -p renders && "$exe" --note F#1 --out renders/smoke.wav && test -s renders/smoke.wav
           "$exe" --dsp-version | tr -d '\r' | grep -E '^[0-9]+$'
-      - name: Locate VST3 bundle
-        id: vst3
-        shell: bash
-        run: echo "path=$(find build -type d -name 'KicksMachine.vst3' -path '*VST3*' | head -n 1)" >> "$GITHUB_OUTPUT"
-      - name: pluginval (strictness 10)
-        # The explicit bash shell sets pipefail, so a pluginval failure survives the tee.
-        # The GUI tests run on both systems (the plugin has a real editor). The hosted macOS images
-        # log the runner user into a desktop session (actions/runner-images, configure-autologin.sh).
-        shell: bash
-        run: |
-          mkdir -p plugin-checks
-          case "${{ runner.os }}" in
-            Windows) asset=pluginval_Windows.zip; bin=./pluginval.exe ;;
-            macOS) asset=pluginval_macOS.zip; bin=./pluginval.app/Contents/MacOS/pluginval ;;
-          esac
-          curl -fsSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${asset}"
-          case "${{ runner.os }}" in
-            Windows) 7z x -y pv.zip > /dev/null ;;
-            *) unzip -q -o pv.zip ;;
-          esac
-          "$bin" --strictness-level 10 --validate-in-process --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}" 2>&1 | tee plugin-checks/pluginval.log
-      - name: Plugin probe, parameter list (P5-PAR-001 row 1, P5-PLG-001 row 9)
-        shell: bash
-        run: |
-          probe=build/plugin/probe/km_plugin_probe; [ -f "$probe.exe" ] && probe="$probe.exe"
-          cli=build/render_cli/render_cli; [ -f "$cli.exe" ] && cli="$cli.exe"
-          "$cli" --param-schema plugin-checks/schema.json
-          "$probe" --params > plugin-checks/params.json
-          python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
-            --params plugin-checks/params.json --pluginval-log plugin-checks/pluginval.log \
-            | tee plugin-checks/params-check.txt
-          grep -i -E '(num|number of) +parameters *[:=]' plugin-checks/pluginval.log \
-            || echo "pluginval printed no parameter count; the count is checked by the probe only" \
-            | tee -a plugin-checks/params-check.txt
-      - name: Plugin probe, state round trip (P5-PAR-001 row 8)
-        shell: bash
-        run: |
-          probe=build/plugin/probe/km_plugin_probe; [ -f "$probe.exe" ] && probe="$probe.exe"
-          "$probe" --state-roundtrip > plugin-checks/state.json
-          python scripts/check_plugin_probe.py --schema plugin-checks/schema.json \
-            --state plugin-checks/state.json | tee plugin-checks/state-check.txt
-      - name: No network code in the built binaries (P5-PRV-001)
-        shell: bash
-        env:
-          VST3: ${{ steps.vst3.outputs.path }}
-        # Fails also when the system's own curl passes the check (--control) or dumpbin is missing.
-        run: |
-          app=build/plugin/KicksMachine_artefacts/Release/Standalone/KicksMachine
-          probe=build/plugin/probe/km_plugin_probe
-          if [ "$RUNNER_OS" = Windows ]; then
-            app="$app.exe"; probe="$probe.exe"; tool=(--tool dumpbin)
-          else
-            app="$app.app"; tool=()
-          fi
-          code=0
-          python scripts/check_no_network.py --binary "$VST3" "$app" "$probe" --control "${tool[@]}" \
-            | tee no-network.txt || code=$?
-          { echo "### Imported libraries and network check"; echo '```'; cat no-network.txt; echo '```'; } \
-            >> "$GITHUB_STEP_SUMMARY"
-          exit "$code"
-      - name: Upload VST3
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: KicksMachine-vst3-${{ matrix.key }}
-          path: ${{ steps.vst3.outputs.path }}
-          if-no-files-found: error
-          retention-days: 7
-      - name: Locate Standalone app
-        id: standalone
-        shell: bash
-        run: |
-          dir=build/plugin/KicksMachine_artefacts/Release/Standalone
-          if [ -d "$dir/KicksMachine.app" ]; then
-            # upload-artifact drops the executable bit, so the .app travels as a tar.
-            path=KicksMachine-standalone.tar.gz
-            tar -C "$dir" -czf "$path" KicksMachine.app
-          else
-            path="$dir/KicksMachine.exe"
-          fi
-          test -s "$path"
-          echo "path=$path" >> "$GITHUB_OUTPUT"
-      - name: Upload Standalone
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: KicksMachine-Standalone-${{ matrix.key }}
-          path: ${{ steps.standalone.outputs.path }}
-          if-no-files-found: error
-          retention-days: 7
       - name: Upload pluginval log and probe output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
