@@ -2946,10 +2946,11 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-571 What the figures of the host simulator count
 - **Only blocks that sound** count for live and cached, so pauses between kicks cannot lower the p99.
-- **Blocks in which a note starts have a figure of their own** (`note_p99_us`). They are the costliest and under 1 percent of all blocks, so the p99 over all blocks does not contain them.
+- **Blocks in which a note starts have a figure of their own** (`note_p99_us`). They are the costliest and under 1 percent of all blocks, so the p99 over all blocks does not contain them. They also have their own share of the block period (`note_p99_pct`).
+- **Over the repetitions** the median counts, for the largest block the maximum. A p99 that varies by over 10 percent is marked.
 - **A live hit is a miss with a worker that never answers:** key, lookup and render job are in the time, as in the plugin.
 - **The cost of reading the clock stays in** and is printed next to the figures (`timer_us`). It is most of an idle block's figure. Taking it off would make the figure look better than what was measured.
 
 ## D-572 No limit in the simulator yet
-- **Decision:** nothing fails on a time. `bench/host_report.py` prints each share next to its BRIEF 9b budget, marks those over it, and fails only when a preset, mode or block size has no figure.
+- **Decision:** nothing fails on a time. `bench/host_report.py` prints each share next to its BRIEF 9b budget, marks those over it, and fails only when a preset, mode or block size has no figure or lost a repetition. A run that does not measure its mode (a cached note that was no hit) makes `km_bench` exit 1, also on shared machines: that is a defect, not a reading.
 - **Why:** shared machines read up to 1.7 times apart. The limits are P4-PRF-002 to 004, after a reading on the reference machine.

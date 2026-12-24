@@ -6,10 +6,26 @@
 
 #include <benchmark/benchmark.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace {
+int problems = 0;
+
+/// An aggregate file drops errored repetitions, so the exit status has to tell (main in bench_dsp.cpp).
+void fail(benchmark::State& state, const std::string& problem) {
+    ++problems;
+    state.SkipWithError(problem);
+}
+} // namespace
+
+namespace km::bench {
+/// Runs that did not measure their mode. Not a budget verdict: km_bench fails on it everywhere.
+int hostSimProblems() noexcept { return problems; }
+} // namespace km::bench
 
 namespace {
 
@@ -21,7 +37,7 @@ constexpr int kPhrases = 6; // 36 s, 114 notes
 
 void hostSim(benchmark::State& state, std::string_view preset, HostMode mode, std::size_t block) {
     const auto sim = std::make_unique<HostSimulator>(preset, mode, block);
-    if (const std::string problem = sim->problem(); !problem.empty()) return state.SkipWithError(problem);
+    if (const std::string problem = sim->problem(); !problem.empty()) return fail(state, problem);
     const double timer = km::bench::timerCostUs();
     std::vector<double> times, noteTimes;
     times.reserve(HostSimulator::blocksFor(kPhrases, block));
@@ -31,7 +47,7 @@ void hostSim(benchmark::State& state, std::string_view preset, HostMode mode, st
         if (b.sounding || mode == HostMode::Idle) times.push_back(b.us);
         if (b.noteOn) noteTimes.push_back(b.us);
     }
-    if (const std::string problem = sim->problem(); !problem.empty()) return state.SkipWithError(problem);
+    if (const std::string problem = sim->problem(); !problem.empty()) return fail(state, problem);
 
     const double period = 1e6 * static_cast<double>(block) / HostSimulator::kSampleRate;
     const double p99 = percentile(times, 99.0);
@@ -42,8 +58,11 @@ void hostSim(benchmark::State& state, std::string_view preset, HostMode mode, st
     state.counters["blocks"] = static_cast<double>(times.size());
     state.counters["period_us"] = period;
     state.counters["timer_us"] = timer;
+    state.counters["ticks_per_us"] = km::bench::ticksPerMicrosecond(); // the clock's calibration
     if (mode != HostMode::Idle) {
-        state.counters["note_p99_us"] = percentile(noteTimes, 99.0);
+        const double noteP99 = percentile(noteTimes, 99.0);
+        state.counters["note_p99_us"] = noteP99;
+        state.counters["note_p99_pct"] = 100.0 * noteP99 / period;
         state.counters["note_blocks"] = static_cast<double>(noteTimes.size());
     }
 }
@@ -57,6 +76,7 @@ void hostSim(benchmark::State& state, std::string_view preset, HostMode mode, st
                 benchmark::RegisterBenchmark(name, hostSim, preset.id, mode, block)
                     ->Iterations(static_cast<benchmark::IterationCount>(HostSimulator::blocksFor(kPhrases, block)))
                     ->UseManualTime()
+                    ->ComputeStatistics("max", [](const std::vector<double>& v) { return *std::max_element(v.begin(), v.end()); })
                     ->Unit(benchmark::kMicrosecond);
             }
     return true;

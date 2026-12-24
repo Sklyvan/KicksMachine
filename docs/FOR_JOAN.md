@@ -81,7 +81,7 @@ This plays every bundled preset the way a host does and measures the computing t
 .\scripts\bench.ps1 -HostSimulator
 ```
 
-It builds, runs for a few minutes without printing much, and ends with a table. Send back that table. "over" behind a line means the figure is above its limit; that is a result, not an error. The raw figures are in `build\bench.json`.
+It builds, runs for a few minutes without printing much, and ends with a table. Send back that table. "over" behind a line means the figure is above its limit; that is a result, not an error. "unsteady" means the figure moved a lot between repetitions: something else was probably running, so please run it once more. The raw figures are in `build\bench.json`.
 
 ## 8. Repository creation (record, no action)
 

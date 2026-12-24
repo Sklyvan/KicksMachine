@@ -17,6 +17,7 @@ $exe = Join-Path $BuildDir 'bench\km_bench.exe'
 if ($HostSimulator) {
     $json = Join-Path $BuildDir 'bench.json'
     Write-Step 'Playing every bundled preset for a few minutes. Please leave the machine alone meanwhile.'
+    $ErrorActionPreference = 'Continue' # its header goes to stderr, see Invoke-Native
     & $exe '--benchmark_filter=^BM_HostSim/' --benchmark_repetitions=5 --benchmark_report_aggregates_only=true "--benchmark_out=$json" --benchmark_out_format=json | Out-Null
     if ($LASTEXITCODE -ne 0) { Write-Host "km_bench failed (exit $LASTEXITCODE)"; exit $LASTEXITCODE }
     & $VenvPython (Join-Path $RepoRoot 'bench\host_report.py') $json

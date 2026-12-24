@@ -9,6 +9,7 @@ missing or not a number, named in the output; 2: unreadable input.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -20,7 +21,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "bench" / "host_report.py"
 PRESETS = ("aaa_01", "bbb_01")
-FIGURES = {"p50_us": 1.0, "p99_us": 2.5, "max_us": 9.0, "p99_pct": 0.1, "timer_us": 0.2}
+FIGURES = {
+    "p50_us": 1.0,
+    "p99_us": 2.5,
+    "max_us": 9.0,
+    "p99_pct": 0.01,
+    "timer_us": 0.2,
+    "ticks_per_us": 1000.0,
+}
 
 Run = dict[str, Any]
 
@@ -31,15 +39,28 @@ def runs(aggregates: bool = True) -> list[Run]:
         for preset in PRESETS:
             for block in (128, 64):
                 name = f"BM_HostSim/{mode}/{preset}/{block}/iterations:9/manual_time"
-                note = {} if mode == "idle" else {"note_p99_us": 4.0}
+                note = (
+                    {} if mode == "idle" else {"note_p99_us": 4.0, "note_p99_pct": 0.02}
+                )
                 base = {"run_name": name, **FIGURES, **note}
                 if not aggregates:
                     out += [
-                        {**base, "name": name, "run_type": "iteration", "p99_us": p}
-                        for p in (2.0, 2.5, 40.0)
+                        {
+                            **base,
+                            "name": name,
+                            "run_type": "iteration",
+                            "p99_us": p,
+                            "max_us": m,
+                        }
+                        for p, m in ((2.0, 9.0), (2.5, 888.0), (40.0, 9.0))
                     ]
                     continue
-                for kind, p99 in (("mean", 77.0), ("median", 2.5), ("cv", 0.01)):
+                for kind, p99 in (
+                    ("mean", 77.0),
+                    ("median", 2.5),
+                    ("cv", 0.01),
+                    ("max", 99.0),
+                ):
                     out.append(
                         {
                             **base,
@@ -47,6 +68,9 @@ def runs(aggregates: bool = True) -> list[Run]:
                             "run_type": "aggregate",
                             "aggregate_name": kind,
                             "p99_us": p99,
+                            "max_us": 888.0 if kind == "max" else 9.0,
+                            "iterations": 5,
+                            "repetitions": 5,
                         }
                     )
     out.append({"name": "BM_Other", "run_name": "BM_Other", "run_type": "iteration"})
@@ -80,6 +104,9 @@ def test_a_complete_file_passes_and_prints_the_median(
     assert len(lines) == 12
     assert all("2.50" in li for li in lines)
     assert "77" not in result.stdout
+    # The largest block of all repetitions, not the median of their maxima.
+    assert all("888.00" in li for li in lines)
+    assert "over" not in result.stdout
 
 
 def test_a_figure_over_its_budget_is_no_failure(tmp_path: Path) -> None:
@@ -87,6 +114,45 @@ def test_a_figure_over_its_budget_is_no_failure(tmp_path: Path) -> None:
     result = report(tmp_path, {"benchmarks": data})
     assert result.returncode == 0
     assert "over" in result.stdout
+
+
+def test_a_note_on_over_its_budget_is_marked(tmp_path: Path) -> None:
+    data = [{**r, "note_p99_pct": 99.0} if "note_p99_pct" in r else r for r in runs()]
+    result = report(tmp_path, {"benchmarks": data})
+    assert result.returncode == 0
+    lines = [li for li in result.stdout.splitlines() if "_01" in li]
+    assert sum("over" in li for li in lines) == 8
+
+
+def test_an_unsteady_p99_is_marked(tmp_path: Path) -> None:
+    key = "BM_HostSim/cached/bbb_01/64"
+    data = [
+        {**r, "p99_us": 0.39}
+        if r["run_name"].startswith(key) and r.get("aggregate_name") == "cv"
+        else r
+        for r in runs()
+    ]
+    result = report(tmp_path, {"benchmarks": data})
+    assert result.returncode == 0
+    marked = [li for li in result.stdout.splitlines() if "unsteady" in li]
+    assert len(marked) == 1
+    assert "cached/bbb_01/64" in marked[0]
+    assert "39%" in marked[0]
+
+
+def test_every_figure_it_reads_is_one_the_benchmark_writes() -> None:
+    source = (ROOT / "bench" / "bench_host_sim.cpp").read_text(encoding="utf-8")
+    written = set(re.findall(r'state\.counters\["(\w+)"\]', source))
+    read = set(re.findall(r'"(\w+_(?:us|pct))"', REPORT.read_text(encoding="utf-8")))
+    assert {"p99_us", "note_p99_pct", "ticks_per_us"} <= read
+    assert read <= written
+    assert 'ComputeStatistics("max"' in source
+
+
+def test_a_failed_run_fails_the_benchmark_program() -> None:
+    source = (ROOT / "bench" / "bench_dsp.cpp").read_text(encoding="utf-8")
+    main = source.split("int main(")[1]
+    assert re.search(r"hostSimProblems\(\); c > 0\) \{[^}]*return 1;", main)
 
 
 def without(field: str) -> Callable[[Run], Run | None]:
@@ -105,6 +171,8 @@ def without(field: str) -> Callable[[Run], Run | None]:
         lambda r: {**r, "p99_us": True},
         lambda r: {**r, "error_occurred": True, "error_message": "not a hit"},
         without("note_p99_us"),
+        without("note_p99_pct"),
+        lambda r: {**r, "iterations": 4},
     ],
     ids=[
         "missing",
@@ -116,6 +184,8 @@ def without(field: str) -> Callable[[Run], Run | None]:
         "bool",
         "errored",
         "no note",
+        "no note share",
+        "lost repetition",
     ],
 )
 def test_a_planted_defect_is_named(
