@@ -3303,21 +3303,26 @@ static void BM_LiveOutputGainLanes(benchmark::State& state) {
     voice->prepare(kRate, static_cast<int>(kBlock), km::dsp::RenderQuality::Live);
     voice->setParams(v);
     std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(1u << 20);
+    (void)km::bench::ticksPerMicrosecond(); // calibrate outside the timed region
     std::size_t b = 0;
     for (auto _ : state) {
-        if (b == 0) {
-            state.PauseTiming();
-            voice->reset();
-            voice->noteOn(41, 100);
-            state.ResumeTiming();
-        }
+        const auto t0 = km::bench::threadTicks();
+        if (b == 0) voice->noteOn(41, 100);
         voice->process(buf.data(), kBlock);
+        const auto t1 = km::bench::threadTicks();
         benchmark::DoNotOptimize(buf.data());
+        const double t = km::bench::ticksToMicroseconds(t0, t1);
+        state.SetIterationTime(t * 1e-6);
+        if (us.size() < us.capacity()) us.push_back(t);
         if (++b == 500) b = 0; // a new note every 1.33 s, inside the lanes
     }
+    state.counters["p50_us"] = km::bench::percentile(us, 50.0);
+    state.counters["p99_us"] = km::bench::percentile(us, 99.0);
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
 }
-BENCHMARK(BM_LiveOutputGainLanes)->Arg(0)->Arg(1)->Arg(3)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_LiveOutputGainLanes)->Arg(0)->Arg(1)->Arg(3)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 static void BM_BusBandlimit(benchmark::State& state) {
     using namespace aa01_bench;
