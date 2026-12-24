@@ -435,12 +435,14 @@ void ResonatorBank::apply(const ResonatorDesign& d) noexcept {
 }
 
 // Audio thread (D-176): a published design for exactly the current settings and sample rate if
-// there is one, else the plain tuning when the settings changed. Never the solve.
+// there is one, else the plain tuning when the settings changed. Never the solve. A new design counts
+// also when it is the plain one: prepare() has solved for the settings of the last kick, and a note must
+// not depend on that (D-553).
 void ResonatorBank::applyPending() noexcept {
     const bool fresh = published_.fetch();
     if (fresh || dirty_) {
         const ResonatorDesign& d = published_.front();
-        if (d.compensated && d.sampleRate == sr_ && d.settings == settings_) {
+        if ((fresh || d.compensated) && d.sampleRate == sr_ && d.settings == settings_) {
             apply(d);
             return;
         }

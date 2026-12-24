@@ -431,6 +431,30 @@ TEST_CASE("Resonator bank: a stale design is never applied", "[resonator][rt]") 
     }
 }
 
+TEST_CASE("Resonator bank: a published plain design replaces the solve of prepare()", "[resonator][rt]") {
+    // D-553: a kick played before prepare() leaves its settings, prepare() solves for them, and the next
+    // note with the same settings publishes the plain tuning. It must sound like a bank that starts there.
+    const auto in = noise(4096, 0.5f, 31u);
+    auto note = [&](ResonatorBank& b) {
+        b.setNoteHz(43.65f);
+        b.setDecay(0.4f);
+        auto d = std::make_unique<ResonatorDesign>();
+        ResonatorBank::design(b.settings(), 48000.0, *d, false);
+        b.publishDesign(*d);
+        b.reset();
+        return processChunked(b, in, 64);
+    };
+    auto fresh = std::make_unique<ResonatorBank>();
+    fresh->prepare(48000.0, 64);
+    const auto want = note(*fresh);
+    CHECK_FALSE(fresh->compensated());
+    CHECK(maxAbsDiff(want, note(*fresh)) == 0.0f); // the same note again
+    fresh->prepare(48000.0, 64);
+    REQUIRE(fresh->compensated());
+    CHECK(maxAbsDiff(want, note(*fresh)) == 0.0f);
+    CHECK_FALSE(fresh->compensated());
+}
+
 TEST_CASE("Resonator bank: designs published while the audio thread runs", "[resonator][rt][threads]") {
     // A producer thread publishes designs for two settings while the audio thread processes and
     // switches between them. Wait-free on both sides (triple buffer); the output stays finite and,
