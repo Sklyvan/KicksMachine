@@ -212,7 +212,8 @@ TEST_CASE("NaN and infinity in a macro are refused and reported", "[p5-plg-004][
         const char* name;
         float MacroTarget::*member;
     };
-    for (const Field f : {Field{"from", &MacroTarget::from}, {"to", &MacroTarget::to}, {"curve", &MacroTarget::curve}})
+    const Field fields[] = {{"from", &MacroTarget::from}, {"to", &MacroTarget::to}, {"curve", &MacroTarget::curve}};
+    for (const Field& f : fields)
         for (const float x : bad) {
             INFO(f.name << " = " << x);
             MacroTarget t{tail, -20.0f, -10.0f, 0.0f};

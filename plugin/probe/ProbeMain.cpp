@@ -889,7 +889,12 @@ Values throughPlugin(const juce::MemoryBlock& state, double rate, bool editorFir
         juce::MidiBuffer midi;
         if (offset >= 0) midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(velocity)), offset);
         processor->processBlock(buffer, midi);
-        x.insert(x.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + kBlock);
+        const float* left = buffer.getReadPointer(0);
+        if (!std::all_of(left, left + kBlock, [](float s) { return std::isfinite(s); }))
+            throw std::runtime_error("a sample of a headless render is not finite");
+        if (!std::equal(left, left + kBlock, buffer.getReadPointer(1)))
+            throw std::runtime_error("the channels of a headless render differ");
+        x.insert(x.end(), left, left + kBlock);
     });
     if (processor->getActiveEditor() != nullptr) throw std::runtime_error("a headless render has an editor");
     if (processor->engine().cacheHits() != 0) throw std::runtime_error("a note of the headless render is not live");
