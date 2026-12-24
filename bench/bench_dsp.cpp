@@ -511,6 +511,45 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, kQLive, 1})->Args({48000, kQRef, 1})->Args({192000, kQLive, 1})->Args({192000, kQRef, 1})
     ->Unit(benchmark::kMicrosecond);
 
+// Level lanes (P4-ENG-003, D-563): the voice above at 48 kHz, live, note 30, with 0, 1 or 6 lanes on layer
+// levels that run for the whole measurement window. Arg: lanes. Time per block of 64 samples.
+static void BM_KickVoiceLevelLanes(benchmark::State& state) {
+    using namespace km::engine;
+    const auto lanes = static_cast<std::uint32_t>(state.range(0));
+    ParamValues v;
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l) {
+        const auto layer = static_cast<pid::Layer>(l);
+        v.set(pid::layer(layer, pid::LayerSlot::Enabled), 1.0f);
+        v.set(pid::layer(layer, pid::LayerSlot::AmpHold), 2000.0f);
+        if (l >= lanes) continue;
+        v.set(pid::lane(l, pid::LaneSlot::Enabled), 1.0f);
+        v.set(pid::lane(l, pid::LaneSlot::Target), static_cast<float>(pid::layer(layer, pid::LayerSlot::Level)));
+        v.set(pid::lane(l, pid::LaneSlot::Depth), -0.2f);
+        v.set(pid::lane(l, pid::LaneSlot::SyncMode), 0.0f);
+        v.set(pid::lane(l, pid::LaneSlot::LengthMs), 2000.0f);
+        v.set(pid::lanePoint(l, 1, 1), 1.0f);
+        v.set(pid::lanePoint(l, 1, 2), 0.5f);
+    }
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(48000.0, 64, km::dsp::RenderQuality::Live);
+    voice->setParams(v);
+    std::array<float, 64> block{};
+    int blocks = 0;
+    for (auto _ : state) {
+        if (blocks-- == 0) {
+            state.PauseTiming();
+            voice->reset();
+            voice->noteOn(30, 127);
+            blocks = 1000; // 1.33 s, inside the lanes
+            state.ResumeTiming();
+        }
+        voice->process(block.data(), block.size());
+        benchmark::DoNotOptimize(block.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 64);
+}
+BENCHMARK(BM_KickVoiceLevelLanes)->Arg(0)->Arg(1)->Arg(6);
+
 // The engine facade as a host drives it (P5-PLG-001): host values copied and compared, voice, limiter.
 // Arg: block size; budgets at 48 kHz: 133 us live and 1.33 us idle per 128 samples (BRIEF 9b).
 namespace {
