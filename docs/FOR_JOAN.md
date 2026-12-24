@@ -73,6 +73,16 @@ Also waiting for this machine: the first-sound engine benchmarks (`docs/PROGRESS
 
 Send back the text it prints. The limits, for blocks at 48 kHz: 133 us for 128 samples, 66.7 us for 64 samples, 1.0 us idle.
 
+### Speed of the presets, one command (P4-PRF-001)
+
+This plays every bundled preset the way a host does and measures the computing time of each block, for first hits (live), repeated hits (cached) and silence (idle). It decides whether the plugin keeps its CPU limits, and only this machine can decide it. Close other applications first. In a PowerShell in the repo:
+
+```powershell
+.\scripts\bench.ps1 -HostSimulator
+```
+
+It builds, runs for a few minutes without printing much, and ends with a table. Send back that table. "over" behind a line means the figure is above its limit; that is a result, not an error. The raw figures are in `build\bench.json`.
+
 ## 8. Repository creation (record, no action)
 
 The GitHub repository already exists. For the record, it was created as a public repository with `main` as the default branch (replace `OWNER` with the GitHub account or organisation; needs `gh auth login` first):

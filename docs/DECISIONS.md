@@ -2938,3 +2938,18 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Against filling one cache first:** that needs a list of everything librosa will compile, fails silently when the list is short, and still reads an older damaged cache.
 - **Cost:** every run compiles again, about 5 s per worker and at the same time in all of them; before, only the first run did. A killed run leaves its folder (about 0.4 MB per worker) in the system's temporary folder.
 - **Not covered:** kicklab commands that analyse in their own process still use the normal cache. If one crashes in `gufunc.py`, delete the `.nbi` and `.nbc` files in the `__pycache__` folders of librosa, or in `NUMBA_CACHE_DIR` if it is set.
+
+## D-570 The host simulator drives the plugin's block without JUCE, inside km_bench (P4-PRF-001)
+- **Decision:** `bench/HostSimulator.h` makes the calls of `KicksMachineProcessor::processBlock` itself: preset loader, one atomic read per host parameter, engine, copy to the second channel. `km_bench` registers it for every bundled preset, so its figures land in the `bench.json` that `bench.ps1` and `bench.yml` already write, and a new preset is covered without an edit.
+- **Alternatives:** the real processor in `km_plugin_probe` (needs a JUCE build, which the benchmark job does not make); a program of its own (a second JSON and a workflow change).
+- **Not in the figures:** the JUCE wrapper and what a host does itself.
+
+## D-571 What the figures of the host simulator count
+- **Only blocks that sound** count for live and cached, so pauses between kicks cannot lower the p99.
+- **Blocks in which a note starts have a figure of their own** (`note_p99_us`). They are the costliest and under 1 percent of all blocks, so the p99 over all blocks does not contain them.
+- **A live hit is a miss with a worker that never answers:** key, lookup and render job are in the time, as in the plugin.
+- **The cost of reading the clock stays in** and is printed next to the figures (`timer_us`). It is most of an idle block's figure. Taking it off would make the figure look better than what was measured.
+
+## D-572 No limit in the simulator yet
+- **Decision:** nothing fails on a time. `bench/host_report.py` prints each share next to its BRIEF 9b budget, marks those over it, and fails only when a preset, mode or block size has no figure.
+- **Why:** shared machines read up to 1.7 times apart. The limits are P4-PRF-002 to 004, after a reading on the reference machine.

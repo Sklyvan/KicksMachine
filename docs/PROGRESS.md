@@ -1,6 +1,10 @@
 # Progress
 
 ## Now
+- **Host simulator (P4-PRF-001, contract `P4-PRF-001.md`, D-570 to D-572, branch feat/bench-host-simulator), built, not evaluated:** `km_bench` plays a MIDI pattern through every bundled preset at 48 kHz with blocks of 128 and 64 and writes the p99 thread time per block to `bench.json`, for live hits, cached hits and idle. `scripts\bench.ps1 -HostSimulator` runs it alone and prints a table (FOR_JOAN section 7). It sets no limit.
+  - First reading, medians of 5 runs, clang 18 Release, **on a shared 2.1 GHz cloud VM, not the reference machine**, p99 at 128 samples: live 99 to 172 us (3.7 to 6.5 percent of a core; five of six presets over the 5 percent budget, only `gabber_01` under it), cached 8.2 to 8.7 us (0.31 to 0.33 percent; budget 0.3), idle 0.4 us (0.015 percent; budget 0.05). At 64 samples: live 3.8 to 6.8 percent, cached 0.20, idle 0.03.
+  - Blocks in which a note starts, p99 at 128 samples: live 152 to 261 us, cached 20 to 26 us.
+  - Not measured: Windows, the reference machine, the JUCE wrapper, parameter automation.
 - **Ten features flipped to `passes: true` (126 of 279), approved by Joan:** P4-CCH-003, P4-CCH-004, P5-PLG-001, P5-PLG-002, P5-PAR-001, P5-PRE-001, P5-PAR-004, P5-PLG-004, P5-PAR-005, P5-PRV-001. The evaluator checked for each the recorded verdict, the dependencies and what changed on main since. What this does not say:
   - The checks are automatic. Nothing was tried in Ableton or another host, and the records name no listening test.
   - Live and stored renders are not the same sound yet: the stored one is 0.03 to 0.45 dB quieter, and three of the six bundled presets are over the stop rule of 0.8 dB (P4-ENG-002, BLOCKERS).
