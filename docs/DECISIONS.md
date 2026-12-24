@@ -2938,3 +2938,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Against filling one cache first:** that needs a list of everything librosa will compile, fails silently when the list is short, and still reads an older damaged cache.
 - **Cost:** every run compiles again, about 5 s per worker and at the same time in all of them; before, only the first run did. A killed run leaves its folder (about 0.4 MB per worker) in the system's temporary folder.
 - **Not covered:** kicklab commands that analyse in their own process still use the normal cache. If one crashes in `gufunc.py`, delete the `.nbi` and `.nbc` files in the `__pycache__` folders of librosa, or in `NUMBA_CACHE_DIR` if it is set.
+
+## D-563 Lanes drive the layer levels and the shaper output gains (orchestrator's decision)
+- **Why:** private zaag references have a hollow of 10 to 15 dB in the mids after the punch and then a swell of 200 to 300 ms. The voice runs no lanes, and a layer's attack ends at 100 ms.
+- **Chosen:** the lanes that exist in the schema act on the six layer levels and on `shpA..D.outGain`. Not chosen: a longer attack range, which changes the schema and gives only a swell.
+- **Why the output gains too:** a layer's level acts before its distortion. Behind two hard shapers, 20 dB less level moved the mids by 0.6 dB, 20 dB less output gain by 9.4 dB (14.7 with less bus drive).
+- **Scope and tests:** `docs/contracts/P4-ENG-003-level-lanes.md`. `KM_DSP_VERSION` goes from 7 to 8.
