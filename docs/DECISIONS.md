@@ -3010,3 +3010,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **The list cannot hide anything:** the carriers left out are fixed in the test by name, note and missed cap, with the figure of that day. A carrier outside a cap that is not on the list fails. One on the list that is back inside fails too, so the list shrinks.
 - **On the list:** lowering lanes must not make the figure worse. Lifting lanes are measured, and their figures go to `docs/BLOCKERS.md` under P4-ENG-002.
 - **Open:** the evaluator confirms that the row still proves its purpose with this wording.
+
+## D-577 Lanes, contract row 7: nine fixture readings that break the row because of lanes (P4-ENG-003)
+- **What:** six extreme fixtures, no bundled preset. In four readings a lane takes the live DC over 1e-3, in five a lowering lane widens a distance that is already over its cap. By the letter of the row the first four fail.
+- **Chosen, accepted by the orchestrator for this branch:** a second fixed list in the test (`kLaneBreaks`). No tolerance changes. An unlisted break fails, a listed one that recovers fails, a bundled preset on the list fails.
+- **Every entry has its cause and three figures:** without a lane, with it, and with a constant level change of the same size. For four entries the constant change is worse than the lane, so the lane adds nothing new.
+- **The other five are not faults of the lane code:** `retrig_hits_repitch`: the sidebands of a moving gain on a 43.65 Hz tail reach into the DC reading, which is about 13 Hz wide; without the bus clipper the engine equals a model without lane code within 1.1e-6. `decay_short_clipped`: the lane passes through levels that a constant change reads as worse (5.94 at -3 dB). `effects_all_on`: the disperser has 32 stages live and 64 in Reference. `normalise_boost` at both notes: the normaliser runs in Reference only.
+- **Bounds:** every entry of both lists fails when it reads more than 5 percent above its figure.
+- **One borderline fixture:** `all_layers_default` (live DC 9.91e-4 against 1e-3 at 29, distance 1.005 against 1.0 at 36) passes on either side of the cap, up to 2 percent above it. Its lifting lane at 36 reads 1.056 and is only printed, like that of every kick on the list of D-576. No other fixture has this margin.
+- **Open:** the evaluator confirms that no existing test, tolerance or golden file was relaxed.

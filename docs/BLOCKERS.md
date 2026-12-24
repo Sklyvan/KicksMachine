@@ -454,6 +454,19 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   2. Live IIR filter in the reference plus the live Nyquist zero: fixes most onsets (figures above), aliasing up to -65 dBFS. Rejected.
   3. Linear-phase FIR live: onsets of the driven presets still read 0.8 to 2.2 dB, about 49 samples of latency. Not pursued.
   4. A wider onset limit: hides a real difference. Rejected.
+- **With level lanes (P4-ENG-003, D-576, accepted by the orchestrator):** a lane that lifts by 6 dB widens the difference, a constant lift of the same size widens it more in every case. Linux, clang 18:
+
+  | Preset | Note | Reading | Without lanes | Lowering lane | Lifting lane | Constant lift |
+  |---|---|---|---|---|---|---|
+  | `euphoric_01` | 29 | distance, dB | 2.137 | 1.747 | 2.559 | 2.681 |
+  | `euphoric_01` | 36 | distance, dB | 2.877 | 2.498 | 3.198 | 3.239 |
+  | `frenchcore_01` | 29 | distance, dB | 1.740 | 1.427 | 1.943 | 2.215 |
+  | `frenchcore_01` | 36 | distance, dB | 2.471 | 2.099 | 3.048 | 3.223 |
+  | `raw_01` | 29 | distance, dB | 2.364 | 1.463 | 3.067 | 3.468 |
+  | `raw_01` | 36 | distance, dB | 2.580 | 2.193 | 2.838 | 3.111 |
+  | `zaag_01` | 29 | clean peak | 0.0179 | 0.0146 | 0.0326 | 0.0332 |
+
+  More than 0.5 dB is added on `raw_01` at 29 (+0.70) and `frenchcore_01` at 36 (+0.58), and on the fixtures `asym_diode_dc` (+0.69, +0.97) and `decay_short_clipped` (+0.93, +3.26). The figures of all fixtures are in `tests/unit/test_level_lanes.cpp`.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
 
 ## OPEN The "Bounce" macro does nothing (preset item, D-563)
