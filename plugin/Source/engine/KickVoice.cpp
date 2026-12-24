@@ -13,6 +13,9 @@
 
 namespace km::engine {
 
+// One call of factors() covers a sub-block of the voice and a chunk of the graph.
+static_assert(LevelLanes::kMaxBlock == KickVoice::kSubBlock && LevelLanes::kMaxBlock == LayerGraph::kChunk);
+
 namespace {
 
 using pid::Layer;
@@ -694,7 +697,8 @@ void KickVoice::renderSubBlock(Core& c, float* out, std::size_t n) noexcept KM_R
     c.renderPos += static_cast<std::int64_t>(n);
     c.layerPos += static_cast<std::int64_t>(n);
 
-    sounding = sounding || c.renderPos < c.lanes.endSample(); // D-563: a lane is still running
+    // A lane is still running (D-563). renderPos is negative during the latency priming, endSample() 0 without one.
+    if (c.lanes.endSample() > 0) sounding = sounding || c.renderPos < c.lanes.endSample();
 
     // The graph may hold delayed signal (latency, reverb predelay, flanger delay) after the last
     // sounding source: the core counts as sounding for holdSamples() more (D-254), restarted by
