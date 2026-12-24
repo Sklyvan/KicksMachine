@@ -112,8 +112,9 @@ void PresetLoader::startNotes(float* at, const float* hostValues, double bpm, co
             return;
         }
     }
-    // A reset() turned a start away, and the last start that got through may be the new host values on the
-    // old snapshot (D-583). That reset() has ended every kick before this note, so only this one is dropped.
+    // A reset(), prepare() or release() turned a start away, and the last start that got through may be the
+    // new host values on the old snapshot (D-583). Each of them ends every kick before this note, so only
+    // this one is dropped.
     ++unresolved_;
     engine_.reset();
 }

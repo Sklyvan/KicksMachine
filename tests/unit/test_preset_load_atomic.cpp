@@ -912,6 +912,36 @@ struct HalfLoad {
 };
 } // namespace km::engine
 
+TEST_CASE("a note that no complete state is found for is silent", "[p5-pre-001][p5-plg-004][engine]") {
+    // One thread, no luck: a snapshot past the loader leaves it as helpless as a reset() that turns its
+    // first start away while a load is halfway.
+    const LoadPlan a = audible(false), b = audible(true);
+    LoadPlan stranger = a;
+    stranger.snapshot.values.setAt(*ParamRegistry::instance().indexOf("punch.startPhase"), 0.6f);
+    Rig rig;
+    rig.apply(a);
+    const auto isSilent = [](const std::vector<float>& out) {
+        return std::all_of(out.begin(), out.end(), [](float x) { return x == 0.0f; });
+    };
+    REQUIRE_FALSE(isSilent(rig.block(2 * kCell, {noteAt(0, 29)})));
+    HalfLoad::begin(*rig.loader, b.snapshot, rig.host.values.data());
+    rig.host.engine->publish(stranger.snapshot);
+    const long allocations = audioThreadAllocations();
+    CHECK(isSilent(rig.block(2 * kCell, {noteAt(0, 29)})));
+    CHECK(rig.loader->unresolvedNotes() == 1u);
+    CHECK(isSilent(rig.block(2 * kCell)));
+    if (allocCounterActive())
+        CHECK(audioThreadAllocations() == allocations);
+    // Nothing of it stays: the next load plays as in a fresh engine.
+    rig.apply(b);
+    rig.block(64);
+    Rig fresh;
+    fresh.apply(b);
+    fresh.block(64);
+    CHECK(rig.render(4096, {noteOn(0)}) == fresh.render(4096, {noteOn(0)}));
+    CHECK(rig.loader->unresolvedNotes() == 1u);
+}
+
 TEST_CASE("a note that a reset() costs its state during a load is silent, not half a preset",
           "[p5-pre-001][p5-plg-004][threads][engine]") {
     const bool snapshotArrived = GENERATE(false, true); // the thread stops before or after the engine's half
@@ -952,8 +982,10 @@ TEST_CASE("a note that a reset() costs its state during a load is silent, not ha
     std::thread resetting([&] {
         std::minstd_rand random(3);
         for (int seen = 0; !done.load();) {
-            if (started.load() == seen)
+            if (started.load() == seen) {
+                std::this_thread::yield();
                 continue;
+            }
             seen = started.load();
             for (std::atomic<unsigned> wait{static_cast<unsigned>(random() % 200)}; wait.load() > 0;)
                 --wait;
@@ -961,10 +993,7 @@ TEST_CASE("a note that a reset() costs its state during a load is silent, not ha
         }
     });
     long complete = 0, halves = 0, unresolvedHeard = 0;
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    for (int block = 0; block < kHalfLoadBlocks || ((loader.unresolvedNotes() < 20 || complete < 20) &&
-                                          std::chrono::steady_clock::now() < until);
-         ++block) {
+    for (int block = 0; block < kHalfLoadBlocks; ++block) {
         host[heard] = kHeardValues[static_cast<std::size_t>(block) % kHeardValues.size()];
         const auto unresolved = loader.unresolvedNotes();
         ++started;
@@ -983,8 +1012,8 @@ TEST_CASE("a note that a reset() costs its state during a load is silent, not ha
     INFO(complete << " whole kicks, " << loader.unresolvedNotes() << " notes without a complete state");
     CHECK(halves == 0);
     CHECK(unresolvedHeard == 0);
-    CHECK(complete >= 20);
-    CHECK(loader.unresolvedNotes() >= 20); // else nothing was tried
+    // How often the two threads meet is up to the machine, on one core never: the case above needs no luck.
+    CHECK(complete > 0);
 }
 
 TEST_CASE("a note never mixes two presets while another thread loads them", "[p5-pre-001][threads][engine]") {
