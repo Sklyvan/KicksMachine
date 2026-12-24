@@ -2389,7 +2389,7 @@
         "Hit output equals reference render bit-for-bit",
         "Miss output equals live render and a reference job is enqueued"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-CCH-004",
@@ -2404,7 +2404,7 @@
         "Test changes a parameter between note-ons: second note never uses the old buffer (compare to fresh live render)",
         "Bounce simulation with parameter changes produces output equal to per-state live renders"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-CCH-005",
@@ -2668,7 +2668,7 @@
         "CI builds VST3 and Standalone artifacts on both platforms",
         "grep confirms plugin/Source/plugin contains no DSP algorithms (review checklist script)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PAR-001",
@@ -2684,7 +2684,7 @@
         "Host parameter count reported by pluginval at most 256",
         "grep for addParameterListener in engine/ and dsp/ returns none"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PAR-002",
@@ -2731,7 +2731,7 @@
         "Host simulator MIDI test plays F1, A1, C2 and checks tail pitch within 5 cents",
         "Retrigger crossfade click test passes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PLG-003",
@@ -2763,7 +2763,7 @@
         "Round trip produces identical canonical state and identical render hash",
         "Migration test loads a stored v1 fixture state in later versions (fixture committed)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PLG-005",
@@ -2808,7 +2808,7 @@
         "Link check: plugin binary imports no networking libraries (dumpbin/otool script test)",
         "grep for http, socket and curl in plugin sources returns none"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PRE-001",
@@ -2824,7 +2824,7 @@
         "Search 'zaag' returns all zaag-family presets",
         "Favourites persist in user settings and not in preset JSON"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PAR-004",
@@ -2840,7 +2840,7 @@
         "Automating a macro in the host simulator moves mapped parameters per mapping within 1e-4",
         "Macro state saved and restored"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PRE-002",
@@ -2936,7 +2936,7 @@
         "Test loads golden state captured at schema freeze and compares param values after load",
         "CI fails if ID snapshot test changes"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PRF-001",

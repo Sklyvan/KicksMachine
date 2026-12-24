@@ -393,7 +393,15 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 ## CLOSED P5-PRV-001 the macOS plugin is expected to link WebKit (row 8)
 - **What it was:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says.
 - **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
-- **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.
+- **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, and `ci.yml` run 51530955004 on main (facb9ca0) passed that way. The link flag was removed for both.
+
+## OPEN The plugin has never been seen running on an Intel Mac
+- **Known:** the macOS files hold x86_64 and arm64, and the network check reads both. The macOS job runs tests and pluginval on one kind of machine only.
+- **Close when:** pluginval or a host has loaded the x86_64 half.
+
+## OPEN P5-PRV-001 the network check in `release.yml` has never run
+- **Known:** the step runs right before the plugin is packaged. `release.yml` has had no run so far; the same script passes in `ci.yml` on Windows and macOS.
+- **Close when:** the first release run shows the step green on both systems.
 
 ## CLOSED P5-PAR-005 the version 1 state fixture was not protected
 - **Closed by:** the evaluator moved both files, bytes unchanged, to `state/` in the golden folder. `check_frozen_files.py` refuses any later change of them.
