@@ -233,6 +233,11 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Blocks in which a note starts** read far more: live 7.0 to 14.9 percent of the block period, cached 1.0 to 2.0. They are under 1 percent of all blocks, so a p99 over all blocks passes without them. The budget holds for the p99 of all sounding blocks; these get a limit of their own after the reading on the reference machine (D-573).
 - **Needed:** the reading of `scripts\bench.ps1 -HostSimulator` on the reference machine (FOR_JOAN section 7) before those two set limits.
 
+## HOLD torch 2.16 (pull request 81): compare the pitch figures first
+- **Why:** the PESTO pitch tracker runs on torch, and its readings are part of the pitch statistics in `data/targets`. The tests pass with 2.16 within their tolerances, but no stored target was computed with it.
+- **Also not covered by a test in CI, as far as known:** the PANN embeddings, whose weights are downloaded separately. 2.16 removes `torch.jit.script`, `trace` and `load`; the installed pesto, panns, torchlibrosa and torchaudio code was searched and does not call them.
+- **What would unblock it:** one `kicklab analyze` of the library with 2.15 and one with 2.16, and a comparison of the pitch figures. If they agree, merge with the licence row; if not, decide about new targets.
+
 ## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
 - **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
 - **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
