@@ -475,3 +475,9 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **What:** while the editor is open and the host automates a parameter, JUCE's VST3 wrapper tells the editor's attachments on the audio thread, before `processBlock`. They end in JUCE's `triggerAsyncUpdate`, which posts a message and may lock or allocate. That is JUCE's standard way for every plugin with attachments. Read in the code by the review of P5-PLG-009, not measured.
 - **Not covered by** P5-PLG-009, which asks for the `processBlock` call graph.
 - **What would solve it:** an editor that polls the parameter values on a timer instead of attachments (the designed editor, P7), or accept it.
+
+## OPEN GCC 13: one exact comparison in the ADAA2 tests is off by one rounding step (older than P4-ENG-003)
+- **Seen:** "ADAA2 cached and pending values follow a curve change (D-022)" fails in a local GCC 13.3.0 Release build (Ubuntu 24.04, x86_64), every time. `tests/unit/test_adaa2.cpp:378` compares `cached.tick(0.8) == 0.5 * std::tanh(0.8)`: 0.33201838513392457 against 0.33201838513392451, a difference of one unit in the last place (5.6e-17). The other 140 checks of the case pass.
+- **Not affected:** clang 18 passes, and the Linux quality jobs use clang. The level lanes do not touch this code.
+- **Not found out:** the cause. A guess: GCC computes `std::tanh(0.8)` in the test at compile time and the engine calls the library at run time.
+- **Close when:** the cause is known, and the test either compares two values from the same source or GCC is declared unsupported for it. The test stays as it is until then.
