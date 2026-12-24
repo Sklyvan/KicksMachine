@@ -2960,3 +2960,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-562 The shortest STFT window of the loss only counts in the attack
 - **Measured on a kick of the engine with known parameters:** a pitch start 0.36 semitones off cost 10.4 dB at 256 points and about 1 dB at 1024 and 4096. The 5 ms window is shorter than a cycle of the sub (20 ms), so in the tail it follows the waveform inside each cycle. A small change of the sweep shifts that phase, which nobody hears. The loss jumped at the smallest change and then flattened, so the search had no slope to follow and stopped at about 5 dB on a kick the engine can make exactly.
 - **Decision:** the 256 point window counts for the first 40 ms, where its time resolution is needed. STFT magnitudes are pooled to a twelfth of an octave, never narrower than a bin. The floor is 50 dB instead of 70 below the loudest band. Losses from before are not comparable.
+
+## D-578 A low loss of the reference fitter does not show that a feature was reached
+- **Seen in the proof (20 kicks, one seed):** seven of the fourteen kicks with a control differ from it by less than the search's own error (3.5 to 3.7 on kicks the engine can make exactly). A fit that ignores the feature then scores well too.
+- **Chosen:** `fit-proof` also reports what the control scores and how far the fit follows the movement of level and brightness between 250 Hz and 8 kHz. A feature counts as reached only when the fit follows it better than the control does.
+- **Open:** the loss itself still hears too little of a hollow after the punch: `zaag_even` in place of `zaag_swell`, 12 dB without the dip, scores 2.9. The weight of the mids term (0.3) has to be looked at before lanes are fitted.
