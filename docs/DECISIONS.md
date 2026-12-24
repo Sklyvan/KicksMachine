@@ -2619,7 +2619,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-551 How the loader names what is wrong in a preset edited by hand (P5-PLG-004 row 13, implements D-486)
 - **Decision:** `json::parse` lists each key that stands twice in its object with its path, once per key, at most 32 and then one line that there are more; keys over 64 bytes are cut in the path. The preset and the state loader turn the list into warnings. Strict files (`rejectDuplicateKeys`) are refused as before.
 - **Macros:** a macro without a usable target, or an entry that is not an object, stays at its position, so the knobs after it keep theirs. An entry that is not an object gets no name, and its knob does nothing.
-- **NaN and infinity:** `addTarget` refuses them, `validateMacros` names the field, and `applyMacros` leaves the parameter as it is. The sound of every valid preset is bit-identical.
+- **NaN and infinity:** `addTarget` refuses them, `validateMacros` names the field, and `applyMacros` leaves the parameter as it is. Finite values far outside every range are not refused there; they still end inside the range. The sound of every valid preset is bit-identical.
 
 ## D-552 P5-PLG-004 closes without the rows that need golden files
 - **Decision:** Amendment 1 of `P5-PLG-004.md` moves row 10, the script and CI step of row 11, and row 12 to `P5-PAR-005.md`, and the comparison with `ReferenceRenderer` in row 7 to `P5-PLG-005.md`. Those two files are new; the features shared one contract until now.
@@ -2630,6 +2630,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Found by:** row 7 of `P5-PLG-004.md` run over the preset fixtures as well (`effects_all_on`). Only presets with the resonator on were concerned; no bundled one has it.
 - **Fault:** `ResonatorBank::prepare()` solves the tuning for the settings the last kick left. The next note with the same settings publishes the plain tuning (D-176, D-253), which was ignored because only solved designs were taken. That note differed from the same note in a new instance by up to 0.0019.
 - **Decision:** a newly published design for the current settings is applied whether it was solved or not, as the header says. A new instance renders the same bits as before, so `KM_DSP_VERSION` stays.
+- **For later:** nothing publishes a solved design today. Once something does (D-176), the note-on must stop publishing the plain one for unchanged settings, or it throws the solved one away.
 
 ## D-545 A rare crash of pluginval on Linux is its own
 - **Seen:** pluginval 1.0.4 ends now and then with a segmentation fault after "Fuzz parameters" when the machine is overloaded. With 20 at a time on 4 cores under a debugger: 10 of 160 runs with this change, 5 of 160 with main at 3ecaac4.
