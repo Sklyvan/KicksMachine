@@ -501,10 +501,18 @@ const char* scaleName(ParamScale s) { return s == ParamScale::Log ? "log" : "lin
 
 } // namespace
 
+#ifdef KM_NEXT_SCHEMA_PARAMS
+/// Only in km_next_schema_tests, which defines it: the parameters of a later release (D-555).
+void addNextSchemaParams(std::vector<ParamSpec>& specs);
+#endif
+
 const ParamRegistry& ParamRegistry::instance() {
     static const ParamRegistry reg = [] {
         ParamRegistry r;
         r.specs_ = buildSpecs();
+#ifdef KM_NEXT_SCHEMA_PARAMS
+        addNextSchemaParams(r.specs_);
+#endif
         r.finalise();
         return r;
     }();

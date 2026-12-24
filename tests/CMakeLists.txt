@@ -292,10 +292,12 @@ add_executable(km_facade_tests
     unit/test_engine_macros.cpp
     unit/test_plugin_state.cpp
     unit/test_preset_loader_p5.cpp
+    unit/test_state_golden.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_facade_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(km_facade_tests PRIVATE
+    KM_FROZEN_DIR="${KM_FROZEN_DIR}"
     KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
     KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
 target_link_libraries(km_facade_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain
@@ -314,6 +316,21 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         PROPERTIES LABELS "threads"
         DISCOVERY_MODE PRE_TEST)
 endif()
+
+# The next release, with more parameters (P5-PAR-005 row 3, D-555). ParamRegistry.cpp is compiled again with
+# the additions; the linker then has no use for the one in km_engine.
+add_executable(km_next_schema_tests
+    unit/test_next_schema.cpp
+    ${PROJECT_SOURCE_DIR}/plugin/Source/engine/ParamRegistry.cpp
+    unit/no_error_dialogs.cpp)
+target_compile_definitions(km_next_schema_tests PRIVATE KM_NEXT_SCHEMA_PARAMS KM_FROZEN_DIR="${KM_FROZEN_DIR}")
+target_link_libraries(km_next_schema_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain)
+if(MINGW)
+    target_link_options(km_next_schema_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_next_schema_tests
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
 
 # Cached playback (docs/contracts/P4-CCH-003.md, D-470, D-530 to D-535): its own binary, so the others
 # keep building while it is written. [threads] cases also run in the TSan job, long grids carry [slow].

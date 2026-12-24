@@ -395,9 +395,15 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
 - **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.
 
-## OPEN P5-PAR-005 the version 1 state fixture is not protected yet
-- **What is missing:** `tests/fixtures/state/state_v1_minimal.bin` and its expected values lie outside the protected golden folder (D-541), so a change could rewrite them unnoticed.
-- **Closes with:** P5-PAR-005, which moves them there; the agent that owns the golden files does it.
+## CLOSED P5-PAR-005 the version 1 state fixture was not protected
+- **Closed by:** the evaluator moved both files, bytes unchanged, to `state/` in the golden folder. `check_frozen_files.py` refuses any later change of them.
+
+## OPEN The policy hook takes a grep behind ctest for a skip flag
+- **Seen:** a full test run whose output went through `grep -E` on the same line was refused with "test-skip flags are forbidden". No test was left out.
+- **Cause:** `SKIP_FLAGS` in `.claude/hooks/policy.py` (line 205) takes any " -E " after "ctest" on a line for ctest's own exclude flag.
+- **Also refused, and rightly in general:** `-p no:` behind pytest, because it can switch off any plugin. That includes the harmless `cacheprovider`: leave the option out.
+- **Until it is fixed:** write the output of ctest to a file and read that in a second command.
+- **Close when:** the pattern stops at a pipe or the end of the command, and `test_policy_hook.py` still refuses every real skip flag. The hook is unchanged so far.
 
 ## OPEN P4-ENG-002 live against reference is over the stop rule, so nothing is frozen
 Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BPM. Worst note of F1, A1, C2 and G2 (`uptempo` also D2, F#2 and A#2, where it is played). LSD in dB per time region, worst STFT size, with the subsonic stage on both sides (D-549). Limits: cap 1.0, stop rule 0.8; clean peak 0.01, stop rule 0.008.

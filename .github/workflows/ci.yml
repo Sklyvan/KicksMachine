@@ -66,7 +66,11 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             BASE=$BEFORE
           fi
+          echo "FROZEN_BASE=$BASE" >> "$GITHUB_ENV"
           python3 -I -S scripts/check_dsp_version.py --repo . --base "$BASE"
+      - name: Frozen files of old sessions (P5-PAR-005)
+        if: ${{ !cancelled() }}
+        run: python3 -I -S scripts/check_frozen_files.py --repo . --base "${FROZEN_BASE:?the step before did not set it}"
 
   build:
     needs: changes
@@ -123,7 +127,13 @@ jobs:
           # reports only (D-509). Every other gate of the suite ignores the variable.
           KM_BENCH_REPORT_ONLY: "1"
         # ctest cuts the output of a passing test to 1024 bytes, which would drop readings (next step).
-        run: ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml --test-output-size-passed 1048576
+        # bash stops at the first failing command (pwsh, the Windows default, goes on). The second
+        # ctest only lists the tests, so that a missing or disabled freeze case fails (P5-PAR-005).
+        shell: bash
+        run: |
+          ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml --test-output-size-passed 1048576
+          ctest --test-dir build -N > freeze-tests.txt
+          python scripts/check_frozen_files.py --test-list freeze-tests.txt
       - name: Measured readings (KM_READING lines of the tests)
         if: always()
         continue-on-error: true

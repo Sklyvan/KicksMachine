@@ -204,6 +204,40 @@ TEST_CASE("a broken macro entry keeps its knob", "[p5-plg-004][presets]") {
     CHECK(mentions(r.warnings, "more than 8 macros") == 1u);
 }
 
+TEST_CASE("a macro range of the wrong type is named with its path", "[p5-par-005][presets]") {
+    const auto& level = *ParamRegistry::instance().find("tail.level");
+    // Behind a good macro and a good target, so that no number in the path is 0.
+    auto load = [&](const std::string& target, Preset& p) {
+        return loadPreset(presetWith(std::string(R"("params": {}, "macros": [{"name": "One", "targets": [)") + kTarget +
+                                     R"(]}, {"name": "Two", "targets": [)" + kTarget + ", " + target + "]}]"),
+                          p);
+    };
+    for (const char* wrong : {"\"-20\"", "null", "true", "[]", "{}"})
+        for (const std::string field : {"from", "to", "curve"}) {
+            INFO(field << " = " << wrong);
+            std::string target = R"({"param": "tail.level")";
+            if (field != "from") target += R"(, "from": -20)";
+            if (field != "to") target += R"(, "to": -10)";
+            if (field != "curve") target += R"(, "curve": 0.5)";
+            Preset p, without;
+            const auto r = load(target + ", \"" + field + "\": " + wrong + "}", p);
+            REQUIRE(r.ok);
+            INFO(joined(r.warnings));
+            CHECK(r.warnings.size() == 1u);
+            CHECK(mentions(r.warnings, "macros[1].targets[1]." + field + " is not a number") == 1u);
+            // The value is the one a missing field has, and a missing one is no fault.
+            REQUIRE(p.macros.macros[1].targetCount == 2);
+            const MacroTarget& t = p.macros.macros[1].targets[1];
+            CHECK(t.from == (field == "from" ? level.min : -20.0f));
+            CHECK(t.to == (field == "to" ? level.max : -10.0f));
+            CHECK(t.curve == (field == "curve" ? 0.0f : 0.5f));
+            const auto missing = load(target + "}", without);
+            REQUIRE(missing.ok);
+            CHECK(missing.warnings.empty());
+            CHECK(savePreset(without) == savePreset(p));
+        }
+}
+
 TEST_CASE("NaN and infinity in a macro are refused and reported", "[p5-plg-004][presets]") {
     const ParamId tail = ParamRegistry::instance().find("tail.level")->id;
     const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),

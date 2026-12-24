@@ -191,6 +191,14 @@ juce::var object(std::initializer_list<std::pair<const char*, juce::var>> fields
     return juce::var(o);
 }
 
+/// How a host's automation reads a parameter: another type or range moves every point of it.
+const char* typeOf(const juce::AudioProcessorParameter& p) {
+    if (dynamic_cast<const juce::AudioParameterBool*>(&p) != nullptr) return "bool";
+    if (dynamic_cast<const juce::AudioParameterChoice*>(&p) != nullptr) return "choice";
+    if (dynamic_cast<const juce::AudioParameterInt*>(&p) != nullptr) return "int";
+    return dynamic_cast<const juce::AudioParameterFloat*>(&p) != nullptr ? "float" : "";
+}
+
 int runParams() {
     checkGlue();
     checkBypassAndLatency();
@@ -207,9 +215,13 @@ int runParams() {
     }
     juce::Array<juce::var> list;
     for (const auto* p : processor.getParameters()) {
-        const auto* withId = dynamic_cast<const juce::AudioProcessorParameterWithID*>(p);
-        list.add(object({{"id", withId != nullptr ? withId->paramID : juce::String()},
-                         {"versionHint", withId != nullptr ? withId->getVersionHint() : 0},
+        const auto* ranged = dynamic_cast<const juce::RangedAudioParameter*>(p);
+        if (ranged == nullptr) throw std::runtime_error("a host parameter without a range");
+        list.add(object({{"id", ranged->paramID},
+                         {"versionHint", ranged->getVersionHint()},
+                         {"type", typeOf(*p)},
+                         {"min", ranged->convertFrom0to1(0.0f)},
+                         {"max", ranged->convertFrom0to1(1.0f)},
                          {"discrete", p->isDiscrete()},
                          {"steps", p->isDiscrete() ? p->getNumSteps() : 0}}));
     }
@@ -616,11 +628,18 @@ void checkReopenedSets() {
     }
 }
 
-/// The states in tests/fixtures/state/, with the values each must give.
+/// The states of earlier releases (P5-PAR-005 row 4). Next to each stands <name>.expected.json.
+juce::Array<juce::File> frozenStates() {
+    juce::Array<juce::File> files;
+    for (const auto& file : juce::File(KM_FROZEN_DIR).getChildFile("state").findChildFiles(juce::File::findFiles, false))
+        if (!file.getFileName().endsWith(".expected.json")) files.add(file);
+    if (files.size() < 2) throw std::runtime_error("the frozen states are missing");
+    return files;
+}
+
+/// The frozen states, with the values each must give.
 void checkStateFixtures() {
-    const auto files = juce::File(KM_STATE_FIXTURE_DIR).findChildFiles(juce::File::findFiles, false, "*.bin");
-    if (files.isEmpty()) throw std::runtime_error("no state fixtures");
-    for (const auto& file : files) {
+    for (const auto& file : frozenStates()) {
         juce::MemoryBlock state;
         km::engine::json::Value expected;
         if (!file.loadFileAsData(state) ||
@@ -953,7 +972,7 @@ Values throughEngine(const juce::MemoryBlock& state, double rate) {
     });
 }
 
-/// P5-PLG-004 row 9: every preset with its knobs moved, and the state fixtures, at two rates. The plugin
+/// P5-PLG-004 row 9: every preset with its knobs moved, and the frozen states, at two rates. The plugin
 /// without an editor, the bare engine and a plugin whose editor was open before give the same samples.
 juce::Array<juce::var> checkHeadless() {
     struct Set {
@@ -971,7 +990,7 @@ juce::Array<juce::var> checkHeadless() {
                 .setValueNotifyingHost(0.1f * static_cast<float>(m));
         sets.push_back({entry.id, stateOf(*saving), {}});
     }
-    for (const auto& file : juce::File(KM_STATE_FIXTURE_DIR).findChildFiles(juce::File::findFiles, false, "*.bin")) {
+    for (const auto& file : frozenStates()) {
         juce::MemoryBlock state;
         if (!file.loadFileAsData(state)) throw std::runtime_error("a state fixture cannot be read");
         sets.push_back({file.getFileNameWithoutExtension().toStdString(), state, {}});

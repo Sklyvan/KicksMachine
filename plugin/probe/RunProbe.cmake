@@ -19,6 +19,6 @@ km_run(COMMAND "${PROBE}" --presets STDOUT "${OUT}/presets.json")
 km_run(COMMAND "${PROBE}" --cache STDOUT "${OUT}/cache.json")
 km_run(COMMAND "${PROBE}" --editor STDOUT "${OUT}/editor.json")
 km_run(COMMAND "${PYTHON}" "${CHECKER}" --schema "${OUT}/schema.json"
-    --params "${OUT}/params.json" --state "${OUT}/state.json"
+    --params "${OUT}/params.json" --host-params "${HOST_PARAMS}" --state "${OUT}/state.json"
     --presets "${OUT}/presets.json" --preset-dir "${PRESET_DIR}" --editor "${OUT}/editor.json"
     --cache "${OUT}/cache.json")

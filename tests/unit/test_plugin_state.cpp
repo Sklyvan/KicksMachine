@@ -217,9 +217,11 @@ bool same(const CurveSet& a, const CurveSet& b) {
     return equal;
 }
 
-std::filesystem::path stateDir() { return fixtureDir().parent_path() / "state"; }
+/// States saved by earlier releases (P5-PAR-005 row 4).
+std::filesystem::path stateDir() { return std::filesystem::path(KM_FROZEN_DIR) / "state"; }
 
 std::string bytesOf(const std::filesystem::path& path) {
+    INFO("cannot read " << path.filename().string());
     std::ifstream f(path, std::ios::binary);
     REQUIRE(f);
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
@@ -628,7 +630,7 @@ TEST_CASE("a restore leaves the sounding kick alone", "[p5-plg-004][engine]") {
 TEST_CASE("every committed state fixture loads", "[p5-plg-004][engine]") {
     int fixtures = 0;
     for (const auto& file : std::filesystem::directory_iterator(stateDir())) {
-        if (file.path().extension() == ".json" || file.path().extension() == ".md") continue;
+        if (file.path().filename().string().ends_with(".expected.json")) continue;
         ++fixtures;
         INFO(file.path().filename().string());
         json::Value expected;
@@ -665,7 +667,7 @@ TEST_CASE("every committed state fixture loads", "[p5-plg-004][engine]") {
         CHECK(second.version == kStateVersion);
         CHECK(next.controller.save() == now);
     }
-    CHECK(fixtures >= 1);
+    CHECK(fixtures >= 2);
 }
 
 TEST_CASE("version 1 states with something odd in them", "[p5-plg-004][engine]") {
