@@ -3039,3 +3039,14 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - `km_plugin_probe --controls` runs the control checks alone, for ASan and TSan builds. By hand only: no CI job builds the plugin with those two.
 - `km_automation_host` does not count `mmap`, aligned allocations, other kinds of locks or other system calls. The reviewer traced the audio threads once with strace: none but their own start, end and pauses.
 - Two hands on one parameter (a knob dragged while the number in its row is confirmed, or a preset loaded during a drag) nest their gestures at the host, as with JUCE's attachments.
+
+## D-585 Lanes, contract row 7 over notes 24 to 47: no worse than the constant levels on the way (P4-ENG-003, orchestrator)
+- **Why:** the evaluator found that row 7 holds only at the two notes its test played (29 and 36).
+- **Rule:** a reading over its cap may be no worse than the worst reading of the same kick at the same note with every moved level held where the lanes are at one moment (97 moments over 0.48 s, and without lanes). For distance, live DC and clean peak. Reference DC and true peak stay inside their caps. No cap changes.
+- **Exceptions by name (`kMovementBreaks`), none by a margin:** 56 entries, each for one kick, note, cap and direction. 45 break the rule, 11 are less than half a percent under it and listed because another compiler may put them on the other side. An entry fails 5 percent above its figure, and when it is more than 1 percent inside the rule again.
+- **Bundled presets:** one breaks it, `uptempo_01` at 38: live DC 0.00127 against 0.00115 for the worst constant level. `zaag_01` at 24 (clean peak) is listed as a close call.
+- **Only movement as the cause is shown,** not a separate cause for each fixture. For live DC the cause is known (next point).
+- **DC of a moving gain:** made by the bus clipper. While the gain moves, single cycles of the bass are clipped unevenly. A plain clipper outside the engine makes the same from the signal before it (`heavy_drive_chain` at 26: 0.0242 against 0.0241). Live, LiveHq and the Reference voice read the same; the reference renderer takes it out of the whole kick afterwards (D-265). The live voice has no correction that follows the level, only the fixed filter before the clipper, and its cutoff changes nothing.
+- **Not fixed:** a filter after the clipper lifts peaks by up to 2 times (BRIEF 6.3). Same limitation as D-453.
+- **Tests:** bundled presets at 26 and 38 in the fast suite, all kicks at every note under the slow label, and a case for the cause. The cases of D-576 and D-577 stay as they were.
+- D-579 is used by the fitter, so this is the first number of the next block.

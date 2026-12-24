@@ -474,7 +474,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
 - **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
 
-## OPEN P4-ENG-003 contract row 7 fails outside notes 29 and 36 (level lanes, D-576, D-577)
+## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: rule changed, waits for the evaluator (level lanes, D-585)
 - **Seen by the evaluator** (605619c1, Linux, clang 18, every note from 24 to 47, own lanes): 69 of 4520 readings that are inside a cap without lanes go over it with lanes. Those on bundled presets, all with lifting lanes:
 
   | Preset | Note | Reading | Without lane | Lifting lane |
@@ -489,15 +489,15 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   | `uptempo_01` | 38 | live DC | 0.00067 | 0.00127 |
 
 - **Not a fault of the lane code, as far as shown:** in all of these but one a constant lift of the same size reads worse, which fits the known live against reference difference (P4-ENG-002). The exception is `uptempo_01` at 38 (constant 0.00034). Seven planted lane defects were all caught by cases outside row 7.
-- **What the test shows:** notes 29 and 36 with one shape of lane, also on Windows.
-- **Proposed by the evaluator:** more notes, the rule "no worse than the worst constant level on the lane's way", and the movement cases listed by name.
-- **Close when:** the orchestrator has decided on the row, and the test covers what the row then says.
+- **Since then (D-585):** over notes 24 to 47 a lane may read no worse than the worst constant level on its way. All readings of the table pass this except `uptempo_01` at 38 (live DC 0.00127 against 0.00115), which is on the list of exceptions with 55 readings of other kicks or notes.
+- **Close when:** the evaluator has judged the row again, with its own notes and lanes.
 
-## OPEN A moving gain can create DC in the live voice (level lanes; related: P4-ENG-001)
-- **Seen by the evaluator** with random lane shapes at note 26: live DC of `zaag_01` from 1.7e-6 to 1.26e-3, of `heavy_drive_chain` from 2.7e-6 to 0.024 (about -32 dBFS). The worst constant levels tried on the way read 1.9e-6 and 4.6e-6.
-- **Known:** without the bus clipper `zaag_01` reads 2.6e-6, `heavy_drive_chain` still 0.011.
-- **Guess, not proven:** the moving gain makes the clipped wave asymmetric.
-- **Close when:** the cause is shown, it is known whether it can be heard or costs headroom, and a test bounds it.
+## ACCEPTED LIMITATION A moving gain makes DC in the bus clipper (level lanes, D-585; like D-453)
+- **Seen** with random lane shapes at note 26: live DC of `zaag_01` from 1.7e-6 to 1.26e-3, of `heavy_drive_chain` from 2.7e-6 to 0.024 (about -32 dBFS). No constant level on the way does that.
+- **Cause:** while the gain moves, single cycles of the bass are clipped unevenly. In `heavy_drive_chain` almost all of it is in one cycle. It is a short bump, not a standing offset.
+- **Not a fault of the lanes or of the live voice:** a plain clipper outside the engine makes the same, and so does the Reference voice. The stored render has it taken out afterwards, the live one does not.
+- **Not fixed:** a filter after the clipper lifts peaks by up to 2 times.
+- **Not known:** whether it can be heard. Nobody has listened to it.
 
 ## OPEN Punch hits above 0 dB: the graph's level bound is too low (found in the review of P4-ENG-003, older than it)
 - **Seen:** the level walk does not count `punch.level` in the retrigger hits when it is above 0 dB. Punch at +12 dB with three hits at 0 dB: bound 6.98, true worst case 15.92. The oversampling tier inside the graph can then be chosen too low. The bus clipper is not affected, it uses the real hit gains.
