@@ -105,7 +105,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
 - Presets are marked unverified: written by hand, not yet fitted to measurements or approved by ear.
 - The first hit of a changed sound is computed on the fly and later ones replayed, so they may differ very slightly.
 - While a macro knob controls a parameter, that parameter's own slider or automation does nothing: the knob sets it. The parameter list in the plugin window greys it out and names the macro. Automate the macro knob instead.
-- Until the milestone (feature P5-PLG-004), a reopened set shows "Init" in the preset drop-down, whatever preset was saved. The slider and knob positions come back, but the rest of the preset does not, so it sounds different. Choose the preset again; that also resets the knobs you had moved.
+- A set saved with a build before the full state (feature P5-PLG-004) opens as "Init": its slider and knob positions come back, but not the rest of the preset, so it sounds different. Choose the preset again and save the set. When a later version changes a preset, an older set keeps its sound and shows the name with "(as saved)".
 
 ## Results
 

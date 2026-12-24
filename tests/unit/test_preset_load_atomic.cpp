@@ -20,6 +20,7 @@
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
 #include "engine/Session.h"
+#include "engine/SessionController.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -766,7 +767,9 @@ TEST_CASE("a load waits for a block whose host values are being read", "[p5-pre-
 }
 
 TEST_CASE("a reset() on a third thread loses a note at most: none mixes two presets",
-          "[p5-pre-001][p4-cch-003][threads][engine]") {
+          "[p5-pre-001][p4-cch-003][p5-plg-004][threads][engine]") {
+    const bool restores = GENERATE(false, true); // saved states through the SessionController, or bare loads
+    INFO("restores " << restores);
     const std::array<LoadPlan, 2> plans{audible(false), audible(true)};
     const int latency = EngineHost{}.engine->latencySamples();
     // The live and the stored kick of each preset, and proof that half a load is heard as something else.
@@ -802,12 +805,35 @@ TEST_CASE("a reset() on a third thread loses a note at most: none mixes two pres
         live[i].store(plans[0].hostValues[i]);
     REQUIRE(loader->load(plans[0].snapshot, plans[0].hostValues.data()));
     loader->hostValuesWritten();
+    const PresetCatalog catalogue(bundledPresets());
+    SessionController controller(*loader, catalogue,
+                                 {[&](float* v) {
+                                      for (std::size_t j = 0; j < count; ++j)
+                                          v[j] = live[j].load();
+                                  },
+                                  [&](const float* v, SessionController::Write) {
+                                      for (std::size_t j = 0; j < count; ++j)
+                                          live[j].store(v[j]);
+                                  }});
+    std::array<std::string, 2> states;
+    for (std::size_t s = 0; s < 2; ++s) {
+        PluginState state;
+        state.presetId = "some_preset"; // one name: only the content tells the two apart
+        state.preset.values = plans[s].snapshot.values;
+        state.preset.macros = plans[s].snapshot.macros;
+        states[s] = saveState(state);
+    }
 
     std::atomic<bool> done{false};
     int refused = 0;
     std::thread loading([&] {
         std::vector<float> now(count);
         for (int i = 0; i < 400; ++i) {
+            if (restores) {
+                refused += !controller.restore(states[i % 2 == 0 ? 1u : 0u]).ok;
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+                continue;
+            }
             const auto& p = plans[i % 2 == 0 ? 1u : 0u];
             for (std::size_t j = 0; j < count; ++j)
                 now[j] = live[j].load();
@@ -855,6 +881,16 @@ TEST_CASE("a reset() on a third thread loses a note at most: none mixes two pres
     loading.join();
     resetting.join();
     INFO(started << " notes started, " << ended << " of them ended at once, " << lost << " lost to a reset()");
+    // Afterwards the note is of the state that was set last, whatever was stored on the way.
+    for (std::size_t preset : {1u, 0u, 1u}) {
+        REQUIRE(controller.restore(states[preset]).ok);
+        engine->reset();
+        for (std::size_t i = 0; i < count; ++i)
+            host[i] = live[i].load();
+        loader->processBlock(out.data(), out.size(), host.data(), 150.0, note.data(), note.size());
+        const Window w = windowAt(out, 0, latency);
+        CHECK((w == whole[preset] || w == whole[preset + 2]));
+    }
     CHECK(refused == 0);
     CHECK(started - ended > 100);
     CHECK(mixed == 0);

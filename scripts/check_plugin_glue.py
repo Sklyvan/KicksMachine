@@ -42,6 +42,7 @@ ENGINE_ALLOWED = {
     "ParamRegistry.h",
     "Preset.h",
     "Session.h",
+    "SessionController.h",
     "PresetCatalog.h",
     "Favourites.h",
     "BundledPresets.h",

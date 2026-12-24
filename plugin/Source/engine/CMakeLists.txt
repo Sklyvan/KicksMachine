@@ -24,6 +24,9 @@ add_library(km_engine STATIC
     Favourites.cpp
     Session.cpp
     PresetLoader.cpp
+    # Versioned state (P5-PLG-004)
+    PluginState.cpp
+    SessionController.cpp
 )
 add_library(km::engine ALIAS km_engine)
 target_include_directories(km_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
