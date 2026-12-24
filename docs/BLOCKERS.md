@@ -474,7 +474,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
 - **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
 
-## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: rule changed, waits for the evaluator (level lanes, D-585)
+## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: new rule, holds for the lanes of the test only (level lanes, D-585)
 - **Seen by the evaluator** (605619c1, Linux, clang 18, every note from 24 to 47, own lanes): 69 of 4520 readings that are inside a cap without lanes go over it with lanes. Those on bundled presets, all with lifting lanes:
 
   | Preset | Note | Reading | Without lane | Lifting lane |
@@ -490,14 +490,35 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 
 - **Not a fault of the lane code, as far as shown:** in all of these but one a constant lift of the same size reads worse, which fits the known live against reference difference (P4-ENG-002). The exception is `uptempo_01` at 38 (constant 0.00034). Seven planted lane defects were all caught by cases outside row 7.
 - **Since then (D-585):** over notes 24 to 47 a lane may read no worse than the worst constant level on its way. All readings of the table pass this except `uptempo_01` at 38 (live DC 0.00127 against 0.00115), which is on the list of exceptions with 55 readings of other kicks or notes.
-- **Close when:** the evaluator has judged the row again, with its own notes and lanes.
+- **Judged again by the evaluator (2ad7097):** passes for the lanes of the test; eleven planted lane defects were all caught. With other lanes the rule breaks on bundled presets, see the next entry.
+- **Close when:** the orchestrator accepts the row with that scope.
 
-## ACCEPTED LIMITATION A moving gain makes DC in the bus clipper (level lanes, D-585; like D-453)
-- **Seen** with random lane shapes at note 26: live DC of `zaag_01` from 1.7e-6 to 1.26e-3, of `heavy_drive_chain` from 2.7e-6 to 0.024 (about -32 dBFS). No constant level on the way does that.
-- **Cause:** while the gain moves, single cycles of the bass are clipped unevenly. In `heavy_drive_chain` almost all of it is in one cycle. It is a short bump, not a standing offset.
-- **Not a fault of the lanes or of the live voice:** a plain clipper outside the engine makes the same, and so does the Reference voice. The stored render has it taken out afterwards, the live one does not.
-- **Not fixed:** a filter after the clipper lifts peaks by up to 2 times.
+## OPEN A moving gain makes DC in the live voice, on bundled presets too (level lanes, D-585; related: D-453)
+- **Seen by the evaluator** (random lanes, 2 to 12 dB, 60 to 600 ms, 360 kicks on the bundled presets, notes 24 to 47). Those more than 1 percent over the rule of row 7:
+
+  | Preset | Note | Reading | Lane | Worst constant level |
+  |---|---|---|---|---|
+  | `raw_01` | 28 | live DC | 0.00358 | 0.00026 |
+  | `frenchcore_01` | 33 | live DC | 0.00277 | 0.0000018 |
+  | `raw_01` | 31 | live DC | 0.00225 | 0.00017 |
+  | `zaag_01` | 24 | live DC | 0.00205 | 0.0000060 |
+  | `zaag_01` | 35 | live DC | 0.00143 | 0.0000021 |
+  | `zaag_01` | 38 | live DC | 0.00136 | 0.0000025 |
+  | `frenchcore_01` | 33 | live DC | 0.00132 | 0.0000082 |
+  | `euphoric_01` | 31 | live DC | 0.00114 | 0.00023 |
+  | `uptempo_01` | 37 | live DC | 0.00134 | 0.00124 |
+  | `uptempo_01` | 26 | distance, dB | 1.177 | 1.099 |
+  | `zaag_01` | 33 | distance, dB | 1.042 | 0.774 |
+  | `zaag_01` | 40 | distance, dB | 1.099 | 1.061 |
+  | `gabber_01` | 27 | distance, dB | 1.628 | 1.586 |
+
+  A patch bred from `zaag_01` and `frenchcore_01` reads 0.0074 at 26, the fixture `heavy_drive_chain` 0.024 (about -32 dBFS). The limit is 0.001.
+- **Cause, shown for `zaag_01`, `uptempo_01` and `reverb_fdn_long`:** while the gain moves, the bus clipper clips the cycles of the bass unevenly. The Reference voice does the same. In `heavy_drive_chain` 0.011 of the 0.024 is there without the clipper.
+- **Shape:** in `heavy_drive_chain` at 26, 82 percent of it is in one cycle; in `zaag_01` at 26, 55 percent. In `uptempo_01` at 38 it is spread over many cycles.
+- **The stored render is not affected:** 2.2e-4 or less in every case tried. Only live playback has it.
+- **Not covered by D-453.** Joan accepted listed combinations, with all six bundled presets inside the rule. With moving lanes five of the six are not.
 - **Not known:** whether it can be heard. Nobody has listened to it.
+- **Close when:** Joan or the orchestrator has accepted it, or a fix that keeps flat tops is in, for example the bias before the clipper of D-443.
 
 ## OPEN Punch hits above 0 dB: the graph's level bound is too low (found in the review of P4-ENG-003, older than it)
 - **Seen:** the level walk does not count `punch.level` in the retrigger hits when it is above 0 dB. Punch at +12 dB with three hits at 0 dB: bound 6.98, true worst case 15.92. The oversampling tier inside the graph can then be chosen too low. The bus clipper is not affected, it uses the real hit gains.

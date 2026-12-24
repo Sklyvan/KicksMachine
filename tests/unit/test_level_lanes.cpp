@@ -1383,8 +1383,8 @@ TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixtur
 }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {
-    // The kick before its bus clipper, clipped outside the engine: the same DC, from a signal that has less than a
-    // tenth of it. The Reference voice makes it as well; the renderer around it takes it out of the whole kick.
+    // The kick before its bus clipper, through a tanh outside the engine: the same DC, from a signal that has less than
+    // a tenth of it. Shown for this preset; in some fixtures part of the DC is there before the clipper (D-585). The Reference voice makes it as well; the renderer around it takes it out of the whole kick.
     ParamValues v = lanesOff(corpusEntry("zaag_01").effective);
     setLane(v, 0, outGain(0), -6.8f / 36.0f, 300.0f, {{0.0f, 0.1f, 0.0f}, {0.3f, 0.2f, 0.0f}, {0.6f, 1.0f, 0.0f}, {0.8f, 0.0f, 0.0f}, {1.0f, 0.9f, 0.0f}});
     ParamValues open = v;
@@ -1393,13 +1393,13 @@ TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper
     const double drive = std::pow(10.0, v.get(reg.find("busClip.drive")->id) / 20.0), ceiling = std::pow(10.0, v.get(reg.find("busClip.ceiling")->id) / 20.0);
     auto signal = render(open, RenderQuality::Live, 26);
     const double before = inv::dcAfter100ms(signal, kSr);
-    for (float& x : signal) x = static_cast<float>(ceiling * std::clamp(static_cast<double>(x) * drive / ceiling, -1.0, 1.0));
+    for (float& x : signal) x = static_cast<float>(ceiling * std::tanh(static_cast<double>(x) * drive));
     const double outside = inv::dcAfter100ms(signal, kSr), live = reading(v, 26, kLiveDc);
     const double referenceVoice = inv::dcAfter100ms(render(v, RenderQuality::Reference, 26), kSr), still = reading(lanesOff(v), 26, kLiveDc);
     std::printf("DC of a moving gain: still %.4g, before the clipper %.4g, live %.4g, Reference voice %.4g, clipped outside %.4g\n", still, before, live, referenceVoice, outside);
     CHECK(before < 0.1 * live);
     CHECK(still < 0.1 * live);
-    CHECK(std::abs(outside - live) < 0.25 * live);
+    CHECK(std::abs(outside - live) < 0.02 * live);
     CHECK(std::abs(referenceVoice - live) < 0.05 * live);
 }
 
