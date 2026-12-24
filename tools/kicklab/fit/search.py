@@ -1,7 +1,7 @@
 """Staged CMA-ES over several constructions.
 
 Race: every construction gets a short search in stages (pitch and body, then distortion and EQ, then
-click and noise). The best ones are polished with everything free, once narrow and once wide. Then
+click and noise). The best ones are polished with everything free. Then
 the distortion types and waveforms of the winner are swapped one at a time.
 """
 
@@ -28,10 +28,10 @@ SWAPS_TRIED = 4  # most promising type swaps that get their own search
 class Budget:
     """Renders per step."""
 
-    race: int = 700  # per construction
-    polish: int = 5000  # per finalist
-    swap: int = 500  # per promising swap, 0 for none
-    finalists: int = 3
+    race: int = 500  # per construction
+    polish: int = 8000  # per finalist
+    swap: int = 600  # per promising swap, 0 for none
+    finalists: int = 2
 
 
 @dataclass
@@ -108,7 +108,7 @@ def _swaps(construction: Construction) -> list[Construction]:
     options = [(f"{s}.type", SHAPER_TYPES) for s in SHAPERS if fixed.get(f"{s}.enabled")]
     options += [(f"{s}.waveform", WAVEFORMS) for s in ("punch", "tail") if fixed.get(f"{s}.enabled")]
     if fixed.get("tail.enabled"):
-        options.append(("tail.octave", (0, 1, 2)))  # whole octaves stay locked to the sub
+        options.append(("tail.octave", (0, 1, 2)))
     return [
         Construction(f"{key}={choice}", {**fixed, key: choice}, construction.params)
         for key, choices in options
@@ -140,8 +140,7 @@ def fit(
     finalists = sorted(states, key=lambda s: s.loss)[: budget.finalists]
     polished = {}
     for state in finalists:
-        search.minimise(state, state.construction.params, "all", 0.08, budget.polish // 2)
-        search.minimise(state, state.construction.params, "all", 0.2, budget.polish - budget.polish // 2)
+        search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
         polished[state.construction.name] = round(state.loss, 4)
     best_state = min(finalists, key=lambda s: s.loss)
     name = best_state.construction.name

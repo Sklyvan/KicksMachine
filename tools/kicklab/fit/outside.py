@@ -181,15 +181,16 @@ def _dense(phase: np.ndarray) -> np.ndarray:
     return _cut(np.clip(8 * _unit(_bell(saw, 600, 10, 1.2)), -1, 1), 150, "highpass")
 
 
-def _zaag(crunch: np.ndarray) -> np.ndarray:
+def _zaag(crunch: np.ndarray, cents: np.ndarray | float = 0.0) -> np.ndarray:
     """Steady sub, 90 ms of dense punch and a crunch layer with the given level, into one clipper.
 
-    Only the punch sweeps. The crunch keeps the note, as in the private references (D-561).
+    Only the punch sweeps. The crunch is ``cents`` above the note, by default exactly on it.
     """
     t = _time()
     steady = 2 * np.pi * 49 * t
     punch = _bell(_dense(_phase(t)), 1100, 5, 1.5) * np.clip((0.095 - t) / 0.015, 0, 1)
-    layers = 0.8 * np.sin(steady) + 0.7 * punch + 0.8 * crunch * _bell(_dense(steady), 2000, 6, 1.5)
+    phase = 2 * np.pi * np.cumsum(49 * 2 ** (np.broadcast_to(cents, t.shape) / 1200)) / SR
+    layers = 0.8 * np.sin(steady) + 0.7 * punch + 0.8 * crunch * _bell(_dense(phase), 2000, 6, 1.5)
     return _unit(_gate(np.clip(1.6 * layers, -1, 1)))
 
 
@@ -201,6 +202,11 @@ def zaag_even() -> np.ndarray:
 def zaag_swell() -> np.ndarray:
     """The same kick, but the crunch swells from the dip to the end."""
     return _zaag(np.clip((_time() - 0.08) / 0.27, 0, 1) ** 1.5)
+
+
+def zaag_drift() -> np.ndarray:
+    """The same kick, but the crunch slides down onto the note, so its pattern keeps moving."""
+    return _zaag(np.clip((_time() - 0.05) / 0.06, 0, 1), 60 * np.exp(-_time() / 0.2))
 
 
 KICKS: dict[str, Callable[[], np.ndarray]] = {
@@ -222,12 +228,13 @@ KICKS: dict[str, Callable[[], np.ndarray]] = {
         sub_knock,
         zaag_even,
         zaag_swell,
+        zaag_drift,
     )
 }
 
 
 CONTROL = {name: "plain" for name in KICKS if name not in ("plain", "saw", "zaag_even")}
-CONTROL.update({"detuned": "saw", "zaag_swell": "zaag_even"})
+CONTROL.update({"detuned": "saw", "zaag_swell": "zaag_even", "zaag_drift": "zaag_even"})
 RANDOM = {"click_layer": click_layer, "reverb_gate": reverb_gate}  # these hold noise and take a seed
 
 

@@ -74,22 +74,20 @@ def _layers(crunch_hz: float) -> np.ndarray:
     return np.clip(1.5 * (np.sin(2 * np.pi * 49 * t) + 0.5 * crunch), -1, 1)
 
 
-def test_a_crunch_that_slides_against_the_sub_is_heard() -> None:
-    """Found on private references: spectra alone do not see it, listeners hear a dirty tail (D-561)."""
-    ref = ReferenceLoss(_layers(98.0))
-    assert ref.cycle_correlation(_layers(98.0)) > 0.95
-    assert ref.cycle_correlation(_layers(104.0)) < 0.6
-    assert ref.terms(_layers(104.0))["cycles"] > 0.4
-    assert ref.terms(_layers(98.0))["cycles"] == pytest.approx(0.0, abs=1e-6)
-    detuned = 2 ** (10 / 1200)  # a tail 10 cents off is still locked to its own sub
-    t = np.arange(int(0.42 * SR)) / SR
-    x = np.interp(t * detuned, t, _layers(98.0))
-    assert ref.cycle_correlation(x) > 0.9
+def test_the_pattern_of_the_tail_is_matched_from_both_sides() -> None:
+    """Listeners heard a sliding crunch as dirty and an exact repeat as a simple wave (D-561)."""
+    exact, moving, dirty = _layers(98.0), _layers(98.6), _layers(104.0)
+    ref = ReferenceLoss(moving)
+    assert ref.terms(moving)["cycles"] == pytest.approx(0.0, abs=1e-6)
+    assert ref.terms(exact)["cycles"] > 0.05
+    assert ref.terms(dirty)["cycles"] > 0.1
+    curve = ReferenceLoss(exact).cycle_similarity(exact)
+    assert all(v is not None and v > 0.95 for v in curve)
 
 
-def test_a_rough_reference_does_not_punish_a_clean_render() -> None:
-    ref = ReferenceLoss(_layers(104.0))
-    assert ref.terms(_layers(98.0))["cycles"] == 0.0
+def test_a_moving_pattern_loses_likeness_with_every_cycle() -> None:
+    curve = ReferenceLoss(_layers(98.6)).cycle_similarity(_layers(98.6))
+    assert curve[0] > curve[2] > curve[4]
 
 
 def test_a_kick_without_a_tail_has_no_cycle_term() -> None:
@@ -97,11 +95,20 @@ def test_a_kick_without_a_tail_has_no_cycle_term() -> None:
     assert ref.terms(kick(seconds=0.12, drive=9.0))["cycles"] == 0.0
 
 
-def test_tails_beside_a_steady_layer_keep_the_note() -> None:
+def test_tails_beside_a_punch_only_drift() -> None:
+    limits = {"tail.pitchStart": 3.0, "tail.pitchTime": 1500.0, "tail.fine": 40.0}
     for c in constructions.build_all():
         if c.fixed["punch.enabled"]:
-            assert c.fixed["tail.pitchStart"] == 0.0, c.name
-            assert not any(p.key.startswith("tail.pitch") for p in c.params), c.name
+            assert {p.key: p.hi for p in c.params if p.key in limits} == limits, c.name
+
+
+def test_a_change_nobody_hears_costs_little_and_the_loss_slopes() -> None:
+    """Three hundredths of a semitone in the sweep once cost 1.3 dB, and ten times more only 3.2 (D-562)."""
+    values = {"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}
+    ref = ReferenceLoss(_toy_render(values))
+    costs = [ref(_toy_render({**values, "a": 300.0 * f})) for f in (1.003, 1.03, 1.1, 1.4)]
+    assert costs[0] < 0.4  # 1.3 before
+    assert np.all(np.diff(costs) > 0)
 
 
 def test_a_quiet_click_before_the_kick_does_not_move_the_alignment() -> None:
@@ -341,10 +348,14 @@ def test_the_named_step_is_the_only_difference_to_the_control(monkeypatch: pytes
     np.testing.assert_allclose(outside._saws(0, 0, 0), outside.saw(), atol=1e-9)
 
 
-def test_the_zaag_kicks_have_a_crunch_locked_to_the_sub_like_the_real_ones() -> None:
-    for make in (outside.zaag_even, outside.zaag_swell):
-        x = make()
-        assert ReferenceLoss(x).cycle_correlation(x) > 0.8  # 10 percent of 50 real ones are below 0.80
+def test_the_drifting_zaag_kick_moves_like_the_real_ones() -> None:
+    """The middle half of 50 private references, after 1, 2, 3, 5 and 7 cycles, a little widened."""
+    x = outside.zaag_drift()
+    curve = ReferenceLoss(x).cycle_similarity(x)
+    low, high = (0.80, 0.65, 0.50, 0.28, 0.20), (0.98, 0.93, 0.85, 0.65, 0.55)
+    assert all(a <= v <= b for a, v, b in zip(low, curve, high, strict=True)), curve
+    still = ReferenceLoss(x).cycle_similarity(outside.zaag_even())
+    assert min(still) > 0.9
 
 
 # ---- privacy

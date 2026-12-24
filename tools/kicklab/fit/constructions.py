@@ -49,6 +49,8 @@ _LAYER = {
     "ampDecay": (3.0, 3000.0, True),
     "ampTension": (-1.0, 1.0, False),
 }
+# A crunch beside a sub: its pattern changes a little with every sub cycle. (low, high, start, log)
+_DRIFT = {"pitchStart": (0.0, 3.0, 0.3, False), "pitchTime": (50.0, 1500.0, 400.0, True)}
 _EQ = {"freq": (30.0, 20000.0, True), "gain": (-24.0, 24.0, False), "q": (0.3, 12.0, True)}
 # Effect parameters: (low, high, start, log)
 _FX = {
@@ -91,17 +93,20 @@ class _Builder:
         self.params.append(Param(key, float(lo), float(hi), float(start), group, log))
 
     def layer(
-        self, name: str, waveform: str, group: str = "body", steady: bool = False, **start: float
+        self, name: str, waveform: str, group: str = "body", drift: bool = False, **start: float
     ) -> None:
-        """An oscillator layer; a ``steady`` one keeps the note, so it stays locked to the sub (D-561)."""
+        """An oscillator layer; one with ``drift`` only moves slowly against the sub (D-561)."""
         self.fixed.update({f"{name}.enabled": True, f"{name}.waveform": waveform, f"{name}.lengthMode": "ms"})
         for suffix, (lo, hi, log) in _LAYER.items():
-            if steady and suffix.startswith("pitch"):
-                self.fixed[f"{name}.{suffix}"] = {"pitchStart": 0.0, "pitchTime": 40.0}.get(suffix, 0.0)
+            if drift and suffix in _DRIFT:
+                lo, hi, first, log = _DRIFT[suffix]
+                self.free(f"{name}.{suffix}", lo, hi, first, group, log)
                 continue
             if name == "tok" and suffix == "ampHold":
                 hi = 40.0  # a click
             self.free(f"{name}.{suffix}", lo, hi, min(hi, max(lo, start[suffix])), group, log)
+        if drift:
+            self.free(f"{name}.fine", -40, 40, 0, group)
         self.free(f"{name}.startPhase", 0, 1, start.get("startPhase", 0.0), group)
 
     def bell(
@@ -190,12 +195,12 @@ class _Builder:
         return Construction(self.name, self.fixed, self.params)
 
 
-def _tail(b: _Builder, waveform: str, attack: float = 0.0, steady: bool = False) -> None:
+def _tail(b: _Builder, waveform: str, attack: float = 0.0, drift: bool = False) -> None:
     ms = 1000 * b.seconds
     b.layer(
         "tail",
         waveform,
-        steady=steady,
+        drift=drift,
         level=0,
         pitchStart=30,
         pitchTime=70,
@@ -254,7 +259,7 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
     ):
         b = _Builder(name, seconds)
         _punch(b)
-        _tail(b, wave, attack=20, steady=True)
+        _tail(b, wave, attack=20, drift=True)
         b.chain("tail", tail_types, [8])
         b.chain("bus", bus_types, [6, 6])
         out.append(b.finish())
@@ -270,7 +275,7 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
         crunch = {"pitchStart": 0, "pitchTime": 40, "ampAttack": 100, "ampHold": ms, "ampDecay": 100}
         b.layer("rumble", "sine", level=0, **sub, **flat)
         b.layer("punch", wave, level=0, **punch, **flat)
-        b.layer("tail", wave, steady=True, level=0, **crunch, **flat)
+        b.layer("tail", wave, drift=True, level=0, **crunch, **flat)
         b.bell("punch", 0, 110, 0, 0.7, "lowCut")
         b.bell("tail", 0, 110, 0, 0.7, "lowCut")
         b.chain("punch", ["hard"], [14])
@@ -284,7 +289,7 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
 
     b = _Builder("layers_split", seconds)
     _punch(b)
-    _tail(b, "sine", attack=20, steady=True)
+    _tail(b, "sine", attack=20, drift=True)
     b.chain("punch", ["overdrive"], [10])
     b.chain("tail", ["tanh", "tanh", "hard"], [10, 8, 8])
     out.append(b.finish())

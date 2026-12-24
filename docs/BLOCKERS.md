@@ -450,4 +450,5 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 ## OPEN A shaper or reprocess pass that the layout rule drops is not reported (D-560)
 - **What:** `describeGraph` sets `kIssueLayoutRejected` and makes the block inactive. `render_cli` prints nothing, and the plugin's parameter list shows the shaper as on. A sound designer turns a knob that does nothing.
 - **Wanted:** a warning in `render_cli` that names the group, and a mark at that shaper in the plugin's parameter list. The same for reserved blocks (`kIssueReservedBlock`) and chains that are too long.
+- **Same kind of defect:** a preset without a `macros` key gets the macro template of its style, which overwrites parameters of the file, without a message. (Unknown keys such as `eq21.gain` are reported: `render_cli` warns on stderr, in batches too.)
 - **Not now:** no fix in this branch (orchestrator). The fitter avoids it with an effect at mix 0 between two groups.

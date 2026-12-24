@@ -133,6 +133,9 @@ def fit_signal(
         built = [c for c in built if c.name in only]
         if not built:
             raise ValueError("no construction has that name")
+    for c in built:  # the engine ignores unknown keys without a message
+        for key, value in c.values({}).items():
+            space.check_value(schema, key, value)
     with Pool(reference, note, bpm, workers or os.cpu_count() or 1, tone) as pool:
         starts = dict(zip([c.name for c in built], pool([c.values({}) for c in built]), strict=True))
         fit = search.fit(pool, built, seed=seed, budget=budget)
@@ -152,9 +155,9 @@ def fit_signal(
         "race": fit.race,
         "polished": fit.polished,
         "terms": loss.terms(render),
-        "cycle_correlation": {
-            "reference": loss.cycle_correlation(reference),
-            "render": loss.cycle_correlation(render),
+        "cycle_similarity": {
+            "reference": loss.cycle_similarity(reference),
+            "render": loss.cycle_similarity(render),
         },
         "parts": loss.parts(render),
         "renders": fit.renders,

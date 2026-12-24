@@ -1,14 +1,19 @@
 """How far a render sounds from one reference kick, in dB.
 
 Both signals start at their onset and get the same K-weighted energy. Then three things are compared:
-log spectra at three resolutions, mel bands at two, and the level envelope. Every term is a weighted
+log spectra at three resolutions, in bands of a twelfth of an octave (single bins in the bass), mel
+bands at two, and the level envelope. Every term is a weighted
 sum of absolute differences in dB, divided by the weight of the cells that are audible in the
 reference. So kicks with much and with little content are on one scale, and what a render adds where
 the reference is silent counts in full.
 
-A fourth term compares how well each sub cycle of the mids repeats the one before (D-561). A crunch
-layer that slides against the sub sounds dirty and changes the spectra very little. Only a shortfall
-counts: a render may be cleaner than the reference.
+A fourth term compares how alike the mids of the tail are after 1, 2, 3, 5 and 7 sub cycles (D-561).
+A crunch that slides against the sub sounds dirty, one that repeats exactly sounds like a simple
+wave, and the spectra show little of either. So the whole curve of the reference is matched, from
+both sides.
+
+The shortest window only counts in the attack. It is shorter than a cycle of the sub, so in the tail it
+follows the waveform inside each cycle, whose phase nobody hears (D-562).
 
 The signals are mono: stereo width is not compared.
 """
@@ -26,20 +31,22 @@ from kicklab.audio import SR
 WORST = 1000.0  # a render that is silent, too short or not finite
 FFTS = (256, 1024, 4096)
 MEL = {1024: 40, 4096: 80}  # FFT size to number of bands
-FLOOR_DB = 70.0  # below the loudest cell of the reference
+FLOOR_DB = 50.0  # below the loudest cell of the reference
 ENVELOPE_FLOOR_DB = 50.0
 MAX_SECONDS = 2.5
 TAIL_SECONDS = 0.1  # compared silence after the reference, so a render that is too long is heard
 ATTACK_SECONDS = 0.03
+SHORT_WINDOW_SECONDS = 0.04  # the 256 point window is compared up to here
 PRE_ROLL = 96  # samples kept before the onset, 2 ms
 WEIGHTS = {"stft": 0.5, "mel": 0.35, "envelope": 0.15}
 # focus: (weight of the first 30 ms, weight above BODY_HZ)
 FOCUS = {"all": (3.0, 1.0), "attack": (8.0, 1.0), "body": (1.0, 0.1)}
 BODY_HZ = 250.0
 
-CYCLE_WEIGHT = 4.0  # dB for a correlation of 0 where the reference has 1
+CYCLE_WEIGHT = 8.0  # dB for a mean difference of 1 between the two curves
 CYCLE_BAND = (250.0, 8000.0)
-CYCLE_SPAN = (0.14, 0.38)  # seconds after the onset
+CYCLE_STEPS = (1, 2, 3, 5, 7)
+CYCLE_SPAN = (0.13, 0.385)  # seconds after the onset
 CYCLE_LAG = 0.015  # the best lag is searched within this share of the period
 
 PARTS = {"attack": (0.0, 0.03), "punch": (0.03, 0.12), "tail": (0.12, np.inf)}
@@ -86,10 +93,8 @@ def _spectrum(x: np.ndarray, n: int, hop: int) -> np.ndarray:
     return np.abs(np.fft.rfft(frames * _window(n), axis=1)).astype(np.float32)
 
 
-@functools.lru_cache(maxsize=8)
-def _mel(n: int, bands: int) -> np.ndarray:
-    """Triangular mel filters ``(bins, bands)``; a filter narrower than a bin takes the nearest bin."""
-    edges = 700 * (10 ** (np.linspace(0, 2595 * np.log10(1 + 20000 / 700), bands + 2) / 2595) - 1)
+def _triangles(n: int, edges: np.ndarray) -> np.ndarray:
+    """Triangular filters ``(bins, bands)``; one narrower than a bin takes the nearest bin."""
     f = np.fft.rfftfreq(n, 1 / SR)[:, None]
     up = (f - edges[:-2]) / (edges[1:-1] - edges[:-2])
     down = (edges[2:] - f) / (edges[2:] - edges[1:-1])
@@ -97,6 +102,22 @@ def _mel(n: int, bands: int) -> np.ndarray:
     for band in np.flatnonzero(bank.sum(axis=0) == 0):
         bank[np.argmin(np.abs(f[:, 0] - edges[band + 1])), band] = 1
     return (bank / bank.sum(axis=0)).astype(np.float32)
+
+
+@functools.lru_cache(maxsize=8)
+def _mel(n: int, bands: int) -> np.ndarray:
+    return _triangles(
+        n, 700 * (10 ** (np.linspace(0, 2595 * np.log10(1 + 20000 / 700), bands + 2) / 2595) - 1)
+    )
+
+
+@functools.lru_cache(maxsize=8)
+def _fine(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Bands of a twelfth of an octave from 25 Hz to 20 kHz, never narrower than a bin, and their centres."""
+    edges = [25.0]
+    while edges[-1] < 20000:
+        edges.append(max(edges[-1] * 2 ** (1 / 12), edges[-1] + SR / n))
+    return _triangles(n, np.array(edges)), np.array(edges[1:-1])
 
 
 def _mel_centres(bands: int) -> np.ndarray:
@@ -133,7 +154,7 @@ class ReferenceLoss:
             semitones, cents = estimate_note(reference)
             note = semitones + cents / 100
         self._period = SR / (440 * 2 ** ((note - 69) / 12))
-        self._cycles_ref = self._cycle_correlation(self.reference)
+        self._cycles_ref = self._cycle_similarity(self.reference)
         cells = self._cells(self.reference)
         self._floors = {
             k: v.max() - (ENVELOPE_FLOOR_DB if k == "envelope" else FLOOR_DB) for k, v in cells.items()
@@ -153,7 +174,7 @@ class ReferenceLoss:
         out: dict[str, np.ndarray] = {}
         for n in FFTS:
             mag = _spectrum(x, n, n // 4 if n < 4096 else n // 8)
-            out[f"stft{n}"] = _db(mag)
+            out[f"stft{n}"] = _db(mag @ _fine(n)[0])
             if n in MEL:
                 out[f"mel{n}"] = _db(mag @ _mel(n, MEL[n]))
         out["envelope"] = _db(_envelope(x))
@@ -172,8 +193,8 @@ class ReferenceLoss:
                 n = int(name.removeprefix("stft").removeprefix("mel"))
                 times = np.arange(len(cells)) * (n // 4 if n < 4096 else n // 8) / SR
                 if name.startswith("stft"):
-                    f = np.fft.rfftfreq(n, 1 / SR)
-                    freq = 1 / (f + 200)  # about the same weight per octave
+                    f = _fine(n)[1]
+                    freq = np.gradient(f) / (f + 200)  # about the same weight per octave
                 else:
                     f = _mel_centres(cells.shape[1])
                     freq = np.ones(len(f))
@@ -181,6 +202,8 @@ class ReferenceLoss:
             time = np.where(times < ATTACK_SECONDS, attack, 1.0)
             weight = time if name == "envelope" else time[:, None] * freq
             weight = np.broadcast_to(weight, cells.shape)
+            if name == f"stft{FFTS[0]}":
+                weight = weight * (times < SHORT_WINDOW_SECONDS)[:, None]
             audible = cells > self._floors[name]
             out[name] = (weight / np.sum(weight * audible)).astype(np.float32)
         return out
@@ -188,36 +211,41 @@ class ReferenceLoss:
     def _usable(self, render: np.ndarray) -> bool:
         return len(render) > SR // 100 and bool(np.isfinite(render).all()) and np.max(np.abs(render)) > 1e-6
 
-    def _cycle_correlation(self, x: np.ndarray) -> float | None:
-        """Mean correlation of each sub cycle of the mids with the next; ``None`` without two cycles."""
+    def _cycle_similarity(self, x: np.ndarray) -> np.ndarray:
+        """Mean correlation of the mids with themselves after each of ``CYCLE_STEPS``; NaN if too short."""
         end = min(CYCLE_SPAN[1], self.seconds - 0.005)
         period, slack = round(self._period), max(1, round(CYCLE_LAG * self._period))
-        first, last = int(CYCLE_SPAN[0] * SR), int(end * SR) - 2 * period - slack
-        if last < first:
-            return None
+        first, last = int(CYCLE_SPAN[0] * SR), int(end * SR)
         mids = sosfilt(_cycle_filter(), x)
-        found = []
-        for start in range(first, last + 1, period):
-            one = mids[start : start + period]
-            after = mids[start + period - slack : start + 2 * period + slack]
-            lags = np.lib.stride_tricks.sliding_window_view(after, period)
-            power = np.sum(one * one) * np.sum(lags * lags, axis=1)
-            found.append(float(np.max(lags @ one / np.sqrt(power + 1e-30))))
-        return float(np.mean(found))
+        out = np.full(len(CYCLE_STEPS), np.nan)
+        for i, step in enumerate(CYCLE_STEPS):
+            found = []
+            for start in range(first, last - (step + 1) * period - slack + 1, period):
+                one = mids[start : start + period]
+                later = start + step * period
+                lags = np.lib.stride_tricks.sliding_window_view(
+                    mids[later - slack : later + period + slack], period
+                )
+                power = np.sum(one * one) * np.sum(lags * lags, axis=1)
+                found.append(float(np.max(lags @ one / np.sqrt(power + 1e-30))))
+            if found:
+                out[i] = np.mean(found)
+        return out
 
-    def cycle_correlation(self, render: np.ndarray) -> float | None:
-        """How well the mids of a render's tail repeat from one sub cycle to the next, up to 1."""
-        return self._cycle_correlation(self._prepare(np.asarray(render, dtype=np.float64)))
+    def cycle_similarity(self, render: np.ndarray) -> list[float | None]:
+        """How alike the mids of a render's tail are after 1, 2, 3, 5 and 7 sub cycles, up to 1."""
+        curve = self._cycle_similarity(self._prepare(np.asarray(render, dtype=np.float64)))
+        return [None if np.isnan(v) else round(float(v), 3) for v in curve]
 
     def terms(self, render: np.ndarray, focus: str = "all") -> dict[str, float]:
-        """The unweighted terms: ``stft``, ``mel`` and ``envelope`` in dB, ``cycles`` as a shortfall."""
+        """The unweighted terms: ``stft``, ``mel`` and ``envelope`` in dB, ``cycles`` 0 to 2."""
         x = self._prepare(np.asarray(render, dtype=np.float64))
         cells = self._clip(self._cells(x))
         weights = self._weights[focus]
         term = {k: float(np.sum(weights[k] * np.abs(v - self._cells_ref[k]))) for k, v in cells.items()}
         cycles = 0.0
-        if self._cycles_ref is not None:
-            cycles = max(0.0, self._cycles_ref - (self._cycle_correlation(x) or 0.0))
+        if not np.isnan(self._cycles_ref[0]):
+            cycles = float(np.nanmean(np.abs(self._cycle_similarity(x) - self._cycles_ref)))
         return {
             "stft": float(np.mean([term[f"stft{n}"] for n in FFTS])),
             "mel": float(np.mean([term[f"mel{n}"] for n in MEL])),
