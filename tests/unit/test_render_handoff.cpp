@@ -1905,8 +1905,14 @@ TEST_CASE("the idle check sees a costly wake and a control that wakes at another
     const std::vector<IdlePair> planted = usable(measureRounds(0.020));
     const double judged = judgedShare(planted);
     // 1 ms at every 40th wake, 0.1 percent or more: most slices do not hold it, two seconds on end do.
-    const IdlePair sparse = measureLong(1.0, 40);
-    const double rare = judgedShare(sparse.worker, sparse.control);
+    // One pair scatters: the middle one of three counts.
+    double three[3];
+    for (double& share : three) {
+        const IdlePair sparse = measureLong(1.0, 40);
+        share = judgedShare(sparse.worker, sparse.control);
+    }
+    std::sort(std::begin(three), std::end(three));
+    const double rare = three[1];
     const char* const reportOnly = km::test::allocCounterActive() ? "" : " (report only)";
     std::cout << "KM_READING idle_planted_extra " << judged * 100.0 << " percent min " << kIdleShare * 100.0 << reportOnly
               << "\nKM_READING idle_planted_rare_extra " << rare * 100.0 << " percent min " << kIdleShare * 100.0 << reportOnly
