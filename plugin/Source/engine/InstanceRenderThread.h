@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
@@ -50,13 +51,15 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false};
     // What ends the idle wait early. Polling is all an idle worker does, so the wait has to be cheap: on
-    // Windows kernel objects instead of the condition variable of the C++ library. And it has to end in
+    // Windows kernel objects and on Linux a futex instead of the condition variable of the C++ library. And it has to end in
     // time: macOS may end the waits of a background process 100 ms late, but not a kqueue timer that is
     // marked critical. Windows ends a timeout at a tick of its 15.6 ms clock, but not a high resolution
     // timer: that one serves the punctual waits.
 #if defined(_WIN32)
     void* stopEvent_ = nullptr; ///< made by the first start(), kept until the destructor
     void* waitTimer_ = nullptr; ///< the same; nullptr before Windows 10 1803: the timeout of the wait serves
+#elif defined(__linux__)
+    std::atomic<std::uint32_t> stopWord_{0}; ///< stop_ in the size a futex needs
 #else
 #if defined(__APPLE__)
     int queue_ = -1; ///< kqueue, open while a worker runs; -1: the condition variable does the waiting
