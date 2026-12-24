@@ -39,6 +39,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -1639,6 +1640,7 @@ struct IdleWindow {
     double share() const { return (lastCpu - firstCpu) / wallMs(); }
     double wakeUs() const { return calls > 1 ? (lastCpu - firstCpu) * 1000.0 / static_cast<double>(calls - 1) : 0.0; }
 };
+/// One round: a slice of the idle worker and a slice of the control, one after the other.
 struct IdlePair {
     IdleWindow worker, control;
 };
@@ -1668,61 +1670,101 @@ private:
 #endif
 };
 
-/// Two seconds of an idle worker next to a control thread that only waits and makes the same readings.
-/// `extraCpuMs`: CPU time the worker burns at every wake (0: none).
-IdlePair measureIdle(double extraCpuMs) {
-    std::atomic<bool> window{false};
-    std::atomic<bool> run{true};
-    const auto record = [&window](TestClient& client, IdleWindow& w, double burnMs) {
-        client.job = [&window, &w, burnMs]() -> CachedRender* {
-            if (window.load()) {
-                const auto now = Clock::now();
-                if (w.calls > 0)
-                    w.longestGapMs =
-                        std::max(w.longestGapMs, std::chrono::duration<double, std::milli>(now - w.lastWall).count());
-                w.lastCpu = km::bench::threadCpuMs();
-                w.lastWall = now;
-                if (w.calls++ == 0) {
-                    w.firstCpu = w.lastCpu;
-                    w.firstWall = w.lastWall;
-                }
-                while (burnMs > 0.0 && km::bench::threadCpuMs() - w.lastCpu < burnMs) {}
-            }
+/// The readings of one idle thread, taken at each of its wakes. The first wakes of a new thread are not idle
+/// ones and are left out. `extraCpuMs`: CPU time burnt at every wake (0: none).
+std::function<CachedRender*()> idleReadings(IdleWindow& w, double extraCpuMs) {
+    return [&w, extraCpuMs, skip = 3]() mutable -> CachedRender* {
+        if (skip > 0) {
+            --skip;
             return nullptr;
-        };
+        }
+        const auto now = Clock::now();
+        if (w.calls > 0)
+            w.longestGapMs = std::max(w.longestGapMs, std::chrono::duration<double, std::milli>(now - w.lastWall).count());
+        w.lastCpu = km::bench::threadCpuMs();
+        w.lastWall = now;
+        if (w.calls++ == 0) {
+            w.firstCpu = w.lastCpu;
+            w.firstWall = w.lastWall;
+        }
+        while (extraCpuMs > 0.0 && km::bench::threadCpuMs() - w.lastCpu < extraCpuMs) {}
+        return nullptr;
     };
-    IdlePair pair;
-    TestClient client;
-    TestClient sleeper;
-    record(client, pair.worker, extraCpuMs);
-    record(sleeper, pair.control, 0.0);
+}
 
-    BareWait bareWait;
+/// An idle worker alone for a time.
+IdleWindow measureWorker(std::chrono::milliseconds time, double extraCpuMs) {
+    IdleWindow w;
+    TestClient client;
+    client.job = idleReadings(w, extraCpuMs);
     InstanceRenderThread thread;
     REQUIRE(thread.start(client));
-    std::thread sleeperThread([&] {
-        while (run.load()) {
-            (void)sleeper.renderNext();
-            bareWait();
-        }
-    });
-    std::this_thread::sleep_for(200ms); // past the start-up cost
-    window.store(true);
-    std::this_thread::sleep_for(2050ms);
+    std::this_thread::sleep_for(time);
     thread.stop(client);
-    run.store(false);
-    sleeperThread.join();
 #if defined(_WIN32)
     CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
 #endif
-    return pair;
+    return w;
+}
+
+/// A thread that only waits, alone for a time, with the same readings.
+IdleWindow measureControl(std::chrono::milliseconds time) {
+    IdleWindow w;
+    TestClient client;
+    client.job = idleReadings(w, 0.0);
+    std::atomic<bool> run{true};
+    BareWait bareWait;
+    std::thread thread([&] {
+        while (run.load()) {
+            (void)client.renderNext();
+            bareWait();
+        }
+    });
+    std::this_thread::sleep_for(time);
+    run.store(false);
+    thread.join();
+    return w;
+}
+
+/// Worker and control in turn, never at the same time: side by side the cost of one shows up in the other
+/// (D-459). The slices are short and the order changes every round, so a clock speed that drifts hits both.
+std::vector<IdlePair> measureRounds(double extraCpuMs) {
+    constexpr int kRounds = 20;
+    constexpr auto kSlice = 300ms;
+    std::vector<IdlePair> rounds;
+    for (int i = 0; i < kRounds; ++i) {
+        IdlePair pair;
+        if (i % 2 == 0) pair.worker = measureWorker(kSlice, extraCpuMs);
+        pair.control = measureControl(kSlice);
+        if (i % 2 != 0) pair.worker = measureWorker(kSlice, extraCpuMs);
+        rounds.push_back(pair);
+    }
+    return rounds;
+}
+
+/// Wakes per ms.
+double wakeRate(const IdleWindow& w) { return static_cast<double>(w.calls - 1) / w.wallMs(); }
+
+/// Several slices of one thread as one reading; the time between them does not count.
+IdleWindow joined(const std::vector<IdlePair>& rounds, IdleWindow IdlePair::* side) {
+    IdleWindow sum;
+    sum.calls = 1; // n calls span n - 1 waits, in every slice
+    for (const IdlePair& pair : rounds) {
+        const IdleWindow& w = pair.*side;
+        if (w.calls < 2) continue;
+        sum.calls += w.calls - 1;
+        sum.lastCpu += w.lastCpu - w.firstCpu;
+        sum.lastWall += w.lastWall - w.firstWall;
+        sum.longestGapMs = std::max(sum.longestGapMs, w.longestGapMs);
+    }
+    return sum;
 }
 
 /// The control only measures what a wake costs if it wakes as often as the worker. One that wakes n percent
 /// less often reads n percent too low, which is only harder on the worker; judgedShare() takes the other
-/// direction out. One wake that the system ends 100 ms late (5 percent) does not waste the attempt.
-bool wakeEquallyOften(const IdlePair& pair) {
-    const auto w = static_cast<double>(pair.worker.calls), c = static_cast<double>(pair.control.calls);
+/// direction out.
+bool wakeEquallyOften(const std::vector<IdlePair>& rounds) {
+    const double w = wakeRate(joined(rounds, &IdlePair::worker)), c = wakeRate(joined(rounds, &IdlePair::control));
     return std::abs(w - c) <= 0.1 * std::max(w, c);
 }
 
@@ -1730,102 +1772,83 @@ constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
 
 /// Waking from a 10 ms sleep costs CPU time whoever does it (about 25 us, 0.2 percent of a core, on some
 /// virtual machines). Where the control stays under the limit the worker must too (the contract's figure);
-/// elsewhere the worker may cost at most that figure more than the control. A control that woke more often is
-/// scaled down to the worker's rate, or it would pay for wakes the worker never made; it is never scaled up.
-double judgedShare(const IdlePair& pair) {
-    const auto rate = [](const IdleWindow& w) { return static_cast<double>(w.calls - 1) / w.wallMs(); };
-    const double scale = pair.worker.calls > 1 && pair.control.calls > 1
-                             ? std::min(1.0, rate(pair.worker) / rate(pair.control))
-                             : 0.0;
-    const double control = pair.control.share() * scale;
-    return control < kIdleShare ? pair.worker.share() : pair.worker.share() - control;
+/// elsewhere the worker may cost at most that figure more than the control, in the median of the rounds: a
+/// slice that something else disturbed does not decide. A control that woke more often is scaled down to the
+/// worker's rate, or it would pay for wakes the worker never made; it is never scaled up.
+double judgedShare(const std::vector<IdlePair>& rounds) {
+    const IdleWindow worker = joined(rounds, &IdlePair::worker), control = joined(rounds, &IdlePair::control);
+    const double scale = std::min(1.0, wakeRate(worker) / wakeRate(control));
+    if (control.share() * scale < kIdleShare) return worker.share();
+    std::vector<double> extra;
+    for (const IdlePair& pair : rounds) extra.push_back(pair.worker.share() - pair.control.share() * scale);
+    std::sort(extra.begin(), extra.end());
+    const std::size_t half = extra.size() / 2;
+    return extra.size() % 2 != 0 ? extra[half] : 0.5 * (extra[half - 1] + extra[half]);
+}
+
+/// Every slice has to hold enough wakes to say something.
+bool everySliceCounts(const std::vector<IdlePair>& rounds) {
+    return std::all_of(rounds.begin(), rounds.end(),
+                       [](const IdlePair& pair) { return pair.worker.calls >= 8u && pair.control.calls >= 8u; });
+}
+
+/// The cost per wake of every round, for the log: worker/control in us.
+std::string roundsText(const std::vector<IdlePair>& rounds) {
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(1);
+    for (const IdlePair& pair : rounds) text << ' ' << pair.worker.wakeUs() << '/' << pair.control.wakeUs();
+    return text.str();
 }
 
 } // namespace
 
 TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
-    constexpr int kAttempts = 5;    // noise mostly adds CPU time: the best window counts
     (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread, not on the worker
 
-    double best = 1.0;
-    int compared = 0; // attempts whose control is like for like; the others decide nothing
-    IdlePair shown;   // the attempt that decides, or the last one
-    std::vector<std::string> readings; // one per attempt, printed after the summary line
-    for (int attempt = 0; attempt < kAttempts && !(best < kIdleShare); ++attempt) {
-        const IdlePair pair = measureIdle(0.0);
-        const auto& [worker, control] = pair;
-        const bool alike = wakeEquallyOften(pair);
-        // The control tells a slow worker from a system that ends every timed wait late (D-457).
-        std::ostringstream reading;
-        reading << "idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls << " calls in "
-                << worker.wallMs() << " ms, " << worker.wakeUs() << " us per wake, longest gap " << worker.longestGapMs
-                << " ms), bare 10 ms wait " << control.share() * 100.0 << " percent (" << control.calls << " calls, "
-                << control.wakeUs() << " us per wake, longest gap " << control.longestGapMs << " ms)" << (alike ? "" : ", not compared");
-        readings.push_back(reading.str());
-        const double judged = judgedShare(pair);
-        if (compared == 0 || (alike && judged < best)) shown = pair;
-        if (alike) {
-            ++compared;
-            best = std::min(best, judged);
-        }
-        if (!(worker.wallMs() >= 1900.0 && worker.calls >= 40u && control.wallMs() >= 1900.0)) {
-            shown = pair;
-            break; // reported below, after the readings
-        }
-    }
+    const IdleWindow idle = measureWorker(2150ms, 0.0); // two seconds on end, as in the contract
+    const std::vector<IdlePair> rounds = measureRounds(0.0);
+    const IdleWindow worker = joined(rounds, &IdlePair::worker), control = joined(rounds, &IdlePair::control);
+    const double extra = judgedShare(rounds);
     // For the CI job log (scripts/print_readings.py): name, value, unit, limit, one reading per line. Straight
     // to stdout and first: ctest may keep only the first 1024 bytes of a passing test's output, and a WARN
     // wraps at 80 columns under a header.
     const char* const reportOnly = km::test::allocCounterActive() ? "" : " (report only)";
-    std::cout << "KM_READING idle_extra_best " << best * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
-              << "\nKM_READING idle_attempts " << readings.size() << " attempts max " << kAttempts
-              << "\nKM_READING idle_compared " << compared << " attempts min 1"
-              << "\nKM_READING idle_sleeper " << shown.control.share() * 100.0 << " percent none"
-              << "\nKM_READING idle_worker " << shown.worker.share() * 100.0 << " percent none"
-              << "\nKM_READING idle_calls " << shown.worker.calls << " calls min 40"
-              << "\nKM_READING idle_sleeper_calls " << shown.control.calls << " calls none"
-              << "\nKM_READING idle_wake " << shown.worker.wakeUs() << " us none"
-              << "\nKM_READING idle_sleeper_wake " << shown.control.wakeUs() << " us none"
-              << "\nKM_READING idle_gap " << shown.worker.longestGapMs << " ms none"
-              << "\nKM_READING idle_sleeper_gap " << shown.control.longestGapMs << " ms none" << std::endl;
-    for (const std::string& reading : readings) WARN(reading);
-    REQUIRE(shown.worker.wallMs() >= 1900.0); // it still polls after two idle seconds
-    REQUIRE(shown.worker.calls >= 40u);
-    REQUIRE(shown.control.wallMs() >= 1900.0);
+    std::cout << "KM_READING idle_extra " << extra * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
+              << "\nKM_READING idle_worker " << worker.share() * 100.0 << " percent none"
+              << "\nKM_READING idle_sleeper " << control.share() * 100.0 << " percent none"
+              << "\nKM_READING idle_wake " << worker.wakeUs() << " us none"
+              << "\nKM_READING idle_sleeper_wake " << control.wakeUs() << " us none"
+              << "\nKM_READING idle_rate " << wakeRate(worker) * 1000.0 << " per s none"
+              << "\nKM_READING idle_sleeper_rate " << wakeRate(control) * 1000.0 << " per s none"
+              << "\nKM_READING idle_calls " << idle.calls << " calls min 40"
+              << "\nKM_READING idle_gap " << idle.longestGapMs << " ms none"
+              << "\nKM_READING idle_sleeper_gap " << control.longestGapMs << " ms none"
+              << "\nKM_READING idle_rounds" << roundsText(rounds) << std::endl;
+    REQUIRE(idle.wallMs() >= 1900.0); // it still polls after two idle seconds
+    REQUIRE(idle.calls >= 40u);
+    REQUIRE(everySliceCounts(rounds));
     // Hard in plain builds, report only under sanitizers (they run slow), as the other timing gates.
     if (km::test::allocCounterActive()) {
-        CHECK(compared > 0);
-        CHECK(best < kIdleShare);
+        CHECK(wakeEquallyOften(rounds));
+        CHECK(extra < kIdleShare);
     }
 }
 
 TEST_CASE("the idle check sees a costly wake and a control that wakes at another rate", "[p4-cch-007][perf]") {
     (void)km::bench::threadCpuMs();
     // 20 us more per wake: 0.13 percent of a core on Windows' 15.6 ms tick, 0.2 elsewhere.
-    double judged = 0.0;
-    bool alike = false;
-    for (int attempt = 0; attempt < 5 && !alike; ++attempt) {
-        const IdlePair pair = measureIdle(0.020);
-        alike = wakeEquallyOften(pair);
-        judged = judgedShare(pair);
-    }
-    std::cout << "KM_READING idle_planted_extra " << judged * 100.0 << " percent none" << std::endl;
+    const std::vector<IdlePair> planted = measureRounds(0.020);
+    const double judged = judgedShare(planted);
+    std::cout << "KM_READING idle_planted_extra " << judged * 100.0 << " percent min " << kIdleShare * 100.0
+              << "\nKM_READING idle_planted_wake " << joined(planted, &IdlePair::worker).wakeUs() << " us none"
+              << "\nKM_READING idle_planted_sleeper_wake " << joined(planted, &IdlePair::control).wakeUs() << " us none"
+              << "\nKM_READING idle_planted_rounds" << roundsText(planted) << std::endl;
+    REQUIRE(everySliceCounts(planted));
     if (km::test::allocCounterActive()) {
-        CHECK(alike);
+        CHECK(wakeEquallyOften(planted));
         CHECK(judged >= kIdleShare);
     }
-    // The counts of the macOS runs: 174 calls against a sleeper's 36, and a worker that is late itself.
-    IdlePair late;
-    late.worker.calls = 174;
-    late.control.calls = 36;
-    CHECK_FALSE(wakeEquallyOften(late));
-    std::swap(late.worker.calls, late.control.calls);
-    CHECK_FALSE(wakeEquallyOften(late));
-    late.worker.calls = late.control.calls - 10;
-    CHECK(wakeEquallyOften(late));
 
-    // 28.5 us per wake against 20: 0.065 percent too much at 157 calls in two seconds. A control that woke
-    // 174 times must not hide it; one that woke less often may only make it look worse.
     const auto made = [](std::uint64_t calls, double wakeUs) {
         IdleWindow w;
         w.calls = calls;
@@ -1833,12 +1856,34 @@ TEST_CASE("the idle check sees a costly wake and a control that wakes at another
         w.lastCpu = static_cast<double>(calls - 1) * wakeUs / 1000.0;
         return w;
     };
+    using Rounds = std::vector<IdlePair>;
+    // The counts of the macOS runs: 174 calls against a sleeper's 36, and a worker that is late itself.
+    CHECK_FALSE(wakeEquallyOften(Rounds{{made(174, 20.0), made(36, 20.0)}}));
+    CHECK_FALSE(wakeEquallyOften(Rounds{{made(36, 20.0), made(174, 20.0)}}));
+    CHECK(wakeEquallyOften(Rounds{{made(164, 20.0), made(174, 20.0)}}));
+
+    // 28.5 us per wake against 20: 0.065 percent too much at 157 calls in two seconds. A control that woke
+    // 174 times must not hide it; one that woke less often may only make it look worse.
     for (const std::uint64_t controlCalls : {174u, 157u, 145u}) {
-        const IdlePair pair{made(157, 28.5), made(controlCalls, 20.0)};
+        const Rounds rounds{{made(157, 28.5), made(controlCalls, 20.0)}};
         INFO("control calls " << controlCalls);
-        CHECK(wakeEquallyOften(pair));
-        CHECK(judgedShare(pair) > 0.00066);
+        CHECK(wakeEquallyOften(rounds));
+        CHECK(judgedShare(rounds) > 0.00066);
     }
+
+    // A machine whose speed drifts and slices that something else disturbed: neither hides 8.5 us per wake
+    // nor makes a good worker fail.
+    for (const double extraUs : {0.0, 8.5}) {
+        Rounds rounds;
+        for (int i = 0; i < 20; ++i) {
+            const double wake = 20.0 + i; // 20 to 39 us
+            rounds.push_back({made(157, wake + extraUs + (i % 7 == 3 ? 60.0 : 0.0)), made(157, wake + (i % 7 == 5 ? 60.0 : 0.0))});
+        }
+        INFO("extra " << extraUs << " us, judged " << judgedShare(rounds) * 100.0 << " percent");
+        CHECK((judgedShare(rounds) >= kIdleShare) == (extraUs > 0.0));
+    }
+    // Where the control stays under the limit the worker's own share counts.
+    CHECK(judgedShare(Rounds{{made(130, 8.0), made(130, 6.0)}}) == made(130, 8.0).share());
 }
 
 TEST_CASE("a worker holding a result does not spin", "[p4-cch-007][perf]") {
