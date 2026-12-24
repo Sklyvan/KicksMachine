@@ -202,6 +202,21 @@ void playLanes(int maxBlock) {
         const CorpusEntry moving = withLevelLanes(entry);
         INFO(moving.name);
         CHECK(oneKick(moving) != oneKick(entry)); // the lanes do run
+        if (entry.name == "heavy_drive_chain") {
+            // The layer lanes alone would pass the line above. Each output gain by itself: a group that the
+            // layout rule rejects, or that the graph skips, would not move the kick.
+            const std::vector<float> still = oneKick(entry);
+            CorpusEntry outputs = moving;
+            for (std::uint32_t i = 0; i < 4; ++i) outputs.preset.values.set(pid::lane(i, pid::LaneSlot::Enabled), 0.0f);
+            CHECK(oneKick(outputs) != still);
+            for (std::uint32_t group = 0; group < pid::kNumShaperGroups; ++group) {
+                CorpusEntry one = outputs;
+                for (std::uint32_t i = 4; i < pid::kNumLanes; ++i)
+                    if (i != 4 + group) one.preset.values.set(pid::lane(i, pid::LaneSlot::Enabled), 0.0f);
+                INFO("only the output gain of group " << group);
+                CHECK(oneKick(one) != still);
+            }
+        }
         play(moving, maxBlock, totals);
     }
     CHECK(entries == 3);
