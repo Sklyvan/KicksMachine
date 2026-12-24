@@ -1090,11 +1090,15 @@ const std::vector<LaneBreaks> kLaneBreaks{
 };
 
 /// all_layers_default is borderline (D-577): with lowering lanes at note 29 its live DC is 9.91e-4 against 1e-3, and
-/// without lanes at note 36 its distance is 1.005 against 1.0 dB. For these two alone either side of the cap passes, up
-/// to 2 percent above it. The second is also in kLeftOut, so its lifting lanes are only printed.
-bool borderline(const std::string& name, int note, std::size_t cap) {
-    return name == "all_layers_default" && ((note == 29 && cap == kLiveDc) || (note == 36 && cap == kDistance));
+/// without lanes at note 36 its distance is 1.005 against 1.0 dB. For these two readings alone either side of the cap
+/// passes, up to 2 percent above it. Its lifting lanes at note 36 read 1.056 and have a bound of their own, because the
+/// kick may be inside the cap without lanes on another compiler.
+enum class With { NoLanes, Lowering, Lifting };
+bool borderline(const std::string& name, int note, std::size_t cap, With with) {
+    return name == "all_layers_default" && ((note == 29 && cap == kLiveDc && with == With::Lowering) ||
+                                            (note == 36 && cap == kDistance && with == With::NoLanes));
 }
+constexpr double kBorderlineLifting = 1.056;
 double borderlineLimit(std::size_t cap) { return 1.02 * (cap == kDistance ? equivalence::kLsdCapDb : inv::kDcLimit); }
 
 /// The kick with every level that a lane moves held at the furthest value the lane reaches.
@@ -1148,14 +1152,16 @@ void checkRow7(bool fixtures) {
                 });
                 const bool listed = entry != kLeftOut.end();
                 leftOut += listed ? 1u : 0u;
-                const bool edge = borderline(e.name, note, cap);
+                const bool edge = borderline(e.name, note, cap, With::NoLanes);
                 if (edge) CHECK(base[cap] <= borderlineLimit(cap));
                 else CHECK(inside(cap, base[cap]) != listed); // over a cap: in the list; inside it: not in the list
                 if (listed && !edge) CHECK(base[cap] <= kReadingMargin * entry->reading);
+                if (edge) CHECK(high[cap] <= kReadingMargin * kBorderlineLifting);
                 for (const bool lifts : {false, true}) {
                     const double x = lifts ? high[cap] : low[cap];
                     // A kick left out of this cap: lowering makes it no worse, lifting is only printed.
-                    const bool good = listed ? lifts || x <= base[cap] : inside(cap, x) || (edge && x <= borderlineLimit(cap));
+                    const bool good = listed ? lifts || x <= base[cap] : inside(cap, x) || (borderline(e.name, note, cap, lifts ? With::Lifting : With::Lowering) &&
+                                                                                                          x <= borderlineLimit(cap));
                     const auto known = std::find_if(kLaneBreaks.begin(), kLaneBreaks.end(), [&](const LaneBreaks& b) {
                         return e.name == b.name && note == b.note && cap == b.cap && lifts == b.lifts;
                     });

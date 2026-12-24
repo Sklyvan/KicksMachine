@@ -466,7 +466,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   | `raw_01` | 36 | distance, dB | 2.580 | 2.193 | 2.838 | 3.111 |
   | `zaag_01` | 29 | clean peak | 0.0179 | 0.0146 | 0.0326 | 0.0332 |
 
-  More than 0.5 dB is added on `raw_01` at 29 (+0.70) and `frenchcore_01` at 36 (+0.58), and on the fixtures `asym_diode_dc` (+0.69, +0.97) and `decay_short_clipped` (+0.93, +3.26). The figures of all fixtures are in `tests/unit/test_level_lanes.cpp`.
+  More than 0.5 dB is added on `raw_01` at 29 (+0.70) and `frenchcore_01` at 36 (+0.58), and on the fixtures `asym_diode_dc` (+0.69, +0.97) and `decay_short_clipped` (+0.93, +3.26). The figures of the fixtures without lanes are in `tests/unit/test_level_lanes.cpp`; its row 7 cases print those with lanes. Live DC grows as well: `effects_all_on` at 36 from 0.0125 to 0.0264, `reverb_fdn_long` at 29 from 0.0060 to 0.0187.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
 
 ## OPEN The "Bounce" macro does nothing (preset item, D-563)
