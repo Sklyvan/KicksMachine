@@ -66,7 +66,9 @@ def check_files(repo: Path, base: str) -> list[str]:
     out = []
     for name in filter(FROZEN.fullmatch, listed.decode("utf-8").split("\0")):
         path = repo / name
-        if path.is_symlink() or not path.is_file():
+        parts = [repo / name, *(repo / p for p in Path(name).parents)][:-1]
+        # A linked folder would take the files out of the next comparison.
+        if any(p.is_symlink() for p in parts) or not path.is_file():
             out.append(f"{name}: a frozen file was removed, renamed or replaced")
         elif path.read_bytes() != _git(
             repo, "cat-file", "blob", f"{merge_base}:{name}"

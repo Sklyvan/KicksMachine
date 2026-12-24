@@ -108,6 +108,19 @@ def test_a_frozen_file_that_moves_fails(
     assert out.count("a frozen file") == 1
 
 
+def test_a_folder_behind_a_link_fails(repo: Path) -> None:
+    folder = repo / GOLDEN / "state"
+    folder.rename(repo / "elsewhere")
+    try:
+        folder.symlink_to(repo / "elsewhere", target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    commit(repo)
+    code, out = check(repo)
+    assert code == 1
+    assert out.count("a frozen file") == 3
+
+
 def test_additions_and_other_files_pass(repo: Path) -> None:
     for rel in ("param_schema_v3.json", "host_params_v3.json", "state/v3.json"):
         write(repo, f"{GOLDEN}/{rel}", b"{}")

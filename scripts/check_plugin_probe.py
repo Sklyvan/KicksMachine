@@ -75,8 +75,8 @@ import argparse
 import hashlib
 import json
 import re
-import struct
 import sys
+from ctypes import c_float
 from pathlib import Path
 
 MAX_AUTOMATABLE = 256
@@ -177,7 +177,7 @@ def check_host_params(report: dict, frozen: dict) -> list[str]:
 def same_field(have: object, want: object) -> bool:
     """The plugin's numbers are 32-bit floats, the frozen ones decimals."""
     if number(have) and number(want):
-        return struct.pack("<f", have) == struct.pack("<f", want)
+        return c_float(have).value == c_float(want).value
     return type(have) is type(want) and have == want
 
 

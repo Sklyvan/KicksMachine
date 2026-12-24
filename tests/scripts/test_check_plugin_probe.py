@@ -9,9 +9,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import struct
 import subprocess
 import sys
+from ctypes import c_float
 from pathlib import Path
 
 import pytest
@@ -209,7 +209,7 @@ def host_run(tmp_path: Path, now: list[dict], old: object) -> int:
     """`now` as the probe prints it: floats widened to double, one more field."""
     for p in now:
         if number_like(p.get("max")):
-            p["max"] = struct.unpack("<f", struct.pack("<f", p["max"]))[0]
+            p["max"] = c_float(p["max"]).value if p["max"] < 1e30 else p["max"]
         p["discrete"] = p.get("steps") != 0
     keys = [{"key": p["id"], "automatable": True} for p in now]
     report = {**params_report(len(now)), "parameters": now}
@@ -257,6 +257,7 @@ def test_new_host_parameters_pass_in_any_place(tmp_path: Path) -> None:
         (0, "type", "int"),
         (4, "min", -0.001),
         (4, "max", 0.5001),
+        (5, "max", 1e300),
         (5, "steps", 5),
         (6, "max", 4),
         (7, "type", "choice"),
