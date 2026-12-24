@@ -544,21 +544,6 @@ TEST_CASE("beat-synced breakpoints land within a sample at 100 and 260 BPM", "[p
     ParamValues v = carrier(Layer::Noise);
     setLane(v, 0, level(Layer::Noise), -0.2f, 0.0f, {{0.313f, 0.0f, 0.0f}, {0.313f, 1.0f, 0.0f}, {0.7f, 1.0f, 0.0f}, {0.7f, 0.2f, 0.0f}});
     setBeats(v, 0, 0.75f);
-    auto jumps = [&](KickVoice& voice, const std::vector<float>& still) {
-        std::vector<float> x(still.size());
-        voice.process(x.data(), x.size());
-        std::vector<std::int64_t> at;
-        double gain = 1.0;
-        for (std::size_t i = 0; i < x.size() - 300; ++i) {
-            if (std::abs(still[i]) < 0.02f) continue;
-            const double now = static_cast<double>(x[i]) / static_cast<double>(still[i]);
-            if (std::abs(now / gain - 1.0) > 0.2) {
-                at.push_back(static_cast<std::int64_t>(i));
-                gain = now;
-            }
-        }
-        return at;
-    };
     const auto heap = emptyVoice(RenderQuality::Live); // one voice for both tempi: it changes between the notes
     KickVoice& voice = *heap;
     voice.setParams(v);
@@ -567,14 +552,25 @@ TEST_CASE("beat-synced breakpoints land within a sample at 100 and 260 BPM", "[p
         voice.setTempo(bpm);
         voice.noteOn(kNote, 127);
         voice.setTempo(61.0); // latched at the note-on
-        const auto at = jumps(voice, still);
-        INFO(bpm << " BPM, " << at.size() << " jumps");
-        REQUIRE(at.size() >= 2);
-        const double samples = 0.75 * 60.0 / bpm * kSr;
-        CHECK(std::abs(static_cast<double>(at[0]) - 0.313 * samples) <= 4.0); // the next loud sample of the noise
-        CHECK(std::abs(static_cast<double>(at[1]) - 0.7 * samples) <= 4.0);
-        CHECK(static_cast<double>(at[0]) >= 0.313 * samples - 1.0);
-        CHECK(static_cast<double>(at[1]) >= 0.7 * samples - 1.0);
+        std::vector<float> x(still.size());
+        voice.process(x.data(), x.size());
+        // Three levels; every loud sample more than one away from a jump already has the right one.
+        const double samples = 0.75 * 60.0 / bpm * kSr, first = 0.313 * samples, second = 0.7 * samples;
+        const double range = 0.2 * static_cast<double>(ParamRegistry::instance().find(level(Layer::Noise))->max -
+                                                       ParamRegistry::instance().find(level(Layer::Noise))->min);
+        std::size_t wrong = 0, near = 0;
+        for (std::size_t i = 0; i + 300 < x.size(); ++i) {
+            const auto t = static_cast<double>(i);
+            if (std::abs(still[i]) < 0.02f || std::abs(t - first) < 1.0 || std::abs(t - second) < 1.0) continue;
+            const double db = 20.0 * std::log10(std::abs(static_cast<double>(x[i]) / static_cast<double>(still[i])));
+            // After the second jump the lane holds 0.2 of its depth.
+            const double want = t < first ? 0.0 : t < second ? -range : -0.2 * range;
+            wrong += std::abs(db - want) > 2.0 ? 1u : 0u;
+            near += std::min(std::abs(t - first), std::abs(t - second)) < 4.0 ? 1u : 0u;
+        }
+        INFO(bpm << " BPM, " << wrong << " samples at the wrong level, " << near << " read beside the jumps");
+        CHECK(wrong == 0);
+        CHECK(near >= 4); // loud samples right beside the jumps
         voice.reset();
     }
 }
