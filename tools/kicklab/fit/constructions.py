@@ -265,10 +265,15 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
         out.append(b.finish())
 
     # The build measured in private zaag references (D-559): a steady sub, a short dense punch and a
-    # crunch that comes in after it, all of it hard into the bus clipper.
+    # crunch that comes in after it, all of it hard into the bus clipper. On two references the best
+    # crunch was a saw through two hard shapers, with a second one an octave up that drifts by itself.
     flat = {"pitchTension": 0, "ampTension": 0}
-    for wave in ("saw", "square"):
-        b = _Builder(f"zaag_{wave}", seconds)
+    for name, wave, octave_up in (
+        ("zaag_saw", "saw", False),
+        ("zaag_square", "square", False),
+        ("zaag_two_crunches", "saw", True),
+    ):
+        b = _Builder(name, seconds)
         ms = 1000 * b.seconds
         sub = {"pitchStart": 4, "pitchTime": 20, "ampAttack": 0, "ampHold": ms, "ampDecay": 100}
         punch = {"pitchStart": 14, "pitchTime": 40, "ampAttack": 0, "ampHold": 60, "ampDecay": 30}
@@ -279,10 +284,16 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
         b.bell("punch", 0, 110, 0, 0.7, "lowCut")
         b.bell("tail", 0, 110, 0, 0.7, "lowCut")
         b.chain("punch", ["hard"], [14])
-        b.chain("tail", ["tanh", "hard"], [10, 10])
+        b.chain("tail", ["hard", "hard"], [10, 10])
         b.bell("tail", 2, 700, 5)
         b.bell("tail", 2, 2500, 5)
         b.bell("punch", 1, 700, 5)
+        if octave_up:
+            b.layer("tick", wave, drift=True, level=-6, **crunch, **flat)
+            b.fixed["tick.octave"] = 1
+            b.bell("tick", 0, 200, 0, 0.7, "lowCut")
+            b.chain("tick", ["hard"], [12])
+            b.bell("tick", 1, 2000, 4)
         zaag = b.finish()
         zaag.params = [replace(p, start=12.0) if p.key == "busClip.drive" else p for p in zaag.params]
         out.append(zaag)

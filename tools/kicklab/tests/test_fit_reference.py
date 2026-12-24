@@ -111,6 +111,16 @@ def test_a_change_nobody_hears_costs_little_and_the_loss_slopes() -> None:
     assert np.all(np.diff(costs) > 0)
 
 
+def test_a_missing_hollow_of_the_mids_after_the_punch_is_heard() -> None:
+    hollow, even = outside.zaag_even(), outside.zaag_even()
+    a, b = int(0.09 * SR), int(0.15 * SR)
+    lows = outside._cut(hollow, 200, "lowpass")
+    hollow[a:b] = lows[a:b] + 0.2 * (hollow - lows)[a:b]
+    ref = ReferenceLoss(hollow)
+    assert ref.terms(hollow)["mids"] == pytest.approx(0.0, abs=1e-6)
+    assert ref.terms(even)["mids"] > 1.0
+
+
 def test_a_quiet_click_before_the_kick_does_not_move_the_alignment() -> None:
     ref = ReferenceLoss(kick())
     for lead in (480, 960):

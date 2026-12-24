@@ -2,7 +2,8 @@
 
 Both signals start at their onset and get the same K-weighted energy. Then three things are compared:
 log spectra at three resolutions, in bands of a twelfth of an octave (single bins in the bass), mel
-bands at two, and the level envelope. Every term is a weighted
+bands at two, the level envelope, and the level of the mids in steps of 20 ms (a hollow after the
+punch). Every term is a weighted
 sum of absolute differences in dB, divided by the weight of the cells that are audible in the
 reference. So kicks with much and with little content are on one scale, and what a render adds where
 the reference is silent counts in full.
@@ -38,11 +39,13 @@ TAIL_SECONDS = 0.1  # compared silence after the reference, so a render that is 
 ATTACK_SECONDS = 0.03
 SHORT_WINDOW_SECONDS = 0.04  # the 256 point window is compared up to here
 PRE_ROLL = 96  # samples kept before the onset, 2 ms
-WEIGHTS = {"stft": 0.5, "mel": 0.35, "envelope": 0.15}
+WEIGHTS = {"stft": 0.5, "mel": 0.35, "envelope": 0.15, "mids": 0.3}
 # focus: (weight of the first 30 ms, weight above BODY_HZ)
 FOCUS = {"all": (3.0, 1.0), "attack": (8.0, 1.0), "body": (1.0, 0.1)}
 BODY_HZ = 250.0
 
+MIDS_SECONDS = 0.02  # one cycle of the sub, so the level does not follow its waveform
+_LEVELS = {"envelope": 0.0025, "mids": MIDS_SECONDS}  # terms that are one level per step of time
 CYCLE_WEIGHT = 8.0  # dB for a mean difference of 1 between the two curves
 CYCLE_BAND = (250.0, 8000.0)
 CYCLE_STEPS = (1, 2, 3, 5, 7)
@@ -157,7 +160,7 @@ class ReferenceLoss:
         self._cycles_ref = self._cycle_similarity(self.reference)
         cells = self._cells(self.reference)
         self._floors = {
-            k: v.max() - (ENVELOPE_FLOOR_DB if k == "envelope" else FLOOR_DB) for k, v in cells.items()
+            k: v.max() - (ENVELOPE_FLOOR_DB if k in _LEVELS else FLOOR_DB) for k, v in cells.items()
         }
         self._cells_ref = self._clip(cells)
         self._weights = {focus: self._make_weights(*spec) for focus, spec in FOCUS.items()}
@@ -178,6 +181,9 @@ class ReferenceLoss:
             if n in MEL:
                 out[f"mel{n}"] = _db(mag @ _mel(n, MEL[n]))
         out["envelope"] = _db(_envelope(x))
+        mids = sosfilt(_cycle_filter(), x)
+        step = int(MIDS_SECONDS * SR)
+        out["mids"] = _db(np.sqrt(np.add.reduceat(mids * mids, np.arange(0, len(x), step)) / step))
         return out
 
     def _clip(self, cells: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -186,8 +192,8 @@ class ReferenceLoss:
     def _make_weights(self, attack: float, high: float) -> dict[str, np.ndarray]:
         out = {}
         for name, cells in self._cells_ref.items():
-            if name == "envelope":
-                times = np.arange(len(cells)) * 0.0025
+            if name in _LEVELS:
+                times = np.arange(len(cells)) * _LEVELS[name]
                 freq = np.ones(1)
             else:
                 n = int(name.removeprefix("stft").removeprefix("mel"))
@@ -200,7 +206,7 @@ class ReferenceLoss:
                     freq = np.ones(len(f))
                 freq = freq * np.where(f > BODY_HZ, high, 1.0)
             time = np.where(times < ATTACK_SECONDS, attack, 1.0)
-            weight = time if name == "envelope" else time[:, None] * freq
+            weight = time if name in _LEVELS else time[:, None] * freq
             weight = np.broadcast_to(weight, cells.shape)
             if name == f"stft{FFTS[0]}":
                 weight = weight * (times < SHORT_WINDOW_SECONDS)[:, None]
@@ -238,7 +244,7 @@ class ReferenceLoss:
         return [None if np.isnan(v) else round(float(v), 3) for v in curve]
 
     def terms(self, render: np.ndarray, focus: str = "all") -> dict[str, float]:
-        """The unweighted terms: ``stft``, ``mel`` and ``envelope`` in dB, ``cycles`` 0 to 2."""
+        """The unweighted terms: ``stft``, ``mel``, ``envelope`` and ``mids`` in dB, ``cycles`` 0 to 2."""
         x = self._prepare(np.asarray(render, dtype=np.float64))
         cells = self._clip(self._cells(x))
         weights = self._weights[focus]
@@ -250,6 +256,7 @@ class ReferenceLoss:
             "stft": float(np.mean([term[f"stft{n}"] for n in FFTS])),
             "mel": float(np.mean([term[f"mel{n}"] for n in MEL])),
             "envelope": term["envelope"],
+            "mids": term["mids"],
             "cycles": cycles,
         }
 
