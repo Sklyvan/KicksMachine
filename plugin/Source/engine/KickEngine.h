@@ -80,8 +80,10 @@ public:
     KickEngine& operator=(const KickEngine&) = delete;
 
     /// Allocates; stored renders are dropped. False outside 44.1 to 192 kHz: processBlock() then writes silence. A maxBlock below 1
-    /// counts as 1; processBlock() takes blocks of any size whatever maxBlock was.
-    bool prepare(double sampleRate, int maxBlock);
+    /// counts as 1; processBlock() takes blocks of any size whatever maxBlock was. mode: the quality of the
+    /// live voice, Eco, Live or LiveHq (Reference is refused). It changes neither the latency (D-488) nor
+    /// the stored renders.
+    bool prepare(double sampleRate, int maxBlock, dsp::RenderQuality mode = dsp::RenderQuality::Live);
     /// Stops every kick and the background renders and frees the stored ones. Silence until the next
     /// prepare().
     void release();

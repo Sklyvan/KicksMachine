@@ -177,6 +177,19 @@ def test_the_repository_glue_passes() -> None:
     assert glue.check(REPO) == []
 
 
+def test_the_latency_is_set_once_in_prepare_to_play(tmp_path: Path) -> None:
+    line = "    setLatencySamples(engine_.latencySamples());\n"
+    assert SOURCE.count(line) == 1
+    elsewhere = SOURCE.replace(line, "") + f"\nvoid P::changed() {{\n{line}}}\n"
+    for source in (
+        SOURCE.replace(line, line + line),
+        SOURCE + f"\nvoid P::changed() {{\n{line}}}\n",
+        elsewhere,
+    ):
+        found = glue.check(plant(tmp_path, source=source))
+        assert any("setLatencySamples is called" in v for v in found), found
+
+
 def test_the_test_script_runs_the_checker() -> None:
     text = (REPO / "scripts" / "test.ps1").read_text(encoding="utf-8")
     assert "check_plugin_glue.py" in text

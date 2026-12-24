@@ -34,16 +34,17 @@ void KickEngine::release() {
     prepared_ = false;
 }
 
-bool KickEngine::prepare(double sampleRate, int maxBlock) {
+bool KickEngine::prepare(double sampleRate, int maxBlock, dsp::RenderQuality mode) {
     const CallbackGate::Closed closed(gate_);
     silence();
     renders_.stop();
     prepared_ = false;
     latency_ = 0;
     if (!(sampleRate >= kMinSampleRate && sampleRate <= kMaxSampleRate)) return false; // NaN too
+    if (mode == dsp::RenderQuality::Reference) return false;
     sampleRate = quantiseSampleRate(sampleRate); // the rate the render key names (D-535)
     const int block = std::max(1, maxBlock);
-    voice_.prepare(sampleRate, block, dsp::RenderQuality::Live);
+    voice_.prepare(sampleRate, block, mode);
     verification_.setCeilingDb(kCeilingDb);
     verification_.prepare(sampleRate, block); // caps its own chunk, so a huge maxBlock costs no memory
     latency_ = verification_.latencySamples();

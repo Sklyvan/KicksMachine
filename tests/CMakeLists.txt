@@ -284,6 +284,7 @@ catch_discover_tests(km_tests_refmath
 # option to switch it on: until engine/KickEngine.h and engine/HostParams.h exist the build fails here.
 add_executable(km_facade_tests
     unit/test_kick_engine.cpp
+    unit/test_engine_latency.cpp
     unit/test_host_params.cpp
     unit/test_engine_midi.cpp
     unit/test_engine_break_it.cpp
