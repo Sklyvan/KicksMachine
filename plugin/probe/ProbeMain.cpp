@@ -1,6 +1,7 @@
 // km_plugin_probe (D-424): the plugin's processor, headless, as JSON on stdout.
 //   --params            parameter IDs, latency, bus layouts and 100 blocks through the real glue
-//   --state-roundtrip   save, randomise, restore, and states a host should never send
+//   --state-roundtrip   save, randomise, restore, reopen every preset in a new instance, states of older
+//                       versions, and states a host should never send (P5-PLG-004, P5-PLG-005)
 //   --presets           every bundled preset through loadPreset(), and the host tempo (P5-PRE-001)
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
@@ -10,7 +11,9 @@
 #include "AllocCounter.h"
 #include "Sha256.h"
 #include "engine/BundledPresets.h"
+#include "engine/Json.h"
 #include "engine/ParamRegistry.h"
+#include "engine/PluginState.h"
 #include "plugin/PluginProcessor.h"
 
 #include <algorithm>
@@ -239,6 +242,35 @@ void checkLargestError() {
     if (largestError(good, good) > 0.0) throw std::runtime_error("the probe's comparison finds a difference in equal lists");
 }
 
+juce::MemoryBlock stateOf(KicksMachineProcessor& p) {
+    juce::MemoryBlock state;
+    p.getStateInformation(state);
+    return state;
+}
+
+void restore(KicksMachineProcessor& p, const juce::MemoryBlock& state) {
+    p.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+}
+
+/// What getStateInformation() wrote before version 2 (D-461).
+juce::MemoryBlock oldStateOf(const KicksMachineProcessor& p) {
+    juce::XmlElement xml("KicksMachineState");
+    xml.setAttribute("version", 1);
+    std::size_t i = 0;
+    for (const auto& h : km::engine::hostParams()) {
+        const auto& parameter = p.hostParameter(i++);
+        auto* entry = xml.createNewChildElement("PARAM");
+        entry->setAttribute("id", juce::String(h.id));
+        entry->setAttribute("value", static_cast<double>(parameter.convertFrom0to1(parameter.getValue())));
+    }
+    juce::MemoryBlock block;
+    juce::AudioProcessor::copyXmlToBinary(xml, block);
+    return block;
+}
+
+void checkReopenedSets();
+void checkStateFixtures();
+
 int runStateRoundtrip() {
     checkLargestError();
     juce::Random random(20261222);
@@ -246,22 +278,36 @@ int runStateRoundtrip() {
     KicksMachineProcessor& processor = *processorOwner;
     randomise(processor, random);
     const Values saved = valuesOf(processor);
-    juce::MemoryBlock state;
-    processor.getStateInformation(state);
-    randomise(processor, random);
-    if (largestError(saved, valuesOf(processor)) < 0.5) throw std::runtime_error("randomising changed nothing");
-    processor.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    const double roundTrip = largestError(saved, valuesOf(processor));
+    const juce::MemoryBlock state = stateOf(processor), old = oldStateOf(processor);
+    double roundTrip = 0.0;
+    for (const auto* version : {&state, &old}) {
+        randomise(processor, random);
+        if (largestError(saved, valuesOf(processor)) < 0.5) throw std::runtime_error("randomising changed nothing");
+        restore(processor, *version);
+        roundTrip = std::max(roundTrip, largestError(saved, valuesOf(processor)));
+    }
+    if (stateOf(processor) != state) throw std::runtime_error("a restored state is not saved byte for byte");
+    checkReopenedSets();
+    checkStateFixtures();
 
-    // Every bad input meets a processor whose values are far from the defaults. One entry per name: the
-    // checker reads one, so an input tried in several sizes reports its worst.
+    // A new instance keeps its defaults, and one with a preset and values far from them keeps those
+    // (D-540). One entry per name: the checker reads one, so an input tried in several sizes reports its
+    // worst.
     juce::Array<juce::var> bad;
+    const auto freshOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& fresh = *freshOwner;
+    const auto usedOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& used = *usedOwner;
+    if (!used.loadPreset("zaag_01")) throw std::runtime_error("the preset to keep does not load");
+    randomise(used, random);
+    const Values usedValues = valuesOf(used);
+    const juce::MemoryBlock usedState = stateOf(used);
     auto errorFromDefault = [&](const juce::MemoryBlock& data) {
-        const auto victimOwner = std::make_unique<KicksMachineProcessor>();
-        KicksMachineProcessor& victim = *victimOwner;
-        randomise(victim, random);
-        victim.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
-        return largestError(valuesOf(victim), defaultsOf(victim));
+        restore(used, data);
+        if (valuesOf(used) != usedValues || stateOf(used) != usedState)
+            throw std::runtime_error("a bad state changes an instance in use");
+        restore(fresh, data);
+        return largestError(valuesOf(fresh), defaultsOf(fresh));
     };
     auto report = [&](const char* name, std::size_t bytes, double error) {
         bad.add(object({{"name", name}, {"bytes", static_cast<int>(bytes)}, {"maxNormalisedErrorFromDefault", error}}));
@@ -275,21 +321,22 @@ int runStateRoundtrip() {
     };
     tryBad("empty", {});
     double worstCut = 0.0;
-    for (std::size_t cut = 1; cut < state.getSize(); cut += cut < 32 ? 1 : 211)
-        worstCut = std::max(worstCut, errorFromDefault(juce::MemoryBlock(state.getData(), state.getSize() - cut)));
-    report("truncated", state.getSize() - 1, worstCut);
-    tryBad("header only", juce::MemoryBlock(state.getData(), 8));
+    for (const auto* whole : {&state, &old}) // JSON is whole without its last line break
+        for (std::size_t cut = whole == &state ? 2 : 1; cut < whole->getSize(); cut += cut < 32 ? 1 : 211)
+            worstCut = std::max(worstCut, errorFromDefault(juce::MemoryBlock(whole->getData(), whole->getSize() - cut)));
+    report("truncated", state.getSize() - 2, worstCut);
+    tryBad("header only", juce::MemoryBlock(old.getData(), 8));
     tryBad("random", noise(4096));
     tryBad("large", noise(10 * 1024 * 1024));
     juce::MemoryBlock headed = noise(10 * 1024 * 1024); // the right magic number and length, then noise
-    headed.copyFrom(state.getData(), 0, 4);
+    headed.copyFrom(old.getData(), 0, 4);
     const juce::uint32 length = juce::ByteOrder::swapIfBigEndian(static_cast<juce::uint32>(headed.getSize() - 9));
     headed.copyFrom(&length, 4, 4);
     tryBad("large with a valid header", headed);
 
-    // Text edits of a good state: the entry they touch falls back, the rest loads.
+    // Text edits of a good state of version 1: the entry they touch falls back, the rest loads.
     auto edited = [&](const std::function<void(juce::XmlElement&)>& edit) {
-        auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
+        auto xml = juce::AudioProcessor::getXmlFromBinary(old.getData(), static_cast<int>(old.getSize()));
         edit(*xml);
         juce::MemoryBlock block;
         juce::AudioProcessor::copyXmlToBinary(*xml, block);
@@ -385,11 +432,10 @@ Values kickAfterUndo(bool blocksInBetween) {
     prepare(*processor);
     processor->loadPreset("raw_01");
     playKick(*processor, kBlock, kBlock, kBlock); // no note yet
-    juce::MemoryBlock state;
-    processor->getStateInformation(state);
+    const juce::MemoryBlock state = stateOf(*processor);
     processor->loadPreset("zaag_01");
     if (blocksInBetween) playKick(*processor, 4 * kBlock, kBlock, 4 * kBlock);
-    processor->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    restore(*processor, state);
     return playKick(*processor, static_cast<int>(kSampleRate));
 }
 
@@ -430,29 +476,88 @@ void checkLoadGestures() {
     }
 }
 
-/// Restoring a state keeps the loaded preset: its name, its internal parameters and its macros (D-525).
-void checkRestoreKeepsPreset() {
-    constexpr int kHit = static_cast<int>(kSampleRate);
-    const auto processor = std::make_unique<KicksMachineProcessor>();
-    prepare(*processor);
-    if (!processor->loadPreset("zaag_01")) throw std::runtime_error("the preset to keep does not load");
-    const Values hit = playKick(*processor, kHit);
-    juce::MemoryBlock state;
-    processor->getStateInformation(state);
-    processor->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    if (processor->session().current().id != "zaag_01") throw std::runtime_error("a state restore changes the current preset");
-    if (playKick(*processor, kHit) != hit) throw std::runtime_error("a state restore drops the loaded preset's snapshot");
-    // The same state without the preset sounds different, or the line above proves nothing.
-    const auto fresh = std::make_unique<KicksMachineProcessor>();
-    prepare(*fresh);
-    fresh->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    if (fresh->session().current().id != km::engine::kInitPresetId || playKick(*fresh, kHit) == hit)
-        throw std::runtime_error("the restore check cannot tell the preset from Init");
+/// Every preset, with its knobs moved, saved and opened in an instance that never had an editor: the same
+/// name, macro positions, bytes and samples, and no gesture for the host to record. Also when the state
+/// comes before the first prepareToPlay(), from another thread, or before a change of the sample rate.
+void checkReopenedSets() {
+    constexpr int kHit = static_cast<int>(kSampleRate) / 2;
+    auto prepareAt = [](KicksMachineProcessor& p, double rate) {
+        p.setRateAndBufferSizeDetails(rate, kBlock);
+        p.prepareToPlay(rate, kBlock);
+    };
+    Values init;
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        const auto saving = std::make_unique<KicksMachineProcessor>();
+        if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
+        const juce::StringArray ids = idsOf(*saving);
+        for (int m = 1; m <= 8; ++m)
+            saving->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m))))
+                .setValueNotifyingHost(0.1f * static_cast<float>(m));
+        prepareAt(*saving, 96000.0);
+        const Values at96 = playKick(*saving, kHit);
+        prepareAt(*saving, kSampleRate);
+        const Values hit = playKick(*saving, kHit);
+        if (entry.id == km::engine::kInitPresetId) init = hit;
+        else if (hit == init) throw std::runtime_error("a preset sounds like Init: " + entry.id);
+        const Values values = valuesOf(*saving);
+        const juce::MemoryBlock state = stateOf(*saving);
+
+        const auto opened = std::make_unique<KicksMachineProcessor>();
+        std::vector<GestureWatch> watches(values.size());
+        const Values before = valuesOf(*opened);
+        for (std::size_t i = 0; i < watches.size(); ++i) opened->hostParameter(i).addListener(&watches[i]);
+        std::thread([&] { restore(*opened, state); }).join();
+        for (std::size_t i = 0; i < watches.size(); ++i) {
+            opened->hostParameter(i).removeListener(&watches[i]);
+            if (watches[i].gestures != 0 || watches[i].inside != 0 ||
+                watches[i].outside != (juce::exactlyEqual(before[i], values[i]) ? 0 : 1))
+                throw std::runtime_error("a restore writes the host parameters like a user: " + entry.id);
+        }
+        const auto session = opened->session();
+        if (session.current().id != entry.id || session.current().preset.meta.name != entry.preset.meta.name)
+            throw std::runtime_error("a reopened set shows another preset than " + entry.id);
+        if (valuesOf(*opened) != values || stateOf(*opened) != state)
+            throw std::runtime_error("a reopened set has other values: " + entry.id);
+        prepareAt(*opened, 44100.0);
+        playKick(*opened, kBlock);
+        prepareAt(*opened, 96000.0);
+        if (playKick(*opened, kHit) != at96) throw std::runtime_error("a reopened set sounds different at 96 kHz: " + entry.id);
+        prepareAt(*opened, kSampleRate);
+        if (playKick(*opened, kHit) != hit) throw std::runtime_error("a reopened set sounds different: " + entry.id);
+        restore(*opened, state); // undo in a running session
+        prepareAt(*opened, kSampleRate); // the kick before is longer than kHit
+        if (playKick(*opened, kHit) != hit) throw std::runtime_error("the same state again sounds different: " + entry.id);
+        if (opened->getActiveEditor() != nullptr) throw std::runtime_error("a restore opens the editor");
+    }
+}
+
+/// The states in tests/fixtures/state/, with the values each must give.
+void checkStateFixtures() {
+    const auto files = juce::File(KM_STATE_FIXTURE_DIR).findChildFiles(juce::File::findFiles, false, "*.bin");
+    if (files.isEmpty()) throw std::runtime_error("no state fixtures");
+    for (const auto& file : files) {
+        juce::MemoryBlock state;
+        km::engine::json::Value expected;
+        if (!file.loadFileAsData(state) ||
+            !km::engine::json::parse(file.withFileExtension(".expected.json").loadFileAsString().toStdString(), expected).ok)
+            throw std::runtime_error("a state fixture cannot be read");
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        restore(*processor, state);
+        std::size_t i = 0, compared = 0;
+        for (const auto& p : km::engine::hostParams()) {
+            const auto& parameter = processor->hostParameter(i++);
+            const auto* want = expected.get(p.id);
+            if (want == nullptr) continue;
+            ++compared;
+            if (std::abs(parameter.getValue() - km::engine::hostToNormalised(p, static_cast<float>(want->asNumber()))) > 1e-6f)
+                throw std::runtime_error("an old state gives another value: " + p.id);
+        }
+        if (compared < 100) throw std::runtime_error("a state fixture expects next to nothing");
+    }
 }
 
 int runPresets() {
     checkLoadGestures();
-    checkRestoreKeepsPreset();
     juce::Random random(20261223);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
@@ -656,6 +761,52 @@ Cycles openAndClose(KicksMachineProcessor& processor, int cycles) {
     return result;
 }
 
+/// The open editor follows a restore, from this thread and from another one, and names a preset that this
+/// release has changed without selecting its successor.
+void checkEditorFollowsRestore() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    if (!processor->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
+    const juce::MemoryBlock state = stateOf(*processor);
+    km::engine::PluginState revised;
+    if (!km::engine::loadState({static_cast<const char*>(state.getData()), state.getSize()}, revised).ok)
+        throw std::runtime_error("the engine does not read the plugin's state");
+    // As if this release had changed one host value of the preset.
+    const auto level = km::engine::ParamRegistry::instance().indexOf("tail.level");
+    revised.preset.values.setAt(*level, revised.preset.values.at(*level) - 1.5f);
+    revised.loaded.reset();
+    const std::string text = km::engine::saveState(revised);
+
+    const Editor editor = openEditor(*processor);
+    auto& select = control<juce::ComboBox>(*editor, "presetSelect");
+    const juce::String listed = select.getText();
+    // A moved knob is not a changed preset, neither now nor after reopening.
+    processor->hostParameter(static_cast<std::size_t>(idsOf(*processor).indexOf("macro1"))).setValueNotifyingHost(0.12f);
+    restore(*processor, stateOf(*processor));
+    if (select.getText() != listed) throw std::runtime_error("a moved knob changes the name of the preset");
+    processor->loadPreset(km::engine::kInitPresetId);
+    restore(*processor, state);
+    if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))
+        throw std::runtime_error("the editor does not follow a restore");
+    restore(*processor, juce::MemoryBlock(text.data(), text.size()));
+    const auto own = processor->session();
+    if (select.getText() != juce::String(revised.preset.meta.name) + " (as saved)" || select.getSelectedItemIndex() != -1 ||
+        !showsMapping(*editor, own.current()))
+        throw std::runtime_error("the editor does not show a preset that was changed since");
+    checkLabelsFit(*editor);
+    for (int i = 0; i < select.getNumItems(); ++i)
+        if (select.getItemText(i) == listed) select.setSelectedItemIndex(i, juce::sendNotificationSync);
+    if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))
+        throw std::runtime_error("the changed preset cannot be chosen again");
+#if JUCE_LINUX || JUCE_WINDOWS // a console program has no message loop on macOS
+    processor->loadPreset(km::engine::kInitPresetId);
+    std::thread([&] { restore(*processor, state); }).join();
+    juce::MessageManager::callAsync([] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+    if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))
+        throw std::runtime_error("the editor does not follow a restore on another thread");
+#endif
+}
+
 int runEditor() {
     constexpr int kHit = 3 * static_cast<int>(kSampleRate);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
@@ -676,7 +827,8 @@ int runEditor() {
         if (item.isSectionHeader) heading = item.text;
         if (item.isSectionHeader || item.isSeparator) continue;
         select.setSelectedId(item.itemID, juce::sendNotificationSync);
-        const auto& current = processor.session().current();
+        const auto session = processor.session();
+        const auto& current = session.current();
         const double error = hostError(processor, current);
         worstError = std::max(worstError, error);
         selects = selects && error <= 1e-6 && item.text.startsWith(juce::String(current.preset.meta.name)) &&
@@ -747,6 +899,7 @@ int runEditor() {
     if (processor.onPresetChanged) throw std::runtime_error("a closed editor is still called at a preset change");
 
     const Cycles cycles = openAndClose(processor, 50);
+    checkEditorFollowsRestore();
     std::cout << juce::JSON::toString(object({{"mode", "editor"},
                                               {"presetItems", items},
                                               {"selectSetsPreset", selects},

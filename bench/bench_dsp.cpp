@@ -24,6 +24,7 @@
 #include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
 #include "dsp/Waveshapers.h"
+#include "engine/BundledPresets.h"
 #include "engine/HostParams.h"
 #include "engine/KickEngine.h"
 #include "engine/KickRenderer.h"
@@ -31,6 +32,7 @@
 #include "engine/Macros.h"
 #include "engine/Preset.h"
 #include "engine/PresetLoader.h"
+#include "engine/SessionController.h"
 #include "engine/ReferenceRenderer.h"
 #include "engine/RenderCache.h"
 #include "engine/RenderHandoff.h"
@@ -579,6 +581,38 @@ static void BM_LoaderIdleBlock(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_LoaderIdleBlock);
+
+// Saving and restoring the state of an instance with a bundled preset, off the audio thread (P5-PLG-004).
+struct StateRig {
+    StateRig() {
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = km::engine::ParamRegistry::instance()[km::engine::hostParams()[i].index].def;
+    }
+    std::unique_ptr<km::engine::KickEngine> engine = std::make_unique<km::engine::KickEngine>();
+    km::engine::PresetLoader loader{*engine};
+    km::engine::PresetCatalog catalogue{km::engine::bundledPresets()};
+    std::vector<float> values = std::vector<float>(km::engine::hostParams().size());
+    km::engine::SessionController controller{
+        loader, catalogue,
+        {[this](float* v) { std::copy(values.begin(), values.end(), v); },
+         [this](const float* v, km::engine::SessionController::Write) { std::copy_n(v, values.size(), values.begin()); }}};
+};
+
+static void BM_StateSave(benchmark::State& state) {
+    StateRig rig;
+    if (!rig.engine->prepare(48000.0, 128) || !rig.controller.loadPreset("raw_01")) return state.SkipWithError("no preset");
+    for (auto _ : state) benchmark::DoNotOptimize(rig.controller.save());
+}
+BENCHMARK(BM_StateSave)->Unit(benchmark::kMillisecond);
+
+static void BM_StateLoad(benchmark::State& state) {
+    StateRig rig;
+    if (!rig.engine->prepare(48000.0, 128) || !rig.controller.loadPreset("raw_01")) return state.SkipWithError("no preset");
+    const std::string saved = rig.controller.save();
+    for (auto _ : state)
+        if (!rig.controller.restore(saved).ok) return state.SkipWithError("refused");
+}
+BENCHMARK(BM_StateLoad)->Unit(benchmark::kMillisecond);
 
 // A note-on that also brings a changed parameter: one setParams, the voice's note-on and 128 samples.
 static void BM_EngineNoteOnWithChange(benchmark::State& state) {

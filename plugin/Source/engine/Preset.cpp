@@ -265,6 +265,11 @@ PresetResult loadPreset(std::string_view jsonText, Preset& out) {
         r.error = "invalid JSON at byte " + std::to_string(parsed.offset) + ": " + parsed.error;
         return r;
     }
+    return presetFromJson(root, out);
+}
+
+PresetResult presetFromJson(const json::Value& root, Preset& out) {
+    PresetResult r;
     if (!root.isObject()) {
         r.error = "a preset must be a JSON object";
         return r;
@@ -344,7 +349,9 @@ PresetResult loadPreset(std::string_view jsonText, Preset& out) {
     return r;
 }
 
-std::string savePreset(const Preset& preset) {
+std::string savePreset(const Preset& preset) { return json::write(presetToJson(preset)); }
+
+json::Value presetToJson(const Preset& preset) {
     const auto& reg = ParamRegistry::instance();
     Value root = Value::object();
     root.set("format", kPresetFormat);
@@ -404,7 +411,7 @@ std::string savePreset(const Preset& preset) {
         }
         root.set("curves", std::move(curves));
     }
-    return json::write(root);
+    return root;
 }
 
 PresetResult loadPresetFile(const std::filesystem::path& path, Preset& out) {
