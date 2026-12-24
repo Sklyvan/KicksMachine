@@ -808,11 +808,15 @@ TEST_CASE("a change from inside a change is refused whole", "[p5-plg-004][engine
     REQUIRE(source.controller.loadPreset("zaag_01"));
     const std::string outer = source.controller.save();
     bool restored = true, loaded = true;
+    std::chrono::steady_clock::duration took{};
     instance.duringWrite = [&] {
+        const auto start = std::chrono::steady_clock::now();
         restored = instance.controller.restore(inner).ok;
         loaded = instance.controller.loadPreset("raw_01");
+        took = std::chrono::steady_clock::now() - start;
     };
     REQUIRE(instance.controller.restore(outer).ok);
+    CHECK(took < std::chrono::milliseconds(1500)); // at once: waiting for itself would take 2 s each
     CHECK_FALSE(restored);
     CHECK_FALSE(loaded);
     CHECK(instance.controller.save() == outer);
