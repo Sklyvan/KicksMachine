@@ -2982,7 +2982,7 @@
         "File contains each listed checklist item as a checkbox",
         "File states tests are manual and never block progress"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-EXP-001",

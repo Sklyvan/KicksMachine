@@ -1,6 +1,7 @@
 # Progress
 
 ## Now
+- **Ableton checklist (P5-DOC-001), `passes: true` (127 of 279):** the evaluator (6e9f391) failed it first for two misleading places and passed the corrected text. A freeze or export can start with several live hits instead of one, and macros need a preset first, because Init has none. Live against stored level: at most 0.53 dB over Init, the six bundled presets and the ends of their macros (Linux, scratch program). Nothing the file says about Ableton Live itself is checked; that needs a person with Live.
 - **Ten features flipped to `passes: true` (126 of 279), approved by Joan:** P4-CCH-003, P4-CCH-004, P5-PLG-001, P5-PLG-002, P5-PAR-001, P5-PRE-001, P5-PAR-004, P5-PLG-004, P5-PAR-005, P5-PRV-001. The evaluator checked for each the recorded verdict, the dependencies and what changed on main since. What this does not say:
   - The checks are automatic. Nothing was tried in Ableton or another host, and the records name no listening test.
   - Live and stored renders are not the same sound yet: the stored one is 0.03 to 0.45 dB quieter, and three of the six bundled presets are over the stop rule of 0.8 dB (P4-ENG-002, BLOCKERS).
