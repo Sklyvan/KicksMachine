@@ -40,7 +40,7 @@ Reading read(const ParamValues& v, const Note& n, RenderQuality q = RenderQualit
     const auto live = heardLive(v, n, q);
     const auto reference = heardReference(v, n);
     REQUIRE(reference.ok);
-    return {logSpectralDistance(live, reference.x, n.rate), cleanPeaks(v, n, q), levelDifferenceDb(live, reference.x)};
+    return {heardDistance(live, reference.x, n.rate), cleanPeaks(v, n, q), levelDifferenceDb(live, reference.x)};
 }
 
 constexpr int kNotes[] = {29, 33, 36, 43}; // F1, A1, C2, G2
@@ -76,8 +76,8 @@ TEST_CASE("the smallest defects are above the frozen tolerance by themselves", "
         auto louder = live;
         for (float& x : louder) x *= gain;
         INFO(e->name);
-        CHECK(logSpectralDistance(louder, live, Note{}.rate).lsdDb > t.lsdDb);
-        CHECK(logSpectralDistance(heardLive(with(e->effective, "busClip.drive", drive + 1.0f), Note{}), live, Note{}.rate).lsdDb > t.lsdDb);
+        CHECK(heardDistance(louder, live, Note{}.rate).lsdDb > t.lsdDb);
+        CHECK(heardDistance(heardLive(with(e->effective, "busClip.drive", drive + 1.0f), Note{}), live, Note{}.rate).lsdDb > t.lsdDb);
     }
 }
 
