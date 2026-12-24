@@ -7,6 +7,7 @@
 
 #include "engine/RenderExecutor.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -26,12 +27,20 @@ public:
 private:
     void run(RenderClient& client) noexcept; ///< the worker
     bool stopRequested(bool idle) noexcept;  ///< worker: when idle, waits up to kIdleWaitMs for the request
+    void waitForStop() noexcept;             ///< worker: ends early when requestStop() is called
+    void requestStop() noexcept;
 
     RenderClient* client_ = nullptr; ///< the client served, message thread only
     std::thread thread_;
-    std::mutex mutex_; ///< guards stop_; never taken on the audio thread
+    std::atomic<bool> stop_{false};
+    // What ends the idle wait early. Polling is all an idle worker does, so the wait has to be cheap: on
+    // Windows one kernel call, as a bare Sleep, instead of the condition variable of the C++ library.
+#if defined(_WIN32)
+    void* stopEvent_ = nullptr; ///< made by the first start(), kept until the destructor
+#else
+    std::mutex mutex_; ///< never taken on the audio thread
     std::condition_variable wake_;
-    bool stop_ = false;
+#endif
 };
 
 } // namespace km::engine

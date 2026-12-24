@@ -1475,6 +1475,29 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
 #endif
 }
 
+TEST_CASE("stop() ends the idle wait at once", "[p4-cch-007][threads]") {
+    // The worker sleeps up to 10 ms (a 15.6 ms tick on Windows) between two looks. A stop() that waited
+    // for the end of that sleep would take half of it on average, once per instance of a session.
+    constexpr int kStops = 41;
+    std::mt19937 rng(20'070'009u);
+    InstanceRenderThread thread; // one object: what ends the wait has to work again after each start()
+    std::vector<double> took;
+    for (int i = 0; i < kStops; ++i) {
+        TestClient client;
+        REQUIRE(thread.start(client));
+        REQUIRE(waitUntil([&] { return client.calls.load() >= 2; })); // it waits between two calls by now
+        std::this_thread::sleep_for(std::chrono::microseconds(rng() % 15000)); // any phase of the wait
+        const std::uint64_t looked = client.calls.load();
+        const auto before = Clock::now();
+        thread.stop(client);
+        took.push_back(std::chrono::duration<double, std::milli>(Clock::now() - before).count());
+        REQUIRE(client.calls.load() <= looked + 1);
+    }
+    std::sort(took.begin(), took.end());
+    INFO("median stop " << took[took.size() / 2] << " ms, longest " << took.back() << " ms");
+    CHECK(took[took.size() / 2] < 2.5); // the median: a loaded machine may preempt either thread now and then
+}
+
 TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
     constexpr int kAttempts = 5;          // noise only adds CPU time: the best window counts
