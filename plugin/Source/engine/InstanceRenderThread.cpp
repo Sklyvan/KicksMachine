@@ -12,6 +12,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION // headers before the Windows 10 1803 SDK
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 #elif defined(__APPLE__)
 #include <sys/event.h>
 #include <unistd.h>
@@ -44,6 +47,7 @@ void closeQueue(int& queue) noexcept {
 InstanceRenderThread::~InstanceRenderThread() {
     if (client_ != nullptr) stop(*client_);
 #if defined(_WIN32)
+    if (waitTimer_ != nullptr) CloseHandle(waitTimer_);
     if (stopEvent_ != nullptr) CloseHandle(stopEvent_);
 #endif
 }
@@ -55,6 +59,9 @@ bool InstanceRenderThread::start(RenderClient& client) noexcept {
 #if defined(_WIN32)
     if (stopEvent_ == nullptr) stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr); // manual reset
     if (stopEvent_ == nullptr || !ResetEvent(stopEvent_)) return false;
+    if (waitTimer_ == nullptr) // resets itself when it ends a wait
+        waitTimer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                            TIMER_MODIFY_STATE | SYNCHRONIZE);
 #elif defined(__APPLE__)
     queue_ = openQueue();
 #endif
@@ -88,13 +95,16 @@ void InstanceRenderThread::run(RenderClient& client) noexcept {
     RenderHandoff& handoff = client.handoff();
     CachedRender* held = nullptr; // a finished render, until the queue has room for it
 
-    for (bool busy = true; !stopRequested(!busy);) {
-        busy = handoff.freeRetired() > 0;
+    WaitPace pace;
+    while (!stop_.load(std::memory_order_acquire)) {
+        bool busy = handoff.freeRetired() > 0;
         if (held == nullptr) held = client.renderNext();
         if (held != nullptr) {
+            pace.work();
             busy = handoff.tryDeliver(held); // no room: wait, only the audio thread can make some
             if (busy) held = nullptr;
         }
+        if (!busy) waitForStop(pace.nextIsPunctual());
     }
 
     // Teardown touches what the audio thread owns (the cache, the retired list, its ends of the queues).
@@ -105,11 +115,6 @@ void InstanceRenderThread::run(RenderClient& client) noexcept {
     handoff.releaseAll(client.cache());
 }
 
-bool InstanceRenderThread::stopRequested(bool idle) noexcept {
-    if (idle) waitForStop();
-    return stop_.load(std::memory_order_acquire);
-}
-
 #if defined(_WIN32)
 
 void InstanceRenderThread::requestStop() noexcept {
@@ -117,7 +122,18 @@ void InstanceRenderThread::requestStop() noexcept {
     (void)SetEvent(stopEvent_);
 }
 
-void InstanceRenderThread::waitForStop() noexcept {
+void InstanceRenderThread::waitForStop(bool punctual) noexcept {
+    // A timeout ends at the first clock tick after it, 10 to 25.6 ms from now with the default tick of
+    // 15.6 ms. The timer ends it after 10 to 11 ms, without timeBeginPeriod in the process of the host.
+    if (punctual && waitTimer_ != nullptr) {
+        LARGE_INTEGER due;
+        due.QuadPart = -10'000LL * kIdleWaitMs; // relative, in units of 100 ns
+        if (SetWaitableTimer(waitTimer_, &due, 0, nullptr, nullptr, FALSE)) {
+            const HANDLE ends[] = {stopEvent_, waitTimer_};
+            // Not INFINITE: should the timer never fire, the worker still polls.
+            if (WaitForMultipleObjects(2, ends, FALSE, 4 * kIdleWaitMs) != WAIT_FAILED) return;
+        }
+    }
     // The handle is valid while a worker runs, so this cannot fail; if it did, the loop must not spin.
     if (WaitForSingleObject(stopEvent_, kIdleWaitMs) == WAIT_FAILED) Sleep(kIdleWaitMs);
 }
@@ -140,7 +156,7 @@ void InstanceRenderThread::requestStop() noexcept {
     wake_.notify_one();
 }
 
-void InstanceRenderThread::waitForStop() noexcept {
+void InstanceRenderThread::waitForStop(bool /*punctual*/) noexcept {
 #if defined(__APPLE__)
     // Sets the timer and waits, in one call. NOTE_CRITICAL: "system does minimal timer coalescing". A
     // latency QoS policy would not help: the kernel does not use a stricter one for a background process.

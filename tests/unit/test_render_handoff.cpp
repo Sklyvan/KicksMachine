@@ -26,11 +26,13 @@
 #include "engine/SpscQueue.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -50,6 +52,10 @@
 
 #if defined(__GLIBC__)
 #include <malloc.h>
+#endif
+#if defined(__APPLE__)
+#include <sys/event.h>
+#include <unistd.h>
 #endif
 
 // The guard of the use-after-push case below: page protection and single-step traps. RealtimeSanitizer
@@ -1417,8 +1423,10 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     TestClient client(RenderCache::kDefaultCapBytes, 1, 4);
     std::atomic<int> wanted{0};
     std::atomic<Clock::rep> finishedAt{0};
-    std::uint64_t sequence = 0; // worker only
+    std::atomic<Clock::rep> askedAt{0}; // first call since the test set it to 0
+    std::uint64_t sequence = 0;         // worker only
     client.job = [&]() -> CachedRender* {
+        if (askedAt.load() == 0) askedAt.store(Clock::now().time_since_epoch().count());
         if (wanted.load() <= 0) return nullptr;
         wanted.fetch_sub(1);
         CachedRender* entry = makeEntry(14, sequence++, 64);
@@ -1440,22 +1448,29 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
 
     std::mt19937 rng(20'070'006u);
     std::vector<double> delivery;
+    std::vector<double> pickup; // from the request to the end of the job that took it
     for (int i = 0; i < kSamples; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(rng() % 15)); // any phase of the idle wait
+        const auto requested = Clock::now();
         wanted.store(1);
         REQUIRE(waitUntil(drainOne));
-        delivery.push_back(millisecondsSince(Clock::time_point(Clock::duration(finishedAt.load()))));
+        const Clock::time_point finished{Clock::duration(finishedAt.load())};
+        delivery.push_back(millisecondsSince(finished));
+        pickup.push_back(std::chrono::duration<double, std::milli>(finished - requested).count());
     }
 
     // A held result: two wanted, one slot. Room appears with the drain of the
     // first one. drain() pops until the queue is empty, so when the worker retries
     // between two pops one call takes both: the retry took no longer than that call.
-    std::vector<double> retry;
+    // The worker asks for the next job as soon as the held result is delivered, and not before: that call
+    // splits the time into the wait of the worker and the time until this thread sees the result.
+    std::vector<double> retry, retryWorker;
     int atOnce = 0;
     for (int i = 0; i < kSamples; ++i) {
         const std::uint64_t before = client.calls.load();
         wanted.store(2);
         REQUIRE(waitUntil([&] { return wanted.load() == 0 && client.calls.load() > before; }));
+        askedAt.store(0); // the second result is held: no call until it is delivered
         std::this_thread::sleep_for(std::chrono::milliseconds(5 + rng() % 15));
         auto room = Clock::now();
         const std::size_t taken = client.handoff().drain(client.cache());
@@ -1467,6 +1482,9 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
             ++atOnce;
         }
         retry.push_back(millisecondsSince(room));
+        REQUIRE(waitUntil([&] { return askedAt.load() != 0; }));
+        const Clock::time_point asked{Clock::duration(askedAt.load())};
+        retryWorker.push_back(std::max(0.0, std::chrono::duration<double, std::milli>(asked - room).count()));
         REQUIRE(client.handoff().drain(client.cache()) == 0u); // two per round, no more
     }
     thread.stop(client);
@@ -1474,6 +1492,12 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     // The median of 21: a loaded runner may preempt either thread now and then,
     // while a worker that sleeps too long between callback and delivery shifts
     // every sample.
+    const auto worst = [](const std::vector<double>& v) { return *std::max_element(v.begin(), v.end()); };
+    std::cout << "KM_READING pickup_median " << median(pickup) << " ms none"
+              << "\nKM_READING pickup_worst " << worst(pickup) << " ms none"
+              << "\nKM_READING retry_median " << median(retry) << " ms max 25"
+              << "\nKM_READING retry_worker_median " << median(retryWorker) << " ms none"
+              << "\nKM_READING retry_worker_worst " << worst(retryWorker) << " ms none" << std::endl;
     INFO("median delivery " << median(delivery) << " ms, median retry " << median(retry) << " ms, both at once "
                            << atOnce << " times");
     CHECK(median(delivery) <= 25.0);
@@ -1486,17 +1510,111 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
 #endif
 }
 
+TEST_CASE("the punctual waits start with work and end after it", "[p4-cch-007]") {
+    using km::engine::WaitPace;
+    WaitPace pace;
+    for (int i = 0; i < 1000; ++i) REQUIRE_FALSE(pace.nextIsPunctual()); // never asked for anything
+    const auto punctualRun = [&pace] {
+        int n = 0;
+        while (n < 10'000 && pace.nextIsPunctual()) ++n;
+        return n;
+    };
+    pace.work();
+    CHECK(punctualRun() == WaitPace::kPunctualWaits);
+    CHECK(WaitPace::kPunctualWaits * InstanceRenderThread::kIdleWaitMs == 1200); // about a second (D-420)
+    for (int i = 0; i < 1000; ++i) REQUIRE_FALSE(pace.nextIsPunctual()); // it does not come back by itself
+
+    for (int second = 0; second < 5; ++second) { // requests a second apart: 100 waits between two
+        pace.work();
+        for (int i = 0; i < 100; ++i) REQUIRE(pace.nextIsPunctual());
+    }
+    CHECK(punctualRun() == WaitPace::kPunctualWaits - 100); // starts again with each work, does not add up
+}
+
+TEST_CASE("requests a second apart keep the worker on time, a pause lets it go", "[p4-cch-007][perf]") {
+    TestClient client;
+    std::atomic<int> wanted{0};
+    std::vector<Clock::time_point> looks; // worker only, read after stop()
+    std::uint64_t sequence = 0;           // worker only
+    looks.reserve(10'000);
+    client.job = [&]() -> CachedRender* {
+        looks.push_back(Clock::now());
+        if (wanted.load() <= 0) return nullptr;
+        wanted.fetch_sub(1);
+        return makeEntry(15, sequence++, 64);
+    };
+    std::atomic<bool> run{true};
+    std::vector<Clock::time_point> plain; // a thread that only sleeps: what the system makes of 10 ms
+    plain.reserve(10'000);
+    std::thread sleeper([&] {
+        while (run.load()) {
+            plain.push_back(Clock::now());
+            std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs));
+        }
+    });
+    InstanceRenderThread thread;
+    const bool started = thread.start(client);
+    constexpr int kRequests = 3;
+    std::vector<Clock::time_point> asked;
+    std::size_t taken = 0;
+    for (int i = 0; i < kRequests; ++i) {
+        asked.push_back(Clock::now());
+        wanted.fetch_add(1);
+        std::this_thread::sleep_for(1000ms);
+        taken += client.handoff().drain(client.cache());
+    }
+    std::this_thread::sleep_for(2500ms);
+    const auto end = Clock::now();
+    thread.stop(client);
+    run.store(false);
+    sleeper.join();
+    REQUIRE(started);
+    CHECK(taken == static_cast<std::size_t>(kRequests));
+
+    // The median gap: a loaded machine ends some waits late.
+    const auto medianGap = [](const std::vector<Clock::time_point>& at, Clock::time_point from, Clock::time_point to) {
+        std::vector<double> gaps;
+        for (std::size_t i = 1; i < at.size(); ++i)
+            if (at[i - 1] >= from && at[i] <= to)
+                gaps.push_back(std::chrono::duration<double, std::milli>(at[i] - at[i - 1]).count());
+        std::sort(gaps.begin(), gaps.end());
+        return gaps.size() < 3 ? 1000.0 : gaps[gaps.size() / 2]; // macOS ends a plain sleep up to 100 ms late
+    };
+    // The late half of each second: a worker whose short waits end too soon shows there.
+    for (int i = 0; i < kRequests; ++i) {
+        const auto t = asked[static_cast<std::size_t>(i)];
+        const double gap = medianGap(looks, t + 500ms, t + 1000ms);
+#if defined(__APPLE__)
+        // Every wait of the worker is punctual there, whatever WaitPace says: 11.8 ms on average in CI.
+        std::cout << "KM_READING active_gap_" << i << ' ' << gap << " ms none" << std::endl;
+#else
+        std::cout << "KM_READING active_gap_" << i << ' ' << gap << " ms max 12.5" << std::endl;
+        CHECK(gap <= 12.5); // 15.6 with waits that end at a clock tick
+#endif
+    }
+    const double idle = medianGap(looks, end - 700ms, end);
+    const double sleep = medianGap(plain, end - 700ms, end);
+    std::cout << "KM_READING quiet_gap " << idle << " ms none\nKM_READING quiet_sleeper_gap " << sleep << " ms none"
+              << std::endl;
+#if defined(_WIN32)
+    // The punctual waits are over: the worker waits as a sleep does. Shows only where the clock ticks slowly.
+    if (sleep >= 14.0) CHECK(idle >= 14.0);
+#endif
+}
+
 TEST_CASE("stop() ends the idle wait at once", "[p4-cch-007][threads]") {
-    // The worker sleeps up to 10 ms (a 15.6 ms tick on Windows) between two looks. A stop() that waited
+    // The worker sleeps up to 10 ms (up to 25.6 ms on Windows) between two looks. A stop() that waited
     // for the end of that sleep would take half of it on average, once per instance of a session.
     constexpr int kStops = 41;
     std::mt19937 rng(20'070'009u);
     InstanceRenderThread thread; // one object: what ends the wait has to work again after each start()
+    const bool afterWork = GENERATE(false, true); // true: the punctual waits (WaitPace)
     std::vector<double> took;
     for (int i = 0; i < kStops; ++i) {
         TestClient client;
+        client.produceNumbered(16, 64, afterWork ? 1 : 0);
         REQUIRE(thread.start(client));
-        REQUIRE(waitUntil([&] { return client.calls.load() >= 2; })); // it waits between two calls by now
+        REQUIRE(waitUntil([&] { return client.calls.load() >= 3; })); // it waits between two calls by now
         std::this_thread::sleep_for(std::chrono::microseconds(rng() % 15000)); // any phase of the wait
         const std::uint64_t looked = client.calls.load();
         const auto before = Clock::now();
@@ -1505,94 +1623,155 @@ TEST_CASE("stop() ends the idle wait at once", "[p4-cch-007][threads]") {
         REQUIRE(client.calls.load() <= looked + 1 + static_cast<std::uint64_t>(took.back() / 10.0));
     }
     std::sort(took.begin(), took.end());
-    INFO("median stop " << took[took.size() / 2] << " ms, longest " << took.back() << " ms");
+    INFO("after work: " << afterWork << ", median stop " << took[took.size() / 2] << " ms, longest " << took.back() << " ms");
     CHECK(took[took.size() / 2] < 2.5); // the median: a loaded machine may preempt either thread now and then
 }
 
-TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
-    constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
-    constexpr int kAttempts = 5;          // noise only adds CPU time: the best window counts
-    (void)km::bench::threadCpuMs();       // calibrates once (Windows) on this thread, not on the worker
+namespace {
 
-    // One idle thread's CPU readings, written by it and read after it was joined.
-    struct Window {
-        double firstCpu = 0.0, lastCpu = 0.0;
-        Clock::time_point firstWall{}, lastWall{};
-        std::uint64_t calls = 0;
-        double longestGapMs = 0.0; // between two calls
-        double wallMs() const { return std::chrono::duration<double, std::milli>(lastWall - firstWall).count(); }
-        double share() const { return (lastCpu - firstCpu) / wallMs(); }
+/// One idle thread's CPU readings, written by it and read after it was joined.
+struct IdleWindow {
+    double firstCpu = 0.0, lastCpu = 0.0;
+    Clock::time_point firstWall{}, lastWall{};
+    std::uint64_t calls = 0;
+    double longestGapMs = 0.0; // between two calls
+    double wallMs() const { return std::chrono::duration<double, std::milli>(lastWall - firstWall).count(); }
+    double share() const { return (lastCpu - firstCpu) / wallMs(); }
+    double wakeUs() const { return calls > 1 ? (lastCpu - firstCpu) * 1000.0 / static_cast<double>(calls - 1) : 0.0; }
+};
+struct IdlePair {
+    IdleWindow worker, control;
+};
+
+/// Waits kIdleWaitMs and does nothing else, as cheaply as the system can and as punctually as it lets the
+/// worker (D-459): macOS ends a plain sleep of a background process up to 100 ms late, but not a critical
+/// kqueue timer, and that is what the worker waits on there. On Windows an
+/// idle worker's waits end at a clock tick, as a plain sleep does.
+class BareWait {
+public:
+#if defined(__APPLE__)
+    BareWait() { REQUIRE(queue_ >= 0); }
+    ~BareWait() { close(queue_); }
+    BareWait(const BareWait&) = delete;
+    BareWait& operator=(const BareWait&) = delete;
+    void operator()() {
+        struct kevent timer, ended;
+        EV_SET(&timer, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, InstanceRenderThread::kIdleWaitMs, nullptr);
+        if (kevent(queue_, &timer, 1, &ended, 1, nullptr) == 1 && (ended.flags & EV_ERROR) == 0) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs)); // shows as a late wake
+    }
+
+private:
+    int queue_ = kqueue();
+#else
+    void operator()() { std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs)); }
+#endif
+};
+
+/// Two seconds of an idle worker next to a control thread that only waits and makes the same readings.
+/// `extraCpuMs`: CPU time the worker burns at every wake (0: none).
+IdlePair measureIdle(double extraCpuMs) {
+    std::atomic<bool> window{false};
+    std::atomic<bool> run{true};
+    const auto record = [&window](TestClient& client, IdleWindow& w, double burnMs) {
+        client.job = [&window, &w, burnMs]() -> CachedRender* {
+            if (window.load()) {
+                const auto now = Clock::now();
+                if (w.calls > 0)
+                    w.longestGapMs =
+                        std::max(w.longestGapMs, std::chrono::duration<double, std::milli>(now - w.lastWall).count());
+                w.lastCpu = km::bench::threadCpuMs();
+                w.lastWall = now;
+                if (w.calls++ == 0) {
+                    w.firstCpu = w.lastCpu;
+                    w.firstWall = w.lastWall;
+                }
+                while (burnMs > 0.0 && km::bench::threadCpuMs() - w.lastCpu < burnMs) {}
+            }
+            return nullptr;
+        };
     };
+    IdlePair pair;
+    TestClient client;
+    TestClient sleeper;
+    record(client, pair.worker, extraCpuMs);
+    record(sleeper, pair.control, 0.0);
 
-    // Waking from a 10 ms sleep costs CPU time whoever does it (about 25 us, 0.2 percent of a core, on some
-    // virtual machines). So a control thread does nothing but sleep kIdleWaitMs and make the same readings.
-    // Where it stays under the limit the worker must too (the contract's figure); elsewhere the worker may
-    // cost at most that figure more than the control.
+    BareWait bareWait;
+    InstanceRenderThread thread;
+    REQUIRE(thread.start(client));
+    std::thread sleeperThread([&] {
+        while (run.load()) {
+            (void)sleeper.renderNext();
+            bareWait();
+        }
+    });
+    std::this_thread::sleep_for(200ms); // past the start-up cost
+    window.store(true);
+    std::this_thread::sleep_for(2050ms);
+    thread.stop(client);
+    run.store(false);
+    sleeperThread.join();
+#if defined(_WIN32)
+    CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+    return pair;
+}
+
+/// The control only measures what a wake costs if it wakes as often as the worker. One that wakes n percent
+/// less often reads n percent too low, which is only harder on the worker; judgedShare() takes the other
+/// direction out. One wake that the system ends 100 ms late (5 percent) does not waste the attempt.
+bool wakeEquallyOften(const IdlePair& pair) {
+    const auto w = static_cast<double>(pair.worker.calls), c = static_cast<double>(pair.control.calls);
+    return std::abs(w - c) <= 0.1 * std::max(w, c);
+}
+
+constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
+
+/// Waking from a 10 ms sleep costs CPU time whoever does it (about 25 us, 0.2 percent of a core, on some
+/// virtual machines). Where the control stays under the limit the worker must too (the contract's figure);
+/// elsewhere the worker may cost at most that figure more than the control. A control that woke more often is
+/// scaled down to the worker's rate, or it would pay for wakes the worker never made; it is never scaled up.
+double judgedShare(const IdlePair& pair) {
+    const auto rate = [](const IdleWindow& w) { return static_cast<double>(w.calls - 1) / w.wallMs(); };
+    const double scale = pair.worker.calls > 1 && pair.control.calls > 1
+                             ? std::min(1.0, rate(pair.worker) / rate(pair.control))
+                             : 0.0;
+    const double control = pair.control.share() * scale;
+    return control < kIdleShare ? pair.worker.share() : pair.worker.share() - control;
+}
+
+} // namespace
+
+TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
+    constexpr int kAttempts = 5;    // noise mostly adds CPU time: the best window counts
+    (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread, not on the worker
+
     double best = 1.0;
-    double bestWorker = 0.0, bestControl = 0.0; // of the attempt that decides
-    std::uint64_t bestCalls = 0;
+    int compared = 0; // attempts whose control is like for like; the others decide nothing
+    IdlePair shown;   // the attempt that decides, or the last one
     std::vector<std::string> readings; // one per attempt, printed after the summary line
     for (int attempt = 0; attempt < kAttempts && !(best < kIdleShare); ++attempt) {
-        std::atomic<bool> window{false};
-        std::atomic<bool> run{true};
-        const auto record = [&window](TestClient& client, Window& w) {
-            client.job = [&window, &w]() -> CachedRender* {
-                if (window.load()) {
-                    const auto now = Clock::now();
-                    if (w.calls > 0)
-                        w.longestGapMs = std::max(
-                            w.longestGapMs, std::chrono::duration<double, std::milli>(now - w.lastWall).count());
-                    w.lastCpu = km::bench::threadCpuMs();
-                    w.lastWall = now;
-                    if (w.calls++ == 0) {
-                        w.firstCpu = w.lastCpu;
-                        w.firstWall = w.lastWall;
-                    }
-                }
-                return nullptr;
-            };
-        };
-        Window worker, control;
-        TestClient client;
-        TestClient sleeper;
-        record(client, worker);
-        record(sleeper, control);
-
-        InstanceRenderThread thread;
-        REQUIRE(thread.start(client));
-        std::thread sleeperThread([&] {
-            while (run.load()) {
-                (void)sleeper.renderNext();
-                std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs));
-            }
-        });
-        std::this_thread::sleep_for(200ms); // past the start-up cost
-        window.store(true);
-        std::this_thread::sleep_for(2050ms);
-        thread.stop(client);
-        run.store(false);
-        sleeperThread.join();
-#if defined(_WIN32)
-        CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
-#endif
+        const IdlePair pair = measureIdle(0.0);
+        const auto& [worker, control] = pair;
+        const bool alike = wakeEquallyOften(pair);
         // The control tells a slow worker from a system that ends every timed wait late (D-457).
-        INFO("calls " << worker.calls << ", window " << worker.wallMs() << " ms, longest gap " << worker.longestGapMs
-                      << " ms; bare 10 ms sleeper: calls " << control.calls << ", window " << control.wallMs()
-                      << " ms, longest gap " << control.longestGapMs << " ms");
-        REQUIRE(worker.wallMs() >= 1900.0); // it still polls after two idle seconds
-        REQUIRE(worker.calls >= 40u);
-        REQUIRE(control.wallMs() >= 1900.0);
-        const double allowedExtra = control.share() < kIdleShare ? worker.share() : worker.share() - control.share();
         std::ostringstream reading;
-        reading << "idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls
-                << " calls), bare 10 ms sleeper " << control.share() * 100.0 << " percent";
+        reading << "idle worker " << worker.share() * 100.0 << " percent of a core (" << worker.calls << " calls in "
+                << worker.wallMs() << " ms, " << worker.wakeUs() << " us per wake, longest gap " << worker.longestGapMs
+                << " ms), bare 10 ms wait " << control.share() * 100.0 << " percent (" << control.calls << " calls, "
+                << control.wakeUs() << " us per wake, longest gap " << control.longestGapMs << " ms)" << (alike ? "" : ", not compared");
         readings.push_back(reading.str());
-        if (allowedExtra < best) {
-            bestWorker = worker.share();
-            bestControl = control.share();
-            bestCalls = worker.calls;
+        const double judged = judgedShare(pair);
+        if (compared == 0 || (alike && judged < best)) shown = pair;
+        if (alike) {
+            ++compared;
+            best = std::min(best, judged);
         }
-        best = std::min(best, allowedExtra);
+        if (!(worker.wallMs() >= 1900.0 && worker.calls >= 40u && control.wallMs() >= 1900.0)) {
+            shown = pair;
+            break; // reported below, after the readings
+        }
     }
     // For the CI job log (scripts/print_readings.py): name, value, unit, limit, one reading per line. Straight
     // to stdout and first: ctest may keep only the first 1024 bytes of a passing test's output, and a WARN
@@ -1600,12 +1779,66 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     const char* const reportOnly = km::test::allocCounterActive() ? "" : " (report only)";
     std::cout << "KM_READING idle_extra_best " << best * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
               << "\nKM_READING idle_attempts " << readings.size() << " attempts max " << kAttempts
-              << "\nKM_READING idle_sleeper " << bestControl * 100.0 << " percent none"
-              << "\nKM_READING idle_worker " << bestWorker * 100.0 << " percent none"
-              << "\nKM_READING idle_calls " << bestCalls << " calls min 40" << std::endl;
+              << "\nKM_READING idle_compared " << compared << " attempts min 1"
+              << "\nKM_READING idle_sleeper " << shown.control.share() * 100.0 << " percent none"
+              << "\nKM_READING idle_worker " << shown.worker.share() * 100.0 << " percent none"
+              << "\nKM_READING idle_calls " << shown.worker.calls << " calls min 40"
+              << "\nKM_READING idle_sleeper_calls " << shown.control.calls << " calls none"
+              << "\nKM_READING idle_wake " << shown.worker.wakeUs() << " us none"
+              << "\nKM_READING idle_sleeper_wake " << shown.control.wakeUs() << " us none"
+              << "\nKM_READING idle_gap " << shown.worker.longestGapMs << " ms none"
+              << "\nKM_READING idle_sleeper_gap " << shown.control.longestGapMs << " ms none" << std::endl;
     for (const std::string& reading : readings) WARN(reading);
+    REQUIRE(shown.worker.wallMs() >= 1900.0); // it still polls after two idle seconds
+    REQUIRE(shown.worker.calls >= 40u);
+    REQUIRE(shown.control.wallMs() >= 1900.0);
     // Hard in plain builds, report only under sanitizers (they run slow), as the other timing gates.
-    if (km::test::allocCounterActive()) CHECK(best < kIdleShare);
+    if (km::test::allocCounterActive()) {
+        CHECK(compared > 0);
+        CHECK(best < kIdleShare);
+    }
+}
+
+TEST_CASE("the idle check sees a costly wake and a control that wakes at another rate", "[p4-cch-007][perf]") {
+    (void)km::bench::threadCpuMs();
+    // 20 us more per wake: 0.13 percent of a core on Windows' 15.6 ms tick, 0.2 elsewhere.
+    double judged = 0.0;
+    bool alike = false;
+    for (int attempt = 0; attempt < 5 && !alike; ++attempt) {
+        const IdlePair pair = measureIdle(0.020);
+        alike = wakeEquallyOften(pair);
+        judged = judgedShare(pair);
+    }
+    std::cout << "KM_READING idle_planted_extra " << judged * 100.0 << " percent none" << std::endl;
+    if (km::test::allocCounterActive()) {
+        CHECK(alike);
+        CHECK(judged >= kIdleShare);
+    }
+    // The counts of the macOS runs: 174 calls against a sleeper's 36, and a worker that is late itself.
+    IdlePair late;
+    late.worker.calls = 174;
+    late.control.calls = 36;
+    CHECK_FALSE(wakeEquallyOften(late));
+    std::swap(late.worker.calls, late.control.calls);
+    CHECK_FALSE(wakeEquallyOften(late));
+    late.worker.calls = late.control.calls - 10;
+    CHECK(wakeEquallyOften(late));
+
+    // 28.5 us per wake against 20: 0.065 percent too much at 157 calls in two seconds. A control that woke
+    // 174 times must not hide it; one that woke less often may only make it look worse.
+    const auto made = [](std::uint64_t calls, double wakeUs) {
+        IdleWindow w;
+        w.calls = calls;
+        w.lastWall = w.firstWall + 2000ms;
+        w.lastCpu = static_cast<double>(calls - 1) * wakeUs / 1000.0;
+        return w;
+    };
+    for (const std::uint64_t controlCalls : {174u, 157u, 145u}) {
+        const IdlePair pair{made(157, 28.5), made(controlCalls, 20.0)};
+        INFO("control calls " << controlCalls);
+        CHECK(wakeEquallyOften(pair));
+        CHECK(judgedShare(pair) > 0.00066);
+    }
 }
 
 TEST_CASE("a worker holding a result does not spin", "[p4-cch-007][perf]") {

@@ -232,7 +232,9 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 ## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
 - **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
 - **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
-- **Where to read it:** the case prints five `KM_READING` lines, and CI shows them in the step "Measured readings" of each build job (`scripts/print_readings.py`), Windows included.
+- **Where to read it:** the case prints `KM_READING` lines, and CI shows them in the step "Measured readings" of each build job (`scripts/print_readings.py`), Windows included.
+- **Windows CI (2026-12-24), not passed:** 0.034, 0.071, 0.085, 0.038 and 0.038 percent in five runs, over 0.05 in two of them, at 64 wakes a second. D-420 as amended leaves that as it is; the ways out with figures are in D-459. Read it on the reference machine, and also inside the host: `ctest` runs with the default clock tick, and a host that asked for a faster one makes the idle worker wake about 95 times a second.
+- **macOS CI (2026-12-24), not passed:** 0.148 and 0.163 percent at 156 and 168 calls in two seconds (runs 51490094712, 51501800002); a bare wait on the same timer costs as much. Next levers: one periodic timer that stays instead of one per wait, and one worker for all instances (P4-CCH-008).
 - **Fallback if it is over:** a longer wait after several idle passes (planner decision), or the shared pool (P4-CCH-008).
 - **Also open there:** the p99 of `RenderCache::find` (budget 0.5 us, D-491) and the p99 of `RenderCache::insert` with one eviction (budget 2 us). Both were only measured as medians on a cloud VM (0.28 and 0.17 us).
 
@@ -402,12 +404,6 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Also refused, and rightly in general:** `-p no:` behind pytest, because it can switch off any plugin. That includes the harmless `cacheprovider`: leave the option out.
 - **Until it is fixed:** write the output of ctest to a file and read that in a second command.
 - **Close when:** the pattern stops at a pipe or the end of the command, and `test_policy_hook.py` still refuses every real skip flag. The hook is unchanged so far.
-
-## OPEN CI: the Ubuntu kicklab job crashed once inside librosa (seen on PR 92)
-- **Seen:** 20 failures, 18 of them segmentation faults, all in librosa's `localmin` through a numba gufunc, again in every new pytest worker. A rerun on a fresh machine passed.
-- **Guess, not proven:** parallel workers damaged numba's cache on disk.
-- **Candidate fix:** fill the cache once before pytest-xdist starts, or give each worker its own `NUMBA_CACHE_DIR`.
-- **Close when:** the cause is shown, or one of the two is in and the crash has not come back.
 
 ## OPEN P4-ENG-002 live against reference is over the stop rule, so nothing is frozen
 Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BPM. Worst note of F1, A1, C2 and G2 (`uptempo` also D2, F#2 and A#2, where it is played). LSD in dB per time region, worst STFT size, with the subsonic stage on both sides (D-549). Limits: cap 1.0, stop rule 0.8; clean peak 0.01, stop rule 0.008.
