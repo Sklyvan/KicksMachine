@@ -516,6 +516,29 @@ TEST_CASE("the hollow: the mids fall against the sub and come back", "[p4-eng-00
 
 // ------------------------------------------------------------------------------------- row 3
 
+TEST_CASE("four beats last four beats at 100 BPM, over two seconds", "[p4-eng-003][lanes]") {
+    ParamValues v = carrier(Layer::Tail);
+    v.set(pid::kVoiceLengthSec, 2.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpDecay), 3000.0f);
+    setLane(v, 0, level(Layer::Tail), -0.2f, 0.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}});
+    setBeats(v, 0, 4.0f);
+    auto energyAt = [](const std::vector<float>& x, double seconds) {
+        double e = 0.0;
+        for (auto i = static_cast<std::size_t>(seconds * kSr), end = i + 480; i < end; ++i) e += static_cast<double>(x[i]) * static_cast<double>(x[i]);
+        return e;
+    };
+    auto play = [](const ParamValues& p) {
+        const auto voice = makeVoice(p, RenderQuality::Live, kNote, 127, 100.0, kSr);
+        std::vector<float> x(static_cast<std::size_t>(1.5 * kSr));
+        voice->process(x.data(), x.size());
+        return x;
+    };
+    const auto moved = play(v), still = play(lanesOff(v));
+    auto db = [&](double seconds) { return 10.0 * std::log10(energyAt(moved, seconds) / energyAt(still, seconds)); };
+    CHECK(std::abs(db(1.18)) < 0.05); // the jump is at 1.2 s
+    CHECK(std::abs(db(1.21) - expectedDb(v.quantised(), level(Layer::Tail), 1.21, 100.0)) < 0.05);
+}
+
 TEST_CASE("beat-synced breakpoints land within a sample at 100 and 260 BPM", "[p4-eng-003][lanes]") {
     // Two points at one time make a jump, and noise shows the first sample behind it.
     ParamValues v = carrier(Layer::Noise);
@@ -658,6 +681,31 @@ TEST_CASE("the graph description is judged at the largest value a lane reaches",
         CHECK(std::abs(moved.outputBound() - fixed.outputBound()) <= 1e-5 * fixed.outputBound());
     }
     CHECK(rejected > 20); // the rounds do reach the layout rule
+}
+
+TEST_CASE("a lane that lifts the punch lifts the bound of its hits", "[p4-eng-003][lanes][walk]") {
+    // Three hits as loud as the punch, all at +12 dB: four times that level can reach the chain.
+    ParamValues v = carrier(Layer::Punch, 0.0f);
+    v.set(pid::retrig(pid::RetrigSlot::Enabled), 1.0f);
+    v.set(pid::retrig(pid::RetrigSlot::Count), 3.0f);
+    v.set(pid::retrig(pid::RetrigSlot::Level), 0.0f);
+    v.set(pid::bell(0, pid::BellSlot::Enabled), 1.0f);
+    v.set(pid::bell(0, pid::BellSlot::Route), static_cast<float>(Route::Punch));
+    v.set(pid::bell(0, pid::BellSlot::Gain), 0.0f);
+    auto bound = [](const ParamValues& q) {
+        LayerGraph graph;
+        graph.prepare(kSr, 32, RenderQuality::Live);
+        graph.configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 40);
+        return graph.outputBound();
+    };
+    const double still = bound(v.quantised());
+    CHECK(still >= 4.0);
+    setLane(v, 0, level(Layer::Punch), 1.0f, 500.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}});
+    const double top = static_cast<double>(ParamRegistry::instance().find(level(Layer::Punch))->max);
+    REQUIRE(top > 0.0);
+    CHECK(bound(v.quantised()) >= 0.999 * still * std::pow(10.0, top / 20.0));
+    v.set(pid::lane(0, LaneSlot::Depth), -1.0f); // only downwards: nothing changes
+    CHECK(bound(v.quantised()) == still);
 }
 
 TEST_CASE("a lane that lifts a level switches the clippers behind it to 8x", "[p4-eng-003][lanes][walk]") {
