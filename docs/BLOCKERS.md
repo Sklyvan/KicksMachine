@@ -399,6 +399,7 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 ## OPEN The policy hook takes a grep behind ctest for a skip flag
 - **Seen:** a full test run whose output went through `grep -E` on the same line was refused with "test-skip flags are forbidden". No test was left out.
 - **Cause:** `SKIP_FLAGS` in `.claude/hooks/policy.py` (line 205) takes any " -E " after "ctest" on a line for ctest's own exclude flag.
+- **Also refused, and rightly in general:** `-p no:` behind pytest, because it can switch off any plugin. That includes the harmless `cacheprovider`: leave the option out.
 - **Until it is fixed:** write the output of ctest to a file and read that in a second command.
 - **Close when:** the pattern stops at a pipe or the end of the command, and `test_policy_hook.py` still refuses every real skip flag. The hook is unchanged so far.
 
