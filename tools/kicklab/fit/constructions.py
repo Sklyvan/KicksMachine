@@ -8,7 +8,8 @@ Two facts of the engine shape these (D-560):
 * At one position the engine runs shapers, then bells, then effects. So stage ``k`` sits at position
   ``k + 1`` with its bell and its splitter, and position 0 is before the first shaper.
 
-Automation lanes, multiband, transient, formant, vocoder, notch and band-pass bells, shaper bias and
+Level lanes on the output gains come in after a first search without them (:func:`add_lanes`, D-579);
+other lane targets, multiband, transient, formant, vocoder, notch and band-pass bells, shaper bias and
 shape and the reverb's size, mod and damping are not used: the engine does not render them yet.
 """
 
@@ -70,10 +71,15 @@ class Construction:
     name: str
     fixed: dict[str, object]
     params: list[Param]
+    lane_targets: tuple[str, ...] = ()  # shapers whose output gain gets a lane, the crunch's last one first
+    ordered: tuple[tuple[str, ...], ...] = ()  # keys whose values are sorted: the times of a lane
 
     def values(self, moved: dict[str, float]) -> dict[str, object]:
         """All parameter values: fixed, then start values, then the moved ones."""
-        return {**self.fixed, **{p.key: moved.get(p.key, p.start) for p in self.params}}
+        out = {**self.fixed, **{p.key: moved.get(p.key, p.start) for p in self.params}}
+        for keys in self.ordered:
+            out.update(zip(keys, sorted(out[k] for k in keys), strict=True))
+        return out
 
 
 class _Builder:
@@ -227,6 +233,39 @@ def _punch(b: _Builder) -> None:
     )
 
 
+LANE_DEPTH = -0.6  # of the 36 dB range of an output gain: 21.6 dB down at most
+
+
+def add_lanes(c: Construction, schema: dict[str, dict], seconds: float) -> Construction:
+    """The construction with a five-point lane on each of its ``lane_targets``, all without effect at first.
+
+    The lane covers the kick from its start to just before its end. Its first and last point are fixed in
+    time, the others are sorted. Value 0 leaves the level as it is, 1 lowers it by ``LANE_DEPTH``.
+    """
+    fixed, params, ordered = dict(c.fixed), list(c.params), []
+    for n, shaper in enumerate(c.lane_targets, 1):
+        lane = f"lane{n}"
+        fixed.update(
+            {
+                f"{lane}.enabled": True,
+                f"{lane}.target": schema[f"{shaper}.outGain"]["id"],
+                f"{lane}.depth": LANE_DEPTH,
+                f"{lane}.syncMode": "seconds",
+                f"{lane}.lengthMs": round(min(2000.0, 950 * seconds), 1),
+                f"{lane}.points": 5,
+                f"{lane}.p1.time": 0.0,
+                f"{lane}.p5.time": 1.0,
+            }
+        )
+        params += [
+            Param(f"{lane}.p{k}.time", 0.0, 1.0, t, "lane") for k, t in ((2, 0.15), (3, 0.3), (4, 0.6))
+        ]
+        params += [Param(f"{lane}.p{k}.value", 0.0, 1.0, 0.0, "lane") for k in range(1, 6)]
+        params += [Param(f"{lane}.p{k}.tension", -1.0, 1.0, 0.0, "lane") for k in range(1, 5)]
+        ordered.append(tuple(f"{lane}.p{k}.time" for k in (2, 3, 4)))
+    return replace(c, fixed=fixed, params=params, ordered=(*c.ordered, *ordered))
+
+
 def build_all(seconds: float = 0.4) -> list[Construction]:
     """Every starting construction, for a kick of about ``seconds``."""
     out = []
@@ -296,6 +335,7 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
             b.bell("tick", 1, 2000, 4)
         zaag = b.finish()
         zaag.params = [replace(p, start=12.0) if p.key == "busClip.drive" else p for p in zaag.params]
+        zaag.lane_targets = ("shpC", "shpD", "shpA") if octave_up else ("shpC", "shpA")
         out.append(zaag)
 
     b = _Builder("layers_split", seconds)

@@ -3,13 +3,16 @@
 Race: every construction gets a short search in stages (pitch and body, then distortion and EQ, then
 click and noise). The best ones are polished with everything free. Then
 the distortion types and waveforms of the winner are swapped one at a time.
+
+Level lanes come in after the polish, from no effect and with a small step. The race cannot see what they
+would give, so the best construction that can take them is polished as well, wherever it ended.
 """
 
 from __future__ import annotations
 
 import warnings
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cma
 import numpy as np
@@ -18,6 +21,7 @@ from kicklab.fit.constructions import SHAPER_TYPES, SHAPERS, WAVEFORMS, Construc
 from kicklab.fit.space import Param
 
 Evaluate = Callable[[list[dict], str], list[float]]
+AddLanes = Callable[[Construction], Construction]
 
 # group of parameters, focus of the loss, share of the race budget
 STAGES = (("body", "body", 0.35), ("dist", "all", 0.45), ("click", "attack", 0.2))
@@ -32,6 +36,7 @@ class Budget:
     polish: int = 8000  # per finalist
     swap: int = 600  # per promising swap, 0 for none
     finalists: int = 2
+    lanes: int = 3000  # per finalist that can take level lanes
 
 
 @dataclass
@@ -43,6 +48,7 @@ class Fit:
     values: dict[str, object]
     race: dict[str, float] = field(default_factory=dict)
     polished: dict[str, float] = field(default_factory=dict)
+    lanes: dict[str, float] = field(default_factory=dict)  # losses with level lanes
     swaps: list[str] = field(default_factory=list)
     renders: int = 0
 
@@ -110,17 +116,34 @@ def _swaps(construction: Construction) -> list[Construction]:
     if fixed.get("tail.enabled"):
         options.append(("tail.octave", (0, 1, 2)))
     return [
-        Construction(f"{key}={choice}", {**fixed, key: choice}, construction.params)
+        replace(construction, name=f"{key}={choice}", fixed={**fixed, key: choice})
         for key, choices in options
         for choice in choices
         if fixed.get(key, 0) != choice
     ]
 
 
+def _with_lanes(search: _Search, state: _State, add_lanes: AddLanes, budget: int) -> _State:
+    """The polished state with level lanes: first the lanes alone, then everything."""
+    laned = _State(add_lanes(state.construction), state.loss)
+    laned.moved.update(state.moved)
+    lanes = [p for p in laned.construction.params if p.group == "lane"]
+    search.minimise(laned, lanes, "all", 0.1, budget // 2)
+    search.minimise(laned, laned.construction.params, "all", 0.05, budget // 2)
+    return laned
+
+
 def fit(
-    evaluate: Evaluate, constructions: list[Construction], seed: int = 1, budget: Budget | None = None
+    evaluate: Evaluate,
+    constructions: list[Construction],
+    seed: int = 1,
+    budget: Budget | None = None,
+    add_lanes: AddLanes | None = None,
 ) -> Fit:
-    """Search the constructions; ``evaluate(batch, focus)`` returns one loss per parameter set."""
+    """Search the constructions; ``evaluate(batch, focus)`` returns one loss per parameter set.
+
+    ``add_lanes`` returns a construction with its level lanes; ``None`` for an engine without them.
+    """
     budget = budget or Budget()
     search = _Search(evaluate, 1000 * seed)
     states = [
@@ -137,11 +160,19 @@ def fit(
         state.loss, state.moved = best
         race[state.construction.name] = round(state.loss, 4)
 
-    finalists = sorted(states, key=lambda s: s.loss)[: budget.finalists]
-    polished = {}
-    for state in finalists:
+    ranked = sorted(states, key=lambda s: s.loss)
+    finalists = ranked[: budget.finalists]
+    if add_lanes and budget.lanes > 0 and not any(s.construction.lane_targets for s in finalists):
+        finalists += [s for s in ranked if s.construction.lane_targets][:1]
+    polished, lanes = {}, {}
+    for i, state in enumerate(finalists):
         search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
         polished[state.construction.name] = round(state.loss, 4)
+        if add_lanes and budget.lanes > 0 and state.construction.lane_targets:
+            laned = _with_lanes(search, state, add_lanes, budget.lanes)
+            lanes[state.construction.name] = round(laned.loss, 4)
+            if laned.loss < state.loss:
+                finalists[i] = laned
     best_state = min(finalists, key=lambda s: s.loss)
     name = best_state.construction.name
 
@@ -166,4 +197,4 @@ def fit(
             best_state = winner
         search.minimise(best_state, best_state.construction.params, "all", 0.05, budget.polish // 2)
 
-    return Fit(name, best_state.loss, best_state.values(), race, polished, swaps, search.renders)
+    return Fit(name, best_state.loss, best_state.values(), race, polished, lanes, swaps, search.renders)

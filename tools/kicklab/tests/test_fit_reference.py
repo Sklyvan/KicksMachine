@@ -11,6 +11,7 @@ import json
 import logging
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -324,6 +325,79 @@ def test_the_race_keeps_the_construction_that_can_do_it() -> None:
     fit = search.fit(evaluate, [stuck, good], seed=2, budget=budget)
     assert fit.construction == "toy"
     assert set(fit.race) == {"toy", "stuck"}
+
+
+# ---- level lanes (D-579)
+
+
+def _zaag() -> list[constructions.Construction]:
+    return [c for c in constructions.build_all() if c.lane_targets]
+
+
+def test_the_zaag_constructions_name_the_shapers_their_lanes_move() -> None:
+    assert {c.name: c.lane_targets for c in _zaag()} == {
+        "zaag_saw": ("shpC", "shpA"),
+        "zaag_square": ("shpC", "shpA"),
+        "zaag_two_crunches": ("shpC", "shpD", "shpA"),
+    }
+
+
+def test_lanes_start_without_effect_and_stay_in_order(schema, tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    for i, c in enumerate(_zaag()):
+        laned = constructions.add_lanes(c, schema, 0.4)
+        start = laned.values({})
+        assert {k: start[k] for k in c.values({})} == c.values({})
+        moved = laned.values({p.key: p.from_unit(rng.random()) for p in laned.params})
+        for n, shaper in enumerate(c.lane_targets, 1):
+            lane = f"lane{n}"
+            assert start[f"{lane}.enabled"] is True
+            assert start[f"{lane}.target"] == schema[f"{shaper}.outGain"]["id"]
+            assert start[f"{lane}.depth"] < 0
+            assert start[f"{lane}.points"] == 5
+            assert [start[f"{lane}.p{k}.value"] for k in range(1, 6)] == [0.0] * 5
+            times = [moved[f"{lane}.p{k}.time"] for k in range(1, 6)]
+            assert times == sorted(times)
+            assert (times[0], times[-1]) == (0.0, 1.0)
+        for key, value in moved.items():
+            space.check_value(schema, key, value)
+        doc = result.preset_document(moved, schema, name=f"Lanes {i}", style="raw")
+        (tmp_path / f"lanes_{i}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "validate_presets.py"), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout[:2000]
+
+
+def _toy_with_dip(values: dict) -> np.ndarray:
+    t = np.arange(int(0.35 * SR)) / SR
+    dip = np.exp(-(((t - 0.12) / 0.03) ** 2))
+    hiss = np.random.default_rng(0).standard_normal(len(t)) * 0.2
+    return _toy_render(values) + hiss * 10 ** (-24 * values.get("dip", 0.0) * dip / 20)
+
+
+def test_lanes_are_tried_also_when_a_construction_without_them_wins_the_race() -> None:
+    hidden = {"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}
+    ref = ReferenceLoss(_toy_with_dip({**hidden, "dip": 0.7}))
+
+    def evaluate(batch: list[dict], focus: str) -> list[float]:
+        return [ref(_toy_with_dip(v), focus) for v in batch]
+
+    def add(c: constructions.Construction) -> constructions.Construction:
+        return replace(c, params=[*c.params, space.Param("dip", 0, 1, 0, "lane")])
+
+    ready = constructions.Construction("ready", hidden, [space.Param("e", 0, 1, 0.5, g) for g in ("body",)])
+    laned = replace(_toy(), name="laned", lane_targets=("shpA",))
+    budget = search.Budget(race=30, polish=300, swap=0, finalists=1, lanes=300)
+    without = search.fit(evaluate, [ready, laned], seed=1, budget=budget)
+    assert (without.construction, without.lanes) == ("ready", {})
+    fit = search.fit(evaluate, [ready, laned], seed=1, budget=budget, add_lanes=add)
+    assert fit.construction == "laned"
+    assert fit.values["dip"] == pytest.approx(0.7, abs=0.15)
+    assert fit.lanes["laned"] < without.loss
 
 
 # ---- kicks made outside the engine

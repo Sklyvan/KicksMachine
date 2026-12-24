@@ -82,3 +82,22 @@ def test_a_fit_of_the_engines_own_kick_end_to_end(tmp_path: Path) -> None:
     assert report["loss"] < 0.5 * report["loss_at_start"]
     render, _ = sf.read(out / "render.wav")
     assert ReferenceLoss(run.read_reference(source))(render) == pytest.approx(report["loss"], abs=1e-3)
+
+
+@pytest.mark.skipif(
+    engine.find_render_cli() is not None and engine.dsp_version() < engine.LANES_SINCE,
+    reason="this render_cli has no level lanes yet",
+)
+def test_every_lane_of_the_zaag_constructions_is_heard() -> None:
+    schema = space.index_schema(engine.read_schema())
+    with engine.Engine(note=31) as eng:
+        for c in constructions.build_all():
+            if not c.lane_targets:
+                continue
+            laned = constructions.add_lanes(c, schema, 0.4)
+            dips = [{f"lane{n}.p3.value": 0.6} for n in range(1, len(c.lane_targets) + 1)]
+            renders = eng.render([c.values({}), laned.values({}), *(laned.values(d) for d in dips)])
+            np.testing.assert_array_equal(renders[0], renders[1])
+            for n, other in enumerate(renders[2:], 1):
+                size = min(len(other), len(renders[0]))
+                assert np.max(np.abs(other[:size] - renders[0][:size])) > 1e-3, (c.name, n)

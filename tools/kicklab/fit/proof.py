@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -82,7 +83,13 @@ def against_control(reference: np.ndarray, control: np.ndarray, render: np.ndarr
 def scaled(effort: float) -> search.Budget:
     """The default budget times ``effort``."""
     b = search.Budget()
-    return search.Budget(int(b.race * effort), int(b.polish * effort), int(b.swap * effort), b.finalists)
+    return replace(
+        b,
+        race=int(b.race * effort),
+        polish=int(b.polish * effort),
+        swap=int(b.swap * effort),
+        lanes=int(b.lanes * effort),
+    )
 
 
 def run_proof(effort: float = 1.0, only: list[str] | None = None, seed: int = 1) -> Path:

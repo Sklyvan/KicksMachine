@@ -18,7 +18,7 @@ import numpy as np
 from kicklab.audio import load_audio, to_mono
 from kicklab.config import REPO_ROOT
 from kicklab.fit import constructions, result, search, space
-from kicklab.fit.engine import Engine, read_schema
+from kicklab.fit.engine import LANES_SINCE, Engine, dsp_version, read_schema
 from kicklab.fit.loss import MAX_SECONDS, PRE_ROLL, ReferenceLoss, estimate_note, onset
 
 LOG = logging.getLogger("kicklab.fit")
@@ -136,9 +136,15 @@ def fit_signal(
     for c in built:  # the engine ignores unknown keys without a message
         for key, value in c.values({}).items():
             space.check_value(schema, key, value)
+    add_lanes = None
+    if dsp_version() >= LANES_SINCE:
+
+        def add_lanes(c: constructions.Construction) -> constructions.Construction:
+            return constructions.add_lanes(c, schema, loss.seconds)
+
     with Pool(reference, note, bpm, workers or os.cpu_count() or 1, tone) as pool:
         starts = dict(zip([c.name for c in built], pool([c.values({}) for c in built]), strict=True))
-        fit = search.fit(pool, built, seed=seed, budget=budget)
+        fit = search.fit(pool, built, seed=seed, budget=budget, add_lanes=add_lanes)
     # What is reported is what the written preset gives, after rounding.
     values = result.preset_document(fit.values, schema, "Fit", "raw")["params"]
     with Engine(note, bpm) as engine:
@@ -154,6 +160,7 @@ def fit_signal(
         "swaps": fit.swaps,
         "race": fit.race,
         "polished": fit.polished,
+        "lanes": fit.lanes,
         "terms": loss.terms(render),
         "cycle_similarity": {
             "reference": loss.cycle_similarity(reference),

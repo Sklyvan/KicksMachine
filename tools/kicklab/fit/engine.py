@@ -25,6 +25,18 @@ def find_render_cli() -> Path | None:
     return max((p for p in found if p.is_file()), key=lambda p: p.stat().st_mtime, default=None)
 
 
+LANES_SINCE = 8  # the KM_DSP_VERSION with level lanes (P4-ENG-003)
+
+
+def dsp_version() -> int:
+    """``KM_DSP_VERSION`` of the built engine."""
+    cli = find_render_cli()
+    if cli is None:
+        raise RuntimeError("render_cli is not built")
+    run = subprocess.run([str(cli), "--dsp-version"], check=True, capture_output=True, text=True)
+    return int(run.stdout)
+
+
 def read_schema() -> dict:
     """The parameter schema of the built engine."""
     cli = find_render_cli()
