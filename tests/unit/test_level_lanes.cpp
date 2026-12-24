@@ -32,6 +32,7 @@
 #include <numbers>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace km::engine;
@@ -995,6 +996,10 @@ Readings readings(const ParamValues& v, int n) {
             inv::dcAfter100ms(reference.x, kSr), truePeakDb4x(reference.x, kSr)};
 }
 
+/// Both lists below hold readings, and today's reading may not pass its own by more than this. Clang Release, clang
+/// with ASan and GCC 13 give the same four digits; the 5 percent are for other compilers and maths libraries.
+constexpr double kReadingMargin = 1.05;
+
 /// The kicks left out of one cap of row 7 (D-576), with the reading without lanes on the day of the entry. An entry
 /// excuses this cap only. The list may only shrink: a kick back inside its cap fails until its line is gone.
 struct LeftOut {
@@ -1049,26 +1054,65 @@ const std::vector<LeftOut> kLeftOut{
     {"zaag_01", 29, kCleanPeak, 0.01789},
 };
 
-/// Fixture kicks where a lane breaks the rule of row 7: it takes a kick over a cap that is inside it without lanes,
-/// or, lowering, makes the reading of a cap in kLeftOut worse. Same discipline; no bundled preset may be here.
+/// Fixture kicks where a lane breaks the rule of row 7 (D-577): it takes a kick over a cap that is inside it without
+/// lanes, or, lowering, makes the reading of a cap in kLeftOut worse. Same discipline; no bundled preset may be here.
+/// Three readings on the day of the entry: without lanes, with them, and with every moved level held at the furthest
+/// value its lane reaches.
+enum class Cause {
+    Constant,        ///< the constant change is as bad or worse: the kick's own mismatch (live against reference
+                     ///< P4-ENG-002, live DC P4-ENG-001), checked in every run
+    ConstantOnTheWay, ///< clipper at +30 dB: a constant -3 dB, which the lane passes through, reads 5.94 dB
+    Disperser,       ///< 32 stages live, 64 in Reference (D-446): 0.48 dB without it; a constant change of the punch
+                     ///< alone reads up to 6.02 dB
+    Normaliser,      ///< the loudness normaliser runs in Reference only and boosts a lowered kick more there: at most
+                     ///< 0.14 dB without it. The constant change is so quiet that the normaliser leaves it alone
+    Movement,        ///< the tail lane moves a 43.65 Hz note: its sidebands reach below 13 Hz, which the DC reading over
+                     ///< 0.3 s takes in and the 7 Hz DC blocker lets through. See the case with the layers added up by hand
+};
 struct LaneBreaks {
     const char* name;
     int note;
     Cap cap;
     bool lifts;
-    double reading;
+    double still, reading, constant;
+    Cause cause;
 };
 const std::vector<LaneBreaks> kLaneBreaks{
-    {"decay_short_clipped", 36, kDistance, false, 4.308},
-    {"effects_all_on", 29, kDistance, false, 5.298},
-    {"heavy_drive_chain", 29, kLiveDc, false, 0.001819},
-    {"layer_tick_saw", 29, kDistance, false, 6.245},
-    {"normalise_boost", 29, kDistance, false, 33.42},
-    {"normalise_boost", 36, kDistance, false, 30.9},
-    {"retrig_hits_repitch", 29, kLiveDc, false, 0.001032},
-    {"reverb_plate_wet", 29, kLiveDc, true, 0.00105},
-    {"reverb_plate_wet", 36, kLiveDc, true, 0.00105},
+    {"decay_short_clipped", 36, kDistance, false, 3.531, 4.308, 3.125, Cause::ConstantOnTheWay},
+    {"effects_all_on", 29, kDistance, false, 5.139, 5.298, 4.712, Cause::Disperser},
+    {"heavy_drive_chain", 29, kLiveDc, false, 0.000831, 0.001819, 0.01184, Cause::Constant},
+    {"layer_tick_saw", 29, kDistance, false, 6.224, 6.245, 6.307, Cause::Constant},
+    {"normalise_boost", 29, kDistance, false, 31.91, 33.42, 0.07863, Cause::Normaliser},
+    {"normalise_boost", 36, kDistance, false, 29.37, 30.9, 0.0619, Cause::Normaliser},
+    {"retrig_hits_repitch", 29, kLiveDc, false, 0.0004518, 0.001032, 0.0001922, Cause::Movement},
+    {"reverb_plate_wet", 29, kLiveDc, true, 0.0006799, 0.00105, 0.001322, Cause::Constant},
+    {"reverb_plate_wet", 36, kLiveDc, true, 0.0006799, 0.00105, 0.001322, Cause::Constant},
 };
+
+/// all_layers_default is borderline (D-577): with lowering lanes at note 29 its live DC is 9.91e-4 against 1e-3, and
+/// without lanes at note 36 its distance is 1.005 against 1.0 dB. For these two alone either side of the cap passes, up
+/// to 2 percent above it. The second is also in kLeftOut, so its lifting lanes are only printed.
+bool borderline(const std::string& name, int note, std::size_t cap) {
+    return name == "all_layers_default" && ((note == 29 && cap == kLiveDc) || (note == 36 && cap == kDistance));
+}
+double borderlineLimit(std::size_t cap) { return 1.02 * (cap == kDistance ? equivalence::kLsdCapDb : inv::kDcLimit); }
+
+/// The kick with every level that a lane moves held at the furthest value the lane reaches.
+ParamValues constantChange(const ParamValues& moved, bool lifts) {
+    const ParamValues q = moved.quantised();
+    ParamValues v = lanesOff(moved);
+    auto hold = [&](ParamId target) {
+        double furthest = 0.0;
+        for (int i = 0; i <= 6000; ++i) {
+            const double db = expectedDb(q, target, 1e-4 * i);
+            furthest = lifts ? std::max(furthest, db) : std::min(furthest, db);
+        }
+        v.set(target, v.get(target) + static_cast<float>(furthest));
+    };
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l) hold(level(static_cast<Layer>(l)));
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) hold(outGain(g));
+    return v;
+}
 
 const CorpusEntry& corpusEntry(const std::string& name) {
     for (const CorpusEntry& e : corpus())
@@ -1099,21 +1143,32 @@ void checkRow7(bool fixtures) {
                 std::printf("row 7 | %s | %d | %s | %.4g | %.4g | %.4g\n", e.name.c_str(), note, kCapNames[cap], base[cap], low[cap], high[cap]);
                 INFO(e.name << " note " << note << ", " << kCapNames[cap] << ": " << base[cap] << " without lanes, " << low[cap]
                             << " lowering, " << high[cap] << " lifting");
-                const bool listed = std::any_of(kLeftOut.begin(), kLeftOut.end(), [&](const LeftOut& x) {
+                const auto entry = std::find_if(kLeftOut.begin(), kLeftOut.end(), [&](const LeftOut& x) {
                     return e.name == x.name && note == x.note && cap == x.cap;
                 });
+                const bool listed = entry != kLeftOut.end();
                 leftOut += listed ? 1u : 0u;
-                CHECK(inside(cap, base[cap]) != listed); // over a cap: in the list; inside it: not in the list
+                const bool edge = borderline(e.name, note, cap);
+                if (edge) CHECK(base[cap] <= borderlineLimit(cap));
+                else CHECK(inside(cap, base[cap]) != listed); // over a cap: in the list; inside it: not in the list
+                if (listed && !edge) CHECK(base[cap] <= kReadingMargin * entry->reading);
                 for (const bool lifts : {false, true}) {
                     const double x = lifts ? high[cap] : low[cap];
                     // A kick left out of this cap: lowering makes it no worse, lifting is only printed.
-                    const bool good = listed ? lifts || x <= base[cap] : inside(cap, x);
-                    const bool known = std::any_of(kLaneBreaks.begin(), kLaneBreaks.end(), [&](const LaneBreaks& b) {
+                    const bool good = listed ? lifts || x <= base[cap] : inside(cap, x) || (edge && x <= borderlineLimit(cap));
+                    const auto known = std::find_if(kLaneBreaks.begin(), kLaneBreaks.end(), [&](const LaneBreaks& b) {
                         return e.name == b.name && note == b.note && cap == b.cap && lifts == b.lifts;
                     });
-                    breaks += known ? 1u : 0u;
                     INFO((lifts ? "lifting" : "lowering"));
-                    CHECK(good != known);
+                    CHECK(good != (known != kLaneBreaks.end()));
+                    if (known == kLaneBreaks.end()) continue;
+                    ++breaks;
+                    const double constant = readings(constantChange(lifts ? lifted : lowered, lifts), note)[cap];
+                    std::printf("lane breaks | %s | %d | %s | %s | %.4g | %.4g | %.4g\n", e.name.c_str(), note, kCapNames[cap],
+                                lifts ? "lifting" : "lowering", base[cap], x, constant);
+                    INFO("constant change of the same size: " << constant);
+                    CHECK(x <= kReadingMargin * known->reading);
+                    CHECK((constant >= x) == (known->cause == Cause::Constant));
                 }
             }
         }
@@ -1136,17 +1191,62 @@ TEST_CASE("row 7: live against reference, DC and true peak while lanes move, fix
     checkRow7(true);
 }
 
-TEST_CASE("the live DC of a plate reverb grows with a lifted level, by a lane no more than by a constant one",
-          "[p4-eng-003][lanes][equivalence]") {
-    // Why reverb_plate_wet is in kLaneBreaks: 6 dB more take its live DC over the limit (P4-ENG-001), however they come.
+TEST_CASE("control for row 7: a constant change makes more live DC than the lane", "[p4-eng-003][lanes][equivalence]") {
+    // 6 dB more take the plate reverb over the limit, 6.5 dB less at the layers (9.7 at the shapers) take the heavy
+    // chain over it, however they come (P4-ENG-001).
+    const std::tuple<const char*, int, bool> kicks[] = {{"reverb_plate_wet", 29, true}, {"reverb_plate_wet", 36, true}, {"heavy_drive_chain", 29, false}};
+    for (const auto& [name, note, lifts] : kicks) {
+        const ParamValues still = lanesOff(corpusEntry(name).effective);
+        const ParamValues moved = lifts ? withLanes(still, kLiftDb, kLiftDb) : withLanes(still);
+        const double lane = readings(moved, note)[kLiveDc], constant = readings(constantChange(moved, lifts), note)[kLiveDc];
+        INFO(name << " note " << note << ": lane " << lane << ", constant " << constant);
+        CHECK(constant >= inv::kDcLimit);
+        CHECK(lane <= constant);
+    }
+}
+
+TEST_CASE("control for row 7: lanes are the layers times their curves, across punch hits and through the DC blocker", "[p4-eng-003][lanes]") {
+    // Each layer alone, without lanes and with the DC blocker taken back out, times the formula of its lane; then added
+    // up and through the blocker again. A lane that restarted or shifted at a hit, or a correction that assumed
+    // the base level, would show. The DC of the kick that kLaneBreaks calls Movement comes out of this sum as well.
+    ParamValues still = lanesOff(corpusEntry("retrig_hits_repitch").effective);
+    still.set(pid::fx(pid::Fx::BusClip, pid::kFxEnabled), 0.0f);
+    const ParamValues moved = withLanes(still), q = moved.quantised();
+    const double r = static_cast<double>(
+        static_cast<float>(std::exp(-2.0 * std::numbers::pi * static_cast<double>(q.get(pid::fx(pid::Fx::Output, pid::kOutDcHz))) / kSr)));
     for (const int note : {29, 36}) {
-        const ParamValues still = lanesOff(corpusEntry("reverb_plate_wet").effective), lifted = withLanes(still, kLiftDb, kLiftDb);
-        ParamValues constant = still;
-        for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
-            constant.set(level(static_cast<Layer>(l)), highestLevelDb(lifted, level(static_cast<Layer>(l))));
-        const double lane = readings(lifted, note)[kLiveDc], fixed = readings(constant, note)[kLiveDc];
-        INFO("lane " << lane << ", constant " << fixed);
-        CHECK(lane <= fixed);
+        std::vector<float> got = render(moved, RenderQuality::Live, note);
+        std::vector<double> sum(got.size(), 0.0);
+        for (std::uint32_t l = 0; l < pid::kNumOscLayers; ++l) {
+            const auto layer = static_cast<Layer>(l);
+            ParamValues solo = still;
+            for (std::uint32_t k = 0; k < pid::kNumLayers; ++k)
+                if (k != l) solo.set(pid::layer(static_cast<Layer>(k), LayerSlot::Enabled), 0.0f);
+            const auto y = render(solo, RenderQuality::Live, note);
+            double x = 0.0, before = 0.0;
+            for (std::size_t i = 0; i < y.size(); ++i) {
+                x += static_cast<double>(y[i]) - r * before;
+                before = static_cast<double>(y[i]);
+                sum[i] += x * std::pow(10.0, expectedDb(q, level(layer), static_cast<double>(i) / kSr) / 20.0);
+            }
+        }
+        std::vector<float> want(got.size());
+        double x1 = 0.0, y1 = 0.0;
+        for (std::size_t i = 0; i < sum.size(); ++i) {
+            y1 = sum[i] - x1 + r * y1;
+            x1 = sum[i];
+            want[i] = static_cast<float>(y1);
+        }
+        got.resize(got.size() - 300); // the end fade
+        want.resize(got.size());
+        double worst = 0.0;
+        for (std::size_t i = 0; i < got.size(); ++i) worst = std::max(worst, std::abs(static_cast<double>(got[i]) - static_cast<double>(want[i])));
+        const double dc = inv::dcAfter100ms(got, kSr), sumDc = inv::dcAfter100ms(want, kSr);
+        INFO("note " << note << ": largest difference " << worst << ", DC " << dc << " and " << sumDc);
+        CHECK(peakAbs(got) > 0.3f);
+        CHECK(worst < 1e-5);
+        CHECK(std::abs(dc - sumDc) < 1e-5);
+        if (note == 29) CHECK(sumDc > 5e-4); // without the lane code: the movement itself
     }
 }
 
