@@ -124,11 +124,11 @@ def _swaps(construction: Construction) -> list[Construction]:
 
 
 def _with_lanes(search: _Search, state: _State, add_lanes: AddLanes, budget: int) -> _State:
-    """The polished state with level lanes: first the lanes alone, led by the mids, then everything."""
+    """The polished state with level lanes: first the lanes alone, then everything."""
     laned = _State(add_lanes(state.construction), state.loss)
     laned.moved.update(state.moved)
     lanes = [p for p in laned.construction.params if p.group == "lane"]
-    search.minimise(laned, lanes, "lanes", 0.1, budget // 2)
+    search.minimise(laned, lanes, "all", 0.1, budget // 2)
     search.minimise(laned, laned.construction.params, "all", 0.05, budget // 2)
     return laned
 

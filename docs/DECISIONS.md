@@ -2970,7 +2970,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Lanes:** the zaag constructions name the shapers whose output gain gets a lane: the crunch's last one, the second crunch's and the punch's. Five points, first and last fixed in time, the others sorted; value 0 changes nothing, 1 lowers by 21.6 dB. This layout comes from the orchestrator's fits of the private zaag references.
 - **When:** after the polish, from no effect and with small steps: first the lanes alone, then everything (3000 renders). The race cannot see what lanes would give, so the best construction that can take them is always polished as well. Without that rule none reached the final round on `zaag_swell`.
 - **Engine:** only with a `render_cli` of `KM_DSP_VERSION` 8 or later. An older one renders lanes as nothing, so the step is left out.
-- **Mids weight:** 0.8 instead of 0.3, only while the lanes alone are placed. Everything else, the choice of the winner included, uses the normal loss.
-- **Rejected: 0.8 everywhere.** The hollow came out deeper, but two fitter tests fail with it: a change nobody hears costs too much, and a short fit of the engine's own kick no longer halves its loss.
-- **Readings on `zaag_swell`** (lowest level in the dip, 250 Hz to 8 kHz, seed 1): target 29 dB, no lanes 41, lanes with the normal weight 37, lanes with 0.8 everywhere 32.
-- **Open:** the reading with 0.8 in the lane step only, with two seeds.
+- **Mids weight stays 0.3.** Two ways to raise it to 0.8 were tried on `zaag_swell` (lowest level in the dip, 250 Hz to 8 kHz; target 29 dB):
+
+  | Fit | Seed | Lowest level, dB | Winner |
+  |---|---|---|---|
+  | no lanes | 1 | 41 | no zaag construction |
+  | lanes, 0.3 | 1 | 37 | `zaag_two_crunches` |
+  | lanes, 0.8 everywhere | 1 | 32 | `zaag_two_crunches` |
+  | lanes, 0.8 only while the lanes alone are placed | 1 | 37 | `zaag_two_crunches` |
+  | the same | 2 | 39, and no swell after it | `saw_2`, without lanes |
+
+  0.8 everywhere fails two fitter tests: a change nobody hears costs too much, and a short fit of the engine's own kick no longer halves its loss. 0.8 for the lanes alone gained nothing and was taken out again.
+- **Open:** a cold search does not find the hollow reliably. On seed 2 the zaag construction was already 1.2 behind before it got lanes, so the starting point is the problem, not the lanes. The orchestrator's fits that reach the full depth start from an earlier fit.
