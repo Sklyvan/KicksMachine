@@ -40,8 +40,9 @@ struct Macro {
     Macro() = default;
     explicit Macro(std::string_view name) noexcept { setName(name); }
 
-    [[nodiscard]] std::string_view name() const noexcept { return {nameBuf.data()}; }
+    [[nodiscard]] std::string_view name() const noexcept;
     void setName(std::string_view n) noexcept;
+    /// False when the macro is full or a value is NaN or infinite.
     bool addTarget(const MacroTarget& t) noexcept;
 
     std::array<char, kMacroNameLength + 1> nameBuf{};
@@ -60,10 +61,12 @@ constexpr bool isMacroParam(ParamId id) noexcept { return id >= pid::macro(0) &&
 /// Value of one mapping for a knob position m (0..1), before clamping and stacking.
 float macroTargetValue(const MacroTarget& t, float m) noexcept;
 
-/// effective = base with every macro mapping applied (knob values read from base). Real-time safe.
+/// effective = base with every macro mapping applied (knob values read from base). Real-time safe. A mapping
+/// with NaN or infinity does nothing; the result is in range whatever the set holds.
 void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME;
 
-/// Problems with a macro set: unknown or non-automatable targets, macro-to-macro mappings, ranges.
+/// Problems with a macro set: unknown or non-automatable targets, macro-to-macro mappings, ranges, values
+/// that are not finite.
 std::vector<std::string> validateMacros(const MacroSet& set);
 
 struct StyleInfo {

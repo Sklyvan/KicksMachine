@@ -242,7 +242,11 @@ TEST_CASE("save, load, save is byte-identical", "[p5-plg-004][engine]") {
         const auto result = loadState(first, loaded);
         REQUIRE(result.ok);
         CHECK(result.version == kStateVersion);
-        CHECK(result.warnings.empty());
+        // A macro without a target is named (D-551); nothing else is.
+        std::size_t empty = 0;
+        for (std::size_t m = 0; m < preset.macros.count; ++m) empty += preset.macros.macros[m].targetCount == 0 ? 1u : 0u;
+        CHECK(result.warnings.size() == empty);
+        for (const auto& w : result.warnings) CHECK(w.find("has no targets") != std::string::npos);
         CHECK(loaded.presetId == "zaag_01");
         CHECK(saveState(loaded) == first);
         CHECK(first.size() < 80u * 1024u);
@@ -1020,21 +1024,36 @@ TEST_CASE("state calls from any thread", "[p5-plg-004][threads][engine]") {
 // ---- P5-PLG-005: rates and order of calls ----
 
 TEST_CASE("load, 44.1 to 96 kHz, prepare again, render", "[p5-plg-005][engine]") {
-    for (const auto& entry : shipped().entries()) {
-        INFO(entry.id);
-        Instance source(shipped(), 0.0);
-        REQUIRE(source.controller.loadPreset(entry.id));
-        const std::string saved = source.controller.save();
+    std::size_t audible = 0, fixtures = 0;
+    auto check = [&](const std::string& name, const std::string& saved, bool mustSound) {
+        INFO(name);
         Instance moved(shipped(), 44100.0, 128), fresh(shipped(), 96000.0, 256);
         REQUIRE(moved.controller.restore(saved).ok);
-        REQUIRE(largest(moved.block(4096, {noteAt(0)})) > 0.01f);
+        const float before = largest(moved.block(4096, {noteAt(0)}));
         REQUIRE(moved.engine->prepare(96000.0, 256));
         REQUIRE(fresh.controller.restore(saved).ok);
         const auto want = fresh.kicks(256);
-        REQUIRE(largest(want) > 0.01f);
+        if (mustSound) {
+            REQUIRE(before > 0.01f);
+            REQUIRE(largest(want) > 0.01f);
+        }
+        audible += largest(want) > 0.01f ? 1u : 0u;
         CHECK(firstMismatch(moved.kicks(256), want) == -1);
         CHECK(moved.controller.save() == saved);
+    };
+    for (const auto& entry : shipped().entries()) {
+        Instance source(shipped(), 0.0);
+        REQUIRE(source.controller.loadPreset(entry.id));
+        check(entry.id, source.controller.save(), true);
     }
+    for (const auto& path : listJson(fixtureDir())) { // some are silent by design
+        Preset preset;
+        REQUIRE(loadPresetFile(path, preset).ok);
+        check(path.stem().string(), saveState({"some_preset", preset}), false);
+        ++fixtures;
+    }
+    CHECK(fixtures >= 19u);
+    CHECK(audible >= shipped().entries().size() + fixtures / 2);
 }
 
 TEST_CASE("any order of prepare, load and reset", "[p5-plg-005][engine]") {

@@ -223,8 +223,13 @@ KV num(const std::string& key, double v) {
 KV str(const std::string& key, const std::string& v) { return {key, "\"" + v + "\""}; }
 using KVs = std::vector<KV>;
 
+/// a with the values of b: a key of both takes b's, as the loader does, and stands once (D-551).
 KVs cat(KVs a, const KVs& b) {
-    a.insert(a.end(), b.begin(), b.end());
+    for (const KV& x : b) {
+        const auto known = std::find_if(a.begin(), a.end(), [&](const KV& y) { return y.key == x.key; });
+        if (known != a.end()) known->value = x.value;
+        else a.push_back(x);
+    }
     return a;
 }
 

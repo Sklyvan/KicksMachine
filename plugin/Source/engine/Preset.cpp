@@ -141,13 +141,15 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
     out = MacroSet{};
     for (std::size_t m = 0; m < arr.size(); ++m) {
         const Value& e = arr.at(m);
-        if (!e.isObject()) {
-            warnings.push_back("macro entry " + std::to_string(m + 1) + " is not an object; skipped");
-            continue;
-        }
         if (out.count >= kMaxMacros) {
             warnings.push_back("more than 8 macros; extra ones ignored");
             break;
+        }
+        if (!e.isObject()) {
+            // The position is the number of the knob: without a place holder every later macro moves one down.
+            warnings.push_back("macro entry " + std::to_string(m + 1) + " is not an object; its knob does nothing");
+            out.add(Macro{});
+            continue;
         }
         Macro macro;
         if (const auto* n = e.get("name"); n && n->isString()) macro.setName(n->asString());
@@ -186,6 +188,8 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                     break;
                 }
             }
+            if (macro.targetCount == 0)
+                warnings.push_back("macro " + std::to_string(m + 1) + " '" + std::string(macro.name()) + "' has no targets");
         } else {
             warnings.push_back("macro '" + std::string(macro.name()) + "' has no targets array");
         }
@@ -265,7 +269,14 @@ PresetResult loadPreset(std::string_view jsonText, Preset& out) {
         r.error = "invalid JSON at byte " + std::to_string(parsed.offset) + ": " + parsed.error;
         return r;
     }
-    return presetFromJson(root, out);
+    r = presetFromJson(root, out);
+    if (r.ok) warnOfDuplicates(parsed, r.warnings);
+    return r;
+}
+
+void warnOfDuplicates(const json::ParseResult& parsed, std::vector<std::string>& warnings) {
+    for (const auto& path : parsed.duplicateKeys) warnings.push_back("duplicate key '" + path + "'; the last one counts");
+    if (parsed.moreDuplicateKeys) warnings.push_back("more duplicate keys than are listed here");
 }
 
 PresetResult presetFromJson(const json::Value& root, Preset& out) {
