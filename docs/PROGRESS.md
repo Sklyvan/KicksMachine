@@ -1,6 +1,8 @@
 # Progress
 
 ## Now
+- **Python tools updated (branch chore/dep-updates):** ruff 0.17.8, scikit-learn 1.10.0, PyYAML 6.0.5 (fixes CVE-2026-142207) and pytest-xdist 3.9.0, with their licence rows; no licence changed. Not torch (BLOCKERS, torch 2.16).
+  - The cluster table in `02_analysis_report.md` stays. It could not be made again here, because that needs the library. Instead both scikit-learn versions ran on six synthetic sets of its size (6574 rows, weighted, 10 clusters): the same cluster for every row, PCA apart by rounding only (at most 2e-5 in single precision). Targets and presets do not use scikit-learn.
 - **Ten features flipped to `passes: true` (126 of 279), approved by Joan:** P4-CCH-003, P4-CCH-004, P5-PLG-001, P5-PLG-002, P5-PAR-001, P5-PRE-001, P5-PAR-004, P5-PLG-004, P5-PAR-005, P5-PRV-001. The evaluator checked for each the recorded verdict, the dependencies and what changed on main since. What this does not say:
   - The checks are automatic. Nothing was tried in Ableton or another host, and the records name no listening test.
   - Live and stored renders are not the same sound yet: the stored one is 0.03 to 0.45 dB quieter, and three of the six bundled presets are over the stop rule of 0.8 dB (P4-ENG-002, BLOCKERS).
