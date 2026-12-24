@@ -7,6 +7,9 @@ each slow grid has a representative subset in the default run.
 from __future__ import annotations
 
 import os
+import shutil
+import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +18,17 @@ import pytest
 import soundfile as sf
 
 RUN_SLOW_ENV = "KICKLAB_RUN_SLOW"
+
+# Every pytest process (each pytest-xdist worker too) gets its own numba cache: processes that fill
+# one cache together can damage it for good (D-558). numba reads the variable when it is imported.
+assert "numba" not in sys.modules, "numba was imported before its cache folder was set"
+NUMBA_CACHE = tempfile.mkdtemp(prefix="kicklab_tests_numba_")
+os.environ["NUMBA_CACHE_DIR"] = NUMBA_CACHE
+
+
+def pytest_unconfigure() -> None:
+    """Remove this process's numba cache."""
+    shutil.rmtree(NUMBA_CACHE, ignore_errors=True)
 
 
 def pytest_configure(config: pytest.Config) -> None:
