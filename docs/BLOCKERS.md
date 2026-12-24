@@ -456,3 +456,8 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Red on purpose:** "the golden record carries the DSP version of this build" and `scripts/check_dsp_version.py`. `KM_DSP_VERSION` went from 7 to 8 (D-575) and the record still says 7. Linux, clang 18, `ctest -L fast`: 1180 of 1181 cases pass, this is the other one.
 - **Who acts:** the evaluator only. It regenerates the version record after checking that every bundled preset renders with the same bits as on main. Nobody else edits that record.
 - **Close when:** the record says 8 and both checks are green.
+
+## OPEN Punch hits above 0 dB: the graph's level bound is too low (found in the review of P4-ENG-003, older than it)
+- **Seen:** the level walk does not count `punch.level` in the retrigger hits when it is above 0 dB. Punch at +12 dB with three hits at 0 dB: bound 6.98, true worst case 15.92. The oversampling tier inside the graph can then be chosen too low. The bus clipper is not affected, it uses the real hit gains.
+- **Today:** only a lane on `punch.level` corrects the bound (D-564). Without one it stays as it was, because a correction could change existing renders.
+- **Close when:** the bound counts the punch level always, with a check of which presets change and a `KM_DSP_VERSION` decision.
