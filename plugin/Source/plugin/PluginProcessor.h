@@ -30,12 +30,14 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     /// Frees the stored renders. Silence until the next prepareToPlay().
     void releaseResources() override { engine_.release(); }
-    void reset() override { engine_.reset(); }
+    void reset() KM_REALTIME override { engine_.reset(); }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    /// The audio callbacks are KM_REALTIME: RealtimeSanitizer checks all they call, JUCE's code included
+    /// (P5-PLG-009, D-478).
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
     using AudioProcessor::processBlock;
     /// Silence. The kick in progress is dropped, so none resumes when the bypass ends.
-    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
     using AudioProcessor::processBlockBypassed;
 
     juce::AudioProcessorEditor* createEditor() override;

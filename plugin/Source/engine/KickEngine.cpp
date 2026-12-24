@@ -1,6 +1,7 @@
 #include "engine/KickEngine.h"
 
 #include "dsp/Denormals.h"
+#include "engine/AudioThreadGuard.h"
 #include "engine/HostParams.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
@@ -33,16 +34,17 @@ void KickEngine::release() {
     prepared_ = false;
 }
 
-bool KickEngine::prepare(double sampleRate, int maxBlock) {
+bool KickEngine::prepare(double sampleRate, int maxBlock, dsp::RenderQuality mode) {
     const CallbackGate::Closed closed(gate_);
     silence();
     renders_.stop();
     prepared_ = false;
     latency_ = 0;
     if (!(sampleRate >= kMinSampleRate && sampleRate <= kMaxSampleRate)) return false; // NaN too
+    if (mode == dsp::RenderQuality::Reference) return false;
     sampleRate = quantiseSampleRate(sampleRate); // the rate the render key names (D-535)
     const int block = std::max(1, maxBlock);
-    voice_.prepare(sampleRate, block, dsp::RenderQuality::Live);
+    voice_.prepare(sampleRate, block, mode);
     verification_.setCeilingDb(kCeilingDb);
     verification_.prepare(sampleRate, block); // caps its own chunk, so a huge maxBlock costs no memory
     latency_ = verification_.latencySamples();
@@ -449,6 +451,7 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
 
 void KickEngine::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                               const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+    KM_AUDIO_SCOPE;
     if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
         std::fill_n(mono, numSamples, 0.0f);
         return;

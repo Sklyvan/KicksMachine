@@ -3622,6 +3622,10 @@ static void BM_RepitcherBlock(benchmark::State& state) {
 }
 BENCHMARK(BM_RepitcherBlock)->Args({12, 1})->Args({24, 1})->Args({12, 3})->Args({24, 3})->MinTime(0.1);
 
+namespace km::bench {
+int hostSimProblems() noexcept; // bench_host_sim.cpp
+}
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.
@@ -3681,6 +3685,10 @@ int main(int argc, char** argv) {
             verdicts.emplace_back("PENDING (time-separated confirmation, D-166): " + pc.label, verdict);
         }
         if (!outPath.empty()) worst::recordVerdicts(outPath, verdicts);
+    }
+    if (const int c = km::bench::hostSimProblems(); c > 0) {
+        std::fprintf(stderr, "km_bench: %d BM_HostSim run(s) did not measure their mode (P4-PRF-001)\n", c);
+        return 1;
     }
     if (const int c = voiceworst::configErrors.load(); c > 0) {
         std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase configuration(s) lighter than intended\n", c);

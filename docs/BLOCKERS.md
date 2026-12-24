@@ -229,6 +229,15 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Fix before P4 wires automation to `setParams`:** cache the bound per bell (recompute only when that bell's settings change), or bound only the rates in use (host rate and its oversampled rates). Also: round the stored `GraphBlock::bound` up when it is narrowed to float (today it can sit up to 1e-7 relative below the double bound); and a finite, decay-dependent reverb bound in place of `kUnboundedLevel` to recover Live CPU after reverbs.
 - **Gate (to add with P4/P6):** a per-preset budget check: every committed style preset renders a 2 s kick within the background budget (60 ms standard, 150 ms reference) and its live p99 block stays under 5 percent of a core on the reference machine; a preset over budget fails CI. Optimisation waits for that gate (D-254 changed the worst legal patch). A per-preset gate does not protect a hand-dialled patch: a user can still build the worst legal graph above, which stays over the live budget until the graph is optimised or the editor warns (P6).
 
+- **First p99 per bundled preset (P4-PRF-001, host simulator, three runs on a shared 2.1 GHz cloud VM, not the reference machine):** live 3.6 to 6.8 percent of a core at 128 samples and 3.7 to 6.9 at 64; five of six presets are over 5 percent there. The median block takes half of that. Cached hits read 0.31 to 0.36 percent at 128 samples against 0.3. Which part of a kick makes the costly blocks was not looked into.
+- **Blocks in which a note starts** read far more: live 7.0 to 14.9 percent of the block period, cached 1.0 to 2.0. They are under 1 percent of all blocks, so a p99 over all blocks passes without them. The budget holds for the p99 of all sounding blocks; these get a limit of their own after the reading on the reference machine (D-573).
+- **Needed:** the reading of `scripts\bench.ps1 -HostSimulator` on the reference machine (FOR_JOAN section 7) before those two set limits.
+
+## HOLD torch 2.16 (pull request 81): compare the pitch figures first
+- **Why:** the PESTO pitch tracker runs on torch, and its readings are part of the pitch statistics in `data/targets`. The tests pass with 2.16 within their tolerances, but no stored target was computed with it.
+- **Also not covered by a test in CI, as far as known:** the PANN embeddings, whose weights are downloaded separately. 2.16 removes `torch.jit.script`, `trace` and `load`; the installed pesto, panns, torchlibrosa and torchaudio code was searched and does not call them.
+- **What would unblock it:** one `kicklab analyze` of the library with 2.15 and one with 2.16, and a comparison of the pitch figures. If they agree, merge with the licence row; if not, decide about new targets.
+
 ## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
 - **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
 - **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
@@ -461,3 +470,8 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Seen:** the level walk does not count `punch.level` in the retrigger hits when it is above 0 dB. Punch at +12 dB with three hits at 0 dB: bound 6.98, true worst case 15.92. The oversampling tier inside the graph can then be chosen too low. The bus clipper is not affected, it uses the real hit gains.
 - **Today:** only a lane on `punch.level` corrects the bound (D-564). Without one it stays as it was, because a correction could change existing renders.
 - **Close when:** the bound counts the punch level always, with a check of which presets change and a `KM_DSP_VERSION` decision.
+
+## NOTE P5-PLG-009: parameter changes before processBlock
+- **What:** while the editor is open and the host automates a parameter, JUCE's VST3 wrapper tells the editor's attachments on the audio thread, before `processBlock`. They end in JUCE's `triggerAsyncUpdate`, which posts a message and may lock or allocate. That is JUCE's standard way for every plugin with attachments. Read in the code by the review of P5-PLG-009, not measured.
+- **Not covered by** P5-PLG-009, which asks for the `processBlock` call graph.
+- **What would solve it:** an editor that polls the parameter values on a timer instead of attachments (the designed editor, P7), or accept it.

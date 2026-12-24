@@ -2951,6 +2951,54 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Punch hits:** a lane on `punch.level` moves the retrigger hits too, because they are part of the layer's output. Only with such a lane does the level walk raise the bound of the hits by the punch level when that is above 0 dB. Without a lane the bound stays as it was.
 - **Gain inside a shaper segment:** joined by lines between base-rate samples, delayed by the latency up to the group.
 
+## D-565 The call graph check lets the processor be an AsyncUpdater (P5-PLG-009, contract row 9)
+- The contract refused a processor that inherits `juce::AsyncUpdater`. The state restore uses it since P5-PLG-004: the host may restore on any thread, and the window is told later on the message thread. Inheriting costs the audio thread nothing; triggering does. So the class stays, and any trigger inside the graph fails. `ChangeBroadcaster` stays refused.
+
+## D-566 What the call graph check reads (`scripts/check_audio_callgraph.py`)
+- **Why, next to RTSan:** RTSan sees only what a run executes, on Linux. The wake-up of the render thread is different code on Windows, macOS and Linux, and the check reads all of it.
+- **Start:** `processBlock`, `processBlockBypassed` and `reset` of the glue. In the glue every name counts, called or not (a macro, a lambda, a member function in another file).
+- **Extended to `engine/` and `dsp/`** (the contract stopped at the glue): no lock, wait, print or wake-up may be reachable, on any platform. Many functions share a name there: `start` of the repitcher is not `start` of the thread. So a function counts only when the calling file can see it (included, declared in sight, or in the source file of a header). For one name, `publish`, it must be marked `KM_REALTIME` as well: `PresetHandoff::publish` takes a mutex and belongs to the other threads. Virtual calls do not show; the only ones that lead to the thread go through `executor_`, which the graph may not name.
+- **Also followed:** constructors and destructors of a type that is named, operators in sight, macros without parentheses, lambdas with a name, names given to a forbidden type with `using`. A function definition the script cannot place is reported as an error. Two reviews got 24 and then 11 more planted violations past it, one of them because a header did not see its own source file (`Oversampler::upsample`); each kind is now a test. That is also the warning: such a script finds what somebody thought of.
+- **Result:** clean, 838 functions. No path was found on which the audio thread wakes anybody: the worker polls (D-420).
+- **Limits:** it reads names, not types, and forbids a list of names: a call the list does not have, a function pointer from elsewhere, a call of the wrong `publish`, or the destructor of a member whose type the function does not name, gets past it. RTSan is for those, but on Linux only. A `std::function` is a gap of both when it does nothing without an open editor; the one the processor has (`onPresetChanged`) is forbidden by name. JUCE's own code is not read; RTSan runs it. `buildSpecs` is left out: it runs once, in `prepare()`.
+- **Outside `processBlock`:** JUCE's VST3 wrapper hands parameter changes of the host to the attachments of the open editor on the audio thread, before it calls `processBlock`, and those end in JUCE's own `triggerAsyncUpdate`. The feature asks for the `processBlock` graph only, so nothing here covers that (found by the review, open in BLOCKERS).
+
+## D-567 The allocation guard aborts in the test programs, not in the plugin
+- Built as D-477 says. `KM_AUDIO_SCOPE` at the top of `KickEngine::processBlock` marks the thread, in guard builds only. The abort sits in the one replacement of `operator new` (`tests/unit/alloc_counter.cpp`), which the engine's test programs and `km_plugin_probe` link. A VST3 of a guard build marks the thread but replaces nothing: a plugin must not replace the allocator of its host.
+- The mark covers the engine, not JUCE's part of `processBlock`. That part is covered by RTSan and by the counter in `km_plugin_probe --rt-midi`, which on glibc counts the C allocator as well (JUCE's `HeapBlock` does not use `operator new`). Only the probe and the real-time tests do that: in `km_tests` it would hide the heap from valgrind.
+- That a build really has the check is shown on the built engine itself (`rtsan.selftest.engine`, `allocguard.negative.engine`): the output buffer is a protected page, and the handler of the fault, inside the real `processBlock`, allocates.
+
+## D-568 RTSan on the plugin: a play head breaks the rules, and other choices against the contract text
+- **Rows 7 and 8:** the planted allocation, lock and print sit in the host's play head, which the real `processBlock` asks for the tempo. A subclass, as the contract had it, would check its own function instead, and the processor is `final`.
+- **Who does what:** in the probe the audio runs on its own thread, and parameter writes, restores and preset loads on the main thread, as in a host.
+- **Row 1:** the cache has no 1 MiB setting. The test fills it with foreign entries up to the last MiB, so renders push something out all the time.
+- **"The standalone process"** stays read as in D-478: the probe is a process of its own around the real processor. The Standalone app itself was not run under RTSan: it needs an audio device.
+
+## D-569 The engine takes the quality of the live voice at prepare (P5-PLG-003)
+- `KickEngine::prepare(sampleRate, maxBlock, mode)`: Eco, Live (default) or LiveHq. `Reference` is refused like an unusable sample rate. The plugin passes nothing, so it stays Live, and there is no parameter for it. Stored renders do not depend on it: a hit is always the reference render.
+- Row 2 (position of the onset) runs every preset and fixture in every mode at four rates; note position and block size rotate, and the whole kick is compared at 48 kHz, its first 100 ms at the other rates. Limited kicks cannot equal the voice bit for bit, so there the first sample that is not zero must be in the same place.
+
+## D-570 The host simulator drives the plugin's block without JUCE, inside km_bench (P4-PRF-001)
+- **Decision:** `bench/HostSimulator.h` makes the calls of `KicksMachineProcessor::processBlock` itself: preset loader, one atomic read per host parameter, engine, copy to the second channel. `km_bench` registers it for every bundled preset, so its figures land in the `bench.json` that `bench.ps1` and `bench.yml` already write, and a new preset is covered without an edit.
+- **Alternatives:** the real processor in `km_plugin_probe` (needs a JUCE build, which the benchmark job does not make); a program of its own (a second JSON and a workflow change).
+- **Not in the figures:** the JUCE wrapper and what a host does itself.
+
+## D-571 What the figures of the host simulator count
+- **Only blocks that sound** count for live and cached, so pauses between kicks cannot lower the p99.
+- **Blocks in which a note starts have a figure of their own** (`note_p99_us`). They are the costliest and under 1 percent of all blocks, so the p99 over all blocks does not contain them. They also have their own share of the block period (`note_p99_pct`).
+- **Over the repetitions** the median counts, for the largest block the maximum. A p99 that varies by over 10 percent is marked.
+- **A live hit is a miss with a worker that never answers:** key, lookup and render job are in the time, as in the plugin.
+- **The cost of reading the clock stays in** and is printed next to the figures (`timer_us`). It is most of an idle block's figure. Taking it off would make the figure look better than what was measured.
+
+## D-572 No limit in the simulator yet
+- **Decision:** nothing fails on a time. `bench/host_report.py` prints each share next to its BRIEF 9b budget, marks those over it, and fails only when a preset, mode or block size has no figure or lost a repetition. A run that does not measure its mode (a cached note that was no hit) makes `km_bench` exit 1, also on shared machines: that is a defect, not a reading.
+- **Why:** shared machines read up to 1.7 times apart. The limits are P4-PRF-002 to 004, after a reading on the reference machine.
+
+## D-573 The CPU budgets hold for the p99 of all sounding blocks (orchestrator)
+- **Decision:** the live and cached figures of BRIEF 9b mean the p99 over all sounding blocks, as the host simulator prints it. The blocks in which a note starts get a limit of their own, set after the reading on the reference machine. Until then they are reported, never hidden.
+- **Why:** they are under 1 percent of all blocks and cost far more, so one figure cannot judge both (D-571).
+- **Not changed:** no limit is added now. The reference machine decides whether the live budget is missed.
+
 ## D-575 KM_DSP_VERSION 7 to 8 (P4-ENG-003)
 - **What moved:** a patch with an enabled lane on a layer level or a shaper output gain now sounds different for the same parameters. Without such a lane nothing moved: 1300 renders (25 presets, all four qualities, three rates) have the same bits as before.
 - **The golden record** is regenerated by the evaluator. Until then the case "the golden record carries the DSP version of this build" fails.

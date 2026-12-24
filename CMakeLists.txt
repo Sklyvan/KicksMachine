@@ -23,7 +23,7 @@ option(KM_BUILD_PLUGIN "Build the JUCE plugin (VST3 + Standalone)" ON)
 option(KM_BUILD_TESTS "Build Catch2 tests" ON)
 option(KM_BUILD_BENCH "Build Google Benchmark suite" OFF)
 option(KM_BUILD_PYTHON "Build the pybind11 reference renderer module" OFF)
-option(KM_ALLOC_GUARD "Assert on audio-thread allocations (debug builds)" OFF)
+option(KM_ALLOC_GUARD "Abort on allocations and frees on the audio thread (not in Release builds)" OFF)
 option(KM_FASTMATH_REFERENCE "Forward fastmath tanh/exp2/log2 to std:: (tests and comparisons only)" OFF)
 set(KM_SANITIZE "" CACHE STRING "Sanitizer: '', asan, tsan, rtsan")
 
