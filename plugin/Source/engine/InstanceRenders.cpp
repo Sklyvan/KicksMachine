@@ -1,0 +1,84 @@
+#include "engine/InstanceRenders.h"
+
+#include <algorithm>
+
+namespace km::engine {
+
+void InstanceRenders::start() noexcept {
+    if (executor_ != nullptr) serving_ = executor_->start(*this);
+}
+
+void InstanceRenders::stop() noexcept {
+    if (!serving_) return;
+    executor_->stop(*this);
+    serving_ = false;
+    // No worker any more: this thread stands in for both sides. A job nobody took belongs to the past.
+    (void)jobs_.acquire();
+    posted_ = started_ = finished_ = 0;
+    taken_.store(0, std::memory_order_relaxed);
+    settled_.store(0, std::memory_order_relaxed);
+    // A deactivated plugin keeps neither the renderer (23 MB at 192 kHz) nor its output.
+    renderer_.reset();
+    std::vector<float>().swap(samples_); // = {} would keep the memory
+}
+
+// ---- Audio thread ----
+
+void InstanceRenders::beginBlock() noexcept KM_REALTIME {
+    const std::size_t arrivals = handoff_.drain(cache_);
+    if (arrivals > 0) taken_.fetch_add(arrivals, std::memory_order_release);
+}
+
+CachedRender* InstanceRenders::play(const RenderKey& key) noexcept KM_REALTIME {
+    CachedRender* const render = cache_.find(key);
+    if (render != nullptr) cache_.pin(render);
+    return render;
+}
+
+bool InstanceRenders::request(const RenderKey& key, const ParamValues& effective, const RenderRequest& request,
+                              std::int64_t frames) noexcept KM_REALTIME {
+    if (CachedRender::bytesFor(static_cast<std::size_t>(std::max<std::int64_t>(0, frames)), 1) > kMaxEntryBytes)
+        return false;
+    if (posted_ != 0 && settled_.load(std::memory_order_acquire) != posted_ && key == postedKey_) return false;
+    postedKey_ = key;
+    RenderJob& job = jobs_.writeBuffer();
+    job.number = ++posted_;
+    job.key = key;
+    job.effective = effective;
+    job.request = request;
+    jobs_.publish();
+    return true;
+}
+
+// ---- Worker ----
+
+CachedRender* InstanceRenders::renderNext() noexcept {
+    if (taken_.load(std::memory_order_acquire) != finished_) return nullptr; // one render in flight
+    settled_.store(started_, std::memory_order_release);
+    if (!jobs_.acquire()) return nullptr;
+    const RenderJob& job = jobs_.readBuffer(); // this thread's own slot until the next acquire()
+    started_ = job.number;
+    CachedRender* const entry = render(job);
+    if (entry != nullptr) ++finished_;
+    else settled_.store(started_, std::memory_order_release); // nothing will arrive: it may be asked for again
+    return entry;
+}
+
+CachedRender* InstanceRenders::render(const RenderJob& job) noexcept {
+    try {
+        if (renderer_ == nullptr) renderer_ = std::make_unique<ReferenceRenderer>();
+        // Default options: neither the ceiling nor the playback gain is in the key (D-495).
+        RenderReport report;
+        if (!renderer_->render(job.effective, job.request, samples_, &report)) return nullptr;
+        CachedRender* const entry = CachedRender::create(job.key, samples_.size(), 1);
+        if (entry == nullptr) return nullptr;
+        std::copy(samples_.begin(), samples_.end(), entry->samples());
+        entry->setSoundingFrames(static_cast<std::size_t>(report.soundingSamples));
+        return entry;
+    } catch (...) { // out of memory, perhaps half way through preparing: start from a new one next time
+        renderer_.reset();
+        return nullptr;
+    }
+}
+
+} // namespace km::engine

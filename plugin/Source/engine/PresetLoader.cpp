@@ -84,7 +84,7 @@ const float* PresetLoader::heldHostValues(const float* hostValues) noexcept KM_R
 bool PresetLoader::engineHas(const State& state, const HostArray& host) noexcept KM_REALTIME {
     base_ = state.values;
     for (std::size_t i = 0; i < hostCount_; ++i) base_.setAt(hostIndex_[i], host[i]);
-    applyMacros(state.macros, base_, expected_);
+    KickEngine::playedValues(state.macros, base_, expected_);
     return engine_.effectiveValues() == expected_;
 }
 

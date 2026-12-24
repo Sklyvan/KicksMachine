@@ -8,6 +8,7 @@
 // One curve per shaper group (shpA..shpD); count 0 means "no drawn curve". Trivially copyable, so a
 // CurveSet travels in EngineSnapshot through the lock-free handoff.
 
+#include "dsp/Realtime.h"
 #include "engine/ParamIds.h"
 
 #include <array>
@@ -71,6 +72,6 @@ struct CurveSet {
 
 /// Hash of the drawn curves for the render cache key (RenderContext::curvesHash). 0 when no group
 /// has a curve, so presets without curves keep their keys. Real-time safe.
-std::uint64_t hashCurves(const CurveSet& curves) noexcept;
+std::uint64_t hashCurves(const CurveSet& curves) noexcept KM_REALTIME;
 
 } // namespace km::engine

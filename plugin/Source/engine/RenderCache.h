@@ -37,6 +37,10 @@ public:
     [[nodiscard]] const RenderKey& key() const noexcept KM_REALTIME { return key_; }
     [[nodiscard]] std::size_t frames() const noexcept KM_REALTIME { return frames_; }
     [[nodiscard]] int channels() const noexcept KM_REALTIME { return channels_; }
+    /// Frames until the kick has ended for a note that follows it (D-534); frames() unless set. Set by
+    /// the worker before it delivers the entry.
+    [[nodiscard]] std::size_t soundingFrames() const noexcept KM_REALTIME { return soundingFrames_; }
+    void setSoundingFrames(std::size_t n) noexcept { soundingFrames_ = n < frames_ ? n : frames_; }
     [[nodiscard]] double sampleRate() const noexcept KM_REALTIME { return sampleRate_; }
     [[nodiscard]] std::size_t bytes() const noexcept KM_REALTIME { return bytes_; }
     /// Voice cores playing this entry (RenderCache::pin and unpin).
@@ -49,11 +53,12 @@ private:
     friend class RetiredList;
     friend class RenderCache;
     CachedRender(const RenderKey& key, std::size_t frames, int channels, std::size_t bytes, double sampleRate) noexcept
-        : key_(key), frames_(frames), bytes_(bytes), sampleRate_(sampleRate), channels_(channels) {}
+        : key_(key), frames_(frames), soundingFrames_(frames), bytes_(bytes), sampleRate_(sampleRate), channels_(channels) {}
     ~CachedRender() = default;
 
     RenderKey key_;
     std::size_t frames_;
+    std::size_t soundingFrames_;
     std::size_t bytes_; ///< bytesFor(frames_, channels_)
     double sampleRate_;
     CachedRender* next_ = nullptr; ///< RetiredList link; nullptr while the entry is not on a list

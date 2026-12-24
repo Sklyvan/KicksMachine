@@ -210,6 +210,36 @@ def test_other_engine_files_stay_out(tmp_path: Path, header: str) -> None:
     assert glue.check(plant(tmp_path, header=LOADER_HEADER, source=source))
 
 
+THREAD = "    km::engine::InstanceRenderThread renderThread_;\n"
+ENGINE = "    km::engine::KickEngine engine_{&renderThread_};\n"
+RELEASE = "    void releaseResources() override { engine_.release(); }\n"
+
+
+@pytest.mark.parametrize(
+    "members, word",
+    [
+        (RELEASE + THREAD + ENGINE, None),
+        (RELEASE + ENGINE + THREAD, "above"),  # destroyed before its engine
+        (RELEASE + ENGINE, "above"),
+        (RELEASE + THREAD, "above"),
+        (THREAD + ENGINE, "release"),
+        ("    void releaseResources() override {}\n" + THREAD + ENGINE, "release"),
+    ],
+)
+def test_the_render_thread_outlives_the_engine(
+    tmp_path: Path, members: str, word: str | None
+) -> None:
+    header = LOADER_HEADER.replace(
+        '#include "engine/KickEngine.h"\n',
+        '#include "engine/InstanceRenderThread.h"\n#include "engine/KickEngine.h"\n',
+    )
+    end = header.rindex("};")
+    header = header[:end] + members + header[end:]
+    found = glue.check(plant(tmp_path, header=header, source=LOADER_SOURCE))
+    assert bool(found) == (word is not None), found
+    assert word is None or any(word in violation for violation in found), found
+
+
 def test_the_loader_does_not_replace_the_facade_header(tmp_path: Path) -> None:
     header = LOADER_HEADER.replace('#include "engine/KickEngine.h"\n', "")
     assert glue.check(plant(tmp_path, header=header, source=LOADER_SOURCE))

@@ -14,6 +14,8 @@ add_library(km_engine STATIC
     RenderCache.cpp
     RenderHandoff.cpp
     InstanceRenderThread.cpp
+    # Cached playback: one engine's renders and the jobs for new ones (P4-CCH-003)
+    InstanceRenders.cpp
     # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)
     HostParams.cpp
     KickEngine.cpp

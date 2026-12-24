@@ -2322,6 +2322,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-420 Render handoff rules and the executor seam
 - **Decision:** the audio thread never creates, destroys, locks, waits or wakes a thread through the OS; it drains at most 8 finished entries per block and pushes retired entries to a deferred-free queue (overflow waits on an intrusive list). The worker polls every 10 ms, frees, renders and retries when the queue is full. Every entry has exactly one owner at a time. `RenderExecutor` is the D-413 seam. Detail: `docs/contracts/P4-CCH-007.md`.
+- **Update (2026-12-24): on Windows the idle worker waits on a kernel event.** It waited on `std::condition_variable`. In seven Windows CI runs the worker cost 0.026 to 0.040 points more than a thread that only sleeps 10 ms (about 4 to 6 us per wake), whatever the runner; in run 51462100092 that made 0.0518 percent against the limit of 0.05. On Linux the queue check and clock reads of a wake cost nothing measurable, the condition variable about 5 of 28 us. An event is one kernel call, and `stop()` still ends the wait at once. The Windows gain is an expectation until CI has measured it. Linux keeps the condition variable. The limit and the test are unchanged.
+- **Update (2026-12-24): on macOS the idle worker waits on a critical kqueue timer. Unproven until a macOS run.** Run 51462100092 showed gaps of 100.1 ms in the worker and in a bare 10 ms sleeper, which answers the open question of D-457: timers of the whole process are late. The reason, read in Apple's kernel source (xnu-12377.1.9, `timer_compute_leeway` in `osfmk/kern/timer_call.c`, values in `osfmk/arm/arm_timer.c`): a wait of a background process may end late by 32 times its length, 100 ms at most, or more while the user is idle. `THREAD_LATENCY_QOS_POLICY` does not help there, because that branch only accepts a looser policy. A timer with `NOTE_CRITICAL` (`sys/event.h`: "system does minimal timer coalescing") takes the branch without a delay. One `kevent()` call sets the timer and waits, and a user event ends the wait for `stop()`. The thread's priority is not touched. It costs one file descriptor per running worker; with none left the condition variable does the waiting.
 
 ## D-421 Engine facade, limiter last, changes at the next note-on
 - **Decision:** a JUCE-free `engine/KickEngine` owns the live voice, a true-peak limiter at -0.1 dBTP as the last stage (live now, cached playback later, so both share one ceiling and one latency: 75 samples at 48 kHz), the preset handoff and the executor pointer. Parameter changes apply at the next note-on; idle blocks bypass. Revert: remove the limiter stage and report 0 latency.
@@ -2472,6 +2474,64 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **What it hides if read the other way:** on the delivered signal the start reading is up to 2.22% off on the matrix and 2.59% on a shipped preset (2% allowed); end frequency and hold pass either way. Meeting 2% there would need a different DC route (D-416, a sound change of another lane).
 - **Amends D-511 and D-512:** they said no detector is changed to pass, and this step was added after the first measurement missed. It is allowed here only because the cause was shown to be the filter and not the pitch program.
 - **Revert:** pass `dcHz` 0 to `zeroCrossings`; rows 2, 6 and 8 then fail as listed in the contract.
+
+## D-530 Cached playback: who owns what (P4-CCH-003)
+- **Decision:** `InstanceRenders` holds one engine's cache, handoff, one-slot job mailbox and the worker's reference renderer. The audio thread owns cache, pins and players inside a callback; the worker owns a render from `create` to delivery and from the deferred-free queue to `destroy`; `prepare()`, `release()` and the destructor touch both sides only with no callback inside and the worker joined. Key, lookup and job are made from the same values at the same moment, so a late render is filed under its own state. Table in `docs/contracts/P4-CCH-003.md`, Amendment 1.
+- **A state already being rendered can be asked for once more** when another state was posted in between (the mailbox remembers only the newest). The second render is a duplicate the cache refuses. Debounce is P4-CCH-005.
+- **Revert:** construct `KickEngine` without an executor: every note plays live, nothing is posted.
+
+## D-531 The engine keeps callbacks out of prepare and release itself (closes the exclusion of D-494)
+- **Decision:** `CallbackGate`, two sequentially consistent flags. A callback that meets a closed gate writes silence and never waits; the closing thread waits for the callback inside. The plugin glue needs no lock of its own. `release()` and `prepare()` also last until the render under way has ended (150 ms budget).
+- **Rejected:** a host lock in the glue (hosts differ, and the audio thread would have to take it).
+- **Update (evaluation, 2026-12-23): one caller at a time.** The first version assumed that `reset()` comes on the audio thread. JUCE's VST3 wrapper calls it from `setProcessing(false)`, on the thread the host uses and without the callback lock. The flag is now taken with an exchange, and the second caller is turned away. A `reset()` that meets a block leaves a request, and the next block starts with it; a block that meets a `reset()` at work writes silence and drops its notes, as it does during `prepare()`. Nobody waits.
+
+## D-532 At most one finished render in flight, at most 1.75 MiB per entry (closes the memory point of D-491 and D-494)
+- **Decision:** the worker starts no job before the audio thread has taken its last render. A kick over 1.75 MiB (9.5 s at 48 kHz, 2.4 s at 192 kHz) always plays live and is never posted. Together with D-536 they keep an engine under 64 MB at 192 kHz.
+- **Cost:** a render waits up to 10 ms more for the worker's next pass, and long kicks at high rates are never cached.
+
+## D-533 A hit without a limiter stage reads its render one smoothing latency late
+- **Decision:** at a gain of 1 or less the render itself is the delay line (36 samples at 48 kHz). Wait, crossfade, taken player, drain and idle point then work as for a live note, and the latency stays 75 samples. Above 1 the render goes through gain, clamp and stage like a timbre.
+
+## D-534 A render knows where its kick ended
+- **Decision:** a render is `voice.length` long, the live voice stops when its envelopes have (default kick: 96000 against 32416 samples). A note after that point must not fade in over an inaudible rest, or its attack would tell whether the note before it was a hit. `RenderReport::soundingSamples` counts the voice's sub-blocks, `CachedRender::soundingFrames()` carries it, written before delivery and constant after it. A lone hit still plays every sample.
+- **Measured:** 25 states, F1 and C2: reference and live end within one 32-sample grid step, and the rest holds at most 2.1e-6. A note inside that one step may take the other path; the old kick is inaudible there.
+
+## D-535 The engine prepares at the rate its key names
+- **Decision:** `KickEngine::prepare` rounds the rate with `quantiseSampleRate` (D-495). Whole rates are the same double; a fractional rate moves by at most half a mHz.
+
+## D-536 The cache of an engine holds 22 MiB, not 32
+- **The size is replaced by D-539 (18 MiB).**
+- **Context:** the first test of the whole engine's heap (row 26) measured 71.3 MB at 192 kHz against the 64 MB of BRIEF 9b. The contract's sum had used 10.3 MB for the worker's renderer; it is 18.6 MB prepared and about 22.7 MB after a 2.35 s kick.
+- **Decision:** `InstanceRenders` builds its `RenderCache` with 22 MiB. 32 MB is the BRIEF's upper limit for the cache. Worst sum at 192 kHz: engine 11.8, renderer 22.7, its output 1.8, cache 23.1, two entries between queues 3.6: 63.0 MB. The cache then holds 58 kicks of 2 s at 48 kHz.
+- **Rejected:** freeing the renderer between jobs (each job would prepare a new one); a cap that depends on the rate (the cap is fixed when the cache is built, and it would need a change to `RenderCache`).
+- **Revert:** `kCacheBytes`; row 26 then fails.
+
+## D-537 The engine plays as if `out.normalise` were off, live and cached
+- **Context:** the normaliser needs the whole kick, so a live note cannot have it (D-415, P5-PLG-001). The cached render did have it: 31 dB between a miss and the hits after it on `normalise_boost`.
+- **Decision:** `KickEngine` clears the switch in the effective values once, after the macros and before the render key and the render job are made. A miss and a hit are equally loud, and both positions share one render. `ReferenceRenderer` and `render_cli` are unchanged, so no golden file and no DSP version moves.
+- **Not covered:** `out.targetLufs` stays in the key, so a change of it alone renders the same kick once more. Nothing in the plugin can change it.
+- **One definition:** `KickEngine::playedValues()` makes these values for the engine and for the `PresetLoader`, which compares them to find out which preset the engine holds. When each had its own version, a loaded preset with the switch on was not recognised, and a note during a preset load could mix two presets (final review; the loader cases now have the switch on).
+- **Revert:** the line in `KickEngine::playedValues`; row 27 then fails.
+
+## D-538 The plugin owns one render thread per instance (P4-CCH-003, glue)
+- **Decision:** `KicksMachineProcessor` declares an `InstanceRenderThread` ahead of its `KickEngine` and hands it over, so the engine stops it before it is destroyed. `releaseResources()` calls `KickEngine::release()`: a deactivated plugin keeps no stored render, and is silent until `prepareToPlay()`. `engine()` gives the probe read access to the counters.
+- **Proof:** `km_plugin_probe --cache` compares whole kicks of the real processor, sample for sample, with a render made without it: every bundled preset live first and then stored, 80 state changes with a render under way, and 40 rounds of editor, prepare, release and destruction during a render.
+- **Probe comparisons:** a live kick and its stored render differ by design, so the editor mode now compares two stored kicks where it compared any two.
+- **A stored render is clamped to the safety ceiling (16, D-454) where it is read**, so the way round the smoothing stage has the clamp as well. No renderer makes a louder entry; the test forges one.
+- **Revert:** build `engine_` without the executor; every note then plays live.
+
+## D-539 The cache holds 18 MiB, so that the whole plugin stays under 64 MB (replaces the size in D-536)
+- **Context:** BRIEF 9b caps a plugin instance at 64 MB, with the editor open. D-536 counted the engine alone; with the drawn editor (4.1 MB) and the rest of the processor (0.3 MB) the worst sum at 192 kHz was over.
+- **Measured, engine alone at 192 kHz, worst order of events (row 26):** 60.5 MB with 19 MiB and 59.4 MB with 18 MiB. With the editor and the processor 64.9 and 63.8 MB. 19 MiB was the first choice and looks enough (58.9 MB) while only the longest kicks are cached: ten of them leave 1.6 MB of the cache empty. Shorter kicks fill that, so row 26 now mixes lengths.
+- **Decision:** `kCacheBytes` is 18 MiB, and row 26 holds the engine under 59.5 MB, which leaves 4.5 for the rest.
+- **What fits:**
+
+| Kick | 48 kHz | 192 kHz |
+|---|---|---|
+| 0.5 s | 180 | 48 |
+| 2.37 s | 40 | 10 |
+
+- **Revert:** `kCacheBytes`; row 26 then fails.
 
 ## D-520 The load latch sits in front of the engine facade (P5-PRE-001, amends D-481)
 - **Decision:** `engine/PresetLoader` wraps `KickEngine::processBlock()` and chooses the host values that belong to the snapshot the engine holds. `KickEngine` is not changed.
@@ -2765,6 +2825,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Seeded scripts:** `std::uniform_int_distribution` is implementation-defined, so libc++ (macOS) drew another script than libstdc++ from the same seed: 36 rejected inserts for want of room instead of 48, with a limit of "more than 40" (reproduced on Linux with libc++, 36 there too). `test_render_cache.cpp` now draws with `UniformInt` (engine output modulo the span; the standard fixes the output of `std::mt19937_64`), so every platform runs the same script. The two scripts whose counts sat close to their limits run twice as long (8000 and 1000 steps). No limit changed.
 - **Not changed:** `test_render_handoff.cpp` already draws from the engine; the counts in `test_cache_key.cpp` that depend on real-valued draws are far above their limits.
 - **Open, "the worker is quiet and low priority":** macOS CI read 37 polls in 2049 ms, one per 57 ms on average, where the worker asks for 10 ms. The limit of 40 stays: it is a rate, and a longer window with the same count would allow slower polls. The case now also prints the longest gap and the calls of its bare 10 ms sleeper, which tells a slow worker from late timers of the whole process. Whether D-420's "at most 10 ms late" holds on macOS is a product question (P4-CCH-008 owns macOS thread QoS).
+- **Answered (2026-12-24):** the whole process is late, see the macOS update of D-420.
 
 ## D-458 Five of the six milestone presets are revised after listening round 1 (P5-PRE-001)
 - **Heard (Joan, 2026-12-23, offline renders of the six presets):** Gabber is quite close to the expected. Euphoric and Raw sound like a normal kick, nothing special. Zaag has an interesting distortion but basically no punch and feels like noise. Frenchcore sounds more like an Uptempo kick, and Uptempo like a Gabber kick.

@@ -5,6 +5,7 @@
 // Instance does what the plugin's glue does around a SessionController. The built plugin itself is
 // checked by km_plugin_probe --state-roundtrip.
 
+#include "CacheHost.h"
 #include "EngineHost.h"
 #include "PresetCorpus.h"
 #include "Sha256.h"
@@ -59,8 +60,9 @@ const PresetCatalog& shipped() {
 /// Engine, loader, controller and host parameters, wired as the glue wires them.
 class Instance {
 public:
-    explicit Instance(const PresetCatalog& catalogue = shipped(), double rate = 48000.0, int maxBlock = 1024)
-        : loader(*engine), controller(loader, catalogue,
+    explicit Instance(const PresetCatalog& catalogue = shipped(), double rate = 48000.0, int maxBlock = 1024,
+                      RenderExecutor* executor = nullptr)
+        : engine(std::make_unique<KickEngine>(executor)), loader(*engine), controller(loader, catalogue,
                                       {[this](float* v) { read(v); },
                                        [this](const float* v, SessionController::Write how) { write(v, how); }}) {
         for (std::size_t i = 0; i < hostParams().size(); ++i) host[i] = reg()[hostParams()[i].index].def;
@@ -101,7 +103,7 @@ public:
         return engine->effectiveValues();
     }
 
-    std::unique_ptr<KickEngine> engine = std::make_unique<KickEngine>();
+    std::unique_ptr<KickEngine> engine;
     PresetLoader loader;
     std::array<std::atomic<float>, kMaxAutomatable> host{};
     std::function<void()> duringWrite; ///< called half way through
@@ -849,6 +851,82 @@ TEST_CASE("what loads can be saved and loaded again, however many tags", "[p5-pl
     PluginState again;
     REQUIRE(loadState(saved, again).ok);
     CHECK(saveState(again) == saved);
+}
+
+TEST_CASE("a restored state never plays a stored kick of the old state", "[p5-plg-004][p4-cch-004][engine]") {
+    // The hard neighbours of a preset: the same name with one value, one macro mapping or one drawn curve
+    // changed, as a later release or a moved knob leaves them; then another preset.
+    Preset base;
+    REQUIRE(loadPresetFile(pluginPresetDir() / "zaag_01.json", base).ok);
+    Preset value = base, macros = base, curve = base, other;
+    value.values.setAt(*reg().indexOf("punch.fine"), 40.0f); // no macro of the preset drives it
+    Macro louder("Louder");
+    louder.addTarget({reg()[*reg().indexOf("punch.level")].id, -9.0f, -9.0f, 0.0f});
+    macros.macros = {};
+    macros.macros.add(louder);
+    const std::array<CurvePoint, 3> drawn{{{-1.0f, -0.5f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 0.5f, 0.0f}}};
+    curve.curves.set(0, drawn);
+    REQUIRE(loadPresetFile(pluginPresetDir() / "raw_01.json", other).ok);
+
+    struct State {
+        std::string bytes;
+        std::vector<float> live, stored;
+    };
+    const auto hit = [](Instance& x) { // one note from silence
+        x.engine->reset();
+        std::vector<float> out;
+        for (int i = 0; i < 40; ++i) {
+            const auto part = x.block(256, i == 0 ? std::vector<MidiEvent>{noteAt(0, 29, 127)} : std::vector<MidiEvent>{});
+            out.insert(out.end(), part.begin(), part.end());
+        }
+        return out;
+    };
+    std::vector<State> states;
+    for (const Preset& p : {base, value, macros, curve, other}) {
+        cached::ManualExecutor exec;
+        Instance x(shipped(), 48000.0, 1024, &exec);
+        put(x, p);
+        State s{x.controller.save(), hit(x), {}};
+        REQUIRE(exec.serve());
+        x.block(64);
+        s.stored = hit(x);
+        REQUIRE(x.engine->cacheHits() == 1u);
+        REQUIRE(s.live != s.stored);
+        for (const State& before : states) // the curve may be one that no shaper plays
+            REQUIRE((states.size() == 3 || before.live != s.live));
+        states.push_back(std::move(s));
+    }
+
+    // lateRender: the render of the old state is posted, and finishes only after the restore.
+    for (const bool lateRender : {false, true})
+        for (std::size_t from = 0; from < states.size(); ++from)
+            for (std::size_t to = 0; to < states.size(); ++to) {
+                if (from == to) continue;
+                INFO("state " << from << " to " << to << ", late render " << lateRender);
+                cached::ManualExecutor exec;
+                Instance x(shipped(), 48000.0, 1024, &exec);
+                REQUIRE(x.controller.restore(states[from].bytes).ok);
+                CHECK(hit(x) == states[from].live);
+                if (!lateRender) {
+                    REQUIRE(exec.serve());
+                    x.block(64);
+                    CHECK(hit(x) == states[from].stored);
+                }
+                REQUIRE(x.controller.restore(states[to].bytes).ok);
+                if (lateRender) {
+                    REQUIRE(exec.serve());
+                    x.block(64);
+                }
+                const auto hits = x.engine->cacheHits();
+                CHECK(hit(x) == states[to].live);
+                CHECK(x.engine->cacheHits() == hits);
+                REQUIRE(exec.serve());
+                x.block(64);
+                CHECK(hit(x) == states[to].stored);
+                // Undo: the old state finds its own render again.
+                REQUIRE(x.controller.restore(states[from].bytes).ok);
+                CHECK(hit(x) == states[from].stored);
+            }
 }
 
 TEST_CASE("state calls from any thread", "[p5-plg-004][threads][engine]") {

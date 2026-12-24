@@ -13,6 +13,8 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - the latency is reported to the host, and never from ``processBlock``;
 - with ``engine/PresetLoader.h`` included, loads and blocks go through the loader: no ``.publish(``
   and no ``engine_.processBlock(`` in the glue (D-520);
+- with ``engine/InstanceRenderThread.h`` included, the thread is declared above the engine that uses
+  it, in the same file, and ``releaseResources()`` releases the engine (D-538);
 - nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
 - the plugin does not link ``juce_dsp``.
 
@@ -35,6 +37,7 @@ PLUGIN_CMAKE = Path("plugin") / "CMakeLists.txt"
 SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
 ENGINE_ALLOWED = {
     "KickEngine.h",
+    "InstanceRenderThread.h",
     "HostParams.h",
     "ParamRegistry.h",
     "Preset.h",
@@ -56,6 +59,13 @@ MATH = re.compile(
 )
 JUCE_DSP = re.compile(r"\bjuce\s*::\s*dsp\b")
 PROCESS_FLOAT = re.compile(r"\bprocess\s*\(\s*(?:const\s+)?float\s*\*")
+THREAD_THEN_ENGINE = re.compile(
+    r"\bInstanceRenderThread\s+\w+\s*[;{].*?\bKickEngine\s+\w+\s*[;{(]", re.DOTALL
+)
+ENGINE_MEMBER = re.compile(r"\bKickEngine\s+\w+\s*[;{(]")
+RELEASES = re.compile(
+    r"\breleaseResources\s*\(\s*\)[^;{}]*\{[^}]*(?:\.|->)\s*release\s*\(\s*\)"
+)
 PROCESS_BLOCK = re.compile(r"\bprocessBlock\s*\(([^;{}()]*)\)[^;{}()]*\{")
 GROWS = re.compile(
     r"\bstd::(?:vector|string|deque|list|map|set|unordered_\w+|function)\b"
@@ -124,6 +134,7 @@ def check(root: Path) -> list[str]:
     play_head_reads = 0
     offset_seen = velocity_seen = latency_seen = False
     uses_loader = False
+    uses_thread = thread_above = releases = False
     past_loader: list[str] = []
 
     for path in files:
@@ -152,6 +163,12 @@ def check(root: Path) -> list[str]:
                 includes_engine = True
             if "engine" in parts and name == "PresetLoader.h":
                 uses_loader = True
+            if "engine" in parts and name == "InstanceRenderThread.h":
+                uses_thread = True
+        ordered = THREAD_THEN_ENGINE.search(code)
+        if ordered is not None and not ENGINE_MEMBER.search(code[: ordered.start()]):
+            thread_above = True
+        releases = releases or RELEASES.search(code) is not None
         for match in MATH.finditer(code):
             report(match.start(), f"signal math in the glue ({match.group(1)})")
         for match in JUCE_DSP.finditer(code):
@@ -198,6 +215,12 @@ def check(root: Path) -> list[str]:
     if uses_loader:
         violations += past_loader
     glue = GLUE_DIR.as_posix()
+    if uses_thread and not thread_above:
+        violations.append(
+            f"{glue}: the InstanceRenderThread is not declared above its KickEngine"
+        )
+    if uses_thread and not releases:
+        violations.append(f"{glue}: releaseResources() does not release the engine")
     if not includes_engine:
         violations.append(f"{glue}: the glue does not use engine/KickEngine.h")
     if block_definitions == 0:
