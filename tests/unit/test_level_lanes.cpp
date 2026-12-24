@@ -18,6 +18,7 @@
 
 #include "engine/KickVoice.h"
 #include "engine/LayerGraph.h"
+#include "engine/LevelLanes.h"
 #include "engine/RenderKey.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <string>
@@ -775,6 +777,43 @@ TEST_CASE("the voice stays until the lane has ended and ends with voice.length",
         }
 }
 
+TEST_CASE("without lanes a silent voice goes idle when it did before the lanes", "[p4-eng-003][lanes][lifetime]") {
+    // All layers off: samples until isActive() turns false. The numbers are those of commit fd4cf96. Reference
+    // with the bus clipper primes more than one sub-block and is idle before the first sample.
+    struct Row {
+        RenderQuality q;
+        double sr;
+        bool clip;
+        int samples;
+    };
+    const Row rows[] = {{RenderQuality::Reference, 48000.0, false, 1}, {RenderQuality::Reference, 48000.0, true, 0},
+                        {RenderQuality::Reference, 96000.0, false, 1}, {RenderQuality::Reference, 96000.0, true, 0},
+                        {RenderQuality::Live, 48000.0, false, 1}, {RenderQuality::Live, 48000.0, true, 1},
+                        {RenderQuality::Live, 96000.0, false, 1}, {RenderQuality::Live, 96000.0, true, 1},
+                        {RenderQuality::LiveHq, 48000.0, false, 1}, {RenderQuality::LiveHq, 48000.0, true, 1},
+                        {RenderQuality::LiveHq, 96000.0, false, 1}, {RenderQuality::LiveHq, 96000.0, true, 1},
+                        {RenderQuality::Eco, 48000.0, false, 1}, {RenderQuality::Eco, 48000.0, true, 1},
+                        {RenderQuality::Eco, 96000.0, false, 1}, {RenderQuality::Eco, 96000.0, true, 1}};
+    for (const Row& row : rows) {
+        ParamValues v = carrier(Layer::Tail);
+        v.set(pid::layer(Layer::Tail, LayerSlot::Enabled), 0.0f);
+        v.set(pid::fx(pid::Fx::BusClip, pid::kFxEnabled), row.clip ? 1.0f : 0.0f);
+        ParamValues target = v; // a lane on a layer that is off is no lane either
+        setLane(target, 0, level(Layer::Tail), 0.3f, 400.0f, kFive);
+        for (const ParamValues& p : {v, target}) {
+            const auto voice = makeVoice(p, row.q, 36, 127, 150.0, row.sr);
+            float x = 0.0f;
+            int samples = 0;
+            while (voice->isActive() && samples < 100000) {
+                voice->process(&x, 1);
+                ++samples;
+            }
+            INFO(qualityName(row.q) << " " << row.sr << " Hz, bus clipper " << row.clip);
+            CHECK(samples == row.samples);
+        }
+    }
+}
+
 TEST_CASE("a swell that starts far below the idle floor is heard", "[p4-eng-003][lanes][lifetime]") {
     // Two shapers and the layer 24, 24 and 40 dB down: 130 dB under full scale until 500 ms.
     ParamValues v = carrier(Layer::Tail, -20.0f);
@@ -916,48 +955,139 @@ TEST_CASE("the curve is right at every rate", "[p4-eng-003][lanes][slow]") {
 
 namespace {
 
-/// A committed preset with moving lanes on each layer it plays and on each shaper output, all downwards.
-ParamValues withLanes(ParamValues v) {
+/// A kick with a moving lane on each layer it plays and on each shaper output, `dbLevel` and `dbOutput` at depth 1.
+ParamValues withLanes(ParamValues v, double dbLevel = -7.2, double dbOutput = -10.8) {
+    auto depth = [](ParamId target, double db) {
+        const ParamSpec& spec = *ParamRegistry::instance().find(target);
+        return static_cast<float>(db / static_cast<double>(spec.max - spec.min));
+    };
     std::uint32_t i = 0;
     for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
         if (v.getBool(pid::layer(static_cast<Layer>(l), LayerSlot::Enabled)))
-            setLane(v, i++, level(static_cast<Layer>(l)), -0.1f, 130.0f + 70.0f * static_cast<float>(l), kFive);
+            setLane(v, i++, level(static_cast<Layer>(l)), depth(level(static_cast<Layer>(l)), dbLevel),
+                    130.0f + 70.0f * static_cast<float>(l), kFive);
     for (std::uint32_t g = 0; g < pid::kNumShaperGroups && i < pid::kNumLanes; ++g)
-        if (v.getBool(pid::shaper(g, ShaperSlot::Enabled))) setLane(v, i++, outGain(g), -0.3f, 300.0f, kFive);
+        if (v.getBool(pid::shaper(g, ShaperSlot::Enabled))) setLane(v, i++, outGain(g), depth(outGain(g), dbOutput), 300.0f, kFive);
     return v;
 }
 
+struct Row7 {
+    double lsd = 0.0, clean = 0.0, dc = 0.0, referenceDc = 0.0, truePeak = 0.0;
+};
+Row7 row7(const ParamValues& v, int n) {
+    const equivalence::Note note{n, kSr, 150.0, 127};
+    const auto reference = equivalence::heardReference(v, note);
+    REQUIRE(reference.ok);
+    const auto d = equivalence::heardDistance(equivalence::heardLive(v, note), reference.x, kSr);
+    REQUIRE(d.ok());
+    return {d.lsdDb, equivalence::cleanPeaks(v, note).staged, inv::dcAfter100ms(render(v, RenderQuality::Live, n), kSr),
+            inv::dcAfter100ms(reference.x, kSr), truePeakDb4x(reference.x, kSr)};
+}
+
+void print(const char* what, const std::string& name, int note, const Row7& r) {
+    std::printf("%-8s %-28s note %d: %.3f dB from reference, clean peak %.5f, live DC %.2e, true peak %.3f dB\n", what, name.c_str(),
+                note, r.lsd, r.clean, r.dc, r.truePeak);
+}
+
+/// The caps of row 7. `clean` false: the clean peak of this kick is over its cap without lanes already.
+void checkCaps(const Row7& r, bool clean) {
+    CHECK(r.lsd <= equivalence::kLsdCapDb);
+    if (clean) CHECK(r.clean <= equivalence::kPeakCap);
+    CHECK(r.dc < inv::kDcLimit);
+    CHECK(r.referenceDc < inv::kDcLimit);
+    CHECK(r.truePeak <= -0.1 + 0.001);
+}
+
+const CorpusEntry& corpusEntry(const std::string& name) {
+    for (const CorpusEntry& e : corpus())
+        if (e.name == name) return e;
+    FAIL("no preset " << name);
+    return corpus().front();
+}
+
+constexpr double kLiftDb = 6.0; ///< of the lifting lanes, on every layer level and every shaper output
+
 } // namespace
 
-TEST_CASE("live and reference agree while lanes move", "[p4-eng-003][lanes][equivalence]") {
-    // Without lanes some of these kicks are over the caps already (P4-ENG-002 is not frozen yet). A kick under
-    // a cap stays under it; one over it gets no worse.
-    int under = 0;
-    for (const CorpusEntry* e : equivalence::committedPresets())
-        for (const int n : {29, 36}) {
-            const equivalence::Note note{n, kSr, 150.0, 127};
-            const ParamValues still = lanesOff(e->effective), v = withLanes(e->effective);
-            const auto reference = equivalence::heardReference(v, note), steady = equivalence::heardReference(still, note);
-            REQUIRE(reference.ok);
-            const auto d = equivalence::heardDistance(equivalence::heardLive(v, note), reference.x, kSr);
-            const auto before = equivalence::heardDistance(equivalence::heardLive(still, note), steady.x, kSr);
-            const auto clean = equivalence::cleanPeaks(v, note), cleanBefore = equivalence::cleanPeaks(still, note);
-            const double dc = inv::dcAfter100ms(render(v, RenderQuality::Live, n), kSr),
-                         dcBefore = inv::dcAfter100ms(render(still, RenderQuality::Live, n), kSr);
-            std::printf("%-15s note %d: live against reference %.3f dB (%.3f without lanes), clean peak %.5f (%.5f), true peak "
-                        "%.2f dB, live DC %.1e (%.1e)\n",
-                        e->name.c_str(), n, d.lsdDb, before.lsdDb, clean.staged, cleanBefore.staged, truePeakDb4x(reference.x, kSr), dc,
-                        dcBefore);
-            INFO(e->name << " note " << n);
-            REQUIRE(d.ok());
-            CHECK(d.lsdDb <= std::max(equivalence::kLsdCapDb, before.lsdDb));
-            CHECK(clean.staged <= std::max(equivalence::kPeakCap, cleanBefore.staged));
-            under += before.lsdDb <= equivalence::kLsdCapDb && cleanBefore.staged <= equivalence::kPeakCap ? 1 : 0;
-            CHECK(truePeakDb4x(reference.x, kSr) <= -0.05);
-            CHECK(inv::dcAfter100ms(reference.x, kSr) < inv::kDcLimit);
-            CHECK(dc < inv::kDcLimit);
+TEST_CASE("row 7: a kick inside the caps stays inside them while lanes move", "[p4-eng-003][lanes][equivalence]") {
+    struct Carrier {
+        const char* name;
+        int note;
+        bool clean = true;
+        bool lift = true;
+    };
+    // Every corpus kick at notes 29 and 36 that is inside every cap without lanes, and zaag_01 at 29, which is
+    // inside all but the clean peak. The reverb kick has its lifting lanes in the case below.
+    const Carrier carriers[] = {{"gabber_01", 29}, {"gabber_01", 36}, {"uptempo_01", 29}, {"uptempo_01", 36}, {"zaag_01", 29, false},
+                                {"zaag_01", 36}, {"all_layers_default", 29}, {"layer_punch_triangle_repitch", 29},
+                                {"layer_punch_triangle_repitch", 36}, {"layer_rumble_fixed_c1", 29}, {"layer_rumble_fixed_c1", 36},
+                                {"layer_tail_sine_beats", 29}, {"layer_tail_sine_beats", 36}, {"reverb_plate_wet", 29, true, false},
+                                {"reverb_plate_wet", 36, true, false}};
+    int liftedLevels = 0, liftedOutputs = 0;
+    for (const Carrier& c : carriers) {
+        INFO(c.name << " note " << c.note);
+        const ParamValues still = lanesOff(corpusEntry(c.name).effective);
+        {
+            INFO("without lanes: a carrier must be inside the caps");
+            const Row7 r = row7(still, c.note);
+            print("still", c.name, c.note, r);
+            checkCaps(r, c.clean);
         }
-    CHECK(under >= 5); // the caps themselves are tested
+        {
+            INFO("falling lanes");
+            const Row7 r = row7(withLanes(still), c.note);
+            print("falling", c.name, c.note, r);
+            checkCaps(r, c.clean);
+        }
+        if (!c.lift) continue;
+        INFO("lifting lanes");
+        const ParamValues lifted = withLanes(still, kLiftDb, kLiftDb);
+        for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
+            liftedLevels += highestLevelDb(lifted, level(static_cast<Layer>(l))) > still.get(level(static_cast<Layer>(l))) + 5.0f ? 1 : 0;
+        for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g)
+            liftedOutputs += highestLevelDb(lifted, outGain(g)) > still.get(outGain(g)) + 5.0f ? 1 : 0;
+        const Row7 r = row7(lifted, c.note);
+        print("lifting", c.name, c.note, r);
+        checkCaps(r, c.clean);
+    }
+    CHECK(liftedLevels >= 13);
+    CHECK(liftedOutputs >= 6); // the three bundled presets at both notes
+}
+
+TEST_CASE("the live DC of a plate reverb grows with a lifted level, by a lane no more than by a constant one",
+          "[p4-eng-003][lanes][equivalence]") {
+    // Not row 7: 6 dB more take the live DC of this kick over the limit (P4-ENG-001), however they come.
+    for (const int note : {29, 36}) {
+        const ParamValues still = lanesOff(corpusEntry("reverb_plate_wet").effective), lifted = withLanes(still, kLiftDb, kLiftDb);
+        ParamValues constant = still;
+        for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
+            constant.set(level(static_cast<Layer>(l)), highestLevelDb(lifted, level(static_cast<Layer>(l))));
+        const Row7 lane = row7(lifted, note), fixed = row7(constant, note);
+        print("lifting", "reverb_plate_wet", note, lane);
+        print("constant", "reverb_plate_wet", note, fixed);
+        CHECK(lane.dc <= fixed.dc);
+        CHECK(lane.lsd <= equivalence::kLsdCapDb);
+        CHECK(lane.clean <= equivalence::kPeakCap);
+        CHECK(lane.referenceDc < inv::kDcLimit);
+        CHECK(lane.truePeak <= -0.1 + 0.001);
+    }
+}
+
+TEST_CASE("bundled kicks over a cap without lanes get no worse with falling lanes", "[p4-eng-003][lanes][equivalence]") {
+    // Not row 7: these are over a cap without any lane (P4-ENG-002, BLOCKERS).
+    for (const char* name : {"euphoric_01", "frenchcore_01", "raw_01", "zaag_01"})
+        for (const int note : {29, 36}) {
+            const ParamValues still = lanesOff(corpusEntry(name).effective);
+            const Row7 before = row7(still, note), r = row7(withLanes(still), note);
+            print("still", name, note, before);
+            print("falling", name, note, r);
+            INFO(name << " note " << note);
+            CHECK(r.lsd <= std::max(equivalence::kLsdCapDb, before.lsd));
+            CHECK(r.clean <= std::max(equivalence::kPeakCap, before.clean));
+            CHECK(r.dc < inv::kDcLimit);
+            CHECK(r.referenceDc < inv::kDcLimit);
+            CHECK(r.truePeak <= -0.1 + 0.001);
+        }
 }
 
 TEST_CASE("the render key changes with every lane field", "[p4-eng-003][lanes][cachekey]") {
@@ -1009,6 +1139,24 @@ TEST_CASE("cached playback of moving lanes is the reference render, and a miss i
 }
 
 // ------------------------------------------------------------------------------------- row 8
+
+TEST_CASE("a target without a lane has the factor 1", "[p4-eng-003][lanes][realtime]") {
+    ParamValues v = carrier(Layer::Tail);
+    setLane(v, 3, level(Layer::Tail), -0.5f, 100.0f, kFive);
+    LevelLanes lanes;
+    lanes.prepare(kSr);
+    std::array<float, LevelLanes::kMaxBlock> f;
+    auto allOne = [&](ParamId target) {
+        f.fill(std::numeric_limits<float>::quiet_NaN());
+        lanes.factors(target, f.data(), f.size());
+        return std::all_of(f.begin(), f.end(), [](float x) { return x == 1.0f; });
+    };
+    CHECK(allOne(level(Layer::Tail))); // nothing started
+    lanes.start(v, 150.0);
+    CHECK(allOne(level(Layer::Punch)));
+    CHECK(allOne(outGain(2)));
+    CHECK_FALSE(allOne(level(Layer::Tail)));
+}
 
 TEST_CASE("lanes allocate nothing on the audio thread", "[p4-eng-003][lanes][realtime]") {
     if (!allocCounterActive()) SKIP("the allocation counter is compiled out");
