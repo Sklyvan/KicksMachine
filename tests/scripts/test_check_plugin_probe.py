@@ -50,7 +50,23 @@ def state_report(count: int = 208) -> dict:
         "parametersSet": count,
         "maxNormalisedError": 3e-7,
         "badInputs": bad,
+        "headless": [
+            headless_entry(name, rate)
+            for name in ("init", *(f"style_{i}" for i in range(6)), "state_v1_minimal")
+            for rate in (44100, 96000)
+        ],
         "unknownKey": {"maxNormalisedError": 0.0},
+    }
+
+
+def headless_entry(name: str, rate: int) -> dict:
+    sound = hashlib.sha256(f"{name} {rate}".encode()).hexdigest()
+    return {
+        "id": name,
+        "sampleRate": rate,
+        "plugin": sound,
+        "engine": sound,
+        "afterEditor": sound,
     }
 
 
@@ -138,6 +154,16 @@ def test_each_planted_params_fault_fails(
         (("badInputs", 3, "bytes"), 1000),
         (("unknownKey", "maxNormalisedError"), 1.0),
         (("unknownKey",), None),
+        (("headless",), None),
+        (("headless",), []),
+        (("headless", 0), 5),
+        (("headless", 2, "plugin"), "0" * 64),
+        (("headless", 2, "engine"), "0" * 64),
+        (("headless", 3, "afterEditor"), None),
+        (("headless", 3, "sampleRate"), 48000),
+        (("headless", 3), headless_entry("style_1", 96000)),
+        (("headless", 5), {**headless_entry("style_0", 44100), "id": "style_1"}),
+        (("headless", 14, "id"), "style_6"),
     ],
 )
 def test_each_planted_state_fault_fails(

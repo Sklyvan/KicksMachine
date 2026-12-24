@@ -3,7 +3,10 @@
 #include "dsp/Envelope.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <utility>
 
 namespace km::engine {
 
@@ -17,8 +20,18 @@ void Macro::setName(std::string_view n) noexcept {
     std::memcpy(nameBuf.data(), n.data(), len);
 }
 
+std::string_view Macro::name() const noexcept {
+    return {nameBuf.data(), static_cast<std::size_t>(std::find(nameBuf.begin(), nameBuf.end(), '\0') - nameBuf.begin())};
+}
+
+namespace {
+bool isFinite(const MacroTarget& t) noexcept KM_REALTIME {
+    return std::isfinite(t.from) && std::isfinite(t.to) && std::isfinite(t.curve);
+}
+} // namespace
+
 bool Macro::addTarget(const MacroTarget& t) noexcept {
-    if (targetCount >= kMaxMacroTargets) return false;
+    if (targetCount >= kMaxMacroTargets || !isFinite(t)) return false;
     targets[targetCount++] = t;
     return true;
 }
@@ -31,7 +44,10 @@ bool MacroSet::add(const Macro& m) noexcept {
 
 float macroTargetValue(const MacroTarget& t, float m) noexcept {
     const double s = dsp::Envelope::shape(static_cast<double>(std::clamp(m, 0.0f, 1.0f)), t.curve);
-    return static_cast<float>(static_cast<double>(t.from) + static_cast<double>(t.to - t.from) * s);
+    // Only values far outside every parameter's range are cut here: a double beyond float has no conversion.
+    constexpr double kLimit = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(
+        std::clamp(static_cast<double>(t.from) + static_cast<double>(t.to - t.from) * s, -kLimit, kLimit));
 }
 
 void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME {
@@ -46,7 +62,7 @@ void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effe
         for (std::size_t t = 0; t < macro.targetCount && t < kMaxMacroTargets; ++t) {
             const MacroTarget& tg = macro.targets[t];
             const auto idx = reg.indexOf(tg.param);
-            if (!idx || isMacroParam(tg.param)) continue;
+            if (!idx || isMacroParam(tg.param) || !isFinite(tg)) continue;
             bool first = true;
             for (std::size_t s = 0; s < seenCount; ++s)
                 if (seenIds[s] == tg.param) first = false;
@@ -76,6 +92,10 @@ std::vector<std::string> validateMacros(const MacroSet& set) {
             }
             if (isMacroParam(tg.param)) errors.push_back(where + " targets another macro");
             if (!spec->automatable) errors.push_back(where + " targets internal parameter " + spec->key);
+            const std::pair<const char*, float> fields[] = {{"from", tg.from}, {"to", tg.to}, {"curve", tg.curve}};
+            for (const auto& [field, value] : fields)
+                if (!std::isfinite(value)) errors.push_back(where + ": " + field + " of " + spec->key + " is not a finite number");
+            if (!isFinite(tg)) continue;
             if (tg.from < spec->min || tg.from > spec->max || tg.to < spec->min || tg.to > spec->max)
                 errors.push_back(where + " maps " + spec->key + " outside its range");
             if (tg.curve < -1.0f || tg.curve > 1.0f) errors.push_back(where + " curve outside -1..1");

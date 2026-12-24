@@ -87,6 +87,12 @@ TEST_CASE("re-keying or retyping a parameter fails the freeze check", "[params][
             if (p.key == "shpA.drive") p.max = 60.0f;
         CHECK_FALSE(checkSchemaCompatible(frozenSnapshot(), ParamRegistry::fromSpecs(std::move(specs))).empty());
     }
+    SECTION("no longer automatable") {
+        auto specs = currentSpecs();
+        for (auto& p : specs)
+            if (p.key == "shpA.drive") p.automatable = false;
+        CHECK_FALSE(checkSchemaCompatible(frozenSnapshot(), ParamRegistry::fromSpecs(std::move(specs))).empty());
+    }
     SECTION("choice order") {
         auto specs = currentSpecs();
         for (auto& p : specs)

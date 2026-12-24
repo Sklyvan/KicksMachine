@@ -393,11 +393,6 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
 - **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.
 
-## OPEN P5-PLG-004 loader fixes for hand-edited presets (D-486, contract row 13)
-- **What is missing:** no warning for a duplicated key (the last one counts), a macro entry that is not an object is dropped, so the knobs after it move up by one, and `validateMacros` does not refuse NaN.
-- **Who meets it:** only somebody who edits a preset file by hand. The bundled presets are validated, and what the plugin saves has none of these.
-- **Owner:** P5-PLG-004. Closes with `test_preset_loader_p5.cpp` of the contract.
-
 ## OPEN P5-PAR-005 the version 1 state fixture is not protected yet
 - **What is missing:** `tests/fixtures/state/state_v1_minimal.bin` and its expected values lie outside the protected golden folder (D-541), so a change could rewrite them unnoticed.
 - **Closes with:** P5-PAR-005, which moves them there; the agent that owns the golden files does it.

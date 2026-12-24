@@ -19,6 +19,8 @@ Probe output (JSON on stdout):
      "badInputs": [{"name": "empty", "maxNormalisedErrorFromDefault": 0.0},
                    {"name": "truncated", ...}, {"name": "random", ...},
                    {"name": "large", "bytes": 10485760, ...}],
+     "headless": [{"id": "zaag_01", "sampleRate": 44100, "plugin": "<sha256 of the samples>",
+                   "engine": "<the same>", "afterEditor": "<the same>"}, ...],
      "unknownKey": {"maxNormalisedError": 0.0}}
 
 ``km_plugin_probe --presets`` ("init" first, then every bundled preset)::
@@ -79,6 +81,9 @@ BAD_INPUTS = ("empty", "truncated", "random", "large")
 LARGE_BYTES = 10 * 1024 * 1024
 LIMITER_LATENCY_48K = 75  # D-421
 MIN_BLOCKS = 100
+HEADLESS_RATES = (44100, 96000)
+HEADLESS_FIXTURE = "state_v1_minimal"
+SHA256 = re.compile(r"[0-9a-f]{64}")
 INIT_ID = "init"
 MIN_PRESETS = 6  # bundled presets, "init" not counted
 MACRO_KNOBS = 8
@@ -159,6 +164,42 @@ def check_state(report: dict, keys: list[str]) -> list[str]:
         out.append("state: the large input is under 10 MB")
     if not within((report.get("unknownKey") or {}).get("maxNormalisedError")):
         out.append("state: a state with an unknown key did not load the rest")
+    return out + check_headless(report.get("headless"))
+
+
+def check_headless(listed: object) -> list[str]:
+    """P5-PLG-004 row 9: one state, three ways to play it, one hash."""
+    if not isinstance(listed, list) or not all(isinstance(e, dict) for e in listed):
+        return ['state: "headless" is missing']
+    out: list[str] = []
+    ids = {str(e.get("id")) for e in listed}
+    if (
+        HEADLESS_FIXTURE not in ids
+        or len(ids - {INIT_ID, HEADLESS_FIXTURE}) < MIN_PRESETS
+    ):
+        out.append("state: the headless render left out presets or the old state")
+    seen: dict[str, str] = {}
+    for name in sorted(ids):
+        for rate in HEADLESS_RATES:
+            found = [
+                e
+                for e in listed
+                if str(e.get("id")) == name and e.get("sampleRate") == rate
+            ]
+            if len(found) != 1:
+                out.append(
+                    f"state: {len(found)} headless renders of {name} at {rate} Hz"
+                )
+                continue
+            sound = str(found[0].get("plugin"))
+            if not SHA256.fullmatch(sound):
+                out.append(f"state: no hash of {name} at {rate} Hz without an editor")
+            for other in ("engine", "afterEditor"):
+                if found[0].get(other) != sound:
+                    out.append(f"state: {name} at {rate} Hz differs from {other}")
+            if sound in seen:
+                out.append(f"state: {name} at {rate} Hz sounds like {seen[sound]}")
+            seen[sound] = f"{name} at {rate} Hz"
     return out
 
 
