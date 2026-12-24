@@ -454,7 +454,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   2. Live IIR filter in the reference plus the live Nyquist zero: fixes most onsets (figures above), aliasing up to -65 dBFS. Rejected.
   3. Linear-phase FIR live: onsets of the driven presets still read 0.8 to 2.2 dB, about 49 samples of latency. Not pursued.
   4. A wider onset limit: hides a real difference. Rejected.
-- **With level lanes (P4-ENG-003, D-576, accepted by the orchestrator):** a lane that lifts by 6 dB widens the difference, a constant lift of the same size widens it more in every case. Linux, clang 18:
+- **With level lanes (P4-ENG-003, D-576, accepted by the orchestrator):** a lane that lifts by 6 dB widens the difference; a constant lift of the same size widens it more in all seven bundled readings (not compared for the fixtures). Linux, clang 18:
 
   | Preset | Note | Reading | Without lanes | Lowering lane | Lifting lane | Constant lift |
   |---|---|---|---|---|---|---|
