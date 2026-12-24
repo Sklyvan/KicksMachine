@@ -1,0 +1,1670 @@
+{
+  "format": "kicksmachine.host-params",
+  "schema_version": 2,
+  "parameters": [
+    {
+      "id": "master.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -48,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "vel.gainDepth",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "vel.timbreDepth",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "tune.cents",
+      "versionHint": 1,
+      "type": "float",
+      "min": -100,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tok.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -60,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "tok.coarse",
+      "versionHint": 1,
+      "type": "int",
+      "min": -24,
+      "max": 24,
+      "steps": 49
+    },
+    {
+      "id": "tok.fine",
+      "versionHint": 1,
+      "type": "float",
+      "min": -100,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tok.pitchStart",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 72,
+      "steps": 0
+    },
+    {
+      "id": "tok.pitchTime",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.5,
+      "max": 2000,
+      "steps": 0
+    },
+    {
+      "id": "tok.pitchTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "tok.ampAttack",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tok.ampHold",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4000,
+      "steps": 0
+    },
+    {
+      "id": "tok.ampHoldBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4,
+      "steps": 0
+    },
+    {
+      "id": "tok.ampDecay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 8000,
+      "steps": 0
+    },
+    {
+      "id": "tok.ampTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "tick.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -60,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "tick.coarse",
+      "versionHint": 1,
+      "type": "int",
+      "min": -24,
+      "max": 24,
+      "steps": 49
+    },
+    {
+      "id": "tick.fine",
+      "versionHint": 1,
+      "type": "float",
+      "min": -100,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tick.pitchStart",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 72,
+      "steps": 0
+    },
+    {
+      "id": "tick.pitchTime",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.5,
+      "max": 2000,
+      "steps": 0
+    },
+    {
+      "id": "tick.pitchTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "tick.ampAttack",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tick.ampHold",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4000,
+      "steps": 0
+    },
+    {
+      "id": "tick.ampHoldBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4,
+      "steps": 0
+    },
+    {
+      "id": "tick.ampDecay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 8000,
+      "steps": 0
+    },
+    {
+      "id": "tick.ampTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "punch.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -60,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "punch.coarse",
+      "versionHint": 1,
+      "type": "int",
+      "min": -24,
+      "max": 24,
+      "steps": 49
+    },
+    {
+      "id": "punch.fine",
+      "versionHint": 1,
+      "type": "float",
+      "min": -100,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "punch.pitchStart",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 72,
+      "steps": 0
+    },
+    {
+      "id": "punch.pitchTime",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.5,
+      "max": 2000,
+      "steps": 0
+    },
+    {
+      "id": "punch.pitchTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "punch.ampAttack",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "punch.ampHold",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4000,
+      "steps": 0
+    },
+    {
+      "id": "punch.ampHoldBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4,
+      "steps": 0
+    },
+    {
+      "id": "punch.ampDecay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 8000,
+      "steps": 0
+    },
+    {
+      "id": "punch.ampTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "tail.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -60,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "tail.coarse",
+      "versionHint": 1,
+      "type": "int",
+      "min": -24,
+      "max": 24,
+      "steps": 49
+    },
+    {
+      "id": "tail.fine",
+      "versionHint": 1,
+      "type": "float",
+      "min": -100,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tail.pitchStart",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 72,
+      "steps": 0
+    },
+    {
+      "id": "tail.pitchTime",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.5,
+      "max": 2000,
+      "steps": 0
+    },
+    {
+      "id": "tail.pitchTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "tail.ampAttack",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "tail.ampHold",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4000,
+      "steps": 0
+    },
+    {
+      "id": "tail.ampHoldBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4,
+      "steps": 0
+    },
+    {
+      "id": "tail.ampDecay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 8000,
+      "steps": 0
+    },
+    {
+      "id": "tail.ampTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "rumble.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -60,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "rumble.coarse",
+      "versionHint": 1,
+      "type": "int",
+      "min": -24,
+      "max": 24,
+      "steps": 49
+    },
+    {
+      "id": "rumble.fine",
+      "versionHint": 1,
+      "type": "float",
+      "min": -100,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "rumble.pitchStart",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 72,
+      "steps": 0
+    },
+    {
+      "id": "rumble.pitchTime",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.5,
+      "max": 2000,
+      "steps": 0
+    },
+    {
+      "id": "rumble.pitchTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "rumble.ampAttack",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "rumble.ampHold",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4000,
+      "steps": 0
+    },
+    {
+      "id": "rumble.ampHoldBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4,
+      "steps": 0
+    },
+    {
+      "id": "rumble.ampDecay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 8000,
+      "steps": 0
+    },
+    {
+      "id": "rumble.ampTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "noise.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -60,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "noise.ampAttack",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "noise.ampHold",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4000,
+      "steps": 0
+    },
+    {
+      "id": "noise.ampHoldBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 4,
+      "steps": 0
+    },
+    {
+      "id": "noise.ampDecay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 8000,
+      "steps": 0
+    },
+    {
+      "id": "noise.ampTension",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "noise.lowCut",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "noise.highCut",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "shpA.drive",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 48,
+      "steps": 0
+    },
+    {
+      "id": "shpA.bias",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpA.shape",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpA.outGain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "shpA.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpB.drive",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 48,
+      "steps": 0
+    },
+    {
+      "id": "shpB.bias",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpB.shape",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpB.outGain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "shpB.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpC.drive",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 48,
+      "steps": 0
+    },
+    {
+      "id": "shpC.bias",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpC.shape",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpC.outGain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "shpC.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpD.drive",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 48,
+      "steps": 0
+    },
+    {
+      "id": "shpD.bias",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpD.shape",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "shpD.outGain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 12,
+      "steps": 0
+    },
+    {
+      "id": "shpD.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "eq01.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq01.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq01.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq02.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq02.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq02.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq03.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq03.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq03.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq04.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq04.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq04.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq05.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq05.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq05.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq06.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq06.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq06.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq07.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq07.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq07.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq08.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq08.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq08.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq09.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq09.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq09.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq10.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq10.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq10.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq11.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq11.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq11.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq12.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq12.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq12.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq13.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq13.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq13.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq14.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq14.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq14.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq15.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq15.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq15.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq16.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq16.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq16.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq17.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq17.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq17.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq18.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq18.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq18.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq19.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq19.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq19.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "eq20.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "eq20.gain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -30,
+      "max": 30,
+      "steps": 0
+    },
+    {
+      "id": "eq20.q",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 40,
+      "steps": 0
+    },
+    {
+      "id": "lane1.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane2.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane3.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane4.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane5.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane6.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane7.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "lane8.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "flanger.k",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.25,
+      "max": 16,
+      "steps": 0
+    },
+    {
+      "id": "flanger.delayMs",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.05,
+      "max": 25,
+      "steps": 0
+    },
+    {
+      "id": "flanger.feedback",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 0.95,
+      "steps": 0
+    },
+    {
+      "id": "flanger.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "ring.ratio",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.125,
+      "max": 16,
+      "steps": 0
+    },
+    {
+      "id": "ring.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "disperser.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 5000,
+      "steps": 0
+    },
+    {
+      "id": "disperser.spread",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 10,
+      "steps": 0
+    },
+    {
+      "id": "disperser.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "phaser.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 5000,
+      "steps": 0
+    },
+    {
+      "id": "phaser.resonance",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 0.99,
+      "steps": 0
+    },
+    {
+      "id": "phaser.spread",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "phaser.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "resonator.decay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 10,
+      "max": 5000,
+      "steps": 0
+    },
+    {
+      "id": "resonator.bright",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "resonator.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "vocoder.release",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 500,
+      "steps": 0
+    },
+    {
+      "id": "vocoder.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "formant.shift",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 24,
+      "steps": 0
+    },
+    {
+      "id": "formant.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "revA.decay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 10,
+      "steps": 0
+    },
+    {
+      "id": "revA.damping",
+      "versionHint": 1,
+      "type": "float",
+      "min": 500,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "revA.predelay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "revA.size",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "revA.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "revB.decay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.1,
+      "max": 10,
+      "steps": 0
+    },
+    {
+      "id": "revB.damping",
+      "versionHint": 1,
+      "type": "float",
+      "min": 500,
+      "max": 20000,
+      "steps": 0
+    },
+    {
+      "id": "revB.predelay",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 100,
+      "steps": 0
+    },
+    {
+      "id": "revB.size",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "revB.mix",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "mb.depth",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "mb.upward",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "mb.downward",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "mb.time",
+      "versionHint": 1,
+      "type": "float",
+      "min": 1,
+      "max": 500,
+      "steps": 0
+    },
+    {
+      "id": "mb.outGain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 24,
+      "steps": 0
+    },
+    {
+      "id": "transient.attack",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "transient.sustain",
+      "versionHint": 1,
+      "type": "float",
+      "min": -1,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "widener.width",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 2,
+      "steps": 0
+    },
+    {
+      "id": "widener.lowBypass",
+      "versionHint": 1,
+      "type": "float",
+      "min": 20,
+      "max": 500,
+      "steps": 0
+    },
+    {
+      "id": "monoBelow.freq",
+      "versionHint": 1,
+      "type": "float",
+      "min": 50,
+      "max": 500,
+      "steps": 0
+    },
+    {
+      "id": "busClip.drive",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 36,
+      "steps": 0
+    },
+    {
+      "id": "busClip.ceiling",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 0,
+      "steps": 0
+    },
+    {
+      "id": "retrig.offsetBeats",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0.03125,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "retrig.level",
+      "versionHint": 1,
+      "type": "float",
+      "min": -48,
+      "max": 6,
+      "steps": 0
+    },
+    {
+      "id": "retrig.pitch",
+      "versionHint": 1,
+      "type": "float",
+      "min": -24,
+      "max": 24,
+      "steps": 0
+    },
+    {
+      "id": "macro1",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro2",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro3",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro4",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro5",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro6",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro7",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    },
+    {
+      "id": "macro8",
+      "versionHint": 1,
+      "type": "float",
+      "min": 0,
+      "max": 1,
+      "steps": 0
+    }
+  ]
+}

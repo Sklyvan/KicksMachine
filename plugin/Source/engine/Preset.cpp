@@ -172,11 +172,15 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                                        " is not an automatable parameter; skipped");
                     continue;
                 }
-                auto num = [&](const char* k, float def) {
+                auto num = [&](const char* k, float def, const char* defName) {
                     const Value* x = tv.get(k);
+                    if (x && !x->isNumber())
+                        warnings.push_back("macros[" + std::to_string(m) + "].targets[" + std::to_string(t) + "]." + k +
+                                           " is not a number; " + defName + " used");
                     return x && x->isNumber() ? toFloatSaturating(x->asNumber()) : def;
                 };
-                MacroTarget target{spec->id, num("from", spec->min), num("to", spec->max), num("curve", 0.0f)};
+                MacroTarget target{spec->id, num("from", spec->min, "the lowest value of the parameter"),
+                                   num("to", spec->max, "the highest value of the parameter"), num("curve", 0.0f, "0")};
                 const MacroTarget clamped{target.param, std::clamp(target.from, spec->min, spec->max),
                                           std::clamp(target.to, spec->min, spec->max),
                                           std::clamp(target.curve, -1.0f, 1.0f)};
