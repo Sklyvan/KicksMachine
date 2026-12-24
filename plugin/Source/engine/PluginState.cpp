@@ -198,7 +198,8 @@ constexpr std::size_t kMaxTags = 64;
 
 StateResult loadV2(std::string_view bytes, PluginState& out) {
     Value root;
-    if (const auto parsed = json::parse(bytes, root); !parsed.ok)
+    const auto parsed = json::parse(bytes, root);
+    if (!parsed.ok)
         return refused("invalid JSON at byte " + std::to_string(parsed.offset) + ": " + parsed.error);
     const Value* format = root.get("format");
     if (format == nullptr || !format->isString() || format->asString() != kStateFormat)
@@ -218,6 +219,7 @@ StateResult loadV2(std::string_view bytes, PluginState& out) {
     StateResult r;
     r.version = static_cast<int>(version->asNumber());
     r.warnings = std::move(loaded.warnings);
+    warnOfDuplicates(parsed, r.warnings);
     if (state.preset.meta.tags.size() > kMaxTags) {
         state.preset.meta.tags.resize(kMaxTags);
         r.warnings.push_back("more than 64 tags; the rest ignored");

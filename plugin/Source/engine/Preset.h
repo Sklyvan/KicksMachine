@@ -15,7 +15,8 @@
 //   }
 // Floats are written in their shortest round-trip form, Int as integers, Bool as true/false and
 // Choice by name. Loading is tolerant: unknown fields and parameter keys are ignored with a warning,
-// missing parameters get their defaults, out-of-range values are clamped, a missing "macros" array
+// missing parameters get their defaults, out-of-range values are clamped, of a key that stands twice the
+// last value counts (with a warning), a broken macro entry keeps its knob, a missing "macros" array
 // takes the style's starter mapping, and a newer schema_version loads with a warning. Malformed JSON,
 // a wrong "format" or path-like strings fail the load and leave the target untouched.
 //
@@ -70,6 +71,8 @@ std::string savePreset(const Preset& preset);
 /// The same two on a parsed document: the preset inside a plugin state (PluginState.h).
 PresetResult presetFromJson(const json::Value& root, Preset& out);
 json::Value presetToJson(const Preset& preset);
+/// One warning for each key the parser met twice in one object (D-486). For whoever parsed the document.
+void warnOfDuplicates(const json::ParseResult& parsed, std::vector<std::string>& warnings);
 
 PresetResult loadPresetFile(const std::filesystem::path& path, Preset& out);
 bool savePresetFile(const std::filesystem::path& path, const Preset& preset, std::string* error = nullptr);

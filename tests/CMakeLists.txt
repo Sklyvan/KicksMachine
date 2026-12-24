@@ -291,6 +291,7 @@ add_executable(km_facade_tests
     unit/test_preset_load_atomic.cpp
     unit/test_engine_macros.cpp
     unit/test_plugin_state.cpp
+    unit/test_preset_loader_p5.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_facade_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

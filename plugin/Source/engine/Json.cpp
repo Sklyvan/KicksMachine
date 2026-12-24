@@ -1,5 +1,6 @@
 #include "engine/Json.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -7,12 +8,14 @@
 #include <locale>
 #include <map>
 #include <sstream>
+#include <utility>
 
 namespace km::engine::json {
 
 namespace {
 
 constexpr int kMaxDepth = 64;
+constexpr std::size_t kMaxKeyInPath = 64; ///< bytes of a key in the path of a duplicate
 
 bool parseDoubleClassic(std::string_view text, double& out) {
     std::istringstream is{std::string(text)};
@@ -47,11 +50,49 @@ public:
             err_ = "trailing characters after the JSON value";
             return fail();
         }
-        return {true, {}, 0};
+        ParseResult result;
+        result.ok = true;
+        result.duplicateKeys = std::move(duplicates_);
+        result.moreDuplicateKeys = moreDuplicates_;
+        return result;
     }
 
 private:
-    ParseResult fail() { return {false, err_.empty() ? std::string("invalid JSON") : err_, pos_}; }
+    ParseResult fail() {
+        ParseResult result;
+        result.error = err_.empty() ? std::string("invalid JSON") : err_;
+        result.offset = pos_;
+        return result;
+    }
+
+    /// Where the parser is: a key of an object, or without one an index of an array.
+    struct Step {
+        const std::string* key = nullptr;
+        std::size_t index = 0;
+    };
+
+    static void appendKey(std::string& path, const std::string& key) {
+        std::size_t length = std::min(key.size(), kMaxKeyInPath);
+        if (length < key.size())
+            while (length > 0 && (static_cast<unsigned char>(key[length]) & 0xC0u) == 0x80u) --length; // whole characters
+        if (!path.empty()) path += '.';
+        path.append(key, 0, length);
+        if (length < key.size()) path += "...";
+    }
+
+    void reportDuplicate(const std::string& key) {
+        if (duplicates_.size() == kMaxDuplicateReports) {
+            moreDuplicates_ = true;
+            return;
+        }
+        std::string path;
+        for (const Step& step : path_) {
+            if (step.key != nullptr) appendKey(path, *step.key);
+            else path += '[' + std::to_string(step.index) + ']';
+        }
+        appendKey(path, key);
+        duplicates_.push_back(std::move(path));
+    }
 
     void skipWs() {
         while (pos_ < t_.size() && (t_[pos_] == ' ' || t_[pos_] == '\t' || t_[pos_] == '\n' || t_[pos_] == '\r'))
@@ -290,7 +331,9 @@ private:
         while (true) {
             skipWs();
             Value item;
+            path_.push_back({nullptr, out.size()});
             if (!parseValue(item, depth + 1)) return false;
+            path_.pop_back();
             out.push(std::move(item));
             skipWs();
             if (pos_ >= t_.size()) {
@@ -319,7 +362,11 @@ private:
             return true;
         }
         // Key to position. A look through the object per key would take minutes for a megabyte of keys.
-        std::map<std::string, std::size_t, std::less<>> positions;
+        struct Place {
+            std::size_t at = 0;
+            bool reported = false;
+        };
+        std::map<std::string, Place, std::less<>> places;
         while (true) {
             skipWs();
             if (pos_ >= t_.size() || t_[pos_] != '"') {
@@ -329,11 +376,15 @@ private:
             const std::size_t keyAt = pos_;
             std::string key;
             if (!parseString(key)) return false;
-            const auto [known, isNew] = positions.try_emplace(key, out.size());
+            const auto [known, isNew] = places.try_emplace(key, Place{out.size(), false});
             if (rejectDuplicates_ && !isNew) {
                 pos_ = keyAt;
                 err_ = "duplicate key \"" + key + "\"";
                 return false;
+            }
+            if (!isNew && !known->second.reported) {
+                known->second.reported = true;
+                reportDuplicate(key);
             }
             skipWs();
             if (pos_ >= t_.size() || t_[pos_] != ':') {
@@ -343,9 +394,11 @@ private:
             ++pos_;
             skipWs();
             Value v;
+            path_.push_back({&key, 0});
             if (!parseValue(v, depth + 1)) return false;
+            path_.pop_back();
             if (isNew) out.append(std::move(key), std::move(v));
-            else out.valueAt(known->second) = std::move(v); // the last one wins, at the place of the first
+            else out.valueAt(known->second.at) = std::move(v); // the last one wins, at the place of the first
             skipWs();
             if (pos_ >= t_.size()) {
                 err_ = "unterminated object";
@@ -368,6 +421,9 @@ private:
     bool rejectDuplicates_ = false;
     std::size_t pos_ = 0;
     std::string err_;
+    std::vector<Step> path_; ///< left as it is by a failed parse
+    std::vector<std::string> duplicates_;
+    bool moreDuplicates_ = false;
 };
 
 void writeString(const std::string& s, std::string& out) {

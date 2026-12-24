@@ -68,15 +68,21 @@ private:
     std::vector<Value> items_;      // Array elements or Object values
 };
 
+inline constexpr std::size_t kMaxDuplicateReports = 32;
+
 struct ParseResult {
     bool ok = false;
     std::string error;      ///< empty when ok
     std::size_t offset = 0; ///< byte offset of the error
+    /// Paths of the keys that stand more than once in their object ("params.tail.level",
+    /// "macros[0].name"), once each, at most kMaxDuplicateReports; long keys are cut. Empty when not ok.
+    std::vector<std::string> duplicateKeys;
+    bool moreDuplicateKeys = false; ///< there are more than the list holds
 };
 
 struct ParseOptions {
     /// Refuse an object that holds a key twice (strict files: golden tolerances, render batch lists).
-    /// Off by default: presets stay tolerant, the last value wins on lookup.
+    /// Off by default: presets stay tolerant, the last value counts and ParseResult names the key (D-486).
     bool rejectDuplicateKeys = false;
 };
 
