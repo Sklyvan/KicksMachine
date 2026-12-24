@@ -161,7 +161,9 @@ void InstanceRenderThread::requestStop() noexcept {
 void InstanceRenderThread::waitForStop(bool /*punctual*/) noexcept {
     // One kernel call, as cheap as a sleep. The kernel compares the word before it sleeps, so a request
     // between the check of stop_ and this call is not missed.
+    // A signal may end the wait early; that costs one more poll.
     timespec time{};
+    static_assert(sizeof(time.tv_sec) == sizeof(long)); // what the raw call reads
     time.tv_nsec = kIdleWaitMs * 1'000'000L;
     if (syscall(SYS_futex, &stopWord_, FUTEX_WAIT_PRIVATE, 0, &time, nullptr, 0) == 0) return;
     if (errno == ETIMEDOUT || errno == EAGAIN || errno == EINTR) return;

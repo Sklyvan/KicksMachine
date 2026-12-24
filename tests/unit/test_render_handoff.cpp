@@ -1772,9 +1772,13 @@ IdleWindow joined(const std::vector<IdlePair>& rounds, IdleWindow IdlePair::* si
 /// The control only measures what a wake costs if it wakes as often as the worker. One that wakes n percent
 /// less often reads n percent too low, which is only harder on the worker; judgedShare() takes the other
 /// direction out.
-bool wakeEquallyOften(const std::vector<IdlePair>& rounds) {
-    const double w = wakeRate(joined(rounds, &IdlePair::worker)), c = wakeRate(joined(rounds, &IdlePair::control));
+bool wakeEquallyOften(const IdleWindow& worker, const IdleWindow& control) {
+    const double w = wakeRate(worker), c = wakeRate(control);
     return std::abs(w - c) <= 0.1 * std::max(w, c);
+}
+
+bool wakeEquallyOften(const std::vector<IdlePair>& rounds) {
+    return wakeEquallyOften(joined(rounds, &IdlePair::worker), joined(rounds, &IdlePair::control));
 }
 
 constexpr double kIdleShare = 0.0005; // 0.05 percent of a core
@@ -1846,16 +1850,19 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     const IdleWindow worker = joined(rounds, &IdlePair::worker), control = joined(rounds, &IdlePair::control);
 
     // Two seconds on end, as in the contract, next to two of the control. One such pair scatters more: the
-    // best of five counts.
+    // best of five counts. A pair counts only when both wake equally often: a worker that polls more slowly
+    // after a while is no cheaper worker (D-420).
     constexpr int kAttempts = 5;
     IdlePair idle;
     double longExtra = 1.0;
-    int attempts = 0;
+    int attempts = 0, compared = 0;
     while (attempts < kAttempts && !(longExtra < kIdleShare)) {
         ++attempts;
         const IdlePair pair = measureLong(0.0, 1);
         const bool polls = pair.worker.wallMs() >= 1900.0 && pair.worker.calls >= 40u && pair.control.calls >= 40u;
-        const double judged = polls ? judgedShare(pair.worker, pair.control) : 1.0;
+        const bool comparable = polls && wakeEquallyOften(pair.worker, pair.control);
+        compared += comparable ? 1 : 0;
+        const double judged = comparable ? judgedShare(pair.worker, pair.control) : 1.0;
         if (attempts == 1 || !polls || judged < longExtra) idle = pair;
         longExtra = std::min(longExtra, judged);
         if (!polls) break; // reported below, after the readings
@@ -1868,19 +1875,17 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
               << "\nKM_READING idle_measured " << measured << " times max 2"
               << "\nKM_READING idle_long_extra " << longExtra * 100.0 << " percent max " << kIdleShare * 100.0 << reportOnly
               << "\nKM_READING idle_attempts " << attempts << " attempts max " << kAttempts
+              << "\nKM_READING idle_compared " << compared << " attempts min 1"
               << "\nKM_READING idle_long_worker " << idle.worker.share() * 100.0 << " percent none"
               << "\nKM_READING idle_long_sleeper " << idle.control.share() * 100.0 << " percent none"
               << "\nKM_READING idle_long_wake " << idle.worker.wakeUs() << " us none"
               << "\nKM_READING idle_calls " << idle.worker.calls << " calls min 40"
               << "\nKM_READING idle_gap " << idle.worker.longestGapMs << " ms none"
-              << "\nKM_READING idle_worker " << worker.share() * 100.0 << " percent none"
-              << "\nKM_READING idle_sleeper " << control.share() * 100.0 << " percent none"
               << "\nKM_READING idle_wake " << worker.wakeUs() << " us none"
               << "\nKM_READING idle_sleeper_wake " << control.wakeUs() << " us none"
               << "\nKM_READING idle_rate " << wakeRate(worker) * 1000.0 << " per s none"
               << "\nKM_READING idle_sleeper_rate " << wakeRate(control) * 1000.0 << " per s none"
-              << "\nKM_READING idle_sleeper_gap " << control.longestGapMs << " ms none"
-              << "\nworker/control in us per wake:" << roundsText(rounds) << std::endl;
+              << "\nKM_READING idle_rounds" << roundsText(rounds) << std::endl;
     REQUIRE(rounds.size() >= 15u); // of 20
     REQUIRE(idle.worker.wallMs() >= 1900.0); // it still polls after two idle seconds
     REQUIRE(idle.worker.calls >= 40u);
@@ -1888,6 +1893,7 @@ TEST_CASE("the worker is quiet and low priority", "[p4-cch-007][perf]") {
     // Hard in plain builds, report only under sanitizers (they run slow), as the other timing gates.
     if (km::test::allocCounterActive()) {
         CHECK(wakeEquallyOften(rounds));
+        CHECK(compared >= 1);
         CHECK(extra < kIdleShare);
         CHECK(longExtra < kIdleShare);
     }
@@ -1906,7 +1912,7 @@ TEST_CASE("the idle check sees a costly wake and a control that wakes at another
               << "\nKM_READING idle_planted_rare_extra " << rare * 100.0 << " percent min " << kIdleShare * 100.0 << reportOnly
               << "\nKM_READING idle_planted_wake " << joined(planted, &IdlePair::worker).wakeUs() << " us none"
               << "\nKM_READING idle_planted_sleeper_wake " << joined(planted, &IdlePair::control).wakeUs() << " us none"
-              << "\nworker/control in us per wake:" << roundsText(planted) << std::endl;
+              << "\nKM_READING idle_planted_rounds" << roundsText(planted) << std::endl;
     REQUIRE(planted.size() >= 15u);
     if (km::test::allocCounterActive()) {
         CHECK(wakeEquallyOften(planted));
@@ -1924,6 +1930,7 @@ TEST_CASE("the idle check sees a costly wake and a control that wakes at another
     using Rounds = std::vector<IdlePair>;
     // The counts of the macOS runs: 174 calls against a sleeper's 36, and a worker that is late itself.
     CHECK_FALSE(wakeEquallyOften(Rounds{{made(174, 20.0), made(36, 20.0)}}));
+    CHECK_FALSE(wakeEquallyOften(made(88, 20.0), made(210, 20.0))); // slower polling after a while
     CHECK_FALSE(wakeEquallyOften(Rounds{{made(36, 20.0), made(174, 20.0)}}));
     CHECK(wakeEquallyOften(Rounds{{made(164, 20.0), made(174, 20.0)}}));
 
