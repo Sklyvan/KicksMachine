@@ -1,6 +1,7 @@
 # Progress
 
 ## Now
+- **Level lanes (P4-ENG-003, D-563, D-564, D-575), implemented, awaiting review and evaluator:** the eight lanes move the six layer levels and `shpA..D.outGain` during the kick; other targets still do nothing. `KM_DSP_VERSION` 7 to 8. Without such a lane the renders keep every bit (1300 renders, none differ). The hollow between two hard shapers and the bus clipper reads 11.0 dB at 12 dB bus drive and 11.4 dB at 0 dB. Voice cost by instruction count: 0.06 percent without lanes, 0.5 with one, 3.0 with six. The golden version record waits for the evaluator. Not measured: time on the reference machine.
 - **Ten features flipped to `passes: true` (126 of 279), approved by Joan:** P4-CCH-003, P4-CCH-004, P5-PLG-001, P5-PLG-002, P5-PAR-001, P5-PRE-001, P5-PAR-004, P5-PLG-004, P5-PAR-005, P5-PRV-001. The evaluator checked for each the recorded verdict, the dependencies and what changed on main since. What this does not say:
   - The checks are automatic. Nothing was tried in Ableton or another host, and the records name no listening test.
   - Live and stored renders are not the same sound yet: the stored one is 0.03 to 0.45 dB quieter, and three of the six bundled presets are over the stop rule of 0.8 dB (P4-ENG-002, BLOCKERS).
