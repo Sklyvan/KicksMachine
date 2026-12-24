@@ -1,7 +1,8 @@
 // km_plugin_probe (D-424): the plugin's processor, headless, as JSON on stdout.
 //   --params            parameter IDs, latency, bus layouts and 100 blocks through the real glue
 //   --state-roundtrip   save, randomise, restore, reopen every preset in a new instance, states of older
-//                       versions, and states a host should never send (P5-PLG-004, P5-PLG-005)
+//                       versions, states a host should never send, and each state played without an
+//                       editor against the bare engine (P5-PLG-004, P5-PLG-005)
 //   --presets           every bundled preset through loadPreset(), and the host tempo (P5-PRE-001)
 //   --cache             stored renders in the real processor: hits, changes and shutdown (P4-CCH-003, P4-CCH-004)
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
@@ -14,6 +15,7 @@
 #include "dsp/TruePeak.h"
 #include "engine/BundledPresets.h"
 #include "engine/Json.h"
+#include "engine/KickEngine.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
 #include "engine/ParamRegistry.h"
@@ -296,6 +298,7 @@ juce::MemoryBlock oldStateOf(const KicksMachineProcessor& p) {
 
 void checkReopenedSets();
 void checkStateFixtures();
+juce::Array<juce::var> checkHeadless();
 
 int runStateRoundtrip() {
     checkLargestError();
@@ -313,6 +316,7 @@ int runStateRoundtrip() {
         roundTrip = std::max(roundTrip, largestError(saved, valuesOf(processor)));
     }
     if (stateOf(processor) != state) throw std::runtime_error("a restored state is not saved byte for byte");
+    const juce::Array<juce::var> headless = checkHeadless(); // first: no editor was open in this process
     checkReopenedSets();
     checkStateFixtures();
 
@@ -398,6 +402,7 @@ int runStateRoundtrip() {
                                               {"stateBytes", static_cast<int>(state.getSize())},
                                               {"maxNormalisedError", roundTrip},
                                               {"badInputs", bad},
+                                              {"headless", headless},
                                               {"unknownKey", object({{"maxNormalisedError", largestError(saved, unknown)}})}}))
               << "\n";
     return 0;
@@ -850,6 +855,106 @@ void checkEditorFollowsRestore() {
     if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))
         throw std::runtime_error("the editor does not follow a restore on another thread");
 #endif
+}
+
+/// F1, A1 and C2 a quarter of a second apart, once each, so that every one is live.
+constexpr int kHeadlessNotes[][2] = {{29, 127}, {33, 64}, {36, 1}};
+
+template <typename Block> Values playNotes(double rate, const Block& block) {
+    const int gap = static_cast<int>(rate) / 4;
+    Values out;
+    for (int at = 0; at < 4 * gap; at += kBlock) {
+        int offset = -1, note = 0, velocity = 0;
+        for (int i = 0; i < 3; ++i)
+            if (i * gap >= at && i * gap < at + kBlock) {
+                offset = i * gap - at;
+                note = kHeadlessNotes[i][0];
+                velocity = kHeadlessNotes[i][1];
+            }
+        block(out, offset, note, velocity);
+    }
+    return out;
+}
+
+/// The state in a plugin that never had an editor: setStateInformation(), prepareToPlay(), notes. With
+/// `editorFirst` a window opens and closes before that.
+Values throughPlugin(const juce::MemoryBlock& state, double rate, bool editorFirst) {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    if (editorFirst) openEditor(*processor).reset();
+    restore(*processor, state);
+    processor->setRateAndBufferSizeDetails(rate, kBlock);
+    processor->prepareToPlay(rate, kBlock);
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    Values out = playNotes(rate, [&](Values& x, int offset, int note, int velocity) {
+        juce::MidiBuffer midi;
+        if (offset >= 0) midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(velocity)), offset);
+        processor->processBlock(buffer, midi);
+        x.insert(x.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + kBlock);
+    });
+    if (processor->getActiveEditor() != nullptr) throw std::runtime_error("a headless render has an editor");
+    if (processor->engine().cacheHits() != 0) throw std::runtime_error("a note of the headless render is not live");
+    return out;
+}
+
+/// The same state in an engine with nothing of the plugin around it.
+Values throughEngine(const juce::MemoryBlock& state, double rate) {
+    km::engine::PluginState read;
+    if (!km::engine::loadState({static_cast<const char*>(state.getData()), state.getSize()}, read).ok)
+        throw std::runtime_error("the engine does not read a state of the headless render");
+    const auto engine = std::make_unique<km::engine::KickEngine>();
+    engine->publish({read.preset.values, read.preset.macros, read.preset.curves});
+    if (!engine->prepare(rate, kBlock)) throw std::runtime_error("the bare engine does not start");
+    Values host;
+    for (const auto& p : km::engine::hostParams()) host.push_back(read.preset.values.at(p.index));
+    return playNotes(rate, [&](Values& x, int offset, int note, int velocity) {
+        const km::engine::MidiEvent event{offset, 0x90, static_cast<std::uint8_t>(note), static_cast<std::uint8_t>(velocity)};
+        x.resize(x.size() + static_cast<std::size_t>(kBlock));
+        engine->processBlock(x.data() + x.size() - kBlock, static_cast<std::size_t>(kBlock), host.data(),
+                             std::numeric_limits<double>::quiet_NaN(), &event, offset >= 0 ? 1u : 0u);
+    });
+}
+
+/// P5-PLG-004 row 9: every preset with its knobs moved, and the state fixtures, at two rates. The plugin
+/// without an editor, the bare engine and a plugin whose editor was open before give the same samples.
+juce::Array<juce::var> checkHeadless() {
+    struct Set {
+        std::string id;
+        juce::MemoryBlock state;
+        std::string hash[2];
+    };
+    std::vector<Set> sets;
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        const auto saving = std::make_unique<KicksMachineProcessor>();
+        if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
+        const juce::StringArray ids = idsOf(*saving);
+        for (int m = 1; m <= 8; ++m)
+            saving->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m))))
+                .setValueNotifyingHost(0.1f * static_cast<float>(m));
+        sets.push_back({entry.id, stateOf(*saving), {}});
+    }
+    for (const auto& file : juce::File(KM_STATE_FIXTURE_DIR).findChildFiles(juce::File::findFiles, false, "*.bin")) {
+        juce::MemoryBlock state;
+        if (!file.loadFileAsData(state)) throw std::runtime_error("a state fixture cannot be read");
+        sets.push_back({file.getFileNameWithoutExtension().toStdString(), state, {}});
+    }
+    constexpr double rates[] = {44100.0, 96000.0};
+    auto hashOf = [](const Values& x) { return km::test::sha256Hex(x.data(), x.size() * sizeof(float)); };
+    for (auto& set : sets)
+        for (int r = 0; r < 2; ++r) {
+            const Values kicks = throughPlugin(set.state, rates[r], false);
+            // The old state has random values, among them a master gain of -46 dB.
+            if (!(peak(kicks) > 1e-5f)) throw std::runtime_error("a headless render is silent: " + set.id);
+            set.hash[r] = hashOf(kicks);
+        }
+    juce::Array<juce::var> list;
+    for (const auto& set : sets)
+        for (int r = 0; r < 2; ++r)
+            list.add(object({{"id", juce::String(set.id)},
+                             {"sampleRate", rates[r]},
+                             {"plugin", juce::String(set.hash[r])},
+                             {"engine", juce::String(hashOf(throughEngine(set.state, rates[r])))},
+                             {"afterEditor", juce::String(hashOf(throughPlugin(set.state, rates[r], true)))}}));
+    return list;
 }
 
 int runEditor() {
