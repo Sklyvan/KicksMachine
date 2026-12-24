@@ -395,7 +395,13 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 
 ## OPEN P5-PAR-005 the version 1 state fixture is not protected yet
 - **What is missing:** `tests/fixtures/state/state_v1_minimal.bin` and its expected values lie outside the protected golden folder (D-541), so a change could rewrite them unnoticed.
-- **Closes with:** P5-PAR-005, which moves them there; the agent that owns the golden files does it.
+- **Closes with:** P5-PAR-005, which moves them there; the agent that owns the golden files does it. The tests already read the new place (branch feat/old-sessions), the steps are under Hand-over in its contract.
+
+## OPEN CI: the Ubuntu kicklab job crashed once inside librosa (seen on PR 92)
+- **Seen:** 20 failures, 18 of them segmentation faults, all in librosa's `localmin` through a numba gufunc, again in every new pytest worker. A rerun on a fresh machine passed.
+- **Guess, not proven:** parallel workers damaged numba's cache on disk.
+- **Candidate fix:** fill the cache once before pytest-xdist starts, or give each worker its own `NUMBA_CACHE_DIR`.
+- **Close when:** the cause is shown, or one of the two is in and the crash has not come back.
 
 ## OPEN P4-ENG-002 live against reference is over the stop rule, so nothing is frozen
 Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BPM. Worst note of F1, A1, C2 and G2 (`uptempo` also D2, F#2 and A#2, where it is played). LSD in dB per time region, worst STFT size, with the subsonic stage on both sides (D-549). Limits: cap 1.0, stop rule 0.8; clean peak 0.01, stop rule 0.008.

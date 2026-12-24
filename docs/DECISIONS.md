@@ -2655,9 +2655,27 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-553 The resonator no longer remembers the kick before prepare()
 - **Found by:** row 7 of `P5-PLG-004.md` run over the preset fixtures as well (`effects_all_on`). Only presets with the resonator on were concerned; no bundled one has it.
-- **Fault:** `ResonatorBank::prepare()` solves the tuning for the settings the last kick left. The next note with the same settings publishes the plain tuning (D-176, D-253), which was ignored because only solved designs were taken. That note differed from the same note in a new instance by up to 0.0019.
+- **Fault:** `ResonatorBank::prepare()` solves the tuning for the settings the last kick left. The next note with the same settings publishes the plain tuning (D-176, D-253), which was ignored because only solved designs were taken. That note differed from the same note in a new instance: by up to 0.179 with the resonator mix at 1 (measured by the evaluator on the old code), 0.0019 in the fixture that found it.
 - **Decision:** a newly published design for the current settings is applied whether it was solved or not, as the header says. A new instance renders the same bits as before, so `KM_DSP_VERSION` stays.
 - **For later:** nothing publishes a solved design today. Once something does (D-176), the note-on must stop publishing the plain one for unchanged settings, or it throws the solved one away.
+
+## D-554 What old sessions are tested with comes from a generator, not from the plugin (P5-PAR-005 rows 1, 3 and 4)
+- **Decision:** `scripts/make_frozen_files.py` makes the golden state and the host's list of parameters from the frozen schema and a seed. The evaluator runs it once; the agreed SHA-256 are in the contract and in `test_make_frozen_files.py`.
+- **Why:** a state written by the saver would freeze a fault of the saver along with it. The generated one is, member for member, what this build saves, which the test checks as long as schema 2 is current.
+- **Old states:** the tests and the probe read `state/` in the golden folder, for the version 1 state too. CMake's `KM_FROZEN_DIR` names the folder; another one is only for trying files before they are in place.
+
+## D-555 The next schema is a program of its own (P5-PAR-005 row 3)
+- **Decision:** `km_next_schema_tests` compiles `ParamRegistry.cpp` again with `KM_NEXT_SCHEMA_PARAMS`, which adds four parameters with `since` 3 before, between and after the present ones. Every index and host slot moves, and the states of today must give the same host values.
+- **Alternative:** a registry handed to `loadState`, as the contract had it. `ParamValues`, presets and macros read the process-wide one, on the audio thread too, so that would change all of them for one test.
+- **Revert:** remove the program and the two `#ifdef` in `ParamRegistry.cpp`. The plugin is compiled without them.
+
+## D-556 Frozen files have no way out (P5-PAR-005 row 2)
+- **Decision:** `check_frozen_files.py` fails on any changed byte of `param_schema_v*.json`, `host_params_v*.json` and everything under `state/` in the golden folder, for the evaluator too, and has no version number that would allow it. It also wants 13 named tests in the suite. New files pass.
+- **Not covered:** a freeze test that keeps its name and checks less. That is for the review.
+- **Stricter than the schema freeze:** a choice added at the end of an automatable parameter passes `checkSchemaCompatible`, but fails the host list: the host stores 0 to 1, so automation of the old choices would land on others.
+
+## D-557 A macro range of the wrong type is named (follow-up to D-551)
+- **Decision:** "from", "to" or "curve" that is there but no number gives a warning with its path, `macros[1].targets[0].from`. The value is the one a missing field has, as before: the parameter's lowest, its highest, or 0. A missing field gives no warning.
 
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
