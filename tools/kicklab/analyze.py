@@ -10,7 +10,9 @@ read-only and audio never leaves memory.
 from __future__ import annotations
 
 import logging
+import multiprocessing
 import os
+import tempfile
 import time
 import traceback
 from collections.abc import Callable, Iterable
@@ -181,8 +183,16 @@ def analyze_signal(
 _STATE: dict[str, Any] = {}
 
 
-def _init_worker(root: str, use_pesto: bool) -> None:
-    """Process-pool initialiser: one thread per process, load PESTO once."""
+def _init_worker(root: str, use_pesto: bool, scratch: str) -> None:
+    """Process-pool initialiser: one thread and one numba cache per process, load PESTO once.
+
+    librosa keeps its compiled functions in numba's cache on disk, which has no lock: processes that
+    fill one cache at the same moment can leave a function of one next to the wrapper of another,
+    and then every process that loads the pair crashes (D-558). So nothing is shared. numba reads
+    the variable when it is imported, so this must come first; the pool starts fresh processes
+    (:func:`_start_pool`), in which numba is not loaded yet.
+    """
+    os.environ["NUMBA_CACHE_DIR"] = tempfile.mkdtemp(dir=scratch)
     for var in THREAD_VARS:
         os.environ[var] = "1"
     _STATE["root"] = Path(root)
@@ -308,6 +318,16 @@ def pending_jobs(jobs: list[Job], private: Path, retry_failed: bool) -> list[Job
     return [j for j in jobs if (j.id, j.hash) not in done or done[(j.id, j.hash)] != j.bpm]
 
 
+def _start_pool(workers: int, root: Path, use_pesto: bool, scratch: str) -> ProcessPoolExecutor:
+    """Pool of fresh processes (never forked, on any system), each with its own folder in ``scratch``."""
+    return ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=_init_worker,
+        initargs=(str(root), use_pesto, scratch),
+    )
+
+
 def run_pool(
     jobs: Iterable[Job],
     root: Path,
@@ -332,9 +352,10 @@ def run_pool(
     buffer: list[dict[str, Any]] = []
     done = failed = 0
     try:
-        with ProcessPoolExecutor(
-            max_workers=workers, initializer=_init_worker, initargs=(str(root), use_pesto)
-        ) as pool:
+        with (
+            tempfile.TemporaryDirectory(prefix="kicklab_numba_", ignore_cleanup_errors=True) as scratch,
+            _start_pool(workers, root, use_pesto, scratch) as pool,
+        ):
             queue = iter(jobs)
             running: dict[Future[dict[str, Any]], Job] = {}
             for job in queue:
