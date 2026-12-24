@@ -2938,3 +2938,27 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Against filling one cache first:** that needs a list of everything librosa will compile, fails silently when the list is short, and still reads an older damaged cache.
 - **Cost:** every run compiles again, about 5 s per worker and at the same time in all of them; before, only the first run did. A killed run leaves its folder (about 0.4 MB per worker) in the system's temporary folder.
 - **Not covered:** kicklab commands that analyse in their own process still use the normal cache. If one crashes in `gufunc.py`, delete the `.nbi` and `.nbc` files in the `__pycache__` folders of librosa, or in `NUMBA_CACHE_DIR` if it is set.
+
+## D-565 The call graph check lets the processor be an AsyncUpdater (P5-PLG-009, contract row 9)
+- The contract refused a processor that inherits `juce::AsyncUpdater`. The state restore uses it since P5-PLG-004: the host may restore on any thread, and the window is told later on the message thread. Inheriting costs the audio thread nothing; triggering does. So the class stays, and any trigger inside the graph fails. `ChangeBroadcaster` stays refused.
+
+## D-566 What the call graph check reads (`scripts/check_audio_callgraph.py`)
+- **Why, next to RTSan:** RTSan sees only what a run executes, on Linux. The wake-up of the render thread is different code on Windows, macOS and Linux, and the check reads all of it.
+- **Start:** `processBlock`, `processBlockBypassed` and `reset` of the glue. In the glue every name counts, called or not (a macro, a lambda, a member function in another file).
+- **Extended to `engine/` and `dsp/`** (the contract stopped at the glue): no lock, wait, print or wake-up may be reachable, on any platform. Bare names are too coarse there: `start` of the repitcher is not `start` of the thread. So a call counts only for functions that the calling file's includes declare; of several with one name, those marked `KM_REALTIME`. The includes do not show virtual calls; the only ones that lead to the thread go through `executor_`, which the graph may not name.
+- **Result:** clean, 588 functions. The audio thread wakes nobody, on every platform: the worker polls (D-420).
+- **Limits:** it reads names, not types. A forbidden call through a function pointer, or through an unmarked function that shares its name with a marked one, gets past it; RTSan is for those. JUCE's own code is not read; RTSan runs it. `buildSpecs` is left out: it runs once, in `prepare()`.
+
+## D-567 The allocation guard aborts in the test programs, not in the plugin
+- Built as D-477 says. `KM_AUDIO_SCOPE` at the top of `KickEngine::processBlock` marks the thread, in guard builds only. The abort sits in the one replacement of `operator new` (`tests/unit/alloc_counter.cpp`), which the engine's test programs and `km_plugin_probe` link. A VST3 of a guard build marks the thread but replaces nothing: a plugin must not replace the allocator of its host.
+- The mark covers the engine, not JUCE's part of `processBlock`. That part is covered by RTSan and by the counter in `km_plugin_probe --rt-midi`.
+
+## D-568 RTSan on the plugin: a play head breaks the rules, and other choices against the contract text
+- **Rows 7 and 8:** the planted allocation, lock and print sit in the host's play head, which the real `processBlock` asks for the tempo. A subclass, as the contract had it, would check its own function instead, and the processor is `final`.
+- **Who does what:** in the probe the audio runs on its own thread, and parameter writes, restores and preset loads on the main thread, as in a host.
+- **Row 1:** the cache has no 1 MiB setting. The test fills it with foreign entries up to the last MiB, so renders push something out all the time.
+- **"The standalone process"** stays read as in D-478: the probe is a process of its own around the real processor. The Standalone app itself was not run under RTSan: it needs an audio device.
+
+## D-569 The engine takes the quality of the live voice at prepare (P5-PLG-003)
+- `KickEngine::prepare(sampleRate, maxBlock, mode)`: Eco, Live (default) or LiveHq. `Reference` is refused like an unusable sample rate. The plugin passes nothing, so it stays Live, and there is no parameter for it. Stored renders do not depend on it: a hit is always the reference render.
+- Row 2 (position of the onset) runs every preset and fixture in every mode at four rates; note position and block size rotate, and the whole kick is compared at 48 kHz, its first 100 ms at the other rates. Limited kicks cannot equal the voice bit for bit, so there the first sample that is not zero must be in the same place.

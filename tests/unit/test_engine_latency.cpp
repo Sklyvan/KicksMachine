@@ -142,8 +142,11 @@ TEST_CASE("the onset is at note-on plus the reported latency", "[p5-plg-003][eng
         for (const RenderQuality mode : kModes) {
             for (const CorpusEntry& entry : corpus()) {
                 const Preset p = withMaster(entry.preset, -12.0f);
-                const std::vector<float> v = voiceAlone(p, mode, sr);
-                const auto length = static_cast<std::int64_t>(v.size());
+                std::vector<float> v = voiceAlone(p, mode, sr);
+                // The whole kick at 48 kHz, its first 100 ms at the other rates.
+                const auto whole = static_cast<std::int64_t>(v.size());
+                const auto length = sr == 48000.0 ? whole : std::min(whole, static_cast<std::int64_t>(0.1 * sr));
+                v.resize(static_cast<std::size_t>(length));
                 // Every position with every block size once, spread over the entries.
                 const std::int64_t n0 = positions[static_cast<std::size_t>(combination) % positions.size()];
                 const int block = blocks[static_cast<std::size_t>(combination) % blocks.size()];

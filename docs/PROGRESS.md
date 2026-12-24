@@ -1,6 +1,11 @@
 # Progress
 
 ## Now
+- **Audio thread proven, one latency (P4-CI-001, P5-PLG-009, P5-PLG-003, D-565 to D-569), built, waits for CI and the evaluator; `passes` untouched:**
+  - The whole engine with cache and worker, and the real `processBlock` with MIDI, run under RealtimeSanitizer without a report on Linux. Planted allocations, locks and prints are caught in every run, so the check is known to be on. In a Debug build with `KM_ALLOC_GUARD` an allocation on the audio thread ends the program.
+  - `scripts/check_audio_callgraph.py`: nothing the audio callbacks can reach repaints, triggers an async update, locks, or wakes the render thread, on any platform.
+  - The host is told one latency per sample rate (75 samples at 48 kHz), the same in Eco, Live and LiveHq, and a kick starts exactly that many samples after its note. The sound of the plugin did not change.
+  - **Not covered:** the Standalone app itself (needs an audio device), RTSan on Windows and macOS (Linux only), and a real host.
 - **Ten features flipped to `passes: true` (126 of 279), approved by Joan:** P4-CCH-003, P4-CCH-004, P5-PLG-001, P5-PLG-002, P5-PAR-001, P5-PRE-001, P5-PAR-004, P5-PLG-004, P5-PAR-005, P5-PRV-001. The evaluator checked for each the recorded verdict, the dependencies and what changed on main since. What this does not say:
   - The checks are automatic. Nothing was tried in Ableton or another host, and the records name no listening test.
   - Live and stored renders are not the same sound yet: the stored one is 0.03 to 0.45 dB quieter, and three of the six bundled presets are over the stop rule of 0.8 dB (P4-ENG-002, BLOCKERS).
