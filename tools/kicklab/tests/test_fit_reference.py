@@ -1,0 +1,439 @@
+"""Tests of the single-reference fitter (D-559): loss, note, parameter space, search, privacy.
+
+The search runs against a numpy renderer here, so no built engine is needed. ``test_fit_engine.py``
+covers the same path with ``render_cli``.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from kicklab.fit import constructions, loss, outside, result, search, space
+from kicklab.fit.loss import ReferenceLoss, estimate_note
+
+SR = loss.SR
+REPO = Path(__file__).resolve().parents[3]
+
+
+def kick(f_end: float = 50.0, drive: float = 4.0, seconds: float = 0.4) -> np.ndarray:
+    """A small distorted sweep, enough structure for the loss."""
+    t = np.arange(int(seconds * SR)) / SR
+    phase = 2 * np.pi * np.cumsum(f_end + 250 * np.exp(-t / 0.03)) / SR
+    return np.tanh(drive * np.sin(phase)) * np.exp(-t / 0.25) * np.minimum(1, (t[-1] - t) / 0.005)
+
+
+# ---- loss
+
+
+def test_loss_of_the_reference_itself_is_zero() -> None:
+    assert ReferenceLoss(kick())(kick()) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("gain", [0.01, 0.5, 7.0])
+def test_loss_ignores_gain(gain: float) -> None:
+    ref = ReferenceLoss(kick())
+    other = kick(drive=9.0)
+    assert ref(gain * other) == pytest.approx(ref(other), abs=1e-3)
+
+
+@pytest.mark.parametrize("lead", [1, 480, 24000])
+def test_loss_ignores_leading_silence_on_either_side(lead: int) -> None:
+    quiet = np.concatenate([np.zeros(lead), kick()])
+    assert ReferenceLoss(kick())(quiet) == pytest.approx(0.0, abs=0.05)
+    assert ReferenceLoss(quiet)(kick()) == pytest.approx(0.0, abs=0.05)
+
+
+def test_loss_grows_with_the_perturbation() -> None:
+    ref = ReferenceLoss(kick())
+    noise = np.random.default_rng(1).standard_normal(len(kick()))
+    values = [ref(kick() + level * noise) for level in (0.0, 0.003, 0.01, 0.03, 0.1, 0.3)]
+    assert np.all(np.diff(values) > 0)
+
+
+def test_loss_hears_a_wrong_note_a_wrong_length_and_a_missing_attack() -> None:
+    ref = ReferenceLoss(kick())
+    muted = kick()
+    muted[: int(0.02 * SR)] *= np.linspace(0, 1, int(0.02 * SR)) ** 3
+    for wrong in (kick(f_end=56.0), kick(seconds=0.6), kick(seconds=0.25), muted):
+        assert ref(wrong) > 0.5
+
+
+def _layers(crunch_hz: float) -> np.ndarray:
+    """A steady 49 Hz sub under a dense crunch with its own pitch."""
+    t = np.arange(int(0.42 * SR)) / SR
+    crunch = np.clip(8 * (2 * ((crunch_hz * t) % 1) - 1), -1, 1)
+    return np.clip(1.5 * (np.sin(2 * np.pi * 49 * t) + 0.5 * crunch), -1, 1)
+
+
+def test_a_crunch_that_slides_against_the_sub_is_heard() -> None:
+    """Found on private references: spectra alone do not see it, listeners hear a dirty tail (D-561)."""
+    ref = ReferenceLoss(_layers(98.0))
+    assert ref.cycle_correlation(_layers(98.0)) > 0.95
+    assert ref.cycle_correlation(_layers(104.0)) < 0.6
+    assert ref.terms(_layers(104.0))["cycles"] > 0.4
+    assert ref.terms(_layers(98.0))["cycles"] == pytest.approx(0.0, abs=1e-6)
+    detuned = 2 ** (10 / 1200)  # a tail 10 cents off is still locked to its own sub
+    t = np.arange(int(0.42 * SR)) / SR
+    x = np.interp(t * detuned, t, _layers(98.0))
+    assert ref.cycle_correlation(x) > 0.9
+
+
+def test_a_rough_reference_does_not_punish_a_clean_render() -> None:
+    ref = ReferenceLoss(_layers(104.0))
+    assert ref.terms(_layers(98.0))["cycles"] == 0.0
+
+
+def test_a_kick_without_a_tail_has_no_cycle_term() -> None:
+    ref = ReferenceLoss(kick(seconds=0.12))
+    assert ref.terms(kick(seconds=0.12, drive=9.0))["cycles"] == 0.0
+
+
+def test_tails_beside_a_steady_layer_keep_the_note() -> None:
+    for c in constructions.build_all():
+        if c.fixed["punch.enabled"]:
+            assert c.fixed["tail.pitchStart"] == 0.0, c.name
+            assert not any(p.key.startswith("tail.pitch") for p in c.params), c.name
+
+
+def test_a_quiet_click_before_the_kick_does_not_move_the_alignment() -> None:
+    ref = ReferenceLoss(kick())
+    for lead in (480, 960):
+        early = np.concatenate([np.zeros(lead), kick()])
+        early[:48] = 0.03 * np.sin(np.arange(48))
+        assert ref(early) < 0.5
+
+
+def test_the_scale_is_the_same_for_kicks_with_little_and_with_much_content() -> None:
+    """The same boost must cost about the same on a dull and on a dense kick."""
+    costs = [ReferenceLoss(x)(outside._bell(x, 1000, 6, 1.0)) for x in (outside.plain(), outside.saw())]
+    assert max(costs) < 1.7 * min(costs)
+
+
+def test_a_long_reference_is_cut_and_still_matches_itself() -> None:
+    long = kick(seconds=4.0) + 0.2 * np.sin(2 * np.pi * 50 * np.arange(4 * SR) / SR)
+    assert ReferenceLoss(long)(long) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_boost_in_one_band_does_not_read_as_a_cut_in_the_others() -> None:
+    parts = ReferenceLoss(kick()).parts(outside._bell(kick(), 50, 9, 1.0))
+    assert parts["tail/low"]["signed_db"] > 3
+    assert abs(parts["tail/mid"]["signed_db"]) < 1.5
+
+
+def test_the_first_30_ms_weigh_more() -> None:
+    rng = np.random.default_rng(2)
+    ref = ReferenceLoss(kick())
+    n = int(0.03 * SR)
+    burst = 0.05 * rng.standard_normal(n)
+    early, late = kick(), kick()
+    early[:n] += burst
+    late[int(0.2 * SR) : int(0.2 * SR) + n] += burst
+    assert ref(early) > ref(late)
+
+
+def test_silence_nan_and_too_short_renders_are_the_worst_not_an_error() -> None:
+    ref = ReferenceLoss(kick())
+    bad = kick()
+    bad[100] = np.nan
+    for wrong in (np.zeros(1000), np.zeros(0), bad):
+        assert ref(wrong) == loss.WORST
+
+
+def test_a_silent_reference_is_refused() -> None:
+    with pytest.raises(ValueError, match="silent"):
+        ReferenceLoss(np.zeros(SR))
+
+
+def test_parts_name_where_the_difference_is() -> None:
+    ref = ReferenceLoss(kick())
+    hiss = np.random.default_rng(3).standard_normal(len(kick()))
+    hiss = np.diff(np.diff(hiss, prepend=0), prepend=0)
+    late = kick()
+    late[int(0.15 * SR) :] += 0.02 * hiss[int(0.15 * SR) :]
+    parts = ref.parts(late)
+    assert set(parts) == {f"{p}/{b}" for p in ("attack", "punch", "tail") for b in ("low", "mid", "high")}
+    assert max(parts, key=lambda k: parts[k]["abs_db"]) == "tail/high"
+    assert parts["tail/high"]["signed_db"] > 0  # the render has too much there
+    assert parts["attack/low"]["abs_db"] < 0.5
+
+
+# ---- note
+
+
+@pytest.mark.parametrize("freq", [41.2, 46.25, 50.0, 55.0, 65.4, 87.3])
+def test_note_is_the_lowest_strong_partial(freq: float) -> None:
+    note, cents = estimate_note(kick(f_end=freq, drive=6.0))
+    assert 440 * 2 ** ((note + cents / 100 - 69) / 12) == pytest.approx(freq, rel=0.012)
+    assert -50 <= cents <= 50
+
+
+# ---- parameter space and constructions
+
+
+@pytest.fixture(scope="module")
+def schema() -> dict[str, dict]:
+    raw = json.loads((REPO / "tests" / "golden" / "param_schema_v2.json").read_text(encoding="utf-8"))
+    return space.index_schema(raw)
+
+
+def test_every_construction_uses_real_parameters_inside_their_ranges(schema) -> None:
+    built = constructions.build_all()
+    assert len({c.name for c in built}) == len(built) >= 8
+    assert len({c.fixed.get("tail.waveform") for c in built}) >= 3
+    for c in built:
+        assert {p.group for p in c.params} == {"body", "dist", "click"}
+        for key, value in c.fixed.items():
+            space.check_value(schema, key, value)
+        for p in c.params:
+            for u in (0.0, p.to_unit(p.start), 1.0):
+                space.check_value(schema, p.key, p.from_unit(u))
+
+
+def test_serial_shapers_on_one_route_are_kept_apart() -> None:
+    """The engine drops a second shaper that only bells separate; an effect at mix 0 keeps it (D-560)."""
+    for c in constructions.build_all():
+        for route in ("tail", "punch", "bus"):
+            groups = sorted(
+                (c.fixed[f"{g}.position"], g)
+                for g in ("shpA", "shpB", "shpC", "shpD")
+                if c.fixed.get(f"{g}.enabled") and c.fixed.get(f"{g}.route") == route
+            )
+            splits = [
+                c.fixed[f"{s}.position"]
+                for s in constructions.EFFECTS
+                if c.fixed.get(f"{s}.enabled") and c.fixed.get(f"{s}.route") == route
+            ]
+            for (a, _), (b, _) in itertools.pairwise(groups):
+                assert any(a <= s < b for s in splits), (c.name, route)
+
+
+def test_from_unit_never_leaves_the_range() -> None:
+    p = space.Param("x", 20.0, 2000.0, 100.0, "body", log=True)
+    for u in (-5.0, 0.0, 0.3, 1.0, 9.0):
+        assert 20.0 <= p.from_unit(u) <= 2000.0
+    assert p.from_unit(p.to_unit(100.0)) == pytest.approx(100.0)
+
+
+def test_a_start_preset_becomes_a_construction(schema) -> None:
+    preset = json.loads((REPO / "plugin" / "presets" / "gabber_01.json").read_text(encoding="utf-8"))
+    c = constructions.from_preset(preset, schema)
+    values = c.values({})
+    for key, value in preset["params"].items():
+        if isinstance(value, (bool, str)):
+            assert values[key] == value
+        elif key not in constructions.NEUTRAL:
+            assert values[key] == pytest.approx(value, rel=1e-3, abs=1e-3), key
+
+
+def test_presets_written_by_the_fitter_pass_the_validator(tmp_path: Path, schema) -> None:
+    rng = np.random.default_rng(0)
+    for i, c in enumerate(constructions.build_all()):
+        values = c.values({p.key: p.from_unit(rng.random()) for p in c.params})
+        doc = result.preset_document(values, schema, name=f"Fit {i}", style="raw")
+        assert list(doc["params"]) == list(schema)
+        assert doc["macros"] == []  # a missing key would load the style's template
+        (tmp_path / f"fit_{i}.json").write_text(json.dumps(doc), encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "validate_presets.py"), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout[:2000]
+
+
+# ---- search, with a renderer in numpy
+
+
+def _toy_render(values: dict) -> np.ndarray:
+    t = np.arange(int(0.35 * SR)) / SR
+    phase = 2 * np.pi * np.cumsum(50 + values["a"] * np.exp(-t / (values["b"] / 1000))) / SR
+    body = np.tanh(10 ** (values["c"] / 20) * np.sin(phase))
+    return body * np.exp(-t / 0.2) + 10 ** (values["d"] / 20) * np.sin(6000 * t) * np.exp(-t / 0.01)
+
+
+def _toy() -> constructions.Construction:
+    param = space.Param
+    params = [
+        param("a", 10, 1000, 60, "body", log=True),
+        param("b", 5, 300, 120, "body", log=True),
+        param("c", 0, 30, 3, "dist"),
+        param("d", -50, 0, -25, "click"),
+    ]
+    return constructions.Construction("toy", {}, params)
+
+
+def _toy_losses(reference: np.ndarray):
+    ref = ReferenceLoss(reference)
+    return lambda batch, focus: [ref(_toy_render(v), focus) for v in batch]
+
+
+def test_the_staged_search_recovers_hidden_values() -> None:
+    hidden = {"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}
+    evaluate = _toy_losses(_toy_render(hidden))
+    first = evaluate([_toy().values({})], "all")[0]
+    fit = search.fit(
+        evaluate, [_toy()], seed=1, budget=search.Budget(race=60, polish=500, swap=0, finalists=1)
+    )
+    assert fit.loss < 0.05 * first
+    assert fit.values["a"] == pytest.approx(300, rel=0.1)
+    assert fit.values["b"] == pytest.approx(35, rel=0.1)
+
+
+def test_the_search_is_repeatable_and_never_returns_worse_than_the_start() -> None:
+    evaluate = _toy_losses(kick())
+    budget = search.Budget(race=30, polish=60, swap=0, finalists=1)
+    one, two = (search.fit(evaluate, [_toy()], seed=4, budget=budget) for _ in range(2))
+    assert one.values == two.values
+    assert one.loss == two.loss <= evaluate([_toy().values({})], "all")[0]
+
+
+def test_the_race_keeps_the_construction_that_can_do_it() -> None:
+    good = _toy()
+    stuck = constructions.Construction(
+        "stuck", {"a": 11.0, "b": 290.0}, [p for p in good.params if p.key in "cd"]
+    )
+    evaluate = _toy_losses(_toy_render({"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}))
+    budget = search.Budget(race=60, polish=60, swap=0, finalists=1)
+    fit = search.fit(evaluate, [stuck, good], seed=2, budget=budget)
+    assert fit.construction == "toy"
+    assert set(fit.race) == {"toy", "stuck"}
+
+
+# ---- kicks made outside the engine
+
+
+def test_outside_kicks_are_audible_finite_repeatable_and_different() -> None:
+    made = outside.make_all()
+    assert len(made) >= 8
+    again = outside.make_all()
+    for name, x in made.items():
+        assert np.isfinite(x).all() and 0.5 < np.max(np.abs(x)) <= 1.0, name
+        np.testing.assert_array_equal(x, again[name])
+    for name, control in outside.CONTROL.items():
+        assert ReferenceLoss(made[control])(made[name]) > 0.5, name
+
+
+def test_the_named_step_is_the_only_difference_to_the_control(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the step taken out, each kick is its control again."""
+    plain = outside.plain()
+
+    def silent(x: np.ndarray, freq: np.ndarray, q: float) -> np.ndarray:
+        return np.zeros_like(x)
+
+    with monkeypatch.context() as m:
+        m.setattr(outside, "_moving_band", silent)
+        for make in (outside.growl, outside.falling_filter):
+            np.testing.assert_allclose(make(), plain, atol=1e-9)
+    with monkeypatch.context() as m:
+        m.setattr(outside, "fftconvolve", lambda a, b: 1e-9 * np.ones(len(a)))
+        m.setattr(outside, "_unit", lambda x, unit=outside._unit: x if np.max(np.abs(x)) < 1e-6 else unit(x))
+        np.testing.assert_allclose(outside.reverb_gate(), plain, atol=1e-6)
+    np.testing.assert_allclose(outside._saws(0, 0, 0), outside.saw(), atol=1e-9)
+
+
+def test_the_zaag_kicks_have_a_crunch_locked_to_the_sub_like_the_real_ones() -> None:
+    for make in (outside.zaag_even, outside.zaag_swell):
+        x = make()
+        assert ReferenceLoss(x).cycle_correlation(x) > 0.8  # 10 percent of 50 real ones are below 0.80
+
+
+# ---- privacy
+
+SECRET = "Some Pack Name - Secret Kick 01"
+
+
+def test_output_is_only_written_where_git_ignores_it(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("renders/\n", encoding="utf-8")
+    result.ensure_private(tmp_path / "renders" / "fit" / "x")
+    with pytest.raises(result.NotPrivateError):
+        result.ensure_private(tmp_path / "docs" / "fit")
+    with pytest.raises(result.NotPrivateError):
+        result.ensure_private(tmp_path)
+
+
+def test_the_default_output_folder_is_ignored_in_this_repository() -> None:
+    result.ensure_private(result.DEFAULT_ROOT / "fit_00000000")
+    for name in result.FILES:
+        run = subprocess.run(
+            ["git", "-C", str(REPO), "check-ignore", "-q", str(result.DEFAULT_ROOT / "fit_0" / name)],
+            check=False,
+        )
+        assert run.returncode == 0, name
+
+
+def test_a_failing_git_is_not_taken_for_no_repository(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    failed = subprocess.CompletedProcess([], 128, "", "fatal: detected dubious ownership in repository")
+    monkeypatch.setattr(result.subprocess, "run", lambda *a, **k: failed)
+    with pytest.raises(result.NotPrivateError):
+        result.ensure_private(tmp_path / "x")
+
+
+def test_a_reference_whose_channels_cancel_is_refused(tmp_path: Path) -> None:
+    from kicklab.fit import run
+
+    x = 0.5 * kick()
+    sf.write(tmp_path / "x.wav", np.stack([x, -x], axis=1), SR)
+    with pytest.raises(run.UnusableReferenceError, match="cancel"):
+        run.read_reference(tmp_path / "x.wav")
+
+
+def test_an_unquoted_name_is_not_repeated(capsys: pytest.CaptureFixture[str]) -> None:
+    from kicklab.cli import main
+
+    assert main(["fit-reference", *SECRET.split()]) == 2
+    with pytest.raises(SystemExit):
+        main(["info", *SECRET.split()])
+    out = capsys.readouterr()
+    assert "Secret" not in out.out + out.err
+
+
+def test_an_unreadable_reference_is_reported_without_its_name(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kicklab.cli import main
+
+    broken = tmp_path / f"{SECRET}.wav"
+    broken.write_bytes(b"not audio")
+    with caplog.at_level(logging.DEBUG):
+        for path in (broken, tmp_path / f"{SECRET} missing.wav"):
+            assert main(["fit-reference", str(path)]) == 2
+    out = capsys.readouterr()
+    assert "Secret" not in caplog.text + out.out + out.err
+    assert "reference" in caplog.text
+
+
+def test_written_files_hold_no_name_and_the_comparison_is_reference_gap_render(
+    tmp_path: Path, schema
+) -> None:
+    c = constructions.build_all()[0]
+    ref, ren = kick(), kick(drive=8.0)
+    result.write(
+        tmp_path / "fit_x",
+        values=c.values({}),
+        schema=schema,
+        reference=ref,
+        render=ren,
+        report={"loss": 1.0},
+        style="raw",
+        name="Fit x",
+    )
+    assert {p.name for p in (tmp_path / "fit_x").iterdir()} == set(result.FILES)
+    ab, sr = sf.read(tmp_path / "fit_x" / "ab.wav")
+    gap = int(result.GAP_SECONDS * SR)
+    assert sr == SR and len(ab) >= len(ref) + gap + len(ren) - 100
+    assert np.max(np.abs(ab)) <= 1.0
+    middle = ab[len(ref) + 10 : len(ref) + gap - 1000]
+    assert np.max(np.abs(middle)) == 0.0

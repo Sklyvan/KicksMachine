@@ -2938,3 +2938,19 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Against filling one cache first:** that needs a list of everything librosa will compile, fails silently when the list is short, and still reads an older damaged cache.
 - **Cost:** every run compiles again, about 5 s per worker and at the same time in all of them; before, only the first run did. A killed run leaves its folder (about 0.4 MB per worker) in the system's temporary folder.
 - **Not covered:** kicklab commands that analyse in their own process still use the normal cache. If one crashes in `gufunc.py`, delete the `.nbi` and `.nbc` files in the `__pycache__` folders of librosa, or in `NUMBA_CACHE_DIR` if it is set.
+
+## D-559 Fitting to one real reference kick comes before everything else
+- **Context:** Joan ran the plugin in Ableton. It works, but the kicks "are not good and they sound really far away from what I would expect". Presets written by hand and tuned to the medians in `data/targets/` have now failed twice by ear (D-412, D-458).
+- **Decision (orchestrator, on Joan's feedback):** `kicklab fit-reference` comes first: one reference kick, one search for the parameters whose render is closest. No more drafts tuned by hand. The five drafts of D-458 count as rejected.
+- **Loss:** the core of P6-FIT-001 and P6-FIT-002 without a pitch term, because the pitch consensus (P2-ANA-014 and 015) is not finished. The note is the lowest strong partial of the tail, or given by hand.
+- **Privacy:** results hold the reference itself. They only go where git ignores them (`renders/fit/`), the folder is named after the sound and not the file, and no message names the file.
+- **Not claimed:** no `passes` flag of P6 changes. A low loss is not a listening test.
+
+## D-560 The engine drops serial distortion in silence, an effect at mix 0 keeps it
+- **Found while building D-559:** two shaper groups on one route with only bells between them share an oversampling segment, and the layout rule (D-254) then makes the later group inactive. Extra reprocess passes go the same way. In the test chain, a second tanh at +14 dB and 2 to 5 passes at +6 and +18 dB changed no sample. Nothing tells the user: the graph sets an issue flag, the render succeeds.
+- **Way round it, inside today's schema:** an effect between two groups ends the segment. At mix 0 it passes the signal bit for bit, and the second group is heard. Each group then has its own oversampling and band limit, so the reason for the rule (aliasing of stacked shapers in one segment) does not apply in the same way. Aliasing of such chains is not measured yet.
+- **Decision:** the fitter's constructions use it. Whether the engine should split the segment itself is the orchestrator's to decide: it would change existing presets that hold a dropped group.
+
+## D-561 The loss hears a crunch that slides against the sub, and tails beside a sub keep the note
+- **Measured by the orchestrator on 50 private zaag references:** each sub cycle of the mids (250 Hz to 8 kHz, 140 to 380 ms) repeats the one before with a correlation of 0.80, 0.92 and 0.97 (10, 50 and 90 percent). Two early fits read 0.24 and 0.44, and Joan heard their tails as "too dirty". The spectral loss had not seen it.
+- **Decision:** the loss gets a fourth term, the shortfall of that correlation (weight 4 dB, best lag within 1.5 percent of the period). It punishes a render that is dirtier than the reference, not one that is cleaner. In constructions with a separate punch, the tail has no pitch envelope and only changes by whole octaves.

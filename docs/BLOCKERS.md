@@ -446,3 +446,8 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   3. Linear-phase FIR live: onsets of the driven presets still read 0.8 to 2.2 dB, about 49 samples of latency. Not pursued.
   4. A wider onset limit: hides a real difference. Rejected.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
+
+## OPEN A shaper or reprocess pass that the layout rule drops is not reported (D-560)
+- **What:** `describeGraph` sets `kIssueLayoutRejected` and makes the block inactive. `render_cli` prints nothing, and the plugin's parameter list shows the shaper as on. A sound designer turns a knob that does nothing.
+- **Wanted:** a warning in `render_cli` that names the group, and a mark at that shaper in the plugin's parameter list. The same for reserved blocks (`kIssueReservedBlock`) and chains that are too long.
+- **Not now:** no fix in this branch (orchestrator). The fitter avoids it with an effect at mix 0 between two groups.

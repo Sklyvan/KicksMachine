@@ -1,0 +1,100 @@
+"""Renders parameter sets through ``render_cli --batch`` at reference quality."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from kicklab.audio import SR
+from kicklab.config import REPO_ROOT
+
+
+def find_render_cli() -> Path | None:
+    """``KM_RENDER_CLI_PATH``, else the newest build of this checkout, else ``None``."""
+    env = os.environ.get("KM_RENDER_CLI_PATH", "").strip()
+    if env:
+        return Path(env) if Path(env).is_file() else None
+    found = [p for n in ("render_cli", "render_cli.exe") for p in REPO_ROOT.glob(f"build*/render_cli/{n}")]
+    return max((p for p in found if p.is_file()), key=lambda p: p.stat().st_mtime, default=None)
+
+
+def read_schema() -> dict:
+    """The parameter schema of the built engine."""
+    cli = find_render_cli()
+    if cli is None:
+        raise RuntimeError("render_cli is not built")
+    with tempfile.TemporaryDirectory(prefix="kmfit_") as tmp:
+        path = Path(tmp) / "schema.json"
+        subprocess.run([str(cli), "--param-schema", str(path)], check=True, capture_output=True)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+
+class Engine:
+    """One ``render_cli`` with its own temporary folder; use it as a context manager or call ``close``."""
+
+    def __init__(self, note: int, bpm: float = 160.0, tmp_root: Path | None = None) -> None:
+        """``tmp_root``: a folder of the caller, who then also removes what a killed process leaves."""
+        cli = find_render_cli()
+        if cli is None:
+            raise RuntimeError("render_cli is not built")
+        self._cli = cli
+        self._tmp = Path(tempfile.mkdtemp(prefix="kmfit_", dir=tmp_root))
+        self._defaults: dict[str, object] = {"quality": "reference", "bpm": bpm, "sample_rate": SR}
+        self._note = note
+
+    def __enter__(self) -> Engine:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Delete the temporary folder."""
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def render(self, batch: list[dict], macros: list[list] | None = None) -> list[np.ndarray]:
+        """Mono renders, in order; an entry the engine refuses comes back empty.
+
+        ``macros``: per entry, for existing presets. Without them the document says so itself: a file
+        with no ``macros`` key gets the template of its style, which overwrites parameters.
+        """
+        entries = []
+        for i, values in enumerate(batch):
+            doc = {
+                "format": "kicksmachine.preset",
+                "schema_version": 2,
+                "metadata": {"name": "Fit", "style": "raw", "family": "rawstyle", "verified": False},
+                "macros": macros[i] if macros else [],
+                "params": values,
+            }
+            (self._tmp / f"p{i}.json").write_text(json.dumps(doc), encoding="utf-8")
+            out = self._tmp / f"r{i}.wav"
+            out.unlink(missing_ok=True)
+            entries.append({"preset": f"p{i}.json", "out": f"r{i}.wav", "note": self._note})
+        batch_doc = {
+            "format": "kicksmachine.render_batch",
+            "version": 1,
+            "defaults": self._defaults,
+            "entries": entries,
+        }
+        (self._tmp / "list.json").write_text(json.dumps(batch_doc), encoding="utf-8")
+        run = subprocess.run(
+            [str(self._cli), "--batch", str(self._tmp / "list.json")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if run.returncode not in (0, 1):
+            raise RuntimeError(f"render_cli refused the batch: {run.stderr.strip()[:300]}")
+        renders = []
+        for i in range(len(batch)):
+            path = self._tmp / f"r{i}.wav"
+            renders.append(sf.read(path)[0] if path.is_file() else np.zeros(0))
+        return renders

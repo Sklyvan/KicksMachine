@@ -1,0 +1,342 @@
+"""Starting constructions: which sources, which distortion stages in which order, what is free.
+
+Two facts of the engine shape these (D-560):
+
+* Shapers that follow each other with only bells between them share one oversampling segment, and the
+  layout rule (D-254) drops the later ones in silence. An effect between them ends the segment, also
+  at mix 0, where it passes the signal bit for bit. ``SPLITTERS`` are used for that.
+* At one position the engine runs shapers, then bells, then effects. So stage ``k`` sits at position
+  ``k + 1`` with its bell and its splitter, and position 0 is before the first shaper.
+
+Automation lanes, multiband, transient, formant, vocoder, notch and band-pass bells, shaper bias and
+shape and the reverb's size, mod and damping are not used: the engine does not render them yet.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from kicklab.fit.space import Param
+
+EFFECTS = ("flanger", "ring", "disperser", "phaser", "resonator", "revA", "revB")
+SPLITTERS = ("ring", "flanger", "phaser", "disperser")
+SHAPERS = ("shpA", "shpB", "shpC", "shpD")
+LAYERS = ("tok", "tick", "punch", "tail", "rumble", "noise")
+SHAPER_TYPES = (
+    "hard",
+    "tanh",
+    "cubic",
+    "sinefold",
+    "overdrive",
+    "diode",
+    "waveshaper",
+    "inflator",
+    "halfsine",
+    "wavefolder",
+    "bitcrusher",
+)
+WAVEFORMS = ("sine", "triangle", "saw", "square")
+NEUTRAL = frozenset(f"macro{i}" for i in range(1, 9))  # macros are not part of a fitted preset
+
+# Suffix of a layer parameter: (low, high, log). Ranges are musical, inside the schema's.
+_LAYER = {
+    "level": (-40.0, 12.0, False),
+    "pitchStart": (0.0, 72.0, False),
+    "pitchTime": (2.0, 800.0, True),
+    "pitchTension": (-1.0, 1.0, False),
+    "ampAttack": (0.0, 100.0, False),
+    "ampHold": (0.0, 1200.0, False),
+    "ampDecay": (3.0, 3000.0, True),
+    "ampTension": (-1.0, 1.0, False),
+}
+_EQ = {"freq": (30.0, 20000.0, True), "gain": (-24.0, 24.0, False), "q": (0.3, 12.0, True)}
+# Effect parameters: (low, high, start, log)
+_FX = {
+    "flanger": {"k": (0.25, 16, 2, True), "feedback": (0, 0.9, 0.3, False), "mix": (0, 1, 0.3, False)},
+    "phaser": {"freq": (60, 4000, 500, True), "resonance": (0, 0.9, 0.3, False), "mix": (0, 1, 0.4, False)},
+    "ring": {"ratio": (0.125, 16, 2, True), "mix": (0, 1, 0.1, False)},
+    "disperser": {"freq": (40, 3000, 200, True), "spread": (0.2, 8, 1, True), "mix": (0, 1, 0.6, False)},
+    "resonator": {"decay": (10, 1500, 120, True), "bright": (0, 1, 0.5, False), "mix": (0, 1, 0.2, False)},
+    "revA": {"decay": (0.1, 4, 0.5, True), "mix": (0, 1, 0.25, False)},
+}
+
+
+@dataclass
+class Construction:
+    """Fixed structure plus the parameters the search moves."""
+
+    name: str
+    fixed: dict[str, object]
+    params: list[Param]
+
+    def values(self, moved: dict[str, float]) -> dict[str, object]:
+        """All parameter values: fixed, then start values, then the moved ones."""
+        return {**self.fixed, **{p.key: moved.get(p.key, p.start) for p in self.params}}
+
+
+class _Builder:
+    def __init__(self, name: str, seconds: float) -> None:
+        self.name = name
+        self.seconds = min(max(seconds, 0.05), 2.5)
+        self.fixed: dict[str, object] = {f"{layer}.enabled": False for layer in LAYERS}
+        self.fixed.update({"vel.timbreDepth": 0.0, "busClip.enabled": True})
+        self.params: list[Param] = []
+        self._shapers = list(SHAPERS)
+        self._splitters = list(SPLITTERS)
+        self._eq = 0
+        self.free("tune.cents", -100, 100, 0, "body")
+        self.free("voice.length", 0.25, 2.8, max(0.25, self.seconds), "body", log=True)
+
+    def free(self, key: str, lo: float, hi: float, start: float, group: str, log: bool = False) -> None:
+        self.params.append(Param(key, float(lo), float(hi), float(start), group, log))
+
+    def layer(
+        self, name: str, waveform: str, group: str = "body", steady: bool = False, **start: float
+    ) -> None:
+        """An oscillator layer; a ``steady`` one keeps the note, so it stays locked to the sub (D-561)."""
+        self.fixed.update({f"{name}.enabled": True, f"{name}.waveform": waveform, f"{name}.lengthMode": "ms"})
+        for suffix, (lo, hi, log) in _LAYER.items():
+            if steady and suffix.startswith("pitch"):
+                self.fixed[f"{name}.{suffix}"] = {"pitchStart": 0.0, "pitchTime": 40.0}.get(suffix, 0.0)
+                continue
+            if name == "tok" and suffix == "ampHold":
+                hi = 40.0  # a click
+            self.free(f"{name}.{suffix}", lo, hi, min(hi, max(lo, start[suffix])), group, log)
+        self.free(f"{name}.startPhase", 0, 1, start.get("startPhase", 0.0), group)
+
+    def bell(
+        self, route: str, position: int, freq: float, gain: float, q: float = 1.0, kind: str = "bell"
+    ) -> None:
+        self._eq += 1
+        key = f"eq{self._eq:02d}"
+        self.fixed.update(
+            {
+                f"{key}.enabled": True,
+                f"{key}.type": kind,
+                f"{key}.route": route,
+                f"{key}.position": position,
+            }
+        )
+        self.free(f"{key}.freq", *_EQ["freq"][:2], freq, "dist", log=True)
+        if kind not in ("lowCut", "highCut"):
+            self.free(f"{key}.gain", *_EQ["gain"][:2], gain, "dist")
+        self.free(f"{key}.q", *_EQ["q"][:2], q, "dist", log=True)
+
+    def effect(self, name: str, route: str, position: int, silent: bool = False) -> None:
+        self.fixed.update({f"{name}.enabled": True, f"{name}.route": route, f"{name}.position": position})
+        if name in self._splitters:
+            self._splitters.remove(name)
+        if silent:
+            self.fixed[f"{name}.mix"] = 0.0
+            return
+        if name == "disperser":
+            self.fixed["disperser.stages"] = 16
+        for suffix, (lo, hi, start, log) in _FX[name].items():
+            self.free(f"{name}.{suffix}", lo, hi, start, "dist", log)
+
+    def chain(
+        self, route: str, types: list[str], drives: list[float], effects: dict[int, str] | None = None
+    ) -> None:
+        """A bell, then per stage a shaper, a bell and an effect (or a silent splitter)."""
+        effects = effects or {}
+        self.bell(route, 0, 450, 6)
+        for k, (kind, drive) in enumerate(zip(types, drives, strict=True)):
+            group = self._shapers.pop(0)
+            self.fixed.update(
+                {
+                    f"{group}.enabled": True,
+                    f"{group}.route": route,
+                    f"{group}.position": k + 1,
+                    f"{group}.type": kind,
+                    f"{group}.mix": 1.0,
+                }
+            )
+            self.free(f"{group}.drive", 0, 40, drive, "dist")
+            last = k == len(types) - 1
+            if k in effects:
+                self.effect(effects[k], route, k + 1)
+            elif not last:
+                self.effect(self._splitters[0], route, k + 1, silent=True)
+            if not last:
+                self.bell(route, k + 1, 900 if k else 250, 3)
+
+    def finish(self) -> Construction:
+        """The shared end: bus EQ, bus clipper, a click and a noise layer."""
+        for freq, gain in ((60, 0), (180, 0), (500, 0), (1500, 0), (4000, 0)):
+            self.bell("bus", 5, freq, gain)
+        self.bell("bus", 6, 30, 0, 0.7, "lowCut")
+        self.bell("bus", 6, 18000, 0, 0.7, "highCut")
+        self.free("busClip.drive", 0, 24, 3, "dist")
+        self.layer(
+            "tok",
+            "sine",
+            "click",
+            level=-14,
+            pitchStart=48,
+            pitchTime=8,
+            pitchTension=0,
+            ampAttack=0,
+            ampHold=0,
+            ampDecay=12,
+            ampTension=0,
+        )
+        self.fixed.update({"noise.enabled": True, "noise.lengthMode": "ms"})
+        self.free("noise.level", -60, 6, -26, "click")
+        self.free("noise.ampAttack", 0, 30, 0, "click")
+        self.free("noise.ampHold", 0, 600, 0, "click")
+        self.free("noise.ampDecay", 1, 2000, 15, "click", log=True)
+        self.free("noise.lowCut", 20, 8000, 1500, "click", log=True)
+        self.free("noise.highCut", 1000, 20000, 14000, "click", log=True)
+        return Construction(self.name, self.fixed, self.params)
+
+
+def _tail(b: _Builder, waveform: str, attack: float = 0.0, steady: bool = False) -> None:
+    ms = 1000 * b.seconds
+    b.layer(
+        "tail",
+        waveform,
+        steady=steady,
+        level=0,
+        pitchStart=30,
+        pitchTime=70,
+        pitchTension=0,
+        ampAttack=attack,
+        ampHold=min(1200, 0.5 * ms),
+        ampDecay=max(20, 0.6 * ms),
+        ampTension=0,
+    )
+
+
+def _punch(b: _Builder) -> None:
+    b.layer(
+        "punch",
+        "sine",
+        level=0,
+        pitchStart=40,
+        pitchTime=50,
+        pitchTension=0,
+        ampAttack=0,
+        ampHold=20,
+        ampDecay=120,
+        ampTension=0,
+    )
+
+
+def build_all(seconds: float = 0.4) -> list[Construction]:
+    """Every starting construction, for a kick of about ``seconds``."""
+    out = []
+
+    def single(
+        name: str, wave: str, types: list[str], drives: list[float], fx: dict[int, str] | None = None
+    ) -> None:
+        b = _Builder(name, seconds)
+        _tail(b, wave)
+        b.chain("tail", types, drives, fx)
+        out.append(b.finish())
+
+    single("sine_1", "sine", ["tanh"], [12])
+    single("sine_2", "sine", ["overdrive", "hard"], [10, 8])
+    single("sine_3", "sine", ["tanh", "tanh", "hard"], [10, 8, 8])
+    single("triangle_2", "triangle", ["tanh", "hard"], [10, 8])
+    single("saw_2", "saw", ["tanh", "hard"], [8, 8])
+    single("square_2", "square", ["tanh", "hard"], [6, 8])
+    single("fold_2", "sine", ["wavefolder", "tanh"], [8, 8])
+    single("diode_2", "sine", ["diode", "tanh"], [10, 8])
+    single("reverb_2", "sine", ["tanh", "hard"], [8, 10], {0: "revA"})
+    single("phaser_3", "sine", ["tanh", "tanh", "hard"], [10, 8, 6], {0: "phaser"})
+    single("flanger_3", "sine", ["tanh", "tanh", "hard"], [10, 8, 6], {0: "flanger"})
+    single("disperser_3", "sine", ["tanh", "tanh", "hard"], [10, 8, 6], {0: "disperser"})
+    single("resonator_2", "sine", ["tanh", "tanh"], [10, 8], {0: "resonator"})
+
+    for name, wave, tail_types, bus_types in (
+        ("layers_bus", "sine", ["tanh"], ["tanh", "hard"]),
+        ("layers_saw", "saw", ["tanh"], ["tanh", "hard"]),
+    ):
+        b = _Builder(name, seconds)
+        _punch(b)
+        _tail(b, wave, attack=20, steady=True)
+        b.chain("tail", tail_types, [8])
+        b.chain("bus", bus_types, [6, 6])
+        out.append(b.finish())
+
+    # The build measured in private zaag references (D-559): a steady sub, a short dense punch and a
+    # crunch that comes in after it, all of it hard into the bus clipper.
+    flat = {"pitchTension": 0, "ampTension": 0}
+    for wave in ("saw", "square"):
+        b = _Builder(f"zaag_{wave}", seconds)
+        ms = 1000 * b.seconds
+        sub = {"pitchStart": 4, "pitchTime": 20, "ampAttack": 0, "ampHold": ms, "ampDecay": 100}
+        punch = {"pitchStart": 14, "pitchTime": 40, "ampAttack": 0, "ampHold": 60, "ampDecay": 30}
+        crunch = {"pitchStart": 0, "pitchTime": 40, "ampAttack": 100, "ampHold": ms, "ampDecay": 100}
+        b.layer("rumble", "sine", level=0, **sub, **flat)
+        b.layer("punch", wave, level=0, **punch, **flat)
+        b.layer("tail", wave, steady=True, level=0, **crunch, **flat)
+        b.bell("punch", 0, 110, 0, 0.7, "lowCut")
+        b.bell("tail", 0, 110, 0, 0.7, "lowCut")
+        b.chain("punch", ["hard"], [14])
+        b.chain("tail", ["tanh", "hard"], [10, 10])
+        b.bell("tail", 2, 700, 5)
+        b.bell("tail", 2, 2500, 5)
+        b.bell("punch", 1, 700, 5)
+        zaag = b.finish()
+        zaag.params = [replace(p, start=12.0) if p.key == "busClip.drive" else p for p in zaag.params]
+        out.append(zaag)
+
+    b = _Builder("layers_split", seconds)
+    _punch(b)
+    _tail(b, "sine", attack=20, steady=True)
+    b.chain("punch", ["overdrive"], [10])
+    b.chain("tail", ["tanh", "tanh", "hard"], [10, 8, 8])
+    out.append(b.finish())
+    return out
+
+
+def _range(lo: float, hi: float, value: float) -> tuple[float, float]:
+    return min(lo, value), max(hi, value)
+
+
+def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset") -> Construction:
+    """The structure of an existing preset, with the numbers of its enabled blocks set free."""
+    values = {key: spec["default"] for key, spec in schema.items()}
+    if not isinstance(preset, dict) or not isinstance(preset.get("params"), dict):
+        raise ValueError("the start preset has no parameters")
+    values.update({k: v for k, v in preset["params"].items() if k in schema})
+    values.update({k: 0.0 for k in NEUTRAL})
+    params: list[Param] = []
+
+    def free(key: str, lo: float, hi: float, group: str, log: bool = False) -> None:
+        value = float(values[key])
+        lo, hi = _range(lo, hi, value)
+        params.append(Param(key, lo, hi, value, group, log and lo > 0))
+
+    free("tune.cents", -100, 100, "body")
+    free("voice.length", 0.25, 2.8, "body", log=True)
+    for layer in LAYERS:
+        if not values[f"{layer}.enabled"]:
+            continue
+        group = "body" if layer in ("punch", "tail", "rumble") else "click"
+        for suffix, (lo, hi, log) in _LAYER.items():
+            if f"{layer}.{suffix}" in schema and not (
+                suffix == "ampHold" and values[f"{layer}.lengthMode"] != "ms"
+            ):
+                free(f"{layer}.{suffix}", lo, hi, group, log)
+    if values["noise.enabled"]:
+        free("noise.lowCut", 20, 8000, "click", log=True)
+        free("noise.highCut", 1000, 20000, "click", log=True)
+    for shaper in SHAPERS:
+        if values[f"{shaper}.enabled"]:
+            free(f"{shaper}.drive", 0, 40, "dist")
+    for i in range(1, 21):
+        if values[f"eq{i:02d}.enabled"]:
+            for suffix, (lo, hi, log) in _EQ.items():
+                free(f"eq{i:02d}.{suffix}", lo, hi, "dist", log)
+    for effect, specs in _FX.items():
+        if values[f"{effect}.enabled"]:
+            for suffix, (lo, hi, _, log) in specs.items():
+                free(f"{effect}.{suffix}", lo, hi, "dist", log)
+    if values["busClip.enabled"]:
+        free("busClip.drive", 0, 24, "dist")
+    if not any(p.group == "click" for p in params):  # so every stage has something to move
+        free("master.gain", -1, 1, "click")
+    moved = {p.key for p in params}
+    return Construction(name, {k: v for k, v in values.items() if k not in moved}, params)
