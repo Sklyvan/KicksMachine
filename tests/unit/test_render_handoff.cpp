@@ -1448,17 +1448,23 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     }
 
     // A held result: two wanted, one slot. Room appears with the drain of the
-    // first one.
+    // first one. drain() pops until the queue is empty, so when the worker retries
+    // between two pops one call takes both: the retry took no longer than that call.
     std::vector<double> retry;
     for (int i = 0; i < kSamples; ++i) {
         const std::uint64_t before = client.calls.load();
         wanted.store(2);
         REQUIRE(waitUntil([&] { return wanted.load() == 0 && client.calls.load() > before; }));
         std::this_thread::sleep_for(std::chrono::milliseconds(5 + rng() % 15));
-        REQUIRE(drainOne());
-        const auto room = Clock::now();
-        REQUIRE(waitUntil(drainOne));
+        auto room = Clock::now();
+        const std::size_t taken = client.handoff().drain(client.cache());
+        REQUIRE((taken == 1u || taken == 2u));
+        if (taken == 1u) {
+            room = Clock::now();
+            REQUIRE(waitUntil(drainOne));
+        }
         retry.push_back(millisecondsSince(room));
+        REQUIRE(client.handoff().drain(client.cache()) == 0u); // two per round, no more
     }
     thread.stop(client);
 

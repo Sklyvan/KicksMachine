@@ -34,10 +34,15 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false};
     // What ends the idle wait early. Polling is all an idle worker does, so the wait has to be cheap: on
-    // Windows one kernel call, as a bare Sleep, instead of the condition variable of the C++ library.
+    // Windows one kernel call, as a bare Sleep, instead of the condition variable of the C++ library. And
+    // it has to end in time: macOS may end the waits of a background process up to 100 ms late, but not a
+    // kqueue timer that is marked critical.
 #if defined(_WIN32)
     void* stopEvent_ = nullptr; ///< made by the first start(), kept until the destructor
 #else
+#if defined(__APPLE__)
+    int queue_ = -1; ///< kqueue, open while a worker runs; -1: the condition variable does the waiting
+#endif
     std::mutex mutex_; ///< never taken on the audio thread
     std::condition_variable wake_;
 #endif

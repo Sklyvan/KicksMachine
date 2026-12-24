@@ -12,9 +12,34 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/event.h>
+#include <unistd.h>
 #endif
 
 namespace km::engine {
+
+#if defined(__APPLE__)
+namespace {
+constexpr uintptr_t kStopId = 1, kTimerId = 2;
+
+/// A kqueue that knows the stop event, or -1 (no file descriptor left).
+int openQueue() noexcept {
+    const int queue = kqueue();
+    if (queue < 0) return -1;
+    struct kevent stop;
+    EV_SET(&stop, kStopId, EVFILT_USER, EV_ADD, 0, 0, nullptr);
+    if (kevent(queue, &stop, 1, nullptr, 0, nullptr) == 0) return queue;
+    close(queue);
+    return -1;
+}
+
+void closeQueue(int& queue) noexcept {
+    if (queue >= 0) close(queue);
+    queue = -1;
+}
+} // namespace
+#endif
 
 InstanceRenderThread::~InstanceRenderThread() {
     if (client_ != nullptr) stop(*client_);
@@ -30,10 +55,15 @@ bool InstanceRenderThread::start(RenderClient& client) noexcept {
 #if defined(_WIN32)
     if (stopEvent_ == nullptr) stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr); // manual reset
     if (stopEvent_ == nullptr || !ResetEvent(stopEvent_)) return false;
+#elif defined(__APPLE__)
+    queue_ = openQueue();
 #endif
     try {
         thread_ = std::thread([this, &client] { run(client); });
     } catch (...) { // no thread or no memory: nothing has changed, a later start may succeed
+#if defined(__APPLE__)
+        closeQueue(queue_);
+#endif
         return false;
     }
     client_ = &client;
@@ -44,6 +74,9 @@ void InstanceRenderThread::stop(RenderClient& client) noexcept {
     if (client_ != &client) return;
     requestStop();
     thread_.join();
+#if defined(__APPLE__)
+    closeQueue(queue_);
+#endif
     client_ = nullptr;
 }
 
@@ -96,10 +129,30 @@ void InstanceRenderThread::requestStop() noexcept {
         const std::lock_guard lock(mutex_);
         stop_.store(true, std::memory_order_release);
     }
+#if defined(__APPLE__)
+    if (queue_ >= 0) {
+        struct kevent stop;
+        EV_SET(&stop, kStopId, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
+        (void)kevent(queue_, &stop, 1, nullptr, 0, nullptr); // if it failed, the timer ends the wait
+        return;
+    }
+#endif
     wake_.notify_one();
 }
 
 void InstanceRenderThread::waitForStop() noexcept {
+#if defined(__APPLE__)
+    // Sets the timer and waits, in one call. NOTE_CRITICAL: "system does minimal timer coalescing". A
+    // latency QoS policy would not help: the kernel does not use a stricter one for a background process.
+    if (queue_ >= 0) {
+        struct kevent timer, ended;
+        EV_SET(&timer, kTimerId, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, kIdleWaitMs, nullptr);
+        const int count = kevent(queue_, &timer, 1, &ended, 1, nullptr);
+        if (count > 0 && (ended.flags & EV_ERROR) == 0) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(kIdleWaitMs)); // the loop must not spin
+        return;
+    }
+#endif
     std::unique_lock lock(mutex_);
     wake_.wait_for(lock, std::chrono::milliseconds(kIdleWaitMs),
                    [this] { return stop_.load(std::memory_order_relaxed); });
