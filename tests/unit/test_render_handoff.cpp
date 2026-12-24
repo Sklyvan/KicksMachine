@@ -1422,8 +1422,10 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     TestClient client(RenderCache::kDefaultCapBytes, 1, 4);
     std::atomic<int> wanted{0};
     std::atomic<Clock::rep> finishedAt{0};
-    std::uint64_t sequence = 0; // worker only
+    std::atomic<Clock::rep> askedAt{0}; // first call since the test set it to 0
+    std::uint64_t sequence = 0;         // worker only
     client.job = [&]() -> CachedRender* {
+        if (askedAt.load() == 0) askedAt.store(Clock::now().time_since_epoch().count());
         if (wanted.load() <= 0) return nullptr;
         wanted.fetch_sub(1);
         CachedRender* entry = makeEntry(14, sequence++, 64);
@@ -1445,22 +1447,29 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
 
     std::mt19937 rng(20'070'006u);
     std::vector<double> delivery;
+    std::vector<double> pickup; // from the request to the end of the job that took it
     for (int i = 0; i < kSamples; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(rng() % 15)); // any phase of the idle wait
+        const auto requested = Clock::now();
         wanted.store(1);
         REQUIRE(waitUntil(drainOne));
-        delivery.push_back(millisecondsSince(Clock::time_point(Clock::duration(finishedAt.load()))));
+        const Clock::time_point finished{Clock::duration(finishedAt.load())};
+        delivery.push_back(millisecondsSince(finished));
+        pickup.push_back(std::chrono::duration<double, std::milli>(finished - requested).count());
     }
 
     // A held result: two wanted, one slot. Room appears with the drain of the
     // first one. drain() pops until the queue is empty, so when the worker retries
     // between two pops one call takes both: the retry took no longer than that call.
-    std::vector<double> retry;
+    // The worker asks for the next job as soon as the held result is delivered, and not before: that call
+    // splits the time into the wait of the worker and the time until this thread sees the result.
+    std::vector<double> retry, retryWorker;
     int atOnce = 0;
     for (int i = 0; i < kSamples; ++i) {
         const std::uint64_t before = client.calls.load();
         wanted.store(2);
         REQUIRE(waitUntil([&] { return wanted.load() == 0 && client.calls.load() > before; }));
+        askedAt.store(0); // the second result is held: no call until it is delivered
         std::this_thread::sleep_for(std::chrono::milliseconds(5 + rng() % 15));
         auto room = Clock::now();
         const std::size_t taken = client.handoff().drain(client.cache());
@@ -1472,6 +1481,9 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
             ++atOnce;
         }
         retry.push_back(millisecondsSince(room));
+        REQUIRE(waitUntil([&] { return askedAt.load() != 0; }));
+        const Clock::time_point asked{Clock::duration(askedAt.load())};
+        retryWorker.push_back(std::max(0.0, std::chrono::duration<double, std::milli>(asked - room).count()));
         REQUIRE(client.handoff().drain(client.cache()) == 0u); // two per round, no more
     }
     thread.stop(client);
@@ -1479,6 +1491,12 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     // The median of 21: a loaded runner may preempt either thread now and then,
     // while a worker that sleeps too long between callback and delivery shifts
     // every sample.
+    const auto worst = [](const std::vector<double>& v) { return *std::max_element(v.begin(), v.end()); };
+    std::cout << "KM_READING pickup_median " << median(pickup) << " ms none"
+              << "\nKM_READING pickup_worst " << worst(pickup) << " ms none"
+              << "\nKM_READING retry_median " << median(retry) << " ms max 25"
+              << "\nKM_READING retry_worker_median " << median(retryWorker) << " ms none"
+              << "\nKM_READING retry_worker_worst " << worst(retryWorker) << " ms none" << std::endl;
     INFO("median delivery " << median(delivery) << " ms, median retry " << median(retry) << " ms, both at once "
                            << atOnce << " times");
     CHECK(median(delivery) <= 25.0);
@@ -1491,8 +1509,93 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
 #endif
 }
 
+TEST_CASE("the punctual waits start with work and end after it", "[p4-cch-007]") {
+    using km::engine::WaitPace;
+    WaitPace pace;
+    for (int i = 0; i < 1000; ++i) REQUIRE_FALSE(pace.nextIsPunctual()); // never asked for anything
+    const auto punctualRun = [&pace] {
+        int n = 0;
+        while (n < 10'000 && pace.nextIsPunctual()) ++n;
+        return n;
+    };
+    pace.work();
+    CHECK(punctualRun() == WaitPace::kPunctualWaits);
+    CHECK(WaitPace::kPunctualWaits * InstanceRenderThread::kIdleWaitMs == 1200); // about a second (D-420)
+    for (int i = 0; i < 1000; ++i) REQUIRE_FALSE(pace.nextIsPunctual()); // it does not come back by itself
+
+    for (int second = 0; second < 5; ++second) { // requests a second apart: 100 waits between two
+        pace.work();
+        for (int i = 0; i < 100; ++i) REQUIRE(pace.nextIsPunctual());
+    }
+    CHECK(punctualRun() == WaitPace::kPunctualWaits - 100); // starts again with each work, does not add up
+}
+
+TEST_CASE("requests a second apart keep the worker on time, a pause lets it go", "[p4-cch-007][perf]") {
+    TestClient client;
+    std::atomic<int> wanted{0};
+    std::vector<Clock::time_point> looks; // worker only, read after stop()
+    std::uint64_t sequence = 0;           // worker only
+    looks.reserve(10'000);
+    client.job = [&]() -> CachedRender* {
+        looks.push_back(Clock::now());
+        if (wanted.load() <= 0) return nullptr;
+        wanted.fetch_sub(1);
+        return makeEntry(15, sequence++, 64);
+    };
+    std::atomic<bool> run{true};
+    std::vector<Clock::time_point> plain; // a thread that only sleeps: what the system makes of 10 ms
+    plain.reserve(10'000);
+    std::thread sleeper([&] {
+        while (run.load()) {
+            plain.push_back(Clock::now());
+            std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs));
+        }
+    });
+    InstanceRenderThread thread;
+    const bool started = thread.start(client);
+    constexpr int kRequests = 3;
+    std::vector<Clock::time_point> asked;
+    std::size_t taken = 0;
+    for (int i = 0; i < kRequests; ++i) {
+        asked.push_back(Clock::now());
+        wanted.fetch_add(1);
+        std::this_thread::sleep_for(1000ms);
+        taken += client.handoff().drain(client.cache());
+    }
+    std::this_thread::sleep_for(2500ms);
+    const auto end = Clock::now();
+    thread.stop(client);
+    run.store(false);
+    sleeper.join();
+    REQUIRE(started);
+    CHECK(taken == static_cast<std::size_t>(kRequests));
+
+    // The median gap: a loaded machine ends some waits late.
+    const auto medianGap = [](const std::vector<Clock::time_point>& at, Clock::time_point from, Clock::time_point to) {
+        std::vector<double> gaps;
+        for (std::size_t i = 1; i < at.size(); ++i)
+            if (at[i - 1] >= from && at[i] <= to)
+                gaps.push_back(std::chrono::duration<double, std::milli>(at[i] - at[i - 1]).count());
+        REQUIRE(gaps.size() >= 15u);
+        std::sort(gaps.begin(), gaps.end());
+        return gaps[gaps.size() / 2];
+    };
+    // The late half of each second: a worker whose short waits end too soon shows there.
+    for (int i = 0; i < kRequests; ++i) {
+        const auto t = asked[static_cast<std::size_t>(i)];
+        const double gap = medianGap(looks, t + 500ms, t + 1000ms);
+        std::cout << "KM_READING active_gap_" << i << ' ' << gap << " ms max 12.5" << std::endl;
+        CHECK(gap <= 12.5); // 15.6 with waits that end at a clock tick
+    }
+    const double idle = medianGap(looks, end - 700ms, end);
+    const double sleep = medianGap(plain, end - 700ms, end);
+    std::cout << "KM_READING quiet_gap " << idle << " ms none\nKM_READING quiet_sleeper_gap " << sleep << " ms none"
+              << std::endl;
+    if (sleep >= 14.0) CHECK(idle >= 14.0); // Windows: the short waits are over, the worker waits as a sleep does
+}
+
 TEST_CASE("stop() ends the idle wait at once", "[p4-cch-007][threads]") {
-    // The worker sleeps up to 10 ms (a 15.6 ms tick on Windows) between two looks. A stop() that waited
+    // The worker sleeps up to 10 ms (up to 25.6 ms on Windows) between two looks. A stop() that waited
     // for the end of that sleep would take half of it on average, once per instance of a session.
     constexpr int kStops = 41;
     std::mt19937 rng(20'070'009u);
@@ -1532,7 +1635,8 @@ struct IdlePair {
 
 /// Waits kIdleWaitMs and does nothing else, as cheaply as the system can and as punctually as it lets the
 /// worker (D-459): macOS ends a plain sleep of a background process up to 100 ms late, but not a critical
-/// kqueue timer, and that is what the worker waits on there.
+/// kqueue timer, and that is what the worker waits on there. On Windows an
+/// idle worker's waits end at a clock tick, as a plain sleep does.
 class BareWait {
 public:
 #if defined(__APPLE__)
