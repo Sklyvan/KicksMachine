@@ -18,6 +18,13 @@
 #elif defined(__APPLE__)
 #include <sys/event.h>
 #include <unistd.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <climits>
+#include <ctime>
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 namespace km::engine {
@@ -64,6 +71,8 @@ bool InstanceRenderThread::start(RenderClient& client) noexcept {
                                             TIMER_MODIFY_STATE | SYNCHRONIZE);
 #elif defined(__APPLE__)
     queue_ = openQueue();
+#elif defined(__linux__)
+    stopWord_.store(0, std::memory_order_relaxed);
 #endif
     try {
         thread_ = std::thread([this, &client] { run(client); });
@@ -136,6 +145,27 @@ void InstanceRenderThread::waitForStop(bool punctual) noexcept {
     }
     // The handle is valid while a worker runs, so this cannot fail; if it did, the loop must not spin.
     if (WaitForSingleObject(stopEvent_, kIdleWaitMs) == WAIT_FAILED) Sleep(kIdleWaitMs);
+}
+
+#elif defined(__linux__)
+
+static_assert(sizeof(std::atomic<std::uint32_t>) == sizeof(std::uint32_t) &&
+              std::atomic<std::uint32_t>::is_always_lock_free);
+
+void InstanceRenderThread::requestStop() noexcept {
+    stop_.store(true, std::memory_order_release);
+    stopWord_.store(1, std::memory_order_release);
+    (void)syscall(SYS_futex, &stopWord_, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
+}
+
+void InstanceRenderThread::waitForStop(bool /*punctual*/) noexcept {
+    // One kernel call, as cheap as a sleep. The kernel compares the word before it sleeps, so a request
+    // between the check of stop_ and this call is not missed.
+    timespec time{};
+    time.tv_nsec = kIdleWaitMs * 1'000'000L;
+    if (syscall(SYS_futex, &stopWord_, FUTEX_WAIT_PRIVATE, 0, &time, nullptr, 0) == 0) return;
+    if (errno == ETIMEDOUT || errno == EAGAIN || errno == EINTR) return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(kIdleWaitMs)); // the loop must not spin
 }
 
 #else
