@@ -88,6 +88,11 @@ DATA_MEMBER = re.compile(
 DECLARED = re.compile(
     r"(?:\b(?!return\b|else\b|throw\b|new\b|case\b|do\b)[\w>]+|[&*>])\s+[&*]*(\w+)\s*\([^;{}]*\)[^;{}()=]*;"
 )
+CLASS = re.compile(
+    r"\b(?:class|struct|union)\s+(?:\[\[[^\]]*\]\]\s*|alignas\s*\([^)]*\)\s*)?(\w+)"
+)
+LAMBDA = re.compile(r"\b(\w+)\s*=\s*\[[^\[\]]*\]\s*(?=[({]|noexcept\b|mutable\b|->)")
+REQUIRES_EXPRESSION = re.compile(r"\brequires\s*(?:\([^()]*\)\s*)?$")
 ALIAS = re.compile(r"\busing\s+(\w+)\s*=\s*([^;]+);|\btypedef\s+([^;]+?)\s+(\w+)\s*;")
 
 BROADCASTER = re.compile(r"\bclass\s+\w+[^;{]*:[^;{]*\bChangeBroadcaster\b[^;{]*\{")
@@ -162,19 +167,24 @@ def closing(code: str, start: int, pair: str) -> int:
     return len(code)
 
 
-def functions(code: str, where: str, area: str) -> list[Function]:
+def functions(code: str, where: str, area: str, classes: set[str]) -> list[Function]:
     """Every definition with a body, constructors with their initialisers, and every macro."""
     found = []
 
     def add(name: str, start: int, body: str) -> None:
         line = code.count("\n", 0, start) + 1
-        free = not re.search(r"::\s*$", code[max(0, start - 80) : start])
+        owner = re.search(
+            r"(\w+)\s*(?:<[^<>]*>\s*)?::\s*$", code[max(0, start - 120) : start]
+        )
+        # A constructor, X::X, is reached by naming X; a namespace before the name owns nothing.
+        free = owner is None or owner.group(1) == name or owner.group(1) not in classes
         name = "operator" if name.startswith("operator") else re.sub(r"\s", "", name)
         found.append(Function(name, f"{where}:{line}", body, area, free))
 
     for match in DEFINE.finditer(code):
         add(match.group(1), match.start(), match.group(2))
     read_up_to = 0  # the end of the outermost definition read
+    bodies = []
     initialised = 0  # up to here everything belongs to a constructor's initialisers
     for match in DEFINITION.finditer(code):
         name = match.group(1)
@@ -182,6 +192,8 @@ def functions(code: str, where: str, area: str) -> list[Function]:
             continue
         after = closing(code, match.end() - 1, "()")
         at = QUALIFIERS.match(code, after).end()  # always matches, maybe nothing
+        while code[at : at + 1] == "{" and REQUIRES_EXPRESSION.search(code[after:at]):
+            at = QUALIFIERS.match(code, closing(code, at, "{}")).end()
         if at < len(code) and code[at] == ":" and code[at : at + 2] != "::":
             # Constructor initialisers: skip `member(...)` and `member{...}`, up to the body.
             at += 1
@@ -200,6 +212,7 @@ def functions(code: str, where: str, area: str) -> list[Function]:
             end = closing(code, at, "{}")
             body = code[after:end]
             read_up_to = max(read_up_to, end)
+            bodies.append((match.start(), end))
             add(name, match.start(), body.replace("\\\n", ""))
         elif match.start() >= read_up_to:
             # Not in a body: a declaration, or a definition in a form that is not known.
@@ -207,6 +220,7 @@ def functions(code: str, where: str, area: str) -> list[Function]:
                 code, after
             )
             before = code[code.rfind("\n", 0, match.start()) + 1 : match.start()]
+            before = re.sub(r"\btemplate\s*<.*>", "", before)
             if code[rest.end() : rest.end() + 1] == "{" and not re.search(
                 r"[=#]", before + rest.group(0)
             ):
@@ -214,6 +228,16 @@ def functions(code: str, where: str, area: str) -> list[Function]:
                 raise Unread(
                     f"{where}:{line}: the form of {name} is not known to this check"
                 )
+    for match in LAMBDA.finditer(code):
+        if any(start < match.start() < end for start, end in bodies):
+            continue  # part of the function that holds it
+        at = code.find("{", match.end())
+        if at >= 0:
+            add(
+                match.group(1),
+                match.start(),
+                code[match.end() : closing(code, at, "{}")],
+            )
     return found
 
 
@@ -221,6 +245,11 @@ def read(root: Path) -> tuple[list[Function], dict[str, Source]]:
     """Every function, and per file what it includes, directly or not, and declares."""
     root = root.resolve()
     found, includes, declares = [], {}, {}
+    classes: set[str] = set()
+    for path in (root / SOURCES).rglob("*"):
+        if path.suffix in SUFFIXES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            classes.update(CLASS.findall(code_only(text)))
     for folder, area in ((GLUE, GLUE), (ENGINE, ENGINE), ("dsp", ENGINE)):
         directory = root / SOURCES / folder
         for path in sorted(directory.rglob("*")) if directory.is_dir() else []:
@@ -228,7 +257,7 @@ def read(root: Path) -> tuple[list[Function], dict[str, Source]]:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 where = path.relative_to(root).as_posix()
                 code = code_only(text)
-                found += functions(code, where, area)
+                found += functions(code, where, area, classes)
                 declares[where] = set(DECLARED.findall(code))
                 near = [path.parent / name for name in INCLUDE.findall(text)]
                 far = [root / SOURCES / name for name in INCLUDE.findall(text)]
@@ -258,7 +287,7 @@ def visible(callee: Function, caller: Function, sources: dict[str, Source]) -> b
     header = there.rsplit(".", 1)[0] + ".h"
     if header not in sources:
         header = there if there.endswith((".h", ".hpp", ".inl")) else ""
-    if here == there or not header or header in sources[here].includes:
+    if here in (there, header) or not header or header in sources[here].includes:
         return True
     in_sight = {here} | sources[here].includes
     return callee.free and any(callee.name in sources[f].declares for f in in_sight)
@@ -294,7 +323,9 @@ def reach(
                     and visible(f, caller, sources)
                 )
             ]
-            if any(realtime(f) for f in callees if f.area == ENGINE):
+            if word != "operator" and any(
+                realtime(f) for f in callees if f.area == ENGINE
+            ):
                 callees = [f for f in callees if f.area == GLUE or realtime(f)]
             for callee in callees:
                 if callee.area == GLUE and caller.area == ENGINE:
@@ -306,17 +337,24 @@ def reach(
 
 
 def aliases(root: Path) -> list[str]:
-    """Names the sources give to a forbidden type."""
-    found: set[str] = set()
-    forbidden = "|".join(TYPES)
+    """Names the sources give to a forbidden type, also by way of another such name."""
+    given = []
     for path in sorted((root / SOURCES).rglob("*")):
         if path.suffix in SUFFIXES:
-            for new, old, old_c, new_c in ALIAS.findall(
-                code_only(path.read_text(encoding="utf-8", errors="replace"))
-            ):
-                if re.search(rf"(?<!\w)(?:{forbidden})(?!\w)", old or old_c):
-                    found.add(new or new_c)
-    return sorted(found)
+            text = code_only(path.read_text(encoding="utf-8", errors="replace"))
+            given += [
+                (new or new_c, old or old_c)
+                for new, old, old_c, new_c in ALIAS.findall(text)
+            ]
+    found: set[str] = set()
+    while True:
+        forbidden = re.compile(
+            rf"(?<!\w)(?:{'|'.join((*TYPES, *sorted(found)))})(?!\w)"
+        )
+        more = {new for new, old in given if forbidden.search(old)} - found
+        if not more:
+            return sorted(found)
+        found |= more
 
 
 def path_to(f: Function, parent: dict[Function, Function | None]) -> str:

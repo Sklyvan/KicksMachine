@@ -122,7 +122,7 @@ def test_the_audio_scope_is_the_first_statement_of_the_facade() -> None:
 
 ALLOCATORS = re.compile(
     r"\b(?:malloc|calloc|realloc|reallocarray|free|aligned_alloc|posix_memalign|memalign|valloc|pvalloc|mmap|strdup"
-    r"|_mm_malloc|_mm_free|_aligned_\w+|VirtualAlloc|HeapAlloc|aligned_allocator|alloca)\s*[(<]"
+    r"|_mm_malloc|_mm_free|_aligned_\w+|VirtualAlloc|HeapAlloc|aligned_allocator|aligned_malloc|aligned_free|alloca)\s*[(<]"
 )
 
 
@@ -145,6 +145,7 @@ def test_operator_new_is_the_only_allocator_of_our_sources(tmp_path: Path) -> No
         "aligned_alloc(64, n);",
         "xsimd::aligned_allocator<float> a;",
         "_aligned_malloc(n, 64);",
+        "xsimd::aligned_malloc(n, 32);",
         "::posix_memalign(&p, 64, n);",
     ):
         (tmp_path / "a.cpp").write_text(

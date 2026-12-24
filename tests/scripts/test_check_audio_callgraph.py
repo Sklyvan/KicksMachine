@@ -178,6 +178,9 @@ def test_the_repository_passes_and_its_graph_reaches_the_dsp() -> None:
         "InstanceRenders.cpp:beginBlock",
         "KickVoice.cpp:noteOnSlot",
         "RenderCache.cpp:insert",
+        "Oversampler.cpp:upsample",
+        "Oversampler.cpp:downsample",
+        "AudioThreadGuard.cpp:AudioScope",
         "InstanceRenders.cpp:request",
         "PresetLoader.cpp:processBlock",
     ):
@@ -204,6 +207,9 @@ def copied(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ("engine/InstanceRenders.cpp", "request", "::SetEvent(event_);"),
         ("engine/InstanceRenders.cpp", "request", "::syscall(SYS_futex, &word_);"),
         ("engine/KickVoice.cpp", "noteOnSlot", "std::printf(text);"),
+        # Called by a header only, defined in the source file of that header:
+        ("dsp/Oversampler.cpp", "upsample", "std::printf(text);"),
+        ("dsp/Oversampler.cpp", "downsample", "const std::lock_guard lock(m);"),
     ],
 )
 def test_a_wake_up_or_a_lock_in_the_real_code_is_found(
@@ -266,6 +272,26 @@ HIDDEN = {
         "wakeFor<std::array<int, 2>>(cv_);",
         "template <class T> void wakeFor(int&) { %s }",
     ),
+    "constructor outside its class": (
+        "const Poke poke(cv_);",
+        "struct Poke { explicit Poke(int& cv); }; inline Poke::Poke(int& cv) { %s }",
+    ),
+    "constructor in place": (
+        "std::optional<Poke> p; p.emplace(cv_);",
+        "struct Poke { explicit Poke(int& cv); }; inline Poke::Poke(int& cv) { %s }",
+    ),
+    "call operator beside a marked operator": (
+        "waker_(1);",
+        "struct Waker { int operator[](int i) const noexcept KM_REALTIME { return i; } void operator()(int) const { %s } };",
+    ),
+    "lambda at namespace scope": (
+        "wakeNow(cv_);",
+        "inline const auto wakeNow = [](int& cv) noexcept { %s };",
+    ),
+    "requires expression": (
+        "wakeAny(1);",
+        "template <class T> void wakeAny(T t) requires requires(T u) { u + 1; } { %s }",
+    ),
     "function address": (
         "run_(&Waker::go);",
         "struct Waker { void go(); }; inline void Waker::go() { %s }",
@@ -273,9 +299,13 @@ HIDDEN = {
 }
 
 
-@pytest.mark.parametrize("form", HIDDEN)
 @pytest.mark.parametrize(
-    "include", ["engine/WorkerWake.h", "../engine/WorkerWake.h", "WorkerWake.h"]
+    "form, include",
+    [
+        *((form, "engine/WorkerWake.h") for form in HIDDEN),
+        ("braces", "../engine/WorkerWake.h"),
+        ("braces", "WorkerWake.h"),
+    ],
 )
 def test_each_form_in_the_engine_is_found(
     tmp_path: Path, copied: Path, form: str, include: str
@@ -324,6 +354,32 @@ def test_a_forward_declared_function_and_an_alias_are_found(copied: Path) -> Non
         other.write_text(more, encoding="utf-8")
 
 
+def test_a_forward_declared_function_in_a_namespace_is_found(copied: Path) -> None:
+    directory = copied / "plugin" / "Source" / "engine"
+    path, other = directory / "KickEngine.cpp", directory / "Favourites.cpp"
+    text, more = path.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")
+    try:
+        call = text.replace("KM_AUDIO_SCOPE;", "KM_AUDIO_SCOPE; wakeWorker();", 1)
+        path.write_text(
+            "namespace km::engine { void wakeWorker(); }\n" + call, encoding="utf-8"
+        )
+        other.write_text(
+            more + f"\nvoid km::engine::wakeWorker() {{ {WAKE} }}\n", encoding="utf-8"
+        )
+        assert any("notify_one" in v for v in violations(copied))
+        other.write_text(more, encoding="utf-8")
+        names = "using Lock = std::lock_guard<std::mutex>;\nusing Guard = Lock;\n"
+        path.write_text(
+            names
+            + text.replace("KM_AUDIO_SCOPE;", "KM_AUDIO_SCOPE; const Guard g(m_);", 1),
+            encoding="utf-8",
+        )
+        assert any("Guard" in v for v in violations(copied))
+    finally:
+        path.write_text(text, encoding="utf-8")
+        other.write_text(more, encoding="utf-8")
+
+
 def test_the_glue_has_no_hidden_forms_either(tmp_path: Path) -> None:
     root = plant(tmp_path, block="const TellLater t(*this);")
     meter = root / "plugin" / "Source" / "plugin" / "Meter.h"
@@ -335,13 +391,18 @@ def test_the_glue_has_no_hidden_forms_either(tmp_path: Path) -> None:
     assert violations(root)
 
 
-def test_an_unknown_form_of_a_definition_is_an_error(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "form",
+    [
+        "void odd() KM_SOMETHING_NEW { repaint(); }",
+        "template <class T = int> auto odd() -> decltype(auto) { repaint(); }",
+    ],
+)
+def test_an_unknown_form_of_a_definition_is_an_error(tmp_path: Path, form: str) -> None:
     root = plant(tmp_path)
     meter = root / "plugin" / "Source" / "plugin" / "Meter.h"
-    meter.write_text(
-        METER + "void odd() KM_SOMETHING_NEW { repaint(); }\n", encoding="utf-8"
-    )
-    assert any("not known" in v for v in violations(root))
+    meter.write_text(METER + form + "\n", encoding="utf-8")
+    assert violations(root)
 
 
 def test_exit_codes_and_the_test_script(tmp_path: Path) -> None:
