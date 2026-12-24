@@ -393,9 +393,14 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
 - **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.
 
-## OPEN P5-PAR-005 the version 1 state fixture is not protected yet
-- **What is missing:** `tests/fixtures/state/state_v1_minimal.bin` and its expected values lie outside the protected golden folder (D-541), so a change could rewrite them unnoticed.
-- **Closes with:** P5-PAR-005, which moves them there; the agent that owns the golden files does it. The tests already read the new place (branch feat/old-sessions), the steps are under Hand-over in its contract.
+## CLOSED P5-PAR-005 the version 1 state fixture was not protected
+- **Closed by:** the evaluator moved both files, bytes unchanged, to `state/` in the golden folder. `check_frozen_files.py` refuses any later change of them.
+
+## OPEN The policy hook takes a grep behind ctest for a skip flag
+- **Seen:** a full test run whose output went through `grep -E` on the same line was refused with "test-skip flags are forbidden". No test was left out.
+- **Cause:** `SKIP_FLAGS` in `.claude/hooks/policy.py` (line 205) takes any " -E " after "ctest" on a line for ctest's own exclude flag.
+- **Until it is fixed:** write the output of ctest to a file and read that in a second command.
+- **Close when:** the pattern stops at a pipe or the end of the command, and `test_policy_hook.py` still refuses every real skip flag. The hook is unchanged so far.
 
 ## OPEN CI: the Ubuntu kicklab job crashed once inside librosa (seen on PR 92)
 - **Seen:** 20 failures, 18 of them segmentation faults, all in librosa's `localmin` through a numba gufunc, again in every new pytest worker. A rerun on a fresh machine passed.
