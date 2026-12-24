@@ -123,7 +123,8 @@ public:
     /// Output sample on which the last lane in use reaches its last breakpoint (0 without one).
     [[nodiscard]] std::int64_t endSample() const noexcept KM_REALTIME { return endSample_; }
 
-    /// The next n (at most kMaxBlock) gains of a target that use() found moved, relative to its base value.
+    /// The next n (at most kMaxBlock) gains of a target that use() found moved, relative to its base value;
+    /// 1 for a target without a lane.
     void factors(ParamId target, float* out, std::size_t n) noexcept KM_REALTIME {
         constexpr float kOctavesPerDb = 0.166096404744368f; // log2(10) / 20
         std::array<float, kMaxBlock> db, lane;
@@ -144,6 +145,10 @@ public:
             if (held < n && !l.shape.process(lane.data() + held, n - held))
                 std::fill_n(lane.data() + held, n - held, l.shape.value());
             for (std::size_t i = 0; i < n; ++i) db[i] += lane[i];
+        }
+        if (first) { // no lane moves the target
+            std::fill_n(out, n, 1.0f);
+            return;
         }
         for (std::size_t i = 0; i < n; ++i) db[i] = (std::clamp(db[i], lo, hi) - base) * kOctavesPerDb;
         dsp::fastmath::exp2(db.data(), out, n);
