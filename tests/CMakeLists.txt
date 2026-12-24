@@ -318,6 +318,26 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# The host simulator of bench/ (docs/contracts/P4-PRF-001.md): header only, no Google Benchmark. Its timer
+# case compares the thread clock with wall time, so it runs alone (D-128).
+add_executable(km_host_sim_tests
+    unit/test_host_simulator.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_host_sim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
+target_link_libraries(km_host_sim_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain
+    Threads::Threads)
+if(MINGW)
+    target_link_options(km_host_sim_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_host_sim_tests
+    TEST_SPEC "~[timing]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_host_sim_tests
+    TEST_SPEC "[timing]"
+    PROPERTIES LABELS "fast" RUN_SERIAL TRUE
+    DISCOVERY_MODE PRE_TEST)
+
 # The next release, with more parameters (P5-PAR-005 row 3, D-555). ParamRegistry.cpp is compiled again with
 # the additions; the linker then has no use for the one in km_engine.
 add_executable(km_next_schema_tests

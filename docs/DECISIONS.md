@@ -2965,3 +2965,24 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-569 The engine takes the quality of the live voice at prepare (P5-PLG-003)
 - `KickEngine::prepare(sampleRate, maxBlock, mode)`: Eco, Live (default) or LiveHq. `Reference` is refused like an unusable sample rate. The plugin passes nothing, so it stays Live, and there is no parameter for it. Stored renders do not depend on it: a hit is always the reference render.
 - Row 2 (position of the onset) runs every preset and fixture in every mode at four rates; note position and block size rotate, and the whole kick is compared at 48 kHz, its first 100 ms at the other rates. Limited kicks cannot equal the voice bit for bit, so there the first sample that is not zero must be in the same place.
+
+## D-570 The host simulator drives the plugin's block without JUCE, inside km_bench (P4-PRF-001)
+- **Decision:** `bench/HostSimulator.h` makes the calls of `KicksMachineProcessor::processBlock` itself: preset loader, one atomic read per host parameter, engine, copy to the second channel. `km_bench` registers it for every bundled preset, so its figures land in the `bench.json` that `bench.ps1` and `bench.yml` already write, and a new preset is covered without an edit.
+- **Alternatives:** the real processor in `km_plugin_probe` (needs a JUCE build, which the benchmark job does not make); a program of its own (a second JSON and a workflow change).
+- **Not in the figures:** the JUCE wrapper and what a host does itself.
+
+## D-571 What the figures of the host simulator count
+- **Only blocks that sound** count for live and cached, so pauses between kicks cannot lower the p99.
+- **Blocks in which a note starts have a figure of their own** (`note_p99_us`). They are the costliest and under 1 percent of all blocks, so the p99 over all blocks does not contain them. They also have their own share of the block period (`note_p99_pct`).
+- **Over the repetitions** the median counts, for the largest block the maximum. A p99 that varies by over 10 percent is marked.
+- **A live hit is a miss with a worker that never answers:** key, lookup and render job are in the time, as in the plugin.
+- **The cost of reading the clock stays in** and is printed next to the figures (`timer_us`). It is most of an idle block's figure. Taking it off would make the figure look better than what was measured.
+
+## D-572 No limit in the simulator yet
+- **Decision:** nothing fails on a time. `bench/host_report.py` prints each share next to its BRIEF 9b budget, marks those over it, and fails only when a preset, mode or block size has no figure or lost a repetition. A run that does not measure its mode (a cached note that was no hit) makes `km_bench` exit 1, also on shared machines: that is a defect, not a reading.
+- **Why:** shared machines read up to 1.7 times apart. The limits are P4-PRF-002 to 004, after a reading on the reference machine.
+
+## D-573 The CPU budgets hold for the p99 of all sounding blocks (orchestrator)
+- **Decision:** the live and cached figures of BRIEF 9b mean the p99 over all sounding blocks, as the host simulator prints it. The blocks in which a note starts get a limit of their own, set after the reading on the reference machine. Until then they are reported, never hidden.
+- **Why:** they are under 1 percent of all blocks and cost far more, so one figure cannot judge both (D-571).
+- **Not changed:** no limit is added now. The reference machine decides whether the live budget is missed.
