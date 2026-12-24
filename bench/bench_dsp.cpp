@@ -3274,6 +3274,51 @@ static void BM_LiveThreeDrivenGroups(benchmark::State& state) {
 }
 BENCHMARK(BM_LiveThreeDrivenGroups)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
+// Lanes on output gains inside oversampled segments (P4-ENG-003, D-563): the kick above, whose groups run at
+// 8x in the graph, with 0, 1 or 3 lanes over the whole measurement window. Arg: lanes. Per 128 samples.
+static void BM_LiveOutputGainLanes(benchmark::State& state) {
+    using namespace aa01_bench;
+    const auto lanes = static_cast<std::uint32_t>(state.range(0));
+    ParamValues v = threeGroupValues();
+    for (std::uint32_t i = 0; i < lanes; ++i) {
+        const std::uint32_t group = (i + 1) % 3; // the tail's first
+        v.set(pid::lane(i, pid::LaneSlot::Enabled), 1.0f);
+        v.set(pid::lane(i, pid::LaneSlot::Target), static_cast<float>(pid::shaper(group, pid::ShaperSlot::OutGain)));
+        v.set(pid::lane(i, pid::LaneSlot::Depth), -0.2f);
+        v.set(pid::lane(i, pid::LaneSlot::LengthMs), 2000.0f);
+        v.set(pid::lanePoint(i, 1, 1), 1.0f);
+        v.set(pid::lanePoint(i, 1, 2), 0.5f);
+    }
+    auto graph = std::make_unique<LayerGraph>();
+    graph->prepare(kRate, 32, km::dsp::RenderQuality::Live);
+    const ParamValues q = v.quantised();
+    const CurveSet curves;
+    graph->configure(q, curves, describeGraph(q, curves), 41);
+    if (graph->segmentFactor(Route::Tok) != 8 || graph->segmentFactor(Route::Tail) != 8 || graph->segmentFactor(Route::Bus) != 8) {
+        state.SkipWithError("a driven group does not run at 8x in Live");
+        configErrors.fetch_add(1);
+        return;
+    }
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kRate, static_cast<int>(kBlock), km::dsp::RenderQuality::Live);
+    voice->setParams(v);
+    std::vector<float> buf(kBlock);
+    std::size_t b = 0;
+    for (auto _ : state) {
+        if (b == 0) {
+            state.PauseTiming();
+            voice->reset();
+            voice->noteOn(41, 100);
+            state.ResumeTiming();
+        }
+        voice->process(buf.data(), kBlock);
+        benchmark::DoNotOptimize(buf.data());
+        if (++b == 500) b = 0; // a new note every 1.33 s, inside the lanes
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
+}
+BENCHMARK(BM_LiveOutputGainLanes)->Arg(0)->Arg(1)->Arg(3)->Unit(benchmark::kMicrosecond);
+
 static void BM_BusBandlimit(benchmark::State& state) {
     using namespace aa01_bench;
 #if KM_HAS_BUS_BANDLIMIT
