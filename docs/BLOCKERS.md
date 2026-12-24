@@ -233,7 +233,7 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
 - **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
 - **Where to read it:** the case prints `KM_READING` lines, and CI shows them in the step "Measured readings" of each build job (`scripts/print_readings.py`), Windows included.
-- **Windows CI (2026-12-24), not passed:** 0.034, 0.071 and 0.085 percent in three runs, over 0.05 on two of three machines, at 65 wakes a second. D-420 as amended leaves that as it is; the ways out with figures are in D-459. Read it on the reference machine.
+- **Windows CI (2026-12-24), not passed:** 0.034, 0.071 and 0.085 percent in three runs, over 0.05 on two of three machines, at 64 wakes a second. D-420 as amended leaves that as it is; the ways out with figures are in D-459. Read it on the reference machine, and also inside the host: `ctest` runs with the default clock tick, and a host that asked for a faster one makes the idle worker wake about 95 times a second.
 - **Fallback if it is over:** a longer wait after several idle passes (planner decision), or the shared pool (P4-CCH-008).
 - **Also open there:** the p99 of `RenderCache::find` (budget 0.5 us, D-491) and the p99 of `RenderCache::insert` with one eviction (budget 2 us). Both were only measured as medians on a cloud VM (0.28 and 0.17 us).
 

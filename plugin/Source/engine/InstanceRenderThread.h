@@ -15,8 +15,9 @@
 namespace km::engine {
 
 /// Which waits of the worker have to end on time (D-420): all while a finished render waits for room, and
-/// those of about a second after a render. Only Windows makes a difference: a punctual wait there keeps the
-/// system clock fast, which an idle plugin must not do for hours. Counts waits, so it reads no clock.
+/// those of about a second after a render. Only Windows makes a difference: a punctual wait there
+/// probably keeps the system clock fast (D-459), which an idle plugin must not do for hours. Counts waits,
+/// so it reads no clock.
 class WaitPace {
 public:
     static constexpr int kPunctualWaits = 120; ///< 1.2 to 1.3 s: requests a second apart find it still on

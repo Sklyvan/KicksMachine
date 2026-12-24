@@ -130,7 +130,8 @@ void InstanceRenderThread::waitForStop(bool punctual) noexcept {
         due.QuadPart = -10'000LL * kIdleWaitMs; // relative, in units of 100 ns
         if (SetWaitableTimer(waitTimer_, &due, 0, nullptr, nullptr, FALSE)) {
             const HANDLE ends[] = {stopEvent_, waitTimer_};
-            if (WaitForMultipleObjects(2, ends, FALSE, INFINITE) != WAIT_FAILED) return;
+            // Not INFINITE: should the timer never fire, the worker still polls.
+            if (WaitForMultipleObjects(2, ends, FALSE, 4 * kIdleWaitMs) != WAIT_FAILED) return;
         }
     }
     // The handle is valid while a worker runs, so this cannot fail; if it did, the loop must not spin.
