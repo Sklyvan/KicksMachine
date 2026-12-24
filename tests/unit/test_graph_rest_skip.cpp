@@ -1,0 +1,250 @@
+// A layer chain at rest is skipped (docs/contracts/note-on-cost.md, rows 5 to 9). The oracle is the same
+// graph with the skip switched off, which runs every sample; every comparison is of bits.
+#include "AllocCounter.h"
+#include "engine/LayerGraph.h"
+#include "engine/Preset.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <numbers>
+#include <string>
+#include <vector>
+
+using namespace km::engine;
+using km::dsp::RenderQuality;
+
+namespace {
+
+constexpr std::size_t kPunch = static_cast<std::size_t>(Route::Punch), kTail = static_cast<std::size_t>(Route::Tail);
+using Blocks = std::vector<std::size_t>;
+using Signal = std::vector<float>;
+
+/// Punch and tail on, the chain under test on the punch; a plain shaper keeps the tail busy.
+std::string patch(const std::string& chain) {
+    return R"({"format":"kicksmachine.preset","schema_version":2,"params":{"tok.enabled":false,"tick.enabled":false,)"
+           R"("rumble.enabled":false,"noise.enabled":false,"punch.enabled":true,"tail.enabled":true,)"
+           R"("shpD.enabled":true,"shpD.route":"tail","shpD.position":0,"shpD.type":"tanh","shpD.drive":9)" +
+           (chain.empty() ? "" : "," + chain) + "}}";
+}
+std::string shaper(const std::string& g, int position, const std::string& type, const std::string& more = "") {
+    return "\"" + g + ".enabled\":true,\"" + g + ".route\":\"punch\",\"" + g + ".position\":" + std::to_string(position) +
+           ",\"" + g + ".type\":\"" + type + "\",\"" + g + ".drive\":13" + (more.empty() ? "" : ",\"" + g + "." + more);
+}
+std::string bell(const std::string& e, int position, const std::string& type, int hz, double q) {
+    return "\"" + e + ".enabled\":true,\"" + e + ".route\":\"punch\",\"" + e + ".position\":" + std::to_string(position) +
+           ",\"" + e + ".type\":\"" + type + "\",\"" + e + ".freq\":" + std::to_string(hz) + ",\"" + e +
+           ".gain\":6,\"" + e + ".q\":" + std::to_string(q);
+}
+
+struct Chain {
+    const char* name;
+    std::string params;
+};
+const std::vector<Chain>& chains() {
+    static const std::vector<Chain> all{
+        {"bell, hard", bell("eq01", 0, "bell", 500, 0.8) + "," + shaper("shpA", 1, "hard")},
+        {"low cut behind overdrive", shaper("shpA", 0, "overdrive") + "," + bell("eq01", 1, "lowCut", 60, 0.707)},
+        {"resonant low bell", bell("eq01", 0, "bell", 40, 8.0)},
+        {"bell between two shapers", shaper("shpA", 0, "tanh") + "," + bell("eq01", 1, "bell", 900, 2.0) + "," +
+                                         shaper("shpB", 2, "hard")},
+        {"three passes", shaper("shpA", 0, "tanh", "passes\":3")},
+        {"half dry", shaper("shpA", 0, "cubic", "mix\":0.5")},
+        {"bias", shaper("shpA", 0, "tanh", "bias\":0.3")},
+        {"diode", shaper("shpA", 0, "diode")},
+        {"flanger", shaper("shpA", 0, "hard") + R"(,"flanger.enabled":true,"flanger.route":"punch","flanger.position":1)"},
+    };
+    return all;
+}
+
+Signal burst(double sr, std::size_t total, std::size_t length, std::size_t at = 0, float amp = 0.8f) {
+    Signal x(total, 0.0f);
+    for (std::size_t i = 0; i < length && at + i < total; ++i)
+        x[at + i] = amp * static_cast<float>(std::cos(2.0 * std::numbers::pi * 110.0 * static_cast<double>(i) / sr));
+    return x;
+}
+Signal sum(Signal a, const Signal& b) {
+    for (std::size_t i = 0; i < a.size(); ++i) a[i] += b[i];
+    return a;
+}
+
+struct Rig {
+    std::unique_ptr<LayerGraph> graph = std::make_unique<LayerGraph>();
+    Preset preset;
+    GraphDesc desc;
+
+    Rig(const std::string& chain, double sr, RenderQuality q, bool skip) {
+        const auto loaded = loadGraphJson(patch(chain), preset, desc);
+        INFO(loaded.error);
+        REQUIRE(loaded.ok);
+        for (const auto& w : loaded.warnings) FAIL("warning: " << w); // a misspelt key tests another chain
+        graph->setRestSkip(skip);
+        graph->prepare(sr, 512, q);
+        configure();
+    }
+    void configure() { graph->configure(preset.values.quantised(), preset.curves, desc, 41); }
+
+    Signal play(const Signal& punch, const Signal& tail, const Blocks& blocks) {
+        Signal out(punch.size(), 0.0f);
+        const km::test::AudioThreadScope audio; // allocates nothing (row 9)
+        for (std::size_t pos = 0, k = 0; pos < out.size(); ++k) {
+            const std::size_t n = std::min(blocks[k % blocks.size()], out.size() - pos);
+            std::array<const float*, kNumSources> src{};
+            src[kPunch] = punch.data() + pos;
+            src[kTail] = tail.data() + pos;
+            graph->process(src, out.data() + pos, n);
+            pos += n;
+        }
+        return out;
+    }
+};
+
+/// First sample whose bits differ, or -1.
+std::ptrdiff_t firstDifference(const Signal& a, const Signal& b) {
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (std::bit_cast<std::uint32_t>(a[i]) != std::bit_cast<std::uint32_t>(b[i])) return static_cast<std::ptrdiff_t>(i);
+    return -1;
+}
+
+const std::vector<Blocks>& patterns() {
+    static const std::vector<Blocks> all{{1}, {7}, {32}, {64}, {128}, {512}, {31, 1, 100, 33, 5}};
+    return all;
+}
+
+} // namespace
+
+TEST_CASE("a sleeping chain changes no bit", "[note-on-cost][graph]") {
+    for (const double sr : {44100.0, 48000.0, 192000.0}) {
+        const std::size_t total = 60000;
+        const std::vector<std::pair<const char*, Signal>> sources{
+            {"one burst", burst(sr, total, 3000)},
+            {"rises again after a long silence", sum(burst(sr, total, 3000), burst(sr, total, 2000, 43007))},
+            {"rises again at once", sum(burst(sr, total, 3000), burst(sr, total, 2000, 3001))},
+            {"tiny restart", sum(burst(sr, total, 3000), burst(sr, total, 9000, 40013, 1e-12f))},
+            {"single samples", sum(burst(sr, total, 1, 5), burst(sr, total, 1, 50021))},
+            {"never sounds", Signal(total, -0.0f)},
+        };
+        for (const auto q : {RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+            for (std::size_t c = 0; c < chains().size(); ++c) {
+                Rig with(chains()[c].params, sr, q, true), without(chains()[c].params, sr, q, false);
+                for (std::size_t s = 0; s < sources.size(); ++s) {
+                    // Every chain and source, the block pattern in turn.
+                    const Blocks& blocks = patterns()[(c + s) % patterns().size()];
+                    // The tail is silent too in every other case, so nothing masks a tiny difference.
+                    const Signal tail = (c + s) % 2 == 0 ? Signal(total, 0.0f) : burst(sr, total, total, 0, 0.5f);
+                    with.configure();
+                    without.configure();
+                    const auto a = with.play(sources[s].second, tail, blocks);
+                    const auto b = without.play(sources[s].second, tail, blocks);
+                    INFO(chains()[c].name << ", " << sources[s].first << ", " << sr << " Hz, quality " << static_cast<int>(q)
+                                          << ", first block " << blocks[0]);
+                    CHECK(firstDifference(a, b) == -1);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("a chain wakes at every offset of the grid", "[note-on-cost][graph]") {
+    const double sr = 48000.0;
+    const std::size_t total = 44000;
+    const Signal silent(total, 0.0f);
+    for (const std::size_t c : {std::size_t{0}, std::size_t{1}, std::size_t{3}}) {
+        Rig with(chains()[c].params, sr, RenderQuality::Live, true), without(chains()[c].params, sr, RenderQuality::Live, false);
+        for (std::size_t k = 0; k < 40; ++k) {
+            const std::size_t gap = k < 8 ? 1 + 37 * k : 40000 + k; // every offset in 32, and short gaps
+            const Signal punch = sum(burst(sr, total, 700), burst(sr, total, 900, 700 + gap));
+            with.configure();
+            without.configure();
+            const Blocks& blocks = patterns()[k % patterns().size()];
+            const auto a = with.play(punch, silent, blocks);
+            INFO(chains()[c].name << ", silent for " << gap << " samples, first block " << blocks[0]);
+            REQUIRE(firstDifference(a, without.play(punch, silent, blocks)) == -1);
+            // Control: a chain that slept through the second burst would be seen.
+            without.configure();
+            REQUIRE(firstDifference(a, without.play(burst(sr, total, 700), silent, blocks)) >= 0);
+        }
+    }
+}
+
+TEST_CASE("a chain does not sleep while a state is only nearly zero", "[note-on-cost][graph]") {
+    // While a tail is below what the next filter flushes, its states show only against a restart that is
+    // just as faint. The restarts step through the time in which the states of these chains run out.
+    const double sr = 48000.0;
+    const std::size_t total = 9000;
+    const Signal silent(total, 0.0f);
+    const std::vector<Chain> faint{
+        {"shaper alone", shaper("shpA", 0, "tanh")},
+        {"half dry", shaper("shpA", 0, "tanh", "mix\":0.5")},
+        {"bell inside a segment", shaper("shpA", 0, "tanh") + "," + bell("eq01", 1, "bell", 300, 4.0) + "," + shaper("shpB", 2, "tanh")},
+    };
+    for (const auto& chain : faint) {
+        Rig with(chain.params, sr, RenderQuality::Live, true), without(chain.params, sr, RenderQuality::Live, false);
+        for (const float amp : {1e-13f, 3e-15f, 1e-17f}) {
+            for (std::size_t gap = 16; gap < 6000; gap += 32) {
+                const Signal punch = sum(burst(sr, total, 700), burst(sr, total, 400, 700 + gap, amp));
+                with.configure();
+                without.configure();
+                INFO(chain.name << ", restart at " << amp << " after " << gap << " samples");
+                REQUIRE(firstDifference(with.play(punch, silent, {128}), without.play(punch, silent, {128})) == -1);
+            }
+        }
+    }
+}
+
+TEST_CASE("a chain whose layer has ended is skipped, and only then", "[note-on-cost][graph]") {
+    const double sr = 48000.0;
+    const std::size_t total = 48000, sounding = 4800;
+    const Signal tail = burst(sr, total, total, 0, 0.5f);
+    Rig rig(chains()[0].params, sr, RenderQuality::Live, true);
+    rig.play(burst(sr, sounding, sounding), Signal(tail.begin(), tail.begin() + sounding), {128});
+    CHECK(rig.graph->restSkippedSamples() == 0);
+    rig.play(Signal(total - sounding, 0.0f), Signal(tail.begin() + sounding, tail.end()), {128});
+    CHECK(rig.graph->restSkippedSamples() >= total / 2);
+    CHECK(rig.graph->restSkippedSamples() <= total - sounding); // the tail never rests
+
+    Rig effect(chains().back().params, sr, RenderQuality::Live, true); // a chain with an effect always runs
+    effect.play(burst(sr, total, sounding), tail, {128});
+    CHECK(effect.graph->restSkippedSamples() == 0);
+
+    Rig off(chains()[0].params, sr, RenderQuality::Live, false);
+    off.play(burst(sr, total, sounding), tail, {128});
+    CHECK(off.graph->restSkippedSamples() == 0);
+}
+
+TEST_CASE("a note or a reset on a sleeping graph starts like a fresh one", "[note-on-cost][graph]") {
+    const double sr = 48000.0;
+    const std::size_t total = 30011; // ends inside a grid step
+    const Signal punch = burst(sr, total, 2000), silent(total, 0.0f);
+    for (const auto& chain : chains()) {
+        INFO(chain.name);
+        Rig fresh(chain.params, sr, RenderQuality::Live, true), used(chain.params, sr, RenderQuality::Live, true);
+        const auto expected = fresh.play(punch, silent, {128});
+        used.play(punch, silent, {128});
+        used.configure();
+        CHECK(firstDifference(used.play(punch, silent, {128}), expected) == -1);
+        used.graph->reset();
+        CHECK(firstDifference(used.play(punch, silent, {128}), expected) == -1);
+    }
+}
+
+TEST_CASE("another chain on a sleeping graph does not sleep on", "[note-on-cost][graph]") {
+    // The ring modulator's phase moves on while its input is still silent, so a sleep taken over from the
+    // note before would be heard.
+    const double sr = 48000.0;
+    const std::size_t total = 20000;
+    const Signal silent(total, 0.0f), late = burst(sr, total, 4000, 5003);
+    const std::string ring = R"("ring.enabled":true,"ring.route":"punch","ring.position":0,"ring.mix":1)";
+    Rig used(chains()[0].params, sr, RenderQuality::Live, true), next(ring, sr, RenderQuality::Live, true);
+    used.play(burst(sr, total, 1000), silent, {128});
+    used.preset = next.preset;
+    used.desc = next.desc;
+    used.configure();
+    CHECK(firstDifference(used.play(late, silent, {128}), next.play(late, silent, {128})) == -1);
+}

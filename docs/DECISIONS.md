@@ -2938,3 +2938,21 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Against filling one cache first:** that needs a list of everything librosa will compile, fails silently when the list is short, and still reads an older damaged cache.
 - **Cost:** every run compiles again, about 5 s per worker and at the same time in all of them; before, only the first run did. A killed run leaves its folder (about 0.4 MB per worker) in the system's temporary folder.
 - **Not covered:** kicklab commands that analyse in their own process still use the normal cache. If one crashes in `gufunc.py`, delete the `.nbi` and `.nbc` files in the `__pycache__` folders of librosa, or in `NUMBA_CACHE_DIR` if it is set.
+
+## D-574 Cheaper note-ons: only the two changes that keep every bit (orchestrator)
+- **Seen:** the host simulator reads live p99 figures over 5 percent of a core on a shared 2.1 GHz VM (171 and 170 us against 133 us for `raw_01` and `euphoric_01`, 128 samples at 48 kHz). Around a note two kicks render at once; the layer shapers, their oversamplers and the bus clipper are about half of a note-on block.
+- **Approved, after `feat/level-lanes` is on main:** keep the parameter words of the render key between notes, and skip a layer's chain while its input and all its states are exactly zero. Contract: `docs/contracts/note-on-cost.md`.
+- **Rejected for now:** the layer segments or the bus clipper at 4x instead of 8x (p99 about 25 or 15 percent lower). Both change the sound, and the presets are being fitted to references. Also rejected: the same skip with a floor of -120 dBFS, which is not bit equal.
+- **How the key stays right:** the memo compares the parameter values themselves at every note instead of being told about changes. A missed change would play the wrong cached kick, which is worse than 13 us.
+- **Readings of a prototype with both (scratch copy, shared VM, 128 samples at 48 kHz, median of 4 runs, same bits for all six presets), us:**
+
+| Preset | p50 of all blocks | p99 of all blocks | note-on p50 |
+|---|---|---|---|
+| raw_01 | 85 to 85 | 171 to 169 | 192 to 179 |
+| euphoric_01 | 84 to 64 | 170 to 149 | 181 to 153 |
+| zaag_01 | 72 to 72 | 143 to 139 | 155 to 149 |
+| frenchcore_01 | 77 to 66 | 158 to 135 | 173 to 137 |
+| uptempo_01 | 76 to 59 | 154 to 139 | 166 to 143 |
+| gabber_01 | 50 to 49 | 99 to 95 | 110 to 101 |
+
+- **What that says:** the skip helps where a layer ends well before the kick. In `raw_01` and `zaag_01` it does little, there only the note-on gets cheaper. Five of the six presets stay above 133 us (5 percent) at the p99 on this machine; the reference machine decides (D-573).
