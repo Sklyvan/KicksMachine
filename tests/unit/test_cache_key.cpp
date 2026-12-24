@@ -750,7 +750,7 @@ TEST_CASE("tempo is in the key only when something is synced", "[p4-cch-001][cac
     struct Synced {
         std::string name;
         ParamValues v;
-        bool audible; ///< the voice renders it
+        bool audible; ///< the voice renders it (a lane without a target moves nothing)
     };
     std::vector<Synced> cases;
     for (const char* l : kLayerKeys) {
@@ -769,7 +769,13 @@ TEST_CASE("tempo is in the key only when something is synced", "[p4-cch-001][cac
         cases.push_back(c);
     }
     for (std::uint32_t n = 0; n < pid::kNumLanes; ++n) {
-        Synced c{"synced lane " + std::to_string(n + 1), {}, true};
+        Synced c{"synced lane " + std::to_string(n + 1), {}, false};
+        put(c.v, "lane" + std::to_string(n + 1) + ".enabled", 1.0f);
+        put(c.v, "lane" + std::to_string(n + 1) + ".syncMode", 1.0f);
+        cases.push_back(c);
+    }
+    for (std::uint32_t n = 0; n < pid::kNumLanes; ++n) {
+        Synced c{"synced lane " + std::to_string(n + 1) + " on tail.level", {}, true};
         const std::string k = "lane" + std::to_string(n + 1);
         put(c.v, k + ".enabled", 1.0f);
         put(c.v, k + ".syncMode", 1.0f);
