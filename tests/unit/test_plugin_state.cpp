@@ -957,10 +957,11 @@ TEST_CASE("state calls from any thread", "[p5-plg-004][threads][engine]") {
     Instance instance;
     REQUIRE(instance.controller.restore(blobs[0]).ok);
     std::atomic<int> refused{0}, wrongSaves{0}, wrongNames{0}, running{2};
-    std::atomic<bool> done{false};
+    std::atomic<bool> done{false}, heardBoth{false};
+    // On a loaded machine nearly every block can meet a hand-over: go on until both states were heard alone.
     auto restoring = [&](std::size_t first) {
         Instance::restoring = true;
-        for (int i = 0; i < kRestores; ++i)
+        for (int i = 0; i < kRestores || (!heardBoth && i < 50 * kRestores); ++i)
             if (!instance.controller.restore(blobs[(first + static_cast<std::size_t>(i)) % 2]).ok) ++refused;
         --running;
     };
@@ -999,6 +1000,7 @@ TEST_CASE("state calls from any thread", "[p5-plg-004][threads][engine]") {
         if (got == want[0]) ++heard[0];
         else if (got == want[1]) ++heard[1];
         else ++mixed;
+        heardBoth = heard[0] > 0 && heard[1] > 0;
     }
     done = true;
     one.join();
