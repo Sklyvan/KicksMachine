@@ -2574,8 +2574,13 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** the Hann window leaks content below 20 Hz into the lowest bins, so the band edge did not leave it out as D-473 meant. Corrected before any freeze.
 - **What moved:** the tail region only. `gabber_01` 1.21 to 0.54, drafts Raw 3.16 to 2.58 and Uptempo 1.71 to 1.49, `raw_01` 0.30 to 0.36, `uptempo_01` 0.60 to 0.65. Every planted defect still reads above its limit.
 
+## D-550 The onset is fixed in the reference, later, as its own feature (P4-ENG-002)
+- **Decision:** the reference keeps its FIR and gets an allpass with the phase of the live filter, and a stage after the bus clipper that matches live (D-356). Own contract; it starts when the bundled presets are final, together with the diagnosis of the two Frenchcore presets. Until then the gate stays on `feat/live-equivalence`.
+- **Rejected:** the live IIR filter in the reference (breaks the -80 dBFS rule), a wider onset limit (hides a real difference). **Not pursued:** the linear-phase FIR live (about 49 samples of latency).
+- **Untested:** that the allpass keeps the aliasing figures, and the noise floor D-356 is there for. Readings in BLOCKERS P4-ENG-002.
+
 ## D-547 The gate waits on its branch, the metric can merge (P4-ENG-002)
-- **Decision:** what passes without frozen values (metric, planted defects, loader of the section, label) is a commit of its own for main. The gate (`test_equivalence.cpp`, `test_equivalence_freeze.py`) stays on `feat/live-equivalence`, red, until the freeze. Nothing is skipped or marked as an expected failure.
+- **Decision:** what passes without frozen values (metric, planted defects, loader of the section, label) is a commit of its own for main. The gate and the calibration run (`test_equivalence.cpp`, `test_equivalence_freeze.py`) stay on `feat/live-equivalence`, red, until the presets are final and the values are frozen. Nothing is skipped or marked as an expected failure.
 - **Not frozen:** the stop rule of the contract is met (BLOCKERS P4-ENG-002), and the preset set will change (D-458).
 
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
