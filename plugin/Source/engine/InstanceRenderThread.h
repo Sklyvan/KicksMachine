@@ -35,7 +35,7 @@ private:
     std::atomic<bool> stop_{false};
     // What ends the idle wait early. Polling is all an idle worker does, so the wait has to be cheap: on
     // Windows one kernel call, as a bare Sleep, instead of the condition variable of the C++ library. And
-    // it has to end in time: macOS may end the waits of a background process up to 100 ms late, but not a
+    // it has to end in time: macOS may end the waits of a background process 100 ms late, but not a
     // kqueue timer that is marked critical.
 #if defined(_WIN32)
     void* stopEvent_ = nullptr; ///< made by the first start(), kept until the destructor

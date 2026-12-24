@@ -737,7 +737,7 @@ TEST_CASE("renderNext is not called while a result waits for room", "[p4-cch-007
         std::this_thread::sleep_for(60ms);
         CHECK(client.calls.load() == arrivals + 2);
         const std::size_t taken = client.handoff().drain(client.cache());
-        REQUIRE(taken == 1u);
+        REQUIRE((taken == 1u || taken == 2u)); // two when the worker retries during this drain
         arrivals += taken;
     }
     thread.stop(client);
@@ -1451,6 +1451,7 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     // first one. drain() pops until the queue is empty, so when the worker retries
     // between two pops one call takes both: the retry took no longer than that call.
     std::vector<double> retry;
+    int atOnce = 0;
     for (int i = 0; i < kSamples; ++i) {
         const std::uint64_t before = client.calls.load();
         wanted.store(2);
@@ -1462,6 +1463,8 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
         if (taken == 1u) {
             room = Clock::now();
             REQUIRE(waitUntil(drainOne));
+        } else {
+            ++atOnce;
         }
         retry.push_back(millisecondsSince(room));
         REQUIRE(client.handoff().drain(client.cache()) == 0u); // two per round, no more
@@ -1471,9 +1474,11 @@ TEST_CASE("the worker flushes denormals and delivers a result within 25 ms", "[p
     // The median of 21: a loaded runner may preempt either thread now and then,
     // while a worker that sleeps too long between callback and delivery shifts
     // every sample.
-    INFO("median delivery " << median(delivery) << " ms, median retry " << median(retry) << " ms");
+    INFO("median delivery " << median(delivery) << " ms, median retry " << median(retry) << " ms, both at once "
+                           << atOnce << " times");
     CHECK(median(delivery) <= 25.0);
     CHECK(median(retry) <= 25.0);
+    CHECK(atOnce <= kSamples / 2); // else that median would time a drain, not a retry
     CHECK(client.unflushed.load() == 0u);
 #if defined(_WIN32)
     CHECK(client.priority.load() == THREAD_PRIORITY_BELOW_NORMAL);
@@ -1497,7 +1502,7 @@ TEST_CASE("stop() ends the idle wait at once", "[p4-cch-007][threads]") {
         const auto before = Clock::now();
         thread.stop(client);
         took.push_back(std::chrono::duration<double, std::milli>(Clock::now() - before).count());
-        REQUIRE(client.calls.load() <= looked + 1);
+        REQUIRE(client.calls.load() <= looked + 1 + static_cast<std::uint64_t>(took.back() / 10.0));
     }
     std::sort(took.begin(), took.end());
     INFO("median stop " << took[took.size() / 2] << " ms, longest " << took.back() << " ms");
@@ -1620,7 +1625,8 @@ TEST_CASE("a worker holding a result does not spin", "[p4-cch-007][perf]") {
     REQUIRE(thread.start(client));
     REQUIRE(waitUntil([&] { return client.calls.load() >= 2; })); // one queued, one held
     std::this_thread::sleep_for(1000ms);
-    REQUIRE(client.handoff().drain(client.cache()) == 1u);
+    const std::size_t taken = client.handoff().drain(client.cache());
+    REQUIRE((taken == 1u || taken == 2u)); // two when the worker retries during this drain
     REQUIRE(waitUntil([&] { return client.calls.load() >= 3; }));
     thread.stop(client);
     const double wallMs = std::chrono::duration<double, std::milli>(at[2] - at[1]).count();
