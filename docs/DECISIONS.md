@@ -2965,3 +2965,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Seen in the proof (20 kicks, one seed):** seven of the fourteen kicks with a control differ from it by less than the search's own error (3.5 to 3.7 on kicks the engine can make exactly). A fit that ignores the feature then scores well too.
 - **Chosen:** `fit-proof` also reports what the control scores and how far the fit follows the movement of level and brightness between 250 Hz and 8 kHz. A feature counts as reached only when the fit follows it better than the control does.
 - **Open:** the loss itself still hears too little of a hollow after the punch: `zaag_even` in place of `zaag_swell`, 12 dB without the dip, scores 2.9. The weight of the mids term (0.3) has to be looked at before lanes are fitted.
+
+## D-579 The fitter searches level lanes
+- **Lanes:** the zaag constructions name the shapers whose output gain gets a lane: the crunch's last one, the second crunch's and the punch's. Five points, first and last fixed in time, the others sorted; value 0 changes nothing, 1 lowers by 21.6 dB. This layout comes from the orchestrator's fits of the private zaag references.
+- **When:** after the polish, from no effect and with small steps: first the lanes alone, then everything (3000 renders). The race cannot see what lanes would give, so the best construction that can take them is always polished as well. Without that rule none reached the final round on `zaag_swell`.
+- **Engine:** only with a `render_cli` of `KM_DSP_VERSION` 8 or later. An older one renders lanes as nothing, so the step is left out.
+- **Mids weight:** 0.8 instead of 0.3, only while the lanes alone are placed. Everything else, the choice of the winner included, uses the normal loss.
+- **Rejected: 0.8 everywhere.** The hollow came out deeper, but two fitter tests fail with it: a change nobody hears costs too much, and a short fit of the engine's own kick no longer halves its loss.
+- **Readings on `zaag_swell`** (lowest level in the dip, 250 Hz to 8 kHz, seed 1): target 29 dB, no lanes 41, lanes with the normal weight 37, lanes with 0.8 everywhere 32.
+- **Open:** the reading with 0.8 in the lane step only, with two seeds.

@@ -1,13 +1,14 @@
 # Progress
 
 ## Now
-- **Fitter for one reference kick, proof on synthetic kicks finished (branch feat/fit-single-reference, D-559 to D-562, D-578), not evaluated:** 20 kicks, about 35,000 renders and 6 to 12 minutes each, one seed. The best bundled preset scores 8 to 24 on them.
+- **Fitter for one reference kick, proof on synthetic kicks finished (branch feat/fit-single-reference, D-559 to D-562, D-578, D-579), not evaluated:** the figures up to "Not covered" are from before the level lanes. 20 kicks, about 35,000 renders and 6 to 12 minutes each, one seed. The best bundled preset scores 8 to 24 on them.
   - Kicks the engine can make exactly: 3.5 to 3.7. That is the error of the search; smaller differences say nothing.
   - Reached: the plain chain (2.1), four more rounds of equaliser and clipper (2.0; without them 11.4), a saw kick (3.3), the even zaag kick (3.5, but the lows of the attack 6.6 dB off).
   - Reached in part: a crunch layer that slides in pitch (4.1; its level is followed, its brightness is not, attack lows 8.6 dB off), fifteen bells (3.8; tone closer, level movement not), detuned saws (4.0), a bias before the clipper (3.8, only a little better than without it, 4.3), a short sub knock (3.2 against 10.5 without it, but the level movement is not followed).
   - **Not reached:** the hollow after the punch and the swell out of it (5.1; the mids stay about 12 dB too loud in the dip), a resonance that moves (growl), a filter that falls through the kick, a level that wobbles, a noisy room cut with the kick (at its noise floor of 3.1 in the loss, movement not followed), and three bands pushed to an even level (4.5, attack lows 8.6 dB off).
   - Cannot be judged with this loss: the added click and the wobbling pitch.
-  - Not covered: real kicks, other seeds, stereo, aliasing of two shapers in a row, live against reference. The tests that need the engine are skipped in the Python CI job. The level lanes (P4-ENG-003) are built on their own branch and are not searched yet.
+  - Not covered: real kicks, other seeds, stereo, aliasing of two shapers in a row, live against reference. The tests that need the engine are skipped in the Python CI job.
+  - **With level lanes (needs P4-ENG-003) a cold search finds part of the hollow:** `zaag_swell` dips to 37 dB against 29 in the target, 41 without lanes. More weight on the mids while the lanes are placed is built, its result is open (D-579).
 - **Ten features flipped to `passes: true` (126 of 279), approved by Joan:** P4-CCH-003, P4-CCH-004, P5-PLG-001, P5-PLG-002, P5-PAR-001, P5-PRE-001, P5-PAR-004, P5-PLG-004, P5-PAR-005, P5-PRV-001. The evaluator checked for each the recorded verdict, the dependencies and what changed on main since. What this does not say:
   - The checks are automatic. Nothing was tried in Ableton or another host, and the records name no listening test.
   - Live and stored renders are not the same sound yet: the stored one is 0.03 to 0.45 dB quieter, and three of the six bundled presets are over the stop rule of 0.8 dB (P4-ENG-002, BLOCKERS).

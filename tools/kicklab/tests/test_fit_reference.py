@@ -19,7 +19,7 @@ import pytest
 import soundfile as sf
 
 from kicklab.fit import constructions, loss, outside, proof, result, search, space
-from kicklab.fit.loss import ReferenceLoss, estimate_note
+from kicklab.fit.loss import LANE_MIDS_WEIGHT, WEIGHTS, ReferenceLoss, estimate_note
 
 SR = loss.SR
 REPO = Path(__file__).resolve().parents[3]
@@ -120,6 +120,14 @@ def test_a_missing_hollow_of_the_mids_after_the_punch_is_heard() -> None:
     ref = ReferenceLoss(hollow)
     assert ref.terms(hollow)["mids"] == pytest.approx(0.0, abs=1e-6)
     assert ref.terms(even)["mids"] > 1.0
+
+
+def test_the_mids_count_more_only_while_the_lanes_are_placed() -> None:
+    ref = ReferenceLoss(outside.zaag_even())
+    other = outside.zaag_swell()
+    extra = (LANE_MIDS_WEIGHT - WEIGHTS["mids"]) * ref.terms(other)["mids"]
+    assert extra > 0
+    assert ref(other, "lanes") - ref(other) == pytest.approx(extra)
 
 
 def test_a_quiet_click_before_the_kick_does_not_move_the_alignment() -> None:

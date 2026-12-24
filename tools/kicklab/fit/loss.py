@@ -40,8 +40,9 @@ ATTACK_SECONDS = 0.03
 SHORT_WINDOW_SECONDS = 0.04  # the 256 point window is compared up to here
 PRE_ROLL = 96  # samples kept before the onset, 2 ms
 WEIGHTS = {"stft": 0.5, "mel": 0.35, "envelope": 0.15, "mids": 0.3}
+LANE_MIDS_WEIGHT = 0.8  # under the focus "lanes", where only the level lanes move (D-579)
 # focus: (weight of the first 30 ms, weight above BODY_HZ)
-FOCUS = {"all": (3.0, 1.0), "attack": (8.0, 1.0), "body": (1.0, 0.1)}
+FOCUS = {"all": (3.0, 1.0), "attack": (8.0, 1.0), "body": (1.0, 0.1), "lanes": (3.0, 1.0)}
 BODY_HZ = 250.0
 
 MIDS_SECONDS = 0.02  # one cycle of the sub, so the level does not follow its waveform
@@ -265,7 +266,8 @@ class ReferenceLoss:
         if not self._usable(render):
             return WORST
         term = self.terms(render, focus)
-        return sum(weight * term[name] for name, weight in WEIGHTS.items()) + CYCLE_WEIGHT * term["cycles"]
+        weights = {**WEIGHTS, "mids": LANE_MIDS_WEIGHT} if focus == "lanes" else WEIGHTS
+        return sum(weight * term[name] for name, weight in weights.items()) + CYCLE_WEIGHT * term["cycles"]
 
     def parts(self, render: np.ndarray) -> dict[str, dict[str, float]]:
         """Mean difference per part of the kick and band, in dB: absolute, and render minus reference.
