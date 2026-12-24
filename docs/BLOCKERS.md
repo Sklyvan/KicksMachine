@@ -392,9 +392,3 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **What it was:** `juce_gui_extra` names WebKit in its header and JUCE passes it to the linker whatever `JUCE_WEB_BROWSER` says.
 - **Fixed:** `km_juce_without_webkit()` in `cmake/JuceWithoutNetwork.cmake` (D-522, tests in `tests/scripts/test_juce_without_network.py`).
 - **Proven:** `ci.yml` run 51355301964 on 18e37f04, macOS build green. `otool -L` lists no WebKit, CFNetwork or Network in the VST3, the Standalone and the probe, and the control refuses the system's curl for `libcurl.4.dylib`. That run read one architecture of the universal files; the check reads both since D-528, which still needs a macOS run. The link flag was removed for both.
-
-## pluginval on Linux crashed once in 354 runs (2026-12-24, open, not reproduced)
-- cbd3c03, strictness 10, in process, seed 0x7ab31ce, on a busy machine: segmentation fault in "Fuzz parameters". 353 further runs passed, 156 of them with the same seed under load.
-- The kernel's address is in the pluginval program: JUCE's Linux host run loop (`RunLoop::Impl::registerEventHandler`, the callback that looks up window event handlers). The callback walks a table that a handler may change meanwhile, which is a likely cause but not proven.
-- One whole validation under valgrind: no invalid read or write, so no sign of the plugin damaging memory. It does not rule it out.
-- The code is only in Linux hosts; Windows CI passed pluginval on the same commit. If it returns: keep the core dump.
