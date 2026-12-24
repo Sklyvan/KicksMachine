@@ -55,7 +55,7 @@ The references have a hollow of 10 to 15 dB after the punch. Through the layer l
 | 5 | Lane with another target | bit-identical to the lane off |
 | 5b | A lane that lasts longer than every envelope, and one that starts far below the idle floor and swells late, both inside `voice.length` | the voice stays active until the lane has ended, the swell is heard, and the voice is idle after `voice.length` |
 | 6 | Block sizes 1 to 1024, 44.1 to 192 kHz | the same render per rate |
-| 7 | Live against reference, live DC, true peak | inside the existing tolerances, none changed |
+| 7 | Live against reference, live DC, true peak, lanes that lift and lanes that lower | a carrier inside a cap without lanes stays inside it with lanes; the caps are the existing tolerances, none changed. Carriers outside a cap without lanes (P4-ENG-002) are a fixed list, see D-576 |
 | 7b | Live playback, cached playback and freeze of a kick with moving lanes | equal within the tolerances the cache equivalence tests use today; the render key changes with every lane field |
 | 8 | Audio thread | no allocation or lock; benchmark within the budgets of BRIEF 9b with 0, 1 and 6 lanes |
 
