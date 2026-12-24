@@ -446,3 +446,8 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   3. Linear-phase FIR live: onsets of the driven presets still read 0.8 to 2.2 dB, about 49 samples of latency. Not pursued.
   4. A wider onset limit: hides a real difference. Rejected.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
+
+## OPEN The "Bounce" macro does nothing (preset item, D-563)
+- **Seen:** "Bounce" drives only the depth of lane 1. No style template and no bundled preset switches that lane on or gives it a target, so turning the macro changes no sound. The styles bounce and upzaag use it. "Knock" (krach) and "Buzz" (microwave) have the same silent lane part, but each has a second target that sounds.
+- **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
+- **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
