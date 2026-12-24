@@ -47,6 +47,44 @@ if(KM_BUILD_TESTS)
         endforeach()
     endif()
 
+    # Automation with the window open, which JUCE's VST3 wrapper hands to the listeners on the audio thread
+    # (P5-PAR-004 row 11, D-581). The host counts by replacing glibc functions, hence Linux only.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND KM_SANITIZE MATCHES "^(rtsan)?$")
+        find_package(Threads REQUIRED)
+        set(_km_vst3 "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK")
+        add_executable(km_automation_host AutomationHost.cpp
+            "${_km_vst3}/pluginterfaces/base/coreiids.cpp"
+            "${_km_vst3}/pluginterfaces/base/funknown.cpp"
+            "${_km_vst3}/public.sdk/source/vst/vstinitiids.cpp")
+        target_include_directories(km_automation_host SYSTEM PRIVATE "${_km_vst3}")
+        target_compile_definitions(km_automation_host PRIVATE $<IF:$<CONFIG:Debug>,DEVELOPMENT=1,RELEASE=1>)
+        target_link_libraries(km_automation_host PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+        set_target_properties(km_automation_host PROPERTIES ENABLE_EXPORTS ON) # the plugin takes malloc from here
+        # The same plugin with listeners on its parameters: the host must find them.
+        add_library(km_planted_vst3 MODULE PlantedListener.cpp $<TARGET_OBJECTS:KicksMachine_VST3>)
+        target_include_directories(km_planted_vst3 PRIVATE $<TARGET_PROPERTY:KicksMachine,INCLUDE_DIRECTORIES>)
+        target_link_libraries(km_planted_vst3 PRIVATE KicksMachine km::engine km::presets)
+        if(KM_SANITIZE STREQUAL "rtsan")
+            # The runtime is in the host; JUCE links plugins with --no-undefined, and the last word counts.
+            target_link_libraries(KicksMachine_VST3 PRIVATE -Wl,-z,undefs)
+            target_link_libraries(km_planted_vst3 PRIVATE -Wl,-z,undefs)
+        endif()
+        add_dependencies(km_automation_host KicksMachine_VST3 km_planted_vst3)
+        foreach(_km_plugin IN ITEMS KicksMachine_VST3 km_planted_vst3)
+            set(_km_name plugin_automation)
+            set(_km_message "")
+            if(_km_plugin STREQUAL "km_planted_vst3")
+                set(_km_name plugin_automation.plant.listener)
+                set(_km_message "automation is not real-time safe")
+            endif()
+            add_test(NAME ${_km_name}
+                COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:km_automation_host>"
+                    "-DARGS=$<TARGET_FILE:${_km_plugin}>" "-DMESSAGE=${_km_message}"
+                    -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
+            set_tests_properties(${_km_name} PROPERTIES LABELS "fast" TIMEOUT 300)
+        endforeach()
+    endif()
+
     # No binary of the build reaches the network (P5-PRV-001, D-523). MSVC: dumpbin or a failure.
     include(ListingTool)
     km_listing_tool(_km_listing_tool)
