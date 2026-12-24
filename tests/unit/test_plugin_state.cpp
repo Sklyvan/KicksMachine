@@ -395,6 +395,109 @@ TEST_CASE("one revised host value is enough to be named as saved, a moved knob i
     }
 }
 
+namespace {
+
+/// A set saved with `was` is opened by a release whose preset of that id is `now`: named as saved, and
+/// saved again with all it had. The entry itself then gives the revised preset.
+void checkRevision(const Preset& was, const Preset& now) {
+    const std::string wasText = savePreset(was), nowText = savePreset(now);
+    REQUIRE(wasText != nowText);
+    const BundledPreset old{"raw_01", wasText}, revised{"raw_01", nowText};
+    const PresetCatalog earlier(std::span(&old, 1)), later(std::span(&revised, 1));
+    Instance before(earlier), after(later), fresh(later);
+    REQUIRE(before.controller.loadPreset("raw_01"));
+    REQUIRE(fresh.controller.loadPreset("raw_01"));
+    const std::string saved = before.controller.save();
+    REQUIRE(fresh.controller.save() != saved);
+
+    REQUIRE(after.controller.restore(saved).ok);
+    CHECK(after.controller.session().isOwnCopy());
+    CHECK(after.controller.save() == saved);
+    REQUIRE(after.controller.loadPreset("raw_01"));
+    CHECK_FALSE(after.controller.session().isOwnCopy());
+    CHECK(after.controller.save() == fresh.controller.save());
+}
+
+/// raw_01 with one macro and one drawn curve of known content.
+Preset comparisonBase() {
+    Preset p = shipped().find("raw_01")->preset;
+    Macro macro("Knob");
+    REQUIRE(macro.addTarget({reg()[reg().indexOf("tail.level").value()].id, -20.0f, -10.0f, 0.25f}));
+    p.macros = MacroSet{};
+    REQUIRE(p.macros.add(macro));
+    const std::vector<CurvePoint> points{{-1.0f, -1.0f, 0.0f}, {0.25f, 0.5f, 0.25f}, {1.0f, 1.0f, 0.0f}};
+    REQUIRE(p.curves.set(1, points));
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("a preset revised in its macros only is named and kept as saved", "[p5-plg-004][engine]") {
+    const Preset was = comparisonBase();
+    const std::pair<const char*, std::function<void(MacroSet&)>> changes[] = {
+        {"name", [](MacroSet& m) { m.macros[0].setName("Other"); }},
+        {"target", [](MacroSet& m) { m.macros[0].targets[0].param = reg()[reg().indexOf("punch.level").value()].id; }},
+        {"from", [](MacroSet& m) { m.macros[0].targets[0].from = -15.0f; }},
+        {"to", [](MacroSet& m) { m.macros[0].targets[0].to = -5.0f; }},
+        {"curve", [](MacroSet& m) { m.macros[0].targets[0].curve = -0.5f; }},
+        {"one target less", [](MacroSet& m) { m.macros[0].targetCount = 0; }},
+        {"one macro more", [](MacroSet& m) { REQUIRE(m.add(Macro("Second"))); }},
+        {"one macro less", [](MacroSet& m) { m = MacroSet{}; }},
+    };
+    for (const auto& [what, change] : changes) {
+        INFO(what);
+        Preset now = was;
+        change(now.macros);
+        checkRevision(was, now);
+    }
+}
+
+TEST_CASE("a preset revised in its drawn curves only is named and kept as saved", "[p5-plg-004][engine]") {
+    const Preset was = comparisonBase();
+    const std::pair<const char*, std::function<void(std::vector<CurvePoint>&)>> changes[] = {
+        {"x", [](auto& c) { c[1].x = -0.25f; }},
+        {"y", [](auto& c) { c[1].y = -0.5f; }},
+        {"tension", [](auto& c) { c[1].tension = -0.5f; }},
+        {"one point less", [](auto& c) { c.pop_back(); }},
+    };
+    for (const auto& [what, change] : changes) {
+        INFO(what);
+        const auto curve = was.curves.curve(1);
+        std::vector<CurvePoint> points(curve.begin(), curve.end());
+        change(points);
+        Preset now = was;
+        REQUIRE(now.curves.set(1, points));
+        checkRevision(was, now);
+    }
+    Preset none = was;
+    none.curves.clear(1);
+    checkRevision(was, none);
+    for (std::size_t g = 0; g < pid::kNumShaperGroups; ++g) { // a curve in any group
+        if (g == 1) continue;
+        INFO("group " << g);
+        const std::vector<CurvePoint> points{{-1.0f, -0.5f, 0.0f}, {1.0f, 0.5f, 0.0f}};
+        Preset now = was;
+        REQUIRE(now.curves.set(g, points));
+        checkRevision(was, now);
+    }
+}
+
+TEST_CASE("a preset revised in one internal value only is named and kept as saved", "[p5-plg-004][engine]") {
+    const Preset was = comparisonBase();
+    std::size_t tried = 0;
+    for (std::size_t i = 0; i < reg().size(); ++i) {
+        const ParamSpec& spec = reg()[i];
+        if (spec.automatable) continue;
+        INFO(spec.key);
+        Preset now = was;
+        now.values.setAt(i, quantise(spec, was.values.at(i)) == spec.min ? spec.max : spec.min);
+        checkRevision(was, now);
+        ++tried;
+    }
+    CHECK(tried == reg().size() - hostParams().size());
+    CHECK(tried > 0);
+}
+
 TEST_CASE("a preset marked verified or described anew is still the same preset", "[p5-plg-004][engine]") {
     for (const BundledPreset& bundled : bundledPresets()) {
         INFO(bundled.id);
