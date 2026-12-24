@@ -17,15 +17,15 @@ KicksMachine is AGPL-3.0-only (see `LICENSE`). Every third-party component is li
 | librosa | 1.0.1 | ISC | analysis | no |
 | pandas | 3.1.2 | BSD-3-Clause | analysis | no |
 | pyarrow | 26.0.1 | Apache-2.0 | parquet I/O | no |
-| PyYAML | 6.0.4 | MIT | config | no |
+| PyYAML | 6.0.5 | MIT | config | no |
 | matplotlib | 3.11.2 | Matplotlib licence (PSF-based, OSI) | reports | no |
 | pyloudnorm | 0.2.0 | MIT | loudness | no |
 | cma | 4.6.0 | BSD-3-Clause | preset fitting | no |
 | pytest | 9.2.0 | MIT | tests (also in requirements-build.txt for the ctest preset checks) | no |
-| pytest-xdist | 3.8.0 | MIT | tests (parallel run) | no |
-| ruff | 0.17.7 | MIT | lint and format | no |
+| pytest-xdist | 3.9.0 | MIT | tests (parallel run) | no |
+| ruff | 0.17.8 | MIT | lint and format | no |
 | soxr | 1.2.0 | LGPL-2.1-or-later | resampling (offline analysis only, not linked into the plugin) | no |
-| scikit-learn | 1.9.1 | BSD-3-Clause | clustering | no |
+| scikit-learn | 1.10.0 | BSD-3-Clause | clustering | no |
 | jsonschema | 4.26.0 | MIT | preset validator (scripts/validate_presets.py) and tests; also in requirements-build.txt | no |
 | torch | 2.15.0 | BSD-3-Clause (wheel metadata lists the combined expression Apache-2.0, BSD-2-Clause, BSD-3-Clause and others) | neural analysis, CPU | no |
 | torchaudio | 2.11.1 | BSD (wheel classifier "BSD License") | neural analysis, CPU | no |
