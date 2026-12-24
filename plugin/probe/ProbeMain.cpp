@@ -296,6 +296,39 @@ juce::MemoryBlock oldStateOf(const KicksMachineProcessor& p) {
     return block;
 }
 
+/// A host may load a set while it is asked for the tempo, or hold a lock then that its loading thread waits
+/// for. The block has not begun for the preset loader at that point, so the restore is taken at once; one
+/// made inside the block would wait a second and be refused.
+void checkRestoreFromTempo() {
+    struct RestoringHead final : juce::AudioPlayHead {
+        std::function<void()> ask;
+        juce::Optional<PositionInfo> getPosition() const override {
+            ask();
+            return PositionInfo{};
+        }
+    } head;
+    const auto sourceOwner = std::make_unique<KicksMachineProcessor>();
+    if (!sourceOwner->loadPreset("raw_01")) throw std::runtime_error("raw_01 does not load");
+    const juce::MemoryBlock saved = stateOf(*sourceOwner);
+    const auto processorOwner = std::make_unique<KicksMachineProcessor>();
+    KicksMachineProcessor& processor = *processorOwner;
+    prepare(processor);
+    int asked = 0;
+    std::chrono::steady_clock::duration took{};
+    head.ask = [&] {
+        if (asked++ > 0) return;
+        const auto start = std::chrono::steady_clock::now();
+        restore(processor, saved);
+        took = std::chrono::steady_clock::now() - start;
+    };
+    processor.setPlayHead(&head);
+    playKick(processor, kBlock);
+    processor.setPlayHead(nullptr);
+    if (asked == 0) throw std::runtime_error("the host was not asked for the tempo");
+    if (stateOf(processor) != saved) throw std::runtime_error("a restore while the host is asked for the tempo is refused");
+    if (took > std::chrono::milliseconds(750)) throw std::runtime_error("a restore while the host is asked for the tempo waits");
+}
+
 void checkReopenedSets();
 void checkStateFixtures();
 juce::Array<juce::var> checkHeadless();
@@ -319,6 +352,7 @@ int runStateRoundtrip() {
     const juce::Array<juce::var> headless = checkHeadless(); // first: no editor was open in this process
     checkReopenedSets();
     checkStateFixtures();
+    checkRestoreFromTempo();
 
     // A new instance keeps its defaults, and one with a preset and values far from them keeps those
     // (D-540). One entry per name: the checker reads one, so an input tried in several sizes reports its
