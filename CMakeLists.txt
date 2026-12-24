@@ -27,6 +27,10 @@ option(KM_ALLOC_GUARD "Assert on audio-thread allocations (debug builds)" OFF)
 option(KM_FASTMATH_REFERENCE "Forward fastmath tanh/exp2/log2 to std:: (tests and comparisons only)" OFF)
 set(KM_SANITIZE "" CACHE STRING "Sanitizer: '', asan, tsan, rtsan")
 
+# Files that sets saved with old releases are tested with (P5-PAR-005). Another folder is only for trying new
+# files before the evaluator adds them; CI never sets it.
+set(KM_FROZEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden" CACHE PATH "Folder with state/ and host_params_v2.json")
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerOptions)
 include(Dependencies)

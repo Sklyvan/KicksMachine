@@ -7,7 +7,7 @@ add_executable(km_plugin_probe ProbeMain.cpp ${PROJECT_SOURCE_DIR}/tests/unit/al
 target_include_directories(km_plugin_probe PRIVATE
     $<TARGET_PROPERTY:KicksMachine,INCLUDE_DIRECTORIES>
     ${PROJECT_SOURCE_DIR}/tests)
-target_compile_definitions(km_plugin_probe PRIVATE KM_STATE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/state")
+target_compile_definitions(km_plugin_probe PRIVATE KM_FROZEN_DIR="${KM_FROZEN_DIR}")
 target_link_libraries(km_plugin_probe PRIVATE KicksMachine km::engine km::presets)
 
 # The checks run with every ctest of a plugin build, next to pluginval.
@@ -22,6 +22,7 @@ if(KM_BUILD_TESTS)
             "-DRENDER_CLI=$<TARGET_FILE:render_cli>"
             "-DPYTHON=${KM_PYTHON}"
             "-DCHECKER=${PROJECT_SOURCE_DIR}/scripts/check_plugin_probe.py"
+            "-DHOST_PARAMS=${KM_FROZEN_DIR}/host_params_v2.json"
             "-DPRESET_DIR=${PROJECT_SOURCE_DIR}/plugin/presets"
             "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/out"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/RunProbe.cmake")

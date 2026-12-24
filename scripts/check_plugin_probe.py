@@ -8,7 +8,8 @@ Probe output (JSON on stdout):
 ``km_plugin_probe --params``::
 
     {"mode": "params", "parameterCount": 208,
-     "parameters": [{"id": "master.gain", "versionHint": 1}, ...],
+     "parameters": [{"id": "master.gain", "versionHint": 1, "type": "float", "min": -48, "max": 12,
+                     "discrete": false, "steps": 0}, ...],
      "sampleRate": 48000, "blockSize": 128, "blocksProcessed": 100, "latencySamples": 75,
      "busLayouts": {"mono": true, "stereo": true}}
 
@@ -53,13 +54,15 @@ Probe output (JSON on stdout):
      "changesDuringRender": 80, "hitsAfterChange": 60, "missesAfterChange": 20,
      "lifecycleRounds": 40, "audioAllocations": 0}
 
+``--host-params`` (the frozen ``host_params_v2.json``) is what a host saw at schema 2: ``--params`` must
+still hold it, entry by entry and in that order, with new ones anywhere between (P5-PAR-005 row 3).
 ``--preset-dir`` (``plugin/presets``) adds the files as the reference for ids, hashes, the
 unverified badge and the macro names; ``--presets`` is the reference for the editor's list.
 
 Usage
 -----
     python scripts/check_plugin_probe.py --schema schema.json
-        [--params params.json] [--state state.json] [--presets presets.json]
+        [--params params.json [--host-params host_params_v2.json]] [--state state.json] [--presets presets.json]
         [--editor editor.json] [--cache cache.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
 
 ``schema.json`` is ``render_cli --param-schema``. Exit code 0 when everything holds; 1 with one line
@@ -72,6 +75,7 @@ import argparse
 import hashlib
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -82,7 +86,8 @@ LARGE_BYTES = 10 * 1024 * 1024
 LIMITER_LATENCY_48K = 75  # D-421
 MIN_BLOCKS = 100
 HEADLESS_RATES = (44100, 96000)
-HEADLESS_FIXTURE = "state_v1_minimal"
+FROZEN_STATES = {"state_v1_minimal", "state_v2_schema2_full"}
+HOST_PARAMS_COUNT = 208  # of schema 2
 SHA256 = re.compile(r"[0-9a-f]{64}")
 INIT_ID = "init"
 MIN_PRESETS = 6  # bundled presets, "init" not counted
@@ -141,6 +146,41 @@ def check_params(report: dict, keys: list[str]) -> list[str]:
     return out
 
 
+def check_host_params(report: dict, frozen: dict) -> list[str]:
+    """P5-PAR-005 row 3: what hosts wrote automation for is still there, the same and in the same order."""
+    old = frozen["parameters"]
+    if (
+        frozen.get("format") != "kicksmachine.host-params"
+        or len(old) != HOST_PARAMS_COUNT
+    ):
+        return ["host params: not the frozen list of schema 2"]
+    out: list[str] = []
+    now = {p.get("id"): (i, p) for i, p in enumerate(report["parameters"])}
+    last = -1
+    for want in old:
+        name = want["id"]
+        if name not in now:
+            out.append(f"host params: {name} is gone")
+            continue
+        place, have = now[name]
+        if place <= last:
+            out.append(f"host params: {name} changed its place")
+        last = max(last, place)
+        for field, value in want.items():
+            if not same_field(have.get(field), value):
+                out.append(
+                    f"host params: {field} of {name} is {have.get(field)}, was {value}"
+                )
+    return out
+
+
+def same_field(have: object, want: object) -> bool:
+    """The plugin's numbers are 32-bit floats, the frozen ones decimals."""
+    if number(have) and number(want):
+        return struct.pack("<f", have) == struct.pack("<f", want)
+    return type(have) is type(want) and have == want
+
+
 def check_state(report: dict, keys: list[str]) -> list[str]:
     out: list[str] = []
     if report.get("mode") != "state-roundtrip":
@@ -173,11 +213,8 @@ def check_headless(listed: object) -> list[str]:
         return ['state: "headless" is missing']
     out: list[str] = []
     ids = {str(e.get("id")) for e in listed}
-    if (
-        HEADLESS_FIXTURE not in ids
-        or len(ids - {INIT_ID, HEADLESS_FIXTURE}) < MIN_PRESETS
-    ):
-        out.append("state: the headless render left out presets or the old state")
+    if not ids >= FROZEN_STATES or len(ids - FROZEN_STATES - {INIT_ID}) < MIN_PRESETS:
+        out.append("state: the headless render left out presets or old states")
     seen: dict[str, str] = {}
     for name in sorted(ids):
         for rate in HEADLESS_RATES:
@@ -481,6 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--params", type=Path)
+    parser.add_argument("--host-params", type=Path)
     parser.add_argument("--state", type=Path)
     parser.add_argument("--presets", type=Path)
     parser.add_argument("--editor", type=Path)
@@ -493,13 +531,19 @@ def main(argv: list[str] | None = None) -> int:
             "give at least one of --params, --state, --presets, --editor, --cache"
         )
 
+    if args.host_params and not args.params:
+        parser.error("--host-params needs --params")
+
     violations: list[str] = []
     try:
         keys = automatable_keys(load(args.schema))
         if not keys:
             violations.append("schema: no automatable parameter")
         if args.params:
-            violations += check_params(load(args.params), keys)
+            params = load(args.params)
+            violations += check_params(params, keys)
+            if args.host_params:
+                violations += check_host_params(params, load(args.host_params))
         if args.state:
             violations += check_state(load(args.state), keys)
         files = read_presets(args.preset_dir) if args.preset_dir else None

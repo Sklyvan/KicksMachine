@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -52,7 +53,12 @@ def state_report(count: int = 208) -> dict:
         "badInputs": bad,
         "headless": [
             headless_entry(name, rate)
-            for name in ("init", *(f"style_{i}" for i in range(6)), "state_v1_minimal")
+            for name in (
+                "init",
+                *(f"style_{i}" for i in range(6)),
+                "state_v1_minimal",
+                "state_v2_schema2_full",
+            )
             for rate in (44100, 96000)
         ],
         "unknownKey": {"maxNormalisedError": 0.0},
@@ -164,6 +170,7 @@ def test_each_planted_params_fault_fails(
         (("headless", 3), headless_entry("style_1", 96000)),
         (("headless", 5), {**headless_entry("style_0", 44100), "id": "style_1"}),
         (("headless", 14, "id"), "style_6"),
+        (("headless", 16, "id"), "style_6"),
     ],
 )
 def test_each_planted_state_fault_fails(
@@ -179,6 +186,110 @@ def test_a_log_count_that_differs_fails(tmp_path: Path) -> None:
 @pytest.mark.parametrize("text", ["", "{", "[1, 2]", "the probe crashed"])
 def test_unreadable_output_fails(tmp_path: Path, text: str) -> None:
     assert run(tmp_path, params=text) == 1
+
+
+# P5-PAR-005 row 3: --host-params.
+
+
+def host_entry(i: int) -> dict:
+    kinds = (("float", 0), ("int", 4), ("choice", 4), ("bool", 2))
+    kind, steps = kinds[i % 4]
+    top = 0.1 * (i + 1) if kind == "float" else steps - 1
+    return {
+        "id": f"p{i}",
+        "versionHint": 1,
+        "type": kind,
+        "min": 0,
+        "max": top,
+        "steps": steps,
+    }
+
+
+def host_run(tmp_path: Path, now: list[dict], old: object) -> int:
+    """`now` as the probe prints it: floats widened to double, one more field."""
+    for p in now:
+        if number_like(p.get("max")):
+            p["max"] = struct.unpack("<f", struct.pack("<f", p["max"]))[0]
+        p["discrete"] = p.get("steps") != 0
+    keys = [{"key": p["id"], "automatable": True} for p in now]
+    report = {**params_report(len(now)), "parameters": now}
+    for name, value in (
+        ("schema", {"params": keys}),
+        ("params", report),
+        ("host", old),
+    ):
+        (tmp_path / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+    args = ("--schema", "schema.json", "--params", "params.json")
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args, "--host-params", "host.json"],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+    ).returncode
+
+
+def number_like(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def host_list(count: int = 208) -> dict:
+    return {
+        "format": "kicksmachine.host-params",
+        "schema_version": 2,
+        "parameters": [host_entry(i) for i in range(count)],
+    }
+
+
+def test_the_same_host_list_passes(tmp_path: Path) -> None:
+    assert host_run(tmp_path, host_list()["parameters"], host_list()) == 0
+
+
+def test_new_host_parameters_pass_in_any_place(tmp_path: Path) -> None:
+    now = host_list()["parameters"]
+    for place in (0, 100, len(now) + 2):
+        now.insert(place, {**host_entry(900 + place), "id": f"new{place}"})
+    assert host_run(tmp_path, now, host_list()) == 0
+
+
+@pytest.mark.parametrize(
+    ("place", "field", "value"),
+    [
+        (0, "type", "int"),
+        (4, "min", -0.001),
+        (4, "max", 0.5001),
+        (5, "steps", 5),
+        (6, "max", 4),
+        (7, "type", "choice"),
+        (207, "id", "p208"),
+    ],
+)
+def test_a_changed_host_parameter_fails(
+    tmp_path: Path, place: int, field: str, value: object
+) -> None:
+    now = host_list()["parameters"]
+    now[place][field] = value
+    assert host_run(tmp_path, now, host_list()) == 1
+
+
+@pytest.mark.parametrize("field", ["type", "min", "max", "steps"])
+def test_a_host_field_the_probe_leaves_out_fails(tmp_path: Path, field: str) -> None:
+    now = host_list()["parameters"]
+    del now[3][field]
+    assert host_run(tmp_path, now, host_list()) == 1
+
+
+def test_a_moved_or_missing_host_parameter_fails(tmp_path: Path) -> None:
+    now = host_list()["parameters"]
+    now[10], now[11] = now[11], now[10]
+    assert host_run(tmp_path, now, host_list()) == 1
+    assert host_run(tmp_path, host_list()["parameters"][:-1], host_list()) == 1
+
+
+@pytest.mark.parametrize(
+    "old", [{}, host_list(0), host_list(207), {**host_list(), "format": "x"}, []]
+)
+def test_a_wrong_frozen_list_fails(tmp_path: Path, old: object) -> None:
+    assert host_run(tmp_path, host_list()["parameters"], old) == 1
 
 
 # P5-PRE-001 rows 6, 10 and 12, P5-PAR-004 rows 7 and 8: --presets, --editor and --preset-dir.
