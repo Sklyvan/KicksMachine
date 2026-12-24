@@ -342,6 +342,7 @@ catch_discover_tests(km_limiter_split_tests
 # name prefix, under "equivalence".
 add_executable(km_equivalence_tests
     unit/test_equivalence_metric.cpp
+    unit/test_equivalence.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_equivalence_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(km_equivalence_tests PRIVATE
