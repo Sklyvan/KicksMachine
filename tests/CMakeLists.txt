@@ -413,6 +413,29 @@ catch_discover_tests(km_equivalence_tests
     PROPERTIES LABELS "equivalence"
     DISCOVERY_MODE PRE_TEST)
 
+# Level lanes (docs/contracts/P4-ENG-003-level-lanes.md, D-563): its own binary, so the sanitizers can run it
+# without building the rest. Long grids carry [slow].
+add_executable(km_level_lanes_tests
+    unit/test_level_lanes.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_level_lanes_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_level_lanes_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_level_lanes_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_level_lanes_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_level_lanes_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_level_lanes_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow"
+    DISCOVERY_MODE PRE_TEST)
+
 # Tests with their own time limit. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
 # registers the tests only when ctest runs, so the property is set in a script ctest includes after the
 # discovery scripts above (keep this below every catch_discover_tests call).
