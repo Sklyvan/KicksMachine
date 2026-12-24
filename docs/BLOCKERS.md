@@ -451,3 +451,8 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Seen:** "Bounce" drives only the depth of lane 1. No style template and no bundled preset switches that lane on or gives it a target, so turning the macro changes no sound. The styles bounce and upzaag use it. "Knock" (krach) and "Buzz" (microwave) have the same silent lane part, but each has a second target that sounds.
 - **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
 - **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
+
+## OPEN P4-ENG-003 version record waits for the evaluator (feat/level-lanes)
+- **Red on purpose:** "the golden record carries the DSP version of this build" and `scripts/check_dsp_version.py`. `KM_DSP_VERSION` went from 7 to 8 (D-575) and the record still says 7. Linux, clang 18, `ctest -L fast`: 1180 of 1181 cases pass, this is the other one.
+- **Who acts:** the evaluator only. It regenerates the version record after checking that every bundled preset renders with the same bits as on main. Nobody else edits that record.
+- **Close when:** the record says 8 and both checks are green.
