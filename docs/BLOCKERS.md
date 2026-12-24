@@ -505,9 +505,12 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Close when:** the bound counts the punch level always, with a check of which presets change and a `KM_DSP_VERSION` decision.
 
 ## NOTE P5-PLG-009: parameter changes before processBlock
-- **What:** while the editor is open and the host automates a parameter, JUCE's VST3 wrapper tells the editor's attachments on the audio thread, before `processBlock`. They end in JUCE's `triggerAsyncUpdate`, which posts a message and may lock or allocate. That is JUCE's standard way for every plugin with attachments. Read in the code by the review of P5-PLG-009, not measured.
+- **What:** while the editor is open and the host automates a parameter, JUCE's VST3 wrapper tells the editor's attachments on the audio thread, before `processBlock`. They end in JUCE's `triggerAsyncUpdate`, which posts a message and may lock or allocate. That is JUCE's standard way for every plugin with attachments. Solved by D-580: the window has no listeners any more.
+- **Measured on Linux** (Release VST3, 1500 blocks of 128 samples, D-581). Before, with the window open and one parameter changed per block: 1468 allocations, 1466 `write()` calls, a lock shared with the window's thread (at worst 4 ms of waiting with all 208 parameters per block, on a shared machine). Now: none of the three, with one parameter or with all.
+- **What remains is JUCE's own** and there with or without a window: three locks nobody else held in any run, one per `process()` call (the processor's callback lock) and two per change (the parameter's listener lock, the listener lock of `AudioProcessorValueTreeState`). On glibc the first change on a new audio thread also allocates once, for a `thread_local` of JUCE. Removing them means leaving `AudioProcessorValueTreeState` or patching JUCE.
+- **Not measured:** Windows and macOS. The listeners are gone there too.
 - **Not covered by** P5-PLG-009, which asks for the `processBlock` call graph.
-- **What would solve it:** an editor that polls the parameter values on a timer instead of attachments (the designed editor, P7), or accept it.
+- **For the designed editor (P7):** `ParameterBinding`, no JUCE attachments; `check_plugin_glue.py` refuses them.
 
 ## OPEN GCC 13: one exact comparison in the ADAA2 tests is off by one rounding step (older than P4-ENG-003)
 - **Seen:** "ADAA2 cached and pending values follow a curve change (D-022)" fails in a local GCC 13.3.0 Release build (Ubuntu 24.04, x86_64), every time. `tests/unit/test_adaa2.cpp:378` compares `cached.tick(0.8) == 0.5 * std::tanh(0.8)`: 0.33201838513392457 against 0.33201838513392451, a difference of one unit in the last place (5.6e-17). The other 140 checks of the case pass.

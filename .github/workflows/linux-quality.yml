@@ -310,8 +310,8 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR"
           -DKM_BUILD_PLUGIN=ON -DKM_SANITIZE=rtsan
-      - name: Build the plugin probe
-        run: cmake --build build --parallel --target km_plugin_probe
+      - name: Build the plugin probe and the automation host
+        run: cmake --build build --parallel --target km_plugin_probe km_automation_host
       - name: Require the plugin real-time tests to be registered
         run: |
           # Whole names: a longer test name must not stand in for a missing one.
@@ -321,15 +321,17 @@ jobs:
             "plugin_rt_midi" \
             "plugin_rt_midi.plant.alloc" \
             "plugin_rt_midi.plant.lock" \
-            "plugin_rt_midi.plant.log"
+            "plugin_rt_midi.plant.log" \
+            "plugin_automation" \
+            "plugin_automation.plant.listener"
           do
             grep -qxF -- "$name" <<<"$names" || { echo "::error::test not registered: $name"; missing=1; }
           done
           [ "$missing" = 0 ] || exit 1
-      - name: Run the processor under RTSan
+      - name: Run the plugin real-time tests under RTSan
         env:
           RTSAN_OPTIONS: halt_on_error=1
-        run: ctest --test-dir build -R plugin_rt_midi --output-on-failure --no-tests=error
+        run: ctest --test-dir build -R 'plugin_rt_midi|plugin_automation' --output-on-failure --no-tests=error
 
   linux-quality-result:
     name: linux quality result

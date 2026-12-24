@@ -103,6 +103,18 @@ def test_the_plugin_runs_under_rtsan() -> None:
     assert "needs.rtsan-plugin.result" in str(result["steps"])
 
 
+def test_automation_with_the_window_open_is_proven() -> None:
+    build = step_with("rtsan-plugin", "cmake --build")
+    assert "km_automation_host" in build["run"].split()
+    registered = step_with("rtsan-plugin", "-N")["run"]
+    run = step_with("rtsan-plugin", "--output-on-failure")["run"]
+    selected = re.search(r"-R '([^']+)'", run)
+    assert selected and "--no-tests=error" in run
+    for name in ("plugin_automation", "plugin_automation.plant.listener"):
+        assert f'"{name}"' in registered, name
+        assert re.search(selected[1], name), name
+
+
 def test_there_is_no_way_around_the_sanitizer() -> None:
     assert "suppressions" not in WORKFLOW.read_text(encoding="utf-8")
     for path in [*SOURCES.rglob("*.h"), *SOURCES.rglob("*.cpp")]:

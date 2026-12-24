@@ -16,6 +16,8 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - with ``engine/InstanceRenderThread.h`` included, the thread is declared above the engine that uses
   it, in the same file, and ``releaseResources()`` releases the engine (D-538);
 - nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
+- nobody listens to a host parameter, JUCE's own attachments included: JUCE's VST3 wrapper calls the
+  listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
 - the plugin does not link ``juce_dsp``.
 
 Usage
@@ -78,6 +80,12 @@ AUDIO_CALLBACK = re.compile(r"\bprocessBlock(?:Bypassed)?\s*\(([^;{}()]*)\)[^;{}
 UI_CALL = re.compile(
     r"\b(?:repaint|triggerAsyncUpdate|startTimer(?:Hz)?|callAsync|MessageManager|"
     r"sendChangeMessage)\b"
+)
+LISTENS = re.compile(
+    r"\b\w*ParameterAttachment\b|\b(?:Slider|ComboBox|Button)Attachment\b"
+    r"|\b(?:AudioProcessorParameter|AudioProcessorValueTreeState)\s*::\s*Listener\b"
+    r"|\bAudioProcessorListener\b|\baddParameterListener\b|\bparameterValueChanged\b"
+    r"|\baddListener\b|\bGenericAudioProcessorEditor\b"
 )
 # What goes round engine/PresetLoader.h when the glue has one.
 PAST_THE_LOADER = re.compile(
@@ -189,6 +197,12 @@ def check(root: Path) -> list[str]:
                     start + match.start(),
                     f"processBlock calls the message thread or the window ({match.group(0)})",
                 )
+
+        for match in LISTENS.finditer(code):
+            report(
+                match.start(),
+                f"{match.group(0)}: a parameter listener runs on the audio thread; use ParameterBinding",
+            )
 
         play_head_reads += len(re.findall(r"\bgetPlayHead\s*\(", code))
         offset_seen = offset_seen or "samplePosition" in code

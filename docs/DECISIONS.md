@@ -3020,3 +3020,22 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **One borderline fixture:** `all_layers_default` (live DC 9.91e-4 against 1e-3 at 29, distance 1.005 against 1.0 at 36) passes on either side of the cap in these two readings alone, up to 2 percent above it. Its lifting lane at 36 reads 1.056 and is bounded 5 percent above that. No other fixture has this margin.
 - **Scope, found by the evaluator:** all of this holds for notes 29 and 36 with one shape of lane, which is what the test plays. At other notes bundled presets break the row too (BLOCKERS, "contract row 7 fails outside notes 29 and 36"). The evaluator judges row 7 as failed as worded; how to go on is open.
 - **Confirmed by the evaluator:** no existing test, tolerance or golden file was relaxed.
+
+## D-580 The window reads the host values, it does not listen (P5-PAR-004, amendment 2)
+- **Decision:** `ParameterBinding` replaces JUCE's parameter attachments. It registers no listener; the window compares all host values as the display refreshes, at most about 30 times a second, and moves the controls that differ. Controls write as before: begin, value, end.
+- **Why:** JUCE's VST3 wrapper calls listeners on the audio thread when the host automates (figures in BLOCKERS).
+- **Not a timer,** as first planned: BRIEF 12 wants a single `VBlankAttachment` and no timer while nothing changes. In three rounds on Linux a timer added 0.2 to 0.5 points of a core to the idle window, the refresh 0.04 to 0.2; an idle look takes 0.25 us. A window that is not on a screen reads nothing.
+- **Other than before, on purpose:** a control that is dragged or typed into is not moved by automation (JUCE's attachment moved it and threw the typed number away), and a window that closes during a drag still ends the gesture (JUCE's left it open). Automation shows up to 0.05 s later.
+- **Revert:** the attachments; `plugin_automation` then fails.
+
+## D-581 A VST3 host of our own as the test of automation
+- `km_automation_host` loads the built plugin, creates its window and automates it. It counts by replacing `malloc`, `pthread_mutex_lock` and `write`, which the plugin takes from its host, so the shipped binary is measured. glibc only, no display needed.
+- **Negative test:** the same plugin objects with a `ParameterAttachment` planted on each parameter (`PlantedListener.cpp`, never shipped).
+- The first change on the thread is left out of the count (the `thread_local` above).
+
+## D-582 What the tests of the window cannot show
+- The parameter list has no drop-down and no switch today: no choice or switch is a host parameter. Their bindings are tested on controls of the test.
+- That the window refreshes by itself needs a display: Windows always, Linux when there is one, macOS never in the probe.
+- `km_plugin_probe --controls` runs the control checks alone, for ASan and TSan builds. By hand only: no CI job builds the plugin with those two.
+- `km_automation_host` does not count `mmap`, aligned allocations, other kinds of locks or other system calls. The reviewer traced the audio threads once with strace: none but their own start, end and pauses.
+- Two hands on one parameter (a knob dragged while the number in its row is confirmed, or a preset loaded during a drag) nest their gestures at the host, as with JUCE's attachments.

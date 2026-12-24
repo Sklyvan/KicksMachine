@@ -188,6 +188,19 @@ def test_a_header_of_another_folder_does_not_stop_the_check(tmp_path: Path) -> N
     assert violations(root) == []
 
 
+def test_a_header_of_another_folder_is_read(tmp_path: Path) -> None:
+    root = plant(tmp_path, block="showLevel();")
+    (root / "plugin" / "Source" / "ui").mkdir()
+    (root / "plugin" / "Source" / "ui" / "Level.h").write_text(
+        "inline void showLevel() { triggerAsyncUpdate(); }\n", encoding="utf-8"
+    )
+    source = root / "plugin" / "Source" / "plugin" / "Processor.cpp"
+    source.write_text(
+        '#include "ui/Level.h"\n' + source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    assert any("triggerAsyncUpdate" in v for v in violations(root))
+
+
 def test_an_empty_tree_does_not_pass(tmp_path: Path) -> None:
     assert violations(tmp_path)
 

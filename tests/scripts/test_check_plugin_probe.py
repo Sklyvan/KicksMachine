@@ -375,6 +375,7 @@ def editor_report() -> dict:
         "moveChangesHost": True,
         "moveChangesSound": True,
         "mappedDisabled": True,
+        "windowRefreshes": False,
         "openCloseCycles": 50,
         "audioAllocations": 0,
     }
@@ -616,6 +617,8 @@ EDITOR_FAULTS = [
     (("moveChangesHost",), False),
     (("moveChangesSound",), False),
     (("mappedDisabled",), False),
+    (("windowRefreshes",), DELETE),
+    (("windowRefreshes",), 1),
     (("openCloseCycles",), 49),
     (("openCloseCycles",), DELETE),
     (("audioAllocations",), 1),
