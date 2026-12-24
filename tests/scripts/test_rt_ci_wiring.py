@@ -60,7 +60,7 @@ def test_the_rtsan_job_proves_its_tests_are_registered() -> None:
         "rtsan" in str(step.get("if", ""))
         and "ctest --test-dir build -N" in step["run"]
     )
-    for name in (*HOST_CASES, *(f"rtsan.selftest.{m}" for m in MODES)):
+    for name in (*HOST_CASES, *(f"rtsan.selftest.{m}" for m in (*MODES, "engine"))):
         assert name in step["run"], name
     assert "exit 1" in step["run"]
 
@@ -74,7 +74,7 @@ def test_the_debug_job_has_the_guard_and_proves_it() -> None:
         *HOST_CASES,
         *(
             f"allocguard.negative.{m}"
-            for m in ("malloc", "new", "vector-growth", "free", "delete")
+            for m in ("malloc", "new", "vector-growth", "free", "delete", "engine")
         ),
     ):
         assert name in step["run"], name
@@ -118,6 +118,29 @@ def test_the_audio_scope_is_the_first_statement_of_the_facade() -> None:
         r"void KickEngine::processBlock\([^)]*\) noexcept KM_REALTIME \{\s*KM_AUDIO_SCOPE;",
         text,
     )
+
+
+ALLOCATORS = re.compile(
+    r"\b(?:malloc|calloc|realloc|reallocarray|free|aligned_alloc|posix_memalign|memalign|valloc|pvalloc|mmap|strdup"
+    r"|_mm_malloc|_mm_free|_aligned_\w+|VirtualAlloc|HeapAlloc|aligned_allocator|alloca)\s*[(<]"
+)
+
+
+def allocators_in(root: Path) -> list[str]:
+    found = []
+    for path in sorted(p for p in root.rglob("*") if p.suffix in {".h", ".cpp", ".mm"}):
+        code = re.sub(r"//[^\n]*|/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        found += [f"{path.name}: {m}" for m in ALLOCATORS.findall(code)]
+    return found
+
+
+def test_operator_new_is_the_only_allocator_of_our_sources(tmp_path: Path) -> None:
+    # The guard knows operator new everywhere, but the C allocator on glibc only.
+    assert allocators_in(SOURCES) == []
+    for line in ("std::malloc(8);", "free (p);", "aligned_alloc(64, n);", "xsimd::aligned_allocator<float> a;",
+                 "_aligned_malloc(n, 64);", "::posix_memalign(&p, 64, n);"):
+        (tmp_path / "a.cpp").write_text(f"void f() {{ {line} }} // malloc(", encoding="utf-8")
+        assert len(allocators_in(tmp_path)) == 1, line
 
 
 CMAKE = shutil.which("cmake")

@@ -77,7 +77,12 @@ std::int64_t firstAbove(const std::vector<float>& x, float level) {
 
 /// Zeros up to n0 + L, then the voice: bit for bit when nothing limits it, otherwise from its first sample
 /// that is not zero. Returns what is wrong, or nothing.
-std::string misaligned(const Hit& h, const std::vector<float>& v, std::int64_t start, bool& exact) {
+std::string misaligned(const Hit& h, const std::vector<float>& v, std::int64_t start, bool audible, bool& exact) {
+    if (!audible) {
+        if (!isSilent(h.out) || !isSilent(v)) return "a silent preset is heard";
+        return "";
+    }
+    if (isSilent(v)) return "the voice is silent";
     if (firstAbove(h.out, 0.0f) < start) return "sound before the reported latency";
     const std::vector<float> kick(h.out.begin() + start, h.out.end());
     exact = h.gainReductionDb == 0.0;
@@ -137,7 +142,7 @@ TEST_CASE("the facade refuses the reference quality", "[p5-plg-003][engine]") {
 TEST_CASE("the onset is at note-on plus the reported latency", "[p5-plg-003][engine]") {
     constexpr std::array<std::int64_t, 7> positions{0, 1, 31, 32, 33, 127, 1000};
     constexpr std::array<int, 5> blocks{1, 64, 128, 333, 2048};
-    int exact = 0, limited = 0, combination = 0;
+    int exact = 0, limited = 0, silent = 0, fixtures = 0, combination = 0;
     for (const double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
         for (const RenderQuality mode : kModes) {
             for (const CorpusEntry& entry : corpus()) {
@@ -154,14 +159,16 @@ TEST_CASE("the onset is at note-on plus the reported latency", "[p5-plg-003][eng
                 const Hit h = facade(p, mode, sr, n0, block, length);
                 bool same = false;
                 INFO(entry.name << " at " << sr << " Hz, mode " << static_cast<int>(mode) << ", note at " << n0 << ", blocks of " << block);
-                REQUIRE(misaligned(h, v, n0 + limiterLatency(sr), same) == "");
-                ++(same ? exact : limited);
+                REQUIRE(misaligned(h, v, n0 + limiterLatency(sr), !entry.silentByDesign(), same) == "");
+                if (entry.silentByDesign()) ++silent;
+                else ++(same ? exact : limited);
+                fixtures += same && entry.fixture ? 1 : 0;
             }
         }
     }
-    INFO(exact << " compared bit for bit, " << limited << " by their first sample");
+    INFO(exact << " compared bit for bit, " << limited << " by their first sample, " << silent << " silent; " << fixtures << " exact ones are fixtures");
     CHECK(combination >= 35 * 4);
-    CHECK(exact > combination / 3);
+    CHECK(fixtures >= 153); // as measured; the bundled presets may change, the fixtures do not
 }
 
 TEST_CASE("the tail phase does not depend on the mode or the drive", "[p5-plg-003][engine]") {
@@ -239,7 +246,8 @@ TEST_CASE("live and cached hits share one onset", "[p5-plg-003][engine]") {
             EngineHost host(EngineHost::Unprepared{}, &executor);
             REQUIRE(host.engine->prepare(48000.0, 128, mode));
             host.load(entry->preset);
-            const auto length = static_cast<std::int64_t>(voiceAlone(entry->preset, mode, 48000.0).size());
+            const std::vector<float> v = voiceAlone(entry->preset, mode, 48000.0);
+            const auto length = static_cast<std::int64_t>(v.size());
             const std::int64_t span = (length / 128 + 20) * 128;
             const auto live = host.render(span, {{500, 0x90, 29, 127}});
             REQUIRE(host.engine->cacheHits() == 0u);
@@ -248,8 +256,8 @@ TEST_CASE("live and cached hits share one onset", "[p5-plg-003][engine]") {
             REQUIRE(host.engine->cacheHits() == 1u);
             CHECK(firstAbove(live, 0.0f) >= 575);
             CHECK(firstAbove(stored, 0.0f) >= 575);
-            CHECK(firstAbove(live, kOnset) == firstAbove(stored, kOnset));
-            CHECK(firstAbove(live, kOnset) < 575 + 10);
+            CHECK(firstAbove(live, kOnset) == 575 + firstAbove(v, kOnset));
+            CHECK(firstAbove(stored, kOnset) == 575 + firstAbove(v, kOnset));
         }
     }
 }

@@ -446,3 +446,8 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   3. Linear-phase FIR live: onsets of the driven presets still read 0.8 to 2.2 dB, about 49 samples of latency. Not pursued.
   4. A wider onset limit: hides a real difference. Rejected.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
+
+## NOTE P5-PLG-009: parameter changes before processBlock
+- **What:** while the editor is open and the host automates a parameter, JUCE's VST3 wrapper tells the editor's attachments on the audio thread, before `processBlock`. They end in JUCE's `triggerAsyncUpdate`, which posts a message and may lock or allocate. That is JUCE's standard way for every plugin with attachments. Read in the code by the review of P5-PLG-009, not measured.
+- **Not covered by** P5-PLG-009, which asks for the `processBlock` call graph.
+- **What would solve it:** an editor that polls the parameter values on a timer instead of attachments (the designed editor, P7), or accept it.

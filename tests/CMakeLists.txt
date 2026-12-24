@@ -372,6 +372,7 @@ add_executable(km_rt_tests
     unit/no_error_dialogs.cpp)
 target_include_directories(km_rt_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(km_rt_tests PRIVATE
+    KM_COUNT_MALLOC=1 # the C allocator is counted too (glibc)
     KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
     KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
 target_link_libraries(km_rt_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
@@ -393,6 +394,7 @@ endif()
 # Planted violations: proof in every run that RTSan and the guard see what they are there for.
 add_executable(rt_probe rtsafety/rt_probe.cpp unit/alloc_counter.cpp unit/no_error_dialogs.cpp)
 target_include_directories(rt_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(rt_probe PRIVATE KM_COUNT_MALLOC=1)
 target_link_libraries(rt_probe PRIVATE km::engine km::dsp km::options Threads::Threads)
 if(MINGW)
     target_link_options(rt_probe PRIVATE -static)
@@ -408,10 +410,13 @@ if(KM_SANITIZE STREQUAL "rtsan")
         km_rt_probe_test(rtsan.selftest.outside.${_km_mode} "" ${_km_mode} before)
     endforeach()
     km_rt_probe_test(rtsan.selftest.clean "" clean inside)
+    # The engine library of this build carries the mark: RTSan would be blind without it.
+    km_rt_probe_test(rtsan.selftest.engine "RealtimeSanitizer: unsafe-library-call" engine inside)
 elseif(KM_ALLOC_GUARD AND NOT KM_SANITIZE)
     set(_km_modes new vector-growth delete)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # the C allocator is guarded on glibc only
         list(APPEND _km_modes malloc free)
+        km_rt_probe_test(allocguard.negative.engine "audio-thread allocation" engine inside)
     endif()
     foreach(_km_mode IN LISTS _km_modes)
         set(_km_message "audio-thread allocation")

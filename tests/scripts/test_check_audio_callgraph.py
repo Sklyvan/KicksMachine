@@ -127,6 +127,23 @@ def test_each_way_to_hide_a_call_is_found(tmp_path: Path, code: dict) -> None:
         "std::fputs(x, stderr);",
         "std::cout << 1;",
         "std::this_thread::sleep_for(a);",
+        # Without the type in sight:
+        "stateMutex_.lock();",
+        "if (mutex_.try_lock()) {}",
+        "getCallbackLock().enter();",
+        "const juce::ScopedWriteLock w(l_);",
+        "wake_.signal();",
+        "event_->signal();",
+        "ready_.wait(false);",
+        "promise_.set_value();",
+        "juce::Thread::sleep(1);",
+        "std::ofstream out(path);",
+        "parameters_.state.setProperty(a, b, nullptr);",
+        "::ResetEvent(event_);",
+        "WakeByAddressSingle(&word_);",
+        "dispatch_semaphore_signal(s_);",
+        "pthread_mutex_lock(&m_);",
+        "os_unfair_lock_lock(&l_);",
     ],
 )
 def test_each_forbidden_name_fails(tmp_path: Path, line: str) -> None:
@@ -202,6 +219,129 @@ def test_a_wake_up_or_a_lock_in_the_real_code_is_found(
         assert violations(copied), (file, function, line)
     finally:
         path.write_text(text, encoding="utf-8")
+
+
+# Forms a violation can take in the engine: what the audio thread runs, and what is added to the header
+# engine/WorkerWake.h or to a source file.
+WAKE = "cv.notify_one();"
+HIDDEN = {
+    "destructor": (
+        "const ScopedWake w(cv_);",
+        "struct ScopedWake { ~ScopedWake() { %s } };",
+    ),
+    "destructor of a member type": (
+        "const auto w = makeWake();",
+        "inline ScopedWake makeWake(); struct ScopedWake { ~ScopedWake() { %s } }; inline ScopedWake makeWake() { return ScopedWake{}; }",
+    ),
+    "constructor": (
+        "const Poke poke(cv_);",
+        "struct Poke { explicit Poke(int& cv) : c(cv) { %s } int& c; };",
+    ),
+    "braces": (
+        "const Poke poke{cv_};",
+        "struct Poke { explicit Poke(int& cv) { %s } };",
+    ),
+    "call operator": (
+        "waker_(1);",
+        "struct Waker { void operator()(int) const { %s } };",
+    ),
+    "assignment": (
+        "flag_ = 1;",
+        "struct Flag { Flag& operator=(int) { %s return *this; } };",
+    ),
+    "conversion": (
+        "const bool b = flag_;",
+        "struct Flag { operator bool() const { %s return true; } };",
+    ),
+    "stream operator": (
+        "flag_ << 1;",
+        "struct Flag { Flag& operator<<(int) { %s return *this; } };",
+    ),
+    "requires clause": (
+        "wakeAny(1);",
+        "template <class T> void wakeAny(T) requires (sizeof(T) > 1) { %s }",
+    ),
+    "object macro": ("KM_WAKE_WORKER;", "\n#define KM_WAKE_WORKER %s\n"),
+    "nested template": (
+        "wakeFor<std::array<int, 2>>(cv_);",
+        "template <class T> void wakeFor(int&) { %s }",
+    ),
+    "function address": (
+        "run_(&Waker::go);",
+        "struct Waker { void go(); }; inline void Waker::go() { %s }",
+    ),
+}
+
+
+@pytest.mark.parametrize("form", HIDDEN)
+@pytest.mark.parametrize(
+    "include", ["engine/WorkerWake.h", "../engine/WorkerWake.h", "WorkerWake.h"]
+)
+def test_each_form_in_the_engine_is_found(
+    tmp_path: Path, copied: Path, form: str, include: str
+) -> None:
+    line, helper = HIDDEN[form]
+    added = copied / "plugin" / "Source" / "engine" / "WorkerWake.h"
+    path = copied / "plugin" / "Source" / "engine" / "KickEngine.cpp"
+    text = path.read_text(encoding="utf-8")
+    try:
+        added.write_text(helper % WAKE, encoding="utf-8")
+        path.write_text(
+            f'#include "{include}"\n'
+            + text.replace("KM_AUDIO_SCOPE;", f"KM_AUDIO_SCOPE; {line}", 1),
+            encoding="utf-8",
+        )
+        assert any("notify_one" in v for v in violations(copied)), (form, include)
+        added.write_text(helper % "", encoding="utf-8")
+        assert violations(copied) == [], (form, "the control")
+    finally:
+        path.write_text(text, encoding="utf-8")
+        added.unlink()
+
+
+def test_a_forward_declared_function_and_an_alias_are_found(copied: Path) -> None:
+    directory = copied / "plugin" / "Source" / "engine"
+    path, other = directory / "KickEngine.cpp", directory / "Favourites.cpp"
+    text, more = path.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")
+    try:
+        path.write_text(
+            "void pokeWorker();\n"
+            + text.replace("KM_AUDIO_SCOPE;", "KM_AUDIO_SCOPE; pokeWorker();", 1),
+            encoding="utf-8",
+        )
+        assert violations(copied) == []
+        other.write_text(more + f"\nvoid pokeWorker() {{ {WAKE} }}\n", encoding="utf-8")
+        assert any("notify_one" in v for v in violations(copied))
+        other.write_text(more, encoding="utf-8")
+        path.write_text(
+            "using Guard = std::lock_guard<std::mutex>;\n"
+            + text.replace("KM_AUDIO_SCOPE;", "KM_AUDIO_SCOPE; const Guard g(m_);", 1),
+            encoding="utf-8",
+        )
+        assert any("Guard" in v for v in violations(copied))
+    finally:
+        path.write_text(text, encoding="utf-8")
+        other.write_text(more, encoding="utf-8")
+
+
+def test_the_glue_has_no_hidden_forms_either(tmp_path: Path) -> None:
+    root = plant(tmp_path, block="const TellLater t(*this);")
+    meter = root / "plugin" / "Source" / "plugin" / "Meter.h"
+    meter.write_text(
+        METER
+        + "struct TellLater { ~TellLater() { u.triggerAsyncUpdate(); } P& u; };\n",
+        encoding="utf-8",
+    )
+    assert violations(root)
+
+
+def test_an_unknown_form_of_a_definition_is_an_error(tmp_path: Path) -> None:
+    root = plant(tmp_path)
+    meter = root / "plugin" / "Source" / "plugin" / "Meter.h"
+    meter.write_text(
+        METER + "void odd() KM_SOMETHING_NEW { repaint(); }\n", encoding="utf-8"
+    )
+    assert any("not known" in v for v in violations(root))
 
 
 def test_exit_codes_and_the_test_script(tmp_path: Path) -> None:

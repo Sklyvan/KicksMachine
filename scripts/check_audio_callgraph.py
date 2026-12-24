@@ -3,12 +3,13 @@
 
 The call graph is read from the sources: the bodies of ``processBlock``, ``processBlockBypassed`` and
 ``reset`` under ``plugin/Source/plugin/`` and, to a fixed point, every function and macro they name, there
-and under ``plugin/Source/engine/`` and ``dsp/``. In the glue a name stands for every function that has it, called or not, so the graph
-is too large rather than too small; only ``x.load()`` and ``x.load(std::memory_order...)`` are known to be an
-atomic's. The engine has hundreds of functions, many with one name, and marks those of the audio thread: there
-only calls count, to what the calling file's includes declare, and of several functions with one name those
-marked KM_REALTIME, if any is. The virtual calls to the render thread, which includes do not show, are those
-through ``executor_``: forbidden here by that name.
+and under ``plugin/Source/engine/`` and ``dsp/``. A name stands for every function that has it, and a type for
+its constructors and destructor; operators are always followed. So the graph is too large rather than too
+small; only ``x.load()`` and ``x.load(std::memory_order...)`` are known to be an atomic's. In the engine, where
+many functions share a name, a function counts when the calling file can see it (included or declared), and of
+several with one name those marked KM_REALTIME, if any is. The virtual calls to the render thread, which
+includes do not show, are those through ``executor_``: forbidden here by that name. A definition in a form this
+script does not know is an error.
 Code of every platform is read, whatever ``#if`` it is in: RealtimeSanitizer checks the same rules at run
 time, but on Linux only.
 
@@ -48,10 +49,12 @@ DEFINE = re.compile(
     r"^[ \t]*#[ \t]*define[ \t]+(\w+)(?:\([^)\n]*\))?((?:\\\n|[^\n])*)", re.MULTILINE
 )
 # A name, its parameters, what may stand between them and the body, and the body's brace.
-DEFINITION = re.compile(r"(~?\b[A-Za-z_]\w*)\s*\(")
+DEFINITION = re.compile(
+    r"(~\s*[A-Za-z_]\w*|\boperator\s*(?:\(\s*\)|\[\s*\]|[^\s\w(){};]+|[\w:<>*& ]+?)|\b[A-Za-z_]\w*)\s*\("
+)
 QUALIFIERS = re.compile(
     r"(?:\s*(?:const\b|noexcept\b(?:\s*\([^()]*\))?|override\b|final\b|KM_REALTIME\b|\[\[[^\]]*\]\]"
-    r"|->\s*[\w:<>,&*\s]+?(?=\{)))*\s*"
+    r"|requires\b[^{;]*|try\b|&&?|->\s*[\w:<>,&*\s]+?(?=\{)))*\s*"
 )
 NOT_FUNCTIONS = {
     "if",
@@ -74,7 +77,18 @@ ATOMIC_LOAD = re.compile(
     r"(?:\.|->)\s*load\s*\(\s*(?:std\s*::\s*memory_order\w+\s*)?\)"
 )
 WORD = re.compile(r"\b[A-Za-z_]\w*\b")
-CALL = re.compile(r"\b([A-Za-z_]\w*)\s*(?:<[^<>;{}()]*>\s*)?\(")
+NAMED_SCOPE = re.compile(r"\b[A-Za-z_]\w*\s*::")  # X::member does not make an X
+# What stands before a declared name, so that a call is not taken for a declaration.
+CALLED = re.compile(
+    r"\b([A-Za-z_]\w*)\s*[(<{]|&\s*(?:\w+\s*::\s*)+(\w+)"
+)  # or its address taken
+DATA_MEMBER = re.compile(
+    r"(?:\.|->)\s*[A-Za-z_]\w*\b(?!\s*[(<{])"
+)  # x.start, not x.start()
+DECLARED = re.compile(
+    r"(?:\b(?!return\b|else\b|throw\b|new\b|case\b|do\b)[\w>]+|[&*>])\s+[&*]*(\w+)\s*\([^;{}]*\)[^;{}()=]*;"
+)
+ALIAS = re.compile(r"\busing\s+(\w+)\s*=\s*([^;]+);|\btypedef\s+([^;]+?)\s+(\w+)\s*;")
 
 BROADCASTER = re.compile(r"\bclass\s+\w+[^;{]*:[^;{]*\bChangeBroadcaster\b[^;{]*\{")
 # Runs once, off the audio thread, whoever names it there later.
@@ -82,18 +96,34 @@ BUILT_BEFORE = {
     "buildSpecs": "the registry behind ParamRegistry::instance(); KickVoice::prepare() builds it",
 }
 
+TYPES = (
+    r"(?:\w*_)?mutex|lock_guard|unique_lock|scoped_lock|shared_lock|condition_variable\w*|jthread",
+    r"counting_semaphore|binary_semaphore|promise|packaged_task|basic_\w*stream|\w*[io]f?stream|filebuf|syncstream",
+    r"\w*Scoped\w*Lock\w*|CriticalSection|SpinLock|ReadWriteLock|InterProcessLock|WaitableEvent",
+    r"cout|cerr|clog|cin",
+)
+CALLS = (
+    r"notify_one|notify_all|notify_all_at_thread_exit|wait_for|wait_until|sleep|usleep|nanosleep|sleep_for|sleep_until|yield",
+    r"\w*printf|fputs|fputc|putchar|puts|fwrite|fread|fopen|fclose|fflush|syscall|kevent|kqueue|ioctl",
+    r"SetEvent|ResetEvent|WaitFor\w+|WakeByAddress\w+|WaitOnAddress|WakeConditionVariable|WakeAllConditionVariable",
+    r"SetWaitableTimer\w*|ReleaseSemaphore|PostMessage\w*|SendMessage\w*|PostThreadMessage\w*|OutputDebugString\w*",
+    r"pthread_\w+|sem_\w+|dispatch_\w+|os_unfair_lock\w*|os_log\w*|os_sync_\w+|mach_msg\w*|semaphore_\w+|NSLog|syslog",
+)
+# Too short to forbid as a word: only as x.name( or x->name(.
+METHODS = r"lock|unlock|try_lock\w*|lock_shared|unlock_shared|wait|signal|set_value\w*|set_exception|detach|join|notify"
 EVERYWHERE = (
-    r"std\s*::\s*(?:\w*mutex|lock_guard|unique_lock|scoped_lock|condition_variable\w*|cout|cerr|clog|async|thread|jthread)",
-    r"(?:lock_guard|unique_lock|scoped_lock|notify_one|notify_all|wait_for|wait_until|sleep_for|sleep_until|yield)",
-    r"(?:f|s|sn|v)?printf|fputs|puts|fwrite|fopen|syscall|kevent|SetEvent|WaitForSingleObject|WaitForMultipleObjects",
+    *TYPES,
+    *CALLS,
+    r"std\s*::\s*(?:async|thread)",
+    rf"(?:(?<=\.)|(?<=->))(?:{METHODS})(?=\s*\()",
 )
 IN_THE_ENGINE = (r"executor_",)
 IN_THE_GLUE = (
     r"repaint|triggerAsyncUpdate|handleUpdateNowIfNeeded|sendChangeMessage|sendSynchronousChangeMessage",
     r"callAsync|callFunctionOnMessageThread|MessageManager\w*|getActiveEditor|postMessage|updateHostDisplay",
-    r"setLatencySamples|suspendProcessing|startTimer(?:Hz)?",
-    r"setValueNotifyingHost|beginChangeGesture|endChangeGesture",
-    r"ScopedLock|GenericScopedLock|CriticalSection|SpinLock|WaitableEvent|DBG|Logger|FileLogger",
+    r"setLatencySamples|suspendProcessing|startTimer(?:Hz)?|getCallbackLock|ValueTree|File|FileOutputStream",
+    r"setValueNotifyingHost|sendValueChangedMessageToListeners|beginChangeGesture|endChangeGesture|DBG|\w*Logger",
+    r"(?:(?<=\.)|(?<=->))(?:enter|tryEnter|exit|enterRead|enterWrite|setProperty|notify\w*|start\w*Thread)(?=\s*\()",
 )
 
 
@@ -102,6 +132,16 @@ class Function(NamedTuple):
     where: str
     body: str
     area: str
+    free: bool = True  # not written as Class::name
+
+
+class Source(NamedTuple):
+    includes: set[str]
+    declares: set[str]  # functions it declares
+
+
+class Unread(Exception):
+    """A definition whose form this script does not know."""
 
 
 def code_only(text: str) -> str:
@@ -128,10 +168,13 @@ def functions(code: str, where: str, area: str) -> list[Function]:
 
     def add(name: str, start: int, body: str) -> None:
         line = code.count("\n", 0, start) + 1
-        found.append(Function(name, f"{where}:{line}", body, area))
+        free = not re.search(r"::\s*$", code[max(0, start - 80) : start])
+        name = "operator" if name.startswith("operator") else re.sub(r"\s", "", name)
+        found.append(Function(name, f"{where}:{line}", body, area, free))
 
     for match in DEFINE.finditer(code):
         add(match.group(1), match.start(), match.group(2))
+    read_up_to = 0  # the end of the outermost definition read
     initialised = 0  # up to here everything belongs to a constructor's initialisers
     for match in DEFINITION.finditer(code):
         name = match.group(1)
@@ -154,26 +197,44 @@ def functions(code: str, where: str, area: str) -> list[Function]:
                 at = comma.end()
             at = initialised = re.compile(r"\s*").match(code, at).end()
         if at < len(code) and code[at] == "{":
-            body = code[after : closing(code, at, "{}")]
+            end = closing(code, at, "{}")
+            body = code[after:end]
+            read_up_to = max(read_up_to, end)
             add(name, match.start(), body.replace("\\\n", ""))
+        elif match.start() >= read_up_to:
+            # Not in a body: a declaration, or a definition in a form that is not known.
+            rest = re.compile(r"(?!\s*(?:[,)>.]|\([^()]*\)\s*>))[^;{}]*|").match(
+                code, after
+            )
+            before = code[code.rfind("\n", 0, match.start()) + 1 : match.start()]
+            if code[rest.end() : rest.end() + 1] == "{" and not re.search(
+                r"[=#]", before + rest.group(0)
+            ):
+                line = code.count("\n", 0, match.start()) + 1
+                raise Unread(
+                    f"{where}:{line}: the form of {name} is not known to this check"
+                )
     return found
 
 
-def read(root: Path) -> tuple[list[Function], dict[str, set[str]]]:
-    """Every function, and per file the files it includes, directly or not."""
-    found, includes = [], {}
+def read(root: Path) -> tuple[list[Function], dict[str, Source]]:
+    """Every function, and per file what it includes, directly or not, and declares."""
+    root = root.resolve()
+    found, includes, declares = [], {}, {}
     for folder, area in ((GLUE, GLUE), (ENGINE, ENGINE), ("dsp", ENGINE)):
         directory = root / SOURCES / folder
         for path in sorted(directory.rglob("*")) if directory.is_dir() else []:
             if path.suffix in SUFFIXES:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 where = path.relative_to(root).as_posix()
-                found += functions(code_only(text), where, area)
+                code = code_only(text)
+                found += functions(code, where, area)
+                declares[where] = set(DECLARED.findall(code))
                 near = [path.parent / name for name in INCLUDE.findall(text)]
                 far = [root / SOURCES / name for name in INCLUDE.findall(text)]
                 includes[where] = {
                     p.relative_to(root).as_posix()
-                    for p in near + far
+                    for p in (q.resolve() for q in near + far)
                     if p.is_file() and p.is_relative_to(root)
                 }
     grown = True
@@ -183,7 +244,7 @@ def read(root: Path) -> tuple[list[Function], dict[str, set[str]]]:
             more = set().union(*(includes.get(f, set()) for f in files)) - files
             files |= more
             grown = grown or bool(more)
-    return found, includes
+    return found, {f: Source(files, declares[f]) for f, files in includes.items()}
 
 
 def realtime(f: Function) -> bool:
@@ -191,17 +252,20 @@ def realtime(f: Function) -> bool:
     return "KM_REALTIME" in f.body.split("{", 1)[0]
 
 
-def visible(callee: Function, caller: Function, includes: dict[str, set[str]]) -> bool:
-    """Whether the caller's file can name the callee; a source file is known by the header of its name."""
+def visible(callee: Function, caller: Function, sources: dict[str, Source]) -> bool:
+    """Whether the caller's file can name the callee: its header is included, or a declaration is in sight."""
     here, there = (f.where.rsplit(":", 1)[0] for f in (caller, callee))
     header = there.rsplit(".", 1)[0] + ".h"
-    if header not in includes:
+    if header not in sources:
         header = there if there.endswith((".h", ".hpp", ".inl")) else ""
-    return here == there or not header or header in includes[here]
+    if here == there or not header or header in sources[here].includes:
+        return True
+    in_sight = {here} | sources[here].includes
+    return callee.free and any(callee.name in sources[f].declares for f in in_sight)
 
 
 def reach(
-    all_functions: list[Function], includes: dict[str, set[str]]
+    all_functions: list[Function], sources: dict[str, Source]
 ) -> dict[Function, Function | None]:
     """Every function in the graph, with the one that names it first."""
     by_name: dict[str, list[Function]] = {}
@@ -213,12 +277,22 @@ def reach(
     parent: dict[Function, Function | None] = dict.fromkeys(queue)
     while queue:
         caller = queue.pop(0)
-        words = CALL if caller.area == ENGINE else WORD
-        for word in dict.fromkeys(words.findall(ATOMIC_LOAD.sub("", caller.body))):
+        body = NAMED_SCOPE.sub(" ", ATOMIC_LOAD.sub("", caller.body))
+        if caller.area == ENGINE:
+            body = DATA_MEMBER.sub(" ", body)
+        # A type that is named may be constructed and destroyed; an operator shows no name at its use.
+        words = dict.fromkeys(WORD.findall(body))
+        called = {name for pair in CALLED.findall(caller.body) for name in pair}
+        for word in (*words, *(f"~{w}" for w in words), "operator"):
             callees = [
                 f
                 for f in by_name.get(word, [])
-                if f.area == GLUE or visible(f, caller, includes)
+                if f.area == GLUE
+                # Written as X::name it is no macro and no constructor: only a call reaches it.
+                or (
+                    (f.free or word in called or word[0] == "~" or word == "operator")
+                    and visible(f, caller, sources)
+                )
             ]
             if any(realtime(f) for f in callees if f.area == ENGINE):
                 callees = [f for f in callees if f.area == GLUE or realtime(f)]
@@ -231,6 +305,20 @@ def reach(
     return parent
 
 
+def aliases(root: Path) -> list[str]:
+    """Names the sources give to a forbidden type."""
+    found: set[str] = set()
+    forbidden = "|".join(TYPES)
+    for path in sorted((root / SOURCES).rglob("*")):
+        if path.suffix in SUFFIXES:
+            for new, old, old_c, new_c in ALIAS.findall(
+                code_only(path.read_text(encoding="utf-8", errors="replace"))
+            ):
+                if re.search(rf"(?<!\w)(?:{forbidden})(?!\w)", old or old_c):
+                    found.add(new or new_c)
+    return sorted(found)
+
+
 def path_to(f: Function, parent: dict[Function, Function | None]) -> str:
     names = [f.name]
     while (up := parent[f]) is not None:
@@ -240,7 +328,11 @@ def path_to(f: Function, parent: dict[Function, Function | None]) -> str:
 
 
 def check(root: Path) -> tuple[list[str], dict[Function, Function | None]]:
-    graph = reach(*read(root))
+    try:
+        all_functions, sources = read(root)
+    except Unread as unread:
+        return [str(unread)], {}
+    graph = reach(all_functions, sources)
     out = []
     if not any(f.name == "processBlock" and f.area == GLUE for f in graph):
         out.append(
@@ -257,8 +349,11 @@ def check(root: Path) -> tuple[list[str], dict[Function, Function | None]]:
             out.append(
                 f"{path.relative_to(root).as_posix()}: a ChangeBroadcaster in the glue"
             )
+    given = aliases(root)
     for f in graph:
-        rules = EVERYWHERE + (IN_THE_GLUE if f.area == GLUE else IN_THE_ENGINE)
+        rules = (*EVERYWHERE, *given) + (
+            IN_THE_GLUE if f.area == GLUE else IN_THE_ENGINE
+        )
         for match in re.finditer(rf"(?<!\w)(?:{'|'.join(rules)})(?!\w)", f.body):
             out.append(
                 f"{f.where}: {re.sub(chr(92) + 's+', '', match.group(0))} on the audio thread ({path_to(f, graph)})"

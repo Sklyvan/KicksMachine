@@ -106,7 +106,8 @@ jobs:
             "rtsan.selftest.mutex" \
             "rtsan.selftest.fwrite" \
             "rtsan.selftest.sleep" \
-            "rtsan.selftest.clean"
+            "rtsan.selftest.clean" \
+            "rtsan.selftest.engine"
           do
             grep -qxF -- "$name" <<<"$names" || { echo "::error::test not registered: $name"; missing=1; }
           done
@@ -182,7 +183,8 @@ jobs:
             "allocguard.negative.vector-growth" \
             "allocguard.negative.free" \
             "allocguard.negative.delete" \
-            "allocguard.clean"
+            "allocguard.clean" \
+            "allocguard.negative.engine"
           do
             grep -qxF -- "$name" <<<"$names" || { echo "::error::test not registered: $name"; missing=1; }
           done

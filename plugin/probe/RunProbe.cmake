@@ -19,6 +19,7 @@ km_run(COMMAND "${PROBE}" --presets STDOUT "${OUT}/presets.json")
 km_run(COMMAND "${PROBE}" --cache STDOUT "${OUT}/cache.json")
 km_run(COMMAND "${PROBE}" --latency STDOUT "${OUT}/latency.json")
 km_run(COMMAND "${PROBE}" --rt-midi STDOUT "${OUT}/rt-midi.json") # judges itself
+km_run(COMMAND "${PROBE}" --rt-midi --plant alloc STDOUT "${OUT}/rt-midi-plant.json") # and that its counter works
 km_run(COMMAND "${PROBE}" --editor STDOUT "${OUT}/editor.json")
 km_run(COMMAND "${PYTHON}" "${CHECKER}" --schema "${OUT}/schema.json"
     --params "${OUT}/params.json" --host-params "${HOST_PARAMS}" --state "${OUT}/state.json"

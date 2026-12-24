@@ -1354,7 +1354,11 @@ int runLatency() {
 struct PlantingHead final : juce::AudioPlayHead {
     explicit PlantingHead(const juce::String& what) : plant(what) {}
     juce::Optional<PositionInfo> getPosition() const override {
-        if (plant == "alloc") kept.reset(new int(1));
+        if (plant == "alloc") {
+            kept.reset(new int(1));
+            block.malloc(16); // JUCE's own way, past operator new
+            ++calls;
+        }
         if (plant == "lock") const std::lock_guard lock(mutex);
         if (plant == "log") std::fputs("planted\n", stderr);
         PositionInfo info;
@@ -1364,6 +1368,8 @@ struct PlantingHead final : juce::AudioPlayHead {
     juce::String plant;
     std::atomic<double> bpm{150.0};
     mutable std::unique_ptr<int> kept;
+    mutable juce::HeapBlock<char> block;
+    mutable int calls = 0;
     mutable std::mutex mutex;
 };
 
@@ -1371,6 +1377,7 @@ int runRtMidi(const juce::String& plant) {
     constexpr int blocksPerSize = 4000;
     const long allocationsBefore = km::test::audioThreadAllocations(), freesBefore = km::test::audioThreadDeallocations();
     juce::Array<juce::var> list;
+    int planted = 0;
     for (const int size : {64, 128}) {
         const auto processor = std::make_unique<KicksMachineProcessor>();
         PlantingHead head(plant);
@@ -1429,6 +1436,7 @@ int runRtMidi(const juce::String& plant) {
         }
         audio.join();
         processor->setPlayHead(nullptr);
+        planted += head.calls;
         if (!finite || !(peak > 0.1f)) throw std::runtime_error("no kick, or a sample that is not finite");
         if (changes < 80) throw std::runtime_error("the host hardly changed anything meanwhile");
         list.add(object({{"blockSize", size}, {"blocks", blocksPerSize}, {"hostChanges", changes}}));
@@ -1436,6 +1444,13 @@ int runRtMidi(const juce::String& plant) {
     const auto allocations = static_cast<int>(km::test::audioThreadAllocations() - allocationsBefore);
     const auto frees = static_cast<int>(km::test::audioThreadDeallocations() - freesBefore);
     if (plant.isEmpty() && (allocations != 0 || frees != 0)) throw std::runtime_error("the audio thread allocates or frees");
+#if defined(__GLIBC__)
+    constexpr int seenPerCall = 2;
+#else
+    constexpr int seenPerCall = 1; // operator new only
+#endif
+    if (plant == "alloc" && km::test::allocCounterActive() && (planted == 0 || allocations != planted * seenPerCall))
+        throw std::runtime_error("the counter does not see the planted allocations");
     std::cout << juce::JSON::toString(object({{"mode", "rt-midi"}, {"runs", list}, {"audioAllocations", allocations}, {"audioFrees", frees}}))
               << "\n";
     return 0;

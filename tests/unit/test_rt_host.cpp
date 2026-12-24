@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <random>
 #include <string>
 #include <thread>
@@ -144,7 +145,8 @@ void playAll(int maxBlock) {
     CHECK(totals.hits > 50u);
     CHECK(totals.misses > 500u);
     CHECK(totals.evicted > 0u);
-    if (!allocCounterActive()) SKIP("allocation counter compiled out; the sanitizer checked every block");
+    // Under a sanitizer nothing is counted; RTSan has ended the process by now if a block broke a rule
+    // (rtsan.selftest.engine: it does see the built engine).
     CHECK(totals.allocations == 0);
     CHECK(totals.frees == 0);
 }
@@ -156,6 +158,30 @@ TEST_CASE("the host simulator keeps the real-time rules: blocks of 64", "[p4-ci-
 }
 TEST_CASE("the host simulator keeps the real-time rules: blocks of 128", "[p4-ci-001][engine][threads][realtime]") {
     playAll(128);
+}
+
+TEST_CASE("the counter of this program sees the C allocator", "[p4-ci-001][realtime]") {
+#if defined(__GLIBC__)
+    if (!allocCounterActive()) SKIP("allocation counter compiled out under this sanitizer");
+    const long allocations = audioThreadAllocations(), frees = audioThreadDeallocations();
+    void* volatile p = nullptr;
+    {
+        const AudioThreadScope audio;
+        p = std::malloc(8);
+        p = std::realloc(p, 4096);
+        std::free(p);
+        p = std::calloc(2, 8);
+        std::free(p);
+        p = std::aligned_alloc(64, 64);
+        std::free(p);
+        p = ::operator new(8); // once, not twice
+        ::operator delete(p);
+    }
+    CHECK(audioThreadAllocations() - allocations == 5);
+    CHECK(audioThreadDeallocations() - frees == 4);
+#else
+    SKIP("only operator new and delete are counted here");
+#endif
 }
 
 TEST_CASE("the facade marks its own audio calls", "[p4-ci-001][engine][realtime]") {

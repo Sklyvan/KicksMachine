@@ -1,5 +1,8 @@
 // Planted real-time violations (P4-CI-001 rows 3 and 4): `rt_probe MODE WHERE`.
 //   MODE   clean | malloc | new | vector-growth | free | delete | mutex | fwrite | sleep
+//          engine   (WHERE inside, Linux) the built KickEngine::processBlock() writes to a protected page, and
+//                   the handler of that fault allocates: an allocation inside the real function, which
+//                   nothing in the engine has to be changed for
 //   WHERE  inside   in a KM_REALTIME function and an audio scope: RTSan or the allocation guard must end
 //                   the process
 //          before, after   on the same thread, next to a clean call of that function
@@ -8,6 +11,8 @@
 
 #include "dsp/Realtime.h"
 #include "engine/AudioThreadGuard.h"
+#include "engine/HostParams.h"
+#include "engine/KickEngine.h"
 
 #include <atomic>
 #include <chrono>
@@ -17,6 +22,12 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#if defined(__linux__)
+#include <csignal>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -62,11 +73,34 @@ KM_NOINLINE void waitInside(Things& t) noexcept KM_REALTIME {
     while (!t.leave) {}
 }
 
+#if defined(__linux__)
+/// Only returns when it cannot set up: the handler ends the process, with 0 when nobody stopped it.
+void violateInsideTheEngine() {
+    km::engine::KickEngine engine;
+    const std::vector<float> values(km::engine::hostParams().size(), 0.0f);
+    void* page = ::mmap(nullptr, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED || !engine.prepare(48000.0, 64)) return;
+    struct sigaction action {};
+    action.sa_handler = [](int) {
+        gSink = std::malloc(64);
+        ::_exit(0);
+    };
+    if (::sigaction(SIGSEGV, &action, nullptr) != 0) return;
+    engine.processBlock(static_cast<float*>(page), 64, values.data(), 150.0, nullptr, 0);
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const std::string_view mode = argv[1], where = argv[2];
+#if defined(__linux__)
+    if (mode == "engine" && where == "inside") {
+        violateInsideTheEngine();
+        return 2;
+    }
+#endif
     Things things;
     bool known = false;
     if (where == "inside") {

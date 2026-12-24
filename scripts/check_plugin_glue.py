@@ -70,7 +70,7 @@ PROCESS_BLOCK = re.compile(r"\bprocessBlock\s*\(([^;{}()]*)\)[^;{}()]*\{")
 PREPARE = re.compile(r"\bprepareToPlay\s*\(([^;{}()]*)\)[^;{}()]*\{")
 GROWS = re.compile(
     r"\bstd::(?:vector|string|deque|list|map|set|unordered_\w+|function)\b"
-    r"|\bjuce::(?:String|Array|OwnedArray|StringArray|MidiBuffer|MidiMessage|AudioBuffer)\b"
+    r"|\bjuce::(?:String|Array|OwnedArray|StringArray|MidiBuffer|MidiMessage|AudioBuffer|HeapBlock|MemoryBlock|var|DynamicObject)\b"
     r"|\b(?:push_back|emplace_back|push_front|emplace|insert|resize|reserve|append|assign|addEvent)\s*\("
     r"|\bnew\b|\bmake_(?:unique|shared)\b|\b(?:malloc|calloc|realloc)\s*\("
 )
