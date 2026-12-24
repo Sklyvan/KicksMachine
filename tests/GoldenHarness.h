@@ -43,6 +43,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -88,6 +89,16 @@ struct Render {
     std::vector<float> samples;  ///< the full render; its size is the case length
 };
 
+/// The frozen thresholds of live against reference (P4-ENG-002, D-475): the optional object
+/// "equivalence":{"lsd_db":..,"peak_abs":..,"decision":"D-475","dsp_version":..}, all four required in it.
+/// What the two numbers may be at most is in tests/Equivalence.h.
+struct EquivalenceTolerance {
+    double lsdDb = 0.0;
+    double peakAbs = 0.0;
+    std::string decision;        ///< heading of docs/DECISIONS.md that records the calibration
+    std::int64_t dspVersion = 0; ///< KM_DSP_VERSION it was calibrated with; a later one does not void it
+};
+
 /// The threshold set of one golden file, resolved from tolerances.json.
 struct Tolerance {
     double maxAbs = 1e-4;        ///< compared with <=
@@ -101,6 +112,7 @@ struct Tolerances {
     std::string error;                       ///< why the load was refused ("" when ok)
     Tolerance defaults;                      ///< what a file without an entry gets
     std::map<std::string, Tolerance> files;  ///< by golden file name (no directory)
+    std::optional<EquivalenceTolerance> equivalence; ///< nothing until the freeze of D-475
     /// The entry of `fileName` (a bare name such as "reference_renderer_default.json"), else defaults.
     [[nodiscard]] Tolerance forFile(std::string_view fileName) const;
 };
@@ -467,6 +479,37 @@ inline Tolerance readTolerance(const json::Value& v, bool allowPlatform, std::st
     return t;
 }
 
+inline EquivalenceTolerance readEquivalence(const json::Value& v, std::string& error) {
+    EquivalenceTolerance t;
+    if (!v.isObject()) {
+        error = "not an object";
+        return t;
+    }
+    for (std::size_t i = 0; i < v.size(); ++i)
+        if (!known(v.keyAt(i), {"lsd_db", "peak_abs", "decision", "dsp_version"})) {
+            error = "unknown key \"" + v.keyAt(i) + "\"";
+            return t;
+        }
+    for (const auto& [key, out] : {std::pair{"lsd_db", &t.lsdDb}, std::pair{"peak_abs", &t.peakAbs}}) {
+        const auto* n = v.get(key);
+        if (!n || !n->isNumber() || !std::isfinite(n->asNumber()) || n->asNumber() <= 0.0) {
+            error = std::string("\"") + key + "\" must be a number above 0";
+            return t;
+        }
+        *out = n->asNumber();
+    }
+    const auto* d = v.get("decision");
+    if (d && d->isString()) t.decision = d->asString();
+    if (t.decision.size() < 3 || t.decision.compare(0, 2, "D-") != 0 ||
+        t.decision.find_first_not_of("0123456789", 2) != std::string::npos) {
+        error = "\"decision\" must be a decision id such as \"D-475\"";
+        return t;
+    }
+    const auto* n = v.get("dsp_version");
+    if (!n || !wholeNumber(*n, 1.0, 1e6, t.dspVersion)) error = "\"dsp_version\" must be a whole number from 1";
+    return t;
+}
+
 } // namespace detail
 
 /// "windows-x64-clang", "linux-arm64-gcc", "macos-x64-clang": OS, architecture and compiler of this
@@ -540,7 +583,7 @@ inline Tolerances parseTolerances(std::string_view text) {
     if (auto e = detail::parseStrict(text, root); !e.empty()) return refuse(e);
     if (!root.isObject()) return refuse("tolerances.json is not a JSON object");
     for (std::size_t i = 0; i < root.size(); ++i)
-        if (!detail::known(root.keyAt(i), {"format", "version", "default", "files"}))
+        if (!detail::known(root.keyAt(i), {"format", "version", "default", "files", "equivalence"}))
             return refuse("unknown top level key \"" + root.keyAt(i) + "\"");
     const auto* format = root.get("format");
     if (!format || !format->isString() || format->asString() != "kicksmachine.golden_tolerances")
@@ -562,6 +605,10 @@ inline Tolerances parseTolerances(std::string_view text) {
             if (!error.empty()) return refuse("files." + name + ": " + error);
             t.files[name] = one;
         }
+    }
+    if (const auto* e = root.get("equivalence")) {
+        t.equivalence = detail::readEquivalence(*e, error);
+        if (!error.empty()) return refuse("equivalence: " + error);
     }
     t.ok = true;
     return t;

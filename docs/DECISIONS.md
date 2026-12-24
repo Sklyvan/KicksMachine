@@ -2616,10 +2616,32 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Benchmarks:** `BM_StateSave` 0.53 ms and `BM_StateLoad` 0.36 ms for `raw_01` on a shared cloud VM, not the reference machine.
 - **Partly done for P5-PLG-005:** rate change, order of calls and use without an editor are tested against a fresh engine, bit for bit. The comparison with `ReferenceRenderer` at 96 kHz within the live tolerance is not written.
 
-## D-545 A rare crash of pluginval on Linux is its own
-- **Seen:** pluginval 1.0.4 ends now and then with a segmentation fault after "Fuzz parameters" when the machine is overloaded. With 20 at a time on 4 cores under a debugger: 10 of 160 runs with this change, 5 of 160 with main at 3ecaac4.
-- **Cause:** its window thread is still in its event loop (`juce::RunLoop`) while its test thread closes down. No code of the plugin is on that stack.
-- **Decision:** no change here. A red Linux job with exactly this end may be this fault; look at the log before running it again.
+## D-545 A crash of pluginval on a loaded Linux machine is its own
+- **Seen:** pluginval 1.0.4 ends with a segmentation fault when the machine is overloaded. The evaluator, under load: 42 of 80 runs with P5-PLG-004, 43 of 80 with a build without the state code, nearly all at "Open plugin (cold)" or "(warm)". Ours, 20 at a time on 4 cores under a debugger: 10 of 160 with the change, 5 of 160 with main at 3ecaac4, all with "Fuzz parameters" as the last test in the log. So neither the rate nor the test it ends in tells it apart.
+- **The sign:** `juce::RunLoop` of pluginval on the faulting stack, on its window thread, and no code of the plugin there.
+- **Decision:** no change here. A red Linux job may be this fault only when the stack shows that sign; without a stack it counts as ours until a run under a debugger says otherwise.
+
+## D-546 Four details of the equivalence metric (P4-ENG-002, completes D-472)
+- **Decision:** the 60 dB floor, the loudest frame and the active frames are taken over both signals, not over the reference alone; bins at the floor on both sides are left out of the mean; frames are centred, with zeros outside the signal; NaN or a length mismatch fails.
+- **Why:** the measure is then symmetric and sees sound the live path adds where the reference is silent, and empty bins do not dilute a difference. Fixed before any reading of live against reference.
+
+## D-548 Planted defects are also read against live itself (P4-ENG-002 row 9)
+- **Decision:** each defect must read above the cap against the reference, and above the stop rule (0.8 dB) against the live render without it. In the gate the two smallest must be above the frozen value by themselves.
+- **Why:** at F1 four bundled presets are over the cap with nothing planted, so the first check alone proves nothing there. Smallest reading by itself: bus drive +1 dB on `frenchcore_01`, 0.91 dB.
+
+## D-549 The subsonic stage on both heard signals (P4-ENG-002, corrects D-473)
+- **Decision:** at point H both sides pass the renderer's subsonic stage before the distance is taken. The level difference and the limiter stay as heard.
+- **Why:** the Hann window leaks content below 20 Hz into the lowest bins, so the band edge did not leave it out as D-473 meant. Corrected before any freeze.
+- **What moved:** the tail region only. `gabber_01` 1.21 to 0.54, drafts Raw 3.16 to 2.58 and Uptempo 1.71 to 1.49, `raw_01` 0.30 to 0.36, `uptempo_01` 0.60 to 0.65. Every planted defect still reads above its limit.
+
+## D-550 The onset is fixed in the reference, later, as its own feature (P4-ENG-002)
+- **Decision:** the reference keeps its FIR and gets an allpass with the phase of the live filter, and a stage after the bus clipper that matches live (D-356). Own contract; it starts when the bundled presets are final, together with the diagnosis of the two Frenchcore presets. Until then the gate stays on `feat/live-equivalence`.
+- **Rejected:** the live IIR filter in the reference (breaks the -80 dBFS rule), a wider onset limit (hides a real difference). **Not pursued:** the linear-phase FIR live (about 49 samples of latency).
+- **Untested:** that the allpass keeps the aliasing figures, and the noise floor D-356 is there for. Readings in BLOCKERS P4-ENG-002.
+
+## D-547 The gate waits on its branch, the metric can merge (P4-ENG-002)
+- **Decision:** what passes without frozen values (metric, planted defects, loader of the section, label) is a commit of its own for main. The gate and the calibration run (`test_equivalence.cpp`, `test_equivalence_freeze.py`) stay on `feat/live-equivalence`, red, until the presets are final and the values are frozen. Nothing is skipped or marked as an expected failure.
+- **Not frozen:** the stop rule of the contract is met (BLOCKERS P4-ENG-002), and the preset set will change (D-458).
 
 ## D-470 Hit and miss rules of the render cache (P4-CCH-003)
 - **Decision:** one key per note-on with the quality word `Reference`; an entry is the reference product without playback gain; a hit plays it times the gain, delayed by the engine latency, and is limited again only above unity gain; a miss plays live and posts one job to a newest-wins mailbox; a kick keeps the state of its note-on. The level difference of a limited kick below velocity 127 is settled by D-452. Revert: null executor.
