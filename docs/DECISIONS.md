@@ -3005,3 +3005,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - `km_plugin_probe --controls` runs the control checks alone, for ASan and TSan builds. By hand only: no CI job builds the plugin with those two.
 - `km_automation_host` does not count `mmap`, aligned allocations, other kinds of locks or other system calls. The reviewer traced the audio threads once with strace: none but their own start, end and pauses.
 - Two hands on one parameter (a knob dragged while the number in its row is confirmed, or a preset loaded during a drag) nest their gestures at the host, as with JUCE's attachments.
+
+## D-583 A note given up during a load is silenced (P5-PRE-001, P5-PLG-004)
+- **Defect:** three things at once made a kick play the new preset's host values on the old preset's internal values and macros: a preset load whose thread the system stopped between its two halves, a `reset()` from another host thread, and a note whose first start that `reset()` turned away. `PresetLoader` tried the other values, found no complete state, counted the note in `unresolvedNotes()`, and left the last try sounding. The header promised "lost, never mixed".
+- **Seen as:** `lostButHeard` in the case "a reset() on a third thread loses a note at most". TSan, 16 copies on 4 cores: 6 of 300 runs on main, 8 of 300 on the branch of PR 102. Release on main: 0 of 600.
+- **Decision:** the loader resets the engine when it gives a note up. The other `reset()` has ended every earlier kick by then, so nothing else is cut. That kick is missing, as any kick that meets a `reset()`.
+- **Test:** "a note that a reset() costs its state during a load is silent, not half a preset" stops a load halfway (`HalfLoad`, a friend; `load()` is split in two for it, its order unchanged) and aims one `reset()` at each block. Without the fix it failed in 12 of 12 runs.
+
+## D-584 The reset() case loads on until enough notes were heard
+- On a crowded machine 400 loads could end before 100 notes survived (6 of 600 TSan runs, "100 > 100" the nearest). The case now goes on loading, at most 20000 times. Its limits are unchanged.

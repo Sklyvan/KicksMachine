@@ -32,6 +32,14 @@ bool PresetLoader::load(const EngineSnapshot& snapshot, const float* hostValuesN
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
     }
+    announce(snapshot, hostValuesNow); // first: whoever finds the snapshot in the engine finds this too
+    engine_.publish(snapshot);
+    published_.store(lastLoad_.generation, std::memory_order_seq_cst);
+    loading_.store(false, std::memory_order_seq_cst);
+    return true;
+}
+
+void PresetLoader::announce(const EngineSnapshot& snapshot, const float* hostValuesNow) {
     Loads& loads = loads_.writeBuffer();
     loads.previous = lastLoad_;
     ++lastLoad_.generation;
@@ -39,11 +47,7 @@ bool PresetLoader::load(const EngineSnapshot& snapshot, const float* hostValuesN
     lastLoad_.macros = snapshot.macros;
     std::copy_n(hostValuesNow, hostCount_, lastLoad_.hostBefore.begin());
     loads.newest = lastLoad_;
-    loads_.publish(); // first: whoever finds the snapshot in the engine finds this too
-    engine_.publish(snapshot);
-    published_.store(lastLoad_.generation, std::memory_order_seq_cst);
-    loading_.store(false, std::memory_order_seq_cst);
-    return true;
+    loads_.publish();
 }
 
 void PresetLoader::hostValuesWritten() noexcept {
@@ -108,7 +112,10 @@ void PresetLoader::startNotes(float* at, const float* hostValues, double bpm, co
             return;
         }
     }
+    // A reset() turned a start away, and the last start that got through may be the new host values on the
+    // old snapshot (D-583). That reset() has ended every kick before this note, so only this one is dropped.
     ++unresolved_;
+    engine_.reset();
 }
 
 void PresetLoader::processDuringLoad(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
