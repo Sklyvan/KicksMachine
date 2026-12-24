@@ -1,6 +1,7 @@
 #include "engine/KickEngine.h"
 
 #include "dsp/Denormals.h"
+#include "engine/AudioThreadGuard.h"
 #include "engine/HostParams.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
@@ -449,6 +450,7 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
 
 void KickEngine::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                               const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+    KM_AUDIO_SCOPE;
     if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
         std::fill_n(mono, numSamples, 0.0f);
         return;

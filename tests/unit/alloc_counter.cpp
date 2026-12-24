@@ -1,6 +1,7 @@
 // Replaces the global operator new/delete of the test binary to count allocations made on threads
 // marked as audio threads (tests/AllocCounter.h). Behaviour is otherwise plain malloc/free, and
 // _aligned_malloc / aligned_alloc for the std::align_val_t overloads.
+// With KM_ALLOC_GUARD an allocation or a free inside KickEngine::processBlock() aborts as well (P4-CI-001).
 // Compiled out under every sanitizer that intercepts allocation itself: AddressSanitizer and
 // ThreadSanitizer define operator new/delete in their runtimes (duplicate symbols at link time),
 // and RealtimeSanitizer (KM_RTSAN, cmake/CompilerOptions.cmake) intercepts new/malloc so the
@@ -43,8 +44,34 @@ long liveLargeBlocks() noexcept { return 0; }
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
+#if defined(KM_ALLOC_GUARD)
+#include "engine/AudioThreadGuard.h"
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#endif
 
 namespace {
+#if defined(KM_ALLOC_GUARD)
+/// The abort mode (P4-CI-001, D-477): inside KickEngine::processBlock() nothing may allocate or free.
+template <std::size_t N> void guard(const char (&message)[N]) noexcept {
+    if (!km::engine::allocguard::onAudioThread()) return;
+#if defined(_WIN32)
+    (void)_write(2, message, static_cast<unsigned>(N - 1));
+#else
+    [[maybe_unused]] const auto written = ::write(2, message, N - 1);
+#endif
+    std::abort();
+}
+void guardAlloc() noexcept { guard("audio-thread allocation\n"); }
+void guardFree() noexcept { guard("audio-thread free\n"); }
+#else
+void guardAlloc() noexcept {}
+void guardFree() noexcept {}
+#endif
+
 thread_local bool tAudio = false;
 std::atomic<long> gAudioAllocs{0};
 std::atomic<long> gAudioFrees{0};
@@ -103,12 +130,14 @@ void untrack(const void* p) noexcept {
 }
 
 void* countedAlloc(std::size_t n) {
+    guardAlloc();
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
     if (refused(n)) return nullptr;
     return track(poison(std::malloc(n == 0 ? 1 : n), n), n);
 }
 
 void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
+    guardAlloc();
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
     const auto a = static_cast<std::size_t>(al);
     if (n == 0) n = 1;
@@ -122,6 +151,7 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
 }
 
 void countFree(const void* p) noexcept {
+    if (p) guardFree();
     if (p && tAudio) gAudioFrees.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -171,6 +201,33 @@ long liveLargeBlocks() noexcept {
     return live;
 }
 } // namespace km::test
+
+#if defined(KM_ALLOC_GUARD) && defined(__GLIBC__)
+// The C allocator too, on glibc: it exports its own under these names. Not counted, only guarded.
+extern "C" {
+void* __libc_malloc(std::size_t);
+void* __libc_calloc(std::size_t, std::size_t);
+void* __libc_realloc(void*, std::size_t);
+void __libc_free(void*);
+
+void* malloc(std::size_t n) noexcept {
+    guardAlloc();
+    return __libc_malloc(n);
+}
+void* calloc(std::size_t count, std::size_t n) noexcept {
+    guardAlloc();
+    return __libc_calloc(count, n);
+}
+void* realloc(void* p, std::size_t n) noexcept {
+    guardAlloc();
+    return __libc_realloc(p, n);
+}
+void free(void* p) noexcept {
+    if (p) guardFree();
+    __libc_free(p);
+}
+}
+#endif
 
 void* operator new(std::size_t n) {
     if (void* p = countedAlloc(n)) return p;
