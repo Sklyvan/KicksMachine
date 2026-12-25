@@ -55,7 +55,7 @@ A dead end, measured offline on seven presets at note 33: a limiter on left and 
 |---|---|
 | "exact list of keyed parameters that are not audible" (`test_cache_key.cpp`) | the five entries of `widener.*` and `monoBelow.*` leave the list, because they leave the key. Row 10 has the control |
 | schema version cases (`test_param_schema_freeze.cpp`, `test_next_schema.cpp`) | the present version is 3 and "the next one" 4. The v1 and v2 snapshots stay as they are and are still checked |
-| planted faults of `test_check_audio_callgraph.py` | the source text they replace names the output `out`, not `mono`. The same faults are planted |
+| planted faults of `test_check_audio_callgraph.py` | the source text they replace names the output `out`, not `mono`, and `outputOf(buffer)` in the plugin. The same faults are planted |
 | "the macro knobs are inside the 208" (`test_engine_macros.cpp`) | the exact number of host parameters is 209 now, in the name as well |
 | "current registry passes every frozen snapshot" | `param_schema_v3.json` (written by the evaluator) joins the list, and must be exactly what this build exports |
 | `plugin/presets/*.json` (no test, but a test wants them exactly as the engine saves them) | version 3 and `"widener.freq": 4000`, nothing else; a new case takes both out again and wants the same values |
