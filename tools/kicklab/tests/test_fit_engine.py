@@ -116,3 +116,131 @@ def test_a_stereo_render_has_the_width_and_the_mono_kick() -> None:
     np.testing.assert_allclose(on.mean(axis=1), mono, atol=2e-6)
     side, less = (np.sqrt(np.mean((x[:, 0] - x[:, 1]) ** 2)) for x in (on, high))
     assert side > 1.5 * less > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "note", "dc"),
+    [("heavy_drive_chain", 36, 0.007259), ("reverb_fdn_long", 29, 0.005956), ("asym_diode_dc", 29, 0.02877)],
+)
+def test_live_dc_reads_the_same_as_in_the_engines_own_tests(name: str, note: int, dc: float) -> None:
+    """The figures of ``kLeftOut`` in tests/unit/test_level_lanes.cpp."""
+    preset = REPO_ROOT / "tests" / "fixtures" / "presets" / f"{name}.json"
+    values = json.loads(preset.read_text(encoding="utf-8"))["params"]
+    with engine.Engine(note=60) as eng:
+        assert eng.live_dc(values, (note,))[0] * engine.DC_LIMIT == pytest.approx(dc, rel=0.01)
+        assert len(eng.live_dc(values)) == len(engine.PLAY_NOTES)
+
+
+def test_the_live_dc_of_the_pool_is_that_of_one_engine() -> None:
+    values = [c.values({}) for c in constructions.build_all()[:3]]
+    reference = np.sin(np.arange(20000) * 0.007)
+    with run.Pool(reference, 31, 160.0, 2, 31.0) as pool, engine.Engine(note=31) as eng:
+        dc = [[share for share, _ in rows] for rows in pool.live(values, (0, 9))]
+        assert dc == [eng.live_dc(v, (24, 33)) for v in values]
+        assert [share for share, _ in pool.live(values[:1])[0]] == eng.live_dc(values[0])
+
+
+# ---- the attack on other notes (D-588), and kicks whose tail is an octave below the played note
+
+
+def _planted_punches() -> tuple[constructions.Construction, constructions.Construction]:
+    """One kick twice: its filters stand still, and its punch follows the key or does not.
+
+    Both are the same at note 34, so a fit that hears only that note cannot tell them apart.
+    """
+    base = next(c for c in constructions.build_all() if c.name == "layers_split").values({})
+    base.update({"tok.enabled": False, "noise.enabled": False, "punch.pitchStart": 24.0, "eq01.q": 4.0})
+    base.update({"eq01.gain": 15.0, "punch.fixedNote": 34, "tail.ampAttack": 100.0})
+    base.pop("busClip.drive")
+    free = [space.Param("busClip.drive", 0, 24, 3, "dist")]
+    follows, stays = (
+        constructions.Construction(name, {**base, "punch.keyTrack": track}, free)
+        for name, track in (("follows", 1.0), ("stays", 0.0))
+    )
+    return follows, stays
+
+
+def test_a_punch_that_changes_with_the_key_is_seen_on_the_other_notes_only() -> None:
+    follows, stays = _planted_punches()
+    with engine.Engine(note=34) as eng:
+        a, b = eng.render([follows.values({}), stays.values({})])
+        np.testing.assert_array_equal(a, b)
+        loss = ReferenceLoss(a, 34)
+        at_home, far = ([loss.attack(x) for x in eng.live(c.values({}), (34, 44))] for c in (follows, stays))
+    assert max(at_home[0], far[0]) < 0.5
+    assert at_home[1] > 2.0
+    assert far[1] < 0.5 * at_home[1]
+
+
+def test_the_punch_that_holds_on_every_note_wins() -> None:
+    follows, stays = _planted_punches()
+    with engine.Engine(note=34) as eng:
+        reference = eng.render([follows.values({})])[0]
+    budget = search.Budget(race=0, polish=0, swap=0, finalists=2, repair=0)
+    with run.Pool(reference, 34, 160.0, 2, 34.0) as pool:
+        deaf = search.fit(pool, [follows, stays], budget=budget)
+        fit = search.fit(pool, [follows, stays], budget=budget, live=pool.live)
+    assert deaf.construction == "follows"
+    assert fit.construction == "stays"
+    assert fit.attack["stays"] < fit.attack["follows"]
+
+
+def test_a_tail_an_octave_lower_is_the_same_kick_played_an_octave_higher() -> None:
+    built = constructions.build_all()
+    with engine.Engine(note=26) as low, engine.Engine(note=38) as high:
+        a = low.render([c.values({}) for c in built])
+        b = high.render([constructions.shift_octave(c, -1).values({}) for c in built])
+        plain = high.render([c.values({}) for c in built])
+    for c, x, y, z in zip(built, a, b, plain, strict=True):
+        loss = ReferenceLoss(x, 26)  # not zero: the engine repitches from another base, 0.001 to 1.3
+        assert loss(y) < 0.3 * loss(z), c.name
+
+
+def test_the_second_crunch_follows_the_key() -> None:
+    crunch = next(c for c in constructions.build_all() if c.name == "zaag_two_crunches").values({})
+    crunch.update({f"{x}.enabled": False for x in ("punch", "tail", "rumble", "tok", "noise")})
+    for note in (28, 40):
+        with engine.Engine(note=note) as eng:
+            x = eng.render([crunch])[0][12000:18000]
+        size = 1 << 17
+        mag = np.abs(np.fft.rfft(x * np.hanning(len(x)), size))
+        edge = int(np.argmax(mag > 0.3 * mag.max()))  # of the lowest strong partial
+        top = edge + int(np.argmax(mag[edge : edge + 60]))
+        assert top * SR / size == pytest.approx(2 * 440 * 2 ** ((note - 69) / 12), rel=0.03)
+
+
+def test_the_pool_reads_the_notes_the_preset_is_made_for() -> None:
+    values = constructions.build_all()[0].values({})
+    reference = np.sin(np.arange(20000) * 0.007)
+    with run.Pool(reference, 38, 160.0, 1, 26.0, (38, 42, 46)) as pool, engine.Engine(note=38) as eng:
+        rows = pool.live([values])[0]
+        assert [dc for dc, _ in rows] == eng.live_dc(values, (38, 42, 46))
+        loss = ReferenceLoss(reference, 26.0)
+        assert [a for _, a in rows] == [loss.attack(x) for x in eng.live(values, (38, 42, 46))]
+        assert pool.live([values], (2,))[0] == rows[2:]
+
+
+NO_SEARCH = search.Budget(race=0, polish=0, swap=0, finalists=1, lanes=0, repair=0)
+
+
+@pytest.mark.parametrize(("notes", "range_"), [(None, [36, 59]), ((38, 42, 46), [38, 46])])
+def test_a_fit_with_a_lower_tail_plays_an_octave_higher(notes, range_: list[int]) -> None:
+    built = constructions.build_all()[0]
+    with engine.Engine(note=26, bpm=200.0) as eng:
+        reference = eng.render([built.values({})])[0]
+    options = {"bpm": 200.0, "budget": NO_SEARCH, "only": [built.name], "workers": 1}
+    fit, report, _, _ = run.fit_signal(reference, tail_octave=-1, play_notes=notes, **options)
+    assert (report["note"], report["tail_note"], report["play_notes"]) == (38, 26, range_)
+    assert fit.values["tail.octave"] == -1
+    assert report["loss"] < 0.5
+    assert range_[0] <= report["live_dc"]["worst_note"] <= range_[1]
+    with pytest.raises(ValueError, match="no MIDI note"):
+        run.fit_signal(reference, tail_octave=3, **options)
+
+
+def test_a_bundled_preset_with_a_low_tail_is_compared_at_its_own_octave() -> None:
+    doc = json.loads((REPO_ROOT / "plugin" / "presets" / "uptempo_01.json").read_text(encoding="utf-8"))
+    assert doc["params"]["tail.octave"] == -1
+    with engine.Engine(note=38, bpm=200.0) as eng:
+        x = eng.render([doc["params"]], [doc["macros"]])[0]
+    assert run.bundled_losses(x, 26, 200.0, 26.0)["uptempo_01"] < 0.01

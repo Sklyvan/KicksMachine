@@ -72,6 +72,7 @@ class Construction:
     fixed: dict[str, object]
     params: list[Param]
     lane_targets: tuple[str, ...] = ()  # shapers whose output gain gets a lane, the crunch's last one first
+    octave: int = 0  # the lowest octave of the tail that the search tries
     ordered: tuple[tuple[str, ...], ...] = ()  # keys whose values are sorted: the times of a lane
 
     def values(self, moved: dict[str, float]) -> dict[str, object]:
@@ -233,6 +234,14 @@ def _punch(b: _Builder) -> None:
     )
 
 
+def shift_octave(c: Construction, octave: int) -> Construction:
+    """The construction with every layer that follows the key moved by whole octaves (Uptempo: -1)."""
+    keys = [f"{x}.octave" for x in ("punch", "tail", "rumble")]
+    keys += ["tick.octave"] if c.fixed.get("tick.keyTrack") else []
+    fixed = {**c.fixed, **{k: int(c.fixed.get(k, 0)) + octave for k in keys}}
+    return replace(c, fixed=fixed, octave=c.octave + octave)
+
+
 LANE_DEPTH = -0.6  # of the 36 dB range of an output gain: 21.6 dB down at most
 
 
@@ -329,7 +338,7 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
         b.bell("punch", 1, 700, 5)
         if octave_up:
             b.layer("tick", wave, drift=True, level=-6, **crunch, **flat)
-            b.fixed["tick.octave"] = 1
+            b.fixed.update({"tick.octave": 1, "tick.keyTrack": 1.0})  # a tick stays on one note by default
             b.bell("tick", 0, 200, 0, 0.7, "lowCut")
             b.chain("tick", ["hard"], [12])
             b.bell("tick", 1, 2000, 4)
@@ -395,4 +404,5 @@ def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset
     if not any(p.group == "click" for p in params):  # so every stage has something to move
         free("master.gain", -1, 1, "click")
     moved = {p.key for p in params}
-    return Construction(name, {k: v for k, v in values.items() if k not in moved}, params)
+    fixed = {k: v for k, v in values.items() if k not in moved}
+    return Construction(name, fixed, params, octave=min(0, int(values["tail.octave"])))
