@@ -964,9 +964,11 @@ TEST_CASE("a note that a reset() costs its state during a load is silent, not ha
             h.values[heard] = value;
             whole.push_back(windowAt(h.render(kCell + latency, {noteOn(0)}), 0, latency));
         }
-    KickEngine engine;
+    const auto enginePtr = std::make_unique<KickEngine>(); // too large for the 1 MB stack of Windows
+    KickEngine& engine = *enginePtr;
     REQUIRE(engine.prepare(48000.0, 2 * kCell));
-    PresetLoader loader(engine);
+    const auto loaderPtr = std::make_unique<PresetLoader>(engine);
+    PresetLoader& loader = *loaderPtr;
     std::vector<float> host = plans[0].hostValues, out(2 * kCell);
     REQUIRE(loader.load(plans[0].snapshot, host.data()));
     loader.hostValuesWritten();
