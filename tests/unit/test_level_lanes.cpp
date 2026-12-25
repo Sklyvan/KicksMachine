@@ -1591,7 +1591,7 @@ struct MacroDcPin {
 };
 constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
     {"zaag_03", 48000.0, 38, {0.424f, 1.000f, 0.000f, 0.174f}}, // 6.81
-    {"zaag_02", 48000.0, 37, {0.176f, 1.000f, 0.350f, 0.272f}}, // 7.50
+    {"zaag_02", 48000.0, 37, {0.530f, 1.000f, 0.347f, 0.270f}}, // 7.60
     {"zaag_03", 44100.0, 38, {0.180f, 1.000f, 0.000f, 0.067f}}, // 6.46
     {"zaag_02", 44100.0, 37, {0.002f, 1.000f, 0.320f, 0.266f}}, // 7.93
     {"zaag_03", 96000.0, 38, {0.212f, 1.000f, 0.000f, 0.070f}}, // 7.34
@@ -1601,7 +1601,8 @@ constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
 }};
 
 /// One preset, one rate: the corners and 24 fixed positions in between on every note, then Length in 40 steps on the notes
-/// that read highest. Length moves the point in the cycle where the layers stop, so the reading jumps within 1 ms of hold.
+/// that read highest. This does not catch every spike of a wider range: after a change of a range, search again (D-600).
+/// Length moves the point in the cycle where the layers stop, so the reading jumps within 1 ms of hold.
 void checkMacroPositions(const char* name, double sr) {
     const CorpusEntry& e = fourKnobPreset(name);
     MacroDcWorst worst;
@@ -1616,8 +1617,13 @@ void checkMacroPositions(const char* name, double sr) {
     }
     for (const float sub : {0.0f, 0.3f, 1.0f})
         for (int i = 0; i <= 40; ++i) checkMacroDc(e, sr, {0.5f, 1.0f, sub, static_cast<float>(i) / 40.0f}, {24, 25, 37, 38, 45}, worst);
-    for (const MacroDcPin& pin : kMacroDcPins)
-        if (std::string_view(name) == pin.name && sr == pin.sr) checkMacroDc(e, sr, pin.at, {pin.note}, worst);
+    int pins = 0;
+    for (const MacroDcPin& pin : kMacroDcPins) {
+        if (std::string_view(name) != pin.name || sr != pin.sr) continue;
+        checkMacroDc(e, sr, pin.at, {pin.note}, worst);
+        ++pins;
+    }
+    CHECK(pins == 1);
     printMacroDc(e, sr, worst);
 }
 

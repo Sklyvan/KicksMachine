@@ -3229,9 +3229,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 | Preset | 44.1 kHz | 48 kHz | 88.2 kHz | 96 kHz | 176.4 kHz | 192 kHz |
 |---|---|---|---|---|---|---|
-| Zaag 02 | 7.9 | 7.5 | 7.6 | 7.8 | 8.1 | 7.9 |
+| Zaag 02 | 7.9 | 7.6 | 7.6 | 7.8 | 8.1 | 7.9 |
 | Zaag 03 | 6.5 | 6.8 | 7.1 | 7.3 | 7.8 | 7.6 |
 
 - **How:** Length in 100 steps with Crunch and Sub at 0, 0.5 and 1 and a random Punch, then 96 climbs of 50 steps from the highest, at most four a note. 176.4 and 192 kHz had a lighter search: corners, 20 random positions, 24 climbs of 20 steps. The same kind of search with finer steps finds the violations of the first version on notes 24 and 25.
-- **It is a search, not a proof.** Another position can read more.
+- **It is a search, not a proof.** Another position can read more. The evaluator's own search (47,548 renders) found nothing over 8.14.
+- **After a change of a macro range the search has to be repeated.** The tests check a sample: with the first ranges of A two of the three slow cases tried still passed.
 - **Test:** a cap of 9.0 times. Fast: the corners at 48 kHz on every third note, and a control: the first ranges go over the cap. Slow, per preset at 44.1, 48, 88.2 and 96 kHz: corners and 24 positions in between on every note, Length in 40 steps on five notes, and the worst position found.
