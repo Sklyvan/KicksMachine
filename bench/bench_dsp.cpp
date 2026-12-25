@@ -20,6 +20,7 @@
 #include "dsp/Repitch.h"
 #include "dsp/Reprocess.h"
 #include "dsp/Shapers.h"
+#include "dsp/StereoWidth.h"
 #include "dsp/TruePeak.h"
 #include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
@@ -2769,6 +2770,27 @@ static void BM_TruePeakLimiterStage2Active(benchmark::State& state) {
     state.counters["gr_db"] = lim.maxGainReductionDb();
 }
 BENCHMARK(BM_TruePeakLimiterStage2Active)->Iterations(3);
+
+// The width stage behind the mono limiter, blocks of 128 of the loud kick, 48 kHz. Arg: width in percent; 100
+// is off and only copies. Budget with the width on: 4 us p99 on the reference machine (contract stereo-width).
+static void BM_StereoWidth(benchmark::State& state) {
+    constexpr std::size_t kBlock = 128, kLookahead = 39;
+    km::dsp::StereoWidth width;
+    width.prepare(48000.0, static_cast<int>(kLookahead), 0.98855f);
+    width.begin({static_cast<float>(state.range(0)) / 100.0f, 900.0f, 100.0f});
+    const auto in = limiterBenchInput(24000, 48000.0, 0.0);
+    std::vector<float> l(kBlock), r(kBlock);
+    std::size_t pos = 0;
+    for (auto _ : state) {
+        width.process(in.data() + pos + kLookahead, in.data() + pos, l.data(), r.data(), kBlock);
+        benchmark::DoNotOptimize(l.data());
+        benchmark::DoNotOptimize(r.data());
+        benchmark::ClobberMemory();
+        pos = pos + 2 * kBlock + kLookahead > in.size() ? 0 : pos + kBlock;
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
+}
+BENCHMARK(BM_StereoWidth)->Arg(100)->Arg(200);
 
 // The 4x true-peak meter alone (what other features' tests and the UI meter use), mono, blocks of 128.
 static void BM_TruePeakMeter(benchmark::State& state) {
