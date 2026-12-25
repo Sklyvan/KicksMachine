@@ -70,6 +70,7 @@ public:
     [[nodiscard]] std::uint64_t unresolvedNotes() const noexcept { return unresolved_; }
 
 private:
+    friend struct HalfLoad; ///< test_preset_load_atomic.cpp: stops a load between its two halves
     using HostArray = std::array<float, kMaxAutomatable>;
 
     /// The part of a load that decides the sound.
@@ -84,6 +85,8 @@ private:
         State previous, newest;
     };
 
+    /// The first half of load(): the audio thread can read the new state, the engine has no snapshot of it yet.
+    void announce(const EngineSnapshot& snapshot, const float* hostValuesNow);
     /// Host values for a load that is not held yet, as from its first block.
     void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;
     void hold(const State& state) noexcept KM_REALTIME;
