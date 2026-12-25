@@ -3082,3 +3082,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not fixed:** by the comment in `KickVoice.cpp` a filter after the clipper would lift the output by up to 2 times; not measured here. Whether the DC is accepted is open.
 - **Tests:** bundled presets at 26 and 38 in the fast suite, all kicks at every note under the slow label, and a case for the cause. The cases of D-576 and D-577 stay as they were.
 - D-579 is used by the fitter, so this is the first number of the next block.
+
+## D-586 Live DC of the level lanes accepted for now (Joan, 2026-12-25)
+- **Joan's decision** (2026-12-25, 11:34 UTC, in the orchestrator session): "yes to 2 and 3". Question 2 asked to merge the lanes (PR 102) although they shift the live sound off its center line: up to 0.36 percent on the bundled presets with a lane added (`raw_01` at 28), limit 0.1 percent, and 2.4 percent in an extreme test case (`heavy_drive_chain`).
+- **For completeness, not in the question:** the highest reading in BLOCKERS with a lane is 2.64 percent, in the fixture `effects_all_on` at 36, which reads 1.25 without one.
+- **Promised with it:** every preset with lanes is measured before it goes into the plugin, and Joan gets its live version to listen to.
+- **Extends D-453,** which covered kicks without moving lanes only. Kicks without lanes and stored renders do not change. No limit changes; the note in BLOCKERS stays open.
+- **Question 3 of the same answer:** P4-CI-001, P5-PLG-009, P5-PLG-003 and P5-DOC-001 may be marked as passed and merged.
