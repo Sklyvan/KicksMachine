@@ -7,7 +7,7 @@ the distortion types and waveforms of the winner are swapped one at a time.
 Level lanes come in after the polish, from no effect and with a small step. The race cannot see what they
 would give, so the best construction that can take them is polished as well, wherever it ended.
 
-Live DC is a gate (D-586). The loss hears one note of the stored render, where the renderer has removed the
+Live DC is a gate (D-587). The loss hears one note of the stored render, where the renderer has removed the
 DC, so each finalist is also read live over the notes it is played at. One over the limit is repaired: the
 search goes on with a penalty at its worst notes. A kick inside the limit wins against every one outside it.
 """
@@ -29,6 +29,7 @@ AddLanes = Callable[[Construction], Construction]
 LiveDc = Callable[[list[dict], tuple[int, ...] | None], list[list[float]]]
 DC_WEIGHTS = (0.3, 1.0, 3.0)  # loss per dB of live DC over DC_AIM, per round of the repair
 DC_AIM = 0.7  # share of the limit the repair aims at: other notes read higher than the ones it hears
+DC_STEP = 0.02  # small: larger first steps lose the fit (D-587)
 DC_NOTES = 3  # worst notes each round adds to the penalty: they move, so earlier ones stay in
 
 # group of parameters, focus of the loss, share of the race budget
@@ -45,7 +46,7 @@ class Budget:
     swap: int = 600  # per promising swap, 0 for none
     finalists: int = 2
     lanes: int = 3000  # per finalist that can take level lanes
-    repair: int = 1500  # per round, for a kick over the live DC limit; each costs a few live renders more
+    repair: int = 5000  # per round, for a kick over the live DC limit; each costs a few live renders more
 
 
 @dataclass
@@ -167,18 +168,21 @@ def _penalty(dc: list[float], weight: float = DC_WEIGHTS[0]) -> float:
     return weight * 20 * float(np.log10(max(1.0, min(max(dc), 1e6) / DC_AIM)))
 
 
-def _repair(search: _Search, state: _State, live_dc: LiveDc, budget: int) -> None:
-    """Bring the state under the live DC limit at every note, if the search can; sets ``state.dc``."""
+def _repair(search: _Search, state: _State, live_dc: LiveDc, budget: int, beat: float) -> None:
+    """Bring the state under the live DC limit at every note, if the search can; sets ``state.dc``.
+
+    Only while its loss is below ``beat``, that of a kick inside the limit: it could not win any more.
+    """
     heard: list[int] = []
     for weight in (*DC_WEIGHTS, None):
         shares = live_dc([state.values()], None)[0]
         search.renders += len(shares)
         state.dc = max(shares)
-        if state.dc <= 1.0 or weight is None or budget <= 0:
+        if state.dc <= 1.0 or weight is None or budget <= 0 or state.loss >= beat:
             return
         heard += [int(i) for i in np.argsort(shares)[::-1] if i not in heard][:DC_NOTES]
         penalty = (live_dc, tuple(heard), weight)
-        search.minimise(state, state.construction.params, "all", 0.05, budget, penalty)
+        search.minimise(state, state.construction.params, "all", DC_STEP, budget, penalty)
 
 
 def _rank(state: _State) -> tuple[bool, float]:
@@ -222,9 +226,10 @@ def fit(
         finalists += [s for s in ranked if s.construction.lane_targets][:1]
     polished, lanes, dc = {}, {}, {}
 
-    def gate(state: _State) -> None:
+    def gate(state: _State, rivals: list[_State]) -> None:
         if live_dc:
-            _repair(search, state, live_dc, budget.repair)
+            beat = min((s.loss for s in rivals if s.dc <= 1.0), default=np.inf)
+            _repair(search, state, live_dc, budget.repair, beat)
 
     for i, state in enumerate(finalists):
         search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
@@ -234,8 +239,10 @@ def fit(
             lanes[state.construction.name] = round(laned.loss, 4)
             if laned.loss < state.loss:
                 finalists[i] = laned
-        gate(finalists[i])
-        dc[state.construction.name] = round(finalists[i].dc, 3)
+    finalists.sort(key=lambda s: s.loss)
+    for i, state in enumerate(finalists):
+        gate(state, finalists[:i])
+        dc[state.construction.name] = round(state.dc, 3)
     best_state = min(finalists, key=_rank)
     name = best_state.construction.name
 
@@ -253,7 +260,7 @@ def fit(
             tried = sorted(tried, key=lambda s: s.loss)[:SWAPS_TRIED]
             for state in tried:
                 search.minimise(state, state.construction.params, "all", 0.1, budget.swap)
-                gate(state)
+                gate(state, [best_state])
             winner = min(tried, key=_rank, default=best_state)
             if _rank(winner) >= _rank(best_state):
                 break
@@ -262,7 +269,7 @@ def fit(
         last = _State(best_state.construction, best_state.loss)
         last.moved = dict(best_state.moved)
         search.minimise(last, last.construction.params, "all", 0.05, budget.polish // 2)
-        gate(last)
+        gate(last, [best_state])
         best_state = min(last, best_state, key=_rank)
 
     return Fit(name, best_state.loss, best_state.values(), race, polished, lanes, dc, swaps, search.renders)

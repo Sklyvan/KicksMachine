@@ -400,7 +400,7 @@ def test_lanes_are_tried_also_when_a_construction_without_them_wins_the_race() -
     assert fit.lanes["laned"] < without.loss
 
 
-# ---- live DC (D-586)
+# ---- live DC (D-587)
 
 
 def _dc_of(*rules):
@@ -460,6 +460,38 @@ def test_a_kick_that_cannot_be_repaired_is_returned_with_its_figure() -> None:
     )
     assert fit.dc == {"toy": np.inf}
     assert np.isfinite(fit.loss)
+
+
+def test_the_repair_costs_a_good_fit_little() -> None:
+    """The DC hangs on a value the loss hardly hears: nothing else has to give way."""
+
+    def dc(v: dict) -> list[float]:
+        return [0.5 + 40 * v["e"]] * 24
+
+    toy = _toy()
+    toy.params.append(space.Param("e", 0, 1, 0.05, "body"))
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    without = search.fit(evaluate, [toy], seed=1, budget=replace(DC_BUDGET, race=0))
+    fit = search.fit(evaluate, [toy], seed=1, budget=replace(DC_BUDGET, race=0), live_dc=_dc_of(dc))
+    assert fit.dc["toy"] <= 1.0
+    assert fit.loss < without.loss + 0.1
+
+
+def test_a_kick_that_cannot_win_any_more_is_not_repaired() -> None:
+    good = constructions.Construction("good", HIDDEN, [space.Param("e", 0, 1, 0.5, "body")])
+    asked = []
+
+    def dc(v: dict) -> list[float]:
+        asked.append(v.get("bad", False))
+        return [3.0 if v.get("bad") else 0.5] * 24
+
+    dull = replace(_toy(), name="dull", params=[space.Param("a", 10, 1000, 60, "body")])
+    dull.fixed = {"b": 35.0, "c": 2.0, "d": -40.0, "bad": True}
+    fit = search.fit(
+        _toy_losses(_toy_render(HIDDEN)), [dull, good], seed=1, budget=DC_BUDGET, live_dc=_dc_of(dc)
+    )
+    assert fit.construction == "good"
+    assert asked.count(True) == 1  # read once, for the report
 
 
 def test_live_dc_inside_the_limit_changes_nothing() -> None:
