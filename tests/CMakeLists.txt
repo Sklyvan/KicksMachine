@@ -385,6 +385,25 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# Stereo width (docs/contracts/stereo-width.md): its own binary while it is written.
+add_executable(km_width_tests
+    unit/test_stereo_width.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_width_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(km_width_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_width_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_width_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_width_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow"
+    DISCOVERY_MODE PRE_TEST)
+
 # Real-time safety (docs/contracts/P4-CI-001.md, D-477): the host simulator under RTSan and under the
 # allocation guard.
 add_executable(km_rt_tests
