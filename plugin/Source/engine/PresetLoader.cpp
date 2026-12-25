@@ -212,10 +212,10 @@ void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float
 
 void PresetLoader::processBlockOffline(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                                        const MidiEvent* events, std::size_t numEvents) noexcept {
-    // A note can miss once for the state held and once for each load that arrives meanwhile. Only a load
-    // announced before this block can: later ones wait.
+    // A note can miss twice: for the state held, and for the one load that was announced before this block
+    // and arrives meanwhile. Later ones wait. The rest is margin.
     constexpr int kMaxMisses = 4;
-    offline_.store(true, std::memory_order_seq_cst); // before a load can see the block
+    offline_.store(true, std::memory_order_seq_cst); // a load that waits for this block has patience
     startBlock();
     engine_.setOffline(true);
     const std::int64_t last = numSamples > 0 ? static_cast<std::int64_t>(numSamples) - 1 : 0;

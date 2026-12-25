@@ -145,7 +145,7 @@ std::size_t KickEngine::collectNotes(const MidiEvent* events, std::size_t numEve
 }
 
 bool KickEngine::renderMissed() noexcept {
-    if (!gate_.enter()) return false; // prepare() or release() is at work: the note is gone
+    if (!gate_.enter()) return false; // prepare(), release() or a reset() is at work: the note is gone
     const bool stored = prepared_ && renders_.renderMissed();
     if (stored) --cacheMisses_; // the note is started again and hits
     gate_.leave();

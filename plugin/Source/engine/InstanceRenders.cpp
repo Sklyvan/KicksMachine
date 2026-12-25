@@ -40,6 +40,20 @@ CachedRender* InstanceRenders::play(const RenderKey& key) noexcept KM_REALTIME {
     return render;
 }
 
+void InstanceRenders::endPlay(CachedRender* render) noexcept KM_REALTIME {
+    cache_.unpin(render);
+    if (render->pins() > 0) return;
+    const auto place = std::find(oversized_.begin(), oversized_.end(), render);
+    if (place == oversized_.end()) return;
+    for (auto& spent : spent_) {
+        // Only this thread fills a place. None free: it stays in oversized_ until the next offline render.
+        if (spent.load(std::memory_order_relaxed) != nullptr) continue;
+        *place = nullptr;
+        spent.store(render, std::memory_order_release);
+        return;
+    }
+}
+
 bool InstanceRenders::request(const RenderKey& key, const ParamValues& effective, const RenderRequest& request,
                               std::int64_t frames) noexcept KM_REALTIME {
     if (offline_) { // of any length: the caller renders it now
@@ -72,13 +86,18 @@ bool InstanceRenders::renderMissed() noexcept {
     {
         const std::lock_guard lock(rendering_);
         entry = render(missedJob_);
+        if (CachedRender::bytesFor(samples_.size(), 1) > kMaxEntryBytes) { // several times the entry
+            renderer_.reset();
+            std::vector<float>().swap(samples_);
+        }
     }
     if (entry == nullptr) return false;
     RetiredList out;
     const auto result = cache_.insert(entry, out);
     if (result == RenderCache::InsertResult::TooLarge || result == RenderCache::InsertResult::NoRoom) {
         out.popFront(); // the new entry, the only one there
-        // The note that waits for this one holds a player, so at most two others are in use.
+        // The note that waits for this one holds a player, so at most two others are in use and a place is
+        // free. The branch below is for an engine that breaks that rule.
         const auto place = std::find(oversized_.begin(), oversized_.end(), nullptr);
         if (place == oversized_.end()) {
             CachedRender::destroy(entry);
@@ -90,7 +109,12 @@ bool InstanceRenders::renderMissed() noexcept {
     return true;
 }
 
+void InstanceRenders::freeSpent() noexcept {
+    for (auto& spent : spent_) CachedRender::destroy(spent.exchange(nullptr, std::memory_order_acquire));
+}
+
 void InstanceRenders::freeOversized() noexcept {
+    freeSpent();
     for (CachedRender*& entry : oversized_) {
         if (entry == nullptr || entry->pins() > 0) continue;
         CachedRender::destroy(entry);
@@ -101,6 +125,7 @@ void InstanceRenders::freeOversized() noexcept {
 // ---- Worker ----
 
 CachedRender* InstanceRenders::renderNext() noexcept {
+    freeSpent();
     if (taken_.load(std::memory_order_acquire) != finished_) return nullptr; // one render in flight
     settled_.store(started_, std::memory_order_release);
     if (!jobs_.acquire()) return nullptr;

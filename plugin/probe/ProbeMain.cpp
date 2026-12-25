@@ -42,7 +42,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1846,10 +1845,11 @@ int runRtMidi(const juce::String& plant) {
                 processor->setNonRealtime(offline);
                 juce::AudioBuffer<float> block(whole.getArrayOfWritePointers(), 2, n);
                 {
-                    std::optional<km::test::AudioThreadScope> scope;
-                    if (!offline) scope.emplace();
-                    if (b % 500 == 499) processor->processBlockBypassed(block, midi);
-                    else processor->processBlock(block, midi);
+                    const bool bypassed = b % 500 == 499;
+                    if (offline && !bypassed) processor->processBlock(block, midi);
+                    const km::test::AudioThreadScope scope;
+                    if (bypassed) processor->processBlockBypassed(block, midi);
+                    else if (!offline) processor->processBlock(block, midi);
                     if (b % 700 == 699) processor->reset();
                 }
                 const float magnitude = n > 0 ? block.getMagnitude(0, n) : 0.0f;

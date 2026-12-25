@@ -3138,7 +3138,8 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Decision:** while the host says it is not in real time, the block is cut at its notes. A note whose render is not stored is rendered on the calling thread, filed, and started again on the same sample. Of several starts on one sample only the last is heard (P5-PLG-002 row 3), which preset loads use already.
 - **So both modes play through the same marked code.** The offline path adds a render before a note, never another way to play one.
 - **Alternatives refused:** waiting for the background thread (on Windows it runs below normal priority, and a busy wait could starve it when all cores are loaded); a second renderer per instance (23 MB more at 192 kHz: the one there is shared under a mutex the marked code never takes); no allocation at all (a beat-held kick can take 44 s, and memory for that cannot be set aside).
-- **Renders the cache has no room for** are kept beside it until they have played, so no kick length falls back to the live voice. Only running out of memory does, for that one note.
+- **Renders the cache has no room for** are kept beside it while they play, so no kick length falls back to the live voice. Only running out of memory does, for that one note.
+- **Memory afterwards (review round 1):** the first version kept long renders and the renderer's scratch until `release()`, up to 250 MiB in real time after three 44 s kicks. Now the player that ends such a render passes it to the background thread, which frees it, and a render over the size of a job gives its scratch back at once. While an export renders such kicks it does need that much. Without a background thread they wait for the next offline render or `release()`.
 - **A flag that is wrongly true on a live thread:** right sound, but a block with a new state takes as long as its render.
 
 ## D-596 `processBlock` lost its real-time mark; what it does in real time keeps it (P4-CCH-009)

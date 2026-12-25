@@ -604,6 +604,20 @@ void checkLongest(bool retriggers, const std::vector<int>& pitches) {
     CHECK(firstDifference(slice(got, 0, kApart), first) == -1);
     CHECK(p->engine->cacheMisses() == 0);
     CHECK(p->engine->cacheHits() == pitches.size());
+
+    // Back in real time the kicks go on and end. Then only what the cache holds is left, neither the renders
+    // beside it nor the renderer's scratch, and the audio thread has freed nothing itself (BRIEF 9b).
+    p->offline = false;
+    const long freed = audioThreadDeallocations();
+    p->block(512);
+    {
+        const AudioThreadScope audio;
+        p->engine->reset();
+    }
+    p->block(512);
+    CHECK(audioThreadDeallocations() == freed);
+    CHECK_FALSE(p->exec.render()); // the worker's pass
+    if (allocCounterActive()) CHECK(liveLargeBlocks() == (retriggers ? 0 : 1));
     p->engine->release();
     CHECK(liveLargeBlocks() == 0); // nor kept for ever
     trackLargeBlocks(0);
@@ -617,6 +631,17 @@ TEST_CASE("offline: kicks the cache has no room for beside each other are still 
 
 TEST_CASE("offline: a kick larger than the whole cache is still the reference render", "[p4-cch-009][engine][slow]") {
     checkLongest(true, {29, 30});
+}
+
+TEST_CASE("offline: the scratch of a long render is given back at once", "[p4-cch-009][engine]") {
+    // 5.9 MB in the cache; the renderer would keep about four times that for good.
+    const auto p = std::make_unique<Plugin>(192000.0);
+    p->load(shortKick(24.0f, 8.0f));
+    p->offline = true;
+    trackLargeBlocks(InstanceRenders::kMaxEntryBytes);
+    p->block(64, {noteAt(0)});
+    if (allocCounterActive()) CHECK(liveLargeBlocks() == 1);
+    trackLargeBlocks(0);
 }
 
 TEST_CASE("offline: out of memory the note plays live and the next one is right", "[p4-cch-009][engine]") {
