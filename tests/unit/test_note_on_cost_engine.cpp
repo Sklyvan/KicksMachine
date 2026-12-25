@@ -86,6 +86,16 @@ TEST_CASE("every note is filed under the state it plays", "[note-on-cost][engine
     s->note("tempo back");
     s->note("another note", 31);
 
+    s->put("lane1.target", static_cast<float>(pid::layer(pid::Layer::Tail, pid::LayerSlot::Level)));
+    s->put("lane1.enabled", 1.0f);
+    s->note("lane on");
+    s->put("lane1.p2.value", 0.7f);
+    s->note("lane breakpoint");
+    s->put("lane1.depth", -0.5f);
+    s->note("lane depth");
+    s->put("lane1.enabled", 0.0f);
+    s->note("lane off");
+
     const CurvePoint drawn[] = {{-1.0f, -0.5f, 0.0f}, {1.0f, 0.5f, 0.0f}};
     REQUIRE(s->patch.curves.set(0, drawn));
     s->host.load(s->patch);

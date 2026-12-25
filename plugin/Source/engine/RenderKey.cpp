@@ -1,13 +1,17 @@
 #include "engine/RenderKey.h"
 
+#include "engine/RenderKeyMemo.h"
 #include "engine/TempoTime.h"
 #include "engine/Velocity.h"
 
 #include "engine/Curves.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
+#include <type_traits>
 #include <xxhash.h>
 
 namespace km::engine {
@@ -16,12 +20,11 @@ void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, Rende
     makeRenderKey(effective, ctx, out, kDspVersion);
 }
 
-void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out,
-                   std::int64_t dspVersion) noexcept KM_REALTIME {
-    const auto& reg = ParamRegistry::instance();
+namespace {
+
+void putHeader(const ParamValues& effective, const RenderContext& ctx, RenderKey& out, std::int64_t dspVersion) noexcept KM_REALTIME {
     std::uint32_t n = 0;
     auto put = [&](std::int64_t w) { out.data[n++] = w; };
-
     put(dspVersion);
     put(kParamSchemaVersion);
     put(ctx.note);
@@ -30,14 +33,40 @@ void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, Rende
     put(velocityAffectsTimbre(effective) ? velocityBucket(ctx.velocity, effective.getInt(pid::kVelBuckets)) : -1);
     put(usesTempo(effective) ? bpmKeyWord(ctx.bpm) : -1);
     put(static_cast<std::int64_t>(ctx.curvesHash));
-    put(static_cast<std::int64_t>(reg.size()));
-    for (std::size_t i = 0; i < reg.size(); ++i) {
-        const auto& spec = reg[i];
-        if (!spec.keyed) continue;
-        put(quantisedSteps(spec, effective.at(i)));
-    }
+    put(static_cast<std::int64_t>(ParamRegistry::instance().size()));
+}
+
+void putHash(RenderKey& out) noexcept KM_REALTIME {
+    out.hash = XXH3_64bits(out.data.data(), static_cast<std::size_t>(out.words) * sizeof(std::int64_t));
+}
+
+} // namespace
+
+void makeRenderKey(const ParamValues& effective, const RenderContext& ctx, RenderKey& out,
+                   std::int64_t dspVersion) noexcept KM_REALTIME {
+    putHeader(effective, ctx, out, dspVersion);
+    const auto& reg = ParamRegistry::instance();
+    std::uint32_t n = RenderKey::kHeaderWords;
+    for (std::size_t i = 0; i < reg.size(); ++i)
+        if (reg[i].keyed) out.data[n++] = quantisedSteps(reg[i], effective.at(i));
     out.words = n;
-    out.hash = XXH3_64bits(out.data.data(), static_cast<std::size_t>(n) * sizeof(std::int64_t));
+    putHash(out);
+}
+
+void RenderKeyMemo::make(const ParamValues& effective, const RenderContext& context, RenderKey& out) noexcept KM_REALTIME {
+    // Compared as bytes: a NaN that stays is not a change, and -0 for 0 is one that costs a walk.
+    static_assert(std::is_trivially_copyable_v<ParamValues>);
+    if (walks_ != 0 && std::memcmp(&params_, &effective, sizeof params_) == 0) {
+        putHeader(effective, context, key_, kDspVersion);
+        putHash(key_);
+    } else {
+        ++walks_;
+        params_ = effective;
+        makeRenderKey(effective, context, key_);
+    }
+    out.hash = key_.hash;
+    out.words = key_.words;
+    std::copy_n(key_.data.begin(), key_.words, out.data.begin());
 }
 
 std::uint64_t hashCurves(const CurveSet& curves) noexcept KM_REALTIME {

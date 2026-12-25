@@ -19,7 +19,7 @@ using km::dsp::RenderQuality;
 
 namespace {
 
-// Something new in the context of a key (automation lanes, for one) has to be varied in script() below,
+// The level lanes come in as parameters (D-563). Something new in the context of a key has to be varied in script() below,
 // and needs a planted memo that forgets it.
 struct KnownContext {
     int note, velocity;
@@ -84,6 +84,32 @@ std::string script(const Make& make) {
                 c.bpm = bpm;
                 check(std::string(mode) + " at " + std::to_string(bpm), v, c);
             }
+        }
+    }
+    v.setAt(indexOf("tail.lengthMode"), 0.0f);
+    // A lane that acts, then each of its fields and breakpoints alone, there and back.
+    v.setAt(indexOf("lane2.target"), static_cast<float>(pid::layer(pid::Layer::Tail, pid::LayerSlot::Level)));
+    check("lane target", v, c);
+    v.setAt(indexOf("lane2.enabled"), 1.0f);
+    check("lane on", v, c);
+    int fields = 0;
+    for (std::size_t i = 0; i < reg.size(); ++i) {
+        const ParamSpec& s = reg[i];
+        if (s.key.rfind("lane2.", 0) != 0 || s.key == "lane2.enabled") continue;
+        const float old = v.at(i), step = s.type == ParamType::Float ? s.step : 1.0f;
+        v.setAt(i, old + step <= s.max ? old + step : old - step);
+        check(s.key + " of a running lane moved", v, c);
+        v.setAt(i, old);
+        check(s.key + " of a running lane back", v, c);
+        ++fields;
+    }
+    REQUIRE(fields >= 6 + 3 * 3);
+    // A lane in beats is all that makes this kick depend on the tempo.
+    for (const float beats : {1.0f, 0.0f}) {
+        v.setAt(indexOf("lane2.syncMode"), beats);
+        for (const double bpm : {150.0, 174.0, 150.0}) {
+            c.bpm = bpm;
+            check("lane at " + std::to_string(bpm), v, c);
         }
     }
     v.setAt(indexOf("tail.lengthMode"), 1.0f);
@@ -172,6 +198,12 @@ TEST_CASE("a memo that misses a change is caught", "[note-on-cost][cachekey][con
                      }, nothing}});
     cases.push_back({"automatable only", {[&](auto& a, auto& b) {
                          return equalWhere(a, b, [&](std::size_t i) { return reg[i].automatable; });
+                     }, nothing}});
+    cases.push_back({"lanes", {[&](auto& a, auto& b) {
+                         return equalWhere(a, b, [&](std::size_t i) { return reg[i].key.rfind("lane", 0) != 0; });
+                     }, nothing}});
+    cases.push_back({"lane breakpoints", {[&](auto& a, auto& b) {
+                         return equalWhere(a, b, [&](std::size_t i) { return reg[i].key.rfind("lane2.p", 0) != 0; });
                      }, nothing}});
     cases.push_back({"velocity", {equal, [](auto& c, auto& old) { c.velocity = old.velocity; }}});
     cases.push_back({"tempo", {equal, [](auto& c, auto& old) { c.bpm = old.bpm; }}});

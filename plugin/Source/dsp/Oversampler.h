@@ -92,6 +92,12 @@ public:
         for (std::size_t i = 0; i <= n_; ++i) mem_[i] = flushTiny(mem_[i]);
     }
 
+    [[nodiscard]] bool atRest() const noexcept {
+        for (std::size_t i = 0; i <= n_; ++i)
+            if (mem_[i] != 0.0f) return false;
+        return true;
+    }
+
 private:
     std::array<float, kMax> a_{};
     std::array<float, kMax + 1> mem_{};
@@ -103,6 +109,8 @@ public:
     void setCoefs(std::span<const float> coefs) noexcept;
     void reset() noexcept;
     void process(const float* in, std::size_t n, float* out) noexcept;
+    [[nodiscard]] bool atRest() const noexcept { return p0_.atRest() && p1_.atRest(); }
+    void skip(std::size_t n) noexcept { count_ += static_cast<unsigned>(n); }
 private:
     AllpassChain p0_, p1_;
     unsigned count_ = 0; // flush grid (D-078)
@@ -113,6 +121,8 @@ public:
     void setCoefs(std::span<const float> coefs) noexcept;
     void reset() noexcept;
     void process(const float* in, std::size_t n, float* out) noexcept; // in place allowed
+    [[nodiscard]] bool atRest() const noexcept { return prevOdd_ == 0.0f && p0_.atRest() && p1_.atRest(); }
+    void skip(std::size_t n) noexcept { count_ += static_cast<unsigned>(n); }
 private:
     AllpassChain p0_, p1_;
     float prevOdd_ = 0.0f;
@@ -158,6 +168,22 @@ public:
     std::span<float> upsample(const float* in, std::size_t n) noexcept;
     /// Downsamples the buffer returned by the last upsample() into n base-rate samples.
     void downsample(float* out, std::size_t n) noexcept;
+
+    /// Live filters: every state is exactly zero, so zeros in give zeros out and leave it so. The
+    /// reference FIR never says so.
+    [[nodiscard]] bool atRest() const noexcept KM_REALTIME {
+        if (filter_ != OversamplingFilter::LiveIir) return false;
+        for (std::size_t s = 0; s < static_cast<std::size_t>(stages_); ++s)
+            if (!iirUp_[s].atRest() || !iirDown_[s].atRest()) return false;
+        return true;
+    }
+    /// What n base-rate zeros do at rest: only the time of the flush grids moves on.
+    void skip(std::size_t n) noexcept KM_REALTIME {
+        for (std::size_t s = 0; s < static_cast<std::size_t>(stages_); ++s) {
+            iirUp_[s].skip(n << s);
+            iirDown_[s].skip(n << s);
+        }
+    }
 
     int factor() const noexcept { return factor_; }
     OversamplingFilter filter() const noexcept { return filter_; }

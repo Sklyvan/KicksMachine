@@ -177,6 +177,16 @@ public:
     /// first renders itself. Bit-identical to rendering every hit; on by default. Off is for tests
     /// and diagnostics only. Takes effect at the next note-on.
     void setSharedHits(bool on) noexcept { sharedHits_ = on; }
+    /// LayerGraph::setRestSkip() of every core: the same bits either way; on by default. Off is for tests only.
+    void setRestSkip(bool on) noexcept {
+        for (auto& c : cores_) c.graph.setRestSkip(on);
+    }
+    /// LayerGraph::restSkippedSamples() over the cores.
+    [[nodiscard]] std::uint64_t restSkippedSamples() const noexcept {
+        std::uint64_t n = 0;
+        for (const auto& c : cores_) n += c.graph.restSkippedSamples();
+        return n;
+    }
 
     static constexpr int kMaxRetriggers = 8;           ///< retrig.count upper bound
     /// Shared-hit history per core (samples, power of two): a hit replays the first one's render

@@ -653,6 +653,7 @@ struct LayerGraph::Pool {
     std::array<std::vector<float>, kNumSources> alignBuf{};
     std::array<float, kChunk> layerBuf{}, dryBuf{};
     std::array<float, kChunk * 8> hiDry{};
+    std::array<bool, kNumSources> asleep{}; ///< the chain was found at rest and nothing has come in since
     std::uint64_t pos = 0;
     double holdSamples = 0.0;
     double outBound = 0.0;
@@ -709,6 +710,7 @@ void LayerGraph::reset() noexcept KM_REALTIME {
     if (!pool_) return;
     Pool& P = *pool_;
     P.pos = 0;
+    P.asleep.fill(false);
     for (std::size_t r = 0; r < kNumRoutes; ++r) {
         for (std::size_t i = 0; i < P.numOps[r]; ++i) {
             const Op& op = P.ops[r][i];
@@ -1036,6 +1038,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
         clearAlign(A, P.alignBuf[l]);
     }
     P.pos = 0;
+    P.asleep.fill(false);
 }
 
 double LayerGraph::chainLatency(Route r) const noexcept KM_REALTIME {
@@ -1175,6 +1178,69 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
     }
 }
 
+/// The lanes of a group's output gain go on while its chain sleeps: n (at most kChunk) samples, as moveGain()
+/// or the Gain step would take them.
+static void skipGain(LevelLanes* lanes, std::uint8_t group, GroupState& G, std::size_t n) noexcept KM_REALTIME {
+    if (!G.moved) return;
+    std::array<float, LayerGraph::kChunk> f;
+    lanes->factors(pid::shaper(group, pid::ShaperSlot::OutGain), f.data(), n);
+    G.lastFactor = f[n - 1];
+}
+
+bool LayerGraph::routeAtRest(std::size_t r) const noexcept KM_REALTIME {
+    Pool& P = *pool_;
+    if (P.numOps[r] == 0) return false; // nothing to save
+    for (std::size_t i = 0; i < P.numOps[r]; ++i) {
+        const Op& op = P.ops[r][i];
+        switch (op.kind) {
+        case Op::Kind::Gain: break;
+        case Op::Kind::Bell:
+            if (!P.bellBase[op.index].atRest()) return false;
+            break;
+        case Op::Kind::Segment: {
+            const Segment& S = P.segs[op.index];
+            if ((S.band && !P.band[op.index].atRest()) || !P.os[S.tier][op.index].atRest()) return false;
+            for (std::size_t j = S.first; j <= S.last; ++j) {
+                const GraphBlock& b = desc_.blocks[r][j];
+                if (!b.active) continue;
+                if (b.kind == BlockKind::EqBell) {
+                    if (!P.bellHi[S.tier][b.index].atRest()) return false;
+                    continue;
+                }
+                const GroupState& G = P.groups[b.index];
+                if (G.mix < 1.0f && !std::all_of(G.dryHist.begin(), G.dryHist.end(), [](float x) { return x == 0.0f; }))
+                    return false;
+                bool rest = true;
+                withShaperType(G.type, [&](auto I) {
+                    auto& arr = P.shp[S.tier][b.index].template passes<decltype(I)::value>();
+                    for (int p = 0; p < G.passes; ++p) rest = rest && arr[static_cast<std::size_t>(p)].atRest();
+                });
+                if (!rest) return false;
+            }
+            break;
+        }
+        case Op::Kind::Fx: return false; // an effect may hold signal, or move on its own
+        }
+    }
+    return true;
+}
+
+void LayerGraph::skipRoute(std::size_t r, std::size_t n) noexcept KM_REALTIME {
+    Pool& P = *pool_;
+    for (std::size_t i = 0; i < P.numOps[r]; ++i) {
+        const Op& op = P.ops[r][i];
+        if (op.kind == Op::Kind::Gain) skipGain(P.lanes, op.index, P.groups[op.index], n);
+        if (op.kind != Op::Kind::Segment) continue; // the bells keep no time
+        const Segment& S = P.segs[op.index];
+        if (S.band) P.band[op.index].skip(n);
+        P.os[S.tier][op.index].skip(n);
+        for (std::size_t j = S.first; j <= S.last; ++j) {
+            const GraphBlock& b = desc_.blocks[r][j];
+            if (b.active && b.kind == BlockKind::ShaperGroup) skipGain(P.lanes, b.index, P.groups[b.index], n);
+        }
+    }
+}
+
 void LayerGraph::process(const std::array<const float*, kNumSources>& sources, float* out, std::size_t n) noexcept KM_REALTIME {
     if (!pool_) {
         std::fill(out, out + n, 0.0f);
@@ -1194,7 +1260,15 @@ void LayerGraph::process(const std::array<const float*, kNumSources>& sources, f
             if (!sources[l]) continue;
             float* buf = P.layerBuf.data();
             std::copy_n(sources[l] + done, len, buf);
-            runRoute(l, buf, len);
+            const bool quiet = restSkip_ && std::all_of(buf, buf + len, [](float x) { return x == 0.0f; });
+            if (quiet && (P.asleep[l] || routeAtRest(l))) {
+                P.asleep[l] = true;
+                skipRoute(l, len);
+                restSkipped_ += len;
+            } else {
+                P.asleep[l] = false;
+                runRoute(l, buf, len);
+            }
             Align& A = P.align[l];
             if (A.on) {
                 float* ring = P.alignBuf[l].data();

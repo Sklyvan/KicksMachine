@@ -475,11 +475,13 @@ catch_discover_tests(km_limiter_split_tests
     PROPERTIES LABELS "slow"
     DISCOVERY_MODE PRE_TEST)
 
-# Note-on cost (docs/contracts/note-on-cost.md, D-574): its own binary while the code waits.
+# Note-on cost (docs/contracts/note-on-cost.md, D-574): its own binary.
 add_executable(km_note_on_cost_tests
     unit/test_render_key_memo.cpp
     unit/test_graph_rest_skip.cpp
     unit/test_note_on_cost_engine.cpp
+    unit/test_note_on_cost_voice.cpp
+    unit/test_rest_blocks.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_note_on_cost_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
