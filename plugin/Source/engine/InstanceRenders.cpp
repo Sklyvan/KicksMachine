@@ -46,7 +46,8 @@ void InstanceRenders::endPlay(CachedRender* render) noexcept KM_REALTIME {
     const auto place = std::find(oversized_.begin(), oversized_.end(), render);
     if (place == oversized_.end()) return;
     for (auto& spent : spent_) {
-        // Only this thread fills a place. None free: it stays in oversized_ until the next offline render.
+        // Only code inside the engine's gate fills a place. One is always free: every offline render empties
+        // spent_ first, and oversized_ holds at most as many as there are places.
         if (spent.load(std::memory_order_relaxed) != nullptr) continue;
         *place = nullptr;
         spent.store(render, std::memory_order_release);

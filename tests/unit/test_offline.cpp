@@ -578,8 +578,8 @@ TEST_CASE("offline: without a worker", "[p4-cch-009][engine]") {
 namespace {
 
 /// Beat-held kicks at a slow tempo and 192 kHz, all sounding together.
-void checkLongest(bool retriggers, const std::vector<int>& pitches) {
-    const auto p = std::make_unique<Plugin>(192000.0);
+void checkLongest(bool retriggers, const std::vector<int>& pitches, bool worker = true) {
+    const auto p = std::make_unique<Plugin>(192000.0, worker);
     Preset longest = shortKick(24.0f, 8.0f);
     for (const std::string layer : {"tail", "punch"}) {
         put(longest, layer + ".lengthMode", 1.0f); // in beats
@@ -616,8 +616,10 @@ void checkLongest(bool retriggers, const std::vector<int>& pitches) {
     }
     p->block(512);
     CHECK(audioThreadDeallocations() == freed);
-    CHECK_FALSE(p->exec.render()); // the worker's pass
-    if (allocCounterActive()) CHECK(liveLargeBlocks() == (retriggers ? 0 : 1));
+    if (worker) {
+        CHECK_FALSE(p->exec.render()); // its pass frees them, else release() does
+        if (allocCounterActive()) CHECK(liveLargeBlocks() == (retriggers ? 0 : 1));
+    }
     p->engine->release();
     CHECK(liveLargeBlocks() == 0); // nor kept for ever
     trackLargeBlocks(0);
@@ -631,6 +633,10 @@ TEST_CASE("offline: kicks the cache has no room for beside each other are still 
 
 TEST_CASE("offline: a kick larger than the whole cache is still the reference render", "[p4-cch-009][engine][slow]") {
     checkLongest(true, {29, 30});
+}
+
+TEST_CASE("offline: without a worker release() frees the renders that have played", "[p4-cch-009][engine]") {
+    checkLongest(false, {29, 30, 31}, false);
 }
 
 TEST_CASE("offline: the scratch of a long render is given back at once", "[p4-cch-009][engine]") {

@@ -1846,7 +1846,11 @@ int runRtMidi(const juce::String& plant) {
                 juce::AudioBuffer<float> block(whole.getArrayOfWritePointers(), 2, n);
                 {
                     const bool bypassed = b % 500 == 499;
-                    if (offline && !bypassed) processor->processBlock(block, midi);
+                    if (offline && !bypassed) {
+                        const auto counted = head.calls;
+                        processor->processBlock(block, midi);
+                        head.calls = counted; // what is planted here is not in the scope below
+                    }
                     const km::test::AudioThreadScope scope;
                     if (bypassed) processor->processBlockBypassed(block, midi);
                     else if (!offline) processor->processBlock(block, midi);
