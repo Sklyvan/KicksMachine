@@ -115,6 +115,7 @@ add_executable(km_tests
     # schema sync (docs/contracts/P1-ENG-009.md, P1-HAR-001.md, P1-PRE-001.md; D-281 to D-287).
     unit/test_render_cli_wav.cpp
     unit/test_render_cli_batch.cpp
+    unit/test_render_cli_stereo.cpp # docs/contracts/stereo-width.md row 14
     unit/test_golden_harness.cpp
     unit/test_preset_schema_sync.cpp
     # P1-ENG-011: DSP version in the golden record and the cache key (docs/contracts/P1-ENG-011.md).

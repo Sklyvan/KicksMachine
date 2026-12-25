@@ -275,7 +275,7 @@ TEST_CASE("width: a sounding kick keeps its width until the next note", "[p3-dsp
     a->load(wide(entry("zaag_01"), 1.6f));
     b->load(wide(entry("zaag_01"), 1.6f));
     const auto want = a->play(16000, {noteOn(0)});
-    const auto got = b->play(16000, {noteOn(0)}, 256, false, {{3000, [](Wide& w) { w.set("widener.width", 1.0f); w.set("widener.enabled", 0.0f); }}});
+    const auto got = b->play(16000, {noteOn(0)}, 256, false, {{3000, [](Wide& w) { w.set("widener.width", 1.0f); }}, {5000, [](Wide& w) { w.load(entry("zaag_01")); }}});
     CHECK(want.left != want.right);
     CHECK(same(got.left, want.left));
     CHECK(same(got.right, want.right));
@@ -310,7 +310,16 @@ TEST_CASE("width: moving it renders nothing new and costs no miss", "[p3-dsp-019
     std::vector<float> last;
     for (const auto& [key, v] : std::vector<std::pair<const char*, float>>{{"widener.width", 1.9f}, {"widener.freq", 9000.0f}, {"widener.lowBypass", 300.0f},
                                                                           {"monoBelow.freq", 400.0f}, {"monoBelow.enabled", 0.0f}, {"widener.enabled", 0.0f}}) {
-        p->set(key, v);
+        const std::string name = key;
+        if (name.ends_with(".enabled")) { // no host parameter: it comes with a preset
+            Preset q = wide(entry("zaag_01"), 1.9f, 9000.0f, 300.0f);
+            put(q, "monoBelow.freq", 400.0f);
+            put(q, "monoBelow.enabled", 0.0f);
+            put(q, name, v);
+            p->load(q);
+        } else {
+            p->set(name, v);
+        }
         const auto s = p->play(24000, {noteOn(0)});
         INFO(key);
         CHECK(p->engine->cacheMisses() == misses);
@@ -321,6 +330,31 @@ TEST_CASE("width: moving it renders nothing new and costs no miss", "[p3-dsp-019
     p->set("punch.pitchStart", 11.0f); // the control: heard in the render
     p->play(24000, {noteOn(0)});
     CHECK(p->engine->cacheMisses() == misses + 1);
+}
+
+TEST_CASE("width: the frequency is a parameter of schema 3, the others stay as they were", "[p3-dsp-019][width][engine][schema]") {
+    const auto& reg = ParamRegistry::instance();
+    CHECK(kParamSchemaVersion == 3);
+    const auto* freq = reg.find("widener.freq");
+    REQUIRE(freq != nullptr);
+    CHECK(freq->id == pid::fx(pid::Fx::Widener, 4));
+    CHECK(freq->since == 3);
+    CHECK(freq->type == ParamType::Float);
+    CHECK(freq->scale == ParamScale::Log);
+    CHECK(freq->automatable);
+    CHECK(freq->min == 500.0f);
+    CHECK(freq->max == 16000.0f);
+    CHECK(freq->def == 4000.0f);
+    std::size_t added = 0;
+    for (const auto& p : reg.all()) added += p.since == 3 ? 1u : 0u;
+    CHECK(added == 1);
+    for (const char* key : {"widener.enabled", "widener.width", "widener.lowBypass", "widener.freq", "monoBelow.enabled", "monoBelow.freq"}) {
+        INFO(key);
+        REQUIRE(reg.find(key) != nullptr);
+        CHECK_FALSE(reg.find(key)->keyed);
+    }
+    CHECK(reg.find("widener.enabled")->def == 0.0f); // so every older preset and project stays mono
+    CHECK(reg.find("widener.width")->def == 1.0f);
 }
 
 TEST_CASE("width: a stored and an offline kick get the same side", "[p3-dsp-019][width][engine]") {
