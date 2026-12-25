@@ -1,6 +1,8 @@
 # Progress
 
 ## Now
+- **Cheaper note-ons, same bits (D-574, contract `note-on-cost.md`, branch feat/note-on-cost), review approved, not evaluated:** the render key keeps its parameter words until a parameter changes, and a layer's chain is skipped while its input and all its states are exactly zero. No render changes: 200 renders (25 presets, with and without lanes, four qualities) equal those of main, and so do the live streams of the six bundled presets. `KM_DSP_VERSION` stays.
+  - On a shared cloud VM the p99 of all sounding blocks falls by 10 to 13 percent for `euphoric_01`, `frenchcore_01` and `uptempo_01`, by 1 to 4 percent for the others. Not measured on the reference machine.
 - **Fitter for one reference kick, proof on synthetic kicks finished (branch feat/fit-single-reference, D-559 to D-562, D-578, D-579), not evaluated:** the figures up to "Not covered" are from before the level lanes. 20 kicks, about 35,000 renders and 6 to 12 minutes each, one seed. The best bundled preset scores 8 to 24 on them.
   - Kicks the engine can make exactly: 3.5 to 3.7. That is the error of the search on three kicks with one seed, so a guide and not a threshold: the plain chain reaches 2.1.
   - Reached: the plain chain (2.1), four more rounds of equaliser and clipper (2.0; without them 11.4), a saw kick (3.3), the even zaag kick (3.5, but the lows of the attack 6.6 dB off).

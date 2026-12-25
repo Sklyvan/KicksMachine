@@ -50,6 +50,7 @@
 #include "engine/ParamRegistry.h"
 #include "engine/ParamValues.h"
 #include "engine/Preset.h"
+#include "engine/RenderKeyMemo.h"
 
 #include <array>
 #include <atomic>
@@ -225,6 +226,7 @@ private:
     PresetHandoff handoff_;
     InstanceRenders renders_;
     RenderKey key_;                ///< of the note being started
+    RenderKeyMemo keyMemo_;
     std::uint64_t curvesHash_ = 0; ///< of the current snapshot's drawn curves
     CallbackGate gate_;            ///< processBlock(), reset(), and prepare() with release(): one at a time
     std::atomic<bool> resetDue_{false}; ///< a reset() that met a block: the next block starts with it
