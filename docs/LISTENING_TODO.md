@@ -21,10 +21,10 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
    `build\render_cli\render_cli.exe --preset plugin\presets\uptempo_01.json --note F#2 --bpm 200 --quality reference --out renders\uptempo_01_F#2.wav`
 
 ## Zaag 02 and Zaag 03 (D-590)
-- **In the plugin:** play both over C1 to B2 and turn each of the seven knobs. Does each kick sound as accepted, and is every knob useful? If yes, `"verified": true`.
+- **In the plugin:** play both over F1 to C2 and turn each of the seven knobs. Does each kick sound as accepted, and is every knob useful? If yes, `"verified": true`.
 - **Aliasing at the worst notes:** `zaag_02` at A2 (45) and `zaag_03` at D2 (38), live and reference.
   `build\render_cli\render_cli.exe --preset plugin\presets\zaag_03.json --note 38 --bpm 150 --quality live --out renders\zaag_03_38_live.wav`
-- **Compare:** the same with `--sr 192000`, where the aliasing is far lower.
+- **Compare:** the same with `--sr 192000`, where the aliasing is far lower. A haze that is still there is not aliasing: these kicks change from cycle to cycle.
 - **Problem if:** a rough haze stands out that has nothing to do with the note, or one note sounds clearly dirtier than its neighbours.
 
 ## Onset overshoot of the presets through the limiter (D-441)

@@ -17,8 +17,8 @@ variations and a render-against-target test.
 | `euphoric_01.json` | Euphoric, 150 BPM | F1 to C2 | sine tail carrying the pitch drop, gentle boost near 420 Hz into one tanh saturator, repitched per note; sine punch through overdrive and a tick; body bell and low cut after the saturator; bus clip |
 | `raw_01.json` | Raw, 160 BPM | F1 to C2 | triangle tail, boost near 450 Hz into overdrive, low-passed; sine punch on the same long drop through a hard clipper and a static flanger used as a filter; Growl moves the boost bell 300 to 900 Hz |
 | `zaag_01.json` | Zaag, 160 BPM | F1 to C2 | square tail into a hard clipper, eleven static bells and a high shelf after it, little sub; short sine punch as its own layer; hard cut at one beat |
-| `zaag_02.json` | Zaag, 150 BPM | C1 to B2, best at G#1 | keyed saw tail through two hard clippers in a row, a second saw an octave up through a third, sine sub, square punch through its own clipper; three level lanes shape the crunch and the punch |
-| `zaag_03.json` | Zaag, 150 BPM | C1 to B2, best at F1 | the same construction; the crunch starts with the kick and dips later, the punch layer is about 44 dB under the kick until the Punch knob is turned up |
+| `zaag_02.json` | Zaag, 150 BPM | F1 to C2 | keyed saw tail through two hard clippers in a row, a second saw an octave up through a third, sine sub, square punch through its own clipper; three level lanes shape the crunch and the punch |
+| `zaag_03.json` | Zaag, 150 BPM | F1 to C2 | the same construction; the crunch starts with the kick and dips later, the punch layer is about 44 dB under the kick until the Punch knob is turned up |
 | `gabber_01.json` | Gabber, 175 BPM | F1 to C2 | one long 909-style sine with a pitch drop, driven through overdrive towards a square and low-passed |
 | `frenchcore_01.json` | Frenchcore, 200 BPM | F1 to C2 | sine punch through a tanh saturator; square tail held 1.25 beats (tempo-relative), high shelf and low cut into a hard clipper, then a mid bell, static resonant sub bell and a cut near 300 Hz; bus clip last |
 | `uptempo_01.json` | Uptempo, 200 BPM | D2 to A#2 (tail sounds an octave lower) | sine sub, sine punch and triangle tail layers; maximum bass boost at the kick frequency into a hard clipper; mid bell after it; bus clip last |
@@ -41,19 +41,35 @@ fix merges: its high-pass changes every clipped waveform.
 
 ## Exception: `zaag_02.json` and `zaag_03.json` (D-590)
 
-These two files break four of the rules above. The exception is for these two files, not a new general
-allowance: a third preset needs its own figures and its own decision. All figures are from Linux
+These two files break five of the rules above. The exception is for these two files, not a new general
+allowance: a third preset needs its own figures and its own decision. Joan approved the sound on F1, G#1
+and B1. Higher notes lose the deep bass, because the fundamental leaves the sub range: Joan found A2 of
+`zaag_02` weird and without bass. All figures are from Linux
 x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 
 | Rule | What they do | What it costs |
 |---|---|---|
-| no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | live DC up to 0.94 and 0.98 times the limit for a shipped kick (P4-ENG-001). The lanes are not the cause: without them it is higher on 19 and 23 of the 24 notes, up to 7 and 5.4 times the limit |
+| no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | nothing measurable: live against reference is no worse than at the constant levels the lanes pass through, and live DC is higher without them on 19 and 23 of the 24 notes |
+| layers free of even harmonics into the bus clipper | saw tail, saw second crunch, and a flanger with positive feedback, into the bus clipper at 18.5 and 18.3 dB | live DC, below. With the bus clipper off both are inside the limit; a square wave or negative feedback alone does not cure it |
 | one shaper group per layer | two hard clippers in a row on the tail | aliasing, below: the second clipper lifts what the first one leaves over |
 | arguments at most 24 dB | the tail's clippers are driven far above it, so the graph warns `kWarnLiveQualityReduced` and Eco, Live and LiveHq all run them at the top live tier | the same aliasing at the three live qualities. The bus clipper stays inside: at most 18.5 and 18.3 dB as saved, 20.2 and 23.5 dB at a macro end |
 | no pass-through block | the ring modulator at mix 0 stands between the two clippers | needed: without it the graph drops the second clipper and the sound changes a lot |
 
-**Aliasing.** The kick held still (no pitch moves, lanes or noise), so all that is wanted is a multiple of the
-note; the energy between, in dBFS (sine = 0 dB), median and worst note:
+**Live DC.** Worst note as saved, in times the limit for a shipped kick, 1e-3 x max(1, peak) (P4-ENG-001):
+
+| Preset | 44.1 kHz | 48 kHz | 88.2 kHz | 96 kHz | 176.4 kHz | 192 kHz |
+|---|---|---|---|---|---|---|
+| `zaag_02` | **1.14** | 0.94 | **2.63** | **2.43** | **2.56** | **2.36** |
+| `zaag_03` | 0.85 | 0.98 | 0.98 | **1.02** | **1.07** | **1.09** |
+
+The six other presets read at most 0.67. A test holds 44.1, 88.2 and 96 kHz to a list of the notes that are
+over. At macro ends it is worse: 11 of the 14 ends of `zaag_02` and 10 of `zaag_03` have a note over the limit
+at 48 kHz, on up to 18 and 19 of 24 notes. Worst over the six rates: 9.0 times (`zaag_02`, Hollow at 0) and
+6.2 times (`zaag_03`, Growl at 0). Two knobs at their ends together are not measured. Stored renders are inside
+the limit at all six rates and at every macro end at 48 kHz.
+
+**Aliasing.** The kick held for 2.5 s without pitch moves, lanes, noise or detune, read from 0.6 to 2.4 s, so all
+that is wanted is a multiple of the note; the energy between, in dBFS (sine = 0 dB), median and worst note:
 
 | Preset | Live | Reference |
 |---|---|---|
@@ -63,7 +79,11 @@ note; the energy between, in dBFS (sine = 0 dB), median and worst note:
 
 One tail clipper alone reads -52 to -87 dBFS live. The reference has a floor of about -50 to -65 here
 without any clipper. BRIEF 6.2 asks for -60 live and -80 in the reference of a single block; no test holds a
-whole preset to it. It is heard as a haze that changes with the note.
+whole preset to it. It can be heard as a haze that changes with the note.
+This is the held kick. Within the real 0.4 s there is more between the partials, median -29 (`zaag_02`) and
+-28 dBFS (`zaag_03`), and it hardly falls with the rate (-30 both at 192 kHz). So most of it is not aliasing
+but the kick changing from cycle to cycle, and more oversampling would not take it away. In `zaag_02` it goes with
+the flanger off, in `zaag_03` it does not.
 
 **Live cost.** 128 samples at 48 kHz, p99 over all sounding blocks (D-573), median of three runs: 228 and 235 us,
 against 133 us (5 percent of a core) in BRIEF 9b and 129 us for `zaag_01` in the same runs. So about 1.7 times
@@ -73,8 +93,5 @@ of the macro mapping itself). From the cache they cost what every kick costs, 4.
 
 **Not affected.** No graph issue at any macro end. Cache keys, cached playback and the saved state pass the
 same tests as the other presets.
-
-Live DC at macro ends is over the limit on some notes: at worst 8.1 times (`zaag_02`, Hollow at 0,
-note G#2) and 5.8 times (`zaag_03`, Growl at 0, note A2). Stored renders are inside it everywhere.
 
 The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").

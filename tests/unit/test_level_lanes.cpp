@@ -1142,20 +1142,48 @@ const std::vector<OwnLanes> kOwnLanes{
                  3.501, 3.831, 3.241, 3.480, 3.890, 3.598, 3.328, 3.467, 3.113, 3.250, 3.463, 3.943}},
 };
 
-/// A bundled preset whose lanes move a level that sounds by 3 dB or more.
+/// Live DC of a kick as saved in times the limit for a shipped kick (P4-ENG-001), 1e-3 x max(1, peak).
+double liveDcOfLimit(const ParamValues& v, int note, double sr) {
+    const auto x = render(v, RenderQuality::Live, note, sr);
+    return inv::dcAfter100ms(x, sr) / (inv::kDcLimit * std::max(1.0, static_cast<double>(inv::maxAbs(x))));
+}
+
+/// Bundled presets over that limit away from 48 kHz (D-595), at 44.1, 88.2 and 96 kHz, notes 24 to 47. An entry
+/// excuses one note at one rate, up to 5 percent above its reading, and has to go once the kick is as far inside.
+/// One is a close call under the limit, listed because another compiler may put it over (as in D-585).
+struct OverAtRate {
+    const char* name;
+    double sr;
+    int note;
+    double ofLimit;
+};
+const std::vector<OverAtRate> kOverAtRate{
+    {"zaag_02", 44100.0, 37, 1.14},
+    {"zaag_02", 88200.0, 26, 0.995}, // close call
+    {"zaag_02", 88200.0, 30, 1.27},
+    {"zaag_02", 88200.0, 34, 2.12},
+    {"zaag_02", 88200.0, 45, 2.63},
+    {"zaag_02", 96000.0, 26, 1.03},
+    {"zaag_02", 96000.0, 30, 1.37},
+    {"zaag_02", 96000.0, 34, 2.05},
+    {"zaag_02", 96000.0, 45, 2.43},
+    {"zaag_03", 96000.0, 28, 1.02},
+};
+
+/// A bundled preset with a lane that acts on a level that sounds, however little or late it moves.
 bool hasOwnLanes(const CorpusEntry& e) {
     if (e.fixture) return false;
     const ParamValues q = e.effective.quantised();
-    auto moves = [&](ParamId target, ParamId enabled) {
+    auto acts = [&](ParamId target, ParamId enabled) {
         if (!q.getBool(enabled)) return false;
-        for (int ms = 0; ms <= 1000; ++ms)
-            if (std::abs(expectedDb(q, target, 1e-3 * ms)) >= 3.0) return true;
+        for (std::uint32_t i = 0; i < pid::kNumLanes; ++i)
+            if (laneMoves(q, i, target) && std::fpclassify(q.get(pid::lane(i, LaneSlot::Depth))) != FP_ZERO) return true;
         return false;
     };
     bool any = false;
     for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
-        any = any || moves(level(static_cast<Layer>(l)), pid::layer(static_cast<Layer>(l), LayerSlot::Enabled));
-    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) any = any || moves(outGain(g), pid::shaper(g, ShaperSlot::Enabled));
+        any = any || acts(level(static_cast<Layer>(l)), pid::layer(static_cast<Layer>(l), LayerSlot::Enabled));
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) any = any || acts(outGain(g), pid::shaper(g, ShaperSlot::Enabled));
     return any;
 }
 
@@ -1164,7 +1192,11 @@ void checkAllJudged(std::size_t withTestLanes) {
     std::size_t bundled = 0;
     for (const CorpusEntry& e : corpus()) bundled += e.fixture ? 0u : 1u;
     CHECK(withTestLanes == bundled - kOwnLanes.size());
-    CHECK(withTestLanes >= 6);
+    // By name, so that none of the presets the cases were written for can leave them.
+    for (const char* name : {"euphoric_01", "frenchcore_01", "gabber_01", "raw_01", "uptempo_01", "zaag_01"}) {
+        INFO(name);
+        CHECK_FALSE(hasOwnLanes(corpusEntry(name)));
+    }
 }
 
 } // namespace
@@ -1456,6 +1488,45 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
         }
     }
     CHECK(found == kOwnLanes.size());
+}
+
+TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003][lanes]") {
+    CorpusEntry e = corpusEntry("zaag_01");
+    CHECK_FALSE(hasOwnLanes(e));
+    const ParamValues still = e.effective;
+    setLane(e.effective, 0, outGain(0), 0.01f, 300.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}}); // 0.4 dB
+    CHECK(hasOwnLanes(e));
+    e.effective = still;
+    setLane(e.effective, 0, outGain(0), -0.5f, 4000.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}}); // after 2 s
+    CHECK(hasOwnLanes(e));
+    e.effective.set(pid::shaper(0, ShaperSlot::Enabled), 0.0f); // its target does not sound
+    CHECK_FALSE(hasOwnLanes(e));
+}
+
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "[p4-eng-001][lanes][live-dc]") {
+    std::size_t found = 0;
+    for (const CorpusEntry& e : corpus()) {
+        if (e.fixture) continue;
+        for (const double sr : {44100.0, 88200.0, 96000.0}) {
+            for (int note = 24; note <= 47; ++note) {
+                const double r = liveDcOfLimit(e.effective, note, sr);
+                const auto entry = std::find_if(kOverAtRate.begin(), kOverAtRate.end(), [&](const OverAtRate& o) {
+                    return e.name == o.name && o.note == note && std::abs(o.sr - sr) < 1.0;
+                });
+                const bool listed = entry != kOverAtRate.end();
+                if (listed || r > 0.95) std::printf("live DC | %s | %.0f Hz | %d | %.4f of the limit%s\n", e.name.c_str(), sr, note, r, listed ? ", listed" : "");
+                INFO(e.name << " at " << sr << " Hz, note " << note << ": " << r << " of the limit");
+                if (!listed) {
+                    CHECK(r < 1.0);
+                    continue;
+                }
+                ++found;
+                CHECK(r <= kReadingMargin * entry->ofLimit);
+                CHECK(r > 1.0 / kReadingMargin); // well inside: take the entry out
+            }
+        }
+    }
+    CHECK(found == kOverAtRate.size());
 }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {

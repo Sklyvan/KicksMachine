@@ -16,6 +16,7 @@
 #include "TestUtils.h"
 
 #include "engine/Json.h"
+#include "engine/LayerGraph.h"
 #include "engine/Macros.h"
 #include "engine/ParamRegistry.h"
 #include "engine/Preset.h"
@@ -277,8 +278,36 @@ TEST_CASE("a shipped preset's macros stand where its parameters are", "[p5-par-0
     }
 }
 
+TEST_CASE("no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level", "[p5-par-004][macros][corpus]") {
+    std::size_t levels = 0;
+    for (const auto& e : km::test::corpus()) {
+        if (e.fixture) continue;
+        const int home = e.name == "zaag_02" ? 32 : e.name == "zaag_03" ? 29 : 0; // the level rule is for these two
+        auto level = [&](const ParamValues& v) {
+            const auto d = km::test::renderReference(v, home, 127, 150.0, kRate, true);
+            REQUIRE(d.ok);
+            return km::test::inv::rmsDb(d.x);
+        };
+        const double saved = home > 0 ? level(e.effective) : 0.0;
+        for (std::size_t m = 0; m < e.preset.macros.count; ++m)
+            for (const float knob : {0.0f, 1.0f}) {
+                ParamValues in = e.preset.values, out;
+                in.set(pid::macro(static_cast<std::uint32_t>(m)), knob);
+                applyMacros(e.preset.macros, in, out);
+                INFO(e.name << " macro " << e.preset.macros.macros[m].name() << " at " << knob);
+                CHECK(describeGraph(out.quantised(), CurveSet{}).issues == 0);
+                if (home == 0) continue;
+                ++levels;
+                const double change = level(out) - saved;
+                INFO("level " << change << " dB from the saved kick");
+                CHECK(std::abs(change) <= 4.0);
+            }
+    }
+    CHECK(levels == 28);
+}
+
 TEST_CASE("a bundled Zaag preset keeps its attack over the play range", "[presets][corpus][attack]") {
-    // A draft of zaag_02 lost its transient towards the high notes: 5.2 dB under its median (D-592).
+    // A draft of zaag_02 lost its transient towards the high notes: 4.9 dB under its median (D-592).
     std::size_t kicks = 0;
     for (const auto& e : km::test::corpus()) {
         if (e.fixture || e.preset.meta.style != "zaag") continue;

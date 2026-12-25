@@ -1,6 +1,6 @@
 # Contract: two bundled presets with lanes, Zaag 02 and Zaag 03
 
-Decisions D-590 to D-594. Presets, tests and docs only: no engine code, no schema change, `zaag_01` and the other five stay as they are.
+Decisions D-590 to D-595. Presets, tests and docs only: no engine code, no schema change, `zaag_01` and the other five stay as they are.
 
 ## Behaviour
 1. `plugin/presets/zaag_02.json` and `zaag_03.json` are what `savePreset` writes, `verified` false. They render bit for bit like the accepted drafts at every quality.
@@ -12,16 +12,19 @@ Decisions D-590 to D-594. Presets, tests and docs only: no engine code, no schem
 |---|---|---|
 | "lanes without an acting target change no bit" (and its slow twin) | replaces all eight lanes with idle ones and compares with the preset as saved | compares with the preset without its lanes. For a preset without lanes that is the same render |
 | "one revised host value is enough to be named as saved, a moved knob is not" | plants `value - 1.5` and expects that float back from a grid | rounds the planted value to the grid first. The comparisons stay exact |
-| the four bundled row 7 cases (`checkRow7`, `checkRow7Rule`) | take a preset's own lanes off and add the test's | leave out a preset whose own lanes move a sounding level by 3 dB or more. Such a preset must be named in `kOwnLanes` and is judged by the new case. The six presets without lanes are counted, so none of them can leave |
+| the four bundled row 7 cases (`checkRow7`, `checkRow7Rule`) | take a preset's own lanes off and add the test's | leave out a preset with a lane that acts on a sounding level, however little or late. Such a preset must be named in `kOwnLanes` and is judged by the new case. The six presets without lanes are checked by name, so none of them can leave |
 
 No cap, tolerance, golden file or existing list entry changes.
 
 ## New cases
 | # | Case | Passes when |
 |---|---|---|
-| A | "row 7: a bundled preset with lanes of its own is judged as saved" (fast), notes 24 to 47, 48 kHz | clean peak, reference DC and true peak are inside the caps of row 7; live DC is inside the rule for a shipped kick, 1e-3 x max(1, peak) (P4-ENG-001), and the plain reading is printed next to it; live against reference is either inside 1 dB, or listed with its figure, at most 5 percent above it, and no worse than the worst constant level the lanes pass through (the rule of D-585) |
+| A | "row 7: a bundled preset with lanes of its own is judged as saved" (fast), notes 24 to 47, 48 kHz | clean peak, reference DC and true peak are inside the caps of row 7 (clean peak switches the clippers off and with them all lanes of these two, so it says nothing about their lanes); live DC is inside the rule for a shipped kick, 1e-3 x max(1, peak) (P4-ENG-001), and the plain reading is printed next to it; live against reference is either inside 1 dB, or listed with its figure, at most 5 percent above it, and no worse than the worst constant level the lanes pass through (the rule of D-585) |
 | B | the list of names | a preset with own lanes that is not named fails; a name without own lanes fails; a listed distance that is back inside the cap fails |
 | C | "a bundled Zaag preset keeps its attack over the play range", every bundled preset of the style, reference, notes 24 to 47 | level of the first 10 ms against the whole kick: 150 to 1000 Hz at most 3 dB from the preset's own median over the notes; 1 to 4 kHz at most 4 dB below it |
+| E | "any acting lane of a bundled preset counts as its own" | a lane of 0.4 dB and one that moves after 2 s count, a lane on a level that is off does not |
+| F | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", all eight, notes 24 to 47 | inside the limit of P4-ENG-001, or listed with its figure in `kOverAtRate` (D-595): at most 5 percent above it, and off the list once as far inside the limit |
+| G | "no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level" | behaviour 2, for the graph issues and the level. The true peak is judged by the existing case on usable macros |
 | D | control for C | a made-up kick whose attack loses 4 dB on some notes is over the limit, the same kick without the loss is not |
 
 ## Proof
@@ -31,4 +34,4 @@ No cap, tolerance, golden file or existing list entry changes.
 - New cases run with `ulimit -s 1024`.
 
 ## Not covered
-The aliasing and the live cost of the two presets: no test has a limit for a whole preset. The figures are in the README and in BLOCKERS. Live DC at macro ends.
+The aliasing and the live cost of the two presets: no test has a limit for a whole preset. Live DC at macro ends and at 176.4 and 192 kHz. The figures are in the README and in BLOCKERS.

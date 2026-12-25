@@ -3135,8 +3135,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Question 3 of the same answer:** P4-CI-001, P5-PLG-009, P5-PLG-003 and P5-DOC-001 may be marked as passed and merged.
 
 ## D-590 Zaag 02 and Zaag 03 are bundled with an exception to the authoring rules
-- **What:** two presets after listening rounds. They have level lanes, two hard clippers in a row on one layer, clipper arguments far above 24 dB, and a ring modulator at mix 0 that only separates the two clippers.
-- **Decision (orchestrator):** the exception holds for these two files and is no new general allowance. The price of each rule is measured and stands in `plugin/presets/README.md`; what is bad is named there and in BLOCKERS: aliasing up to -23 and -33 dBFS live, live cost about 1.7 times the budget.
+- **What:** two presets after listening rounds. They break five rules: level lanes, two hard clippers in a row on one layer, clipper arguments far above 24 dB, a ring modulator at mix 0 that only separates the two clippers, and saw layers with a positive flanger into the bus clipper.
+- **Decision (orchestrator):** the exception holds for these two files and is no new general allowance. The price of each rule is measured and stands in `plugin/presets/README.md`; what is bad is named there and in BLOCKERS: aliasing up to -23 and -33 dBFS live, live cost about 1.7 times the budget, live DC over the limit at most sample rates (D-595).
+- **Sound approved by Joan** on notes 29, 32 and 35, live. On note 45 of Zaag 02 Joan's only comment was that it is weird and without bass. That is no judgement of the aliasing, which is worst there.
 - **Alternatives:** changing the sound until the rules hold. Rejected: the sound is what was accepted. Raising the limits for every preset: rejected, the rules did find the problem.
 - **`verified` stays false** until Joan has heard them in the plugin.
 - **Values on the grid:** the files hold every value as the engine rounds it before it plays (-3.97, not -3.96886). Renders are bit for bit those of the accepted drafts: 40 of 40, four qualities, notes 24, 29, 32, 38 and 47.
@@ -3144,16 +3145,17 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-591 Row 7 of the lanes judges a preset with its own lanes as saved
 - **Problem:** the row 7 cases take a preset's lanes off and add the test's own. For Zaag 02 and 03 that is a kick nobody ships. They are over 1 dB of live against reference with or without lanes (P4-ENG-002).
-- **Decision:** a bundled preset whose own lanes move a sounding level by 3 dB or more is left out of those cases and judged as saved, at every note from 24 to 47. It has to be named in `kOwnLanes`. No cap, list entry or tolerance of the other presets changes.
+- **Decision:** a bundled preset with a lane that acts on a sounding level, however little or late, is left out of those cases and judged as saved, at every note from 24 to 47. It has to be named in `kOwnLanes`. No cap, list entry or tolerance of the other presets changes, and the six of them are pinned by name.
 - **Live against reference:** 3.9 to 5.7 dB (`zaag_02`) and 2.9 to 3.9 dB (`zaag_03`) against the 1 dB cap, so all 48 notes are listed with their figure. Reason: P4-ENG-002 is open for the other presets too (1.7 to 2.9 dB), and Joan heard no difference between the two for an earlier version of these kicks. The lanes are not the cause: at every note the kick reads no worse than at the worst constant level its lanes pass through (the rule of D-585, checked in the test).
-- **Live DC (orchestrator):** judged by the rule for a shipped kick, 1e-3 x max(1, peak) (P4-ENG-001). The plain 0.1 percent of row 7 belongs to the test's lanes. Both are printed. Over the plain figure, inside the rule: `zaag_02` at 26 (0.106 percent), 32 (0.118) and 37 (0.103); `zaag_03` at 28 (0.113 percent) and 46 (0.102).
+- **Live DC (orchestrator):** judged by the rule for a shipped kick, 1e-3 x max(1, peak) (P4-ENG-001). The plain 0.1 percent of row 7 belongs to the test's lanes. The evaluator accepted this for 48 kHz: the rule already judges every bundled preset, at two notes. Other rates: D-595. Both are printed. Over the plain figure, inside the rule: `zaag_02` at 26 (0.106 percent), 32 (0.118) and 37 (0.103); `zaag_03` at 28 (0.113 percent) and 46 (0.102).
 - **Close call:** `zaag_03` at 28 reads 0.981 of its limit, `zaag_02` at 32 0.943 and at 37 0.938. Clang 18 and GCC 13 read the same; MSVC and macOS are not measured and may put it over.
-- **Not weaker, shown:** the 60 readings of the six other presets are the same before and after. Six planted lane defects (live only: shaper lanes ignored, depth 25 percent too large, 10 ms late, stepped per 64 samples, sign turned, 3 dB too low) fail the live-against-reference case at the six exactly as often as before, and five of them fail the new case. The stepped curve does not; the six catch it.
+- **Not weaker, shown:** the 60 readings of the six other presets are the same before and after. Six planted lane defects (live only: shaper lanes ignored, depth 25 percent too large, 10 ms late, stepped per 64 samples, sign turned, 3 dB too low) fail the live-against-reference case at the six exactly as often as before, and five of them fail the new case. The stepped curve does not; the six catch it. Of nine other defects by the evaluator, the new case catches seven and the six catch eight. A lane that stands still while a chain sleeps is caught by none; that gap is older than these presets.
 
 ## D-592 A bundled Zaag preset keeps its attack over the play range
 - **Why:** a draft of Zaag 02 lost its transient towards the high notes. No test saw it, Joan heard it.
 - **Rule:** level of the first 10 ms against the whole kick, reference, notes 24 to 47, each preset against its own median. 150 Hz to 1 kHz: at most 3 dB either way. 1 to 4 kHz: at most 4 dB below.
 - **Figures, largest distance in the body band:** the draft 4.9 dB below, `zaag_02` as bundled 1.5, `zaag_01` 1.3, `zaag_03` 1.0.
+- **Blind spot:** each preset is compared with its own median, so a loss that is the same on every note passes.
 - **Only for the style Zaag.** `raw_01` and `frenchcore_01` move by more than 10 dB there; whether that is wrong for them is not decided. Below 150 Hz nothing is tested: the note itself moves through that band.
 
 ## D-593 Macros of Zaag 02 and 03
@@ -3161,8 +3163,17 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Hollow** moves the depth of the two crunch lanes from none to full.
 - **Length** shortens the three held layers together and gives the sub a softer end. With the saved 20 ms the loud sub stops in the middle of a cycle: up to 29 times the live DC limit (measured on the first draft of Zaag 02).
 - **Punch of Zaag 03** is saved at 0 and only adds.
-- **Weak:** the top of Drive does almost nothing, the clippers are full there. Live DC at macro ends: see BLOCKERS.
+- **Weak:** the top of Drive does almost nothing, the clippers are full there. Length changes nothing above 0.93: the holds end after the kick. Live DC at macro ends: see BLOCKERS.
 
 ## D-594 Two tests that assumed no preset has lanes, or a round level
 - "lanes without an acting target change no bit" compared a preset with its lanes replaced against the preset as saved. It compares against the preset without lanes now; for the presets it had, that is the same render.
 - "one revised host value is enough to be named as saved" planted `value - 1.5` and expected exactly that float back. For -3.97 the last bit differs after rounding to the grid. The planted value is rounded first; the comparison stays exact.
+
+## D-595 Zaag 02 and Zaag 03 ship with live DC over the limit (Joan, 2026-12-25)
+- **Found by the review:** the row 7 cases run at 48 kHz, where both are inside the limit for a shipped kick (P4-ENG-001). At other rates they are not. Worst note as saved, in times the limit: Zaag 02 1.14 at 44.1 kHz, 2.63 at 88.2, 2.43 at 96; Zaag 03 1.02 at 96. All rates are in `plugin/presets/README.md`.
+- **Joan's answer** (2026-12-25, in the orchestrator session, after hearing both kicks live on 29, 32 and 35, and Zaag 02 at note 34, 96 kHz, with and without its offset): "Yes, ship Zaag 02 and Zaag 03."
+- **What the question named:** worst live DC 0.26 percent for Zaag 02 (0.11 at 44.1 kHz, 0.26 at 88.2, 0.24 at 96 on 4 notes), 0.10 percent for Zaag 03, up to about 0.8 percent at the extreme macro positions of Zaag 02; listed as a known limitation, with a test that keeps it from getting worse. In percent of the peak.
+- **Measured afterwards, not in the question:** Zaag 03 as saved reads 0.107 percent at 176.4 kHz and 0.109 at 192. At macro ends Zaag 02 reads up to 0.90 percent (176.4 kHz, Hollow at 0) and Zaag 03 up to 0.62 (176.4 kHz, Growl at 0).
+- **Scope:** these two presets only. D-586 is not the reason: it was about lanes added to other presets. No limit changes.
+- **Test:** "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" judges all eight presets on notes 24 to 47. Nine notes are listed as over and one as a close call (0.995). An entry fails 5 percent above its reading, and when the kick is as far inside the limit. The six other presets are not listed. 176.4 and 192 kHz and macro ends have no test.
+- **Cause:** the bus clipper, fed by layers with even harmonics. With it off both are inside the limit. The live path has no correction after it; the stored render has one and is inside at every rate.
