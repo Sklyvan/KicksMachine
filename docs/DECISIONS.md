@@ -3147,12 +3147,13 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Conflict:** two checks of P5-PLG-009 held `processBlock` real-time safe whatever the host's flag said. BRIEF 9b asks for a synchronous render when it is true.
 - **Decision:** `processBlock` only chooses. `playLive()` has the whole old body and the mark. A test pins the text of `processBlock`, and `check_audio_callgraph.py` refuses every other way to the offline path: twelve planted shortcuts are found.
 - **A third check, of P5-PAR-001 row 2,** read the body of `processBlock` for the values and the loader call. It follows them into the functions `processBlock` hands over to.
-- **`--rt-midi`:** no allocation is allowed in any block with the flag false, now 96 percent of them instead of half. Blocks with it true are played but not counted.
-- **Nothing is looser for the flag false.** For the flag true the old promise is gone, on purpose.
+- **`--rt-midi`:** it used to count every block, whatever the flag said. Now it counts the 96 percent with the flag false, and `processBlockBypassed` and `reset()` always; `processBlock` with it true is played but not counted.
+- **What is weaker:** RTSan no longer checks the two lines of `processBlock` itself. The evaluator planted an allocation, a lock and a print before and after the choice: RTSan misses them, the pinned text and the source checks catch all of them. So the test that pins the text must stay.
+- **For the flag true the old promise is gone, on purpose.** The description of P5-PLG-009 ("no locks, allocations ... in the full plugin processBlock") now holds in real time only. Its two acceptance tests still pass. Whether it keeps its flag is for Joan to say.
 
 ## D-597 What the second acceptance line of P4-CCH-009 can show
 - "Within equivalence tolerance" has no value: P4-ENG-002 is open and nothing is frozen. No cap was made up.
-- **Shown instead:** with the flag false a note plays the samples of the plugin without this feature, live on a miss and stored on a hit. The distance between the two stays the question of P4-ENG-002.
+- **Shown instead:** with the flag false a note plays the samples of the plugin without this feature, live on a miss and stored on a hit. The distance between the two stays the question of P4-ENG-002. The evaluator read 2.5 to 2.9 dB at 48 kHz for three of the six bundled presets, over the 1.0 dB that any frozen value may have, and 0.65 to 0.80 for the others.
 
 ## D-598 A preset load waits for an offline block however long it takes (P4-CCH-009)
 - `PresetLoader::load()` gives up after one second when a block hangs. An offline block can render for longer, and the preset would be lost. That time is no longer counted. A block in real time still has its second.

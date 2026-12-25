@@ -1,6 +1,12 @@
 # Progress
 
 ## Now
+- **Offline rendering (P4-CCH-009, D-595 to D-598, branch feat/cached-playback), review approved in round 2, evaluated; `passes` untouched:** when the host says it renders to a file, a kick that is not stored is rendered before it is heard. So a bounce holds only reference renders, from the first note on, for every block size. The plugin works it out anew in every block, and with the flag false it plays the samples it played before.
+  - First block of a new sound, offline: 16 to 56 ms on cloud VMs. With the flag false nothing of this can be reached (call graph check, pinned text of `processBlock`, RTSan on what it calls).
+  - Three existing checks had to change, see D-596. An allocation or lock in the two lines of `processBlock` itself is now caught by the source checks and no longer by RTSan.
+  - **Evaluator (b015ddc, Linux):** every contract row passes. Acceptance test 1 is met. Test 2 only in part: "within equivalence tolerance" has no value while P4-ENG-002 is open, and three of six presets are over its cap.
+  - **Not known:** whether Ableton Live sets the flag; it reportedly does not. Then an export is as before: right, but first hits can be live. `docs/03_ableton_checklist.md` item 6 has a way to find out.
+  - Not covered: Windows and macOS, export time on the reference machine. `plugin_offline` (the built VST3 in a small host) runs in no CI job yet, `km_plugin_probe --offline` does.
 - **Cheaper note-ons, same bits (D-574, contract `note-on-cost.md`, branch feat/note-on-cost), review approved, not evaluated:** the render key keeps its parameter words until a parameter changes, and a layer's chain is skipped while its input and all its states are exactly zero. No render changes: 200 renders (25 presets, with and without lanes, four qualities) equal those of main, and so do the live streams of the six bundled presets. `KM_DSP_VERSION` stays.
   - On a shared cloud VM the p99 of all sounding blocks falls by 10 to 13 percent for `euphoric_01`, `frenchcore_01` and `uptempo_01`, by 1 to 4 percent for the others. Not measured on the reference machine.
 - **Fitter for one reference kick, proof on synthetic kicks finished (branch feat/fit-single-reference, D-559 to D-562, D-578, D-579), not evaluated:** the figures up to "Not covered" are from before the level lanes. 20 kicks, about 35,000 renders and 6 to 12 minutes each, one seed. The best bundled preset scores 8 to 24 on them.

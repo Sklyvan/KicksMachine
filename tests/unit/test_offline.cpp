@@ -357,18 +357,21 @@ TEST_CASE("offline: the flag may change at any block", "[p4-cch-009][engine]") {
         CHECK(p->engine->cacheHits() == hits + 1);
     }
     SECTION("every block another flag") {
-        const auto want = allStored(setUp, total, {noteOn(0), noteOn(5000, 33), noteOn(9000)});
-        const auto p = std::make_unique<Plugin>();
-        setUp(*p);
-        p->offline = true;
-        p->play(8, {});
-        // The notes fall into offline blocks; what plays them on does not matter.
-        const auto got = p->play(total, {noteOn(0), noteOn(5000, 33), noteOn(9000)}, Chunking::of(1000), {}, [&] {
-            p->offline = !p->offline;
-        });
-        CHECK(p->engine->cacheHits() + p->engine->cacheMisses() == 3);
-        const bool hitsOnly = p->engine->cacheMisses() == 0;
-        if (hitsOnly) CHECK(firstDifference(got, want) == -1);
+        // Blocks 0, 2, 4 and so on have the flag of the start, and every note falls into one of them.
+        const std::vector<Midi> notes{noteOn(0), noteOn(4300, 33), noteOn(8999)};
+        const auto live = std::make_unique<Plugin>();
+        setUp(*live);
+        const auto stored = allStored(setUp, total, notes), alive = live->play(total, notes);
+        for (const bool offline : {true, false}) {
+            CAPTURE(offline);
+            const auto p = std::make_unique<Plugin>();
+            setUp(*p);
+            p->offline = offline;
+            const auto got = p->play(total, notes, Chunking::of(1000), {}, [&] { p->offline = !p->offline; });
+            CHECK(p->engine->cacheMisses() == (offline ? 0u : 3u));
+            CHECK(p->engine->cacheHits() == (offline ? 3u : 0u));
+            CHECK(firstDifference(got, offline ? stored : alive) == -1);
+        }
     }
 }
 
