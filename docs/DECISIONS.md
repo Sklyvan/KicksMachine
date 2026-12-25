@@ -3134,6 +3134,49 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Extends D-453,** which covered kicks without moving lanes only. Kicks without lanes and stored renders do not change. No limit changes; the note in BLOCKERS stays open.
 - **Question 3 of the same answer:** P4-CI-001, P5-PLG-009, P5-PLG-003 and P5-DOC-001 may be marked as passed and merged.
 
+## D-587 The fitter keeps live DC inside its limit over the play range
+- **Why:** the loss hears the stored render, which has its DC removed. So constructions won that shift the live sound off its center line, by up to 30 percent.
+- **Measure:** as in the engine tests: weighted mean after 100 ms, limit 0.1 percent, read from live renders over the length of the kick. Notes 24 to 47. The default render of 2 s hides it.
+- **Gate:** the finalists, the shaper and waveform swaps and the last polish are all read at the 24 notes. A kick inside the limit always beats one outside it. If none gets inside, the one with the best sum of loss and DC comes out, with a warning and the figure in the report.
+- **Repair:** a finalist over the limit gets up to three more searches with DC as a penalty (0.3, 1 and 3 per dB), on its worst notes, three more each round. It stops when the kick is inside, or can no longer beat one that is.
+- **Small steps (0.02) and 5000 renders per round:** steps of 0.05 with 1500 lost the fit (`plain` 2.1 to 4.0).
+- **Figures** (synthetic kicks, seed 1, commit c76e419 with the gate off and on; from before the attack term and the crunch fix of D-588):
+
+| Kick | Loss off | Loss on | Worst DC off (note) | Worst DC on (note) | Notes over, off | Notes over, on | Minutes off | Minutes on |
+|---|---|---|---|---|---|---|---|---|
+| plain | 2.11 | 2.20 | 0.18 % (35) | 0.040 % (35) | 1 | 0 | 9 | 8 |
+| zaag_even | 3.53 | 4.20 | 30.4 % (42) | 0.078 % (31) | 24 | 0 | 9 | 21 |
+| saw | 3.25 | 3.92 | 12.9 % (42) | 0.066 % (47) | 24 | 0 | 9 | 46 |
+| zaag_swell | 4.80 | 5.34 | 22.3 % (24) | 0.006 % (43) | 23 | 0 | 8 | 24 |
+| detuned | 3.73 | 4.53 | 24.0 % (33) | 0.048 % (27) | 24 | 0 | 7 | 63 |
+
+- **Price:** `zaag_even` and `zaag_swell` come out with another construction. The one with lanes that won `zaag_swell` still read 3.1 times the limit when the repair gave it up.
+- **Not shown:** other seeds, real kicks, lengths other than the fitted one, moved macros, how the results sound.
+- **After the review:** a kick with lanes over the limit no longer replaces the same kick without them that is inside. Both stay in the race.
+- **Revert:** pass no `live` to `fit` (this also drops D-588).
+
+## D-588 The fitter keeps the attack over the play range
+- **Why:** a kick fitted at one note can lose its attack on others, which was heard as a missing transient. The loss only hears the fitted note.
+- **Measure:** the level in three bands (150 to 1000, 1000 to 5000, 5000 to 16000 Hz), at 0 to 10 and 10 to 50 ms, in dB relative to the whole kick. The attack figure of a note is the mean difference of these six numbers from the reference. It is read from the same live renders as the DC.
+- **Use:** 1.3 times (mean over the notes plus 0.3 times the worst note) is added to the loss. The DC limit of D-587 still comes first. While searching, four notes spread over the range are heard. Finalists, swaps, the last polish and the result are read at all notes. The report gives the mean, the worst note and every finalist.
+- **Figures** (synthetic kicks, seed 1; attack error as mean / worst note):
+
+| Kick | Loss, D-587 | Loss now | Attack, D-587 | Attack now | Worst DC now (note) | Minutes now |
+|---|---|---|---|---|---|---|
+| plain | 2.20 | 2.83 | 4.64 / 9.92 dB | 0.57 / 0.80 dB | 0.003 % (36) | 47 |
+| zaag_even | 4.20 | 4.90 | 2.95 / 4.94 dB | 0.73 / 0.95 dB | 0.045 % (24) | 29 |
+| saw | 3.92 | 4.35 | 1.58 / 3.55 dB | 0.22 / 0.33 dB | 0.019 % (32) | 59 |
+| zaag_swell | 5.34 | 5.45 | 3.04 / 6.97 dB | 1.15 / 1.78 dB | 0.091 % (29) | 44 |
+| detuned | 4.53 | 4.54 | 2.36 / 3.70 dB | 0.99 / 1.18 dB | 0.060 % (47) | 53 |
+
+- **Commits:** `plain` is from 27af0f0, before the review fixes. The other four are from 6510392. Minutes are from a shared machine with other jobs running.
+- **Price:** more loss at the fitted note, and often another construction. `zaag_swell` still ends without lanes.
+- **Known bias:** when the attack of a kick follows the key, even an exact fit reads above zero away from its note (up to 5.2 dB on a note in the reviewer's probes). The term therefore favours constructions whose attack stays put. `punch.keyTrack` could fix the attack without a cost at the fitted note. It is not searched yet and stays at 1.
+- **Fixed on the way:** the second crunch of `zaag_two_crunches` stayed at about 2.1 kHz on every note, because `tick.keyTrack` was 0. Earlier fits with that construction have the fault.
+- **Range and octave:** `--play-notes LOWEST HIGHEST` and `--tail-octave` replace the fixed notes 24 to 47 and the tail at the played pitch. The defaults are as before.
+- **Not shown:** other seeds, real kicks, how the results sound, a fit with a lower tail on more than the planted tests.
+- **Revert:** set `ATTACK_WEIGHT` to 0.
+
 ## D-590 Zaag 02 and Zaag 03 are bundled with an exception to the authoring rules
 - **What:** two presets after listening rounds. They break five rules: level lanes, two hard clippers in a row on one layer, clipper arguments far above 24 dB, a ring modulator at mix 0 that only separates the two clippers, and saw layers with a positive flanger into the bus clipper.
 - **Decision (orchestrator):** the exception holds for these two files and is no new general allowance. The price of each rule is measured and stands in `plugin/presets/README.md`; what is bad is named there and in BLOCKERS: aliasing up to -23 and -33 dBFS live, live cost about 1.7 times the budget, live DC over the limit at most sample rates (D-599).
