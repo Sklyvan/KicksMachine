@@ -59,8 +59,8 @@ def movement(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def movement_error(reference: np.ndarray, x: np.ndarray) -> dict[str, float]:
     """RMS distance of the two movements where the reference sounds; constant offsets do not count."""
-    n = min(len(reference), len(x))
-    ref, got = movement(reference[:n]), movement(x[:n])
+    n = len(reference)  # a render that stops early is silent from there on
+    ref, got = movement(reference), movement(np.pad(x, (0, max(0, n - len(x))))[:n])
     loud = ref[0] > ref[0].max() - 30
     out = {}
     for name, a, b in zip(("level_db", "centroid_st"), ref, got, strict=True):
@@ -93,8 +93,13 @@ def scaled(effort: float) -> search.Budget:
     )
 
 
+def kick_names() -> list[str]:
+    """Every kick of the proof."""
+    return [*(f"own_{name}" for name in HIDDEN), *outside.make_all()]
+
+
 def run_proof(effort: float = 1.0, only: list[str] | None = None, seed: int = 1) -> Path:
-    """Fit every known kick; writes ``renders/fit/proof``, one folder per kick and ``summary.json``."""
+    """Fit every known kick; writes ``renders/fit/proof``, one folder per fit and ``summary.json``."""
     root = result.ensure_private(result.DEFAULT_ROOT / "proof")
     kicks = {**own_kicks(), **outside.make_all()}
     if only:
@@ -104,8 +109,14 @@ def run_proof(effort: float = 1.0, only: list[str] | None = None, seed: int = 1)
     summary = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     for name, x in kicks.items():
         fit, report, render, schema = run.fit_signal(x, budget=scaled(effort), seed=seed)
-        result.write(
-            root / name,
+        if name in outside.RANDOM:  # what two takes of the same noise differ by: no fit can beat it
+            report["noise_floor"] = ReferenceLoss(x)(outside.RANDOM[name](seed=99))
+        report["control"] = outside.CONTROL.get(name)
+        if report["control"]:
+            report["feature"] = against_control(x, outside.make_all()[report["control"]], render)
+        report["effort"] = effort
+        folder = result.write(
+            root / f"{name}_s{seed}",
             values=fit.values,
             schema=schema,
             reference=x,
@@ -114,12 +125,7 @@ def run_proof(effort: float = 1.0, only: list[str] | None = None, seed: int = 1)
             style="raw",
             name=f"Proof {name}",
         )
-        if name in outside.RANDOM:  # what two takes of the same noise differ by: no fit can beat it
-            report["noise_floor"] = ReferenceLoss(x)(outside.RANDOM[name](seed=99))
-        report["control"] = outside.CONTROL.get(name)
-        if report["control"]:
-            report["feature"] = against_control(x, outside.make_all()[report["control"]], render)
-        summary[f"{name}/{seed}"] = report
+        summary[folder.name] = report
         path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         worst = sorted(report["parts"].items(), key=lambda kv: -kv[1]["abs_db"])[:2]
         LOG.info(

@@ -295,6 +295,24 @@ def _toy_losses(reference: np.ndarray):
     return lambda batch, focus: [ref(_toy_render(v), focus) for v in batch]
 
 
+def test_the_search_changes_a_wrong_shaper_type_and_polishes_after_it() -> None:
+    right, wrong = constructions.SHAPER_TYPES[3], constructions.SHAPER_TYPES[0]
+    hidden = {"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}
+    ref = ReferenceLoss(_toy_render(hidden))
+
+    def evaluate(batch: list[dict], focus: str) -> list[float]:
+        renders = ((_toy_render(v), v["shpA.type"] == right) for v in batch)
+        return [ref(x if good else x + 0.3 * x**2, focus) for x, good in renders]
+
+    toy = replace(_toy(), fixed={"shpA.enabled": True, "shpA.type": wrong})
+    budget = search.Budget(race=60, polish=400, swap=60, finalists=1)
+    fit = search.fit(evaluate, [toy], seed=1, budget=budget)
+    without = search.fit(evaluate, [toy], seed=1, budget=replace(budget, swap=0))
+    assert fit.swaps[0] == f"shpA.type={right}"
+    assert fit.values["shpA.type"] == right
+    assert fit.loss < 0.2 * without.loss
+
+
 def test_the_staged_search_recovers_hidden_values() -> None:
     hidden = {"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}
     evaluate = _toy_losses(_toy_render(hidden))
@@ -559,6 +577,30 @@ def test_output_is_only_written_where_git_ignores_it(tmp_path: Path) -> None:
         result.ensure_private(tmp_path)
 
 
+def test_a_folder_that_hides_only_some_of_the_files_is_refused(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("*.json\n", encoding="utf-8")
+    with pytest.raises(result.NotPrivateError):  # ab.wav holds the reference
+        result.ensure_private(tmp_path / "x")
+
+
+def test_git_settings_of_the_caller_do_not_open_a_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for name in ("a", "b"):
+        subprocess.run(["git", "init", "-q", str(tmp_path / name)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "b" / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "b"))
+    with pytest.raises(result.NotPrivateError):
+        result.ensure_private(tmp_path / "a" / "docs")
+
+
+def test_a_broken_git_link_is_not_taken_for_no_repository(tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text(f"gitdir: {tmp_path / 'gone'}\n", encoding="utf-8")
+    with pytest.raises(result.NotPrivateError):
+        result.ensure_private(tmp_path / "docs")
+
+
 def test_the_default_output_folder_is_ignored_in_this_repository() -> None:
     result.ensure_private(result.DEFAULT_ROOT / "fit_00000000")
     for name in result.FILES:
@@ -595,6 +637,66 @@ def test_an_unquoted_name_is_not_repeated(capsys: pytest.CaptureFixture[str]) ->
         main(["info", *SECRET.split()])
     out = capsys.readouterr()
     assert "Secret" not in out.out + out.err
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        [],
+        ["fit-reference", "--note"],
+        ["fit-reference", "--bpm"],
+        ["fit-reference", "--effort"],
+        ["fit-reference", "x.wav", "--workers"],
+        ["fit-proof", "--seed"],
+        ["fit-proof", "--"],
+    ],
+)
+def test_a_slip_on_the_command_line_does_not_repeat_the_path(
+    before: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kicklab.cli import main
+
+    with pytest.raises(SystemExit) as stop:
+        main([*before, f"/{SECRET}/{SECRET}.wav"])
+    out = capsys.readouterr()
+    assert stop.value.code == 2
+    assert "Secret" not in out.out + out.err
+    if before[-1:] == ["--note"]:
+        assert "--note" in out.err.splitlines()[-1]  # the option at fault is named
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError, ValueError, TypeError, OSError, subprocess.CalledProcessError]
+)
+@pytest.mark.parametrize("command", ["fit-reference", "fit-proof"])
+def test_no_error_of_a_fit_shows_its_message(
+    error: type[Exception],
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    def fail(*_: object, **__: object) -> None:
+        raise error(1, f"/{SECRET}/render_cli")
+
+    monkeypatch.setattr(run, "fit_file", fail)
+    monkeypatch.setattr(proof, "run_proof", fail)
+    with caplog.at_level(logging.DEBUG):
+        assert main([command, *(["x.wav"] if command == "fit-reference" else [])]) == 2
+    out = capsys.readouterr()
+    assert "Secret" not in caplog.text + out.out + out.err
+    assert "fit failed" in caplog.text
+
+
+def test_an_unknown_kick_of_the_proof_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kicklab.cli import main
+
+    monkeypatch.setattr(proof, "own_kicks", dict)
+    monkeypatch.setattr(proof.run, "fit_signal", lambda *a, **k: pytest.fail("nothing to fit"))
+    assert main(["fit-proof", "--only", "plain", "no_such_kick"]) == 2
 
 
 def test_an_unreadable_reference_is_reported_without_its_name(
@@ -636,6 +738,34 @@ def test_written_files_hold_no_name_and_the_comparison_is_reference_gap_render(
     assert np.max(np.abs(middle)) == 0.0
 
 
+def _write(folder: Path, schema: dict, report: dict) -> Path:
+    c = constructions.build_all()[0]
+    x = kick()
+    return result.write(
+        folder,
+        values=c.values({}),
+        schema=schema,
+        reference=x,
+        render=x,
+        report=report,
+        style="raw",
+        name="Fit x",
+    )
+
+
+def test_a_second_result_does_not_replace_the_first(tmp_path: Path, schema) -> None:
+    folders = [_write(tmp_path / "fit_x", schema, {"loss": i}) for i in range(3)]
+    assert [f.name for f in folders] == ["fit_x", "fit_x_2", "fit_x_3"]
+    assert [json.loads((f / "report.json").read_text())["loss"] for f in folders] == [0, 1, 2]
+    assert {p.name for p in tmp_path.iterdir()} == {f.name for f in folders}
+
+
+def test_a_result_that_cannot_be_written_leaves_nothing_behind(tmp_path: Path, schema) -> None:
+    with pytest.raises(TypeError):
+        _write(tmp_path / "fit_x", schema, {"loss": object()})
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("name", ["zaag_swell", "level_wobble", "growl", "falling_filter"])
 def test_a_fit_that_ignores_the_feature_is_seen_as_such(name: str) -> None:
     """The control in place of the fit scores a low loss for some kicks, but does not follow the movement."""
@@ -649,6 +779,30 @@ def test_a_fit_that_ignores_the_feature_is_seen_as_such(name: str) -> None:
     assert exact["control_loss"] == pytest.approx(ReferenceLoss(target)(control[: len(target)]), abs=1e-3)
 
 
+def test_a_fit_that_stops_early_does_not_follow_the_movement() -> None:
+    x = outside.make_all()["zaag_swell"]
+    assert min(proof.movement_error(x, x[: len(x) // 2]).values()) > 1.0
+
+
 def test_movement_ignores_the_overall_level() -> None:
     x = outside.make_all()["zaag_swell"]
     assert max(proof.movement_error(x, 0.25 * x).values()) < 0.05
+
+
+@pytest.mark.parametrize(
+    ("given", "found", "cents", "expected"),
+    [
+        (None, 31, 20.0, 31.2),
+        (31, 31, 20.0, 31.2),
+        (43, 31, 20.0, 43.2),
+        (19, 31, -30.0, 18.7),
+        (36, 31, 20.0, 36.0),
+    ],
+)
+def test_a_note_given_by_hand_keeps_the_cents_when_only_the_octave_differs(
+    given: int | None, found: int, cents: float, expected: float
+) -> None:
+    from kicklab.fit import run
+
+    note, kept = run.played_note(given, found, cents)
+    assert note + kept / 100 == pytest.approx(expected)

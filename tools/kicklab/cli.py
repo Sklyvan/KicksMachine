@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import time
 from typing import NoReturn
 
@@ -34,13 +35,13 @@ STUBS = {
 
 
 class _Parser(argparse.ArgumentParser):
-    """Does not repeat arguments it does not know: they can be parts of a private file name."""
+    """Never repeats what was typed: a slip can put a private file name in any place."""
 
     def error(self, message: str) -> NoReturn:
-        """Exit with the usage, and without the unknown words."""
-        if message.startswith("unrecognized arguments"):
-            message = "unrecognized arguments (not shown: they may be private)"
-        super().error(message)
+        """Exit with the usage and, at most, the name of the option at fault."""
+        option = re.match(r"argument (--?[a-z][a-z-]*)", message)
+        where = f" at {option[1]}" if option else ""
+        super().error(f"wrong or missing arguments{where} (not shown: they may be private)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -252,6 +253,30 @@ def run_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _log_failed_fit(kind: type[Exception]) -> None:
+    """Say that a fit failed; the message of the error is left out, it may hold a path (D-024)."""
+    from kicklab.fit.engine import find_render_cli
+
+    built = find_render_cli() is not None
+    LOG.error("the fit failed: %s", kind.__name__ if built else "render_cli is not built")
+
+
+def run_fit_proof(args: argparse.Namespace) -> int:
+    """Fit the kicks whose origin is known."""
+    from kicklab.fit import proof
+
+    try:
+        unknown = set(args.only or ()) - set(proof.kick_names())
+        if unknown:
+            LOG.error("unknown kick; one of %s", ", ".join(proof.kick_names()))
+            return 2
+        proof.run_proof(args.effort, args.only, args.seed)
+    except Exception as exc:
+        _log_failed_fit(type(exc))
+        return 2
+    return 0
+
+
 def run_fit_reference(args: argparse.Namespace) -> int:
     """Fit one reference kick; the results go to a git-ignored folder. Prints no file name."""
     import signal
@@ -259,7 +284,6 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     from kicklab.fit import result, run
-    from kicklab.fit.engine import find_render_cli
     from kicklab.fit.proof import scaled
     from kicklab.fit.styles import family_of
 
@@ -293,9 +317,8 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     except (result.NotPrivateError, LibraryWriteError):
         LOG.error("the result folder must be private and outside the library")
         return 2
-    except (RuntimeError, ValueError) as exc:  # the message may hold a path (D-024)
-        built = find_render_cli() is not None
-        LOG.error("the fit failed: %s", type(exc).__name__ if built else "render_cli is not built")
+    except Exception as exc:
+        _log_failed_fit(type(exc))
         return 2
     LOG.info("written to renders/fit/%s", folder.name)
     return 0
@@ -336,10 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fit-reference":
         return run_fit_reference(args)
     if args.command == "fit-proof":
-        from kicklab.fit.proof import run_proof
-
-        run_proof(args.effort, args.only, args.seed)
-        return 0
+        return run_fit_proof(args)
     if args.command == "fetch-external":
         from kicklab.external import run_fetch
 

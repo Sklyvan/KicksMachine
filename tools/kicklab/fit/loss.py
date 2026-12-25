@@ -1,6 +1,6 @@
 """How far a render sounds from one reference kick, in dB.
 
-Both signals start at their onset and get the same K-weighted energy. Then three things are compared:
+Both signals start at their onset and get the same K-weighted energy. Then four things are compared:
 log spectra at three resolutions, in bands of a twelfth of an octave (single bins in the bass), mel
 bands at two, the level envelope, and the level of the mids in steps of 20 ms (a hollow after the
 punch). Every term is a weighted
@@ -8,7 +8,7 @@ sum of absolute differences in dB, divided by the weight of the cells that are a
 reference. So kicks with much and with little content are on one scale, and what a render adds where
 the reference is silent counts in full.
 
-A fourth term compares how alike the mids of the tail are after 1, 2, 3, 5 and 7 sub cycles (D-561).
+A fifth term compares how alike the mids of the tail are after 1, 2, 3, 5 and 7 sub cycles (D-561).
 A crunch that slides against the sub sounds dirty, one that repeats exactly sounds like a simple
 wave, and the spectra show little of either. So the whole curve of the reference is matched, from
 both sides.

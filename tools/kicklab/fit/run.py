@@ -20,7 +20,15 @@ from kicklab.audio import load_audio, to_mono
 from kicklab.config import REPO_ROOT
 from kicklab.fit import constructions, result, search, space
 from kicklab.fit.engine import DC_LIMIT, LANES_SINCE, PLAY_NOTES, Engine, dsp_version, read_schema
-from kicklab.fit.loss import MAX_SECONDS, PRE_ROLL, ReferenceLoss, estimate_note, onset
+from kicklab.fit.loss import (
+    CYCLE_WEIGHT,
+    MAX_SECONDS,
+    PRE_ROLL,
+    WEIGHTS,
+    ReferenceLoss,
+    estimate_note,
+    onset,
+)
 
 LOG = logging.getLogger("kicklab.fit")
 
@@ -116,6 +124,12 @@ def bundled_losses(reference: np.ndarray, note: int, bpm: float, tone: float) ->
         return {p.stem: round(loss(x), 3) for p, x in zip(paths, engine.render(batch, macros), strict=True)}
 
 
+def played_note(given: int | None, found: int, cents: float) -> tuple[int, float]:
+    """The note to play and the cents above it: they hold as well when only the octave was corrected."""
+    note = found if given is None else given
+    return note, cents if (note - found) % 12 == 0 else 0.0
+
+
 def fit_signal(
     reference: np.ndarray,
     *,
@@ -130,18 +144,14 @@ def fit_signal(
     """Fit a signal; returns the fit, its report, the render and the parameter schema."""
     started = time.monotonic()
     schema = space.index_schema(read_schema())
-    found, cents = estimate_note(reference)
-    if note is None:
-        note = found
-    tone = note + (cents / 100 if note == found else 0.0)
+    note, cents = played_note(note, *estimate_note(reference))
+    tone = note + cents / 100
     loss = ReferenceLoss(reference, tone)
     built = constructions.build_all(loss.seconds)
-    if note == found:  # start in tune
-        for c in built:
-            c.params = [
-                space.Param(p.key, p.lo, p.hi, cents, p.group) if p.key == "tune.cents" else p
-                for p in c.params
-            ]
+    for c in built:  # start in tune
+        c.params = [
+            space.Param(p.key, p.lo, p.hi, cents, p.group) if p.key == "tune.cents" else p for p in c.params
+        ]
     if start_preset is not None:
         built.append(constructions.from_preset(start_preset, schema))
     if only:
@@ -171,6 +181,7 @@ def fit_signal(
         "bpm": bpm,
         "seconds": round(loss.seconds, 3),
         "loss": loss(render),
+        "loss_weights": {**WEIGHTS, "cycles": CYCLE_WEIGHT},  # losses compare only under the same ones
         "loss_at_start": starts[fit.construction],
         "bundled": bundled_losses(reference, note, bpm, tone),
         "construction": fit.construction,
@@ -222,7 +233,7 @@ def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", 
             dc["limit_percent"],
         )
     return result.write(
-        root / f"fit_{ident}",
+        root / f"fit_{ident}_s{report['seed']}",
         values=fit.values,
         schema=schema,
         reference=reference,
