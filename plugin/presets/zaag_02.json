@@ -27,53 +27,8 @@
       "targets": [
         {
           "param": "shpC.outGain",
-          "from": -9,
-          "to": 8.773334,
-          "curve": 0
-        }
-      ]
-    },
-    {
-      "name": "Drive",
-      "targets": [
-        {
-          "param": "shpA.drive",
-          "from": 6,
-          "to": 37.133335,
-          "curve": 0
-        },
-        {
-          "param": "shpC.drive",
-          "from": 6,
-          "to": 31.61111,
-          "curve": 0
-        }
-      ]
-    },
-    {
-      "name": "Growl",
-      "targets": [
-        {
-          "param": "eq09.freq",
-          "from": 700,
-          "to": 1413.1001,
-          "curve": 0
-        }
-      ]
-    },
-    {
-      "name": "Hollow",
-      "targets": [
-        {
-          "param": "lane1.depth",
-          "from": 0,
-          "to": -1,
-          "curve": 0
-        },
-        {
-          "param": "lane2.depth",
-          "from": 0,
-          "to": -1,
+          "from": -7.0005,
+          "to": 8.106833,
           "curve": 0
         }
       ]
@@ -83,8 +38,8 @@
       "targets": [
         {
           "param": "rumble.level",
-          "from": -8,
-          "to": 12,
+          "from": -5.75,
+          "to": 11.25,
           "curve": 0
         }
       ]
@@ -94,25 +49,25 @@
       "targets": [
         {
           "param": "tail.ampHold",
-          "from": 140,
+          "from": 182,
           "to": 420,
           "curve": 0
         },
         {
           "param": "tok.ampHold",
-          "from": 140,
+          "from": 182,
           "to": 420,
           "curve": 0
         },
         {
           "param": "rumble.ampHold",
-          "from": 140,
+          "from": 182,
           "to": 420,
           "curve": 0
         },
         {
           "param": "rumble.ampDecay",
-          "from": 120,
+          "from": 105,
           "to": 20,
           "curve": 0
         }
@@ -694,11 +649,11 @@
     "retrig.pitch": 0,
     "macro1": 0.9,
     "macro2": 0.75,
-    "macro3": 0.9,
-    "macro4": 0.5,
-    "macro5": 0.6,
-    "macro6": 0.75,
-    "macro7": 1,
+    "macro3": 0.75,
+    "macro4": 1,
+    "macro5": 0,
+    "macro6": 0,
+    "macro7": 0,
     "macro8": 0
   }
 }

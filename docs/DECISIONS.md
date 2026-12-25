@@ -3159,11 +3159,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Only for the style Zaag.** `raw_01` and `frenchcore_01` move by more than 10 dB there; whether that is wrong for them is not decided. Below 150 Hz nothing is tested: the note itself moves through that band.
 
 ## D-593 Macros of Zaag 02 and 03
-- **Seven each:** Punch, Crunch, Drive, Growl, Hollow, Sub, Length. Punch and Crunch move the output of a clipper: the level in front of a full clipper changes nothing anybody hears (under 0.5 dB).
-- **Hollow** moves the depth of the two crunch lanes from none to full.
+- **Four each:** Punch, Crunch, Sub, Length (the first version had seven, D-596). Punch and Crunch move the output of a clipper: the level in front of a full clipper changes nothing anybody hears (under 0.5 dB).
 - **Length** shortens the three held layers together and gives the sub a softer end. With the saved 20 ms the loud sub stops in the middle of a cycle: up to 29 times the live DC limit (measured on the first draft of Zaag 02).
 - **Punch of Zaag 03** is saved at 0 and only adds.
-- **Weak:** the top of Drive does almost nothing, the clippers are full there. Length changes nothing above 0.93: the holds end after the kick. Live DC at macro ends: see BLOCKERS.
+- **Weak:** Punch of Zaag 02 moves no band of the whole kick by more than 1.1 dB. The top of Length changes nothing: the holds end after the kick.
 
 ## D-594 Two tests that assumed no preset has lanes, or a round level
 - "lanes without an acting target change no bit" compared a preset with its lanes replaced against the preset as saved. It compares against the preset without lanes now; for the presets it had, that is the same render.
@@ -3175,7 +3174,30 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **What the question named:** worst live DC 0.26 percent for Zaag 02 (0.11 at 44.1 kHz, 0.26 at 88.2, 0.24 at 96 on 4 notes), 0.10 percent for Zaag 03, up to about 0.8 percent at the extreme macro positions of Zaag 02; listed as a known limitation, with a test that keeps it from getting worse. In percent of the peak.
 - **Measured afterwards, not in the question:** Zaag 02 up to 0.90 percent at macro ends (176.4 kHz, Hollow at 0), Zaag 03 up to 0.62 at macro ends (176.4 kHz, Growl at 0), Zaag 03 as saved up to 0.109 (192 kHz). The plain offset, not scaled by the peak, is up to 1.10 percent.
 - **Going on with those figures** is the judgement of the lead session, not Joan's. Joan is to be told on 26 December and can still object.
-- **Open, in neither the question nor that judgement:** several macros at their ends together. Over all 128 combinations up to 4.3 percent for Zaag 02 (44.1 kHz, note 46) and 5.5 for Zaag 03 (96 kHz, note 29), 43 and 55 times the limit. The median combination reads about 0.35 percent. The six other presets reach at most 0.49 percent. Nobody has listened to it.
+- **Several macros at their ends together** were in neither the question nor that judgement: up to 4.3 and 5.5 percent with the seven macros of the first version. That is why three of them went (D-596). The figures for macro ends above are from that version too.
 - **Scope:** these two presets only. D-586 is not the reason: it was about lanes added to other presets. No limit changes.
-- **Test:** "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" judges all eight presets on notes 24 to 47. Nine notes are listed as over and one as a close call (0.995). `zaag_03` at 28 reads 0.980 at 88.2 kHz and is not listed; another compiler may put it over. An entry fails 5 percent above its reading, and when the kick is as far inside the limit. The six other presets are not listed. 176.4 and 192 kHz and macro ends have no test.
+- **Test:** "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" judges all eight presets on notes 24 to 47. Nine notes are listed as over and one as a close call (0.995). `zaag_03` at 28 reads 0.980 at 88.2 kHz and is not listed; another compiler may put it over. An entry fails 5 percent above its reading, and when the kick is as far inside the limit. The six other presets are not listed. 176.4 and 192 kHz have no test. Macro positions: D-596.
 - **Cause:** the bus clipper, fed by layers with even harmonics. With it off both are inside the limit. The live path has no correction after it; the stored render has one and is inside at every rate.
+
+## D-596 Zaag 02 and 03 lose the macros Drive, Growl and Hollow, live DC under the macros is capped
+- **Why:** with seven macros the live DC reached 4.3 (Zaag 02) and 5.5 percent of the peak (Zaag 03) when several stood at their ends, 43 and 55 times the limit. The saved sound sits where the DC nearly cancels, and any change of timbre leaves that point. Joan's yes (D-595) was about a size of about 0.8 percent.
+- **Decision for the night of 25 December, by the lead session, not by Joan:** option A. Joan is to be told in the morning and can reverse it.
+  - **A, taken:** four macros, Punch, Crunch, Sub and Length. Zaag 02 has Crunch and Sub at 85 percent of their range and Length from 182 ms, not 140. Zaag 03 keeps its ranges.
+  - **B:** seven macros and up to 5.5 percent. Outside what Joan was asked.
+  - **C:** wait for a DC correction after the live bus clipper. The real fix, but engine work that changes the live sound of every preset with that clipper.
+- **Narrower ranges for all seven do not work:** at a fifth of the travel Zaag 02 still reads 1.15 percent, and the knobs do next to nothing. A fifth macro at 35 percent of its range breaks 0.9 percent in Zaag 02 for each of the three.
+- **The saved sound is unchanged:** 40 of 40 renders are bit for bit those of the drafts.
+- **What is lost,** change from one end of the knob to the other, dB, whole kick in the reference:
+
+| Macro taken out | whole | 25 to 120 Hz | 120 to 600 | 600 to 3k | 3k to 14k |
+|---|---|---|---|---|---|
+| Drive, Zaag 02 | -0.6 | -0.9 | -1.5 | +0.6 | +3.0 |
+| Drive, Zaag 03 | -0.5 | -0.6 | -0.9 | +0.5 | +4.5 |
+| Growl, Zaag 02 | -0.2 | -0.3 | -0.9 | +0.7 | +1.4 |
+| Growl, Zaag 03 | -0.3 | -0.5 | -2.9 | +2.4 | +2.5 |
+| Hollow, Zaag 02 | +0.7 | +1.8 | +3.6 | -3.3 | -3.8 |
+| Hollow, Zaag 03 | +0.9 | +1.9 | +5.8 | -3.9 | -4.3 |
+
+- **Reached:** all 16 corners and at least 100 random positions, notes 24 to 47, at 44.1, 48, 88.2 and 96 kHz: at most 8.4 times the limit (Zaag 02) and 8.3 (Zaag 03); 8.4 for Zaag 03 at the corners at 192 kHz. The plain offset is up to 1.00 percent. Velocity 127, 150 BPM, clang on Linux.
+- **Test:** a cap of 9.0 times. Corners at 48 kHz and every third note in the fast suite; corners and 24 positions in between, every note, at 44.1, 48 and 96 kHz under the slow label.
+- **Not shown:** every position. The random ones are a sample.

@@ -34,51 +34,6 @@
       ]
     },
     {
-      "name": "Drive",
-      "targets": [
-        {
-          "param": "shpA.drive",
-          "from": 10,
-          "to": 33.97778,
-          "curve": 0
-        },
-        {
-          "param": "shpC.drive",
-          "from": 10,
-          "to": 30.122223,
-          "curve": 0
-        }
-      ]
-    },
-    {
-      "name": "Growl",
-      "targets": [
-        {
-          "param": "eq09.freq",
-          "from": 700,
-          "to": 1247.06,
-          "curve": 0
-        }
-      ]
-    },
-    {
-      "name": "Hollow",
-      "targets": [
-        {
-          "param": "lane1.depth",
-          "from": 0,
-          "to": -1,
-          "curve": 0
-        },
-        {
-          "param": "lane2.depth",
-          "from": 0,
-          "to": -1,
-          "curve": 0
-        }
-      ]
-    },
-    {
       "name": "Sub",
       "targets": [
         {
@@ -695,10 +650,10 @@
     "macro1": 0,
     "macro2": 0.8,
     "macro3": 0.9,
-    "macro4": 0.5,
-    "macro5": 0.6,
-    "macro6": 0.9,
-    "macro7": 1,
+    "macro4": 1,
+    "macro5": 0,
+    "macro6": 0,
+    "macro7": 0,
     "macro8": 0
   }
 }

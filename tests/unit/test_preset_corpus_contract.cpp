@@ -303,7 +303,7 @@ TEST_CASE("no macro end of a shipped preset has a graph issue, and Zaag 02 and 0
                 CHECK(std::abs(change) <= 4.0);
             }
     }
-    CHECK(levels == 28);
+    CHECK(levels == 16);
 }
 
 TEST_CASE("a bundled Zaag preset keeps its attack over the play range", "[presets][corpus][attack]") {

@@ -52,7 +52,7 @@ x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 | no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | about 7 us a block. Live against reference is no worse than at the constant levels the lanes pass through, and live DC at 48 kHz is higher without them on 19 and 23 of the 24 notes |
 | layers free of even harmonics into the bus clipper | saw tail, saw second crunch, and a flanger with positive feedback, into the bus clipper at 18.5 and 18.3 dB | live DC, below. With the bus clipper off both are inside the limit; a square wave or negative feedback alone does not cure it |
 | one shaper group per layer | two hard clippers in a row on the tail | aliasing, below: the second clipper lifts what the first one leaves over |
-| arguments at most 24 dB | the tail's clippers are driven far above it, so the graph warns `kWarnLiveQualityReduced` and Eco, Live and LiveHq all run them at the top live tier | the same aliasing at the three live qualities. The bus clipper stays inside: at most 18.5 and 18.3 dB as saved, 20.2 and 23.5 dB at a macro end |
+| arguments at most 24 dB | the tail's clippers are driven far above it, so the graph warns `kWarnLiveQualityReduced` and Eco, Live and LiveHq all run them at the top live tier | the same aliasing at the three live qualities. The bus clipper sees at most 18.5 and 18.3 dB as saved, 20.0 and 23.5 dB with one macro at an end, 21.7 and 24.3 dB with several |
 | no pass-through block | the ring modulator at mix 0 stands between the two clippers | needed: without it the graph drops the second clipper and the sound changes a lot |
 
 **Live DC.** Worst note as saved, in times the limit for a shipped kick, 1e-3 x max(1, peak) (P4-ENG-001):
@@ -63,12 +63,15 @@ x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 | `zaag_03` | 0.85 | 0.98 | 0.98 | **1.02** | **1.07** | **1.09** |
 
 The six other presets read at most 0.67. A test holds 44.1, 88.2 and 96 kHz to a list of the notes that are
-over. At macro ends it is worse: 11 of the 14 ends of `zaag_02` and 10 of `zaag_03` have a note over the limit
-at 48 kHz, on up to 18 and 19 of 24 notes. Worst over the six rates: 9.0 times (`zaag_02`, Hollow at 0) and
-6.2 times (`zaag_03`, Growl at 0). With several knobs at their ends together it is far worse: over
-all 128 combinations up to 43 times (`zaag_02`) and 55 times (`zaag_03`), 4.3 and 5.5 percent of the peak, with
-Drive, Hollow and Punch at 0 and the others at 1. The six other presets reach at most 4.9 times. Stored renders
-are inside the limit at all six rates, at every macro end and at the worst combinations checked.
+over. Under the macros it is worse: with one knob at an end up to 6.6 times (`zaag_02`, Sub at 1) and 6.1 times
+(`zaag_03`, Sub at 0). Over all measured positions of the four knobs, together and in between, at most 8.4 times
+in both, 0.84 percent of the peak; a test caps it at 9.0. The six other presets reach at most 4.9 times at the
+corners of their macros. Stored renders are inside the limit at all six rates as saved, and at 48 kHz with the
+knobs in any corner.
+
+**Four knobs:** Punch, Crunch, Sub and Length. Hollow, Drive and Growl were taken out (D-596), because with them the
+live DC reached 43 and 55 times the limit. They are planned to return with the offset correction after the live bus
+clipper. Their parameters can still be edited.
 
 **Aliasing.** The kick held for 2.5 s without pitch moves, lanes, noise or detune, read from 0.6 to 2.4 s, so all
 that is wanted is a multiple of the note; the energy between, in dBFS (sine = 0 dB), median and worst note:
@@ -82,11 +85,11 @@ that is wanted is a multiple of the note; the energy between, in dBFS (sine = 0 
 One tail clipper alone reads -52 to -87 dBFS live. The reference has a floor of about -50 to -65 here
 without any clipper. BRIEF 6.2 asks for -60 live and -80 in the reference of a single block; no test holds a
 whole preset to it. It can be heard as a haze that changes with the note.
-This is the held kick. Within the real 0.4 s (read from 50 to 390 ms, 20 Hz to 18 kHz, 13 Hz either side of a partial left out) there is more
-between the partials, median -29 (`zaag_02`) and
--28 dBFS (`zaag_03`), and it hardly falls with the rate (-30 both at 192 kHz). So most of it is not aliasing
-but the kick changing from cycle to cycle, and more oversampling would not take it away. In `zaag_02` it goes with
-the flanger off, in `zaag_03` it does not.
+
+This is the held kick. Within the real 0.4 s (read from 50 to 390 ms, 20 Hz to 18 kHz, 13 Hz either side of a
+partial left out) there is more between the partials, median -29 (`zaag_02`) and -28 dBFS (`zaag_03`), and it hardly
+falls with the rate (-30 both at 192 kHz). So most of it is not aliasing but the kick changing from cycle to cycle,
+and more oversampling would not take it away. In `zaag_02` it goes with the flanger off, in `zaag_03` it does not.
 
 **Live cost.** 128 samples at 48 kHz, p99 over all sounding blocks (D-573), median of three runs: 228 and 235 us,
 against 133 us (5 percent of a core) in BRIEF 9b and 129 us for `zaag_01` in the same runs. So about 1.7 times

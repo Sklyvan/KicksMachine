@@ -1,10 +1,10 @@
 # Contract: two bundled presets with lanes, Zaag 02 and Zaag 03
 
-Decisions D-590 to D-595. Presets, tests and docs only: no engine code, no schema change, `zaag_01` and the other five stay as they are.
+Decisions D-590 to D-596. Presets, tests and docs only: no engine code, no schema change, `zaag_01` and the other five stay as they are.
 
 ## Behaviour
 1. `plugin/presets/zaag_02.json` and `zaag_03.json` are what `savePreset` writes, `verified` false. They render bit for bit like the accepted drafts at every quality.
-2. Seven macros each. The saved knobs give the saved parameters. No macro end has a graph issue, a true peak over the ceiling or a whole-kick level more than 4 dB from the saved kick at its home note (32 and 29).
+2. Four macros each (D-596). The saved knobs give the saved parameters. No macro end has a graph issue, a true peak over the ceiling or a whole-kick level more than 4 dB from the saved kick at its home note (32 and 29).
 3. The exception to the authoring rules is written into `plugin/presets/README.md`, for these two files only, with the measured price of each rule.
 
 ## Tests that change, and why each is no weaker
@@ -25,6 +25,7 @@ No cap, tolerance, golden file or existing list entry changes.
 | E | "any acting lane of a bundled preset counts as its own" | a lane of 0.4 dB and one that moves after 2 s count, a lane on a level that is off does not |
 | F | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", all eight, notes 24 to 47 | inside the limit of P4-ENG-001, or listed with its figure in `kOverAtRate` (D-595): at most 5 percent above it, and off the list once as far inside the limit |
 | G | "no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level" | behaviour 2, for the graph issues and the level. The true peak is judged by the existing case on usable macros, at note 30 and not at 32 and 29 |
+| H | "live DC stays capped wherever the macros of Zaag 02 and 03 stand" (fast) and six slow cases "live DC over the macro positions" | at most 9.0 times the limit of P4-ENG-001 (D-596). Fast: all corners, 48 kHz, every third note. Slow: all corners and 24 positions in between, notes 24 to 47, at 44.1, 48 and 96 kHz |
 | D | control for C | a made-up kick whose attack loses 4 dB on some notes is over the limit, the same kick without the loss is not |
 
 ## Proof
@@ -34,4 +35,4 @@ No cap, tolerance, golden file or existing list entry changes.
 - New cases run with `ulimit -s 1024`.
 
 ## Not covered
-The aliasing and the live cost of the two presets: no test has a limit for a whole preset. Live DC at macro ends and at 176.4 and 192 kHz. The figures are in the README and in BLOCKERS.
+The aliasing and the live cost of the two presets: no test has a limit for a whole preset. Live DC at 176.4 and 192 kHz, and macro positions other than those of H. The figures are in the README and in BLOCKERS.
