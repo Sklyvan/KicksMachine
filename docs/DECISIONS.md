@@ -3045,7 +3045,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-578 A low loss of the reference fitter does not show that a feature was reached
 - **Seen in the proof (20 kicks, one seed):** seven of the fourteen kicks with a control differ from it by less than the search's own error (3.5 to 3.7 on kicks the engine can make exactly). A fit that ignores the feature then scores well too.
-- **Chosen:** `fit-proof` also reports what the control scores and how far the fit follows the movement of level and brightness between 250 Hz and 8 kHz. A feature counts as reached only when the fit follows it better than the control does.
+- **Chosen:** `fit-proof` also reports what the control scores and how far the fit follows the movement of level and brightness between 250 Hz and 8 kHz. A feature counts as reached only when the fit follows both better than the control does; one of the two is "in part" at best (`growl`: level better, 2.9 against 3.5, brightness much worse, 5.4 against 1.1).
 - **Open:** the loss itself still hears too little of a hollow after the punch: `zaag_even` in place of `zaag_swell`, 12 dB without the dip, scores 2.9. The weight of the mids term (0.3) has to be looked at before lanes are fitted.
 
 ## D-579 The fitter searches level lanes

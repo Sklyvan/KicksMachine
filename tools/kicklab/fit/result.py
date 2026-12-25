@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -29,25 +31,30 @@ def ensure_private(folder: Path) -> Path:
     parent = folder.resolve()
     while not parent.is_dir():
         parent = parent.parent
+    # Settings of the caller, as inside a git hook, must not point git at another repository.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     inside = subprocess.run(
         ["git", "-C", str(parent), "rev-parse", "--is-inside-work-tree"],
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "LC_ALL": "C"},  # the message is read below
+        env={**env, "LC_ALL": "C"},  # the message is read below
     )
     if inside.returncode != 0:
-        if "not a git repository" in inside.stderr:
+        linked = any((p / ".git").exists() for p in (parent, *parent.parents))
+        if "not a git repository" in inside.stderr and not linked:
             return folder
         raise NotPrivateError("git cannot say whether the output folder is ignored")
     if inside.stdout.strip() != "true":
         return folder
-    # Ask about a preset, not about audio: *.wav is ignored everywhere and would hide the mistake.
-    ignored = subprocess.run(
-        ["git", "-C", str(parent), "check-ignore", "-q", str(folder.resolve() / "preset.json")], check=False
-    )
-    if ignored.returncode != 0:
-        raise NotPrivateError("the output folder is not ignored by git: choose one under renders/")
+    for name in FILES:  # each one: a rule for *.wav alone would hide the mistake
+        ignored = subprocess.run(
+            ["git", "-C", str(parent), "check-ignore", "-q", str(folder.resolve() / name)],
+            check=False,
+            env=env,
+        )
+        if ignored.returncode != 0:
+            raise NotPrivateError("the output folder is not ignored by git: choose one under renders/")
     return folder
 
 
@@ -89,12 +96,29 @@ def write(
     style: str,
     name: str,
 ) -> Path:
-    """Write preset, render, comparison (reference, gap, render at one loudness) and report."""
+    """Write preset, render, comparison (reference, gap, render at one loudness) and report.
+
+    Returns the folder: the given one, or with a number behind it when there is a result already. It
+    appears complete or not at all.
+    """
+    ensure_private(folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".writing_", dir=folder.parent))
+    try:
+        ensure_private(staging)
+        _write_files(staging, preset_document(values, schema, name, style), reference, render, report)
+        free, number = folder, 1
+        while free.exists():
+            number += 1
+            free = folder.with_name(f"{folder.name}_{number}")
+        return staging.rename(free)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _write_files(folder: Path, doc: dict, reference: np.ndarray, render: np.ndarray, report: dict) -> None:
     from kicklab.fit.loss import _k_energy
 
-    ensure_private(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    doc = preset_document(values, schema, name, style)
     (folder / "preset.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     sf.write(folder / "render.wav", render, SR, subtype="FLOAT")
@@ -104,4 +128,3 @@ def write(
     ]
     both = np.concatenate([pair[0], np.zeros(int(GAP_SECONDS * SR)), pair[1]])
     sf.write(folder / "ab.wav", 0.89 * both / np.max(np.abs(both)), SR, subtype="PCM_24")
-    return folder
