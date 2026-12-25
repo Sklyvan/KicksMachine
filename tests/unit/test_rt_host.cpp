@@ -151,6 +151,82 @@ void playAll(int maxBlock) {
     CHECK(totals.frees == 0);
 }
 
+/// Eight lanes on the entry (P4-ENG-003): four layer levels and the four shaper output gains, lifting and
+/// lowering, half of them in beats, one with its breakpoints out of order.
+CorpusEntry withLevelLanes(CorpusEntry entry) {
+    ParamValues& v = entry.preset.values;
+    static constexpr pid::Layer kLayers[] = {pid::Layer::Tok, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Noise};
+    static constexpr float kValues[] = {0.0f, 1.0f, 0.3f, 0.8f, 0.1f};
+    for (std::uint32_t i = 0; i < pid::kNumLanes; ++i) {
+        const ParamId target =
+            i < 4 ? pid::layer(kLayers[i], pid::LayerSlot::Level) : pid::shaper(i - 4, pid::ShaperSlot::OutGain);
+        v.set(pid::lane(i, pid::LaneSlot::Enabled), 1.0f);
+        v.set(pid::lane(i, pid::LaneSlot::Target), static_cast<float>(target));
+        v.set(pid::lane(i, pid::LaneSlot::Depth), i % 3 == 0 ? 0.1f : -0.4f);
+        v.set(pid::lane(i, pid::LaneSlot::SyncMode), static_cast<float>(i % 2));
+        v.set(pid::lane(i, pid::LaneSlot::LengthMs), 250.0f);
+        v.set(pid::lane(i, pid::LaneSlot::LengthBeats), 1.0f);
+        v.set(pid::lane(i, pid::LaneSlot::PointCount), static_cast<float>(pid::kMaxLanePoints));
+        for (std::uint32_t p = 0; p < pid::kMaxLanePoints; ++p) {
+            v.set(pid::lanePoint(i, p, 0), i == 5 && p == 2 ? 0.1f : 0.25f * static_cast<float>(p));
+            v.set(pid::lanePoint(i, p, 1), kValues[p]);
+            v.set(pid::lanePoint(i, p, 2), 0.3f);
+        }
+    }
+    entry.name += " with level lanes";
+    return entry;
+}
+
+/// One kick of the live voice, 0.4 s.
+std::vector<float> oneKick(const CorpusEntry& entry) {
+    EngineHost host(48000.0, 64);
+    REQUIRE(host.prepared);
+    host.load(entry.preset);
+    std::vector<float> out;
+    for (int b = 0; b < 300; ++b) {
+        std::vector<MidiEvent> events;
+        if (b == 0) events.push_back(noteAt(0));
+        const auto block = host.block(64, events);
+        out.insert(out.end(), block.begin(), block.end());
+    }
+    return out;
+}
+
+/// The heavy fixture (four shaper groups, one on the bus) and a bundled preset, with moving lanes.
+void playLanes(int maxBlock) {
+    Totals totals;
+    int entries = 0;
+    for (const CorpusEntry& entry : corpus()) {
+        if (entry.name != "heavy_drive_chain" && entry.name != "effects_all_on" && entry.name != "uptempo_01") continue;
+        ++entries;
+        const CorpusEntry moving = withLevelLanes(entry);
+        INFO(moving.name);
+        CHECK(oneKick(moving) != oneKick(entry)); // the lanes do run
+        if (entry.name == "heavy_drive_chain") {
+            // The layer lanes alone would pass the line above. Each output gain by itself: a group that the
+            // layout rule rejects, or that the graph skips, would not move the kick.
+            const std::vector<float> still = oneKick(entry);
+            CorpusEntry outputs = moving;
+            for (std::uint32_t i = 0; i < 4; ++i) outputs.preset.values.set(pid::lane(i, pid::LaneSlot::Enabled), 0.0f);
+            CHECK(oneKick(outputs) != still);
+            for (std::uint32_t group = 0; group < pid::kNumShaperGroups; ++group) {
+                CorpusEntry one = outputs;
+                for (std::uint32_t i = 4; i < pid::kNumLanes; ++i)
+                    if (i != 4 + group) one.preset.values.set(pid::lane(i, pid::LaneSlot::Enabled), 0.0f);
+                INFO("only the output gain of group " << group);
+                CHECK(oneKick(one) != still);
+            }
+        }
+        play(moving, maxBlock, totals);
+    }
+    CHECK(entries == 3);
+    INFO(totals.hits << " hits, " << totals.misses << " misses");
+    CHECK(totals.hits > 10u);
+    CHECK(totals.misses > 100u);
+    CHECK(totals.allocations == 0);
+    CHECK(totals.frees == 0);
+}
+
 } // namespace
 
 TEST_CASE("the host simulator keeps the real-time rules: blocks of 64", "[p4-ci-001][engine][threads][realtime]") {
@@ -158,6 +234,11 @@ TEST_CASE("the host simulator keeps the real-time rules: blocks of 64", "[p4-ci-
 }
 TEST_CASE("the host simulator keeps the real-time rules: blocks of 128", "[p4-ci-001][engine][threads][realtime]") {
     playAll(128);
+}
+
+TEST_CASE("the host simulator keeps the real-time rules: level lanes", "[p4-ci-001][p4-eng-003][engine][threads][realtime]") {
+    playLanes(64);
+    playLanes(128);
 }
 
 TEST_CASE("the counter of this program sees the C allocator", "[p4-ci-001][realtime]") {

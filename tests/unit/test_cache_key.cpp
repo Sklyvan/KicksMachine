@@ -260,10 +260,25 @@ ParamValues allOnBase(std::size_t b) {
 
     for (std::uint32_t n = 0; n < pid::kNumLanes; ++n) {
         const std::string k = "lane" + std::to_string(n + 1);
+        // Level lanes (P4-ENG-003): the ten targets in turn, downwards, so that no lane lifts a level the
+        // layout rule judges. Every field acts within the 0.25 s of row 8 in one of the bases.
+        const std::uint32_t t = (n + 3 * static_cast<std::uint32_t>(b)) % 10;
         put(v, k + ".enabled", 1.0f);
-        put(v, k + ".target", static_cast<float>(pid::layer(pid::Layer::Tail, pid::LayerSlot::Level)));
-        put(v, k + ".syncMode", (n % 2) ? 1.0f : 0.0f);
-        put(v, k + ".points", 4.0f);
+        put(v, k + ".target",
+            static_cast<float>(t < 6 ? pid::layer(static_cast<pid::Layer>(t), pid::LayerSlot::Level)
+                                     : pid::shaper(t - 6, pid::ShaperSlot::OutGain)));
+        put(v, k + ".depth", -0.2f);
+        put(v, k + ".syncMode", ((n + b) % 2) ? 1.0f : 0.0f);
+        put(v, k + ".lengthMs", 180.0f);
+        put(v, k + ".lengthBeats", 0.5f);
+        put(v, k + ".points", (b % 2) ? 4.0f : 5.0f);
+        static constexpr float kValues[] = {0.2f, 0.8f, 0.4f, 1.0f, 0.3f};
+        for (std::uint32_t p = 0; p < pid::kMaxLanePoints; ++p) {
+            const std::string point = k + ".p" + std::to_string(p + 1);
+            put(v, point + ".time", 0.1f + 0.2f * static_cast<float>(p));
+            put(v, point + ".value", kValues[p]);
+            put(v, point + ".tension", 0.3f);
+        }
     }
 
     if (b == 0 || b == 2 || b == 3) {
@@ -276,8 +291,9 @@ ParamValues allOnBase(std::size_t b) {
 }
 
 /// The keyed parameters that change no sample of the voice render (processTimbre). Two sources: the
-/// first groups are docs/BLOCKERS.md "NOTE P6"; the stereo stages, the lanes and the normaliser are
-/// the rest of contract row 8 (KickVoice.h: "Lanes are not processed here yet"). out.normalise and
+/// first groups are docs/BLOCKERS.md "NOTE P6"; the stereo stages and the normaliser are the rest of
+/// contract row 8. The lanes left this list with P4-ENG-003, but for the tension of the last possible
+/// breakpoint, which has no segment after it. out.normalise and
 /// out.targetLufs are inert in the voice only: ReferenceRenderer applies them, checked in the case.
 std::set<std::string> expectedInert() {
     std::set<std::string> s;
@@ -298,17 +314,13 @@ std::set<std::string> expectedInert() {
     add("mb",
         {".enabled", ".route", ".position", ".depth", ".upward", ".downward", ".time", ".lowX", ".highX", ".outGain"});
     add("transient", {".enabled", ".route", ".position", ".attack", ".sustain"});
-    // Contract row 8, not in NOTE P6. Not in the voice: stereo stages, the lanes, the loudness normaliser
+    // Contract row 8, not in NOTE P6. Not in the voice: stereo stages, the loudness normaliser
     // (ReferenceRenderer only).
     add("widener", {".enabled", ".width", ".lowBypass"});
     add("monoBelow", {".enabled", ".freq"});
     add("out", {".normalise", ".targetLufs"});
-    for (std::uint32_t n = 0; n < pid::kNumLanes; ++n) {
-        const std::string k = "lane" + std::to_string(n + 1);
-        add(k, {".enabled", ".target", ".depth", ".syncMode", ".lengthMs", ".lengthBeats", ".points"});
-        for (std::uint32_t p = 0; p < pid::kMaxLanePoints; ++p)
-            add(k + ".p" + std::to_string(p + 1), {".time", ".value", ".tension"});
-    }
+    for (std::uint32_t n = 0; n < pid::kNumLanes; ++n)
+        add("lane" + std::to_string(n + 1), {".p5.tension"});
     return s;
 }
 
@@ -738,7 +750,7 @@ TEST_CASE("tempo is in the key only when something is synced", "[p4-cch-001][cac
     struct Synced {
         std::string name;
         ParamValues v;
-        bool audible; ///< the voice renders it (lanes are not rendered yet)
+        bool audible; ///< the voice renders it (a lane without a target moves nothing)
     };
     std::vector<Synced> cases;
     for (const char* l : kLayerKeys) {
@@ -760,6 +772,17 @@ TEST_CASE("tempo is in the key only when something is synced", "[p4-cch-001][cac
         Synced c{"synced lane " + std::to_string(n + 1), {}, false};
         put(c.v, "lane" + std::to_string(n + 1) + ".enabled", 1.0f);
         put(c.v, "lane" + std::to_string(n + 1) + ".syncMode", 1.0f);
+        cases.push_back(c);
+    }
+    for (std::uint32_t n = 0; n < pid::kNumLanes; ++n) {
+        Synced c{"synced lane " + std::to_string(n + 1) + " on tail.level", {}, true};
+        const std::string k = "lane" + std::to_string(n + 1);
+        put(c.v, k + ".enabled", 1.0f);
+        put(c.v, k + ".syncMode", 1.0f);
+        put(c.v, k + ".target", static_cast<float>(pid::layer(pid::Layer::Tail, pid::LayerSlot::Level)));
+        put(c.v, k + ".depth", -0.2f);
+        put(c.v, k + ".lengthBeats", 0.5f);
+        put(c.v, k + ".p2.value", 1.0f);
         cases.push_back(c);
     }
     for (const auto& c : cases) {
