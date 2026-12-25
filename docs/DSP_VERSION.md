@@ -85,8 +85,8 @@ bump (an additive change, D-370).
 **Residual gap.** A runtime-computed coefficient that moves output by less than 5e-4 is caught on the
 recorded tags only, until the other tags are recorded. Tables are exact everywhere. The fingerprint
 does not render, so a change confined to one of these passes it and needs a bump by hand:
-- Blocks the voice does not render yet: vocoder, formant, multiband, transient, widener, mono below
-  and the eight automation lanes (the coverage cases assert they leave the render unchanged).
+- Blocks not rendered yet (asserted): vocoder, formant, multiband, transient, widener, mono below. Automation
+  lanes on levels and output gains (D-563, `engine/LevelLanes.h`): rendered, but no fingerprint kick has one.
 - Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine) and the `notch`
   and `bandPass` bell types (an enabled one is off). Asserted equal to their fallback.
 - Shaper parameters the layer graph does not read yet: Character (`shpX.shape`) and Bias. Every

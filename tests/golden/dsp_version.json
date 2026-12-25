@@ -1,7 +1,7 @@
 {
   "format": "kicksmachine.dsp-version",
   "description": "DSP version record (P1-ENG-011, docs/DSP_VERSION.md). Regenerated only by the evaluator.",
-  "dsp_version": 7,
+  "dsp_version": 8,
   "golden_files": {
     "layer_graph_default_voice.json": "5421f2394582bd00",
     "reference_renderer_default.json": "82c678def0a0d3d5"

@@ -62,7 +62,12 @@
 // runs the layer chains, aligns them, sums them in the fixed order and runs the bus chain; then the
 // DC blocker and the bus clipper follow as before, and the graph latency is dropped at note-on with
 // the clipper's. With an empty description the voice sums the layers directly, exactly as before.
-// Lanes are not processed here yet (P3).
+//
+// Level lanes (P4-ENG-003, D-563, LevelLanes.h): an enabled lane on a layer's `level` or on a shaper
+// group's `outGain` moves it per sample from the note-on; lanes with another target do nothing yet. The
+// layer's factor goes onto its output, after the repitch and after the sum of the punch hits, so the curve
+// has the same length at every note and the shared-hit history holds no lane. The clipper tiers and
+// busPeak use the highest value a lane reaches. A core counts as sounding until its lanes have ended.
 //
 // Real-time: prepare() allocates and touches the registry (call it off the audio thread); afterwards
 // setParams, setTempo, noteOn, reset, processTimbre and process are allocation- and lock-free, hold
@@ -81,6 +86,7 @@
 #include "dsp/Shapers.h"
 #include "engine/Curves.h"
 #include "engine/LayerGraph.h"
+#include "engine/LevelLanes.h"
 #include "engine/ParamValues.h"
 
 #include <array>
@@ -242,6 +248,8 @@ private:
         bool graphOn = false; ///< the note's description runs a block
         std::int64_t graphHold = 0; ///< LayerGraph::holdSamples() of the note (D-254)
         std::int64_t holdUntil = 0; ///< layer time until which the core counts as sounding
+        LevelLanes lanes;           ///< the note's lanes on layer levels and output gains (D-563)
+        std::array<bool, kNumSources> laneOn{}; ///< a lane moves this layer's level
         dsp::DcBlocker dc;
         dsp::BusBandLimit band; ///< in front of the bus clipper, only while it is on (D-310)
         dsp::BusBandLimit post; ///< Reference: after the bus clipper, only while it is on (D-356)
