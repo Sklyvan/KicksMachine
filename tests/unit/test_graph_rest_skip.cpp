@@ -66,7 +66,7 @@ const std::vector<Chain>& chains() {
                                          shaper("shpB", 2, "hard", "", 0)},
         {"three passes", shaper("shpA", 0, "tanh", "passes\":3")},
         {"half dry", shaper("shpA", 0, "cubic", "mix\":0.5")},
-        {"bias", shaper("shpA", 0, "tanh", "bias\":0.3")},
+        {"cubic, all wet", shaper("shpA", 0, "cubic")},
         {"diode", shaper("shpA", 0, "diode")},
         {"moved output gain", shaper("shpA", 0, "tanh") + "," + lane(1, 0, -0.6, 1200)},
         {"two moved gains, half dry", shaper("shpA", 0, "hard", "mix\":0.5", 0) + "," + bell("eq01", 1, "bell", 300, 4.0, 3) + "," +
@@ -74,6 +74,7 @@ const std::vector<Chain>& chains() {
                                           "," + lane(3, 1, -0.4, 300)},
         {"moved gain without a shaper", shaper("shpA", 0, "tanh", "mix\":0") + "," + bell("eq01", 1, "bell", 500, 0.8) + "," +
                                             lane(1, 0, -0.5, 1000)},
+        {"ring modulator", shaper("shpA", 0, "tanh") + R"(,"ring.enabled":true,"ring.route":"punch","ring.position":1,"ring.mix":1)"},
         {"flanger", shaper("shpA", 0, "hard") + R"(,"flanger.enabled":true,"flanger.route":"punch","flanger.position":1)"},
     };
     return all;
@@ -153,37 +154,46 @@ TEST_CASE("every block of the chains under test runs", "[note-on-cost][graph][co
     }
 }
 
-TEST_CASE("a sleeping chain changes no bit", "[note-on-cost][graph]") {
-    for (const double sr : {44100.0, 48000.0, 192000.0}) {
-        const std::size_t total = 60000;
-        const std::vector<std::pair<const char*, Signal>> sources{
-            {"one burst", burst(sr, total, 3000)},
-            {"rises again after a long silence", sum(burst(sr, total, 3000), burst(sr, total, 2000, 43007))},
-            {"rises again at once", sum(burst(sr, total, 3000), burst(sr, total, 2000, 3001))},
-            {"tiny restart", sum(burst(sr, total, 3000), burst(sr, total, 9000, 40013, 1e-12f))},
-            {"single samples", sum(burst(sr, total, 1, 5), burst(sr, total, 1, 50021))},
-            {"never sounds", Signal(total, -0.0f)},
-        };
-        for (const auto q : {RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
-            for (std::size_t c = 0; c < chains().size(); ++c) {
-                Rig with(chains()[c].params, sr, q, true), without(chains()[c].params, sr, q, false);
-                for (std::size_t s = 0; s < sources.size(); ++s) {
-                    // Every chain and source, the block pattern in turn.
-                    const Blocks& blocks = patterns()[(c + s) % patterns().size()];
-                    // The tail is silent too in every other case, so nothing masks a tiny difference.
-                    const Signal tail = (c + s) % 2 == 0 ? Signal(total, 0.0f) : burst(sr, total, total, 0, 0.5f);
-                    with.configure();
-                    without.configure();
-                    const auto a = with.play(sources[s].second, tail, blocks);
-                    const auto b = without.play(sources[s].second, tail, blocks);
-                    INFO(chains()[c].name << ", " << sources[s].first << ", " << sr << " Hz, quality " << static_cast<int>(q)
-                                          << ", first block " << blocks[0]);
-                    CHECK(firstDifference(a, b) == -1);
-                }
+namespace {
+
+/// Every chain with every source and in three qualities at one rate: the skip on against the skip off.
+void sleepingChangesNoBit(double sr) {
+    const std::size_t total = 60000;
+    const std::vector<std::pair<const char*, Signal>> sources{
+        {"one burst", burst(sr, total, 3000)},
+        {"rises again after a long silence", sum(burst(sr, total, 3000), burst(sr, total, 2000, 43007))},
+        {"rises again at once", sum(burst(sr, total, 3000), burst(sr, total, 2000, 3001))},
+        {"tiny restart", sum(burst(sr, total, 3000), burst(sr, total, 9000, 40013, 1e-12f))},
+        {"single samples", sum(burst(sr, total, 1, 5), burst(sr, total, 1, 50021))},
+        {"silent at first", burst(sr, total, 3000, 20011)},
+        {"never sounds", Signal(total, -0.0f)},
+    };
+    for (const auto q : {RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+        for (std::size_t c = 0; c < chains().size(); ++c) {
+            Rig with(chains()[c].params, sr, q, true), without(chains()[c].params, sr, q, false);
+            for (std::size_t s = 0; s < sources.size(); ++s) {
+                // Every chain and source, the block pattern in turn.
+                const Blocks& blocks = patterns()[(c + s) % patterns().size()];
+                // The tail is silent too in every other case, so nothing masks a tiny difference.
+                const Signal tail = (c + s) % 2 == 0 ? Signal(total, 0.0f) : burst(sr, total, total, 0, 0.5f);
+                with.configure();
+                without.configure();
+                const auto a = with.play(sources[s].second, tail, blocks);
+                const auto b = without.play(sources[s].second, tail, blocks);
+                INFO(chains()[c].name << ", " << sources[s].first << ", " << sr << " Hz, quality " << static_cast<int>(q)
+                                      << ", first block " << blocks[0]);
+                CHECK(firstDifference(a, b) == -1);
             }
         }
     }
 }
+
+} // namespace
+
+// One case per rate: together they take minutes in a Debug build.
+TEST_CASE("a sleeping chain changes no bit at 44.1 kHz", "[note-on-cost][graph]") { sleepingChangesNoBit(44100.0); }
+TEST_CASE("a sleeping chain changes no bit at 48 kHz", "[note-on-cost][graph]") { sleepingChangesNoBit(48000.0); }
+TEST_CASE("a sleeping chain changes no bit at 192 kHz", "[note-on-cost][graph]") { sleepingChangesNoBit(192000.0); }
 
 TEST_CASE("a chain wakes at every offset of the grid", "[note-on-cost][graph]") {
     const double sr = 48000.0;
@@ -314,4 +324,27 @@ TEST_CASE("a lane goes on while its chain sleeps", "[note-on-cost][graph][contro
         }
         CHECK(change > 0.005); // the two opposed lanes of the second chain: 0.0096
     }
+}
+
+TEST_CASE("processChain() on a sleeping chain wakes it", "[note-on-cost][graph]") {
+    // processChain() runs one chain on its own (tests and diagnostics). What it leaves in the states has to
+    // be heard in the next process().
+    const double sr = 48000.0;
+    const std::size_t total = 24000;
+    const Signal silent(total, 0.0f), loud = burst(sr, 256, 256);
+    Rig with(shaper("shpA", 0, "tanh"), sr, RenderQuality::Live, true), without(shaper("shpA", 0, "tanh"), sr, RenderQuality::Live, false);
+    std::array<Signal, 2> after;
+    for (std::size_t k = 0; k < 2; ++k) {
+        Rig& rig = k == 0 ? with : without;
+        rig.play(burst(sr, total, 2000), silent, {128});
+        Signal out(loud.size());
+        rig.graph->processChain(Route::Punch, loud.data(), out.data(), loud.size());
+        after[k] = rig.play(silent, silent, {128});
+    }
+    REQUIRE(with.graph->restSkippedSamples() > 0);
+    CHECK(firstDifference(after[0], after[1]) == -1);
+    CHECK(std::any_of(after[1].begin(), after[1].end(), [](float x) { return x != 0.0f; }));
+
+    with.graph->prepare(sr, 512, RenderQuality::Live);
+    CHECK(with.graph->restSkippedSamples() == 0);
 }

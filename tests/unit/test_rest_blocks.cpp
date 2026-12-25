@@ -73,6 +73,15 @@ void check(Prepare&& prepare, Process&& process, Skip&& skip) {
     }
 }
 
+/// A shape that does not pass through the origin, as one with a bias would be. The engine has none yet.
+struct OffCentre : shape::Tanh {
+    static constexpr double kOffset = 0.25;
+    static double f(double x) noexcept { return shape::Tanh::f(x) + kOffset; }
+    static double F(double x) noexcept { return shape::Tanh::F(x) + kOffset * x; }
+    static double F2(double x) noexcept { return shape::Tanh::F2(x) + 0.5 * kOffset * x * x; }
+    static double peak(double a) noexcept { return shape::Tanh::peak(a) + kOffset; }
+};
+
 } // namespace
 
 TEST_CASE("StaticEq at rest", "[note-on-cost][blocks]") {
@@ -130,6 +139,14 @@ TEST_CASE("ShaperStage at rest", "[note-on-cost][blocks]") {
     std::vector<float> second(384000, 0.0f);
     process(diode, second);
     CHECK_FALSE(diode.atRest());
+
+    // Silence in is not silence out: never at rest.
+    ShaperStage<OffCentre> offCentre;
+    prepare(offCentre);
+    CHECK_FALSE(offCentre.atRest());
+    std::vector<float> zeros(64, 0.0f);
+    process(offCentre, zeros);
+    CHECK(zeros.back() != 0.0f);
 
     ShaperStage<shape::Tanh> s;
     prepare(s);

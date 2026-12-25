@@ -668,6 +668,7 @@ void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
     quality_ = quality;
     if (!pool_) pool_ = std::make_unique<Pool>();
     Pool& P = *pool_;
+    restSkipped_ = 0;
     constexpr int sub = static_cast<int>(kChunk);
     P.switches = quality == RenderQuality::Live || quality == RenderQuality::Eco;
     P.tierQ[0] = dsp::qualitySettings(quality);
@@ -1299,6 +1300,7 @@ void LayerGraph::processChain(Route r, const float* in, float* out, std::size_t 
     if (!pool_) return;
     const dsp::ScopedNoDenormals noDenormals;
     Pool& P = *pool_;
+    if (static_cast<std::size_t>(r) < kNumSources) P.asleep[static_cast<std::size_t>(r)] = false;
     std::size_t done = 0;
     while (done < n) {
         const std::size_t len = std::min(n - done, kChunk - static_cast<std::size_t>(P.pos % kChunk));
