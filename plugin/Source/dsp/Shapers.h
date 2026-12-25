@@ -475,6 +475,9 @@ public:
         F1_ = fn_.F(0.0);
     }
 
+    /// The state is the one reset() leaves.
+    [[nodiscard]] bool atRest() const noexcept { return x1_ == 0.0 && F1_ == fn_.F(0.0); }
+
     double tick(double x) noexcept {
         const double dx = x - x1_;
         const double F0 = fn_.F(x);

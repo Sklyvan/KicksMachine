@@ -51,6 +51,15 @@ public:
         pos_ = 0;
     }
 
+    /// Every state is exactly zero: zeros in give zeros out and leave it so.
+    [[nodiscard]] bool atRest() const noexcept KM_REALTIME {
+        for (const auto& s : s_)
+            if (s[0] != 0.0 || s[1] != 0.0) return false;
+        return true;
+    }
+    /// What process() of n zeros does at rest: only the time of the flush grid moves on.
+    void skip(std::size_t n) noexcept KM_REALTIME { pos_ += n; }
+
     /// DC group delay in base-rate samples.
     [[nodiscard]] static constexpr double latencyExact() noexcept { return kLatency; }
 

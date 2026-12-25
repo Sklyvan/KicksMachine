@@ -203,7 +203,7 @@ float KickEngine::stepValue(ParamId id) const noexcept KM_REALTIME {
 float KickEngine::startSource(std::size_t p, const Note& note) noexcept KM_REALTIME {
     if (!renders_.serving()) return startVoice(p, note);
     // Key, lookup and job all read the same values at the same moment: the ones this note uses.
-    makeRenderKey(effective_, {note.note, note.velocity, sampleRate_, dsp::RenderQuality::Reference, bpm_, curvesHash_},
+    keyMemo_.make(effective_, {note.note, note.velocity, sampleRate_, dsp::RenderQuality::Reference, bpm_, curvesHash_},
                   key_);
     Player& player = players_[p];
     player.render = renders_.play(key_);

@@ -235,15 +235,25 @@ public:
     /// Oversampling factor of the route's first segment (0 if none), for tests and diagnostics.
     [[nodiscard]] int segmentFactor(Route r) const noexcept;
 
+    /// Whether a layer's chain may be skipped while its input and all its states are exactly zero (the
+    /// same bits, docs/contracts/note-on-cost.md). Off for the comparison in the tests.
+    void setRestSkip(bool on) noexcept { restSkip_ = on; }
+    /// Samples skipped that way since prepare(), summed over the layer chains.
+    [[nodiscard]] std::uint64_t restSkippedSamples() const noexcept { return restSkip_ ? restSkipped_ : 0; }
+
     struct Pool; ///< the block pool, defined in LayerGraph.cpp
 
 private:
     void runRoute(std::size_t r, float* data, std::size_t n) noexcept KM_REALTIME;
+    [[nodiscard]] bool routeAtRest(std::size_t r) const noexcept KM_REALTIME;
+    void skipRoute(std::size_t r, std::size_t n) noexcept KM_REALTIME;
 
     std::unique_ptr<Pool> pool_;
     double sampleRate_ = 48000.0;
     dsp::RenderQuality quality_ = dsp::RenderQuality::Live;
     GraphDesc desc_{};
+    bool restSkip_ = true;
+    std::uint64_t restSkipped_ = 0;
 };
 
 } // namespace km::engine
