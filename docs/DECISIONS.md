@@ -3285,3 +3285,24 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **The first** takes `raw_01_draft1` from 16 to 0.08 percent, but goes over the bus ceiling and changes kicks that have no offset. **The second** keeps the ceiling, but changes `raw_01` in 62 to 116 of 150 renders and gives it 2.9 to 6.7 percent of DC where it had 0.025.
 - **Decision:** the condition set before the second try (the six older bundled presets and the plain kick bit-identical) failed, so the topic is parked. D-453 and D-586 stay in force. No test, limit or engine code changed.
 - **Zaag 02 and 03 keep four macros:** with the first method 12 to 18 percent of the sampled positions of the old seven are still over 0.1 percent.
+
+## D-602 One render pool per module, owned by the instances (P4-CCH-008)
+- **Decision:** `max(1, cores / 4)` threads for all instances, as BRIEF 9b says. Each instance holds a share of the pool; the last one to go joins the threads, before the host unloads the module. No static object owns it, so no thread is joined under the loader lock.
+- **One idle thread polls for all.** The audio thread still wakes nobody.
+- **`InstanceRenderThread` stays** in the tree: existing tests run on it, and it is the way back.
+
+## D-603 A render does not belong to the instance that asked (P4-CCH-008)
+- The thread copies the job and brings its own renderer. So `stop()` does not wait for a render under way, and the 23 MB of a renderer at 192 kHz are needed per busy thread, not per instance. An idle thread gives them back after 30 s.
+- Instances are served in turn, with one render each at a time.
+
+## D-604 Instances share samples, not cache entries (P4-CCH-008)
+- A `CachedRender` stays private: key, pins and list link are written by one audio thread. Only its samples may be shared, by an atomic count that is touched where entries are made and destroyed, never on the audio thread.
+- The cap of an instance counts them in full. What one instance may keep does not depend on the others.
+
+## D-605 Pre-warm: played notes first, then the octave 24 to 35 (P4-CCH-010)
+- Up to 12 notes after a restore, a preset load, `prepare()` and when changed values have rested for 200 ms. A moved knob ends it. Approved by the lead session (2026-12-25).
+- **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
+- **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
+
+## D-611 The state may hold the recent notes (P4-CCH-010)
+- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
