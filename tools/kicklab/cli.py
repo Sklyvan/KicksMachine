@@ -95,6 +95,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="MIDI notes the preset is made for: live DC and attack are read at all of them (default: "
         "24 to 47, moved with --tail-octave)",
     )
+    one.add_argument(
+        "--no-dc-gate", action="store_true", help="only report the live DC, do not keep it inside its limit"
+    )
     one.add_argument("--bpm", type=float, default=160.0, help="tempo of the render")
     one.add_argument("--preset", help="also start from this preset")
     one.add_argument("--style", default="raw", help="style written into the preset")
@@ -328,6 +331,7 @@ def run_fit_reference(args: argparse.Namespace) -> int:
             play_notes=tuple(range(lowest, highest + 1)) if args.play_notes else None,
             bpm=args.bpm,
             start_preset=start,
+            dc_gate=not args.no_dc_gate,
             budget=scaled(args.effort),
             seed=args.seed,
             workers=args.workers,

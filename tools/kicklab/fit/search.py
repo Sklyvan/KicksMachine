@@ -10,9 +10,11 @@ would give, so the best construction that can take them is polished as well, whe
 Live DC is a gate (D-587). The loss hears one note of the stored render, where the renderer has removed the
 DC, so each finalist is also read live over the notes it is played at. One over the limit is repaired: the
 search goes on with a penalty at its worst notes. A kick inside the limit wins against every one outside it.
+The gate can be switched off per fit; the DC is then only read (D-589).
 
 The same live notes show whether the attack holds on other notes than the fitted one (D-588): fixed filters
 under a source that follows the key change it. That difference is part of the loss from the finalists on.
+How far the punch follows the key is not heard at the fitted note, so there the live notes decide alone.
 """
 
 from __future__ import annotations
@@ -75,20 +77,26 @@ class Fit:
 class _State:
     """A construction with its current best values."""
 
-    def __init__(self, construction: Construction, loss: float) -> None:
+    def __init__(self, construction: Construction, loss: float, gated: bool = True) -> None:
         self.construction = construction
+        self.gated = gated  # whether the live DC limit decides, or is only read
         self.moved = {p.key: p.start for p in construction.params}
         self.loss = loss
         self.dc = 0.0  # worst live DC over the played notes, as a share of its limit
         self.attack = 0.0  # what the attack on the played notes adds to the loss
         self.heard: tuple[int, ...] = ()  # places of the notes a search listens to
 
+    @property
+    def over(self) -> bool:
+        """Outside the live DC limit, where that counts."""
+        return self.gated and self.dc > 1.0
+
     def values(self) -> dict[str, object]:
         return self.construction.values(self.moved)
 
     def variant(self, construction: Construction, loss: float) -> _State:
         """The same values in another construction."""
-        out = _State(construction, loss)
+        out = _State(construction, loss, self.gated)
         out.moved.update(self.moved)
         out.heard = self.heard
         return out
@@ -195,6 +203,14 @@ def _attack(rows: list[tuple[float, float]]) -> float:
     return ATTACK_WEIGHT * (float(np.mean(errors)) + ATTACK_WORST * max(errors))
 
 
+def _key_tracks(construction: Construction) -> list[Construction]:
+    """The construction with each key tracking of the punch, or alone."""
+    return [
+        replace(construction, fixed={**construction.fixed, "punch.keyTrack": track})
+        for track in construction.key_tracks
+    ] or [construction]
+
+
 def _settle(
     search: _Search, state: _State, live: Live, budget: int, beat: float, first_round: bool = True
 ) -> None:
@@ -202,32 +218,37 @@ def _settle(
 
     One round for the attack (with ``first_round``), then more while the DC is over its limit. Only while
     the loss is below ``beat``, that of a kick inside the limit: it could not win any more. The best state
-    on the way is kept.
+    on the way is kept. Each reading also picks the key tracking of the punch, which the loss cannot hear.
     """
     best: tuple | None = None
     for turn, weight in enumerate((*DC_WEIGHTS, None)):
-        rows = live([state.values()], None)[0]
-        search.renders += len(rows)
+        options = _key_tracks(state.construction)
+        now = None
+        for c, read in zip(options, live([c.values(state.moved) for c in options], None), strict=True):
+            search.renders += len(read)
+            state.dc, state.attack = max(dc for dc, _ in read), _attack(read)
+            if now is None or _rank(state) < now[0]:
+                rows = read
+                now = (_rank(state), state.dc, state.attack, state.loss, dict(state.moved), c)
+        _, state.dc, state.attack, _, _, state.construction = now
         shares = [dc for dc, _ in rows]
-        state.dc, state.attack = max(shares), _attack(rows)
-        now = (_rank(state), state.dc, state.attack, state.loss, dict(state.moved))
         best = now if best is None or now[0] < best[0] else best
-        done = state.dc <= 1.0 and (turn > 0 or not first_round or state.attack == 0)
+        done = not state.over and (turn > 0 or not first_round or state.attack == 0)
         if done or weight is None or budget <= 0 or state.loss >= beat:
             break
         spread = np.linspace(0, len(rows) - 1, ATTACK_NOTES).round().astype(int).tolist()
         heard = list(dict.fromkeys([*state.heard, *spread]))
-        if state.dc > DC_AIM:
+        if state.gated and state.dc > DC_AIM:
             heard += [int(i) for i in np.argsort(shares)[::-1] if i not in heard][:DC_NOTES]
         state.heard = tuple(heard)
-        search.minimise(state, state.construction.params, "all", DC_STEP, budget, (live, state.heard, weight))
-    _, state.dc, state.attack, state.loss, state.moved = best
+        listening = (live, state.heard, weight if state.gated else 0.0)
+        search.minimise(state, state.construction.params, "all", DC_STEP, budget, listening)
+    _, state.dc, state.attack, state.loss, state.moved, state.construction = best
 
 
 def _rank(state: _State) -> tuple[bool, float]:
     """Order of finished states: those inside the live DC limit first."""
-    over = state.dc > 1.0
-    return over, state.loss + state.attack + (_penalty([(state.dc, 0.0)]) if over else 0.0)
+    return state.over, state.loss + state.attack + (_penalty([(state.dc, 0.0)]) if state.over else 0.0)
 
 
 def fit(
@@ -237,17 +258,19 @@ def fit(
     budget: Budget | None = None,
     add_lanes: AddLanes | None = None,
     live: Live | None = None,
+    dc_gate: bool = True,
 ) -> Fit:
     """Search the constructions; ``evaluate(batch, focus)`` returns one loss per parameter set.
 
     ``add_lanes`` returns a construction with its level lanes; ``None`` for an engine without them.
     ``live(batch, notes)`` returns, per note of live playback, the DC as a share of its limit and how far the
     attack is from that of the reference in dB: for the notes at these places of the range, or for all.
+    Without ``dc_gate`` that DC is read and reported, but changes nothing.
     """
     budget = budget or Budget()
     search = _Search(evaluate, 1000 * seed)
     states = [
-        _State(c, loss)
+        _State(c, loss, dc_gate)
         for c, loss in zip(constructions, search.losses([c.values({}) for c in constructions]), strict=True)
     ]
     race = {}
@@ -268,11 +291,11 @@ def fit(
 
     def settle(state: _State, rivals: list[_State], first_round: bool = False) -> None:
         if live:
-            beat = min((s.loss + s.attack for s in rivals if s.dc <= 1.0), default=np.inf)
+            beat = min((s.loss + s.attack for s in rivals if not s.over), default=np.inf)
             _settle(search, state, live, budget.repair, beat, first_round)
 
     def listening(state: _State) -> tuple[Live, tuple[int, ...], float] | None:
-        return (live, state.heard, DC_WEIGHTS[0]) if live and state.heard else None
+        return (live, state.heard, DC_WEIGHTS[0] if dc_gate else 0.0) if live and state.heard else None
 
     with_lanes = []
     for state in finalists:

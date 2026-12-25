@@ -74,6 +74,7 @@ class Construction:
     lane_targets: tuple[str, ...] = ()  # shapers whose output gain gets a lane, the crunch's last one first
     octave: int = 0  # the lowest octave of the tail that the search tries
     ordered: tuple[tuple[str, ...], ...] = ()  # keys whose values are sorted: the times of a lane
+    key_tracks: tuple[float, ...] = ()  # tried for the punch; all sound the same at the fitted note
 
     def values(self, moved: dict[str, float]) -> dict[str, object]:
         """All parameter values: fixed, then start values, then the moved ones."""
@@ -242,14 +243,31 @@ def shift_octave(c: Construction, octave: int) -> Construction:
     return replace(c, fixed=fixed, octave=c.octave + octave)
 
 
-LANE_DEPTH = -0.6  # of the 36 dB range of an output gain: 21.6 dB down at most
+KEY_TRACKS = (1.0, 0.75, 0.5, 0.25, 0.0)  # the first wins a tie
+
+
+def track_punch(c: Construction, note: int) -> Construction:
+    """The construction with the key tracking of its punch open, turning around the fitted ``note``.
+
+    A start preset whose punch does not follow the key in full keeps its own setting.
+    """
+    if not c.fixed.get("punch.enabled") or c.fixed.get("punch.keyTrack", 1.0) != 1.0:
+        return c
+    fixed = {**c.fixed, "punch.keyTrack": 1.0, "punch.fixedNote": note}
+    return replace(c, fixed=fixed, key_tracks=KEY_TRACKS)
+
+
+# The whole 36 dB range of an output gain, -24 to 12 dB. The gain itself starts at 0 dB, where the lane
+# reaches 24 dB down; the search may raise it, up to the full 36 dB (D-589).
+LANE_DEPTH = -1.0
 
 
 def add_lanes(c: Construction, schema: dict[str, dict], seconds: float) -> Construction:
     """The construction with a five-point lane on each of its ``lane_targets``, all without effect at first.
 
     The lane covers the kick from its start to just before its end. Its first and last point are fixed in
-    time, the others are sorted. Value 0 leaves the level as it is, 1 lowers it by ``LANE_DEPTH``.
+    time, the others are sorted. Value 0 leaves the level as it is, 1 lowers it by ``LANE_DEPTH``, down to
+    the lowest gain. The gain is free too, from 0 dB up: it adds to how far the lane can fall.
     """
     fixed, params, ordered = dict(c.fixed), list(c.params), []
     for n, shaper in enumerate(c.lane_targets, 1):
@@ -269,6 +287,7 @@ def add_lanes(c: Construction, schema: dict[str, dict], seconds: float) -> Const
         params += [
             Param(f"{lane}.p{k}.time", 0.0, 1.0, t, "lane") for k, t in ((2, 0.15), (3, 0.3), (4, 0.6))
         ]
+        params += [Param(f"{shaper}.outGain", 0.0, 12.0, 0.0, "lane")]
         params += [Param(f"{lane}.p{k}.value", 0.0, 1.0, 0.0, "lane") for k in range(1, 6)]
         params += [Param(f"{lane}.p{k}.tension", -1.0, 1.0, 0.0, "lane") for k in range(1, 5)]
         ordered.append(tuple(f"{lane}.p{k}.time" for k in (2, 3, 4)))

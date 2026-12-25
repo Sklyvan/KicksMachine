@@ -159,6 +159,7 @@ def fit_signal(
     budget: search.Budget | None = None,
     only: list[str] | None = None,
     start_preset: dict | None = None,
+    dc_gate: bool = True,
     workers: int | None = None,
     seed: int = 1,
 ) -> tuple[search.Fit, dict, np.ndarray, dict[str, dict]]:
@@ -167,6 +168,7 @@ def fit_signal(
     ``note`` is the note the tail sounds at (default: estimated). With ``tail_octave`` -1 the kick is played
     an octave above it. ``play_notes`` are the notes the preset is made for; by default those that put the
     tail on ``PLAY_NOTES``: on much lower ones a short kick reads as DC. A start preset keeps its own octaves.
+    Without ``dc_gate`` the live DC is only read (D-589).
     """
     started = time.monotonic()
     schema = space.index_schema(read_schema())
@@ -184,6 +186,7 @@ def fit_signal(
         ]
     if start_preset is not None:
         built.append(constructions.from_preset(start_preset, schema))
+    built = [constructions.track_punch(c, note) for c in built]
     if only:
         built = [c for c in built if c.name in only]
         if not built:
@@ -199,7 +202,9 @@ def fit_signal(
 
     with Pool(reference, note, bpm, workers or os.cpu_count() or 1, tone, play_notes) as pool:
         starts = dict(zip([c.name for c in built], pool([c.values({}) for c in built]), strict=True))
-        fit = search.fit(pool, built, seed=seed, budget=budget, add_lanes=add_lanes, live=pool.live)
+        fit = search.fit(
+            pool, built, seed=seed, budget=budget, add_lanes=add_lanes, live=pool.live, dc_gate=dc_gate
+        )
     # What is reported is what the written preset gives, after rounding.
     values = result.preset_document(fit.values, schema, "Fit", "raw")["params"]
     with Engine(note, bpm) as engine:
@@ -221,7 +226,9 @@ def fit_signal(
         "race": fit.race,
         "polished": fit.polished,
         "lanes": fit.lanes,
+        "punch_key_track": fit.values.get("punch.keyTrack") if fit.values.get("punch.enabled") else None,
         "live_dc": {
+            "gate": dc_gate,
             "inside": shares[worst] <= 1.0,
             "worst_percent": round(100 * DC_LIMIT * shares[worst], 4),
             "worst_note": play_notes[worst],

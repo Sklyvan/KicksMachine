@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -168,6 +169,26 @@ def test_the_punch_that_holds_on_every_note_wins() -> None:
     assert deaf.construction == "follows"
     assert fit.construction == "stays"
     assert fit.attack["stays"] < fit.attack["follows"]
+
+
+def test_the_search_stops_a_punch_from_following_the_key() -> None:
+    """The planted punch again, but with its key tracking open instead of a rival that has it."""
+    follows, stays = _planted_punches()
+    with engine.Engine(note=34) as eng:
+        reference = eng.render([stays.values({})])[0]
+        opened = constructions.track_punch(follows, 34)
+        variants = [
+            replace(opened, fixed={**opened.fixed, "punch.keyTrack": k}).values({}) for k in opened.key_tracks
+        ]
+        for x in eng.render(variants):  # the loss cannot tell them apart
+            np.testing.assert_array_equal(x, reference)
+    budget = search.Budget(race=0, polish=0, swap=0, finalists=1, repair=0)
+    with run.Pool(reference, 34, 160.0, 2, 34.0) as pool:
+        before = search.fit(pool, [follows], budget=budget, live=pool.live)
+        fit = search.fit(pool, [opened], budget=budget, live=pool.live)
+    assert fit.values["punch.keyTrack"] < 1.0
+    assert fit.attack["follows"] < before.attack["follows"]
+    assert fit.loss == before.loss
 
 
 def test_a_tail_an_octave_lower_is_the_same_kick_played_an_octave_higher() -> None:

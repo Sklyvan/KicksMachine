@@ -711,6 +711,113 @@ def test_a_wrong_range_of_notes_is_refused(notes: tuple[str, str], monkeypatch: 
     assert main(["fit-reference", "x.wav", "--play-notes", *notes]) == 2
 
 
+# ---- Uptempo preparation (D-589)
+
+
+def test_a_lane_can_fall_by_36_db(schema) -> None:
+    gain = schema["shpA.outGain"]
+    for c in _zaag():
+        laned = constructions.add_lanes(c, schema, 0.4)
+        free = {p.key: p for p in laned.params}
+        for n, shaper in enumerate(c.lane_targets, 1):
+            raised = free[f"{shaper}.outGain"]
+            assert raised.start == 0.0  # as without lanes
+            floor = max(gain["min"], raised.hi + laned.fixed[f"lane{n}.depth"] * (gain["max"] - gain["min"]))
+            assert raised.hi - floor >= 36.0
+
+
+def test_without_the_gate_the_dc_is_read_and_decides_nothing() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    one = [space.Param("e", 0, 1, 0.5, "body")]
+    close = constructions.Construction("close", HIDDEN, one)
+    inside = constructions.Construction("inside", {**HIDDEN, "c": 16.0}, one)
+    live = _dc_of(lambda v: [0.1, 9.0 if v["c"] < 15 else 0.2])
+    assert search.fit(evaluate, [close, inside], budget=DC_BUDGET, live=live).construction == "inside"
+    fit = search.fit(evaluate, [close, inside], budget=DC_BUDGET, live=live, dc_gate=False)
+    assert fit.construction == "close"
+    assert fit.dc["close"] == 9.0
+
+
+def test_without_the_gate_the_search_does_not_move_for_the_dc() -> None:
+    toy = _toy()
+    toy.params.append(space.Param("e", 0, 1, 0.9, "body"))
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    live = _attack_of(lambda v, n: 6 * abs(v["e"] - 0.4), dc=lambda v: 50 * (1 - v["e"]))
+    budget = replace(DC_BUDGET, race=0, repair=1000)
+    assert search.fit(evaluate, [toy], budget=budget, live=live).values["e"] > 0.9
+    fit = search.fit(evaluate, [toy], budget=budget, live=live, dc_gate=False)
+    assert fit.values["e"] == pytest.approx(0.4, abs=0.1)
+    assert fit.dc["toy"] > 1.0
+
+
+def _punched(note: int = 34, **fixed) -> constructions.Construction:
+    c = constructions.Construction(
+        "punched", {**HIDDEN, "punch.enabled": True, **fixed}, [space.Param("e", 0, 1, 0.5, "body")]
+    )
+    return constructions.track_punch(c, note)
+
+
+def test_the_attack_picks_the_key_tracking_of_the_punch_and_a_tie_keeps_it_full() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    budget = replace(DC_BUDGET, race=0, polish=0, repair=0)
+    live = _attack_of(lambda v, n: abs(v["punch.keyTrack"] - 0.25) * abs(n - 10))
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=live)
+    assert (fit.values["punch.keyTrack"], fit.values["punch.fixedNote"]) == (0.25, 34)
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=_attack_of(lambda v, n: 1.0))
+    assert fit.values["punch.keyTrack"] == 1.0
+    fit = search.fit(evaluate, [_punched()], budget=budget)
+    assert fit.values["punch.keyTrack"] == 1.0
+
+
+def test_a_key_tracking_over_the_dc_limit_is_not_picked_unless_the_gate_is_off() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    budget = replace(DC_BUDGET, race=0, polish=0, repair=0)
+    live = _attack_of(
+        lambda v, n: v["punch.keyTrack"], dc=lambda v: 9.0 if v["punch.keyTrack"] < 0.4 else 0.1
+    )
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=live)
+    assert (fit.values["punch.keyTrack"], fit.dc["punched"]) == (0.5, 0.1)
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=live, dc_gate=False)
+    assert (fit.values["punch.keyTrack"], fit.dc["punched"]) == (0.0, 9.0)
+
+
+def test_only_a_punch_that_follows_the_key_in_full_is_opened() -> None:
+    assert _punched().key_tracks[0] == 1.0
+    for fixed in ({"punch.enabled": False}, {"punch.keyTrack": 0.5, "punch.fixedNote": 40}):
+        c = _punched(**fixed)
+        assert c.key_tracks == ()
+        assert c.fixed.get("punch.fixedNote") == fixed.get("punch.fixedNote")
+
+
+@pytest.mark.parametrize(("words", "gate"), [([], True), (["--no-dc-gate"], False)])
+def test_the_switch_of_the_dc_gate_reaches_the_fit(
+    words: list[str], gate: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = {}
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.update(k) or Path("x"))
+    assert main(["fit-reference", "x.wav", *words]) == 0
+    assert seen["dc_gate"] is gate
+
+
+def test_the_uptempo_kick_has_the_measured_build() -> None:
+    x = outside.uptempo()
+    assert 0.375 <= len(x) / SR <= 0.4
+    assert estimate_note(x)[0] == 29
+
+    def level(kind: str, edge: float, start: float, end: float) -> float:
+        band = sosfiltfilt(butter(4, edge, kind, fs=SR, output="sos"), x)
+        return 10 * np.log10(np.mean(band[int(start * SR) : int(end * SR)] ** 2))
+
+    punch, hollow, late = (level("highpass", 1000, *w) for w in ((0, 0.07), (0.12, 0.18), (0.23, 0.37)))
+    assert 20 <= punch - hollow <= 45
+    assert 20 <= late - hollow <= 45
+    subs = [level("lowpass", 100, *w) for w in ((0.046, 0.092), (0.115, 0.184), (0.23, 0.368))]
+    assert max(subs) - min(subs) < 2.0
+
+
 # ---- kicks made outside the engine
 
 
