@@ -49,7 +49,7 @@ x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 
 | Rule | What they do | What it costs |
 |---|---|---|
-| no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | nothing measurable: live against reference is no worse than at the constant levels the lanes pass through, and live DC is higher without them on 19 and 23 of the 24 notes |
+| no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | about 7 us a block. Live against reference is no worse than at the constant levels the lanes pass through, and live DC at 48 kHz is higher without them on 19 and 23 of the 24 notes |
 | layers free of even harmonics into the bus clipper | saw tail, saw second crunch, and a flanger with positive feedback, into the bus clipper at 18.5 and 18.3 dB | live DC, below. With the bus clipper off both are inside the limit; a square wave or negative feedback alone does not cure it |
 | one shaper group per layer | two hard clippers in a row on the tail | aliasing, below: the second clipper lifts what the first one leaves over |
 | arguments at most 24 dB | the tail's clippers are driven far above it, so the graph warns `kWarnLiveQualityReduced` and Eco, Live and LiveHq all run them at the top live tier | the same aliasing at the three live qualities. The bus clipper stays inside: at most 18.5 and 18.3 dB as saved, 20.2 and 23.5 dB at a macro end |
@@ -82,7 +82,8 @@ that is wanted is a multiple of the note; the energy between, in dBFS (sine = 0 
 One tail clipper alone reads -52 to -87 dBFS live. The reference has a floor of about -50 to -65 here
 without any clipper. BRIEF 6.2 asks for -60 live and -80 in the reference of a single block; no test holds a
 whole preset to it. It can be heard as a haze that changes with the note.
-This is the held kick. Within the real 0.4 s there is more between the partials, median -29 (`zaag_02`) and
+This is the held kick. Within the real 0.4 s (read from 50 to 390 ms, 20 Hz to 18 kHz, 13 Hz either side of a partial left out) there is more
+between the partials, median -29 (`zaag_02`) and
 -28 dBFS (`zaag_03`), and it hardly falls with the rate (-30 both at 192 kHz). So most of it is not aliasing
 but the kick changing from cycle to cycle, and more oversampling would not take it away. In `zaag_02` it goes with
 the flanger off, in `zaag_03` it does not.

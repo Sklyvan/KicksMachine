@@ -24,7 +24,7 @@ No cap, tolerance, golden file or existing list entry changes.
 | C | "a bundled Zaag preset keeps its attack over the play range", every bundled preset of the style, reference, notes 24 to 47 | level of the first 10 ms against the whole kick: 150 to 1000 Hz at most 3 dB from the preset's own median over the notes; 1 to 4 kHz at most 4 dB below it |
 | E | "any acting lane of a bundled preset counts as its own" | a lane of 0.4 dB and one that moves after 2 s count, a lane on a level that is off does not |
 | F | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", all eight, notes 24 to 47 | inside the limit of P4-ENG-001, or listed with its figure in `kOverAtRate` (D-595): at most 5 percent above it, and off the list once as far inside the limit |
-| G | "no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level" | behaviour 2, for the graph issues and the level. The true peak is judged by the existing case on usable macros |
+| G | "no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level" | behaviour 2, for the graph issues and the level. The true peak is judged by the existing case on usable macros, at note 30 and not at 32 and 29 |
 | D | control for C | a made-up kick whose attack loses 4 dB on some notes is over the limit, the same kick without the loss is not |
 
 ## Proof
