@@ -236,6 +236,8 @@ def copied(tmp_path_factory: pytest.TempPathFactory) -> Path:
     [
         ("plugin/PluginProcessor.cpp", "processBlock", "triggerAsyncUpdate();"),
         ("plugin/PluginProcessor.cpp", "processBlockBypassed", "updateHostDisplay();"),
+        ("plugin/PluginProcessor.cpp", "playLive", "triggerAsyncUpdate();"),
+        ("plugin/PluginProcessor.cpp", "readInput", "std::lock_guard lock(mutex_);"),
         ("engine/KickEngine.cpp", "playBlock", "renders_.start();"),
         ("engine/KickEngine.cpp", "playBlock", "std::lock_guard lock(mutex_);"),
         ("engine/KickEngine.cpp", "reset", "cv_.notify_one();"),
@@ -464,9 +466,130 @@ def test_exit_codes_and_the_test_script(tmp_path: Path) -> None:
     assert "check_audio_callgraph.py" in text and "$failed += 'audio_callgraph'" in text
 
 
-@pytest.mark.parametrize("function", ["processBlock", "processBlockBypassed", "reset"])
+def glue_code(name: str) -> str:
+    path = REPO / "plugin" / "Source" / "plugin" / name
+    return graph.code_only(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "function",
+    ["playLive", "readInput", "copyToAllChannels", "processBlockBypassed", "reset"],
+)
 def test_the_audio_callbacks_carry_the_real_time_mark(function: str) -> None:
-    header = graph.code_only(
-        (REPO / "plugin/Source/plugin/PluginProcessor.h").read_text(encoding="utf-8")
+    for name in ("PluginProcessor.h", "PluginProcessor.cpp"):
+        code = glue_code(name)
+        if name.endswith(".cpp") and function == "reset":
+            continue  # its body is in the header
+        assert re.search(rf"\b{function}\s*\([^;{{}}]*\)\s*KM_REALTIME\b", code), name
+
+
+def test_process_block_only_chooses_between_live_and_offline() -> None:
+    # It has no mark: offline it may allocate (P4-CCH-009, D-596). So nothing else may stand in it.
+    code = glue_code("PluginProcessor.cpp")
+    ((start, end),) = graph.bodies(code, "processBlock")
+    assert " ".join(code[start : end - 1].split()) == (
+        "const juce::ScopedNoDenormals noDenormals; "
+        "if (isNonRealtime()) playOffline(buffer, midi); "
+        "else playLive(buffer, midi);"
     )
-    assert re.search(rf"\b{function}\s*\([^;{{}}]*\)\s*KM_REALTIME\b", header)
+    for mark in (graph.SOURCES / "engine", graph.SOURCES / "plugin"):
+        for path in (REPO / mark).rglob("*"):
+            if path.suffix in graph.SUFFIXES:
+                text = path.read_text(encoding="utf-8")
+                assert not re.search(
+                    r"\b(?:processBlockOffline|playOffline|renderMissed)\s*\([^;{}]*\)[^;{}]*KM_REALTIME",
+                    graph.code_only(text),
+                ), path.name
+
+
+@pytest.mark.parametrize(
+    "file, old, new",
+    [
+        # Asked wrongly, not at all, or before something else.
+        (
+            "plugin/PluginProcessor.cpp",
+            "if (isNonRealtime()) playOffline",
+            "if (!isNonRealtime()) playOffline",
+        ),
+        (
+            "plugin/PluginProcessor.cpp",
+            "if (isNonRealtime()) playOffline",
+            "if (isNonRealtime() || late_) playOffline",
+        ),
+        (
+            "plugin/PluginProcessor.cpp",
+            "if (isNonRealtime()) playOffline",
+            "if (isNonRealtime()) prepare(); playOffline",
+        ),
+        (
+            "plugin/PluginProcessor.cpp",
+            "else playLive(buffer",
+            "else playOffline(buffer",
+        ),
+        # From the live path, the bypass, the engine, by address and from a constructor.
+        (
+            "plugin/PluginProcessor.cpp",
+            "    copyToAllChannels(buffer);\n}\n\nvoid KicksMachineProcessor::playOffline",
+            "    playOffline(buffer, midi);\n}\n\nvoid KicksMachineProcessor::playOffline",
+        ),
+        (
+            "plugin/PluginProcessor.cpp",
+            "loader_.processBlock(buffer",
+            "loader_.processBlockOffline(buffer",
+        ),
+        (
+            "plugin/PluginProcessor.cpp",
+            "    buffer.clear();\n",
+            "    if (isNonRealtime()) playOffline(buffer, midi);\n",
+        ),
+        (
+            "engine/PresetLoader.cpp",
+            "    startBlock();\n    play(mono, numSamples",
+            "    processBlockOffline(mono, numSamples, hostValues, bpm, events, numEvents);\n    play(mono, numSamples",
+        ),
+        (
+            "plugin/PluginProcessor.cpp",
+            "parameterCount_++] =",
+            "parameterCount_++] = (block_ = &km::engine::PresetLoader::processBlockOffline, nullptr),",
+        ),
+        (
+            "plugin/PluginProcessor.h",
+            "std::size_t parameterCount_ = 0;",
+            "std::size_t parameterCount_ = 0; void (P::*block_)() = &P::playOffline;",
+        ),
+        # The render itself, called by the code that plays.
+        (
+            "engine/PresetLoader.cpp",
+            "    engine_.processBlock(mono, numSamples",
+            "    engine_.renderMissed();\n    engine_.processBlock(mono, numSamples",
+        ),
+        (
+            "engine/KickEngine.cpp",
+            "    ++cacheHits_;",
+            "    renders_.renderMissed(); ++cacheHits_;",
+        ),
+    ],
+)
+def test_a_way_offline_without_asking_is_found(
+    copied: Path, file: str, old: str, new: str
+) -> None:
+    path = copied / "plugin" / "Source" / file
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    try:
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        assert violations(copied)
+    finally:
+        path.write_text(text, encoding="utf-8")
+    assert violations(copied) == []
+
+
+def test_what_plays_offline_follows_the_other_rules(copied: Path) -> None:
+    path = copied / "plugin" / "Source" / "plugin" / "PluginProcessor.cpp"
+    text = path.read_text(encoding="utf-8")
+    ((start, _),) = graph.bodies(text, "playOffline")
+    try:
+        path.write_text(f"{text[:start]} updateHostDisplay(); {text[start:]}")
+        assert violations(copied)
+    finally:
+        path.write_text(text, encoding="utf-8")

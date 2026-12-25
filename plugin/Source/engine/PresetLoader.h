@@ -98,8 +98,8 @@ private:
     /// The first half of load(): the audio thread can read the new state, the engine has no snapshot of it yet.
     void announce(const EngineSnapshot& snapshot, const float* hostValuesNow);
     /// The start and the end of processBlock(), and what is between them: any number of calls.
-    void open() noexcept KM_REALTIME;
-    void close() noexcept KM_REALTIME;
+    void startBlock() noexcept KM_REALTIME;
+    void endBlock() noexcept KM_REALTIME;
     void play(float* mono, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
               std::size_t numEvents) noexcept KM_REALTIME;
     /// Host values for a load that is not held yet, as from its first block.

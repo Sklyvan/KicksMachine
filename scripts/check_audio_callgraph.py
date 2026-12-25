@@ -16,7 +16,10 @@ time, but on Linux only.
 - in the glue: no repaint, no async update, no message thread, no host notification, no lock, no logging;
 - the processor is no ``ChangeBroadcaster``. An ``AsyncUpdater`` it may be (D-565): the state restore uses it,
   and triggering it from the graph is what this check finds;
-- in the engine: no lock, no wait, and nothing that wakes the render thread: that thread polls.
+- in the engine: no lock, no wait, and nothing that wakes the render thread: that thread polls;
+- a host that renders to a file is not in real time (P4-CCH-009, D-596): ``processBlockOffline`` is not followed.
+  In return nothing but the glue's ``playOffline`` may name it, and nothing but ``if (isNonRealtime())`` in
+  ``processBlock`` may name that one. What they do besides belongs to the graph like everything else.
 
 Usage
 -----
@@ -116,6 +119,13 @@ CALLS = (
 )
 # Too short to forbid as a word: only as x.name( or x->name(.
 METHODS = r"lock|unlock|try_lock\w*|lock_shared|unlock_shared|wait|signal|set_value\w*|set_exception|detach|join|notify"
+# The way out of real time, and the one function that may take it, only right behind the question.
+OFFLINE = "processBlockOffline"
+OFFLINE_CALLER = "playOffline"
+ASKED = re.compile(r"\bif\s*\(\s*isNonRealtime\s*\(\s*\)\s*\)\s*$")
+RETURNS_VOID = re.compile(
+    r"\bvoid\s+(?:\w+\s*::\s*)*$"
+)  # a declaration or the definition
 # Names of an audio-side function and of one for other threads: only those marked KM_REALTIME count.
 MARKED_ONLY = {
     "publish": "TripleBuffer's is the audio side's; PresetHandoff's is for the other threads and takes a mutex",
@@ -310,7 +320,7 @@ def reach(
     """Every function in the graph, with the one that names it first."""
     by_name: dict[str, list[Function]] = {}
     for f in all_functions:
-        if f.name in BUILT_BEFORE:
+        if f.name in BUILT_BEFORE or f.name == OFFLINE:
             continue
         by_name.setdefault(f.name, []).append(f)
     queue = [f for f in all_functions if f.area == GLUE and f.name in ROOTS]
@@ -366,6 +376,37 @@ def aliases(root: Path) -> list[str]:
         found |= more
 
 
+def bodies(code: str, name: str) -> list[tuple[int, int]]:
+    """Where the definitions of a function begin and end."""
+    found = re.finditer(rf"\b{name}\s*\([^;{{}}]*\)[^;{{}}]*\{{", code)
+    return [(m.end(), closing(code, m.end() - 1, "{}")) for m in found]
+
+
+def ways_offline(root: Path) -> list[str]:
+    """Every use of the offline path that is not behind the question, wherever it is written."""
+    out = []
+    for path in sorted((root / SOURCES).rglob("*")):
+        if path.suffix not in SUFFIXES:
+            continue
+        code = code_only(path.read_text(encoding="utf-8", errors="replace"))
+        glue = path.relative_to(root / SOURCES).parts[0] not in (ENGINE, "dsp")
+        for name, caller in ((OFFLINE, OFFLINE_CALLER), (OFFLINE_CALLER, ROOTS[0])):
+            inside = bodies(code, caller) if glue else []
+            for match in re.finditer(rf"\b{name}\b", code):
+                before = code[: match.start()]
+                if RETURNS_VOID.search(before):
+                    continue
+                if any(start < match.start() < end for start, end in inside) and (
+                    name == OFFLINE or ASKED.search(before)
+                ):
+                    continue
+                line = code.count("\n", 0, match.start()) + 1
+                out.append(
+                    f"{path.relative_to(root).as_posix()}:{line}: {name} is used without asking isNonRealtime()"
+                )
+    return out
+
+
 def path_to(f: Function, parent: dict[Function, Function | None]) -> str:
     names = [f.name]
     while (up := parent[f]) is not None:
@@ -396,6 +437,7 @@ def check(root: Path) -> tuple[list[str], dict[Function, Function | None]]:
             out.append(
                 f"{path.relative_to(root).as_posix()}: a ChangeBroadcaster in the glue"
             )
+    out += ways_offline(root)
     given = aliases(root)
     for f in graph:
         rules = (*EVERYWHERE, *given) + (

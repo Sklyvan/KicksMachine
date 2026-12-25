@@ -171,11 +171,11 @@ void PresetLoader::beginBlock() noexcept KM_REALTIME {
     writtenSeen_ = written_.load(std::memory_order_acquire);
 }
 
-void PresetLoader::open() noexcept KM_REALTIME {
+void PresetLoader::startBlock() noexcept KM_REALTIME {
     if (!begun_) blocks_.fetch_add(1, std::memory_order_seq_cst); // these values are older: writtenSeen_ stays
 }
 
-void PresetLoader::close() noexcept KM_REALTIME {
+void PresetLoader::endBlock() noexcept KM_REALTIME {
     writtenSeen_ = written_.load(std::memory_order_acquire);
     begun_ = false;
     blocks_.fetch_add(1, std::memory_order_seq_cst);
@@ -203,9 +203,9 @@ void PresetLoader::play(float* mono, std::size_t numSamples, const float* hostVa
 
 void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                                 const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
-    open();
+    startBlock();
     play(mono, numSamples, hostValues, bpm, events, numEvents);
-    close();
+    endBlock();
 }
 
 // ---- Offline ----
@@ -216,7 +216,7 @@ void PresetLoader::processBlockOffline(float* mono, std::size_t numSamples, cons
     // announced before this block can: later ones wait.
     constexpr int kMaxMisses = 4;
     offline_.store(true, std::memory_order_seq_cst); // before a load can see the block
-    open();
+    startBlock();
     engine_.setOffline(true);
     const std::int64_t last = numSamples > 0 ? static_cast<std::int64_t>(numSamples) - 1 : 0;
     std::size_t pos = 0;
@@ -243,7 +243,7 @@ void PresetLoader::processBlockOffline(float* mono, std::size_t numSamples, cons
     }
     play(mono + pos, numSamples - pos, hostValues, bpm, nullptr, 0);
     engine_.setOffline(false);
-    close();
+    endBlock();
     offline_.store(false, std::memory_order_seq_cst);
 }
 
