@@ -247,13 +247,13 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Fallback if it is over:** a longer wait after several idle passes (planner decision), or the shared pool (P4-CCH-008).
 - **Also open there:** the p99 of `RenderCache::find` (budget 0.5 us, D-491) and the p99 of `RenderCache::insert` with one eviction (budget 2 us). Both were only measured as medians on a cloud VM (0.28 and 0.17 us).
 
-## OPEN P4-CCH-003 contract (demands of the cache lane to move into it)
-`feat/limiter-per-note` edits `docs/contracts/P4-CCH-003.md`, so the demands are recorded here and the orchestrator moves them. Then this entry goes.
-- **Bytes in flight (D-494):** cap them. The finished queue bounds entries (64), not bytes: 64 renders of 0.77 MB are about 50 MB beside the 32 MiB cache when callbacks stop while jobs keep coming.
-- **Shutdown exclusion (D-494):** `stop()` hands the audio thread's data to the worker, so no audio callback may overlap it, whatever the host does; an overlap is a use after free. The client outlives the executor.
-- **Pins (D-491):** `clear()` and `stop()` keep pinned entries, so the engine unpins every voice when it resets them.
-- **Cache fill (D-495):** always the default ceiling and `applyPlaybackGain` false, because neither `RenderOptions::ceilingDb` nor the playback gain is in the key.
-- **Sample rate (D-495):** `KickVoice::prepare` takes the raw rate. The live path passes `quantiseSampleRate(rate)`, so that a live note and a cached one render at the same rate.
+## CLOSED P4-CCH-003 contract (the five demands of the cache lane are in it)
+All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
+- **Bytes in flight (D-494):** at most one finished render outside the cache (D-532), test "one finished render in flight".
+- **Shutdown exclusion (D-494):** the engine guards itself with `CallbackGate`: no callback overlaps `stop()` (D-531). The executor outlives the engine.
+- **Pins (D-491):** `release()` ends every player before `stop()`, so every pin is back at 0.
+- **Cache fill (D-495):** rule 2 and `renderNext()`: default ceiling, no playback gain. `InstanceRenders::render()` passes no other options.
+- **Sample rate (D-495):** `KickEngine::prepare()` uses `quantiseSampleRate(rate)` for everything (D-535), test "a render at a fractional rate is the render its key names".
 
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
 - Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Notch and band-pass bell types pass through (reserved, `kIssueReservedBlock`), as do vocoder, formant, multiband and transient. The fitter must hold these at their defaults until their mapping lands.
@@ -516,7 +516,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Cause, shown for `zaag_01`, `uptempo_01` and `reverb_fdn_long`:** while the gain moves, the bus clipper clips the cycles of the bass unevenly. The Reference voice does the same. In `heavy_drive_chain` 0.011 of the 0.024 is there without the clipper.
 - **Shape:** in `heavy_drive_chain` at 26, 82 percent of it is in one cycle; in `zaag_01` at 26, 55 percent. In `uptempo_01` at 38 it is spread over many cycles.
 - **The stored render is not affected:** 2.2e-4 or less in every case tried. Only live playback has it.
-- **Not covered by D-453.** Joan accepted listed combinations, with all six bundled presets inside the rule. With moving lanes five of the six are not.
+- **Not covered by D-453.** Joan accepted listed combinations, with all six bundled presets inside the rule. With moving lanes five of the six are not. Accepted for now in D-586; every preset with lanes is measured and heard live before it goes in.
 - **Not known:** whether it can be heard. Nobody has listened to it.
 - **Close when:** Joan or the orchestrator has accepted it, or a fix that keeps flat tops is in, for example the bias before the clipper of D-443.
 
