@@ -145,7 +145,7 @@ Six hand-written presets, one per feature, built from the BRIEF 4 construction a
 
 **Cache and performance**
 - P4-CCH-005 (debounce), P4-CCH-006 (crossfade to live on a change inside a kick): a tweak is heard on the next hit, which is enough to use the plugin.
-- P4-CCH-008 (shared pool): one worker per instance until then (PD-4). P4-CCH-010 (pre-warm), P4-CCH-011 (fuzz, first after the milestone), P4-CCH-009 and P5-PLG-008 (offline flag: export is still correct, a miss plays live).
+- P4-CCH-008 (shared pool): one worker per instance until then (PD-4). P4-CCH-010 (pre-warm), P4-CCH-011 (fuzz, first after the milestone), P5-PLG-008 (P4-CCH-009, the offline flag, is built: D-595).
 - P4-CI-002, P4-PRF-005, P5-PRF-002: wait for the shared pool. P4-PRF-006, P4-PRF-007, P5-PRF-001: not needed to use the plugin.
 
 **Plugin and UI**

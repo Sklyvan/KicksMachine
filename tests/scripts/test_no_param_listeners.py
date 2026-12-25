@@ -48,7 +48,9 @@ def violations(root: Path) -> list[str]:
                 f"{path.name}: {rule.pattern}" for rule in rules if rule.search(code)
             ]
             if part == "plugin":
-                for _, _, body in glue.function_bodies(code, PROCESS_BLOCK):
+                for _, _, body in glue.function_bodies(
+                    code, PROCESS_BLOCK
+                ) + glue.function_bodies(code, glue.BLOCK_PARTS):
                     found += [
                         f"{path.name}: {m.group(0)} inside processBlock"
                         for m in PER_PARAMETER_READ.finditer(body)
@@ -82,6 +84,13 @@ BODY = "void P::processBlock(juce::AudioBuffer<float>& b, juce::MidiBuffer& m) {
         ("plugin", BODY.format('auto* v = state_.getRawParameterValue("tail.level");')),
         ("plugin", BODY.format('auto* p = state_.getParameter("tail.level");')),
         ("plugin", BODY.format("for (auto* p : getParameters()) {}")),
+        *(
+            (
+                "plugin",
+                f"void P::{part}(const juce::MidiBuffer& m) KM_REALTIME {{ getParameters(); }}",
+            )
+            for part in ("playLive", "playOffline", "readInput", "copyToAllChannels")
+        ),
     ],
 )
 def test_each_planted_kind_fails(tmp_path: Path, part: str, text: str) -> None:
@@ -116,5 +125,17 @@ def test_the_glue_caches_the_values_once_and_hands_them_to_the_facade() -> None:
         if "MidiBuffer" in parameters
     ]
     assert len(bodies) == 1
-    assert re.search(r"(?:\.|->)\s*processBlock\s*\(", bodies[0])
-    assert re.search(r"(?:\.|->)\s*load\s*\(", bodies[0])
+    # It hands the block to playLive() or playOffline() (P4-CCH-009). Each reads the input, then calls the loader.
+    for part, call in (
+        ("playLive", "processBlock"),
+        ("playOffline", "processBlockOffline"),
+    ):
+        assert re.search(rf"\b{part}\s*\(", bodies[0])
+        ((_, _, body),) = glue.function_bodies(
+            code, re.compile(rf"::{part}\s*\(([^;{{}}()]*)\)[^;{{}}()]*\{{")
+        )
+        assert re.search(rf"\breadInput\s*\(.*(?:\.|->)\s*{call}\s*\(", body, re.DOTALL)
+    ((_, _, read),) = glue.function_bodies(
+        code, re.compile(r"::readInput\s*\(([^;{}()]*)\)[^;{}()]*\{")
+    )
+    assert re.search(r"(?:\.|->)\s*load\s*\(", read)

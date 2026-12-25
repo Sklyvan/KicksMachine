@@ -83,6 +83,12 @@ if(KM_BUILD_TESTS)
                     -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
             set_tests_properties(${_km_name} PROPERTIES LABELS "fast" TIMEOUT 300)
         endforeach()
+        # The built plugin told to render offline by its host (P4-CCH-009 row 12).
+        add_test(NAME plugin_offline
+            COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:km_automation_host>"
+                "-DARGS=$<TARGET_FILE:KicksMachine_VST3> --offline" "-DMESSAGE="
+                -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
+        set_tests_properties(plugin_offline PROPERTIES LABELS "fast" TIMEOUT 300)
     endif()
 
     # No binary of the build reaches the network (P5-PRV-001, D-523). MSVC: dumpbin or a failure.
