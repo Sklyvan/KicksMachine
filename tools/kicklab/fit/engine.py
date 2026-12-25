@@ -63,6 +63,11 @@ def dc_after_100ms(x: np.ndarray) -> float:
     return float(abs(np.sum(w * y) / np.sum(w)))
 
 
+def dc_share(x: np.ndarray) -> float:
+    """The DC of a kick as a share of ``DC_LIMIT``; infinite where nothing was rendered."""
+    return dc_after_100ms(x) / DC_LIMIT if len(x) and np.isfinite(x).all() else np.inf
+
+
 class Engine:
     """One ``render_cli`` with its own temporary folder; use it as a context manager or call ``close``."""
 
@@ -86,17 +91,17 @@ class Engine:
         """Delete the temporary folder."""
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def live_dc(self, values: dict, notes: tuple[int, ...] = PLAY_NOTES) -> list[float]:
-        """The DC of live playback per note, as a share of ``DC_LIMIT``; infinite where nothing is rendered.
-
-        The render is as long as the kick: silence after it would hide the DC.
-        """
+    def live(self, values: dict, notes: tuple[int, ...] = PLAY_NOTES) -> list[np.ndarray]:
+        """Live playback per note, as long as the kick: silence after it would hide its DC."""
         length = values.get("voice.length")
         if length is None:
             length = next(p["default"] for p in read_schema()["params"] if p["key"] == "voice.length")
         extra = [{"note": n, "quality": "live", "seconds": float(length)} for n in notes]
-        renders = self.render([values] * len(notes), extra=extra)
-        return [dc_after_100ms(x) / DC_LIMIT if len(x) and np.isfinite(x).all() else np.inf for x in renders]
+        return self.render([values] * len(notes), extra=extra)
+
+    def live_dc(self, values: dict, notes: tuple[int, ...] = PLAY_NOTES) -> list[float]:
+        """The DC of live playback per note, see :func:`dc_share`."""
+        return [dc_share(x) for x in self.live(values, notes)]
 
     def render(
         self, batch: list[dict], macros: list[list] | None = None, extra: list[dict] | None = None

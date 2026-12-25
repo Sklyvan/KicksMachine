@@ -79,7 +79,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="audio file, only read and never named in logs or results; - reads the path from stdin, "
         "which also keeps it out of the process list",
     )
-    one.add_argument("--note", type=int, help="MIDI note of the kick (default: its lowest strong partial)")
+    one.add_argument("--note", type=int, help="MIDI note of the tail (default: its lowest strong partial)")
+    one.add_argument(
+        "--tail-octave",
+        type=int,
+        choices=range(-2, 3),
+        default=0,
+        help="octave of the tail against the played note: -1 for Uptempo",
+    )
+    one.add_argument(
+        "--play-notes",
+        type=int,
+        nargs=2,
+        metavar=("LOWEST", "HIGHEST"),
+        default=(24, 47),
+        help="MIDI notes the preset is made for: live DC and attack are read at all of them",
+    )
     one.add_argument("--bpm", type=float, default=160.0, help="tempo of the render")
     one.add_argument("--preset", help="also start from this preset")
     one.add_argument("--style", default="raw", help="style written into the preset")
@@ -297,6 +312,10 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     except ValueError:
         LOG.error("unknown style")
         return 2
+    lowest, highest = args.play_notes
+    if not 0 <= lowest <= highest <= 127:
+        LOG.error("the played notes go from a lower to a higher MIDI note, 0 to 127")
+        return 2
     # A path with spaces and no quotes arrives in pieces.
     name = sys.stdin.readline().rstrip("\r\n") if args.reference == ["-"] else " ".join(args.reference)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the temporary folders go away
@@ -305,6 +324,8 @@ def run_fit_reference(args: argparse.Namespace) -> int:
             Path(name),
             style=args.style,
             note=args.note,
+            tail_octave=args.tail_octave,
+            play_notes=tuple(range(lowest, highest + 1)),
             bpm=args.bpm,
             start_preset=start,
             budget=scaled(args.effort),

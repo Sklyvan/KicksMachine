@@ -10,6 +10,9 @@ would give, so the best construction that can take them is polished as well, whe
 Live DC is a gate (D-587). The loss hears one note of the stored render, where the renderer has removed the
 DC, so each finalist is also read live over the notes it is played at. One over the limit is repaired: the
 search goes on with a penalty at its worst notes. A kick inside the limit wins against every one outside it.
+
+The same live notes show whether the attack holds on other notes than the fitted one (D-588): fixed filters
+under a source that follows the key change it. That difference is part of the loss from the finalists on.
 """
 
 from __future__ import annotations
@@ -26,10 +29,13 @@ from kicklab.fit.space import Param
 
 Evaluate = Callable[[list[dict], str], list[float]]
 AddLanes = Callable[[Construction], Construction]
-LiveDc = Callable[[list[dict], tuple[int, ...] | None], list[list[float]]]
+Live = Callable[[list[dict], tuple[int, ...] | None], list[list[tuple[float, float]]]]
 DC_WEIGHTS = (0.3, 1.0, 3.0)  # loss per dB of live DC over DC_AIM, per round of the repair
 DC_AIM = 0.7  # share of the limit the repair aims at: other notes read higher than the ones it hears
 DC_STEP = 0.02  # small: larger first steps lose the fit (D-587)
+ATTACK_WEIGHT = 1.3  # loss per dB that the attack is off, as the mean over the notes plus ...
+ATTACK_WORST = 0.3  # ... this much of the worst note (D-588)
+ATTACK_NOTES = 4  # heard while searching, spread over the played range; the result is read at all
 DC_NOTES = 3  # worst notes each round adds to the penalty: they move, so earlier ones stay in
 
 # group of parameters, focus of the loss, share of the race budget
@@ -60,6 +66,7 @@ class Fit:
     polished: dict[str, float] = field(default_factory=dict)
     lanes: dict[str, float] = field(default_factory=dict)  # losses with level lanes
     dc: dict[str, float] = field(default_factory=dict)  # worst live DC per finalist, share of the limit
+    attack: dict[str, float] = field(default_factory=dict)  # what the attack adds to each finalist's loss
     swaps: list[str] = field(default_factory=list)
     renders: int = 0
 
@@ -72,9 +79,18 @@ class _State:
         self.moved = {p.key: p.start for p in construction.params}
         self.loss = loss
         self.dc = 0.0  # worst live DC over the played notes, as a share of its limit
+        self.attack = 0.0  # what the attack on the played notes adds to the loss
+        self.heard: tuple[int, ...] = ()  # places of the notes a search listens to
 
     def values(self) -> dict[str, object]:
         return self.construction.values(self.moved)
+
+    def variant(self, construction: Construction, loss: float) -> _State:
+        """The same values in another construction."""
+        out = _State(construction, loss)
+        out.moved.update(self.moved)
+        out.heard = self.heard
+        return out
 
 
 class _Search:
@@ -94,10 +110,10 @@ class _Search:
         focus: str,
         sigma: float,
         budget: int,
-        dc: tuple[LiveDc, tuple[int, ...], float] | None = None,
+        live: tuple[Live, tuple[int, ...], float] | None = None,
     ) -> None:
-        """Move ``params`` of ``state``; under focus "all" a worse end is never kept. ``dc``: live DC
-        counts as well, with these notes and this weight."""
+        """Move ``params`` of ``state``; under focus "all" a worse end is never kept. ``live``: attack
+        and DC of live playback count as well, at these notes and with this weight of the DC."""
         if not params or budget <= 0:
             return
         # CMA-ES needs two dimensions: a lone parameter gets a partner that does nothing.
@@ -119,10 +135,14 @@ class _Search:
 
         def costs(batch: list[dict]) -> list[float]:
             losses = self.losses(batch, focus)
-            if dc is None:
+            if live is None:
                 return losses
-            self.renders += len(batch) * len(dc[1])
-            return [a + _penalty(b, dc[2]) for a, b in zip(losses, dc[0](batch, dc[1]), strict=True)]
+            listen, notes, weight = live
+            self.renders += len(batch) * len(notes)
+            return [
+                loss + _attack(rows) + _penalty(rows, weight)
+                for loss, rows in zip(losses, listen(batch, notes), strict=True)
+            ]
 
         start = costs([state.values()])[0]
         with warnings.catch_warnings():
@@ -134,7 +154,7 @@ class _Search:
         if es.result.fbest < start:
             state.moved.update({p.key: p.from_unit(u) for p, u in zip(params, es.result.xbest, strict=False)})
             state.loss = (
-                es.result.fbest if focus == "all" and dc is None else self.losses([state.values()])[0]
+                es.result.fbest if focus == "all" and live is None else self.losses([state.values()])[0]
             )
 
 
@@ -144,7 +164,7 @@ def _swaps(construction: Construction) -> list[Construction]:
     options = [(f"{s}.type", SHAPER_TYPES) for s in SHAPERS if fixed.get(f"{s}.enabled")]
     options += [(f"{s}.waveform", WAVEFORMS) for s in ("punch", "tail") if fixed.get(f"{s}.enabled")]
     if fixed.get("tail.enabled"):
-        options.append(("tail.octave", (0, 1, 2)))
+        options.append(("tail.octave", tuple(construction.octave + k for k in (0, 1, 2))))
     return [
         replace(construction, name=f"{key}={choice}", fixed={**fixed, key: choice})
         for key, choices in options
@@ -155,39 +175,57 @@ def _swaps(construction: Construction) -> list[Construction]:
 
 def _with_lanes(search: _Search, state: _State, add_lanes: AddLanes, budget: int) -> _State:
     """The polished state with level lanes: first the lanes alone, then everything."""
-    laned = _State(add_lanes(state.construction), state.loss)
-    laned.moved.update(state.moved)
+    laned = state.variant(add_lanes(state.construction), state.loss)
     lanes = [p for p in laned.construction.params if p.group == "lane"]
     search.minimise(laned, lanes, "all", 0.1, budget // 2)
     search.minimise(laned, laned.construction.params, "all", 0.05, budget // 2)
     return laned
 
 
-def _penalty(dc: list[float], weight: float = DC_WEIGHTS[0]) -> float:
-    """The loss that live DC adds; ``dc`` holds shares of the limit."""
-    return weight * 20 * float(np.log10(max(1.0, min(max(dc), 1e6) / DC_AIM)))
+def _penalty(rows: list[tuple[float, float]], weight: float = DC_WEIGHTS[0]) -> float:
+    """The loss that live DC adds; ``rows`` holds its share of the limit and the attack error per note."""
+    return weight * 20 * float(np.log10(max(1.0, min(max(dc for dc, _ in rows), 1e6) / DC_AIM)))
 
 
-def _repair(search: _Search, state: _State, live_dc: LiveDc, budget: int, beat: float) -> None:
-    """Bring the state under the live DC limit at every note, if the search can; sets ``state.dc``.
+def _attack(rows: list[tuple[float, float]]) -> float:
+    """The loss that the attack adds."""
+    errors = [attack for _, attack in rows]
+    return ATTACK_WEIGHT * (float(np.mean(errors)) + ATTACK_WORST * max(errors))
 
-    Only while its loss is below ``beat``, that of a kick inside the limit: it could not win any more.
+
+def _settle(
+    search: _Search, state: _State, live: Live, budget: int, beat: float, first_round: bool = True
+) -> None:
+    """Search on with what live playback does on all notes; sets ``dc``, ``attack`` and ``heard``.
+
+    One round for the attack (with ``first_round``), then more while the DC is over its limit. Only while
+    the loss is below ``beat``, that of a kick inside the limit: it could not win any more. The best state
+    on the way is kept.
     """
-    heard: list[int] = []
-    for weight in (*DC_WEIGHTS, None):
-        shares = live_dc([state.values()], None)[0]
-        search.renders += len(shares)
-        state.dc = max(shares)
-        if state.dc <= 1.0 or weight is None or budget <= 0 or state.loss >= beat:
-            return
-        heard += [int(i) for i in np.argsort(shares)[::-1] if i not in heard][:DC_NOTES]
-        penalty = (live_dc, tuple(heard), weight)
-        search.minimise(state, state.construction.params, "all", DC_STEP, budget, penalty)
+    best: tuple | None = None
+    for turn, weight in enumerate((*DC_WEIGHTS, None)):
+        rows = live([state.values()], None)[0]
+        search.renders += len(rows)
+        shares = [dc for dc, _ in rows]
+        state.dc, state.attack = max(shares), _attack(rows)
+        now = (_rank(state), state.dc, state.attack, state.loss, dict(state.moved))
+        best = now if best is None or now[0] < best[0] else best
+        done = state.dc <= 1.0 and (turn > 0 or not first_round or state.attack == 0)
+        if done or weight is None or budget <= 0 or state.loss >= beat:
+            break
+        spread = np.linspace(0, len(rows) - 1, ATTACK_NOTES).round().astype(int).tolist()
+        heard = list(dict.fromkeys([*state.heard, *spread]))
+        if state.dc > DC_AIM:
+            heard += [int(i) for i in np.argsort(shares)[::-1] if i not in heard][:DC_NOTES]
+        state.heard = tuple(heard)
+        search.minimise(state, state.construction.params, "all", DC_STEP, budget, (live, state.heard, weight))
+    _, state.dc, state.attack, state.loss, state.moved = best
 
 
 def _rank(state: _State) -> tuple[bool, float]:
     """Order of finished states: those inside the live DC limit first."""
-    return state.dc > 1.0, state.loss + (_penalty([state.dc]) if state.dc > 1.0 else 0.0)
+    over = state.dc > 1.0
+    return over, state.loss + state.attack + (_penalty([(state.dc, 0.0)]) if over else 0.0)
 
 
 def fit(
@@ -196,13 +234,13 @@ def fit(
     seed: int = 1,
     budget: Budget | None = None,
     add_lanes: AddLanes | None = None,
-    live_dc: LiveDc | None = None,
+    live: Live | None = None,
 ) -> Fit:
     """Search the constructions; ``evaluate(batch, focus)`` returns one loss per parameter set.
 
     ``add_lanes`` returns a construction with its level lanes; ``None`` for an engine without them.
-    ``live_dc(batch, notes)`` returns the live DC per note as a share of its limit, for the notes at these
-    places of the played range, or for all of them.
+    ``live(batch, notes)`` returns, per note of live playback, the DC as a share of its limit and how far the
+    attack is from that of the reference in dB: for the notes at these places of the range, or for all.
     """
     budget = budget or Budget()
     search = _Search(evaluate, 1000 * seed)
@@ -224,12 +262,15 @@ def fit(
     finalists = ranked[: budget.finalists]
     if add_lanes and budget.lanes > 0 and not any(s.construction.lane_targets for s in finalists):
         finalists += [s for s in ranked if s.construction.lane_targets][:1]
-    polished, lanes, dc = {}, {}, {}
+    polished, lanes, dc, attack = {}, {}, {}, {}
 
-    def gate(state: _State, rivals: list[_State]) -> None:
-        if live_dc:
-            beat = min((s.loss for s in rivals if s.dc <= 1.0), default=np.inf)
-            _repair(search, state, live_dc, budget.repair, beat)
+    def settle(state: _State, rivals: list[_State], first_round: bool = False) -> None:
+        if live:
+            beat = min((s.loss + s.attack for s in rivals if s.dc <= 1.0), default=np.inf)
+            _settle(search, state, live, budget.repair, beat, first_round)
+
+    def listening(state: _State) -> tuple[Live, tuple[int, ...], float] | None:
+        return (live, state.heard, DC_WEIGHTS[0]) if live and state.heard else None
 
     for i, state in enumerate(finalists):
         search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
@@ -241,8 +282,9 @@ def fit(
                 finalists[i] = laned
     finalists.sort(key=lambda s: s.loss)
     for i, state in enumerate(finalists):
-        gate(state, finalists[:i])
+        settle(state, finalists[:i], first_round=True)
         dc[state.construction.name] = round(state.dc, 3)
+        attack[state.construction.name] = round(state.attack, 3)
     best_state = min(finalists, key=_rank)
     name = best_state.construction.name
 
@@ -254,22 +296,21 @@ def fit(
             for c, loss in zip(
                 options, search.losses([c.values(best_state.moved) for c in options]), strict=True
             ):
-                state = _State(c, loss)
-                state.moved = dict(best_state.moved)
-                tried.append(state)
+                tried.append(best_state.variant(c, loss))
             tried = sorted(tried, key=lambda s: s.loss)[:SWAPS_TRIED]
             for state in tried:
-                search.minimise(state, state.construction.params, "all", 0.1, budget.swap)
-                gate(state, [best_state])
+                search.minimise(state, state.construction.params, "all", 0.1, budget.swap, listening(state))
+                settle(state, [best_state])
             winner = min(tried, key=_rank, default=best_state)
             if _rank(winner) >= _rank(best_state):
                 break
             swaps.append(winner.construction.name)
             best_state = winner
-        last = _State(best_state.construction, best_state.loss)
-        last.moved = dict(best_state.moved)
-        search.minimise(last, last.construction.params, "all", 0.05, budget.polish // 2)
-        gate(last, [best_state])
+        last = best_state.variant(best_state.construction, best_state.loss)
+        search.minimise(last, last.construction.params, "all", 0.05, budget.polish // 2, listening(last))
+        settle(last, [best_state])
         best_state = min(last, best_state, key=_rank)
 
-    return Fit(name, best_state.loss, best_state.values(), race, polished, lanes, dc, swaps, search.renders)
+    return Fit(
+        name, best_state.loss, best_state.values(), race, polished, lanes, dc, attack, swaps, search.renders
+    )

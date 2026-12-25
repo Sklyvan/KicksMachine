@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
+from scipy.signal import butter, sosfiltfilt
 
 from kicklab.fit import constructions, loss, outside, proof, result, search, space
 from kicklab.fit.loss import ReferenceLoss, estimate_note
@@ -424,11 +425,13 @@ def test_lanes_are_tried_also_when_a_construction_without_them_wins_the_race() -
 def _dc_of(*rules):
     """Live DC per note from the values: the first rule that knows the construction's marker answers."""
 
-    def live_dc(batch: list[dict], places: tuple[int, ...] | None) -> list[list[float]]:
-        rows = [next(r for r in map(lambda f: f(v), rules) if r is not None) for v in batch]
+    def live(batch: list[dict], places: tuple[int, ...] | None) -> list[list[tuple[float, float]]]:
+        rows = [
+            [(dc, 0.0) for dc in next(r for r in map(lambda f: f(v), rules) if r is not None)] for v in batch
+        ]
         return [row if places is None else [row[i] for i in places] for row in rows]
 
-    return live_dc
+    return live
 
 
 DC_BUDGET = search.Budget(race=60, polish=400, swap=0, finalists=2, repair=300)
@@ -444,10 +447,8 @@ def test_a_kick_over_the_live_dc_limit_loses_against_a_worse_one_inside_it() -> 
     without = search.fit(evaluate, [perfect, dull], seed=1, budget=DC_BUDGET)
     assert without.construction == "perfect"
     # Only one note of the 24 is over the limit: the search has to look at all of them.
-    live_dc = _dc_of(
-        lambda v: [0.1] * 17 + [3.0] + [0.1] * 6 if v.get("over") else None, lambda v: [0.2] * 24
-    )
-    fit = search.fit(evaluate, [perfect, dull], seed=1, budget=DC_BUDGET, live_dc=live_dc)
+    live = _dc_of(lambda v: [0.1] * 17 + [3.0] + [0.1] * 6 if v.get("over") else None, lambda v: [0.2] * 24)
+    fit = search.fit(evaluate, [perfect, dull], seed=1, budget=DC_BUDGET, live=live)
     assert fit.construction == "dull"
     assert fit.loss > without.loss
     assert fit.dc == {"perfect": 3.0, "dull": 0.2}
@@ -461,7 +462,7 @@ def test_live_dc_is_repaired_where_the_values_allow_it() -> None:
         return [worst * 0.8 ** abs(note - int(v["c"])) for note in range(24)]
 
     evaluate = _toy_losses(_toy_render(HIDDEN))
-    fit = search.fit(evaluate, [_toy()], seed=1, budget=DC_BUDGET, live_dc=_dc_of(dc))
+    fit = search.fit(evaluate, [_toy()], seed=1, budget=DC_BUDGET, live=_dc_of(dc))
     assert fit.dc["toy"] <= 1.0
     assert 7.0 < fit.values["c"] <= 10.0  # no further from the reference than needed
     assert fit.values["a"] == pytest.approx(300, rel=0.15)
@@ -474,7 +475,7 @@ def test_a_kick_that_cannot_be_repaired_is_returned_with_its_figure() -> None:
         [_toy()],
         seed=1,
         budget=replace(DC_BUDGET, repair=60),
-        live_dc=_dc_of(lambda _: [np.inf] * 24),
+        live=_dc_of(lambda _: [np.inf] * 24),
     )
     assert fit.dc == {"toy": np.inf}
     assert np.isfinite(fit.loss)
@@ -490,7 +491,7 @@ def test_the_repair_costs_a_good_fit_little() -> None:
     toy.params.append(space.Param("e", 0, 1, 0.05, "body"))
     evaluate = _toy_losses(_toy_render(HIDDEN))
     without = search.fit(evaluate, [toy], seed=1, budget=replace(DC_BUDGET, race=0))
-    fit = search.fit(evaluate, [toy], seed=1, budget=replace(DC_BUDGET, race=0), live_dc=_dc_of(dc))
+    fit = search.fit(evaluate, [toy], seed=1, budget=replace(DC_BUDGET, race=0), live=_dc_of(dc))
     assert fit.dc["toy"] <= 1.0
     assert fit.loss < without.loss + 0.1
 
@@ -506,7 +507,7 @@ def test_a_kick_that_cannot_win_any_more_is_not_repaired() -> None:
     dull = replace(_toy(), name="dull", params=[space.Param("a", 10, 1000, 60, "body")])
     dull.fixed = {"b": 35.0, "c": 2.0, "d": -40.0, "bad": True}
     fit = search.fit(
-        _toy_losses(_toy_render(HIDDEN)), [dull, good], seed=1, budget=DC_BUDGET, live_dc=_dc_of(dc)
+        _toy_losses(_toy_render(HIDDEN)), [dull, good], seed=1, budget=DC_BUDGET, live=_dc_of(dc)
     )
     assert fit.construction == "good"
     assert asked.count(True) == 1  # read once, for the report
@@ -516,8 +517,88 @@ def test_live_dc_inside_the_limit_changes_nothing() -> None:
     evaluate = _toy_losses(_toy_render(HIDDEN))
     budget = replace(DC_BUDGET, polish=200)
     a = search.fit(evaluate, [_toy()], seed=1, budget=budget)
-    b = search.fit(evaluate, [_toy()], seed=1, budget=budget, live_dc=_dc_of(lambda _: [1.0] * 24))
+    b = search.fit(evaluate, [_toy()], seed=1, budget=budget, live=_dc_of(lambda _: [1.0] * 24))
     assert (a.values, a.loss) == (b.values, b.loss)
+
+
+# ---- the attack on other notes (D-588)
+
+
+def _attack_of(error, dc=lambda v: 0.1):
+    """Live playback of 24 notes from two rules on the values."""
+
+    def live(batch: list[dict], places: tuple[int, ...] | None) -> list[list[tuple[float, float]]]:
+        notes = range(24) if places is None else places
+        return [[(dc(v), error(v, n)) for n in notes] for v in batch]
+
+    return live
+
+
+def test_the_attack_figure_reads_a_band_that_falls_and_no_overall_level() -> None:
+    kick = outside.plain()
+    meter = ReferenceLoss(kick)
+    assert meter.attack(kick) == pytest.approx(0, abs=1e-6)
+    assert meter.attack(0.2 * kick) == pytest.approx(0, abs=1e-6)
+    assert meter.attack(np.concatenate([np.zeros(900), kick, np.zeros(9000)])) == pytest.approx(0, abs=0.05)
+    duller = kick - 0.7 * sosfiltfilt(butter(2, (150, 1000), "bandpass", fs=SR, output="sos"), kick)
+    faded = np.where(np.arange(len(kick)) < 0.01 * SR, duller, kick)
+    assert 0.5 < meter.attack(faded) < 4.0
+    for broken in (np.zeros(0), np.zeros(9000), np.full(9000, np.nan)):
+        assert meter.attack(broken) == 50.0
+
+
+def test_a_kick_whose_attack_holds_beats_a_little_closer_one() -> None:
+    one = [space.Param("e", 0, 1, 0.5, "body")]
+    close = constructions.Construction("close", {**HIDDEN, "thin": 1}, one)
+    holds = constructions.Construction("holds", {**HIDDEN, "c": 15.0}, one)
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    live = _attack_of(lambda v, n: 0.3 * abs(n - 10) if v.get("thin") else 0.2)
+    assert search.fit(evaluate, [close, holds], budget=DC_BUDGET).construction == "close"
+    fit = search.fit(evaluate, [close, holds], budget=DC_BUDGET, live=live)
+    assert fit.construction == "holds"
+    assert fit.attack["close"] > fit.attack["holds"]
+
+
+def test_the_search_moves_what_only_the_other_notes_hear() -> None:
+    toy = _toy()
+    toy.params.append(space.Param("e", 0, 1, 0.9, "body"))
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    live = _attack_of(lambda v, n: 8 * abs(v["e"] - 0.4) * abs(n - 10) / 10)
+    fit = search.fit(evaluate, [toy], budget=replace(DC_BUDGET, race=0), live=live)
+    assert fit.values["e"] == pytest.approx(0.4, abs=0.1)
+    assert fit.loss < 4.0
+
+
+def test_a_search_for_the_attack_never_ends_over_the_dc_limit() -> None:
+    """The DC sits on a note that is not listened to, on the way to the better attack."""
+    toy = _toy()
+    toy.params.append(space.Param("e", 0, 1, 0.9, "body"))
+
+    def live(batch: list[dict], places: tuple[int, ...] | None) -> list[list[tuple[float, float]]]:
+        rows = [[(9.0 if v["e"] < 0.8 and n == 5 else 0.1, 6 * v["e"]) for n in range(24)] for v in batch]
+        return rows if places is None else [[row[i] for i in places] for row in rows]
+
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    fit = search.fit(evaluate, [toy], budget=replace(DC_BUDGET, race=0, polish=0), live=live)
+    assert fit.dc["toy"] <= 1.0
+    assert fit.values["e"] >= 0.8
+
+
+def test_the_octaves_tried_follow_the_octave_of_the_tail() -> None:
+    low = constructions.shift_octave(constructions.build_all()[0], -1)
+    assert low.fixed["tail.octave"] == -1
+    assert "tok.octave" not in low.fixed  # the click stays where it is on every note
+    tried = {c.fixed["tail.octave"] for c in search._swaps(low) if c.name.startswith("tail.octave")}
+    assert tried == {0, 1}
+
+
+@pytest.mark.parametrize("notes", [("46", "38"), ("-1", "30"), ("30", "128")])
+def test_a_wrong_range_of_notes_is_refused(notes: tuple[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: pytest.fail("nothing to fit"))
+    assert main(["fit-reference", "x.wav", "--play-notes", *notes]) == 2
 
 
 # ---- kicks made outside the engine
