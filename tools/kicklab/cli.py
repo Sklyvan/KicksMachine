@@ -10,7 +10,9 @@ import argparse
 import json
 import logging
 import os
+import re
 import time
+from typing import NoReturn
 
 import pandas as pd
 
@@ -32,9 +34,19 @@ STUBS = {
 }
 
 
+class _Parser(argparse.ArgumentParser):
+    """Never repeats what was typed: a slip can put a private file name in any place."""
+
+    def error(self, message: str) -> NoReturn:
+        """Exit with the usage and, at most, the name of the option at fault."""
+        option = re.match(r"argument (--?[a-z][a-z-]*)", message)
+        where = f" at {option[1]}" if option else ""
+        super().error(f"wrong or missing arguments{where} (not shown: they may be private)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the top-level argument parser."""
-    parser = argparse.ArgumentParser(prog="kicklab", description=__doc__)
+    parser = _Parser(prog="kicklab", description=__doc__)
     parser.add_argument("--version", action="version", version=f"kicklab {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     sub = parser.add_subparsers(dest="command")
@@ -60,6 +72,26 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--no-plots", action="store_true", help="tables only")
     sub.add_parser("fetch-external", help="download the private song sources (git-ignored)")
     sub.add_parser("extract-mix", help="estimate kicks from drops of private song sources and analyse them")
+    one = sub.add_parser("fit-reference", help="search the parameters whose render is closest to one kick")
+    one.add_argument(
+        "reference",
+        nargs="+",
+        help="audio file, only read and never named in logs or results; - reads the path from stdin, "
+        "which also keeps it out of the process list",
+    )
+    one.add_argument("--note", type=int, help="MIDI note of the kick (default: its lowest strong partial)")
+    one.add_argument("--bpm", type=float, default=160.0, help="tempo of the render")
+    one.add_argument("--preset", help="also start from this preset")
+    one.add_argument("--style", default="raw", help="style written into the preset")
+    one.add_argument("--effort", type=float, default=1.0, help="scales the number of renders")
+    one.add_argument("--seed", type=int, default=1, help="another seed gives another search")
+    one.add_argument("--workers", type=int, default=os.cpu_count() or 1, help="processes")
+    proof = sub.add_parser(
+        "fit-proof", help="fit kicks made by the engine and by numpy, and report the limits"
+    )
+    proof.add_argument("--effort", type=float, default=1.0, help="scales the number of renders")
+    proof.add_argument("--only", nargs="*", help="names of kicks (default: all)")
+    proof.add_argument("--seed", type=int, default=1, help="seed of the searches")
     for name, text in STUBS.items():
         sub.add_parser(name, help=f"{text} (not implemented yet)")
     return parser
@@ -221,6 +253,77 @@ def run_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def _log_failed_fit(kind: type[Exception]) -> None:
+    """Say that a fit failed; the message of the error is left out, it may hold a path (D-024)."""
+    from kicklab.fit.engine import find_render_cli
+
+    built = find_render_cli() is not None
+    LOG.error("the fit failed: %s", kind.__name__ if built else "render_cli is not built")
+
+
+def run_fit_proof(args: argparse.Namespace) -> int:
+    """Fit the kicks whose origin is known."""
+    from kicklab.fit import proof
+
+    try:
+        unknown = set(args.only or ()) - set(proof.kick_names())
+        if unknown:
+            LOG.error("unknown kick; one of %s", ", ".join(proof.kick_names()))
+            return 2
+        proof.run_proof(args.effort, args.only, args.seed)
+    except Exception as exc:
+        _log_failed_fit(type(exc))
+        return 2
+    return 0
+
+
+def run_fit_reference(args: argparse.Namespace) -> int:
+    """Fit one reference kick; the results go to a git-ignored folder. Prints no file name."""
+    import signal
+    import sys
+    from pathlib import Path
+
+    from kicklab.fit import result, run
+    from kicklab.fit.proof import scaled
+    from kicklab.fit.styles import family_of
+
+    try:
+        start = json.loads(Path(args.preset).read_text(encoding="utf-8")) if args.preset else None
+    except (OSError, ValueError):
+        LOG.error("the start preset cannot be read")
+        return 2
+    try:
+        family_of(args.style)
+    except ValueError:
+        LOG.error("unknown style")
+        return 2
+    # A path with spaces and no quotes arrives in pieces.
+    name = sys.stdin.readline().rstrip("\r\n") if args.reference == ["-"] else " ".join(args.reference)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the temporary folders go away
+    try:
+        folder = run.fit_file(
+            Path(name),
+            style=args.style,
+            note=args.note,
+            bpm=args.bpm,
+            start_preset=start,
+            budget=scaled(args.effort),
+            seed=args.seed,
+            workers=args.workers,
+        )
+    except run.UnusableReferenceError:
+        LOG.error("unusable reference: unreadable, silent, not finite, or its channels cancel in mono")
+        return 2
+    except (result.NotPrivateError, LibraryWriteError):
+        LOG.error("the result folder must be private and outside the library")
+        return 2
+    except Exception as exc:
+        _log_failed_fit(type(exc))
+        return 2
+    LOG.info("written to renders/fit/%s", folder.name)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return a process exit code."""
     parser = build_parser()
@@ -253,6 +356,10 @@ def main(argv: list[str] | None = None) -> int:
         from kicklab.analysis_report import run_report
 
         return run_report(plots=not args.no_plots)
+    if args.command == "fit-reference":
+        return run_fit_reference(args)
+    if args.command == "fit-proof":
+        return run_fit_proof(args)
     if args.command == "fetch-external":
         from kicklab.external import run_fetch
 
