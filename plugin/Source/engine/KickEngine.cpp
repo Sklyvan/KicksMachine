@@ -144,6 +144,14 @@ std::size_t KickEngine::collectNotes(const MidiEvent* events, std::size_t numEve
     return count;
 }
 
+bool KickEngine::renderMissed() noexcept {
+    if (!gate_.enter()) return false; // prepare() or release() is at work: the note is gone
+    const bool stored = prepared_ && renders_.renderMissed();
+    if (stored) --cacheMisses_; // the note is started again and hits
+    gate_.leave();
+    return stored;
+}
+
 // ---- Player states: the declick weights and when they change ----
 
 float KickEngine::PlayerState::weight() const noexcept KM_REALTIME {
@@ -201,7 +209,7 @@ float KickEngine::stepValue(ParamId id) const noexcept KM_REALTIME {
 }
 
 float KickEngine::startSource(std::size_t p, const Note& note) noexcept KM_REALTIME {
-    if (!renders_.serving()) return startVoice(p, note);
+    if (!renders_.usable()) return startVoice(p, note);
     // Key, lookup and job all read the same values at the same moment: the ones this note uses.
     keyMemo_.make(effective_, {note.note, note.velocity, sampleRate_, dsp::RenderQuality::Reference, bpm_, curvesHash_},
                   key_);

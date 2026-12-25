@@ -11,6 +11,9 @@
 // In flight: the worker starts no job before the audio thread has taken its last render, so at most one
 // finished render waits outside the cache, however long the callbacks stop. `taken_` counts what
 // beginBlock() took, so every render has to come from renderNext(), also in tests.
+//
+// Offline (P4-CCH-009, D-595): between two calls of the marked code the host's processing thread makes the
+// render of the last miss itself with renderMissed(), and no job is posted. It works without a worker.
 
 #include "dsp/Realtime.h"
 #include "engine/RenderCache.h"
@@ -19,10 +22,12 @@
 #include "engine/RenderJob.h"
 #include "engine/TripleBuffer.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace km::engine {
@@ -42,12 +47,16 @@ public:
 
     // Off the audio thread, while no audio callback runs.
     void start() noexcept;
-    /// Joins the worker and frees every render. No render may still be playing.
+    /// Joins the worker and frees every render, those made offline too. No render may still be playing.
     void stop() noexcept;
 
     // Audio thread.
-    /// A worker serves this engine. The functions below may be called only then.
+    /// A worker serves this engine: beginBlock() may be called only then.
     [[nodiscard]] bool serving() const noexcept KM_REALTIME { return serving_; }
+    /// While set, request() posts nothing and remembers the miss for renderMissed().
+    void setOffline(bool offline) noexcept KM_REALTIME { offline_ = offline; }
+    /// The functions below may be called only while this is true.
+    [[nodiscard]] bool usable() const noexcept KM_REALTIME { return serving_ || offline_; }
     /// Once per block, before the notes: takes finished renders, hands back retired ones.
     void beginBlock() noexcept KM_REALTIME;
     /// The render stored under exactly this key, pinned until endPlay(); nullptr on a miss.
@@ -58,12 +67,19 @@ public:
     bool request(const RenderKey& key, const ParamValues& effective, const RenderRequest& request,
                  std::int64_t frames) noexcept KM_REALTIME;
 
+    // The processing thread of an offline render, outside the marked code: allocates, frees, and waits for
+    // a render the worker is making.
+    /// Makes and files the render the last note missed. False when the last note missed none, or when
+    /// memory runs out.
+    bool renderMissed() noexcept;
+
 private:
     // RenderClient, the worker's side.
     CachedRender* renderNext() noexcept override;
     RenderHandoff& handoff() noexcept override { return handoff_; }
     RenderCache& cache() noexcept override { return cache_; }
     CachedRender* render(const RenderJob& job) noexcept;
+    void freeOversized() noexcept; ///< those that no longer play
 
     RenderExecutor* const executor_;
     bool serving_ = false;
@@ -74,9 +90,16 @@ private:
     // Audio thread.
     RenderKey postedKey_;      ///< of the newest job
     std::uint64_t posted_ = 0; ///< its number, 0: none yet
-    // Worker.
+    bool offline_ = false;
+    bool missed_ = false; ///< the last note found no render, and missedJob_ is what it needs
+    RenderJob missedJob_;
+    /// Offline renders the cache has no room for, each until it has played: at most one per player.
+    std::array<CachedRender*, KickVoice::kNumCores> oversized_{};
+    // Worker, and the processing thread offline: whoever holds the mutex. The marked code never does.
+    std::mutex rendering_;
     std::unique_ptr<ReferenceRenderer> renderer_;
     std::vector<float> samples_;
+    // Worker.
     std::uint64_t started_ = 0;  ///< number of the last job taken
     std::uint64_t finished_ = 0; ///< renders handed over
     // Shared.

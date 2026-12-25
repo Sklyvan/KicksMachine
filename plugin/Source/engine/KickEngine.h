@@ -29,6 +29,10 @@
 // background render under way. reset() is as cheap as a callback and may come from any thread: a VST3
 // host stops processing on its own thread. A block that meets a reset() at work writes silence.
 //
+// Offline (P4-CCH-009, D-595): while setOffline(true) a miss posts no job. The caller, outside the marked
+// code, asks renderMissed() after every note and starts a note again whose render was missing. See
+// PresetLoader::processBlockOffline(), the only caller.
+//
 // Values: the automatable parameters always come from the host array, a published snapshot supplies
 // the internal parameters and the macros. Drawn curves travel in the snapshot, but KickVoice has no
 // input for them yet, so they do not sound. Parameter and tempo changes are heard from the next
@@ -104,6 +108,13 @@ public:
     /// Silence at once, no fade. Values and tempo stay. From any thread: during a block on another
     /// thread, that block ends as it would have and the next one starts silent.
     void reset() noexcept KM_REALTIME;
+
+    /// The processing thread. Belongs to the blocks that follow.
+    void setOffline(bool offline) noexcept KM_REALTIME { renders_.setOffline(offline); }
+    /// The processing thread of an offline render: makes the render the last note-on did not find. True:
+    /// it is stored, start the note again on its sample. Not real-time safe. prepare() and release() wait
+    /// for it as for a callback.
+    bool renderMissed() noexcept;
 
     /// Any thread, any time, also while prepare() or release() run: the plugin asks while it is bypassed.
     [[nodiscard]] bool isIdle() const noexcept KM_REALTIME { return idle_.load(std::memory_order_relaxed); }

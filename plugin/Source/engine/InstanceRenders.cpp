@@ -9,8 +9,10 @@ void InstanceRenders::start() noexcept {
 }
 
 void InstanceRenders::stop() noexcept {
-    if (!serving_) return;
-    executor_->stop(*this);
+    missed_ = false;
+    freeOversized();
+    if (serving_) executor_->stop(*this);
+    else handoff_.releaseAll(cache_); // offline renders without a worker
     serving_ = false;
     // No worker any more: this thread stands in for both sides. A job nobody took belongs to the past.
     (void)jobs_.acquire();
@@ -30,13 +32,23 @@ void InstanceRenders::beginBlock() noexcept KM_REALTIME {
 }
 
 CachedRender* InstanceRenders::play(const RenderKey& key) noexcept KM_REALTIME {
-    CachedRender* const render = cache_.find(key);
+    missed_ = false;
+    CachedRender* render = cache_.find(key);
+    for (std::size_t i = 0; render == nullptr && i < oversized_.size(); ++i)
+        if (oversized_[i] != nullptr && oversized_[i]->key() == key) render = oversized_[i];
     if (render != nullptr) cache_.pin(render);
     return render;
 }
 
 bool InstanceRenders::request(const RenderKey& key, const ParamValues& effective, const RenderRequest& request,
                               std::int64_t frames) noexcept KM_REALTIME {
+    if (offline_) { // of any length: the caller renders it now
+        missed_ = true;
+        missedJob_.key = key;
+        missedJob_.effective = effective;
+        missedJob_.request = request;
+        return false;
+    }
     if (CachedRender::bytesFor(static_cast<std::size_t>(std::max<std::int64_t>(0, frames)), 1) > kMaxEntryBytes)
         return false;
     if (posted_ != 0 && settled_.load(std::memory_order_acquire) != posted_ && key == postedKey_) return false;
@@ -50,6 +62,42 @@ bool InstanceRenders::request(const RenderKey& key, const ParamValues& effective
     return true;
 }
 
+// ---- Offline ----
+
+bool InstanceRenders::renderMissed() noexcept {
+    if (!missed_) return false;
+    missed_ = false;
+    freeOversized();
+    CachedRender* entry = nullptr;
+    {
+        const std::lock_guard lock(rendering_);
+        entry = render(missedJob_);
+    }
+    if (entry == nullptr) return false;
+    RetiredList out;
+    const auto result = cache_.insert(entry, out);
+    if (result == RenderCache::InsertResult::TooLarge || result == RenderCache::InsertResult::NoRoom) {
+        out.popFront(); // the new entry, the only one there
+        // The note that waits for this one holds a player, so at most two others are in use.
+        const auto place = std::find(oversized_.begin(), oversized_.end(), nullptr);
+        if (place == oversized_.end()) {
+            CachedRender::destroy(entry);
+            return false;
+        }
+        *place = entry;
+    }
+    while (CachedRender* evicted = out.popFront()) CachedRender::destroy(evicted);
+    return true;
+}
+
+void InstanceRenders::freeOversized() noexcept {
+    for (CachedRender*& entry : oversized_) {
+        if (entry == nullptr || entry->pins() > 0) continue;
+        CachedRender::destroy(entry);
+        entry = nullptr;
+    }
+}
+
 // ---- Worker ----
 
 CachedRender* InstanceRenders::renderNext() noexcept {
@@ -58,7 +106,11 @@ CachedRender* InstanceRenders::renderNext() noexcept {
     if (!jobs_.acquire()) return nullptr;
     const RenderJob& job = jobs_.readBuffer(); // this thread's own slot until the next acquire()
     started_ = job.number;
-    CachedRender* const entry = render(job);
+    CachedRender* entry = nullptr;
+    {
+        const std::lock_guard lock(rendering_);
+        entry = render(job);
+    }
     if (entry != nullptr) ++finished_;
     else settled_.store(started_, std::memory_order_release); // nothing will arrive: it may be asked for again
     return entry;
