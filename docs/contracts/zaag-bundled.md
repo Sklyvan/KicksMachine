@@ -13,6 +13,7 @@ Decisions D-590 to D-594, D-599 and D-600. Presets, tests and docs only: no engi
 | "lanes without an acting target change no bit" (and its slow twin) | replaces all eight lanes with idle ones and compares with the preset as saved | compares with the preset without its lanes. For a preset without lanes that is the same render |
 | "one revised host value is enough to be named as saved, a moved knob is not" | plants `value - 1.5` and expects that float back from a grid | rounds the planted value to the grid first. The comparisons stay exact |
 | the four bundled row 7 cases (`checkRow7`, `checkRow7Rule`) | take a preset's own lanes off and add the test's | leave out a preset with a lane that acts on a sounding level, however little or late. Such a preset must be named in `kOwnLanes` and is judged by the new case. The six presets without lanes are checked by name, so none of them can leave |
+| "offline: the first note is the reference render" | expects seven entries in the catalogue (six presets and Init) | expects nine. It judges every entry, so it covers the two new ones as well |
 
 No cap, tolerance, golden file or existing list entry changes.
 
