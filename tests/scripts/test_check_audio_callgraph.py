@@ -236,7 +236,11 @@ def copied(tmp_path_factory: pytest.TempPathFactory) -> Path:
     [
         ("plugin/PluginProcessor.cpp", "processBlock", "triggerAsyncUpdate();"),
         ("plugin/PluginProcessor.cpp", "processBlockBypassed", "updateHostDisplay();"),
+        ("plugin/PluginProcessor.cpp", "processBlock", "std::printf(text);"),
+        ("plugin/PluginProcessor.cpp", "processBlock", "std::lock_guard l(mutex_);"),
         ("plugin/PluginProcessor.cpp", "playLive", "triggerAsyncUpdate();"),
+        ("plugin/PluginProcessor.cpp", "playLive", "std::printf(text);"),
+        ("plugin/PluginProcessor.cpp", "playLive", "std::lock_guard lock(mutex_);"),
         ("plugin/PluginProcessor.cpp", "readInput", "std::lock_guard lock(mutex_);"),
         ("engine/KickEngine.cpp", "playBlock", "renders_.start();"),
         ("engine/KickEngine.cpp", "playBlock", "std::lock_guard lock(mutex_);"),
@@ -582,6 +586,19 @@ def test_a_way_offline_without_asking_is_found(
     finally:
         path.write_text(text, encoding="utf-8")
     assert violations(copied) == []
+
+
+@pytest.mark.parametrize("line", ["std::printf(text);", "std::lock_guard l(mutex_);"])
+def test_a_line_behind_the_choice_is_found(copied: Path, line: str) -> None:
+    path = copied / "plugin" / "Source" / "plugin" / "PluginProcessor.cpp"
+    text = path.read_text(encoding="utf-8")
+    choice = "    else playLive(buffer, midi);\n"
+    assert text.count(choice) == 1
+    try:
+        path.write_text(text.replace(choice, f"{choice}    {line}\n"), encoding="utf-8")
+        assert violations(copied)
+    finally:
+        path.write_text(text, encoding="utf-8")
 
 
 def test_what_plays_offline_follows_the_other_rules(copied: Path) -> None:

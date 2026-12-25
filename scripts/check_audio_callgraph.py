@@ -41,7 +41,7 @@ SOURCES = Path("plugin") / "Source"
 GLUE = "plugin"  # and every folder that is not named below
 ENGINE = "engine"  # and dsp/, which follows the same rules
 SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
-ROOTS = ("processBlock", "processBlockBypassed", "reset")
+ROOTS = ("processBlock", "playLive", "processBlockBypassed", "reset")
 
 COMMENT_OR_LITERAL = re.compile(
     r"""//[^\n]*|/\*.*?\*/|R"([^()\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-z])'(?:\\.|[^'\\\n])+'""",
