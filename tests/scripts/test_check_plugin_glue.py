@@ -355,3 +355,37 @@ def test_the_display_refresh_is_no_listener(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert glue.check(root) == []
+
+
+# P4-CCH-009: processBlock() hands the block on, and the rules go with it.
+SPLIT_SOURCE = SOURCE.replace(
+    "    double bpm = 0.0;",
+    """    if (isNonRealtime()) playOffline(buffer, midi);
+    else playLive(buffer, midi);
+}
+
+void P::playLive(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) KM_REALTIME {
+    double bpm = 0.0;""",
+)
+
+
+def test_a_block_that_is_handed_on_passes(tmp_path: Path) -> None:
+    assert SPLIT_SOURCE != SOURCE
+    assert glue.check(plant(tmp_path, source=SPLIT_SOURCE)) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "std::vector<float> v;",
+        "events_.push_back({});",
+        "const auto m = meta.getMessage();",
+        "repaint();",
+        "setLatencySamples(3);",
+    ],
+)
+def test_the_rules_follow_the_block(tmp_path: Path, line: str) -> None:
+    source = SPLIT_SOURCE.replace(
+        "    double bpm = 0.0;", f"    {line}\n    double bpm = 0.0;"
+    )
+    assert glue.check(plant(tmp_path, source=source)), line

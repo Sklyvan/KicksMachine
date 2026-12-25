@@ -1667,6 +1667,88 @@ int runCache() {
     return 0;
 }
 
+// ---- Offline rendering ----
+
+/// The processor as a host that renders to a file drives it (P4-CCH-009 rows 12 and 13). Judges itself.
+int runOffline() {
+    juce::Array<juce::var> list;
+    FixedTempo head;
+    const auto fresh = [&](const Sound& sound, bool offline) {
+        auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setPlayHead(&head);
+        processor->setNonRealtime(offline);
+        prepare(*processor);
+        setSound(*processor, sound);
+        return processor;
+    };
+    const auto same = [](const Values& a, const Values& b) {
+        const std::size_t n = std::min(a.size(), b.size());
+        return n > 0 && std::equal(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(n), b.begin());
+    };
+    const auto require = [](bool right, const std::string& what) {
+        if (!right) throw std::runtime_error("offline: " + what);
+    };
+    std::vector<Expected> expected;
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) expected.push_back(expect({entry.id}));
+    for (const Expected& e : expected) {
+        const std::string& id = e.sound.preset;
+        const int total = static_cast<int>(e.stored.size());
+        for (const int block : {kBlock, 37, 8192}) {
+            const auto processor = fresh(e.sound, true);
+            const int latency = processor->getLatencySamples();
+            require(same(playKick(*processor, total, block), e.stored), "the first note is not the reference render: " + id);
+            require(processor->getLatencySamples() == latency && latency == fresh(e.sound, false)->getLatencySamples(),
+                    "another latency than in real time: " + id);
+        }
+        // A host that says nothing gets the live kick, as without this feature, and asks for the render.
+        const auto live = fresh(e.sound, false);
+        require(same(playKick(*live, total), e.live), "with the flag false the first note is not the live kick: " + id);
+        require(live->engine().jobsPosted() == 1, "with the flag false no render is asked for: " + id);
+
+        // Claimed on a live thread: the right kick, and the block takes as long as the render.
+        const auto claimed = fresh(e.sound, true);
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), 0);
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        claimed->processBlock(buffer, midi);
+        const double ms = juce::Time::getMillisecondCounterHiRes() - start;
+        for (int i = 0; i < kBlock; ++i)
+            require(juce::exactlyEqual(buffer.getSample(0, i), e.stored[static_cast<std::size_t>(i)]), "a wrong first block: " + id);
+        list.add(object({{"id", juce::String(id)}, {"firstBlockMs", ms}}));
+        for (const auto* p : {live.get(), claimed.get()}) const_cast<KicksMachineProcessor*>(p)->setPlayHead(nullptr);
+    }
+
+    // One instance through changes of preset, state, macro, flag and prepareToPlay(). Every note is the
+    // stored kick of its own state, also the first one.
+    juce::Random random(20261225);
+    const auto processor = fresh(expected.front().sound, true);
+    int changes = 0;
+    for (; changes < 60; ++changes) {
+        const Expected& e = expected[static_cast<std::size_t>(random.nextInt(static_cast<int>(expected.size())))];
+        if (random.nextBool()) setSound(*processor, e.sound);
+        else restore(*processor, e.state);
+        if (changes % 7 == 3) prepare(*processor);
+        if (changes % 9 == 5) processor->reset();
+        processor->setNonRealtime(true);
+        const int total = static_cast<int>(e.stored.size());
+        processor->reset();
+        // The first blocks offline, the rest in real time: the kick goes on.
+        const int turn = random.nextBool() ? kBlock * (1 + random.nextInt(20)) : total;
+        Values kick = playKick(*processor, turn);
+        if (turn < total) {
+            processor->setNonRealtime(false);
+            const Values rest = playKick(*processor, total - turn, kBlock, -1);
+            kick.insert(kick.end(), rest.begin(), rest.end());
+        }
+        require(same(kick, e.stored), "after a change a note is not the reference render of its state: " + e.sound.preset);
+    }
+    require(processor->engine().cacheMisses() == 0 && processor->engine().jobsPosted() == 0, "a note went to the queue");
+    processor->setPlayHead(nullptr);
+    std::cout << juce::JSON::toString(object({{"mode", "offline"}, {"presets", list}, {"changes", changes}})) << "\n";
+    return 0;
+}
+
 int runLatency() {
     juce::Array<juce::var> rates;
     for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
@@ -1758,12 +1840,20 @@ int runRtMidi(const juce::String& plant) {
                 midi.addEvent(juce::MidiMessage::pitchWheel(1, b % 16384), last / 2);
                 if (b % 10 == 0) midi.addEvent(juce::MidiMessage::createSysExMessage(sysex.data(), static_cast<int>(sysex.size())), 0);
                 head.bpm = 60.0 + b % 200;
-                processor->setNonRealtime(b / 200 % 2 == 1);
+                // Offline blocks may allocate (P4-CCH-009). They come in between, and only the others are counted.
+                const bool offline = b % 200 >= 192;
+                processor->setNonRealtime(offline);
                 juce::AudioBuffer<float> block(whole.getArrayOfWritePointers(), 2, n);
                 {
+                    const bool bypassed = b % 500 == 499;
+                    if (offline && !bypassed) {
+                        const auto counted = head.calls;
+                        processor->processBlock(block, midi);
+                        head.calls = counted; // what is planted here is not in the scope below
+                    }
                     const km::test::AudioThreadScope scope;
-                    if (b % 500 == 499) processor->processBlockBypassed(block, midi);
-                    else processor->processBlock(block, midi);
+                    if (bypassed) processor->processBlockBypassed(block, midi);
+                    else if (!offline) processor->processBlock(block, midi);
                     if (b % 700 == 699) processor->reset();
                 }
                 const float magnitude = n > 0 ? block.getMagnitude(0, n) : 0.0f;
@@ -1828,6 +1918,7 @@ int main(int argc, char** argv) {
         if (args == juce::StringArray{"--presets"}) return runPresets();
         if (args == juce::StringArray{"--cache"}) return runCache();
         if (args == juce::StringArray{"--latency"}) return runLatency();
+        if (args == juce::StringArray{"--offline"}) return runOffline();
         if (args == juce::StringArray{"--rt-midi"}) return runRtMidi({});
         if (args.size() == 3 && args[0] == "--rt-midi" && args[1] == "--plant" &&
             juce::StringArray{"alloc", "lock", "log"}.contains(args[2]))

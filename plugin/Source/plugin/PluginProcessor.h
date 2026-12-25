@@ -32,9 +32,9 @@ public:
     void releaseResources() override { engine_.release(); }
     void reset() KM_REALTIME override { engine_.reset(); }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
-    /// The audio callbacks are KM_REALTIME: RealtimeSanitizer checks all they call, JUCE's code included
-    /// (P5-PLG-009, D-478).
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
+    /// Asks isNonRealtime() every time and only chooses (P4-CCH-009). playLive() and the other audio callbacks
+    /// are KM_REALTIME: RealtimeSanitizer checks all they call, JUCE's code included (P5-PLG-009, D-478).
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
     /// Silence. The kick in progress is dropped, so none resumes when the bypass ends.
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
@@ -86,6 +86,17 @@ public:
     [[nodiscard]] juce::RangedAudioParameter& hostParameter(std::size_t slot) const { return *hostParameters_[slot]; }
 
 private:
+    /// What a block brings besides its values: the tempo (NaN: none from the host) and how many of events_.
+    struct Input {
+        double bpm = std::numeric_limits<double>::quiet_NaN();
+        std::size_t events = 0;
+    };
+    void playLive(juce::AudioBuffer<float>&, const juce::MidiBuffer&) KM_REALTIME;
+    /// Renders what is missing before it plays, so it allocates and takes its time.
+    void playOffline(juce::AudioBuffer<float>&, const juce::MidiBuffer&);
+    /// Fills values_ and events_. A block call of the loader must follow.
+    Input readInput(const juce::MidiBuffer&) KM_REALTIME;
+    static void copyToAllChannels(juce::AudioBuffer<float>&) KM_REALTIME;
     void writeHostParameters(const float* values, km::engine::SessionController::Write how);
     void handleAsyncUpdate() override {
         if (onPresetChanged) onPresetChanged();

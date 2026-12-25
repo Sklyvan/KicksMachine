@@ -8,6 +8,13 @@
 
 namespace km::engine {
 
+namespace {
+/// As KickEngine::collectNotes() reads it.
+bool isNoteOn(const MidiEvent& e) noexcept KM_REALTIME {
+    return (e.status & 0xF0u) == 0x90u && e.data1 <= 127 && e.data2 > 0 && e.data2 <= 127;
+}
+} // namespace
+
 PresetLoader::PresetLoader(KickEngine& engine) : engine_(engine) {
     const auto list = hostParams();
     hostCount_ = std::min(list.size(), hostIndex_.size());
@@ -23,9 +30,11 @@ bool PresetLoader::load(const EngineSnapshot& snapshot, const float* hostValuesN
     loading_.store(true, std::memory_order_seq_cst);
     const std::uint64_t running = blocks_.load(std::memory_order_seq_cst);
     if (running % 2 == 1) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         while (blocks_.load(std::memory_order_seq_cst) == running) {
-            if (std::chrono::steady_clock::now() > deadline) {
+            const auto now = std::chrono::steady_clock::now();
+            if (offline_.load(std::memory_order_seq_cst)) deadline = now + std::chrono::seconds(1);
+            if (now > deadline) {
                 loading_.store(false, std::memory_order_seq_cst);
                 return false;
             }
@@ -126,7 +135,7 @@ void PresetLoader::processDuringLoad(float* mono, std::size_t numSamples, const 
     std::size_t count = 0;
     for (std::size_t i = 0; i < numEvents && count < notes_.size(); ++i) {
         MidiEvent e = events[i];
-        if ((e.status & 0xF0u) != 0x90u || e.data1 > 127 || e.data2 == 0 || e.data2 > 127) continue;
+        if (!isNoteOn(e)) continue;
         e.offset = static_cast<std::int32_t>(std::clamp<std::int64_t>(e.offset, 0, last));
         std::size_t at = count++;
         for (; at > 0 && notes_[at - 1].offset > e.offset; --at) notes_[at] = notes_[at - 1];
@@ -162,28 +171,80 @@ void PresetLoader::beginBlock() noexcept KM_REALTIME {
     writtenSeen_ = written_.load(std::memory_order_acquire);
 }
 
-void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
-                                const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+void PresetLoader::startBlock() noexcept KM_REALTIME {
     if (!begun_) blocks_.fetch_add(1, std::memory_order_seq_cst); // these values are older: writtenSeen_ stays
+}
+
+void PresetLoader::endBlock() noexcept KM_REALTIME {
+    writtenSeen_ = written_.load(std::memory_order_acquire);
+    begun_ = false;
+    blocks_.fetch_add(1, std::memory_order_seq_cst);
+}
+
+void PresetLoader::play(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                        const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     const bool loading = loading_.load(std::memory_order_seq_cst);
     // An engine that is not prepared (latency 0) takes no snapshot and starts no note.
     if (loading && hostValues != nullptr && engine_.latencySamples() > 0) {
         processDuringLoad(mono, numSamples, hostValues, bpm, events, numEvents);
-    } else {
-        // No load can start in this block, and the snapshot of a finished one is already waiting in the
-        // engine: this call takes both.
-        if (hostValues != nullptr) {
-            if (!loading) {
-                loads_.acquire();
-                if (loads_.readBuffer().newest.generation > held_.generation) hold(loads_.readBuffer().newest);
-            }
-            hostValues = heldHostValues(hostValues);
-        }
-        engine_.processBlock(mono, numSamples, hostValues, bpm, events, numEvents);
+        return;
     }
-    writtenSeen_ = written_.load(std::memory_order_acquire);
-    begun_ = false;
-    blocks_.fetch_add(1, std::memory_order_seq_cst);
+    // No load can start in this block, and the snapshot of a finished one is already waiting in the
+    // engine: this call takes both.
+    if (hostValues != nullptr) {
+        if (!loading) {
+            loads_.acquire();
+            if (loads_.readBuffer().newest.generation > held_.generation) hold(loads_.readBuffer().newest);
+        }
+        hostValues = heldHostValues(hostValues);
+    }
+    engine_.processBlock(mono, numSamples, hostValues, bpm, events, numEvents);
+}
+
+void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                                const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+    startBlock();
+    play(mono, numSamples, hostValues, bpm, events, numEvents);
+    endBlock();
+}
+
+// ---- Offline ----
+
+void PresetLoader::processBlockOffline(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                                       const MidiEvent* events, std::size_t numEvents) noexcept {
+    // A note can miss twice: for the state held, and for the one load that was announced before this block
+    // and arrives meanwhile. Later ones wait. The rest is margin.
+    constexpr int kMaxMisses = 4;
+    offline_.store(true, std::memory_order_seq_cst); // a load that waits for this block has patience
+    startBlock();
+    engine_.setOffline(true);
+    const std::int64_t last = numSamples > 0 ? static_cast<std::int64_t>(numSamples) - 1 : 0;
+    std::size_t pos = 0;
+    for (std::int64_t from = 0; from <= last; ++from) {
+        // The first sample from here on with notes, and the one of them that is heard: the last.
+        const MidiEvent* next = nullptr;
+        std::int64_t at = last + 1;
+        for (std::size_t i = 0; i < numEvents; ++i) {
+            const std::int64_t offset = std::clamp<std::int64_t>(events[i].offset, 0, last);
+            if (!isNoteOn(events[i]) || offset < from || offset > at) continue;
+            at = offset;
+            next = &events[i];
+        }
+        if (next == nullptr) break;
+        MidiEvent note = *next;
+        note.offset = 0;
+        const auto start = static_cast<std::size_t>(at);
+        if (start > pos) play(mono + pos, start - pos, hostValues, bpm, nullptr, 0);
+        pos = start;
+        play(mono + pos, 0, hostValues, bpm, &note, 1);
+        for (int misses = 0; misses < kMaxMisses && engine_.renderMissed(); ++misses)
+            play(mono + pos, 0, hostValues, bpm, &note, 1); // only the last start on a sample is heard
+        from = at;
+    }
+    play(mono + pos, numSamples - pos, hostValues, bpm, nullptr, 0);
+    engine_.setOffline(false);
+    endBlock();
+    offline_.store(false, std::memory_order_seq_cst);
 }
 
 } // namespace km::engine

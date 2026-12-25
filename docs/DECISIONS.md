@@ -3176,3 +3176,27 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Range and octave:** `--play-notes LOWEST HIGHEST` and `--tail-octave` replace the fixed notes 24 to 47 and the tail at the played pitch. The defaults are as before.
 - **Not shown:** other seeds, real kicks, how the results sound, a fit with a lower tail on more than the planted tests.
 - **Revert:** set `ATTACK_WEIGHT` to 0.
+
+## D-595 Offline, a missing render is made between two calls of the real-time code (P4-CCH-009)
+- **Decision:** while the host says it is not in real time, the block is cut at its notes. A note whose render is not stored is rendered on the calling thread, filed, and started again on the same sample. Of several starts on one sample only the last is heard (P5-PLG-002 row 3), which preset loads use already.
+- **So both modes play through the same marked code.** The offline path adds a render before a note, never another way to play one.
+- **Alternatives refused:** waiting for the background thread (on Windows it runs below normal priority, and a busy wait could starve it when all cores are loaded); a second renderer per instance (23 MB more at 192 kHz: the one there is shared under a mutex the marked code never takes); no allocation at all.
+- **Why not without allocation:** the length of a kick is known only when its note comes, and it can start and be rendered in the same block. At 192 kHz a beat-held kick of 44 s is 32 MiB as a stored render and three can sound at once: 97 MiB before any scratch, and one such render needs well over 100 MiB of that. The budget is 64 MB per instance. Memory set aside in `prepare()` could cover short kicks only, would cost every instance that never exports, and the rule would still have to go for the rest.
+- **Renders the cache has no room for** are kept beside it while they play, so no kick length falls back to the live voice. Only running out of memory does, for that one note.
+- **Memory afterwards (review round 1):** the first version kept long renders and the renderer's scratch until `release()`, up to 250 MiB in real time after three 44 s kicks. Now the player that ends such a render passes it to the background thread, which frees it, and a render over the size of a job gives its scratch back at once. While an export renders such kicks, and until they have ended, it does need more than 64 MB: up to 108 MiB for three of 44 s at 192 kHz still sounding when the flag goes false, 11.4 MiB afterwards. Without a background thread they wait for the next offline render or `release()`.
+- **A flag that is wrongly true on a live thread:** right sound, but a block with a new state takes as long as its render.
+
+## D-596 `processBlock` lost its real-time mark; what it does in real time keeps it (P4-CCH-009)
+- **Conflict:** two checks of P5-PLG-009 held `processBlock` real-time safe whatever the host's flag said. BRIEF 9b asks for a synchronous render when it is true.
+- **Decision:** `processBlock` only chooses. `playLive()` has the whole old body and the mark. A test pins the text of `processBlock`, and `check_audio_callgraph.py` refuses every other way to the offline path: twelve planted shortcuts are found.
+- **A third check, of P5-PAR-001 row 2,** read the body of `processBlock` for the values and the loader call. It follows them into the functions `processBlock` hands over to.
+- **`--rt-midi`:** it used to count every block, whatever the flag said. Now it counts the 96 percent with the flag false, and `processBlockBypassed` and `reset()` always; `processBlock` with it true is played but not counted.
+- **What is weaker:** RTSan no longer checks the two lines of `processBlock` itself. The evaluator planted an allocation, a lock and a print before and after the choice: RTSan misses them, the pinned text and the source checks catch all of them. So the test that pins the text must stay.
+- **For the flag true the old promise is gone, on purpose.** The description of P5-PLG-009 ("no locks, allocations ... in the full plugin processBlock") now holds in real time only. Its two acceptance tests still pass. Whether it keeps its flag is for Joan to say.
+
+## D-597 What the second acceptance line of P4-CCH-009 can show
+- "Within equivalence tolerance" has no value: P4-ENG-002 is open and nothing is frozen. No cap was made up.
+- **Shown instead:** with the flag false a note plays the samples of the plugin without this feature, live on a miss and stored on a hit. The distance between the two stays the question of P4-ENG-002. The evaluator read 2.5 to 2.9 dB at 48 kHz for three of the six bundled presets, over the 1.0 dB that any frozen value may have, and 0.65 to 0.80 for the others.
+
+## D-598 A preset load waits for an offline block however long it takes (P4-CCH-009)
+- `PresetLoader::load()` gives up after one second when a block hangs. An offline block can render for longer, and the preset would be lost. That time is no longer counted. A block in real time still has its second.

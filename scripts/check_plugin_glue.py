@@ -69,6 +69,10 @@ RELEASES = re.compile(
     r"\breleaseResources\s*\(\s*\)[^;{}]*\{[^}]*(?:\.|->)\s*release\s*\(\s*\)"
 )
 PROCESS_BLOCK = re.compile(r"\bprocessBlock\s*\(([^;{}()]*)\)[^;{}()]*\{")
+# What processBlock() hands its block to (P4-CCH-009): the same rules, but for the flush of denormals.
+BLOCK_PARTS = re.compile(
+    r"\b(?:playLive|playOffline|readInput|copyToAllChannels)\s*\(([^;{}()]*)\)[^;{}()]*\{"
+)
 PREPARE = re.compile(r"\bprepareToPlay\s*\(([^;{}()]*)\)[^;{}()]*\{")
 GROWS = re.compile(
     r"\bstd::(?:vector|string|deque|list|map|set|unordered_\w+|function)\b"
@@ -191,7 +195,8 @@ def check(root: Path) -> list[str]:
             f"({match.group(0).rstrip('( ')})"
             for match in PAST_THE_LOADER.finditer(code)
         ]
-        for start, _, body in function_bodies(code, AUDIO_CALLBACK):
+        parts = function_bodies(code, BLOCK_PARTS)
+        for start, _, body in function_bodies(code, AUDIO_CALLBACK) + parts:
             for match in UI_CALL.finditer(body):
                 report(
                     start + match.start(),
@@ -212,14 +217,18 @@ def check(root: Path) -> list[str]:
             latency_in_prepare = latency_in_prepare or "setLatencySamples" in body
         velocity_seen = velocity_seen or VELOCITY.search(code) is not None
 
-        for start, parameters, body in function_bodies(code, PROCESS_BLOCK):
-            if "MidiBuffer" not in parameters:
-                continue
-            block_definitions += 1
-            if "setLatencySamples" in body:
-                report(start, "processBlock changes the reported latency")
+        blocks = [
+            found
+            for found in function_bodies(code, PROCESS_BLOCK)
+            if "MidiBuffer" in found[1]
+        ]
+        block_definitions += len(blocks)
+        for start, _, body in blocks:
             if "ScopedNoDenormals" not in body:
                 report(start, "processBlock has no ScopedNoDenormals")
+        for start, _, body in blocks + parts:
+            if "setLatencySamples" in body:
+                report(start, "processBlock changes the reported latency")
             for match in GROWS.finditer(body):
                 report(
                     start + match.start(),

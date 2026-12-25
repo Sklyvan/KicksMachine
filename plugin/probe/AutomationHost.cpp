@@ -4,6 +4,7 @@
 // probe nor RealtimeSanitizer on processBlock() sees them.
 //
 //   km_automation_host PLUGIN.so [BLOCKS]
+//   km_automation_host PLUGIN.so --offline
 //
 // Per case and parameter change: no allocation, no write to a descriptor, no lock another thread holds, and
 // no more locks than JUCE's own three: one per process(), two per change. Exit 1 with a line on stderr
@@ -17,6 +18,7 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivsthostapplication.h"
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
@@ -215,11 +217,103 @@ Counts play(Vst::IAudioProcessor& processor, const std::vector<Vst::ParamID>& id
     return sum;
 }
 
+/// The notes of one block.
+struct Notes final : Vst::IEventList {
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API queryInterface(const TUID, void** object) override {
+        *object = nullptr;
+        return kNoInterface;
+    }
+    int32 PLUGIN_API getEventCount() override { return used; }
+    tresult PLUGIN_API getEvent(int32, Vst::Event& out) override {
+        out = event;
+        return kResultTrue;
+    }
+    tresult PLUGIN_API addEvent(Vst::Event&) override { return kResultFalse; }
+    Vst::Event event{};
+    int32 used = 0;
+};
+
+/// Three seconds from a note at sample 0, as fast as it goes.
+std::vector<float> kick(Vst::IAudioProcessor& processor, int32 mode, int16 pitch) {
+    std::vector<float> heard;
+    float left[kBlock], right[kBlock];
+    float* channels[] = {left, right};
+    Vst::AudioBusBuffers out;
+    out.numChannels = 2;
+    out.channelBuffers32 = channels;
+    Vst::ProcessContext context{};
+    context.sampleRate = 48000.0;
+    context.tempo = 150.0;
+    context.state = Vst::ProcessContext::kTempoValid | Vst::ProcessContext::kPlaying;
+    Notes notes;
+    notes.event.type = Vst::Event::kNoteOnEvent;
+    notes.event.noteOn.pitch = pitch;
+    notes.event.noteOn.velocity = 1.0f;
+    notes.event.noteOn.noteId = -1;
+    Vst::ProcessData data{};
+    data.processMode = mode;
+    data.symbolicSampleSize = Vst::kSample32;
+    data.numSamples = kBlock;
+    data.numOutputs = 1;
+    data.outputs = &out;
+    data.processContext = &context;
+    data.inputEvents = &notes;
+    for (int i = 0; i < 3 * 48000 / kBlock; ++i) {
+        notes.used = i == 0 ? 1 : 0;
+        if (processor.process(data) != kResultOk) give("a block is refused");
+        heard.insert(heard.end(), left, left + kBlock);
+    }
+    return heard;
+}
+
+/// The first note of a state, and the same note once the background render has had its time.
+struct Twice {
+    std::vector<float> first, later;
+};
+Twice twice(Vst::IAudioProcessor& processor, int32 mode, int16 pitch) {
+    Twice t;
+    t.first = kick(processor, mode, pitch);
+    for (int i = 0; i < 20; ++i) { // blocks take the finished render; the kicks have ended
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        t.later = kick(processor, Vst::kRealtime, pitch);
+        if (mode == Vst::kRealtime && t.later != t.first) break;
+    }
+    return t;
+}
+
+/// process() with kOffline (P4-CCH-009 row 12): the first note is the stored kick already.
+int offline(Vst::IComponent& component, Vst::IAudioProcessor& processor) {
+    int failed = 0;
+    const auto check = [&](bool right, const char* what) {
+        std::printf("%s: %s\n", right ? "ok" : "FAILED", what);
+        if (!right) std::fprintf(stderr, "offline: %s\n", what);
+        failed += right ? 0 : 1;
+    };
+    const uint32 latency = processor.getLatencySamples();
+    const Twice live = twice(processor, Vst::kRealtime, 29);
+    check(live.first != live.later, "in real time the first note is live and a later one stored");
+    const Twice flagged = twice(processor, Vst::kOffline, 31); // told in process() only
+    check(flagged.first == flagged.later, "told in process(): the first note is the stored kick");
+    processor.setProcessing(false);
+    component.setActive(false);
+    Vst::ProcessSetup setup{Vst::kOffline, Vst::kSample32, kBlock, 48000.0};
+    if (processor.setupProcessing(setup) != kResultOk) give("no offline processing");
+    component.setActive(true);
+    processor.setProcessing(true);
+    check(kick(processor, Vst::kOffline, 31) == flagged.later, "after setupProcessing(): the first note is the stored kick");
+    check(processor.getLatencySamples() == latency, "the latency does not change");
+    std::fflush(nullptr);
+    return failed == 0 ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) give("usage: km_automation_host PLUGIN.so [BLOCKS]");
-    const int blocks = argc > 2 ? std::atoi(argv[2]) : 400;
+    if (argc < 2) give("usage: km_automation_host PLUGIN.so [BLOCKS | --offline]");
+    const bool rendersOffline = argc > 2 && std::strcmp(argv[2], "--offline") == 0;
+    const int blocks = argc > 2 && !rendersOffline ? std::atoi(argv[2]) : 400;
     if (blocks < 1) give("no blocks to play");
     void* library = dlopen(argv[1], RTLD_NOW);
     if (library == nullptr) give(dlerror());
@@ -255,6 +349,7 @@ int main(int argc, char** argv) {
     component->activateBus(Vst::kEvent, Vst::kInput, 0, true);
     component->setActive(true);
     processor->setProcessing(true);
+    if (rendersOffline) _exit(offline(*component, *processor));
     std::vector<Vst::ParamID> ids;
     for (int32 i = 0; i < controller->getParameterCount(); ++i) {
         Vst::ParameterInfo info;
