@@ -2528,7 +2528,7 @@
         "linux-quality.yml RTSan job green on host-simulator process() calls",
         "Intentional malloc in a test branch triggers the guard (negative test)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P4-CI-002",
@@ -2747,7 +2747,7 @@
         "Reported latency equal in eco, standard and HQ",
         "Impulse alignment test: kick onset at note-on sample plus reported latency within 0 samples"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PLG-004",
@@ -2903,7 +2903,7 @@
         "RTSan on the standalone process with MIDI input passes",
         "grep for repaint and triggerAsyncUpdate in processBlock call graph returns none"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PLG-010",
@@ -2982,7 +2982,7 @@
         "File contains each listed checklist item as a checkbox",
         "File states tests are manual and never block progress"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-EXP-001",
