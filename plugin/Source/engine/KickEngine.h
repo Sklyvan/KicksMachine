@@ -47,6 +47,7 @@
 // Everything else that happens between two samples (a note enters, a fade ends) is counted in samples.
 
 #include "dsp/Realtime.h"
+#include "dsp/StereoWidth.h"
 #include "dsp/TruePeak.h"
 #include "engine/CallbackGate.h"
 #include "engine/InstanceRenders.h"
@@ -208,7 +209,7 @@ private:
     }
     void setState(State s) noexcept KM_REALTIME {
         state_ = s;
-        idle_.store(s == State::Idle, std::memory_order_relaxed);
+        idle_.store(s == State::Idle && width_.isOff(), std::memory_order_relaxed);
     }
     [[nodiscard]] bool anySourceActive() const noexcept KM_REALTIME;
     void readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME;
@@ -235,13 +236,18 @@ private:
     /// Fills notes_ with the block's note-ons in offset order; returns how many.
     std::size_t collectNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples) noexcept KM_REALTIME;
     void startNote(const Note& note) noexcept KM_REALTIME;
-    /// Renders n samples: players, the stage on the sum and the change to idle.
-    void render(float* out, std::size_t n) noexcept KM_REALTIME;
+    /// Renders n samples: players, the stage on the sum, the change to idle and the width.
+    void render(AudioOut out, std::size_t n) noexcept KM_REALTIME;
+    /// The players' sum before the stage on it, in out.left; returns how many samples were not idle.
+    std::size_t renderSum(float* out, std::size_t n) noexcept KM_REALTIME;
 
     KickVoice voice_;
     std::array<Player, kNumPlayers> players_;
     PlayerStates playerStates_{};
     dsp::TruePeakLimiter verification_; ///< stage 2 only, on the sum
+    dsp::StereoWidth width_;    ///< left and right from the sum; fed ahead of the stage on it, whose delay is its lookahead
+    std::array<float, kChunk> early_{};
+    bool stereo_ = false;       ///< this block has two channels
     std::array<float, kChunk> chunk_{}; ///< one player's samples
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
@@ -266,7 +272,7 @@ private:
     double bpm_ = 120.0;
     double sampleRate_ = 48000.0;
     State state_ = State::Idle; ///< set through setState()
-    std::atomic<bool> idle_{true}; ///< state_ == Idle, for isIdle() on any thread
+    std::atomic<bool> idle_{true}; ///< state_ == Idle and no side left, for isIdle() on any thread
     static_assert(std::atomic<bool>::is_always_lock_free);
     std::size_t gridPos_ = 0;  ///< samples since the last note-on, modulo KickVoice::kSubBlock
     std::size_t flushLeft_ = 0; ///< Flushing: samples until both stages hold only zeros

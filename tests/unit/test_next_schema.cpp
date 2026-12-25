@@ -34,7 +34,7 @@ void addNextSchemaParams(std::vector<ParamSpec>& specs) {
         p.max = 2.0f;
         p.def = def;
         p.automatable = automatable;
-        p.since = 3;
+        p.since = 4;
         specs.push_back(p);
     };
     add(8, "next.first", 0.25f, true);

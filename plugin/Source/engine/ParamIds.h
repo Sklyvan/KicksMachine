@@ -146,6 +146,10 @@ inline constexpr std::uint32_t kFxRoute = 1;
 inline constexpr std::uint32_t kFxPosition = 20; ///< schema v2: order inside the route's chain
 inline constexpr std::uint32_t kBusClipDrive = 2;
 inline constexpr std::uint32_t kBusClipCeiling = 3;
+inline constexpr std::uint32_t kWidenerWidth = 2;     ///< Fx::Widener
+inline constexpr std::uint32_t kWidenerLowBypass = 3; ///< Fx::Widener
+inline constexpr std::uint32_t kWidenerFreq = 4;      ///< Fx::Widener, schema v3
+inline constexpr std::uint32_t kMonoBelowFreq = 2;    ///< Fx::MonoBelow
 inline constexpr std::uint32_t kOutDcHz = 3; ///< Fx::Output: DC blocker cutoff (5 to 10 Hz)
 
 } // namespace pid

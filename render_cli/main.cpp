@@ -26,6 +26,8 @@
 //   then the entries render in order with one reused renderer; a failed entry is reported as
 //   "entries[i]: reason" and the others still render (exit 1). Last stdout line:
 //   "render_cli: batch rendered K of N".
+// --stereo ("stereo": true in a batch) writes two channels, the kick with its width as the plugin plays it
+// (docs/contracts/stereo-width.md). Without it the file is the mono kick, whatever the preset's width is.
 // --dsp-version prints KM_DSP_VERSION of this build and exits (P1-ENG-011, docs/DSP_VERSION.md).
 // Exit codes: 0 done, 1 runtime failure (unreadable preset, cannot write), 2 usage or invalid input.
 
@@ -35,6 +37,7 @@
 #include "engine/Preset.h"
 #include "engine/ReferenceRenderer.h"
 #include "engine/RenderKey.h"
+#include "engine/StereoSettings.h"
 #include "engine/WavWriter.h"
 
 #include <algorithm>
@@ -179,7 +182,7 @@ void usage() {
     std::fprintf(stderr,
                  "usage: render_cli [--preset file.json | --voice] --note F#1 [--bpm 150] [--velocity 127]\n"
                  "                  [--seconds 2] [--sr 48000] [--quality reference|live|livehq|eco] [--ceiling -0.1]\n"
-                 "                  --out file.wav\n"
+                 "                  [--stereo] --out file.wav\n"
                  "       (reference: --seconds defaults to the kick's own length, --ceiling is in dBTP)\n"
                  "       ranges: --bpm 20 to 999, --velocity 1 to 127, --sr 44100 to 384000, --seconds over 0 to 600,\n"
                  "               --ceiling -12 to 0, --note 0 to 127 or C-1 to G9; at most 2^27 samples\n"
@@ -541,12 +544,12 @@ private:
 
 /// Writes the WAV to <out>.part and renames it over <out>. "" or the reason it failed; on failure
 /// <out> is untouched and no .part is left.
-std::string writeAtomically(const fs::path& out, const std::vector<float>& samples, int sr) {
+std::string writeAtomically(const fs::path& out, const std::vector<float>& samples, int channels, int sr) {
     std::error_code ec;
     if (fs::is_directory(out, ec)) return show(out) + " is a directory";
     const fs::path part = stagingPath(out);
     if (fs::is_directory(part, ec)) return show(part) + " is a directory";
-    if (!km::engine::writeWavFloat(part, samples, 1, sr)) {
+    if (!km::engine::writeWavFloat(part, samples, channels, sr)) {
         fs::remove(part, ec);
         return "cannot write " + show(part);
     }
@@ -572,7 +575,10 @@ struct Job {
     double seconds = 2.0;
     bool secondsGiven = false;
     double ceilingDb = km::dsp::TruePeakLimiter::kDefaultCeilingDb;
+    bool stereo = false;
     fs::path out;
+
+    [[nodiscard]] int channels() const { return stereo ? 2 : 1; }
 };
 
 bool reference(const Job& j) { return j.voiceMode && j.quality == km::dsp::RenderQuality::Reference; }
@@ -586,6 +592,14 @@ std::string lengthRefusal(const Job& j) {
     return {};
 }
 
+/// Left and right of the mono kick in `buf`, interleaved. The lookahead is that of the engine.
+void widen(const Job& j, const km::engine::ParamValues& effective, std::vector<float>& buf) {
+    km::dsp::TruePeakLimiter limiter;
+    limiter.prepare(j.sr, 512);
+    buf = km::engine::widened(buf, effective, j.sr, limiter.verificationLatencySamples(),
+                              static_cast<float>(std::pow(10.0, j.ceilingDb / 20.0)));
+}
+
 /// Renders one job into `buf`. Returns "" or the runtime reason (exit 1).
 std::string renderJob(const Job& j, km::engine::ReferenceRenderer& renderer, std::vector<float>& buf, const std::string& warnPrefix) {
     buf.clear();
@@ -595,6 +609,7 @@ std::string renderJob(const Job& j, km::engine::ReferenceRenderer& renderer, std
         kick.prepare(j.sr, 512);
         kick.noteOn(j.note);
         kick.process(buf.data(), buf.size());
+        if (j.stereo) widen(j, {}, buf);
         return {};
     }
     km::engine::Preset preset;
@@ -615,6 +630,7 @@ std::string renderJob(const Job& j, km::engine::ReferenceRenderer& renderer, std
         // An explicit --seconds pads with zeros or truncates, as before.
         if (j.secondsGiven) buf.resize(static_cast<std::size_t>(j.seconds * j.sr), 0.0f);
         if (buf.size() > kMaxSamples) return "the kick is longer than 2^27 samples";
+        if (j.stereo) widen(j, effective, buf);
         return {};
     }
     auto voice = std::make_unique<km::engine::KickVoice>();
@@ -623,6 +639,7 @@ std::string renderJob(const Job& j, km::engine::ReferenceRenderer& renderer, std
     voice->setTempo(j.bpm);
     voice->noteOn(j.note, j.velocity);
     voice->process(buf.data(), buf.size());
+    if (j.stereo) widen(j, effective, buf);
     return {};
 }
 
@@ -636,7 +653,7 @@ bool writeText(const std::string& path, const std::string& text) {
 // --------------------------------------------------------------------------------------- batch
 
 bool isOption(const std::string& k) {
-    return k == "bpm" || k == "velocity" || k == "quality" || k == "sample_rate" || k == "ceiling_db" || k == "seconds";
+    return k == "bpm" || k == "velocity" || k == "quality" || k == "sample_rate" || k == "ceiling_db" || k == "seconds" || k == "stereo";
 }
 
 /// Applies one optional key of a batch entry or of "defaults" to `j`; "" or the reason it is invalid.
@@ -645,6 +662,11 @@ std::string applyOption(Job& j, const std::string& key, const json::Value& v) {
         const auto q = v.isString() ? parseQuality(v.asString()) : std::nullopt;
         if (!q) return "\"quality\" must be reference, live, livehq or eco";
         j.quality = *q;
+        return {};
+    }
+    if (key == "stereo") {
+        if (!v.isBool()) return "\"stereo\" must be true or false";
+        j.stereo = v.asBool();
         return {};
     }
     if (!v.isNumber()) return "\"" + key + "\" must be a number";
@@ -788,7 +810,7 @@ int runBatch(const fs::path& listPath) {
     for (std::size_t i = 0; i < jobs.size(); ++i) {
         const std::string at = "entries[" + std::to_string(i) + "]: ";
         std::string err = renderJob(jobs[i], renderer, buf, show(jobs[i].preset) + ": ");
-        if (err.empty()) err = writeAtomically(jobs[i].out, buf, jobs[i].sr);
+        if (err.empty()) err = writeAtomically(jobs[i].out, buf, jobs[i].channels(), jobs[i].sr);
         if (err.empty()) ++rendered;
         else std::fprintf(stderr, "render_cli: %s%s\n", at.c_str(), err.c_str());
     }
@@ -820,7 +842,7 @@ static int runMain(int argc, char** argv) {
         const bool takesValue = a == "--out" || a == "--note" || a == "--seconds" || a == "--ceiling" || a == "--sr" || a == "--bpm" ||
                                 a == "--velocity" || a == "--preset" || a == "--param-schema" || a == "--param-attrs" ||
                                 a == "--attrs-since" || a == "--quality" || a == "--batch";
-        if (!takesValue && a != "--voice") return refuse("unknown argument '" + std::string(a) + "'");
+        if (!takesValue && a != "--voice" && a != "--stereo") return refuse("unknown argument '" + std::string(a) + "'");
         if (takesValue && i + 1 >= argc) return refuse(std::string(a) + " needs a value");
         const std::string_view v = takesValue ? std::string_view(argv[++i]) : std::string_view{};
         const std::string bad = std::string(a) + " '" + std::string(v) + "' is not valid";
@@ -866,6 +888,9 @@ static int runMain(int argc, char** argv) {
             ++renderFlags;
         } else if (a == "--voice") {
             job.voiceMode = true;
+            ++renderFlags;
+        } else if (a == "--stereo") {
+            job.stereo = true;
             ++renderFlags;
         } else if (a == "--param-schema") {
             schemaPath = std::string(v);
@@ -927,7 +952,7 @@ static int runMain(int argc, char** argv) {
     km::engine::ReferenceRenderer renderer;
     std::vector<float> buf;
     std::string err = renderJob(job, renderer, buf, "");
-    if (err.empty()) err = writeAtomically(job.out, buf, job.sr);
+    if (err.empty()) err = writeAtomically(job.out, buf, job.channels(), job.sr);
     if (!err.empty()) {
         std::fprintf(stderr, "render_cli: %s\n", err.c_str());
         return kRuntime;

@@ -10,6 +10,7 @@
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
 #include "engine/Session.h"
+#include "engine/StereoSettings.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -138,6 +139,12 @@ std::pair<double, double> sumError(const Pair& s, const std::vector<float>& mono
     return {error, side};
 }
 
+std::vector<float> sideOf(const Pair& s) {
+    std::vector<float> x(s.left.size());
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = 0.5f * (s.left[i] - s.right[i]);
+    return x;
+}
+
 const std::vector<Midi> kRoll{noteOn(0, 29), noteOn(4000, 33), noteOn(5000, 36), noteOn(5100, 29), noteOn(9000, 31), noteOn(20000, 29)};
 
 float largestStep(const std::vector<float>& x, std::size_t from, std::size_t to) {
@@ -227,14 +234,10 @@ TEST_CASE("width: left and right stay under the ceiling, live and stored", "[p3-
 }
 TEST_CASE("width: the ceiling on every note, 44.1 kHz", "[p3-dsp-019][width][engine][slow]") { checkCeiling(44100.0, 480, 1); }
 TEST_CASE("width: the ceiling on every note, 48 kHz", "[p3-dsp-019][width][engine][slow]") { checkCeiling(48000.0, 4096, 1); }
-TEST_CASE("width: the ceiling, 88.2 and 96 kHz", "[p3-dsp-019][width][engine][slow]") {
-    checkCeiling(88200.0, 64, 5);
-    checkCeiling(96000.0, 1, 11);
-}
-TEST_CASE("width: the ceiling, 176.4 and 192 kHz", "[p3-dsp-019][width][engine][slow]") {
-    checkCeiling(176400.0, 480, 11);
-    checkCeiling(192000.0, 64, 11);
-}
+TEST_CASE("width: the ceiling on every note, 88.2 kHz", "[p3-dsp-019][width][engine][slow]") { checkCeiling(88200.0, 64, 1); }
+TEST_CASE("width: the ceiling on every note, 96 kHz", "[p3-dsp-019][width][engine][slow]") { checkCeiling(96000.0, 1, 1); }
+TEST_CASE("width: the ceiling on every note, 176.4 kHz", "[p3-dsp-019][width][engine][slow]") { checkCeiling(176400.0, 480, 1); }
+TEST_CASE("width: the ceiling on every note, 192 kHz", "[p3-dsp-019][width][engine][slow]") { checkCeiling(192000.0, 64, 1); }
 
 TEST_CASE("width: every cut of the stream gives the same bits", "[p3-dsp-019][width][engine]") {
     const Wide::Changes changes{{4500, [](Wide& w) { w.set("widener.width", 1.2f); }}, {8000, [](Wide& w) { w.set("widener.freq", 9000.0f); }}};
@@ -270,6 +273,27 @@ TEST_CASE("width: a kick after silence does not depend on the past", "[p3-dsp-01
     CHECK(same(a.right, b.right));
 }
 
+TEST_CASE("width: the side of a roll is that of its mono sum", "[p3-dsp-019][width][engine]") {
+    // No note starts the stage again while another sounds. Quiet, so that nothing is turned down.
+    for (const char* id : {"zaag_01", "euphoric_01", "uptempo_01"}) {
+        CAPTURE(id);
+        Preset p = wide(entry(id), 1.8f, 900.0f, 50.0f);
+        put(p, "master.gain", -30.0f);
+        const auto a = std::make_unique<Wide>(), b = std::make_unique<Wide>();
+        a->load(p);
+        b->load(p);
+        const auto s = a->play(40000, kRoll);
+        const auto both = widened(b->play(40000, kRoll, 256, true).left, a->engine->effectiveValues(), 48000.0, 39, 0.9885f);
+        float worst = 0.0f, side = 0.0f;
+        for (std::size_t i = 0; i < s.left.size(); ++i) {
+            worst = std::max({worst, std::abs(s.left[i] - both[2 * i]), std::abs(s.right[i] - both[2 * i + 1])});
+            side = std::max(side, 0.5f * std::abs(s.left[i] - s.right[i]));
+        }
+        CHECK(side > 0.001f);
+        CHECK(worst <= 1e-7f);
+    }
+}
+
 TEST_CASE("width: a sounding kick keeps its width until the next note", "[p3-dsp-019][width][engine]") {
     const auto a = std::make_unique<Wide>(), b = std::make_unique<Wide>();
     a->load(wide(entry("zaag_01"), 1.6f));
@@ -296,7 +320,8 @@ TEST_CASE("width: automation across 1 during a roll makes no click", "[p3-dsp-01
     for (int i = 1; i < 12; ++i) {
         const auto from = static_cast<std::size_t>(3000 * i), to = from + 400;
         INFO("note " << i);
-        CHECK(largestStep(moved.left, from, to) <= 1.05f * std::max(largestStep(still.left, from, to), largestStep(still.right, from, to)));
+        // The mid is the same in both, so a click could only be in the side.
+        CHECK(largestStep(sideOf(moved), from, to) <= 1.05f * largestStep(sideOf(still), from, to));
     }
     CHECK(moved.left != still.left);
 }
@@ -355,6 +380,25 @@ TEST_CASE("width: the frequency is a parameter of schema 3, the others stay as t
     }
     CHECK(reg.find("widener.enabled")->def == 0.0f); // so every older preset and project stays mono
     CHECK(reg.find("widener.width")->def == 1.0f);
+}
+
+TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][width][engine][schema]") {
+    for (const auto& b : bundledPresets()) {
+        CAPTURE(std::string(b.id));
+        std::string old(b.json);
+        for (const auto& [now, then] : std::vector<std::pair<std::string, std::string>>{{"\"schema_version\": 3", "\"schema_version\": 2"},
+                                                                                        {"    \"widener.freq\": 4000,\n", ""}}) {
+            REQUIRE(old.find(now) != std::string::npos);
+            old.replace(old.find(now), now.size(), then);
+        }
+        Preset was, is;
+        const auto loaded = loadPreset(old, was);
+        REQUIRE(loaded.ok);
+        CHECK(loaded.warnings.empty());
+        REQUIRE(loadPreset(b.json, is).ok);
+        CHECK(was.values == is.values);
+        CHECK(stereoSettings(was.values).width == 1.0f); // mono
+    }
 }
 
 TEST_CASE("width: a stored and an offline kick get the same side", "[p3-dsp-019][width][engine]") {

@@ -78,7 +78,7 @@ struct SideResponse {
     std::vector<float> h;
     double sr;
     SideResponse(double rate, const Settings& s) : sr(rate) {
-        std::vector<float> x(static_cast<std::size_t>(0.25 * rate), 0.0f);
+        std::vector<float> x(static_cast<std::size_t>(rate), 0.0f); // the lowest edge rings for long
         x[0] = 0.01f;
         h = run(x, rate, s).side();
         for (float& v : h) v *= 100.0f;
@@ -99,10 +99,15 @@ double truePeak(const std::vector<float>& x, double sr) {
     return m.peakDb();
 }
 
-/// Loud, clipped, with a hard attack: the mid touches the ceiling for much of its length.
+/// Loud, clipped, with a hard attack: the mid touches the ceiling for much of its length. Limited as in the engine,
+/// so the mid itself is never over it.
 std::vector<float> clippedKick(double sr, double seconds, float drive) {
     auto x = syntheticKickFixture(sr, seconds);
-    for (float& v : x) v = 0.94f * std::tanh(drive * v); // 0.94: its 4x peaks stay under the ceiling
+    for (float& v : x) v = std::tanh(drive * v);
+    const auto limiter = std::make_unique<km::dsp::TruePeakLimiter>();
+    limiter->setCeilingDb(-0.1);
+    limiter->prepare(sr, 512);
+    limiter->process(x.data(), x.size());
     return x;
 }
 
@@ -174,8 +179,8 @@ TEST_CASE("width: both reference groups are in reach", "[p3-dsp-019][width]") {
         std::array<double, 7> db;
         Settings s;
     };
-    for (const Group& g : {Group{{-30, -25, -18, -14, -9, -3, 0}, {1.63f, 9000.0f, 50.0f}},
-                           Group{{-11, -8, -3, 0, 3, 3, 3}, {1.79f, 1700.0f, 50.0f}}}) {
+    for (const Group& g : {Group{{-30, -25, -18, -14, -9, -3, 0}, {1.48f, 8400.0f, 50.0f}},
+                           Group{{-11, -8, -3, 0, 3, 3, 3}, {1.65f, 1400.0f, 50.0f}}}) {
         const SideResponse r(48000.0, g.s);
         for (std::size_t i = 0; i < kOctaves.size(); ++i) {
             double sum = 0.0;
@@ -197,6 +202,7 @@ TEST_CASE("width: left and right stay under the ceiling", "[p3-dsp-019][width]")
                 for (const float fc : {500.0f, 4000.0f}) {
                     const auto o = run(clippedKick(sr, 0.3, drive), sr, {w, fc, 100.0f});
                     const double peak = std::max(truePeak(o.left, sr), truePeak(o.right, sr));
+                    REQUIRE(truePeak(o.mid, sr) <= -0.1);
                     INFO(sr << " Hz, drive " << drive << ", width " << w << ", corner " << fc << ": " << peak << " dBTP");
                     CHECK(peak <= -0.1);
                     worst = std::max(worst, peak);
@@ -223,21 +229,36 @@ TEST_CASE("width: a hostile mid is held as well", "[p3-dsp-019][width]") {
 }
 
 TEST_CASE("width: the side is turned down smoothly", "[p3-dsp-019][width]") {
-    // A quiet high tone in the mid and one short full-scale burst: outside the burst's surroundings the side is the
-    // undisturbed one, and nowhere does its envelope jump.
+    // A quiet high tone in the mid and one short full-scale burst. The side nobody turned down is that of the same
+    // signal at a hundredth of the level: the quotient of the two is the gain, sample by sample.
     constexpr double sr = 48000.0;
-    std::vector<float> tone = sine(9000.0, sr, 24000, 0.2);
-    std::vector<float> x = tone;
+    std::vector<float> x = sine(9000.0, sr, 24000, 0.2);
     for (std::size_t i = 12000; i < 12040; ++i) x[i] += 0.7f * std::sin(static_cast<float>(std::numbers::pi) * static_cast<float>(i - 12000) / 40.0f);
+    std::vector<float> quiet = x;
+    for (float& v : quiet) v *= 0.01f;
     const Settings s{1.5f, 500.0f, 100.0f};
-    const auto o = run(x, sr, s), calm = run(tone, sr, s);
-    REQUIRE(o.factor < 0.999);
+    const auto o = run(x, sr, s), calm = run(quiet, sr, s);
+    REQUIRE(o.factor < 0.9);
+    REQUIRE(calm.factor == 1.0);
     const auto a = o.side(), b = calm.side();
-    for (std::size_t i = 0; i < a.size(); ++i)
-        if (i < 11900 || i > 13500) CHECK(std::abs(a[i] - b[i]) <= 1e-4f);
-    // The tone's own largest step, plus what a gain that needs at least 8 samples for its way can add.
-    const float amplitude = peakAbs(b);
-    CHECK(largestStep(a, 11900, 13500) <= largestStep(b, 11900, 13500) + amplitude / 8.0f + 0.05f);
+    float away = 0.0f, steepest = 0.0f, last = 1.0f;
+    std::size_t lastAt = 0, reduced = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const float full = 100.0f * b[i];
+        if (i < 11950 || i > 12250) away = std::max(away, std::abs(a[i] - full));
+        if (std::abs(full) < 0.05f) continue; // no quotient near a zero of the tone
+        const float gain = a[i] / full;
+        CHECK(gain >= -0.001f);
+        CHECK(gain <= 1.001f);
+        steepest = std::max(steepest, std::abs(gain - last) / static_cast<float>(i - lastAt));
+        reduced += gain < 0.9f ? 1u : 0u;
+        last = gain;
+        lastAt = i;
+    }
+    INFO("steepest gain " << steepest << " a sample, away from the burst " << away);
+    CHECK(reduced > 10);
+    CHECK(away <= 1e-5f);
+    CHECK(steepest <= 1.0f / 8.0f);
 }
 
 TEST_CASE("width: any cut of the stream gives the same bits", "[p3-dsp-019][width]") {

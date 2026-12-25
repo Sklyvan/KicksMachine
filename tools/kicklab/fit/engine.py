@@ -71,17 +71,20 @@ class Engine:
         """Delete the temporary folder."""
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def render(self, batch: list[dict], macros: list[list] | None = None) -> list[np.ndarray]:
-        """Mono renders, in order; an entry the engine refuses comes back empty.
+    def render(
+        self, batch: list[dict], macros: list[list] | None = None, stereo: bool = False
+    ) -> list[np.ndarray]:
+        """Renders, mono unless ``stereo``, in order; an entry the engine refuses comes back empty.
 
         ``macros``: per entry, for existing presets. Without them the document says so itself: a file
         with no ``macros`` key gets the template of its style, which overwrites parameters.
+        ``stereo``: frames by two channels, left and right with the width of the parameters.
         """
         entries = []
         for i, values in enumerate(batch):
             doc = {
                 "format": "kicksmachine.preset",
-                "schema_version": 2,
+                "schema_version": 3,
                 "metadata": {"name": "Fit", "style": "raw", "family": "rawstyle", "verified": False},
                 "macros": macros[i] if macros else [],
                 "params": values,
@@ -93,7 +96,7 @@ class Engine:
         batch_doc = {
             "format": "kicksmachine.render_batch",
             "version": 1,
-            "defaults": self._defaults,
+            "defaults": {**self._defaults, "stereo": True} if stereo else self._defaults,
             "entries": entries,
         }
         (self._tmp / "list.json").write_text(json.dumps(batch_doc), encoding="utf-8")

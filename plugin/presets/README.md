@@ -103,3 +103,27 @@ of the macro mapping itself). From the cache they cost what every kick costs, 4.
 same tests as the other presets.
 
 The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
+
+## Stereo width (D-606 to D-610)
+All presets here are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
+plus right is still the mono kick.
+
+| Parameter | Does |
+|---|---|
+| `widener.width` | side against mid in the highs: 1 is mono, 1.5 is 0 dB, 2 is +6 dB |
+| `widener.freq` | where the width begins: the side falls 6 dB per octave below it |
+| `widener.lowBypass`, `monoBelow.freq` | the side is gone below the higher of the two |
+
+**A wide preset is quieter.** Left and right stay under -0.1 dBTP because only the side is turned down where a peak
+needs it, never the mono kick. A kick that already stands at the ceiling has no room for a side, so most of the width
+goes until `master.gain` comes down, and the mono sum is quieter by exactly that. Side lost at 4 kHz over the first
+0.5 s in dB, note 33:
+
+| `master.gain` lowered by | 0 | 2 | 4 | 6 dB |
+|---|---|---|---|---|
+| narrow (width 1.48, freq 8400) | 0 to 5.4 | 0 to 2.9 | 0 to 0.5 | none |
+| wide (width 1.65, freq 1400) | 0.4 to 16.5 | 0 to 11.7 | 0 to 5.8 | 0 to 2.1 |
+
+These are the lowest and highest of the eight presets here. `gabber_01` has hardly any highs and needs nothing;
+`raw_01` and `euphoric_01` need the most. Rule: lower `master.gain` by 3 to 4 dB for a narrow kick and by about 6 dB
+for a wide one, then check with `render_cli --stereo`.

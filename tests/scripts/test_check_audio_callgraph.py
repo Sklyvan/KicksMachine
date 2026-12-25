@@ -538,8 +538,8 @@ def test_process_block_only_chooses_between_live_and_offline() -> None:
         ),
         (
             "plugin/PluginProcessor.cpp",
-            "loader_.processBlock(buffer",
-            "loader_.processBlockOffline(buffer",
+            "loader_.processBlock(outputOf(buffer",
+            "loader_.processBlockOffline(outputOf(buffer",
         ),
         (
             "plugin/PluginProcessor.cpp",

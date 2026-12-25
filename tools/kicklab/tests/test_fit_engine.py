@@ -101,3 +101,18 @@ def test_every_lane_of_the_zaag_constructions_is_heard() -> None:
             for n, other in enumerate(renders[2:], 1):
                 size = min(len(other), len(renders[0]))
                 assert np.max(np.abs(other[:size] - renders[0][:size])) > 1e-3, (c.name, n)
+
+
+def test_a_stereo_render_has_the_width_and_the_mono_kick() -> None:
+    kick = {"master.gain": -20.0, "tail.waveform": "saw"}
+    wide = {**kick, "widener.enabled": True, "widener.width": 1.6}
+    dark = {**wide, "widener.freq": 16000.0}
+    with engine.Engine(note=33) as eng:
+        mono = eng.render([wide])[0]
+        off, on, high = eng.render([kick, wide, dark], stereo=True)
+    assert mono.ndim == 1
+    assert off.shape == on.shape == (len(mono), 2)
+    np.testing.assert_array_equal(off[:, 0], off[:, 1])
+    np.testing.assert_allclose(on.mean(axis=1), mono, atol=2e-6)
+    side, less = (np.sqrt(np.mean((x[:, 0] - x[:, 1]) ** 2)) for x in (on, high))
+    assert side > 1.5 * less > 0

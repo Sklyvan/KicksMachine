@@ -1,6 +1,10 @@
 # Progress
 
 ## Now
+- **Stereo width (part of P3-DSP-019, D-606 to D-610, contract `stereo-width.md`, branch feat/stereo-width); `passes` untouched, the transient shaper of that feature is open:** a side signal made after the cache; the mono sum is the kick of before. Off in every preset, and off is bit-identical.
+  - New parameter `widener.freq`, schema v3, 209 host parameters. Old presets and projects load as before.
+  - Left and right stay under -0.1 dBTP by turning down the side only, so a wide preset has to be quieter, about 3 to 4 dB for a narrow and 6 dB for a wide kick.
+  - 4.4 us per 128 samples on a cloud VM against a budget of 4 us on the reference machine, where it is not measured. Not heard by anybody yet.
 - **Two new presets, Zaag 02 and Zaag 03 (D-590 to D-594, D-599, D-600, contract `zaag-bundled.md`, branch feat/zaag-bundled), evaluated on Linux; `passes` untouched:** after listening rounds, `"verified": false` until heard in the plugin. Four macros each; Hollow, Drive and Growl went because of the live DC and are planned to return with a DC correction after the live bus clipper (D-600). They break five authoring rules; the exception and its price are in `plugin/presets/README.md`.
   - Bad and open (BLOCKERS): aliasing from two clippers in a row, live cost about 1.7 times the budget, live DC over the limit as saved at some sample rates (D-599; Joan said yes for 44.1, 88.2 and 96 kHz) and under the macros (worst found 8.1 times, a test holds the positions it checks to 9.0, D-600).
   - New tests: presets with their own lanes are judged as saved over notes 24 to 47, and a Zaag preset has to keep its attack over the play range.

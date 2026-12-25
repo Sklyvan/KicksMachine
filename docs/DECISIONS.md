@@ -3236,3 +3236,31 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **It is a search, not a proof.** Another position can read more. The evaluator's own search (47,548 renders) found nothing over 8.14.
 - **After a change of a macro range the search has to be repeated.** The tests check a sample: with the first ranges of A two of the three slow cases tried still passed.
 - **Test:** a cap of 9.0 times. Fast: the corners at 48 kHz on every third note, and a control: the first ranges go over the cap. Slow, per preset at 44.1, 48, 88.2 and 96 kHz: corners and 24 positions in between on every note, Length in 40 steps on five notes, and the worst position found.
+
+## D-606 Stereo width is a stage after the cache, with one new parameter (schema v3)
+- **Decision:** the render stays mono. `StereoWidth` in `KickEngine` makes a side signal from the sum of the players, for live and stored kicks alike. Contract `stereo-width.md`; the lead session confirmed the choices under D-606 to D-608 on 25 December.
+- **How:** side = gain x low bypass (first-order high-pass (five allpasses (mid))), left = mid + side, right = mid - side. So the mono sum is the kick of before.
+- **`widener.freq` is new** (500 to 16000 Hz, default 4000), appended, schema v3. Without it the slope of the width over frequency, in which the two groups of reference kicks differ most, could not be set. Fitted on noise, the worst octave is 1.2 and 1.3 dB off for the two groups.
+- **Width at most 1 is off.** It is the default, so every old preset and saved project stays mono, bit for bit. Below 1 there is nothing to narrow in a mono kick.
+- **All presets change by two lines** (version 3 and `widener.freq`), because a test wants the files exactly as the engine saves them. Host parameters: 209 of at most 256.
+- **`KM_DSP_VERSION` stays 8:** no render changes. The schema version is in the render key, so keys differ from those of an older build; the cache lives in memory only.
+
+## D-607 Peaks: only the side is turned down
+- **Decision:** left and right are held by reducing the side, looking ahead by the 39 samples (48 kHz) the verification stage already waits. Latency is unchanged. Headroom comes from `master.gain`, so a wide preset is quieter: figures in `plugin/presets/README.md`.
+- **Why not a limiter on left and right:** measured offline, it takes up to 6.6 dB off the first 20 ms, and the mono sum is no longer the kick.
+- **Result:** worst true peak -0.129 dBTP over all presets on notes 24 to 47, width 2, corner 500 Hz, live and stored, 44.1 to 192 kHz, one block size per rate. If the mono kick itself is over the ceiling, left and right go no higher than it does.
+- **It is tested, not proven.** Another input can read more.
+- **Cost of the smooth gain:** it makes products in the side. For `gabber_01`, wide, which has nearly nothing above 6 kHz, they stand at -87 and -99 dBFS per band.
+
+## D-608 Width parameters are not in the render key
+- **Decision:** `widener.*` and `monoBelow.*` leave the key. The stage is after the cache, and a moved knob must not render anything new.
+- The exact list of keyed parameters in `test_cache_key.cpp` loses those five entries. Control: a parameter that is heard in the render still changes the key.
+
+## D-609 One filter state for all notes
+- **Decision:** the stage has one state on the sum of the players and not one per voice. It is linear while its settings stand, so overlapping, stolen and retriggered notes each keep their own side.
+- **Settings count from the next note-on.** From silence they are set at once and the stage starts from zero, so a kick after silence never depends on the past. Over a sounding kick gain and corner move along the fade of the new note, and so does the old kick's tail.
+- **Correlation of side and mid** above 1 kHz is -0.11 to 0.16 for the presets. The references are under 0.1. Printed, no cap (lead session).
+
+## D-610 render_cli and kicklab write the stereo result
+- **Decision:** `render_cli --stereo` (also per batch entry) and `Engine.render(..., stereo=True)` run the stage of the plugin. Without it the files are mono as before.
+- The loss of the fitter still hears mono. A Width macro and presets with width come later.

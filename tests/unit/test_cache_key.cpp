@@ -314,10 +314,8 @@ std::set<std::string> expectedInert() {
     add("mb",
         {".enabled", ".route", ".position", ".depth", ".upward", ".downward", ".time", ".lowX", ".highX", ".outGain"});
     add("transient", {".enabled", ".route", ".position", ".attack", ".sustain"});
-    // Contract row 8, not in NOTE P6. Not in the voice: stereo stages, the loudness normaliser
+    // Contract row 8, not in NOTE P6. Not in the voice: the loudness normaliser
     // (ReferenceRenderer only).
-    add("widener", {".enabled", ".width", ".lowBypass"});
-    add("monoBelow", {".enabled", ".freq"});
     add("out", {".normalise", ".targetLufs"});
     for (std::uint32_t n = 0; n < pid::kNumLanes; ++n)
         add("lane" + std::to_string(n + 1), {".p5.tension"});
