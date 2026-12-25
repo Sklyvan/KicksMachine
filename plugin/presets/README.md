@@ -63,17 +63,17 @@ x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 | `zaag_03` | 0.85 | 0.98 | 0.98 | **1.02** | **1.07** | **1.09** |
 
 The six other presets read at most 0.67. A test holds 44.1, 88.2 and 96 kHz to a list of the notes that are
-over. Under the macros it is worse: with one knob at an end up to 6.6 times (`zaag_02`, Sub at 1) and 6.1 times
+over. Under the macros it is worse: with one knob at an end up to 6.6 times (`zaag_02`, Sub at 1) and 5.7 times
 (`zaag_03`, Sub at 0). With several knobs moved, a search found at most 8.1 times (`zaag_02`) and 7.8 times
 (`zaag_03`), 0.81 and 0.78 percent of the peak. That is the worst found, not a proof: another position can read
 more. A test holds the positions it checks to 9.0 times. The six other presets reach at most 4.9 times at the
 corners of their macros. Stored renders are inside the limit at all six rates as saved, and at 48 kHz with the
 knobs in any corner.
 
-**Four knobs:** Punch, Crunch, Sub and Length. Hollow, Drive and Growl were taken out (D-596), because with them the
+**Four knobs:** Punch, Crunch, Sub and Length. Hollow, Drive and Growl were taken out (D-600), because with them the
 live DC reached 43 and 55 times the limit. They are planned to return with the offset correction after the live bus
-clipper. Their parameters can still be edited. Length only shortens the end
-of the kick, by up to 95 and 110 ms of hold: a shorter kick read up to 13.9 times the limit.
+clipper. Their parameters can still be edited. Length only shortens the end of the
+kick, by up to 95 and 110 ms of hold: a shorter kick read up to 13.9 times the limit.
 
 **Aliasing.** The kick held for 2.5 s without pitch moves, lanes, noise or detune, read from 0.6 to 2.4 s, so all
 that is wanted is a multiple of the note; the energy between, in dBFS (sine = 0 dB), median and worst note:

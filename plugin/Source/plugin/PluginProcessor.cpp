@@ -80,30 +80,48 @@ void KicksMachineProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     setLatencySamples(engine_.latencySamples());
 }
 
-void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) KM_REALTIME {
-    juce::ScopedNoDenormals noDenormals;
-    if (buffer.getNumChannels() == 0) return;
+void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+    const juce::ScopedNoDenormals noDenormals;
+    if (isNonRealtime()) playOffline(buffer, midi);
+    else playLive(buffer, midi);
+}
 
-    double bpm = std::numeric_limits<double>::quiet_NaN(); // no tempo from the host
+void KicksMachineProcessor::playLive(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) KM_REALTIME {
+    if (buffer.getNumChannels() == 0) return;
+    const Input in = readInput(midi);
+    loader_.processBlock(buffer.getWritePointer(0), static_cast<std::size_t>(buffer.getNumSamples()), values_.data(),
+                         in.bpm, events_.data(), in.events);
+    copyToAllChannels(buffer);
+}
+
+void KicksMachineProcessor::playOffline(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) {
+    if (buffer.getNumChannels() == 0) return;
+    const Input in = readInput(midi);
+    loader_.processBlockOffline(buffer.getWritePointer(0), static_cast<std::size_t>(buffer.getNumSamples()),
+                                values_.data(), in.bpm, events_.data(), in.events);
+    copyToAllChannels(buffer);
+}
+
+KicksMachineProcessor::Input KicksMachineProcessor::readInput(const juce::MidiBuffer& midi) KM_REALTIME {
+    Input in;
     if (const auto* head = getPlayHead())
         if (const auto position = head->getPosition())
-            if (const auto hostBpm = position->getBpm()) bpm = *hostBpm;
+            if (const auto hostBpm = position->getBpm()) in.bpm = *hostBpm;
 
-    loader_.beginBlock(); // after the host was asked, before the values are read; processBlock() below ends the block
+    loader_.beginBlock(); // after the host was asked, before the values are read; the loader's block call ends it
     for (std::size_t i = 0; i < parameterCount_; ++i) values_[i] = cached_[i]->load(std::memory_order_relaxed);
 
-    std::size_t count = 0;
     for (const auto meta : midi) {
         const bool noteOn = meta.numBytes == 3 && (meta.data[0] & 0xF0) == 0x90;
-        if (!noteOn || count == events_.size()) continue;
-        events_[count++] = {meta.samplePosition, meta.data[0], meta.data[1], meta.data[2]};
+        if (!noteOn || in.events == events_.size()) continue;
+        events_[in.events++] = {meta.samplePosition, meta.data[0], meta.data[1], meta.data[2]};
     }
+    return in;
+}
 
-    const int numSamples = buffer.getNumSamples();
-    loader_.processBlock(buffer.getWritePointer(0), static_cast<std::size_t>(numSamples), values_.data(), bpm,
-                         events_.data(), count);
+void KicksMachineProcessor::copyToAllChannels(juce::AudioBuffer<float>& buffer) KM_REALTIME {
     for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
-        buffer.copyFrom(channel, 0, buffer, 0, 0, numSamples);
+        buffer.copyFrom(channel, 0, buffer, 0, 0, buffer.getNumSamples());
 }
 
 void KicksMachineProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) KM_REALTIME {

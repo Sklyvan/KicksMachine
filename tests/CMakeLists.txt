@@ -290,6 +290,7 @@ add_executable(km_facade_tests
     unit/test_engine_break_it.cpp
     unit/test_preset_catalog.cpp
     unit/test_preset_load_atomic.cpp
+    unit/test_offline.cpp
     unit/test_engine_macros.cpp
     unit/test_plugin_state.cpp
     unit/test_preset_loader_p5.cpp

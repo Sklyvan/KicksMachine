@@ -19,6 +19,7 @@ Required:
 - [ ] buffers freed through the deferred-free queue, never on the audio thread
 - [ ] cache hit only on an exact key; never play a stale render
 - [ ] behaviour identical whether `isNonRealtime()` is true or false (except quality and synchronicity)
+- [ ] the one exception to the list above: `playOffline()`, reached only from `processBlock` behind `isNonRealtime()`, may allocate, lock and render (P4-CCH-009, D-596); nothing else may use it, and `processBlock` itself does nothing but choose
 - [ ] functions on the audio path annotated `KM_REALTIME` (maps to `[[clang::nonblocking]]` under RTSan)
 
 Enforcement: RTSan job in `linux-quality.yml`, `KM_ALLOC_GUARD` debug builds, and `dsp-architect-reviewer`.

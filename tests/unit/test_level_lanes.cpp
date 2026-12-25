@@ -1150,7 +1150,7 @@ double liveDcOfLimit(const ParamValues& v, int note, double sr) {
     return inv::dcAfter100ms(x, sr) / (inv::kDcLimit * std::max(1.0, static_cast<double>(inv::maxAbs(x))));
 }
 
-/// Bundled presets over that limit away from 48 kHz (D-595), at 44.1, 88.2 and 96 kHz, notes 24 to 47. An entry
+/// Bundled presets over that limit away from 48 kHz (D-599), at 44.1, 88.2 and 96 kHz, notes 24 to 47. An entry
 /// excuses one note at one rate, up to 5 percent above its reading, and has to go once the kick is as far inside.
 /// One is a close call under the limit, listed because another compiler may put it over (as in D-585).
 struct OverAtRate {
@@ -1533,7 +1533,7 @@ TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "
 
 namespace {
 
-/// Live DC of a preset with its own lanes under its macros (D-596), in times the limit of P4-ENG-001. The highest
+/// Live DC of a preset with its own lanes under its macros (D-600), in times the limit of P4-ENG-001. The highest
 /// readings come from a search. A sample of positions cannot prove that no other position reads more.
 constexpr double kMacroDcCap = 9.0; ///< 0.9 percent of the peak
 
@@ -1582,7 +1582,7 @@ void checkMacroCorners(const CorpusEntry& e, double sr, const std::vector<int>& 
     }
 }
 
-/// The highest position a search found per preset and rate: Length in 100 steps on every note, then climbing (D-596).
+/// The highest position a search found per preset and rate: Length in 100 steps on every note, then climbing (D-600).
 struct MacroDcPin {
     const char* name;
     double sr;

@@ -18,6 +18,7 @@ km_run(COMMAND "${PROBE}" --state-roundtrip STDOUT "${OUT}/state.json")
 km_run(COMMAND "${PROBE}" --presets STDOUT "${OUT}/presets.json")
 km_run(COMMAND "${PROBE}" --cache STDOUT "${OUT}/cache.json")
 km_run(COMMAND "${PROBE}" --latency STDOUT "${OUT}/latency.json")
+km_run(COMMAND "${PROBE}" --offline STDOUT "${OUT}/offline.json") # judges itself
 km_run(COMMAND "${PROBE}" --rt-midi STDOUT "${OUT}/rt-midi.json") # judges itself
 km_run(COMMAND "${PROBE}" --rt-midi --plant alloc STDOUT "${OUT}/rt-midi-plant.json") # and that its counter works
 km_run(COMMAND "${PROBE}" --editor STDOUT "${OUT}/editor.json")

@@ -11,6 +11,7 @@
 
 #include "CacheHost.h"
 #include "EngineHost.h"
+#include "HalfLoad.h"
 #include "PresetCorpus.h"
 
 #include "engine/BundledPresets.h"
@@ -901,16 +902,6 @@ TEST_CASE("a reset() on a third thread loses a note at most: none mixes two pres
     CHECK(lostButHeard == 0);
     CHECK(bad == 0);
 }
-
-namespace km::engine {
-/// A load whose thread the system stops halfway, for as long as the test likes.
-struct HalfLoad {
-    static void begin(PresetLoader& loader, const EngineSnapshot& snapshot, const float* hostValuesNow) {
-        loader.loading_.store(true);
-        loader.announce(snapshot, hostValuesNow);
-    }
-};
-} // namespace km::engine
 
 TEST_CASE("a note that no complete state is found for is silent", "[p5-pre-001][p5-plg-004][engine]") {
     // One thread, no luck: a snapshot past the loader leaves it as helpless as a reset() that turns its

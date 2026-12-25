@@ -24,6 +24,9 @@
 // without being counted. An undo that lands together with hostValuesWritten() between beginBlock() and the
 // read of the host values is heard one block later.
 //
+// Offline (P4-CCH-009): processBlockOffline() cuts the block at its notes and renders what a note does not
+// find stored before it is heard. The block can take seconds, and load() waits for all of it.
+//
 // Threads: load(), the host writes and hostValuesWritten() off the audio thread, one such sequence at a
 // time (load() takes a mutex the audio thread never takes). beginBlock() and processBlock() on the audio
 // thread: no allocation, lock or I/O. KickEngine::publish() must not be called next to a PresetLoader.
@@ -51,7 +54,7 @@ public:
     /// Hands over a preset. Its automatable values must be on their display step (Session::planFor), as the
     /// host's are. hostValuesNow: the host's plain values at this moment, in hostParams() order. Then
     /// write the host parameters and call hostValuesWritten(). Waits for the running block to end;
-    /// false, with nothing changed, when that takes over a second.
+    /// false, with nothing changed, when that takes over a second, not counting offline blocks.
     bool load(const EngineSnapshot& snapshot, const float* hostValuesNow);
     /// The host parameters now hold the values of the last load.
     void hostValuesWritten() noexcept;
@@ -64,6 +67,13 @@ public:
     /// may be nullptr only before the first load.
     void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
                       const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
+
+    /// processBlock() for a host that renders offline, in place of it: every note plays its reference
+    /// render, made here when it is not stored. Not real-time safe: it allocates, frees and may wait for the
+    /// background render under way. Only the glue calls it, and only while the host says it is not in real
+    /// time (scripts/check_audio_callgraph.py).
+    void processBlockOffline(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+                             const MidiEvent* events, std::size_t numEvents) noexcept;
 
     /// Notes that no complete state was found for (diagnostic, audio thread). Always 0, unless a reset()
     /// on another thread turned the engine's call away during a load: that note is lost, never mixed.
@@ -87,6 +97,11 @@ private:
 
     /// The first half of load(): the audio thread can read the new state, the engine has no snapshot of it yet.
     void announce(const EngineSnapshot& snapshot, const float* hostValuesNow);
+    /// The start and the end of processBlock(), and what is between them: any number of calls.
+    void startBlock() noexcept KM_REALTIME;
+    void endBlock() noexcept KM_REALTIME;
+    void play(float* mono, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
+              std::size_t numEvents) noexcept KM_REALTIME;
     /// Host values for a load that is not held yet, as from its first block.
     void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;
     void hold(const State& state) noexcept KM_REALTIME;
@@ -105,6 +120,7 @@ private:
     // Shared.
     std::atomic<std::uint64_t> blocks_{0};   ///< odd from beginBlock() to the end of processBlock()
     std::atomic<bool> loading_{false};       ///< a load is being handed over
+    std::atomic<bool> offline_{false};       ///< the running block renders offline: it may take long
     std::atomic<std::uint64_t> published_{0}; ///< newest generation the engine was handed completely
     std::atomic<std::uint64_t> written_{0};  ///< generation whose host values are all written
     TripleBuffer<Loads> loads_;              ///< published before the engine's snapshot
