@@ -3279,3 +3279,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **It is a search, not a proof.** Another position can read more. The evaluator's own search (47,548 renders) found nothing over 8.14.
 - **After a change of a macro range the search has to be repeated.** The tests check a sample: with the first ranges of A two of the three slow cases tried still passed.
 - **Test:** a cap of 9.0 times. Fast: the corners at 48 kHz on every third note, and a control: the first ranges go over the cap. Slow, per preset at 44.1, 48, 88.2 and 96 kHz: corners and 24 positions in between on every note, Length in 40 steps on five notes, and the worst position found.
+
+## D-601 The live DC stays: two ways to take it out were tried and dropped (P4-ENG-001)
+- **Tried as prototypes, not committed:** subtracting the mean of the last cycle after the bus clipper, and feeding that mean back as a bias in front of it. Figures: `docs/drafts/P4-ENG-001_live_dc_study.md`.
+- **The first** takes `raw_01_draft1` from 16 to 0.08 percent, but goes over the bus ceiling and changes kicks that have no offset. **The second** keeps the ceiling, but changes `raw_01` in 62 to 116 of 150 renders and gives it 2.9 to 6.7 percent of DC where it had 0.025.
+- **Decision:** the condition set before the second try (the six older bundled presets and the plain kick bit-identical) failed, so the topic is parked. D-453 and D-586 stay in force. No test, limit or engine code changed.
+- **Zaag 02 and 03 keep four macros:** with the first method 12 to 18 percent of the sampled positions of the old seven are still over 0.1 percent.

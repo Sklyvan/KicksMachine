@@ -300,6 +300,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
   - Rows 8 and 9: met.
 - **What still fails, live DC with the bus clipper on (limit 1e-3 x max(1, peak)), the same at the three qualities:** `asym_diode_dc` 0.026 to 0.029; `effects_all_on` 3.0e-3 (F1) and 1.25e-2 (C2); `heavy_drive_chain` 7.3e-3 (C2); `reverb_fdn_long` 6.0e-3; a saw tail 8.5 to 71 x the limit, up to 62 x without a flanger (126 listed combinations); `retrig_hits_repitch` at 60 BPM 1.36 to 3.52 x. The phaser's own ringing no longer breaks the rule before the clipper (at most 0.67 x the limit), but it still shapes what the clipper turns into DC: at C2 `effects_all_on` reads 12.5 x the limit with the phaser on and 0.07 x with it off, at F1 3.0 x and 5.4 x.
 - **What would remove it:** a fix that keeps flat tops, for example a bias before the clipper (D-443), as its own feature; or the high-pass of contract step 3 with a trim above 3 dB (D-440).
+- **Tried 2026-12-25 and dropped (D-601):** the mean of the last cycle subtracted after the clipper, and the same mean as a bias in front of it. Figures and what is left to try: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - The rest of this entry is the history before the implementation.
 - **What fails:** the live-path DC check, formerly in "the live voice path keeps the invariants" (P1-ENG-008), now the flagged case below (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
   - `asym_diode_dc` 0.026 to 0.029;

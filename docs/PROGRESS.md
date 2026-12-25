@@ -1,6 +1,7 @@
 # Progress
 
 ## Now
+- **Live DC (P4-ENG-001, D-601): studied, nothing built, parked.** Two corrections were prototyped; one breaks the bus ceiling and alters clean kicks, the other adds DC to `raw_01`. The live DC stays accepted (D-453, D-586). Study: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - **Two new presets, Zaag 02 and Zaag 03 (D-590 to D-594, D-599, D-600, contract `zaag-bundled.md`, branch feat/zaag-bundled), evaluated on Linux; `passes` untouched:** after listening rounds, `"verified": false` until heard in the plugin. Four macros each; Hollow, Drive and Growl went because of the live DC and are planned to return with a DC correction after the live bus clipper (D-600). They break five authoring rules; the exception and its price are in `plugin/presets/README.md`.
   - Bad and open (BLOCKERS): aliasing from two clippers in a row, live cost about 1.7 times the budget, live DC over the limit as saved at some sample rates (D-599; Joan said yes for 44.1, 88.2 and 96 kHz) and under the macros (worst found 8.1 times, a test holds the positions it checks to 9.0, D-600).
   - New tests: presets with their own lanes are judged as saved over notes 24 to 47, and a Zaag preset has to keep its attack over the play range.
