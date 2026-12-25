@@ -27,8 +27,8 @@
       "targets": [
         {
           "param": "shpC.outGain",
-          "from": -7.0005,
-          "to": 8.106833,
+          "from": -4.67,
+          "to": 7.33,
           "curve": 0
         }
       ]
@@ -49,25 +49,25 @@
       "targets": [
         {
           "param": "tail.ampHold",
-          "from": 182,
+          "from": 325,
           "to": 420,
           "curve": 0
         },
         {
           "param": "tok.ampHold",
-          "from": 182,
+          "from": 325,
           "to": 420,
           "curve": 0
         },
         {
           "param": "rumble.ampHold",
-          "from": 182,
+          "from": 325,
           "to": 420,
           "curve": 0
         },
         {
           "param": "rumble.ampDecay",
-          "from": 105,
+          "from": 55,
           "to": 20,
           "curve": 0
         }

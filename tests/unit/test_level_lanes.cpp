@@ -1533,60 +1533,122 @@ TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "
 
 namespace {
 
-/// Live DC of a preset with its own lanes wherever its macros stand (D-596), in times the limit of P4-ENG-001.
+/// Live DC of a preset with its own lanes under its macros (D-596), in times the limit of P4-ENG-001. The highest
+/// readings come from a search. A sample of positions cannot prove that no other position reads more.
 constexpr double kMacroDcCap = 9.0; ///< 0.9 percent of the peak
 
-/// The worst reading over all corners of the macros, `middle` positions in between and every `step`th note.
-double worstMacroDc(const char* name, double sr, int middle, int step) {
-    const CorpusEntry& e = corpusEntry(name);
-    const std::uint32_t n = static_cast<std::uint32_t>(e.preset.macros.count);
-    REQUIRE(n >= 4);
-    std::mt19937 gen(596);
-    double worst = 0.0;
-    std::string where;
-    const int corners = 1 << n;
-    for (int c = 0; c < corners + middle; ++c) {
-        ParamValues in = e.preset.values, v;
-        std::string knobs;
-        for (std::uint32_t m = 0; m < n; ++m) {
-            const float k = c < corners ? static_cast<float>((c >> m) & 1) : static_cast<float>(gen() % 1001u) / 1000.0f;
-            in.set(pid::macro(m), k);
-            knobs += " " + std::to_string(k).substr(0, 5);
-        }
-        applyMacros(e.preset.macros, in, v);
-        for (int note = 24; note <= 47; note += step) {
-            const double r = liveDcOfLimit(v, note, sr);
-            INFO(name << " at " << sr << " Hz, note " << note << ", knobs" << knobs << ": " << r << " times the limit");
-            CHECK(r <= kMacroDcCap); // false for NaN
-            if (r > worst) {
-                worst = r;
-                where = "note " + std::to_string(note) + ", knobs" + knobs;
-            }
-        }
-    }
-    std::printf("macro DC | %s | %.0f Hz | %.3f times the limit | %s\n", name, sr, worst, where.c_str());
-    return worst;
+using Knobs = std::array<float, 4>; ///< Punch, Crunch, Sub, Length
+
+struct MacroDcWorst {
+    double value = 0.0;
+    int note = 0;
+    Knobs at{};
+};
+
+double macroDc(const Preset& p, const Knobs& k, int note, double sr) {
+    ParamValues in = p.values, v;
+    for (std::uint32_t m = 0; m < k.size(); ++m) in.set(pid::macro(m), k[m]);
+    applyMacros(p.macros, in, v);
+    return liveDcOfLimit(v, note, sr);
 }
 
-/// Every named preset with lanes, one rate, every note, 24 positions in between.
-void checkMacroDc(const char* name, double sr) {
-    REQUIRE(std::any_of(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return std::string_view(name) == o.name; }));
-    worstMacroDc(name, sr, 24, 1);
+/// Checks one position on the given notes and keeps the highest reading.
+void checkMacroDc(const CorpusEntry& e, double sr, const Knobs& k, const std::vector<int>& notes, MacroDcWorst& worst) {
+    for (const int note : notes) {
+        const double r = macroDc(e.preset, k, note, sr);
+        INFO(e.name << " at " << sr << " Hz, note " << note << ", knobs " << k[0] << " " << k[1] << " " << k[2] << " " << k[3] << ": " << r << " times the limit");
+        CHECK(r <= kMacroDcCap); // false for NaN
+        if (r > worst.value) worst = {r, note, k};
+    }
+}
+
+void printMacroDc(const CorpusEntry& e, double sr, const MacroDcWorst& w) {
+    std::printf("macro DC | %s | %.0f Hz | %.3f times the limit | note %d, knobs %.3f %.3f %.3f %.3f\n", e.name.c_str(), sr, w.value, w.note,
+                static_cast<double>(w.at[0]), static_cast<double>(w.at[1]), static_cast<double>(w.at[2]), static_cast<double>(w.at[3]));
+}
+
+const CorpusEntry& fourKnobPreset(const char* name) {
+    const CorpusEntry& e = corpusEntry(name);
+    REQUIRE(e.preset.macros.count == Knobs{}.size());
+    REQUIRE(e.preset.macros.macros[3].name() == "Length");
+    return e;
+}
+
+void checkMacroCorners(const CorpusEntry& e, double sr, const std::vector<int>& notes, MacroDcWorst& worst) {
+    for (int c = 0; c < 16; ++c) {
+        Knobs k{};
+        for (std::size_t m = 0; m < k.size(); ++m) k[m] = static_cast<float>((c >> m) & 1);
+        checkMacroDc(e, sr, k, notes, worst);
+    }
+}
+
+/// One preset, one rate: the corners and 24 fixed positions in between on every note, then Length in 40 steps on the notes
+/// that read highest. Length moves the point in the cycle where the layers stop, so the reading jumps within 1 ms of hold.
+void checkMacroPositions(const char* name, double sr) {
+    const CorpusEntry& e = fourKnobPreset(name);
+    MacroDcWorst worst;
+    std::vector<int> all;
+    for (int note = 24; note <= 47; ++note) all.push_back(note);
+    checkMacroCorners(e, sr, all, worst);
+    std::mt19937 gen(596);
+    for (int i = 0; i < 24; ++i) {
+        Knobs k{};
+        for (float& v : k) v = static_cast<float>(gen() % 1001u) / 1000.0f;
+        checkMacroDc(e, sr, k, all, worst);
+    }
+    for (const float sub : {0.0f, 0.3f, 1.0f})
+        for (int i = 0; i <= 40; ++i) checkMacroDc(e, sr, {0.5f, 1.0f, sub, static_cast<float>(i) / 40.0f}, {24, 25, 37, 38, 45}, worst);
+    //PINS
+    printMacroDc(e, sr, worst);
 }
 
 } // namespace
 
-TEST_CASE("live DC stays capped wherever the macros of Zaag 02 and 03 stand", "[p4-eng-001][lanes][live-dc][macros]") {
+TEST_CASE("live DC under the macros of Zaag 02 and 03 stays under its cap at the corners", "[p4-eng-001][lanes][live-dc][macros]") {
     CHECK(kOwnLanes.size() == 2); // a third preset needs its own slow cases below
-    for (const OwnLanes& own : kOwnLanes) CHECK(worstMacroDc(own.name, kSr, 0, 3) > 1.0); // and the reading is not of a dead meter
+    for (const OwnLanes& own : kOwnLanes) {
+        const CorpusEntry& e = fourKnobPreset(own.name);
+        MacroDcWorst worst;
+        checkMacroCorners(e, kSr, {24, 27, 30, 33, 36, 39, 42, 45}, worst);
+        CHECK(worst.value > 1.0); // the reading is not of a dead meter
+        printMacroDc(e, kSr, worst);
+    }
 }
 
-TEST_CASE("live DC over the macro positions, zaag_02, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroDc("zaag_02", 44100.0); }
-TEST_CASE("live DC over the macro positions, zaag_02, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroDc("zaag_02", 48000.0); }
-TEST_CASE("live DC over the macro positions, zaag_02, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroDc("zaag_02", 96000.0); }
-TEST_CASE("live DC over the macro positions, zaag_03, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroDc("zaag_03", 44100.0); }
-TEST_CASE("live DC over the macro positions, zaag_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroDc("zaag_03", 48000.0); }
-TEST_CASE("live DC over the macro positions, zaag_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroDc("zaag_03", 96000.0); }
+TEST_CASE("control for the macro cap: a Length that stops the kick early is over it", "[p4-eng-001][lanes][live-dc][macros]") {
+    // Zaag 03 with the first ranges of its macros. The corners and random positions had missed this spike.
+    Preset p = fourKnobPreset("zaag_03").preset;
+    const auto& reg = ParamRegistry::instance();
+    const auto widen = [&](const char* key, float from, float to) {
+        int found = 0;
+        for (std::size_t m = 0; m < p.macros.count; ++m)
+            for (std::size_t t = 0; t < p.macros.macros[m].targetCount; ++t) {
+                auto& target = p.macros.macros[m].targets[t];
+                if (target.param != reg.find(key)->id) continue;
+                target.from = from;
+                target.to = to;
+                ++found;
+            }
+        REQUIRE(found == 1);
+    };
+    widen("shpC.outGain", -6.0f, 8.8875f);
+    widen("rumble.level", -4.0f, 11.555556f);
+    for (const char* key : {"tail.ampHold", "tok.ampHold", "rumble.ampHold"}) widen(key, 140.0f, 420.0f);
+    widen("rumble.ampDecay", 120.0f, 20.0f);
+    double worst = 0.0;
+    for (int i = 0; i <= 10; ++i) worst = std::max(worst, macroDc(p, {0.266f, 1.0f, 0.906f, 0.155f + 0.001f * static_cast<float>(i)}, 24, kSr));
+    INFO(worst << " times the limit");
+    CHECK(worst > kMacroDcCap);
+}
+
+TEST_CASE("live DC over the macro positions, zaag_02, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 44100.0); }
+TEST_CASE("live DC over the macro positions, zaag_02, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 48000.0); }
+TEST_CASE("live DC over the macro positions, zaag_02, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 88200.0); }
+TEST_CASE("live DC over the macro positions, zaag_02, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 96000.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 44100.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 48000.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 88200.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 96000.0); }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {
     // The kick before its bus clipper, through a tanh outside the engine: the same DC, from a signal that has less than
