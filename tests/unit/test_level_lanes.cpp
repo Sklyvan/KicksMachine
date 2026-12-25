@@ -599,8 +599,9 @@ std::vector<ParamValues> idleLanes(const ParamValues& base) {
 
 void checkIdleLanes(RenderQuality q) {
     for (const CorpusEntry& e : corpus()) {
-        const auto still = renderLive(e.effective, q, 33, 100, 170.0, kSr, 128);
-        for (const ParamValues& v : idleLanes(e.effective)) {
+        const ParamValues base = lanesOff(e.effective); // idleLanes() replaces a preset's own lanes
+        const auto still = renderLive(base, q, 33, 100, 170.0, kSr, 128);
+        for (const ParamValues& v : idleLanes(base)) {
             INFO(e.name << " at " << qualityName(q));
             CHECK(sameBytes(renderLive(v, q, 33, 100, 170.0, kSr, 128), still));
         }
@@ -1127,15 +1128,55 @@ const CorpusEntry& corpusEntry(const std::string& name) {
 
 constexpr double kLiftDb = 6.0; ///< of the lifting lanes, on every layer level and every shaper output
 
+/// Bundled presets with lanes of their own (contract zaag-bundled, D-591). The row 7 cases below play the test's
+/// lanes in place of a preset's own, which for these is a kick nobody ships; they are judged as saved instead.
+/// `distance` is live against reference on the day of the entry, notes 24 to 47; 0: inside the cap.
+struct OwnLanes {
+    const char* name;
+    std::array<double, 24> distance;
+};
+const std::vector<OwnLanes> kOwnLanes{
+    {"zaag_02", {4.416, 4.509, 4.655, 4.114, 4.749, 3.932, 4.713, 4.282, 4.951, 3.911, 5.522, 4.871,
+                 4.942, 5.291, 3.940, 4.458, 5.240, 4.026, 3.822, 5.149, 5.683, 4.278, 4.337, 3.584}},
+    {"zaag_03", {3.153, 3.129, 3.193, 3.189, 3.198, 3.767, 3.740, 3.162, 3.744, 3.047, 3.299, 2.941,
+                 3.501, 3.831, 3.241, 3.480, 3.890, 3.598, 3.328, 3.467, 3.113, 3.250, 3.463, 3.943}},
+};
+
+/// A bundled preset whose lanes move a level that sounds by 3 dB or more.
+bool hasOwnLanes(const CorpusEntry& e) {
+    if (e.fixture) return false;
+    const ParamValues q = e.effective.quantised();
+    auto moves = [&](ParamId target, ParamId enabled) {
+        if (!q.getBool(enabled)) return false;
+        for (int ms = 0; ms <= 1000; ++ms)
+            if (std::abs(expectedDb(q, target, 1e-3 * ms)) >= 3.0) return true;
+        return false;
+    };
+    bool any = false;
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
+        any = any || moves(level(static_cast<Layer>(l)), pid::layer(static_cast<Layer>(l), LayerSlot::Enabled));
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) any = any || moves(outGain(g), pid::shaper(g, ShaperSlot::Enabled));
+    return any;
+}
+
+/// Every bundled preset is judged either with the test's lanes or as saved.
+void checkAllJudged(std::size_t withTestLanes) {
+    std::size_t bundled = 0;
+    for (const CorpusEntry& e : corpus()) bundled += e.fixture ? 0u : 1u;
+    CHECK(withTestLanes == bundled - kOwnLanes.size());
+    CHECK(withTestLanes >= 6);
+}
+
 } // namespace
 
 namespace {
 
 /// Row 7 on every audible corpus kick of one directory at notes 29 and 36: without lanes, lowering and lifting.
 void checkRow7(bool fixtures) {
-    std::size_t leftOut = 0, breaks = 0, liftedLevels = 0, liftedOutputs = 0;
+    std::size_t leftOut = 0, breaks = 0, liftedLevels = 0, liftedOutputs = 0, judged = 0;
     for (const CorpusEntry& e : corpus()) {
-        if (e.fixture != fixtures || e.silentByDesign()) continue;
+        if (e.fixture != fixtures || e.silentByDesign() || hasOwnLanes(e)) continue;
+        ++judged;
         const ParamValues still = lanesOff(e.effective), lowered = withLanes(still), lifted = withLanes(still, kLiftDb, kLiftDb);
         for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
             liftedLevels += highestLevelDb(lifted, level(static_cast<Layer>(l))) > still.get(level(static_cast<Layer>(l))) + 5.0f ? 1u : 0u;
@@ -1183,6 +1224,7 @@ void checkRow7(bool fixtures) {
     auto isFixture = [](const char* name) { return corpusEntry(name).fixture; };
     CHECK(leftOut == static_cast<std::size_t>(std::count_if(kLeftOut.begin(), kLeftOut.end(), [&](const LeftOut& x) { return isFixture(x.name) == fixtures; })));
     CHECK(breaks == (fixtures ? kLaneBreaks.size() : 0u));
+    if (!fixtures) checkAllJudged(judged);
     CHECK(liftedLevels >= 6);
     CHECK(liftedOutputs >= 4);
 }
@@ -1303,9 +1345,10 @@ constexpr double kTie = 0.995;    ///< printed from here on, for the list
 constexpr double kKeepsIt = 0.99; ///< an entry under this share of its limit has to leave the list
 
 void checkRow7Rule(bool fixtures, int firstNote, int lastNote) {
-    std::size_t listed = 0;
+    std::size_t listed = 0, judged = 0;
     for (const CorpusEntry& e : corpus()) {
-        if (e.fixture != fixtures || e.silentByDesign()) continue;
+        if (e.fixture != fixtures || e.silentByDesign() || hasOwnLanes(e)) continue;
+        ++judged;
         const ParamValues still = lanesOff(e.effective);
         for (int note = firstNote; note <= lastNote; ++note)
             for (const bool lifts : {false, true}) {
@@ -1340,6 +1383,7 @@ void checkRow7Rule(bool fixtures, int firstNote, int lastNote) {
                 }
             }
     }
+    if (!fixtures) checkAllJudged(judged);
     // Every line of the list names a kick of the corpus and a note that is tested.
     CHECK(listed == static_cast<std::size_t>(std::count_if(kMovementBreaks.begin(), kMovementBreaks.end(), [&](const MovementBreak& b) {
               return corpusEntry(b.name).fixture == fixtures && b.note >= firstNote && b.note <= lastNote;
@@ -1380,6 +1424,38 @@ TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixtur
 
 TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixture presets, notes 44 to 47", "[p4-eng-003][lanes][equivalence][slow]") {
     checkRow7Rule(true, 44, 47);
+}
+
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[p4-eng-003][lanes][equivalence]") {
+    std::size_t found = 0;
+    for (const CorpusEntry& e : corpus()) {
+        const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
+        INFO(e.name);
+        CHECK(hasOwnLanes(e) == (own != kOwnLanes.end())); // a preset with lanes has to be named here
+        if (own == kOwnLanes.end()) continue;
+        ++found;
+        for (int note = 24; note <= 47; ++note) {
+            const Readings r = readings(e.effective, note);
+            const double peak = inv::maxAbs(render(e.effective, RenderQuality::Live, note));
+            const double listed = own->distance[static_cast<std::size_t>(note - 24)];
+            std::printf("row 7 as saved | %s | %d | %.4g dB | live DC %.4g, of its limit %.3f | clean %.3g | reference DC %.3g | true peak %.3f\n",
+                        e.name.c_str(), note, r[kDistance], r[kLiveDc], r[kLiveDc] / (inv::kDcLimit * std::max(1.0, peak)), r[kCleanPeak],
+                        r[kReferenceDc], r[kTruePeak]);
+            INFO("note " << note << ", distance " << r[kDistance] << " dB, listed " << listed << ", live DC " << r[kLiveDc] << " at a peak of " << peak);
+            CHECK(inside(kCleanPeak, r[kCleanPeak]));
+            CHECK(inside(kReferenceDc, r[kReferenceDc]));
+            CHECK(inside(kTruePeak, r[kTruePeak]));
+            // The rule for a shipped kick (P4-ENG-001); the plain cap of row 7 belongs to the test's lanes.
+            CHECK(r[kLiveDc] < inv::kDcLimit * std::max(1.0, peak));
+            CHECK(inside(kDistance, r[kDistance]) == (listed == 0.0)); // over the cap: with a figure; inside it: 0
+            if (listed == 0.0) continue;
+            const bool near = r[kDistance] <= kReadingMargin * listed;
+            CHECK(near);
+            // The rule of D-585. Up to 97 renders a note, so not for a reading that has failed already.
+            if (near) CHECK(r[kDistance] <= worstOnTheWay(e.effective, note, kDistance, r[kDistance]));
+        }
+    }
+    CHECK(found == kOwnLanes.size());
 }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {

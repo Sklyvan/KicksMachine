@@ -544,3 +544,12 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Not affected:** clang 18 passes, and the Linux quality jobs use clang. The level lanes do not touch this code.
 - **Not found out:** the cause. A guess: GCC computes `std::tanh(0.8)` in the test at compile time and the engine calls the library at run time.
 - **Close when:** the cause is known, and the test either compares two values from the same source or GCC is declared unsupported for it. The test stays as it is until then.
+
+## OPEN Zaag 02 and 03: aliasing, live cost and live DC (D-590, D-591)
+Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test fails; no test has a limit for the first two.
+- **Aliasing:** energy between the partials of the kick held still, live: `zaag_02` TBD02, `zaag_03` median -45 and worst -33 dBFS (note 38). `zaag_01`: -66 at worst. It falls when the rate goes up (`zaag_03` at 38: -33 at 48 kHz, -56 at 96, -75 at 192), so it is aliasing. Cause: two hard clippers in a row; the second lifts what the first leaves over by up to its drive and the bells between them.
+- **The cure is open work:** more oversampling for two clippers in a row, or a band limit between them. More oversampling costs time where these kicks are already over the budget (each tail clipper takes 14 to 16 us of a block at 8x). Either one changes the accepted sound, so Joan has to listen again.
+- **Live cost:** p99 TBD02 and 228 us a block of 128 samples, about 1.7 times the budget of 133 us. Mean per block, by switching off one part at a time: tail with its two clippers 43 of 122 us, punch layer 30, second crunch 23, bus clipper 22, phaser 14 to 16, lanes 7. Paid only while a kick plays live. To be decided when P4-PRF-002 sets the limit on the reference machine.
+- **Live against reference** (P4-ENG-002): TBD02 and 2.9 to 3.9 dB, cap 1 dB. Listed by note in `kOwnLanes`.
+- **Live DC at macro ends:** up to TBD02 and 5.8 times the limit of P4-ENG-001 (`zaag_03`, Growl at 0, note 45). The six other presets reach 1.85 times (`uptempo_01`, Sub at 1, note 36; three notes measured). No test covers macro ends live. Stored renders are inside the limit.
+- **Close when:** the aliasing has its cure or Joan accepts it for good, and P4-PRF-002 has decided on the cost.
