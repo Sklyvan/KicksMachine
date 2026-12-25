@@ -30,12 +30,14 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     /// Frees the stored renders. Silence until the next prepareToPlay().
     void releaseResources() override { engine_.release(); }
-    void reset() override { engine_.reset(); }
+    void reset() KM_REALTIME override { engine_.reset(); }
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
-    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    /// The audio callbacks are KM_REALTIME: RealtimeSanitizer checks all they call, JUCE's code included
+    /// (P5-PLG-009, D-478).
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
     using AudioProcessor::processBlock;
     /// Silence. The kick in progress is dropped, so none resumes when the bypass ends.
-    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
     using AudioProcessor::processBlockBypassed;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -63,6 +65,9 @@ public:
     /// The preset that is loaded, at this moment. Any thread but the audio thread.
     [[nodiscard]] km::engine::Session session() const { return controller_.session(); }
 
+    /// The host values as the next block reads them, plain, in hostParams() order. Any thread.
+    void readHostParameters(float* values) const noexcept;
+
     // Message thread only from here on.
 
     /// Loads a preset of the catalogue: the engine gets it whole, then the host parameters follow. The
@@ -81,7 +86,6 @@ public:
     [[nodiscard]] juce::RangedAudioParameter& hostParameter(std::size_t slot) const { return *hostParameters_[slot]; }
 
 private:
-    void readHostParameters(float* values) const noexcept;
     void writeHostParameters(const float* values, km::engine::SessionController::Write how);
     void handleAsyncUpdate() override {
         if (onPresetChanged) onPresetChanged();

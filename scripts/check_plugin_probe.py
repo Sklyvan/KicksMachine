@@ -45,7 +45,7 @@ Probe output (JSON on stdout):
                      "enabled": true}, ... 8 entries],
      "macroCount": 6, "macroGroup": "Macro knobs", "gestureBegin": 1, "gestureEnd": 1,
      "moveChangesHost": true, "moveChangesSound": true, "mappedDisabled": true,
-     "openCloseCycles": 50, "audioAllocations": 0}
+     "windowRefreshes": true, "openCloseCycles": 50, "audioAllocations": 0}
 
 ``km_plugin_probe --cache`` (P4-CCH-003, P4-CCH-004; the probe itself fails on a wrong sample)::
 
@@ -53,6 +53,12 @@ Probe output (JSON on stdout):
      "presets": [{"id": "init", "liveFirst": true, "hitIsReference": true}, ...],
      "changesDuringRender": 80, "hitsAfterChange": 60, "missesAfterChange": 20,
      "lifecycleRounds": 40, "audioAllocations": 0}
+
+``km_plugin_probe --latency`` (P5-PLG-003 row 6; "reported": after prepare, after blocks, after every
+preset, after a restore and after the editor was open)::
+
+    {"mode": "latency",
+     "rates": [{"sampleRate": 48000, "limiter": 75, "reported": [75, 75, 75, ...]}, ...]}
 
 ``--host-params`` (the frozen ``host_params_v2.json``) is what a host saw at schema 2: ``--params`` must
 still hold it, entry by entry and in that order, with new ones anywhere between (P5-PAR-005 row 3).
@@ -63,7 +69,7 @@ Usage
 -----
     python scripts/check_plugin_probe.py --schema schema.json
         [--params params.json [--host-params host_params_v2.json]] [--state state.json] [--presets presets.json]
-        [--editor editor.json] [--cache cache.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
+        [--editor editor.json] [--cache cache.json] [--latency latency.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
 
 ``schema.json`` is ``render_cli --param-schema``. Exit code 0 when everything holds; 1 with one line
 per violation otherwise (an unreadable or incomplete file is a violation).
@@ -96,6 +102,7 @@ MACRO_GROUP = "Macro knobs"
 MIN_OPEN_CLOSE = 50
 MIN_CACHE_CHANGES = 50  # state changes while a render is on its way
 MIN_CACHE_ROUNDS = 20
+LATENCY_RATES = [44100, 48000, 88200, 96000, 176400, 192000]
 MIN_TEMPO_RATIO = 1.3  # kick length at 90 BPM over the one at 150 BPM
 PLUGINVAL_COUNT = re.compile(
     r"(?:num|number of)\s+parameters\s*[:=]\s*(\d+)", re.IGNORECASE
@@ -469,6 +476,8 @@ def check_editor(
         value = report.get(field)
         if not (integer(value) and value == 1):
             out.append(f"editor: {field} is {value}, one move sends one")
+    if not isinstance(report.get("windowRefreshes"), bool):  # false without a display
+        out.append("editor: windowRefreshes is missing")
     cycles = report.get("openCloseCycles")
     if not (integer(cycles) and cycles >= MIN_OPEN_CLOSE):
         out.append(f"editor: {cycles} open and close cycles, at least {MIN_OPEN_CLOSE}")
@@ -514,6 +523,29 @@ def load(path: Path) -> dict:
     return value
 
 
+def check_latency(report: dict) -> list[str]:
+    if report.get("mode") != "latency":
+        return ['latency: "mode" is not "latency"']
+    rates = report["rates"]
+    out = []
+    if [r["sampleRate"] for r in rates] != LATENCY_RATES:
+        out.append(f"latency: the rates are not {LATENCY_RATES}")
+    for entry in rates:
+        where = f"latency: at {entry['sampleRate']} Hz"
+        limiter, reported = entry["limiter"], entry["reported"]
+        if not integer(limiter) or limiter <= 0:
+            out.append(f"{where} the limiter has no latency")
+        if entry["sampleRate"] == 48000 and limiter != LIMITER_LATENCY_48K:
+            out.append(f"{where} {limiter} samples, expected {LIMITER_LATENCY_48K}")
+        if len(reported) < 4 + MIN_PRESETS + 1:
+            out.append(f"{where} only {len(reported)} figures were read")
+        if any(value != limiter for value in reported):
+            out.append(
+                f"{where} the host is told {reported}, the audio is {limiter} late"
+            )
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--schema", type=Path, required=True)
@@ -523,12 +555,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--presets", type=Path)
     parser.add_argument("--editor", type=Path)
     parser.add_argument("--cache", type=Path)
+    parser.add_argument("--latency", type=Path)
     parser.add_argument("--preset-dir", type=Path)
     parser.add_argument("--pluginval-log", type=Path)
     args = parser.parse_args(argv)
-    if not (args.params or args.state or args.presets or args.editor or args.cache):
+    if not (
+        args.params
+        or args.state
+        or args.presets
+        or args.editor
+        or args.cache
+        or args.latency
+    ):
         parser.error(
-            "give at least one of --params, --state, --presets, --editor, --cache"
+            "give at least one of --params, --state, --presets, --editor, --cache, --latency"
         )
 
     if args.host_params and not args.params:
@@ -554,6 +594,8 @@ def main(argv: list[str] | None = None) -> int:
             violations += check_editor(load(args.editor), len(keys), files, presets)
         if args.cache:
             violations += check_cache(load(args.cache), files)
+        if args.latency:
+            violations += check_latency(load(args.latency))
         if args.pluginval_log:
             log = args.pluginval_log.read_text(encoding="utf-8", errors="replace")
             violations += check_log(log, len(keys))

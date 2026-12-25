@@ -91,6 +91,27 @@ jobs:
           done
       - name: Build
         run: cmake --build build --parallel
+      - name: Require the real-time proofs to be registered
+        if: matrix.sanitizer == 'rtsan'
+        run: |
+          # Whole names: a longer test name must not stand in for a missing one.
+          names=$(ctest --test-dir build -N | sed -nE 's/^ *Test +#[0-9]+: //p')
+          missing=0
+          for name in \
+            "the host simulator keeps the real-time rules: blocks of 64" \
+            "the host simulator keeps the real-time rules: blocks of 128" \
+            "rtsan.selftest.malloc" \
+            "rtsan.selftest.new" \
+            "rtsan.selftest.vector-growth" \
+            "rtsan.selftest.mutex" \
+            "rtsan.selftest.fwrite" \
+            "rtsan.selftest.sleep" \
+            "rtsan.selftest.clean" \
+            "rtsan.selftest.engine"
+          do
+            grep -qxF -- "$name" <<<"$names" || { echo "::error::test not registered: $name"; missing=1; }
+          done
+          [ "$missing" = 0 ] || exit 1
       - name: Prove the shards cover every test exactly once
         run: >
           python scripts/ctest_shards.py --test-dir build --shards ${{ matrix.shards }}
@@ -134,13 +155,13 @@ jobs:
         with:
           path: .deps
           key: deps-linux-${{ hashFiles('cmake/Dependencies.cmake') }}
-      - name: Configure (Debug, DSP core, engine, tests; no JUCE)
+      - name: Configure (Debug with the allocation guard, DSP core, engine, tests; no JUCE)
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR"
-          -DKM_BUILD_PLUGIN=OFF
+          -DKM_BUILD_PLUGIN=OFF -DKM_ALLOC_GUARD=ON
       - name: Assert the DSP-only configure did not fetch JUCE
         run: |
           for d in build/_deps/juce-src "$FETCHCONTENT_BASE_DIR/juce-src"; do
@@ -148,6 +169,26 @@ jobs:
           done
       - name: Build
         run: cmake --build build --parallel
+      - name: Require the allocation guard proofs to be registered
+        run: |
+          # Whole names: a longer test name must not stand in for a missing one.
+          names=$(ctest --test-dir build -N | sed -nE 's/^ *Test +#[0-9]+: //p')
+          missing=0
+          for name in \
+            "the host simulator keeps the real-time rules: blocks of 64" \
+            "the host simulator keeps the real-time rules: blocks of 128" \
+            "the facade marks its own audio calls" \
+            "allocguard.negative.malloc" \
+            "allocguard.negative.new" \
+            "allocguard.negative.vector-growth" \
+            "allocguard.negative.free" \
+            "allocguard.negative.delete" \
+            "allocguard.clean" \
+            "allocguard.negative.engine"
+          do
+            grep -qxF -- "$name" <<<"$names" || { echo "::error::test not registered: $name"; missing=1; }
+          done
+          [ "$missing" = 0 ] || exit 1
       - name: Prove the shards cover every test exactly once
         run: python scripts/ctest_shards.py --test-dir build --shards ${{ matrix.shards }} --label fast
       - name: Fast tests (asserts on)
@@ -232,9 +273,69 @@ jobs:
       - name: Run valgrind memcheck tests
         run: ctest --test-dir build -L memcheck --output-on-failure --timeout 300
 
+  rtsan-plugin:
+    name: Linux RTSan (plugin)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cpp != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements-build.txt
+      - name: Install CMake, Ninja, the distro Clang (>= 20 for RTSan) and JUCE's Linux packages
+        run: |
+          python -m pip install -r tools/requirements-build.txt
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang llvm
+          sudo apt-get install -y -q --no-install-recommends pkg-config libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev
+          ver=$(clang --version | sed -nE 's/.*clang version ([0-9]+).*/\1/p' | head -n1)
+          echo "clang major version: $ver"
+          [ "$ver" -ge "$MIN_CLANG" ] || { echo "clang >= $MIN_CLANG required for RTSan"; exit 1; }
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      # Its own key: this cache holds JUCE, which the DSP-only jobs assert is absent from .deps.
+      - name: Cache third-party sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .deps
+          key: deps-linux-plugin-${{ hashFiles('cmake/Dependencies.cmake') }}
+      - name: Configure (plugin, RTSan)
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          -DFETCHCONTENT_BASE_DIR="$FETCHCONTENT_BASE_DIR"
+          -DKM_BUILD_PLUGIN=ON -DKM_SANITIZE=rtsan
+      - name: Build the plugin probe and the automation host
+        run: cmake --build build --parallel --target km_plugin_probe km_automation_host
+      - name: Require the plugin real-time tests to be registered
+        run: |
+          # Whole names: a longer test name must not stand in for a missing one.
+          names=$(ctest --test-dir build -N | sed -nE 's/^ *Test +#[0-9]+: //p')
+          missing=0
+          for name in \
+            "plugin_rt_midi" \
+            "plugin_rt_midi.plant.alloc" \
+            "plugin_rt_midi.plant.lock" \
+            "plugin_rt_midi.plant.log" \
+            "plugin_automation" \
+            "plugin_automation.plant.listener"
+          do
+            grep -qxF -- "$name" <<<"$names" || { echo "::error::test not registered: $name"; missing=1; }
+          done
+          [ "$missing" = 0 ] || exit 1
+      - name: Run the plugin real-time tests under RTSan
+        env:
+          RTSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build -R 'plugin_rt_midi|plugin_automation' --output-on-failure --no-tests=error
+
   linux-quality-result:
     name: linux quality result
-    needs: [changes, sanitizers, debug-tests, cachegrind, memcheck]
+    needs: [changes, sanitizers, debug-tests, rtsan-plugin, cachegrind, memcheck]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -246,10 +347,11 @@ jobs:
           CPP: ${{ needs.changes.outputs.cpp }}
           SAN: ${{ needs.sanitizers.result }}
           DBG: ${{ needs.debug-tests.result }}
+          RTP: ${{ needs.rtsan-plugin.result }}
           CG: ${{ needs.cachegrind.result }}
           MC: ${{ needs.memcheck.result }}
         run: |
-          echo "changes=$CHANGES cpp=$CPP sanitizers=$SAN debug=$DBG cachegrind=$CG memcheck=$MC"
+          echo "changes=$CHANGES cpp=$CPP sanitizers=$SAN debug=$DBG rtsan-plugin=$RTP cachegrind=$CG memcheck=$MC"
           [ "$CHANGES" = "success" ] || exit 1
           want=success; [ "$CPP" != "false" ] || want=skipped
-          for r in "$SAN" "$DBG" "$CG" "$MC"; do [ "$r" = "$want" ] || exit 1; done
+          for r in "$SAN" "$DBG" "$RTP" "$CG" "$MC"; do [ "$r" = "$want" ] || exit 1; done

@@ -511,6 +511,45 @@ BENCHMARK(BM_KickVoiceBlock64)
     ->Args({48000, kQLive, 1})->Args({48000, kQRef, 1})->Args({192000, kQLive, 1})->Args({192000, kQRef, 1})
     ->Unit(benchmark::kMicrosecond);
 
+// Level lanes (P4-ENG-003, D-563): the voice above at 48 kHz, live, note 30, with 0, 1 or 6 lanes on layer
+// levels that run for the whole measurement window. Arg: lanes. Time per block of 64 samples.
+static void BM_KickVoiceLevelLanes(benchmark::State& state) {
+    using namespace km::engine;
+    const auto lanes = static_cast<std::uint32_t>(state.range(0));
+    ParamValues v;
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l) {
+        const auto layer = static_cast<pid::Layer>(l);
+        v.set(pid::layer(layer, pid::LayerSlot::Enabled), 1.0f);
+        v.set(pid::layer(layer, pid::LayerSlot::AmpHold), 2000.0f);
+        if (l >= lanes) continue;
+        v.set(pid::lane(l, pid::LaneSlot::Enabled), 1.0f);
+        v.set(pid::lane(l, pid::LaneSlot::Target), static_cast<float>(pid::layer(layer, pid::LayerSlot::Level)));
+        v.set(pid::lane(l, pid::LaneSlot::Depth), -0.2f);
+        v.set(pid::lane(l, pid::LaneSlot::SyncMode), 0.0f);
+        v.set(pid::lane(l, pid::LaneSlot::LengthMs), 2000.0f);
+        v.set(pid::lanePoint(l, 1, 1), 1.0f);
+        v.set(pid::lanePoint(l, 1, 2), 0.5f);
+    }
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(48000.0, 64, km::dsp::RenderQuality::Live);
+    voice->setParams(v);
+    std::array<float, 64> block{};
+    int blocks = 0;
+    for (auto _ : state) {
+        if (blocks-- == 0) {
+            state.PauseTiming();
+            voice->reset();
+            voice->noteOn(30, 127);
+            blocks = 1000; // 1.33 s, inside the lanes
+            state.ResumeTiming();
+        }
+        voice->process(block.data(), block.size());
+        benchmark::DoNotOptimize(block.data());
+    }
+    state.SetItemsProcessed(state.iterations() * 64);
+}
+BENCHMARK(BM_KickVoiceLevelLanes)->Arg(0)->Arg(1)->Arg(6);
+
 // The engine facade as a host drives it (P5-PLG-001): host values copied and compared, voice, limiter.
 // Arg: block size; budgets at 48 kHz: 133 us live and 1.33 us idle per 128 samples (BRIEF 9b).
 namespace {
@@ -3235,6 +3274,56 @@ static void BM_LiveThreeDrivenGroups(benchmark::State& state) {
 }
 BENCHMARK(BM_LiveThreeDrivenGroups)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
+// Lanes on output gains inside oversampled segments (P4-ENG-003, D-563): the kick above, whose groups run at
+// 8x in the graph, with 0, 1 or 3 lanes over the whole measurement window. Arg: lanes. Per 128 samples.
+static void BM_LiveOutputGainLanes(benchmark::State& state) {
+    using namespace aa01_bench;
+    const auto lanes = static_cast<std::uint32_t>(state.range(0));
+    ParamValues v = threeGroupValues();
+    for (std::uint32_t i = 0; i < lanes; ++i) {
+        const std::uint32_t group = (i + 1) % 3; // the tail's first
+        v.set(pid::lane(i, pid::LaneSlot::Enabled), 1.0f);
+        v.set(pid::lane(i, pid::LaneSlot::Target), static_cast<float>(pid::shaper(group, pid::ShaperSlot::OutGain)));
+        v.set(pid::lane(i, pid::LaneSlot::Depth), -0.2f);
+        v.set(pid::lane(i, pid::LaneSlot::LengthMs), 2000.0f);
+        v.set(pid::lanePoint(i, 1, 1), 1.0f);
+        v.set(pid::lanePoint(i, 1, 2), 0.5f);
+    }
+    auto graph = std::make_unique<LayerGraph>();
+    graph->prepare(kRate, 32, km::dsp::RenderQuality::Live);
+    const ParamValues q = v.quantised();
+    const CurveSet curves;
+    graph->configure(q, curves, describeGraph(q, curves), 41);
+    if (graph->segmentFactor(Route::Tok) != 8 || graph->segmentFactor(Route::Tail) != 8 || graph->segmentFactor(Route::Bus) != 8) {
+        state.SkipWithError("a driven group does not run at 8x in Live");
+        configErrors.fetch_add(1);
+        return;
+    }
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kRate, static_cast<int>(kBlock), km::dsp::RenderQuality::Live);
+    voice->setParams(v);
+    std::vector<float> buf(kBlock);
+    std::vector<double> us;
+    us.reserve(1u << 20);
+    (void)km::bench::ticksPerMicrosecond(); // calibrate outside the timed region
+    std::size_t b = 0;
+    for (auto _ : state) {
+        const auto t0 = km::bench::threadTicks();
+        if (b == 0) voice->noteOn(41, 100);
+        voice->process(buf.data(), kBlock);
+        const auto t1 = km::bench::threadTicks();
+        benchmark::DoNotOptimize(buf.data());
+        const double t = km::bench::ticksToMicroseconds(t0, t1);
+        state.SetIterationTime(t * 1e-6);
+        if (us.size() < us.capacity()) us.push_back(t);
+        if (++b == 500) b = 0; // a new note every 1.33 s, inside the lanes
+    }
+    state.counters["p50_us"] = km::bench::percentile(us, 50.0);
+    state.counters["p99_us"] = km::bench::percentile(us, 99.0);
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
+}
+BENCHMARK(BM_LiveOutputGainLanes)->Arg(0)->Arg(1)->Arg(3)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
 static void BM_BusBandlimit(benchmark::State& state) {
     using namespace aa01_bench;
 #if KM_HAS_BUS_BANDLIMIT
@@ -3583,6 +3672,10 @@ static void BM_RepitcherBlock(benchmark::State& state) {
 }
 BENCHMARK(BM_RepitcherBlock)->Args({12, 1})->Args({24, 1})->Args({12, 3})->Args({24, 3})->MinTime(0.1);
 
+namespace km::bench {
+int hostSimProblems() noexcept; // bench_host_sim.cpp
+}
+
 int main(int argc, char** argv) {
     // The --benchmark_out path, read before Initialize() consumes the flag: the final verdicts of
     // the time-separated confirmation are written into that JSON after the pass.
@@ -3642,6 +3735,10 @@ int main(int argc, char** argv) {
             verdicts.emplace_back("PENDING (time-separated confirmation, D-166): " + pc.label, verdict);
         }
         if (!outPath.empty()) worst::recordVerdicts(outPath, verdicts);
+    }
+    if (const int c = km::bench::hostSimProblems(); c > 0) {
+        std::fprintf(stderr, "km_bench: %d BM_HostSim run(s) did not measure their mode (P4-PRF-001)\n", c);
+        return 1;
     }
     if (const int c = voiceworst::configErrors.load(); c > 0) {
         std::fprintf(stderr, "km_bench: %d BM_KickVoiceWorstCase configuration(s) lighter than intended\n", c);

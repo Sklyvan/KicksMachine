@@ -19,6 +19,7 @@ add_library(km_engine STATIC
     # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)
     HostParams.cpp
     KickEngine.cpp
+    AudioThreadGuard.cpp # empty without KM_ALLOC_GUARD (P4-CI-001)
     # Preset catalogue, favourites, load plan and atomic load (P5-PRE-001)
     PresetCatalog.cpp
     Favourites.cpp
@@ -35,6 +36,9 @@ target_link_libraries(km_engine PUBLIC km::dsp km::xxhash PRIVATE km::options)
 # that includes engine/RenderKey.h builds without taking the warning and sanitizer flags of
 # km::options. Same number as km_options (root CMakeLists.txt); CMake merges the equal definitions.
 target_compile_definitions(km_engine PUBLIC KM_DSP_VERSION=${KM_DSP_VERSION})
+if(KM_ALLOC_GUARD) # for the plugin and its probe, which do not take km::options
+    target_compile_definitions(km_engine PUBLIC ${KM_ALLOC_GUARD_DEFINITION})
+endif()
 # std::thread of the background render thread (P4-CCH-007).
 find_package(Threads REQUIRED)
 target_link_libraries(km_engine PUBLIC Threads::Threads)

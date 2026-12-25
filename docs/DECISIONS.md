@@ -2961,6 +2961,88 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Measured on a kick of the engine with known parameters:** a pitch start 0.36 semitones off cost 10.4 dB at 256 points and about 1 dB at 1024 and 4096. The 5 ms window is shorter than a cycle of the sub (20 ms), so in the tail it follows the waveform inside each cycle. A small change of the sweep shifts that phase, which nobody hears. The loss jumped at the smallest change and then flattened, so the search had no slope to follow and stopped at about 5 dB on a kick the engine can make exactly.
 - **Decision:** the 256 point window counts for the first 40 ms, where its time resolution is needed. STFT magnitudes are pooled to a twelfth of an octave, never narrower than a bin. The floor is 50 dB instead of 70 below the loudest band. Losses from before are not comparable.
 
+## D-563 Lanes drive the layer levels and the shaper output gains (orchestrator's decision)
+- **Why:** private zaag references have a hollow of 10 to 15 dB in the mids after the punch and then a swell of 200 to 300 ms. The voice runs no lanes, and a layer's attack ends at 100 ms.
+- **Chosen:** the lanes that exist in the schema act on the six layer levels and on `shpA..D.outGain`. Not chosen: a longer attack range, which changes the schema and gives only a swell.
+- **Why the output gains too:** a layer's level acts before its distortion. Behind two hard shapers, 20 dB less level moved the mids by 0.6 dB, 20 dB less output gain by 9.4 dB (14.7 with less bus drive).
+- **Scope and tests:** `docs/contracts/P4-ENG-003-level-lanes.md`. `KM_DSP_VERSION` goes from 7 to 8.
+
+## D-564 Lanes: breakpoint order, lanes without a sounding target, the punch hits (P4-ENG-003)
+- **Order of breakpoints:** nothing in the schema keeps the times of a lane in order, and `AutomationLane` refuses a decreasing one. A breakpoint is therefore never earlier than the one before it: its time is raised to that one. The alternative, sorting, would make a point jump past its neighbour while the user drags it.
+- **Off means off:** a lane on a layer that is off, or on a shaper group that is off or sits on a layer that is off, does nothing. It does not hold the voice either.
+- **Punch hits:** a lane on `punch.level` moves the retrigger hits too, because they are part of the layer's output. Only with such a lane does the level walk raise the bound of the hits by the punch level when that is above 0 dB. Without a lane the bound stays as it was.
+- **Gain inside a shaper segment:** joined by lines between base-rate samples, delayed by the latency up to the group.
+
+## D-565 The call graph check lets the processor be an AsyncUpdater (P5-PLG-009, contract row 9)
+- The contract refused a processor that inherits `juce::AsyncUpdater`. The state restore uses it since P5-PLG-004: the host may restore on any thread, and the window is told later on the message thread. Inheriting costs the audio thread nothing; triggering does. So the class stays, and any trigger inside the graph fails. `ChangeBroadcaster` stays refused.
+
+## D-566 What the call graph check reads (`scripts/check_audio_callgraph.py`)
+- **Why, next to RTSan:** RTSan sees only what a run executes, on Linux. The wake-up of the render thread is different code on Windows, macOS and Linux, and the check reads all of it.
+- **Start:** `processBlock`, `processBlockBypassed` and `reset` of the glue. In the glue every name counts, called or not (a macro, a lambda, a member function in another file).
+- **Extended to `engine/` and `dsp/`** (the contract stopped at the glue): no lock, wait, print or wake-up may be reachable, on any platform. Many functions share a name there: `start` of the repitcher is not `start` of the thread. So a function counts only when the calling file can see it (included, declared in sight, or in the source file of a header). For one name, `publish`, it must be marked `KM_REALTIME` as well: `PresetHandoff::publish` takes a mutex and belongs to the other threads. Virtual calls do not show; the only ones that lead to the thread go through `executor_`, which the graph may not name.
+- **Also followed:** constructors and destructors of a type that is named, operators in sight, macros without parentheses, lambdas with a name, names given to a forbidden type with `using`. A function definition the script cannot place is reported as an error. Two reviews got 24 and then 11 more planted violations past it, one of them because a header did not see its own source file (`Oversampler::upsample`); each kind is now a test. That is also the warning: such a script finds what somebody thought of.
+- **Result:** clean, 838 functions. No path was found on which the audio thread wakes anybody: the worker polls (D-420).
+- **Limits:** it reads names, not types, and forbids a list of names: a call the list does not have, a function pointer from elsewhere, a call of the wrong `publish`, or the destructor of a member whose type the function does not name, gets past it. RTSan is for those, but on Linux only. A `std::function` is a gap of both when it does nothing without an open editor; the one the processor has (`onPresetChanged`) is forbidden by name. JUCE's own code is not read; RTSan runs it. `buildSpecs` is left out: it runs once, in `prepare()`.
+- **Outside `processBlock`:** JUCE's VST3 wrapper hands parameter changes of the host to the attachments of the open editor on the audio thread, before it calls `processBlock`, and those end in JUCE's own `triggerAsyncUpdate`. The feature asks for the `processBlock` graph only, so nothing here covers that (found by the review, open in BLOCKERS).
+
+## D-567 The allocation guard aborts in the test programs, not in the plugin
+- Built as D-477 says. `KM_AUDIO_SCOPE` at the top of `KickEngine::processBlock` marks the thread, in guard builds only. The abort sits in the one replacement of `operator new` (`tests/unit/alloc_counter.cpp`), which the engine's test programs and `km_plugin_probe` link. A VST3 of a guard build marks the thread but replaces nothing: a plugin must not replace the allocator of its host.
+- The mark covers the engine, not JUCE's part of `processBlock`. That part is covered by RTSan and by the counter in `km_plugin_probe --rt-midi`, which on glibc counts the C allocator as well (JUCE's `HeapBlock` does not use `operator new`). Only the probe and the real-time tests do that: in `km_tests` it would hide the heap from valgrind.
+- That a build really has the check is shown on the built engine itself (`rtsan.selftest.engine`, `allocguard.negative.engine`): the output buffer is a protected page, and the handler of the fault, inside the real `processBlock`, allocates.
+
+## D-568 RTSan on the plugin: a play head breaks the rules, and other choices against the contract text
+- **Rows 7 and 8:** the planted allocation, lock and print sit in the host's play head, which the real `processBlock` asks for the tempo. A subclass, as the contract had it, would check its own function instead, and the processor is `final`.
+- **Who does what:** in the probe the audio runs on its own thread, and parameter writes, restores and preset loads on the main thread, as in a host.
+- **Row 1:** the cache has no 1 MiB setting. The test fills it with foreign entries up to the last MiB, so renders push something out all the time.
+- **"The standalone process"** stays read as in D-478: the probe is a process of its own around the real processor. The Standalone app itself was not run under RTSan: it needs an audio device.
+
+## D-569 The engine takes the quality of the live voice at prepare (P5-PLG-003)
+- `KickEngine::prepare(sampleRate, maxBlock, mode)`: Eco, Live (default) or LiveHq. `Reference` is refused like an unusable sample rate. The plugin passes nothing, so it stays Live, and there is no parameter for it. Stored renders do not depend on it: a hit is always the reference render.
+- Row 2 (position of the onset) runs every preset and fixture in every mode at four rates; note position and block size rotate, and the whole kick is compared at 48 kHz, its first 100 ms at the other rates. Limited kicks cannot equal the voice bit for bit, so there the first sample that is not zero must be in the same place.
+
+## D-570 The host simulator drives the plugin's block without JUCE, inside km_bench (P4-PRF-001)
+- **Decision:** `bench/HostSimulator.h` makes the calls of `KicksMachineProcessor::processBlock` itself: preset loader, one atomic read per host parameter, engine, copy to the second channel. `km_bench` registers it for every bundled preset, so its figures land in the `bench.json` that `bench.ps1` and `bench.yml` already write, and a new preset is covered without an edit.
+- **Alternatives:** the real processor in `km_plugin_probe` (needs a JUCE build, which the benchmark job does not make); a program of its own (a second JSON and a workflow change).
+- **Not in the figures:** the JUCE wrapper and what a host does itself.
+
+## D-571 What the figures of the host simulator count
+- **Only blocks that sound** count for live and cached, so pauses between kicks cannot lower the p99.
+- **Blocks in which a note starts have a figure of their own** (`note_p99_us`). They are the costliest and under 1 percent of all blocks, so the p99 over all blocks does not contain them. They also have their own share of the block period (`note_p99_pct`).
+- **Over the repetitions** the median counts, for the largest block the maximum. A p99 that varies by over 10 percent is marked.
+- **A live hit is a miss with a worker that never answers:** key, lookup and render job are in the time, as in the plugin.
+- **The cost of reading the clock stays in** and is printed next to the figures (`timer_us`). It is most of an idle block's figure. Taking it off would make the figure look better than what was measured.
+
+## D-572 No limit in the simulator yet
+- **Decision:** nothing fails on a time. `bench/host_report.py` prints each share next to its BRIEF 9b budget, marks those over it, and fails only when a preset, mode or block size has no figure or lost a repetition. A run that does not measure its mode (a cached note that was no hit) makes `km_bench` exit 1, also on shared machines: that is a defect, not a reading.
+- **Why:** shared machines read up to 1.7 times apart. The limits are P4-PRF-002 to 004, after a reading on the reference machine.
+
+## D-573 The CPU budgets hold for the p99 of all sounding blocks (orchestrator)
+- **Decision:** the live and cached figures of BRIEF 9b mean the p99 over all sounding blocks, as the host simulator prints it. The blocks in which a note starts get a limit of their own, set after the reading on the reference machine. Until then they are reported, never hidden.
+- **Why:** they are under 1 percent of all blocks and cost far more, so one figure cannot judge both (D-571).
+- **Not changed:** no limit is added now. The reference machine decides whether the live budget is missed.
+
+## D-575 KM_DSP_VERSION 7 to 8 (P4-ENG-003)
+- **What moved:** a patch with an enabled lane on a layer level or a shaper output gain now sounds different for the same parameters. Without such a lane nothing moved: 1300 renders (25 presets, all four qualities, three rates) have the same bits as before.
+- **The golden record** is regenerated by the evaluator. Until then the case "the golden record carries the DSP version of this build" fails.
+- **P4-CCH-001 row 8:** the lanes leave the list of keyed parameters that are not audible, except the tension of the fifth breakpoint, which has no segment after it. The bases of that test now hold lanes that act.
+
+## D-576 Lanes, contract row 7: carriers that miss a cap without lanes (P4-ENG-003)
+- **Problem:** some bundled presets are outside the live against reference caps without any lane (P4-ENG-002). For them "inside the existing tolerances" cannot pass, whatever the lanes do.
+- **Chosen, confirmed by the orchestrator:** no tolerance changes. A carrier inside a cap without lanes must stay inside it with lanes, lifting and lowering. A defect that exists without lanes does not decide about lanes.
+- **The list cannot hide anything:** the carriers left out are fixed in the test by name, note and missed cap, with the figure of that day. A carrier outside a cap that is not on the list fails. One on the list that is back inside fails too, so the list shrinks.
+- **On the list:** lowering lanes must not make the figure worse. Lifting lanes are measured, and their figures go to `docs/BLOCKERS.md` under P4-ENG-002.
+- **Open:** the evaluator confirms that the row still proves its purpose with this wording.
+
+## D-577 Lanes, contract row 7: nine fixture readings that break the row because of lanes (P4-ENG-003)
+- **What:** six extreme fixtures, no bundled preset. In four readings a lane takes the live DC over 1e-3, in five a lowering lane widens a distance that is already over its cap. By the letter of the row the first four fail.
+- **Chosen, accepted by the orchestrator for this branch:** a second fixed list in the test (`kLaneBreaks`). No tolerance changes. An unlisted break fails, a listed one that recovers fails, a bundled preset on the list fails.
+- **Every entry has its cause and three figures:** without a lane, with it, and with a constant level change of the same size. For four entries the constant change is worse than the lane, so the lane adds nothing new.
+- **The other five are not faults of the lane code:** `retrig_hits_repitch`: the sidebands of a moving gain on a 43.65 Hz tail reach into the DC reading, which is about 13 Hz wide; without the bus clipper the engine equals a model without lane code within 1.1e-6. `decay_short_clipped`: the lane passes through levels that a constant change reads as worse (5.94 at -3 dB). `effects_all_on`: the disperser has 32 stages live and 64 in Reference. `normalise_boost` at both notes: the normaliser runs in Reference only.
+- **Bounds:** every entry of both lists fails when it reads more than 5 percent above its figure.
+- **One borderline fixture:** `all_layers_default` (live DC 9.91e-4 against 1e-3 at 29, distance 1.005 against 1.0 at 36) passes on either side of the cap in these two readings alone, up to 2 percent above it. Its lifting lane at 36 reads 1.056 and is bounded 5 percent above that. No other fixture has this margin.
+- **Scope, found by the evaluator:** all of this holds for notes 29 and 36 with one shape of lane, which is what the test plays. At other notes bundled presets break the row too (BLOCKERS, "contract row 7 fails outside notes 29 and 36"). The evaluator judges row 7 as failed as worded; how to go on is open.
+- **Confirmed by the evaluator:** no existing test, tolerance or golden file was relaxed.
+
 ## D-578 A low loss of the reference fitter does not show that a feature was reached
 - **Seen in the proof (20 kicks, one seed):** seven of the fourteen kicks with a control differ from it by less than the search's own error (3.5 to 3.7 on kicks the engine can make exactly). A fit that ignores the feature then scores well too.
 - **Chosen:** `fit-proof` also reports what the control scores and how far the fit follows the movement of level and brightness between 250 Hz and 8 kHz. A feature counts as reached only when the fit follows it better than the control does.
@@ -2982,3 +3064,46 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
   0.8 everywhere fails two fitter tests: a change nobody hears costs too much, and a short fit of the engine's own kick no longer halves its loss. 0.8 for the lanes alone gained nothing and was taken out again.
 - **Open:** a cold search does not find the hollow reliably. On seed 2 the zaag construction was already 1.2 behind before it got lanes, so the starting point is the problem, not the lanes. The orchestrator's fits that reach the full depth start from an earlier fit.
+
+## D-580 The window reads the host values, it does not listen (P5-PAR-004, amendment 2)
+- **Decision:** `ParameterBinding` replaces JUCE's parameter attachments. It registers no listener; the window compares all host values as the display refreshes, at most about 30 times a second, and moves the controls that differ. Controls write as before: begin, value, end.
+- **Why:** JUCE's VST3 wrapper calls listeners on the audio thread when the host automates (figures in BLOCKERS).
+- **Not a timer,** as first planned: BRIEF 12 wants a single `VBlankAttachment` and no timer while nothing changes. In three rounds on Linux a timer added 0.2 to 0.5 points of a core to the idle window, the refresh 0.04 to 0.2; an idle look takes 0.25 us. A window that is not on a screen reads nothing.
+- **Other than before, on purpose:** a control that is dragged or typed into is not moved by automation (JUCE's attachment moved it and threw the typed number away), and a window that closes during a drag still ends the gesture (JUCE's left it open). Automation shows up to 0.05 s later.
+- **Revert:** the attachments; `plugin_automation` then fails.
+
+## D-581 A VST3 host of our own as the test of automation
+- `km_automation_host` loads the built plugin, creates its window and automates it. It counts by replacing `malloc`, `pthread_mutex_lock` and `write`, which the plugin takes from its host, so the shipped binary is measured. glibc only, no display needed.
+- **Negative test:** the same plugin objects with a `ParameterAttachment` planted on each parameter (`PlantedListener.cpp`, never shipped).
+- The first change on the thread is left out of the count (the `thread_local` above).
+
+## D-582 What the tests of the window cannot show
+- The parameter list has no drop-down and no switch today: no choice or switch is a host parameter. Their bindings are tested on controls of the test.
+- That the window refreshes by itself needs a display: Windows always, Linux when there is one, macOS never in the probe.
+- `km_plugin_probe --controls` runs the control checks alone, for ASan and TSan builds. By hand only: no CI job builds the plugin with those two.
+- `km_automation_host` does not count `mmap`, aligned allocations, other kinds of locks or other system calls. The reviewer traced the audio threads once with strace: none but their own start, end and pauses.
+- Two hands on one parameter (a knob dragged while the number in its row is confirmed, or a preset loaded during a drag) nest their gestures at the host, as with JUCE's attachments.
+
+## D-583 A note given up during a load is silenced (P5-PRE-001, P5-PLG-004)
+- **Defect:** three things at once made a kick play the new preset's host values on the old preset's internal values and macros: a preset load whose thread the system stopped between its two halves, a `reset()` from another host thread, and a note whose first start that `reset()` turned away. `PresetLoader` tried the other values, found no complete state, counted the note in `unresolvedNotes()`, and left the last try sounding. The header promised "lost, never mixed".
+- **Seen as:** `lostButHeard` in the case "a reset() on a third thread loses a note at most". TSan, 16 copies on 4 cores: 6 of 300 runs on main, 8 of 300 on the branch of PR 102. Release on main: 0 of 600.
+- **Decision:** the loader resets the engine when it gives a note up. The other `reset()` has ended every earlier kick by then, so nothing else is cut. That kick is missing, as any kick that meets a `reset()`.
+- **Test:** "a note that a reset() costs its state during a load is silent, not half a preset" stops a load halfway (`HalfLoad`, a friend; `load()` is split in two for it, its order unchanged) and aims one `reset()` at each block. Without the fix it failed in 12 of 12 runs on 4 cores; on one core the threads never meet. So "a note that no complete state is found for is silent" reaches the same branch on one thread, every time.
+- `prepare()` and `release()` turn calls away as well and end every kick themselves.
+
+## D-584 The reset() case loads on until enough notes were heard
+- On a crowded machine 400 loads could end before 100 notes survived (6 of 600 TSan runs, "100 > 100" the nearest). The case now goes on loading, at most 20000 times. Its limits are unchanged.
+
+## D-585 Lanes, contract row 7 over notes 24 to 47: no worse than the constant levels on the way (P4-ENG-003, orchestrator)
+- **Why:** the evaluator found that row 7 holds only at the two notes its test played (29 and 36).
+- **Rule:** a reading over its cap may be no worse than the worst reading of the same kick at the same note with every moved level held where the lanes are at one moment (97 moments over 0.48 s, and without lanes). For distance, live DC and clean peak. Reference DC and true peak stay inside their caps. No cap changes.
+- **Exceptions by name (`kMovementBreaks`), none by a margin:** 56 entries, each for one kick, note, cap and direction. 45 break the rule, 11 are less than half a percent under it and listed because another compiler may put them on the other side. An entry fails 5 percent above its figure, and when it is more than 1 percent inside the rule again.
+- **Bundled presets, with the lanes of the test:** one breaks it, `uptempo_01` at 38: live DC 0.00127 against 0.00115 for the worst constant level. `zaag_01` at 24 (clean peak) is listed as a close call.
+- **Shown for the two sets of lanes the test plays, not for every lane.** The evaluator played 360 kicks with random lanes on the bundled presets: 13 break the rule by more than 1 percent. Distance is at most 7 percent over, live DC up to 3.6 times its limit (table in BLOCKERS).
+- **Soft spot:** DC is read after the first 100 ms, but levels the lanes left before that count as "on the way" too. Five unlisted fixture readings pass only because of it: four within 1 percent, and `heavy_drive_chain` at 40, lowering, 0.0062 against 0.0038.
+- **Only movement as the cause is shown for the list,** not a separate cause for each fixture.
+- **DC of a moving gain:** in `zaag_01`, `uptempo_01` and `reverb_fdn_long` the bus clipper makes it. A tanh outside the engine makes the same from the signal before it (`zaag_01` at 26: 0.001262 against 0.001261). In other kicks part or all of it is there before the clipper: 0.011 of 0.024 in `heavy_drive_chain` at 26, about 60 percent in `retrig_hits_repitch` and `all_layers_default` at 26, all of it in `eq_stack_extreme`, whose clipper is off.
+- **Not a fault of the lanes or the live voice where the clipper makes it:** Live, LiveHq and the Reference voice read the same within 2 percent (`effects_all_on` at 38: 9). The reference renderer takes it out of the whole kick afterwards (D-265). The live voice has no correction that follows the level, only the fixed filter before the clipper. Its cutoff changes little for `zaag_01`, `uptempo_01` and `heavy_drive_chain`, more for three fixtures.
+- **Not fixed:** by the comment in `KickVoice.cpp` a filter after the clipper would lift the output by up to 2 times; not measured here. Whether the DC is accepted is open.
+- **Tests:** bundled presets at 26 and 38 in the fast suite, all kicks at every note under the slow label, and a case for the cause. The cases of D-576 and D-577 stay as they were.
+- D-579 is used by the fitter, so this is the first number of the next block.
