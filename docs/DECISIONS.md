@@ -3140,7 +3140,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Gate:** the finalists, the shaper and waveform swaps and the last polish are all read at the 24 notes. A kick inside the limit always beats one outside it. If none gets inside, the one with the best sum of loss and DC comes out, with a warning and the figure in the report.
 - **Repair:** a finalist over the limit gets up to three more searches with DC as a penalty (0.3, 1 and 3 per dB), on its worst notes, three more each round. It stops when the kick is inside, or can no longer beat one that is.
 - **Small steps (0.02) and 5000 renders per round:** steps of 0.05 with 1500 lost the fit (`plain` 2.1 to 4.0).
-- **Figures** (synthetic kicks, seed 1, same code with the gate off and on):
+- **Figures** (synthetic kicks, seed 1, commit c76e419 with the gate off and on; from before the attack term and the crunch fix of D-588):
 
 | Kick | Loss off | Loss on | Worst DC off (note) | Worst DC on (note) | Notes over, off | Notes over, on | Minutes off | Minutes on |
 |---|---|---|---|---|---|---|---|---|
@@ -3152,4 +3152,27 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 - **Price:** `zaag_even` and `zaag_swell` come out with another construction. The one with lanes that won `zaag_swell` still read 3.1 times the limit when the repair gave it up.
 - **Not shown:** other seeds, real kicks, lengths other than the fitted one, moved macros, how the results sound.
-- **Revert:** pass no `live_dc` to `fit`.
+- **After the review:** a kick with lanes over the limit no longer replaces the same kick without them that is inside. Both stay in the race.
+- **Revert:** pass no `live` to `fit` (this also drops D-588).
+
+## D-588 The fitter keeps the attack over the play range
+- **Why:** a kick fitted at one note can lose its attack on others, which was heard as a missing transient. The loss only hears the fitted note.
+- **Measure:** the level in three bands (150 to 1000, 1000 to 5000, 5000 to 16000 Hz), at 0 to 10 and 10 to 50 ms, in dB relative to the whole kick. The attack figure of a note is the mean difference of these six numbers from the reference. It is read from the same live renders as the DC.
+- **Use:** 1.3 times (mean over the notes plus 0.3 times the worst note) is added to the loss. The DC limit of D-587 still comes first. While searching, four notes spread over the range are heard. Finalists, swaps, the last polish and the result are read at all notes. The report gives the mean, the worst note and every finalist.
+- **Figures** (synthetic kicks, seed 1; attack error as mean / worst note):
+
+| Kick | Loss, D-587 | Loss now | Attack, D-587 | Attack now | Worst DC now (note) | Minutes now |
+|---|---|---|---|---|---|---|
+| plain | 2.20 | 2.83 | 4.64 / 9.92 dB | 0.57 / 0.80 dB | 0.003 % (36) | 47 |
+| zaag_even | 4.20 | 4.90 | 2.95 / 4.94 dB | 0.73 / 0.95 dB | 0.045 % (24) | 29 |
+| saw | 3.92 | 4.35 | 1.58 / 3.55 dB | 0.22 / 0.33 dB | 0.019 % (32) | 59 |
+| zaag_swell | 5.34 | 5.45 | 3.04 / 6.97 dB | 1.15 / 1.78 dB | 0.091 % (29) | 44 |
+| detuned | 4.53 | 4.54 | 2.36 / 3.70 dB | 0.99 / 1.18 dB | 0.060 % (47) | 53 |
+
+- **Commits:** `plain` is from 27af0f0, before the review fixes. The other four are from 6510392. Minutes are from a shared machine with other jobs running.
+- **Price:** more loss at the fitted note, and often another construction. `zaag_swell` still ends without lanes.
+- **Known bias:** when the attack of a kick follows the key, even an exact fit reads above zero away from its note (up to 5.2 dB on a note in the reviewer's probes). The term therefore favours constructions whose attack stays put. `punch.keyTrack` could fix the attack without a cost at the fitted note. It is not searched yet and stays at 1.
+- **Fixed on the way:** the second crunch of `zaag_two_crunches` stayed at about 2.1 kHz on every note, because `tick.keyTrack` was 0. Earlier fits with that construction have the fault.
+- **Range and octave:** `--play-notes LOWEST HIGHEST` and `--tail-octave` replace the fixed notes 24 to 47 and the tail at the played pitch. The defaults are as before.
+- **Not shown:** other seeds, real kicks, how the results sound, a fit with a lower tail on more than the planted tests.
+- **Revert:** set `ATTACK_WEIGHT` to 0.
