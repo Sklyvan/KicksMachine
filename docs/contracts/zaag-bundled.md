@@ -25,7 +25,8 @@ No cap, tolerance, golden file or existing list entry changes.
 | E | "any acting lane of a bundled preset counts as its own" | a lane of 0.4 dB and one that moves after 2 s count, a lane on a level that is off does not |
 | F | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", all eight, notes 24 to 47 | inside the limit of P4-ENG-001, or listed with its figure in `kOverAtRate` (D-595): at most 5 percent above it, and off the list once as far inside the limit |
 | G | "no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level" | behaviour 2, for the graph issues and the level. The true peak is judged by the existing case on usable macros, at note 30 and not at 32 and 29 |
-| H | "live DC stays capped wherever the macros of Zaag 02 and 03 stand" (fast) and six slow cases "live DC over the macro positions" | at most 9.0 times the limit of P4-ENG-001 (D-596). Fast: all corners, 48 kHz, every third note. Slow: all corners and 24 positions in between, notes 24 to 47, at 44.1, 48 and 96 kHz |
+| H | "live DC under the macros of Zaag 02 and 03 stays under its cap at the corners" (fast) and eight slow cases "live DC over the macro positions" | at most 9.0 times the limit of P4-ENG-001 (D-596). Fast: all corners, 48 kHz, every third note. Slow, at 44.1, 48, 88.2 and 96 kHz: all corners and 24 positions in between on notes 24 to 47, Length in 40 steps on notes 24, 25, 37, 38 and 45, and the worst position a search found |
+| I | "control for the macro cap: a Length that stops the kick early is over it" | Zaag 03 with its first macro ranges reads over 9.0 times |
 | D | control for C | a made-up kick whose attack loses 4 dB on some notes is over the limit, the same kick without the loss is not |
 
 ## Proof
