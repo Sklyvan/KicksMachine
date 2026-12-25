@@ -56,6 +56,12 @@ public:
     void setBand(std::size_t index, const BandSettings& settings) noexcept;
     /// In place, any n (n == 0 with a null pointer included). Real-time safe.
     void process(float* data, std::size_t n) noexcept KM_REALTIME;
+    /// Every running band's state is exactly zero: zeros in give zeros out and leave it so.
+    [[nodiscard]] bool atRest() const noexcept KM_REALTIME {
+        for (const Band& b : bands_)
+            if (b.raw.enabled && (b.s1 != 0.0 || b.s2 != 0.0)) return false;
+        return true;
+    }
     /// Number of coefficient computations so far.
     std::uint64_t coefficientUpdates() const noexcept { return updates_; }
 

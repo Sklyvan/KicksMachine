@@ -469,6 +469,12 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   More than 0.5 dB is added on `raw_01` at 29 (+0.70) and `frenchcore_01` at 36 (+0.58), and on the fixtures `asym_diode_dc` (+0.69, +0.97) and `decay_short_clipped` (+0.93, +3.26). The figures of the fixtures without lanes are in `tests/unit/test_level_lanes.cpp`; its row 7 cases print those with lanes. Live DC grows as well: `effects_all_on` at 36 from 0.0125 to 0.0264, `reverb_fdn_long` at 29 from 0.0060 to 0.0187.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
 
+## OPEN A shaper or reprocess pass that the layout rule drops is not reported (D-560)
+- **What:** `describeGraph` sets `kIssueLayoutRejected` and makes the block inactive. `render_cli` prints nothing, and the plugin's parameter list shows the shaper as on. A sound designer turns a knob that does nothing.
+- **Wanted:** a warning in `render_cli` that names the group, and a mark at that shaper in the plugin's parameter list. The same for reserved blocks (`kIssueReservedBlock`) and chains that are too long.
+- **Same kind of defect:** a preset without a `macros` key gets the macro template of its style, which overwrites parameters of the file, without a message. (Unknown keys such as `eq21.gain` are reported: `render_cli` warns on stderr, in batches too.)
+- **Not now:** no fix in this branch (orchestrator). The fitter avoids it with an effect at mix 0 between two groups.
+
 ## OPEN The "Bounce" macro does nothing (preset item, D-563)
 - **Seen:** "Bounce" drives only the depth of lane 1. No style template and no bundled preset switches that lane on or gives it a target, so turning the macro changes no sound. The styles bounce and upzaag use it. "Knock" (krach) and "Buzz" (microwave) have the same silent lane part, but each has a second target that sounds.
 - **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.

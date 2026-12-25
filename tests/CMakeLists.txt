@@ -475,6 +475,27 @@ catch_discover_tests(km_limiter_split_tests
     PROPERTIES LABELS "slow"
     DISCOVERY_MODE PRE_TEST)
 
+# Note-on cost (docs/contracts/note-on-cost.md, D-574): its own binary.
+add_executable(km_note_on_cost_tests
+    unit/test_render_key_memo.cpp
+    unit/test_graph_rest_skip.cpp
+    unit/test_note_on_cost_engine.cpp
+    unit/test_note_on_cost_voice.cpp
+    unit/test_rest_blocks.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_note_on_cost_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_note_on_cost_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_note_on_cost_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_note_on_cost_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_note_on_cost_tests
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+
 # Live against reference (P4-ENG-002, D-479): its own binary, registered twice, under "fast" and, with a
 # name prefix, under "equivalence".
 add_executable(km_equivalence_tests

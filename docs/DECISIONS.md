@@ -2939,6 +2939,28 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Cost:** every run compiles again, about 5 s per worker and at the same time in all of them; before, only the first run did. A killed run leaves its folder (about 0.4 MB per worker) in the system's temporary folder.
 - **Not covered:** kicklab commands that analyse in their own process still use the normal cache. If one crashes in `gufunc.py`, delete the `.nbi` and `.nbc` files in the `__pycache__` folders of librosa, or in `NUMBA_CACHE_DIR` if it is set.
 
+## D-559 Fitting to one real reference kick comes before everything else
+- **Context:** Joan ran the plugin in Ableton. It works, but the kicks "are not good and they sound really far away from what I would expect". Presets written by hand and tuned to the medians in `data/targets/` have now failed twice by ear (D-412, D-458).
+- **Decision (orchestrator, on Joan's feedback):** `kicklab fit-reference` comes first: one reference kick, one search for the parameters whose render is closest. No more drafts tuned by hand. The five drafts of D-458 count as rejected.
+- **Loss:** the core of P6-FIT-001 and P6-FIT-002 without a pitch term, because the pitch consensus (P2-ANA-014 and 015) is not finished. The note is the lowest strong partial of the tail, or given by hand.
+- **Privacy:** results hold the reference itself. They only go where git ignores them (`renders/fit/`), the folder is named after the sound and not the file, and no message names the file.
+- **Not claimed:** no `passes` flag of P6 changes. A low loss is not a listening test.
+
+## D-560 The engine drops serial distortion in silence, an effect at mix 0 keeps it
+- **Found while building D-559:** two shaper groups on one route with only bells between them share an oversampling segment, and the layout rule (D-254) then makes the later group inactive. Extra reprocess passes go the same way. In the test chain, a second tanh at +14 dB and 2 to 5 passes at +6 and +18 dB changed no sample. Nothing tells the user: the graph sets an issue flag, the render succeeds.
+- **Way round it, inside today's schema:** an effect between two groups ends the segment. At mix 0 it passes the signal bit for bit, and the second group is heard. Each group then has its own oversampling and band limit, so the reason for the rule (aliasing of stacked shapers in one segment) does not apply in the same way. Aliasing of such chains is not measured yet.
+- **Decision:** the fitter's constructions use it. Whether the engine should split the segment itself is the orchestrator's to decide: it would change existing presets that hold a dropped group.
+
+## D-561 The loss matches how the pattern of the tail changes from cycle to cycle
+- **Heard (Joan, on early fits of private zaag references):** a crunch that slides against the sub is "too dirty". With the crunch locked to the sub, the tail is "more like a simple wave, they got worse". The spectral loss saw neither.
+- **Measured by the orchestrator, 50 references:** likeness of the mids (250 Hz to 8 kHz, 130 to 385 ms) after 1, 2, 3, 5 and 7 sub cycles, median 0.91, 0.82, 0.69, 0.49, 0.34. The dirty fits read about 0.3 throughout, the simple waves 0.99.
+- **Decision:** the loss matches that whole curve of the reference, from both sides (weight 8 dB for a mean difference of 1; best lag within 1.5 percent of the period). Tails beside a punch drift slowly: 0 to 3 semitones over up to 1.5 s, fine tune within 40 cents.
+- **Replaces** the first version of the same day, which only punished a shortfall and locked those tails to the note.
+
+## D-562 The shortest STFT window of the loss only counts in the attack
+- **Measured on a kick of the engine with known parameters:** a pitch start 0.36 semitones off cost 10.4 dB at 256 points and about 1 dB at 1024 and 4096. The 5 ms window is shorter than a cycle of the sub (20 ms), so in the tail it follows the waveform inside each cycle. A small change of the sweep shifts that phase, which nobody hears. The loss jumped at the smallest change and then flattened, so the search had no slope to follow and stopped at about 5 dB on a kick the engine can make exactly.
+- **Decision:** the 256 point window counts for the first 40 ms, where its time resolution is needed. STFT magnitudes are pooled to a twelfth of an octave, never narrower than a bin. The floor is 50 dB instead of 70 below the loudest band. Losses from before are not comparable.
+
 ## D-563 Lanes drive the layer levels and the shaper output gains (orchestrator's decision)
 - **Why:** private zaag references have a hollow of 10 to 15 dB in the mids after the punch and then a swell of 200 to 300 ms. The voice runs no lanes, and a layer's attack ends at 100 ms.
 - **Chosen:** the lanes that exist in the schema act on the six layer levels and on `shpA..D.outGain`. Not chosen: a longer attack range, which changes the schema and gives only a swell.
@@ -2999,6 +3021,25 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** they are under 1 percent of all blocks and cost far more, so one figure cannot judge both (D-571).
 - **Not changed:** no limit is added now. The reference machine decides whether the live budget is missed.
 
+## D-574 Cheaper note-ons: only the two changes that keep every bit (orchestrator)
+- **Seen:** the host simulator reads live p99 figures over 5 percent of a core on a shared 2.1 GHz VM (171 and 170 us against 133 us for `raw_01` and `euphoric_01`, 128 samples at 48 kHz). Around a note two kicks render at once; the layer shapers, their oversamplers and the bus clipper are about half of a note-on block.
+- **Approved:** keep the parameter words of the render key between notes, and skip a layer's chain while its input and all its states are exactly zero. Contract: `docs/contracts/note-on-cost.md`.
+- **Rejected for now:** the layer segments or the bus clipper at 4x instead of 8x (p99 about 25 or 15 percent lower). Both change the sound, and the presets are being fitted to references. Also rejected: the same skip with a floor of -120 dBFS, which is not bit equal.
+- **How the key stays right:** the memo compares the parameter values themselves at every note instead of being told about changes. A missed change would play the wrong cached kick, which is worse than 13 us.
+- **With level lanes:** they are keyed parameters, so the memo covers them. A lane on an output gain keeps its time while the chain sleeps.
+- **Readings (main f60d91a6 against this change, shared VM, 128 samples at 48 kHz, median of 6 runs, same bits for all six presets), us:**
+
+| Preset | p50 of all blocks | p99 of all blocks | note-on p50 |
+|---|---|---|---|
+| raw_01 | 69 to 70 | 138 to 136 | 154 to 150 |
+| euphoric_01 | 69 to 51 | 140 to 122 | 154 to 129 |
+| zaag_01 | 60 to 59 | 115 to 112 | 125 to 121 |
+| frenchcore_01 | 62 to 55 | 124 to 112 | 137 to 114 |
+| uptempo_01 | 62 to 48 | 124 to 112 | 133 to 115 |
+| gabber_01 | 40 to 41 | 79 to 76 | 88 to 81 |
+
+- **What that says:** the skip helps where a layer ends well before the kick. In `raw_01` and `zaag_01` it does little, there only the note-on gets cheaper. An asymmetric shaper keeps its chain awake (the DC blocker at 7 Hz never reaches zero). The VM was faster on this day than for the figures above (171 and 170 us then, 138 and 140 now), so only the pairs compare. The reference machine decides about the budget (D-573).
+
 ## D-575 KM_DSP_VERSION 7 to 8 (P4-ENG-003)
 - **What moved:** a patch with an enabled lane on a layer level or a shaper output gain now sounds different for the same parameters. Without such a lane nothing moved: 1300 renders (25 presets, all four qualities, three rates) have the same bits as before.
 - **The golden record** is regenerated by the evaluator. Until then the case "the golden record carries the DSP version of this build" fails.
@@ -3020,6 +3061,28 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **One borderline fixture:** `all_layers_default` (live DC 9.91e-4 against 1e-3 at 29, distance 1.005 against 1.0 at 36) passes on either side of the cap in these two readings alone, up to 2 percent above it. Its lifting lane at 36 reads 1.056 and is bounded 5 percent above that. No other fixture has this margin.
 - **Scope, found by the evaluator:** all of this holds for notes 29 and 36 with one shape of lane, which is what the test plays. At other notes bundled presets break the row too (BLOCKERS, "contract row 7 fails outside notes 29 and 36"). The evaluator judges row 7 as failed as worded; how to go on is open.
 - **Confirmed by the evaluator:** no existing test, tolerance or golden file was relaxed.
+
+## D-578 A low loss of the reference fitter does not show that a feature was reached
+- **Seen in the proof (20 kicks, one seed):** seven of the fourteen kicks with a control differ from it by less than the search's own error (3.5 to 3.7 on kicks the engine can make exactly). A fit that ignores the feature then scores well too.
+- **Chosen:** `fit-proof` also reports what the control scores and how far the fit follows the movement of level and brightness between 250 Hz and 8 kHz. A feature counts as reached only when the fit follows both better than the control does; one of the two is "in part" at best (`growl`: level better, 2.9 against 3.5, brightness much worse, 5.4 against 1.1).
+- **Open:** the loss itself still hears too little of a hollow after the punch: `zaag_even` in place of `zaag_swell`, 12 dB without the dip, scores 2.9. The weight of the mids term (0.3) has to be looked at before lanes are fitted.
+
+## D-579 The fitter searches level lanes
+- **Lanes:** the zaag constructions name the shapers whose output gain gets a lane: the crunch's last one, the second crunch's and the punch's. Five points, first and last fixed in time, the others sorted; value 0 changes nothing, 1 lowers by 21.6 dB. This layout comes from the orchestrator's fits of the private zaag references.
+- **When:** after the polish, from no effect and with small steps: first the lanes alone, then everything (3000 renders). The race cannot see what lanes would give, so the best construction that can take them is always polished as well. Without that rule none reached the final round on `zaag_swell`.
+- **Engine:** only with a `render_cli` of `KM_DSP_VERSION` 8 or later. An older one renders lanes as nothing, so the step is left out.
+- **Mids weight stays 0.3.** Two ways to raise it to 0.8 were tried on `zaag_swell` (lowest level in the dip, 250 Hz to 8 kHz; target 29 dB):
+
+  | Fit | Seed | Lowest level, dB | Winner |
+  |---|---|---|---|
+  | no lanes | 1 | 41 | no zaag construction |
+  | lanes, 0.3 | 1 | 37 | `zaag_two_crunches` |
+  | lanes, 0.8 everywhere | 1 | 32 | `zaag_two_crunches` |
+  | lanes, 0.8 only while the lanes alone are placed | 1 | 37 | `zaag_two_crunches` |
+  | the same | 2 | 39, and no swell after it | `saw_2`, without lanes |
+
+  0.8 everywhere fails two fitter tests: a change nobody hears costs too much, and a short fit of the engine's own kick no longer halves its loss. 0.8 for the lanes alone gained nothing and was taken out again.
+- **Open:** a cold search does not find the hollow reliably. On seed 2 the zaag construction was already 1.2 behind before it got lanes, so the starting point is the problem, not the lanes. The orchestrator's fits that reach the full depth start from an earlier fit.
 
 ## D-580 The window reads the host values, it does not listen (P5-PAR-004, amendment 2)
 - **Decision:** `ParameterBinding` replaces JUCE's parameter attachments. It registers no listener; the window compares all host values as the display refreshes, at most about 30 times a second, and moves the controls that differ. Controls write as before: begin, value, end.

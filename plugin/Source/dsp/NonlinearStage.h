@@ -179,6 +179,7 @@ public:
         reset();
     }
     void reset() noexcept { x1_ = 0.0; y1_ = 0.0; }
+    [[nodiscard]] bool atRest() const noexcept { return x1_ == 0.0 && y1_ == 0.0; }
     /// Peak (L-infinity) gain bound: the L1 norm of the impulse response, 2 for any cutoff (as
     /// DcBlocker::peakGain()). Used by NonlinearStage::liveQuality() (D-089).
     static constexpr double peakGain() noexcept { return 2.0; }
@@ -415,6 +416,14 @@ public:
         linLeft_ = 0;
         gliding_ = false;
         if constexpr (kAsymmetric) dc_.reset();
+    }
+
+    /// Zeros in give zeros out and change nothing. Second-order ADAA (offline only) never says so.
+    [[nodiscard]] bool atRest() const noexcept KM_REALTIME {
+        if (gliding_ || order_ == AdaaOrder::Second || fn_.f(0.0) != 0.0) return false;
+        if (order_ == AdaaOrder::First && !adaa1_.atRest()) return false;
+        if constexpr (kAsymmetric) return dc_.atRest();
+        else return true;
     }
 
     /// Delay in half samples at the rate the stage runs at: ADAA1 adds 1/2, ADAA2 adds 1.
