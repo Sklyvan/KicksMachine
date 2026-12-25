@@ -259,12 +259,19 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     from pathlib import Path
 
     from kicklab.fit import result, run
+    from kicklab.fit.engine import find_render_cli
     from kicklab.fit.proof import scaled
+    from kicklab.fit.styles import family_of
 
     try:
         start = json.loads(Path(args.preset).read_text(encoding="utf-8")) if args.preset else None
     except (OSError, ValueError):
         LOG.error("the start preset cannot be read")
+        return 2
+    try:
+        family_of(args.style)
+    except ValueError:
+        LOG.error("unknown style")
         return 2
     # A path with spaces and no quotes arrives in pieces.
     name = sys.stdin.readline().rstrip("\r\n") if args.reference == ["-"] else " ".join(args.reference)
@@ -280,14 +287,15 @@ def run_fit_reference(args: argparse.Namespace) -> int:
             seed=args.seed,
             workers=args.workers,
         )
-    except (
-        run.UnusableReferenceError,
-        result.NotPrivateError,
-        LibraryWriteError,
-        RuntimeError,
-        ValueError,
-    ) as exc:
-        LOG.error("%s", exc)
+    except run.UnusableReferenceError:
+        LOG.error("unusable reference: unreadable, silent, not finite, or its channels cancel in mono")
+        return 2
+    except (result.NotPrivateError, LibraryWriteError):
+        LOG.error("the result folder must be private and outside the library")
+        return 2
+    except (RuntimeError, ValueError) as exc:  # the message may hold a path (D-024)
+        built = find_render_cli() is not None
+        LOG.error("the fit failed: %s", type(exc).__name__ if built else "render_cli is not built")
         return 2
     LOG.info("written to renders/fit/%s", folder.name)
     return 0
