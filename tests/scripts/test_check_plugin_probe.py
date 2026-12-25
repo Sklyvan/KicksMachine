@@ -375,6 +375,7 @@ def editor_report() -> dict:
         "moveChangesHost": True,
         "moveChangesSound": True,
         "mappedDisabled": True,
+        "windowRefreshes": False,
         "openCloseCycles": 50,
         "audioAllocations": 0,
     }
@@ -393,10 +394,22 @@ def cache_report() -> dict:
     }
 
 
+def latency_report() -> dict:
+    figures = {44100: 73, 48000: 75, 88200: 89, 96000: 92, 176400: 120, 192000: 125}
+    return {
+        "mode": "latency",
+        "rates": [
+            {"sampleRate": float(rate), "limiter": n, "reported": [n] * 11}
+            for rate, n in figures.items()
+        ],
+    }
+
+
 def check(
     tmp_path: Path,
     *,
     cache: dict | str | None = None,
+    latency: dict | str | None = None,
     presets: dict | str | None = None,
     editor: dict | str | None = None,
     directory: Path | None = None,
@@ -407,6 +420,7 @@ def check(
         ("--presets", presets),
         ("--editor", editor),
         ("--cache", cache),
+        ("--latency", latency),
     ):
         if value is None:
             continue
@@ -444,6 +458,7 @@ def test_every_report_together_passes(tmp_path: Path) -> None:
         "--presets": presets_report(directory),
         "--editor": editor_report(),
         "--cache": cache_report(),
+        "--latency": latency_report(),
         "--schema": schema(208),
     }
     args = [sys.executable, str(SCRIPT), "--preset-dir", str(directory)]
@@ -602,6 +617,8 @@ EDITOR_FAULTS = [
     (("moveChangesHost",), False),
     (("moveChangesSound",), False),
     (("mappedDisabled",), False),
+    (("windowRefreshes",), DELETE),
+    (("windowRefreshes",), 1),
     (("openCloseCycles",), 49),
     (("openCloseCycles",), DELETE),
     (("audioAllocations",), 1),
@@ -652,6 +669,31 @@ def test_each_planted_cache_fault_fails(
 ) -> None:
     report = planted(cache_report(), path, value)
     code, out = check(tmp_path, cache=report, directory=preset_dir(tmp_path))
+    assert code == 1 and "FAILED" in out, out
+
+
+@pytest.mark.parametrize(
+    "path, value",
+    [
+        (("mode",), "cache"),
+        (("rates",), []),
+        (("rates", 1, "sampleRate"), 44100.0),
+        (("rates", 1, "limiter"), 0),
+        (("rates", 1), {"sampleRate": 48000.0, "limiter": 76, "reported": [76] * 11}),
+        (("rates", 2), {"sampleRate": 88200.0, "limiter": 0, "reported": [0] * 11}),
+        *((("rates", rate, "reported", 10), 81) for rate in range(6)),
+        (("rates", 3, "reported", 0), 0),
+        (("rates", 3, "reported", 1), None),
+        (("rates", 4, "reported"), []),
+        (("rates", 4, "reported"), [120] * 10),
+    ],
+)
+def test_each_planted_latency_fault_fails(
+    tmp_path: Path, path: tuple, value: object
+) -> None:
+    code, out = check(tmp_path, latency=latency_report())
+    assert code == 0, out
+    code, out = check(tmp_path, latency=planted(latency_report(), path, value))
     assert code == 1 and "FAILED" in out, out
 
 

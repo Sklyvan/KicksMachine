@@ -72,7 +72,8 @@ struct GraphBlock {
     /// (D-254); passes the rule rejects are dropped from the end (kIssueLayoutRejected). 1 otherwise.
     std::uint8_t passes = 1;
     /// Peak bound of the block for ANY input bounded by 1 (D-254 round 2): the L1 norm of its
-    /// impulse response, or an upper envelope of it. Gain-only group: its output gain. Bell: the L1
+    /// impulse response, or an upper envelope of it. Gain-only group: its output gain, with
+    /// lanes the highest one they reach (D-563). Bell: the L1
     /// norm of its biquad, the largest over kBoundRates. Flanger, phaser, disperser: envelopes
     /// fitted to the measured L1 norm with a margin. Resonator and reverbs: kUnboundedLevel (no
     /// finite bound is claimed). Ring modulator: 1. Shaper groups that run are bounded by the
@@ -173,6 +174,8 @@ struct GraphLoadResult {
 /// `preset` and `desc` are unchanged. Control side only (allocates).
 GraphLoadResult loadGraphJson(std::string_view json, Preset& preset, GraphDesc& desc);
 
+class LevelLanes;
+
 /// The runtime graph.
 class LayerGraph {
 public:
@@ -193,8 +196,10 @@ public:
     /// Audio side, between sub-blocks or at note-on: takes the description and the block settings
     /// from a snapshot already quantised to display resolution (ParamValues::quantised()).
     /// Allocation-free. Blocks whose membership or settings changed restart from a zero state.
-    void configure(const ParamValues& quantised, const CurveSet& curves, const GraphDesc& desc,
-                   int midiNote) noexcept KM_REALTIME;
+    /// `lanes`: the started lanes of the note, which must outlive its processing. The graph takes those of
+    /// the output gains of the groups that run (D-563). Without them the gains stay where they are.
+    void configure(const ParamValues& quantised, const CurveSet& curves, const GraphDesc& desc, int midiNote,
+                   LevelLanes* lanes = nullptr) noexcept KM_REALTIME;
 
     /// Exact latency of the route's own chain in samples (sum of its active blocks; 0 for an empty
     /// chain), before alignment.

@@ -5,7 +5,14 @@
 //                       editor against the bare engine (P5-PLG-004, P5-PLG-005)
 //   --presets           every bundled preset through loadPreset(), and the host tempo (P5-PRE-001)
 //   --cache             stored renders in the real processor: hits, changes and shutdown (P4-CCH-003, P4-CCH-004)
+//   --latency           the reported latency at every rate, before and after all that must not change it (P5-PLG-003)
+//   --rt-midi           blocks full of MIDI while another thread writes parameters, states and presets
+//                       (P5-PLG-009); under RealtimeSanitizer every block is checked. With --plant alloc,
+//                       lock or log the host's play head breaks the rules inside processBlock(): proof
+//                       that the check is on
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
+//   --controls          of --editor only the controls against the host values (P5-PAR-004 rows 12 to 16):
+//                       runs in sanitizer builds, which cannot count allocations
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
 // scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
 // code 1 when the glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
@@ -21,6 +28,8 @@
 #include "engine/ParamRegistry.h"
 #include "engine/PluginState.h"
 #include "engine/ReferenceRenderer.h"
+#include "plugin/ParameterBinding.h"
+#include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 
 #include <algorithm>
@@ -32,12 +41,19 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if JUCE_LINUX || JUCE_WINDOWS
+namespace juce::detail {
+bool dispatchNextMessageOnSystemQueue(bool returnIfNoPendingMessages); // in juce_events, in no header
+}
+#endif
 
 namespace {
 
@@ -864,6 +880,17 @@ Cycles openAndClose(KicksMachineProcessor& processor, int cycles) {
     return result;
 }
 
+#if JUCE_LINUX || JUCE_WINDOWS // a console program has no message loop on macOS
+/// Delivers messages until `done`, for ten seconds at most; whether it is. Not runDispatchLoop(): its end
+/// is final, no message is posted after it.
+template <typename Done> bool pumpUntil(const Done& done) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!done() && std::chrono::steady_clock::now() < end)
+        if (!juce::detail::dispatchNextMessageOnSystemQueue(true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return done();
+}
+#endif
+
 /// The open editor follows a restore, from this thread and from another one, and names a preset that this
 /// release has changed without selecting its successor.
 void checkEditorFollowsRestore() {
@@ -900,14 +927,332 @@ void checkEditorFollowsRestore() {
         if (select.getItemText(i) == listed) select.setSelectedItemIndex(i, juce::sendNotificationSync);
     if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))
         throw std::runtime_error("the changed preset cannot be chosen again");
-#if JUCE_LINUX || JUCE_WINDOWS // a console program has no message loop on macOS
+#if JUCE_LINUX || JUCE_WINDOWS
     processor->loadPreset(km::engine::kInitPresetId);
     std::thread([&] { restore(*processor, state); }).join();
-    juce::MessageManager::callAsync([] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-    juce::MessageManager::getInstance()->runDispatchLoop();
-    if (select.getText() != listed || !showsMapping(*editor, entryOf(kMacroPreset)))
+    if (!pumpUntil([&] { return select.getText() == listed; }) || !showsMapping(*editor, entryOf(kMacroPreset)))
         throw std::runtime_error("the editor does not follow a restore on another thread");
 #endif
+}
+
+// ---- The controls and the host parameters (P5-PAR-004 rows 12 to 17, D-580) ----
+
+void require(bool right, const std::string& what) {
+    if (!right) throw std::runtime_error("the controls: " + what);
+}
+
+/// What the window does as the display refreshes.
+void tick(juce::AudioProcessorEditor& editor) { dynamic_cast<KicksMachineEditor&>(editor).showParameters(); }
+
+juce::Component& rowControl(juce::Component& editor, const juce::String& id) {
+    juce::Component* found = nullptr;
+    visitAll(control<juce::Viewport>(editor, "paramList"), [&](juce::Component& c) {
+        if (isControl(c) && c.getComponentID() == id) found = &c;
+    });
+    require(found != nullptr, "no row for " + id.toStdString());
+    return *found;
+}
+
+/// The first parameter whose control does not show its value; empty when all do. Compared as each control
+/// shows it: the legal value next to it, the item, on or off.
+juce::String wrongControl(juce::Component& editor, const KicksMachineProcessor& processor) {
+    const juce::StringArray ids = idsOf(processor);
+    juce::String wrong;
+    const auto check = [&](juce::Component& c, const juce::RangedAudioParameter& p, const juce::String& name) {
+        const float value = p.getValue();
+        bool right = false;
+        if (const auto* slider = dynamic_cast<juce::Slider*>(&c)) {
+            const auto range = p.getNormalisableRange();
+            right = std::abs(slider->getValue() - static_cast<double>(range.snapToLegalValue(p.convertFrom0to1(value)))) <=
+                    1e-6 * static_cast<double>(range.end - range.start);
+        } else if (const auto* box = dynamic_cast<juce::ComboBox*>(&c))
+            right = box->getSelectedItemIndex() == juce::roundToInt(value * static_cast<float>(box->getNumItems() - 1));
+        else if (const auto* button = dynamic_cast<juce::Button*>(&c)) right = button->getToggleState() == (value >= 0.5f);
+        if (!right && wrong.isEmpty()) wrong = name;
+    };
+    for (int i = 0; i < ids.size(); ++i) check(rowControl(editor, ids[i]), processor.hostParameter(static_cast<std::size_t>(i)), ids[i]);
+    for (int m = 1; m <= 8; ++m)
+        check(control<juce::Slider>(editor, "macroKnob" + juce::String(m)),
+              processor.hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m)))), "macroKnob" + juce::String(m));
+    return wrong;
+}
+
+/// Follows every parameter as a host does.
+struct WatchAll {
+    explicit WatchAll(const KicksMachineProcessor& p) : watches(p.getParameters().size()) {
+        for (std::size_t i = 0; i < idsOf(p).size(); ++i) parameters.push_back(&p.hostParameter(i));
+        for (std::size_t i = 0; i < parameters.size(); ++i) parameters[i]->addListener(&watches[i]);
+    }
+    ~WatchAll() {
+        for (std::size_t i = 0; i < parameters.size(); ++i) parameters[i]->removeListener(&watches[i]);
+    }
+    int gestures() const { return count(&GestureWatch::gestures); }
+    int changes() const { return count(&GestureWatch::inside) + count(&GestureWatch::outside); }
+    /// One gesture, closed, with every change inside it.
+    bool oneGesture() const {
+        return gestures() == 1 && count(&GestureWatch::outside) == 0 &&
+               std::all_of(watches.begin(), watches.end(), [](const GestureWatch& w) { return w.balanced && !w.open; });
+    }
+    int count(int GestureWatch::*field) const {
+        int sum = 0;
+        for (const auto& w : watches) sum += w.*field;
+        return sum;
+    }
+    std::vector<juce::RangedAudioParameter*> parameters;
+    std::vector<GestureWatch> watches;
+    JUCE_DECLARE_NON_COPYABLE(WatchAll)
+};
+
+juce::MouseEvent mouseAt(juce::Component& c, juce::Point<float> at, juce::Point<float> from, int clicks = 1,
+                         int buttons = juce::ModifierKeys::leftButtonModifier) {
+    const auto now = juce::Time::getCurrentTime();
+    return {juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(buttons), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            &c, &c, now, from, now, clicks, at != from};
+}
+
+juce::Label& textBoxOf(juce::Slider& slider) {
+    for (auto* child : slider.getChildren())
+        if (auto* label = dynamic_cast<juce::Label*>(child)) return *label;
+    throw std::runtime_error("the controls: a slider has no text box");
+}
+
+/// Host automation, presets and restores show; showing them changes nothing.
+void checkControlsFollow() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    const Editor editor = openEditor(*processor);
+    require(wrongControl(*editor, *processor).isEmpty(), "a new window does not show the host values");
+    juce::Random random(77);
+    for (int round = 0; round < 20; ++round) {
+        std::thread([&] { randomise(*processor, random); }).join(); // as a host does: any value, any thread
+        const Values set = valuesOf(*processor);
+        const WatchAll watch(*processor);
+        for (int i = 0; i < 5; ++i) tick(*editor);
+        const juce::String wrong = wrongControl(*editor, *processor);
+        require(wrong.isEmpty(), "automation does not show: " + wrong.toStdString());
+        require(valuesOf(*processor) == set && watch.changes() == 0 && watch.gestures() == 0, "showing a value changes one");
+    }
+    // Nothing to show: no work, no memory.
+    double best = 1e9;
+    const long before = km::test::audioThreadAllocations();
+    for (int i = 0; i < 200; ++i) {
+        const km::test::AudioThreadScope scope;
+        const auto start = std::chrono::steady_clock::now();
+        tick(*editor);
+        best = std::min(best, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+    }
+    require(km::test::audioThreadAllocations() == before, "a tick with nothing new allocates");
+    std::cerr << "a tick of the idle window: " << best << " us\n";
+    // Loads and restores show at once, without a tick.
+    const juce::MemoryBlock undo = stateOf(*processor);
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        require(processor->loadPreset(entry.id), "a preset does not load");
+        require(wrongControl(*editor, *processor).isEmpty(), "a loaded preset does not show");
+    }
+    restore(*processor, undo);
+    require(wrongControl(*editor, *processor).isEmpty(), "an undone load does not show");
+}
+
+/// The window on a screen shows automation with nobody calling it, and nothing of it runs on once it is
+/// closed. False when there is no screen: a Linux build machine. Windows always has one here.
+bool checkWindowRefreshes() {
+#if JUCE_LINUX || JUCE_WINDOWS
+    if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) {
+#if JUCE_WINDOWS
+        throw std::runtime_error("no display to show the window on");
+#endif
+        return false;
+    }
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    Editor editor = openEditor(*processor);
+    editor->addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    editor->setVisible(true);
+    juce::Random random(78);
+    for (int round = 0; round < 3; ++round) {
+        randomise(*processor, random);
+        require(!wrongControl(*editor, *processor).isEmpty(), "nothing is left for the refresh to show");
+        require(pumpUntil([&] { return wrongControl(*editor, *processor).isEmpty(); }), "the window does not refresh");
+    }
+    editor.reset(); // a refresh after this would reach a deleted window (ASan)
+    const auto closed = std::chrono::steady_clock::now();
+    pumpUntil([&] { return std::chrono::steady_clock::now() > closed + std::chrono::milliseconds(150); });
+    return true;
+#else
+    return false;
+#endif
+}
+
+/// One gesture for each thing a person does, and a control in use is left alone.
+void checkControlsInUse() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    require(processor->loadPreset(kMacroPreset), "the macro preset does not load");
+    Editor editor = openEditor(*processor);
+    const juce::StringArray ids = idsOf(*processor);
+    const auto parameter = [&](const juce::String& id) -> juce::RangedAudioParameter& {
+        return processor->hostParameter(static_cast<std::size_t>(ids.indexOf(id)));
+    };
+    auto& knob = control<juce::Slider>(*editor, "macroKnob1");
+    auto& macro = parameter("macro1");
+    const auto middle = knob.getLocalBounds().getCentre().toFloat();
+    // The knob and a slider of the list, dragged while the host automates the same parameter.
+    juce::Slider* row = nullptr;
+    for (const auto& id : ids) {
+        auto& c = rowControl(*editor, id);
+        if (!c.isEnabled()) continue;
+        if (row == nullptr && !id.startsWith("macro")) row = dynamic_cast<juce::Slider*>(&c);
+    }
+    require(row != nullptr, "no slider of the list is free");
+    for (juce::Slider* slider : {&knob, row}) {
+        auto& p = slider == &knob ? macro : parameter(slider->getComponentID());
+        const auto from = slider == &knob ? middle : juce::Point<float>(20.0f, middle.y / 4.0f);
+        const auto to = slider == &knob ? from.translated(0.0f, p.getValue() > 0.5f ? 60.0f : -60.0f) : from.translated(60.0f, 0.0f);
+        const WatchAll watch(*processor);
+        slider->mouseDown(mouseAt(*slider, from, from));
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        const double held = slider->getValue();
+        require(watch.gestures() == 1 && watch.changes() >= 1, "a drag does not reach the host");
+        const float automated = p.getValue() > 0.5f ? 0.1f : 0.9f;
+        p.setValueNotifyingHost(automated);
+        for (int i = 0; i < 5; ++i) tick(*editor);
+        require(juce::exactlyEqual(slider->getValue(), held), "a control is moved while it is dragged");
+        require(juce::exactlyEqual(p.getValue(), p.convertTo0to1(p.convertFrom0to1(automated))), "a tick takes the host's value back");
+        slider->mouseUp(mouseAt(*slider, to, from));
+        tick(*editor);
+        require(wrongControl(*editor, *processor).isEmpty(), "a control does not follow after a drag");
+        require(watch.oneGesture(), "a drag is not one gesture");
+    }
+    // Knob and list row are the same parameter: the other one follows.
+    dragKnob(knob, macro.getValue() > 0.5f ? 40.0f : -40.0f);
+    tick(*editor);
+    require(wrongControl(*editor, *processor).isEmpty(), "the row of a macro does not follow its knob");
+    // Double click, wheel, typing, drop-down, switch: one gesture each.
+    const auto once = [&](const char* what, juce::RangedAudioParameter& p, const std::function<void()>& act) {
+        const float before = p.getValue();
+        const WatchAll watch(*processor);
+        act();
+        require(watch.oneGesture(), std::string(what) + " is not one gesture");
+        require(!juce::exactlyEqual(p.getValue(), before), std::string(what) + " does not reach the host");
+        tick(*editor);
+        require(wrongControl(*editor, *processor).isEmpty(), std::string(what) + " leaves a wrong control");
+        require(watch.changes() == 1, std::string(what) + " is more than one change");
+    };
+    auto& rowParameter = parameter(row->getComponentID());
+    macro.setValueNotifyingHost(0.4f);
+    rowParameter.setValueNotifyingHost(rowParameter.getDefaultValue() > 0.5f ? 0.2f : 0.8f);
+    tick(*editor);
+    once("a double click", rowParameter, [&] { row->mouseDoubleClick(mouseAt(*row, middle, middle, 2)); });
+    require(std::abs(rowParameter.getValue() - rowParameter.getDefaultValue()) < 1e-6f, "a double click is not the default");
+    juce::MouseWheelDetails wheel{0.0f, 0.5f, false, false, false};
+    once("the wheel", macro, [&] { knob.mouseWheelMove(mouseAt(knob, middle, middle, 0, 0), wheel); });
+    {
+        const WatchAll watch(*processor);
+        row->mouseWheelMove(mouseAt(*row, middle, middle, 0, 0), wheel);
+        require(watch.changes() == 0 && watch.gestures() == 0, "the wheel moves a row of the list");
+    }
+    auto& typed = textBoxOf(knob);
+    once("typing", macro, [&] {
+        typed.showEditor();
+        require(typed.getCurrentTextEditor() != nullptr, "the number cannot be typed");
+        typed.getCurrentTextEditor()->setText("0.25", false);
+        typed.hideEditor(false);
+    });
+    require(std::abs(macro.getValue() - 0.25f) < 1e-6f, "a typed number is not the value");
+    // Typing goes on while the host automates; then the number counts.
+    typed.showEditor();
+    typed.getCurrentTextEditor()->setText("0.6", false);
+    macro.setValueNotifyingHost(0.9f);
+    tick(*editor);
+    require(typed.isBeingEdited(), "automation closes the number that is being typed");
+    typed.hideEditor(false);
+    require(std::abs(macro.getValue() - 0.6f) < 1e-6f, "a number typed during automation is lost");
+    tick(*editor);
+    // While one of a macro's two controls is in use, the value goes away and comes back to where it was: the
+    // other control went along and has to come back as well.
+    auto* macroRow = dynamic_cast<juce::Slider*>(&rowControl(*editor, "macro1"));
+    require(macroRow != nullptr, "the row of a macro is no slider");
+    const auto bothRight = [&](const std::string& what) {
+        tick(*editor);
+        require(wrongControl(*editor, *processor).isEmpty(), what + " leaves a wrong control");
+    };
+    const auto thereAndBack = [&] {
+        for (const float value : {0.8f, 0.3f}) {
+            macro.setValueNotifyingHost(value);
+            tick(*editor);
+        }
+    };
+    for (juce::Slider* slider : {&knob, macroRow}) {
+        const std::string name = slider == &knob ? "a macro's knob" : "a macro's row";
+        const auto from = slider == &knob ? middle : juce::Point<float>(20.0f, middle.y / 4.0f);
+        const auto to = from.translated(slider == &knob ? 0.0f : 40.0f, slider == &knob ? -40.0f : 0.0f);
+        macro.setValueNotifyingHost(0.3f);
+        bothRight("automation");
+        slider->mouseDown(mouseAt(*slider, from, from));
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        slider->mouseDrag(mouseAt(*slider, from, from));
+        const float start = macro.getValue(); // where this place of the mouse is, for a row and a knob alike
+        tick(*editor);
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        tick(*editor);
+        slider->mouseDrag(mouseAt(*slider, from, from));
+        require(juce::exactlyEqual(macro.getValue(), start), "a drag back does not come back");
+        slider->mouseUp(mouseAt(*slider, from, from));
+        bothRight(name + " dragged there and back");
+
+        macro.setValueNotifyingHost(0.3f);
+        bothRight("automation");
+        slider->mouseDown(mouseAt(*slider, from, from));
+        slider->mouseDrag(mouseAt(*slider, to, from));
+        macro.setValueNotifyingHost(0.3f);
+        tick(*editor);
+        thereAndBack();
+        slider->mouseUp(mouseAt(*slider, to, from));
+        bothRight(name + " held during automation there and back");
+
+        auto& number = textBoxOf(*slider);
+        number.showEditor();
+        thereAndBack();
+        number.hideEditor(true);
+        bothRight(name + " typed into during automation there and back");
+    }
+    { // no choice and no switch is a host parameter yet; the bindings for them are there
+        juce::ComboBox box;
+        box.addItemList({"a", "b", "c"}, 1);
+        macro.setValueNotifyingHost(0.5f);
+        ParameterBinding binding(macro, box);
+        require(box.getSelectedItemIndex() == 1, "a drop-down does not show its parameter");
+        once("a drop-down", macro, [&] { box.setSelectedItemIndex(2, juce::sendNotificationSync); });
+        require(juce::exactlyEqual(macro.getValue(), 1.0f), "a drop-down sends another item");
+        macro.setValueNotifyingHost(0.1f); // no item's own value
+        const float value = macro.getValue();
+        const WatchAll watch(*processor);
+        binding.show();
+        require(box.getSelectedItemIndex() == 0, "a drop-down does not follow");
+        require(watch.changes() == 0 && watch.gestures() == 0 && juce::exactlyEqual(macro.getValue(), value),
+                "a drop-down that follows changes its parameter");
+        tick(*editor);
+    }
+    {
+        juce::ToggleButton button;
+        ParameterBinding binding(macro, button);
+        require(button.getToggleState() == (macro.getValue() >= 0.5f), "a switch does not show its parameter");
+        once("a switch", macro, [&] { button.setToggleState(!button.getToggleState(), juce::sendNotificationSync); });
+        macro.setValueNotifyingHost(1.0f - macro.getValue());
+        const WatchAll watch(*processor);
+        binding.show();
+        require(button.getToggleState() == (macro.getValue() >= 0.5f) && watch.changes() == 0, "a switch does not follow");
+        tick(*editor);
+    }
+    // The window closes in the middle of a drag: the host still gets the end of the gesture, once.
+    for (const bool fromList : {false, true}) {
+        auto& slider = fromList ? dynamic_cast<juce::Slider&>(rowControl(*editor, "macro1")) : control<juce::Slider>(*editor, "macroKnob1");
+        const auto at = slider.getLocalBounds().getCentre().toFloat();
+        const WatchAll watch(*processor);
+        slider.mouseDown(mouseAt(slider, at, at));
+        slider.mouseDrag(mouseAt(slider, at.translated(20.0f, 20.0f), at));
+        require(watch.gestures() == 1 && !watch.oneGesture(), "no gesture is open during a drag");
+        editor.reset();
+        require(watch.oneGesture(), "a window that closes during a drag leaves its gesture open");
+        editor = openEditor(*processor);
+    }
 }
 
 /// F1, A1 and C2 a quarter of a second apart, once each, so that every one is live.
@@ -1015,6 +1360,13 @@ juce::Array<juce::var> checkHeadless() {
     return list;
 }
 
+/// Whether the refresh could be tried.
+bool checkControls() {
+    checkControlsFollow();
+    checkControlsInUse();
+    return checkWindowRefreshes();
+}
+
 int runEditor() {
     constexpr int kHit = 3 * static_cast<int>(kSampleRate);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
@@ -1108,6 +1460,7 @@ int runEditor() {
 
     const Cycles cycles = openAndClose(processor, 50);
     checkEditorFollowsRestore();
+    const bool refreshes = checkControls();
     std::cout << juce::JSON::toString(object({{"mode", "editor"},
                                               {"presetItems", items},
                                               {"selectSetsPreset", selects},
@@ -1123,6 +1476,7 @@ int runEditor() {
                                               {"moveChangesHost", changesHost},
                                               {"moveChangesSound", changesSound},
                                               {"mappedDisabled", mapped},
+                                              {"windowRefreshes", refreshes}, // false: no display to try it on
                                               {"openCloseCycles", cycles.done},
                                               {"audioAllocations", cycles.allocations}}))
               << "\n";
@@ -1313,6 +1667,143 @@ int runCache() {
     return 0;
 }
 
+int runLatency() {
+    juce::Array<juce::var> rates;
+    for (const double rate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
+        km::dsp::TruePeakLimiter limiter; // the engine has nothing else that delays (D-488)
+        limiter.prepare(rate, kBlock);
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setRateAndBufferSizeDetails(rate, kBlock);
+        processor->prepareToPlay(rate, kBlock);
+        juce::Array<juce::var> reported{processor->getLatencySamples()};
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        for (int b = 0; b < kBlocks; ++b) {
+            juce::MidiBuffer midi;
+            if (b % 20 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), b);
+            processor->processBlock(buffer, midi);
+        }
+        reported.add(processor->getLatencySamples());
+        const juce::MemoryBlock state = stateOf(*processor);
+        for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+            if (!processor->loadPreset(entry.id)) throw std::runtime_error("a bundled preset does not load");
+            reported.add(processor->getLatencySamples());
+        }
+        restore(*processor, state);
+        reported.add(processor->getLatencySamples());
+        openEditor(*processor).reset();
+        reported.add(processor->getLatencySamples());
+        rates.add(object({{"sampleRate", rate}, {"limiter", limiter.latencySamples()}, {"reported", reported}}));
+    }
+    std::cout << juce::JSON::toString(object({{"mode", "latency"}, {"rates", rates}})) << "\n";
+    return 0;
+}
+
+/// A host's play head. Asked inside processBlock(), it can break the rules there.
+struct PlantingHead final : juce::AudioPlayHead {
+    explicit PlantingHead(const juce::String& what) : plant(what) {}
+    juce::Optional<PositionInfo> getPosition() const override {
+        if (plant == "alloc") {
+            kept.reset(new int(1));
+            block.malloc(16); // JUCE's own way, past operator new
+            ++calls;
+        }
+        if (plant == "lock") const std::lock_guard lock(mutex);
+        if (plant == "log") std::fputs("planted\n", stderr);
+        PositionInfo info;
+        info.setBpm(bpm.load());
+        return info;
+    }
+    juce::String plant;
+    std::atomic<double> bpm{150.0};
+    mutable std::unique_ptr<int> kept;
+    mutable juce::HeapBlock<char> block;
+    mutable int calls = 0;
+    mutable std::mutex mutex;
+};
+
+int runRtMidi(const juce::String& plant) {
+    constexpr int blocksPerSize = 4000;
+    const long allocationsBefore = km::test::audioThreadAllocations(), freesBefore = km::test::audioThreadDeallocations();
+    juce::Array<juce::var> list;
+    int planted = 0;
+    for (const int size : {64, 128}) {
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        PlantingHead head(plant);
+        processor->setPlayHead(&head);
+        processor->setRateAndBufferSizeDetails(kSampleRate, size);
+        processor->prepareToPlay(kSampleRate, size);
+        std::vector<char> sysex(1024, 0x11);
+        const juce::MemoryBlock state = stateOf(*processor);
+
+        std::atomic<bool> done{false};
+        float peak = 0.0f;
+        bool finite = true;
+        std::thread audio([&] {
+            juce::Random random(size);
+            juce::AudioBuffer<float> whole(2, 2 * size);
+            for (int b = 0; b < blocksPerSize; ++b) {
+                const int n = b % 101 == 0 ? 0 : b % 97 == 0 ? 2 * size : size;
+                juce::MidiBuffer midi;
+                const auto noteAt = [&](int offset) {
+                    midi.addEvent(juce::MidiMessage::noteOn(1 + random.nextInt(16), 24 + random.nextInt(30),
+                                                            static_cast<juce::uint8>(1 + random.nextInt(127))), offset);
+                };
+                const int last = std::max(0, n - 1);
+                if (b % 16 == 0) noteAt(0);
+                if (b % 16 == 3) noteAt(std::min(1, last));
+                if (b % 16 == 6) noteAt(last);
+                if (b % 64 == 9) { noteAt(0); noteAt(last); }
+                midi.addEvent(juce::MidiMessage::noteOff(1, 29), last);
+                midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, b % 128), 0);
+                midi.addEvent(juce::MidiMessage::pitchWheel(1, b % 16384), last / 2);
+                if (b % 10 == 0) midi.addEvent(juce::MidiMessage::createSysExMessage(sysex.data(), static_cast<int>(sysex.size())), 0);
+                head.bpm = 60.0 + b % 200;
+                processor->setNonRealtime(b / 200 % 2 == 1);
+                juce::AudioBuffer<float> block(whole.getArrayOfWritePointers(), 2, n);
+                {
+                    const km::test::AudioThreadScope scope;
+                    if (b % 500 == 499) processor->processBlockBypassed(block, midi);
+                    else processor->processBlock(block, midi);
+                    if (b % 700 == 699) processor->reset();
+                }
+                const float magnitude = n > 0 ? block.getMagnitude(0, n) : 0.0f;
+                finite = finite && std::isfinite(magnitude);
+                peak = std::max(peak, magnitude);
+                if (b % 8 == 0) std::this_thread::sleep_for(std::chrono::microseconds(500)); // the others get a turn
+            }
+            done = true;
+        });
+        const auto entries = KicksMachineProcessor::catalogue().entries();
+        juce::Random random(size + 1);
+        int changes = 0;
+        for (; !done; ++changes) {
+            if (changes % 40 == 13) restore(*processor, state);
+            else if (changes % 40 == 27) processor->loadPreset(entries[static_cast<std::size_t>(random.nextInt(static_cast<int>(entries.size())))].id);
+            else processor->hostParameter(static_cast<std::size_t>(random.nextInt(static_cast<int>(idsOf(*processor).size())))).setValueNotifyingHost(random.nextFloat());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        audio.join();
+        processor->setPlayHead(nullptr);
+        planted += head.calls;
+        if (!finite || !(peak > 0.1f)) throw std::runtime_error("no kick, or a sample that is not finite");
+        if (changes < 80) throw std::runtime_error("the host hardly changed anything meanwhile");
+        list.add(object({{"blockSize", size}, {"blocks", blocksPerSize}, {"hostChanges", changes}}));
+    }
+    const auto allocations = static_cast<int>(km::test::audioThreadAllocations() - allocationsBefore);
+    const auto frees = static_cast<int>(km::test::audioThreadDeallocations() - freesBefore);
+    if (plant.isEmpty() && (allocations != 0 || frees != 0)) throw std::runtime_error("the audio thread allocates or frees");
+#if defined(__GLIBC__)
+    constexpr int seenPerCall = 2;
+#else
+    constexpr int seenPerCall = 1; // operator new only
+#endif
+    if (plant == "alloc" && km::test::allocCounterActive() && (planted == 0 || allocations != planted * seenPerCall))
+        throw std::runtime_error("the counter does not see the planted allocations");
+    std::cout << juce::JSON::toString(object({{"mode", "rt-midi"}, {"runs", list}, {"audioAllocations", allocations}, {"audioFrees", frees}}))
+              << "\n";
+    return 0;
+}
+
 int saveScreenshot(const juce::String& path) {
     const auto processor = std::make_unique<KicksMachineProcessor>();
     if (!processor->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
@@ -1336,7 +1827,16 @@ int main(int argc, char** argv) {
         if (args == juce::StringArray{"--state-roundtrip"}) return runStateRoundtrip();
         if (args == juce::StringArray{"--presets"}) return runPresets();
         if (args == juce::StringArray{"--cache"}) return runCache();
+        if (args == juce::StringArray{"--latency"}) return runLatency();
+        if (args == juce::StringArray{"--rt-midi"}) return runRtMidi({});
+        if (args.size() == 3 && args[0] == "--rt-midi" && args[1] == "--plant" &&
+            juce::StringArray{"alloc", "lock", "log"}.contains(args[2]))
+            return runRtMidi(args[2]);
         if (args == juce::StringArray{"--editor"}) return runEditor();
+        if (args == juce::StringArray{"--controls"}) {
+            std::cout << "controls right, " << (checkControls() ? "window refreshes" : "no display") << "\n";
+            return 0;
+        }
         if (args.size() == 2 && args[0] == "--screenshot") return saveScreenshot(args[1]);
         if (args.size() == 3 && args[0] == "--editor" && args[1] == "--screenshot") {
             runEditor();
@@ -1346,6 +1846,6 @@ int main(int argc, char** argv) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | [--editor] [--screenshot FILE.png]\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | --controls | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }

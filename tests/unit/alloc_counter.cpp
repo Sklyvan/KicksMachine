@@ -1,6 +1,7 @@
 // Replaces the global operator new/delete of the test binary to count allocations made on threads
 // marked as audio threads (tests/AllocCounter.h). Behaviour is otherwise plain malloc/free, and
 // _aligned_malloc / aligned_alloc for the std::align_val_t overloads.
+// With KM_ALLOC_GUARD an allocation or a free inside KickEngine::processBlock() aborts as well (P4-CI-001).
 // Compiled out under every sanitizer that intercepts allocation itself: AddressSanitizer and
 // ThreadSanitizer define operator new/delete in their runtimes (duplicate symbols at link time),
 // and RealtimeSanitizer (KM_RTSAN, cmake/CompilerOptions.cmake) intercepts new/malloc so the
@@ -43,8 +44,61 @@ long liveLargeBlocks() noexcept { return 0; }
 #if defined(_WIN32)
 #include <malloc.h>
 #endif
+#if defined(KM_ALLOC_GUARD)
+#include "engine/AudioThreadGuard.h"
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#endif
+
+// The C allocator is replaced too where glibc lets it: in guard builds, and in the programs built with
+// KM_COUNT_MALLOC, which count it. Not in all: valgrind could no longer follow the heap of km_tests.
+#if defined(__GLIBC__) && (defined(KM_ALLOC_GUARD) || defined(KM_COUNT_MALLOC))
+#define KM_OWN_C_ALLOCATOR 1
+#include <cerrno>
+extern "C" {
+void* __libc_malloc(std::size_t);
+void* __libc_calloc(std::size_t, std::size_t);
+void* __libc_realloc(void*, std::size_t);
+void* __libc_memalign(std::size_t, std::size_t);
+void __libc_free(void*);
+}
+#endif
 
 namespace {
+// What operator new and delete below are made of: never the replaced functions, which would count twice.
+#if defined(KM_OWN_C_ALLOCATOR)
+void* rawMalloc(std::size_t n) noexcept { return __libc_malloc(n); }
+void* rawAligned(std::size_t a, std::size_t n) noexcept { return __libc_memalign(a, n); }
+void rawFree(void* p) noexcept { __libc_free(p); }
+#else
+void* rawMalloc(std::size_t n) noexcept { return std::malloc(n); }
+#if !defined(_WIN32)
+void* rawAligned(std::size_t a, std::size_t n) noexcept { return std::aligned_alloc(a, n); }
+#endif
+void rawFree(void* p) noexcept { std::free(p); }
+#endif
+
+#if defined(KM_ALLOC_GUARD)
+/// The abort mode (P4-CI-001, D-477): inside KickEngine::processBlock() nothing may allocate or free.
+template <std::size_t N> void guard(const char (&message)[N]) noexcept {
+    if (!km::engine::allocguard::onAudioThread()) return;
+#if defined(_WIN32)
+    (void)_write(2, message, static_cast<unsigned>(N - 1));
+#else
+    [[maybe_unused]] const auto written = ::write(2, message, N - 1);
+#endif
+    std::abort();
+}
+void guardAlloc() noexcept { guard("audio-thread allocation\n"); }
+void guardFree() noexcept { guard("audio-thread free\n"); }
+#else
+void guardAlloc() noexcept {}
+void guardFree() noexcept {}
+#endif
+
 thread_local bool tAudio = false;
 std::atomic<long> gAudioAllocs{0};
 std::atomic<long> gAudioFrees{0};
@@ -102,14 +156,24 @@ void untrack(const void* p) noexcept {
     }
 }
 
-void* countedAlloc(std::size_t n) {
+void onAllocation() noexcept {
+    guardAlloc();
     if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
+}
+void onFree(const void* p) noexcept {
+    if (p == nullptr) return;
+    guardFree();
+    if (tAudio) gAudioFrees.fetch_add(1, std::memory_order_relaxed);
+}
+
+void* countedAlloc(std::size_t n) {
+    onAllocation();
     if (refused(n)) return nullptr;
-    return track(poison(std::malloc(n == 0 ? 1 : n), n), n);
+    return track(poison(rawMalloc(n == 0 ? 1 : n), n), n);
 }
 
 void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
-    if (tAudio) gAudioAllocs.fetch_add(1, std::memory_order_relaxed);
+    onAllocation();
     const auto a = static_cast<std::size_t>(al);
     if (n == 0) n = 1;
     if (n > static_cast<std::size_t>(-1) - a) return nullptr; // the round up below would wrap to a tiny block
@@ -117,27 +181,23 @@ void* countedAlignedAlloc(std::size_t n, std::align_val_t al) {
 #if defined(_WIN32)
     return track(poison(_aligned_malloc(n, a), n), n);
 #else
-    return track(poison(std::aligned_alloc(a, (n + a - 1) / a * a), n), n); // size must be a multiple of the alignment
+    return track(poison(rawAligned(a, (n + a - 1) / a * a), n), n); // size must be a multiple of the alignment
 #endif
 }
 
-void countFree(const void* p) noexcept {
-    if (p && tAudio) gAudioFrees.fetch_add(1, std::memory_order_relaxed);
-}
-
 void countedFree(void* p) noexcept {
-    countFree(p);
+    onFree(p);
     untrack(p); // before the free: the address may be handed out again at once
-    std::free(p);
+    rawFree(p);
 }
 
 void alignedFree(void* p) noexcept {
-    countFree(p);
+    onFree(p);
     untrack(p);
 #if defined(_WIN32)
     _aligned_free(p);
 #else
-    std::free(p);
+    rawFree(p);
 #endif
 }
 } // namespace
@@ -171,6 +231,43 @@ long liveLargeBlocks() noexcept {
     return live;
 }
 } // namespace km::test
+
+#if defined(KM_OWN_C_ALLOCATOR)
+extern "C" {
+void* malloc(std::size_t n) noexcept {
+    onAllocation();
+    return __libc_malloc(n);
+}
+void* calloc(std::size_t count, std::size_t n) noexcept {
+    onAllocation();
+    return __libc_calloc(count, n);
+}
+void* realloc(void* p, std::size_t n) noexcept { // one allocation, whatever it does with the old block
+    onAllocation();
+    return __libc_realloc(p, n);
+}
+void* memalign(std::size_t a, std::size_t n) noexcept {
+    onAllocation();
+    return __libc_memalign(a, n);
+}
+void* aligned_alloc(std::size_t a, std::size_t n) noexcept {
+    onAllocation();
+    return __libc_memalign(a, n);
+}
+int posix_memalign(void** out, std::size_t a, std::size_t n) noexcept {
+    onAllocation();
+    if (a % sizeof(void*) != 0 || a == 0 || (a & (a - 1)) != 0) return EINVAL;
+    void* p = __libc_memalign(a, n);
+    if (p == nullptr) return ENOMEM;
+    *out = p;
+    return 0;
+}
+void free(void* p) noexcept {
+    onFree(p);
+    __libc_free(p);
+}
+}
+#endif
 
 void* operator new(std::size_t n) {
     if (void* p = countedAlloc(n)) return p;

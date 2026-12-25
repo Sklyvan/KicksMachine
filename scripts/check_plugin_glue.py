@@ -10,12 +10,14 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - ``processBlock`` flushes denormals, holds no container that can grow and copies no MIDI message
   (``juce::MidiMessage`` allocates for messages over 8 bytes);
 - the play head is read in one place, and note-ons carry their velocity and sample offset;
-- the latency is reported to the host, and never from ``processBlock``;
+- the latency is reported to the host in one place, inside ``prepareToPlay`` (P5-PLG-003 row 7);
 - with ``engine/PresetLoader.h`` included, loads and blocks go through the loader: no ``.publish(``
   and no ``engine_.processBlock(`` in the glue (D-520);
 - with ``engine/InstanceRenderThread.h`` included, the thread is declared above the engine that uses
   it, in the same file, and ``releaseResources()`` releases the engine (D-538);
 - nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
+- nobody listens to a host parameter, JUCE's own attachments included: JUCE's VST3 wrapper calls the
+  listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
 - the plugin does not link ``juce_dsp``.
 
 Usage
@@ -67,9 +69,10 @@ RELEASES = re.compile(
     r"\breleaseResources\s*\(\s*\)[^;{}]*\{[^}]*(?:\.|->)\s*release\s*\(\s*\)"
 )
 PROCESS_BLOCK = re.compile(r"\bprocessBlock\s*\(([^;{}()]*)\)[^;{}()]*\{")
+PREPARE = re.compile(r"\bprepareToPlay\s*\(([^;{}()]*)\)[^;{}()]*\{")
 GROWS = re.compile(
     r"\bstd::(?:vector|string|deque|list|map|set|unordered_\w+|function)\b"
-    r"|\bjuce::(?:String|Array|OwnedArray|StringArray|MidiBuffer|MidiMessage|AudioBuffer)\b"
+    r"|\bjuce::(?:String|Array|OwnedArray|StringArray|MidiBuffer|MidiMessage|AudioBuffer|HeapBlock|MemoryBlock|var|DynamicObject)\b"
     r"|\b(?:push_back|emplace_back|push_front|emplace|insert|resize|reserve|append|assign|addEvent)\s*\("
     r"|\bnew\b|\bmake_(?:unique|shared)\b|\b(?:malloc|calloc|realloc)\s*\("
 )
@@ -77,6 +80,12 @@ AUDIO_CALLBACK = re.compile(r"\bprocessBlock(?:Bypassed)?\s*\(([^;{}()]*)\)[^;{}
 UI_CALL = re.compile(
     r"\b(?:repaint|triggerAsyncUpdate|startTimer(?:Hz)?|callAsync|MessageManager|"
     r"sendChangeMessage)\b"
+)
+LISTENS = re.compile(
+    r"\b\w*ParameterAttachment\b|\b(?:Slider|ComboBox|Button)Attachment\b"
+    r"|\b(?:AudioProcessorParameter|AudioProcessorValueTreeState)\s*::\s*Listener\b"
+    r"|\bAudioProcessorListener\b|\baddParameterListener\b|\bparameterValueChanged\b"
+    r"|\baddListener\b|\bGenericAudioProcessorEditor\b"
 )
 # What goes round engine/PresetLoader.h when the glue has one.
 PAST_THE_LOADER = re.compile(
@@ -132,7 +141,8 @@ def check(root: Path) -> list[str]:
     includes_engine = False
     block_definitions = 0
     play_head_reads = 0
-    offset_seen = velocity_seen = latency_seen = False
+    offset_seen = velocity_seen = latency_seen = latency_in_prepare = False
+    latency_calls = 0
     uses_loader = False
     uses_thread = thread_above = releases = False
     past_loader: list[str] = []
@@ -188,9 +198,18 @@ def check(root: Path) -> list[str]:
                     f"processBlock calls the message thread or the window ({match.group(0)})",
                 )
 
+        for match in LISTENS.finditer(code):
+            report(
+                match.start(),
+                f"{match.group(0)}: a parameter listener runs on the audio thread; use ParameterBinding",
+            )
+
         play_head_reads += len(re.findall(r"\bgetPlayHead\s*\(", code))
         offset_seen = offset_seen or "samplePosition" in code
         latency_seen = latency_seen or "setLatencySamples" in code
+        latency_calls += len(re.findall(r"\bsetLatencySamples\s*\(", code))
+        for _, _, body in function_bodies(code, PREPARE):
+            latency_in_prepare = latency_in_prepare or "setLatencySamples" in body
         velocity_seen = velocity_seen or VELOCITY.search(code) is not None
 
         for start, parameters, body in function_bodies(code, PROCESS_BLOCK):
@@ -228,6 +247,14 @@ def check(root: Path) -> list[str]:
     if play_head_reads != 1:
         violations.append(
             f"{glue}: the play head must be read in one place, found {play_head_reads}"
+        )
+    if latency_calls > 1:
+        violations.append(
+            f"{glue}: setLatencySamples is called {latency_calls} times, it must be once (P5-PLG-003)"
+        )
+    elif latency_calls == 1 and not latency_in_prepare:
+        violations.append(
+            f"{glue}: setLatencySamples is called outside prepareToPlay (P5-PLG-003)"
         )
     if not latency_seen:
         violations.append(f"{glue}: the latency is never reported to the host")

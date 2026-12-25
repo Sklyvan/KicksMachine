@@ -229,6 +229,15 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Fix before P4 wires automation to `setParams`:** cache the bound per bell (recompute only when that bell's settings change), or bound only the rates in use (host rate and its oversampled rates). Also: round the stored `GraphBlock::bound` up when it is narrowed to float (today it can sit up to 1e-7 relative below the double bound); and a finite, decay-dependent reverb bound in place of `kUnboundedLevel` to recover Live CPU after reverbs.
 - **Gate (to add with P4/P6):** a per-preset budget check: every committed style preset renders a 2 s kick within the background budget (60 ms standard, 150 ms reference) and its live p99 block stays under 5 percent of a core on the reference machine; a preset over budget fails CI. Optimisation waits for that gate (D-254 changed the worst legal patch). A per-preset gate does not protect a hand-dialled patch: a user can still build the worst legal graph above, which stays over the live budget until the graph is optimised or the editor warns (P6).
 
+- **First p99 per bundled preset (P4-PRF-001, host simulator, three runs on a shared 2.1 GHz cloud VM, not the reference machine):** live 3.6 to 6.8 percent of a core at 128 samples and 3.7 to 6.9 at 64; five of six presets are over 5 percent there. The median block takes half of that. Cached hits read 0.31 to 0.36 percent at 128 samples against 0.3. Which part of a kick makes the costly blocks was not looked into.
+- **Blocks in which a note starts** read far more: live 7.0 to 14.9 percent of the block period, cached 1.0 to 2.0. They are under 1 percent of all blocks, so a p99 over all blocks passes without them. The budget holds for the p99 of all sounding blocks; these get a limit of their own after the reading on the reference machine (D-573).
+- **Needed:** the reading of `scripts\bench.ps1 -HostSimulator` on the reference machine (FOR_JOAN section 7) before those two set limits.
+
+## HOLD torch 2.16 (pull request 81): compare the pitch figures first
+- **Why:** the PESTO pitch tracker runs on torch, and its readings are part of the pitch statistics in `data/targets`. The tests pass with 2.16 within their tolerances, but no stored target was computed with it.
+- **Also not covered by a test in CI, as far as known:** the PANN embeddings, whose weights are downloaded separately. 2.16 removes `torch.jit.script`, `trace` and `load`; the installed pesto, panns, torchlibrosa and torchaudio code was searched and does not call them.
+- **What would unblock it:** one `kicklab analyze` of the library with 2.15 and one with 2.16, and a comparison of the pitch figures. If they agree, merge with the licence row; if not, decide about new targets.
+
 ## OPEN P4-CCH-007 idle CPU of the render thread (measure on the reference machine)
 - **What is open:** contract row 6 asks for under 0.05 percent of a core when idle. A 10 ms poll reads 0.24 to 0.44 percent on the cloud VM, and so does a thread that only sleeps, so the absolute figure cannot be shown there. The test passes on the difference (D-493).
 - **Unblocks it:** run `ctest --test-dir build -L perf` on the reference machine before the processor starts the executor (P4-CCH-003), and read the case "the worker is quiet and low priority".
@@ -445,4 +454,87 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
   2. Live IIR filter in the reference plus the live Nyquist zero: fixes most onsets (figures above), aliasing up to -65 dBFS. Rejected.
   3. Linear-phase FIR live: onsets of the driven presets still read 0.8 to 2.2 dB, about 49 samples of latency. Not pursued.
   4. A wider onset limit: hides a real difference. Rejected.
+- **With level lanes (P4-ENG-003, D-576, accepted by the orchestrator):** a lane that lifts by 6 dB widens the difference; a constant lift of the same size widens it more in all seven bundled readings (not compared for the fixtures). Linux, clang 18:
+
+  | Preset | Note | Reading | Without lanes | Lowering lane | Lifting lane | Constant lift |
+  |---|---|---|---|---|---|---|
+  | `euphoric_01` | 29 | distance, dB | 2.137 | 1.747 | 2.559 | 2.681 |
+  | `euphoric_01` | 36 | distance, dB | 2.877 | 2.498 | 3.198 | 3.239 |
+  | `frenchcore_01` | 29 | distance, dB | 1.740 | 1.427 | 1.943 | 2.215 |
+  | `frenchcore_01` | 36 | distance, dB | 2.471 | 2.099 | 3.048 | 3.223 |
+  | `raw_01` | 29 | distance, dB | 2.364 | 1.463 | 3.067 | 3.468 |
+  | `raw_01` | 36 | distance, dB | 2.580 | 2.193 | 2.838 | 3.111 |
+  | `zaag_01` | 29 | clean peak | 0.0179 | 0.0146 | 0.0326 | 0.0332 |
+
+  More than 0.5 dB is added on `raw_01` at 29 (+0.70) and `frenchcore_01` at 36 (+0.58), and on the fixtures `asym_diode_dc` (+0.69, +0.97) and `decay_short_clipped` (+0.93, +3.26). The figures of the fixtures without lanes are in `tests/unit/test_level_lanes.cpp`; its row 7 cases print those with lanes. Live DC grows as well: `effects_all_on` at 36 from 0.0125 to 0.0264, `reverb_fdn_long` at 29 from 0.0060 to 0.0187.
 - **Close when:** option 1 is in, the two Frenchcore presets are diagnosed, and the final presets read under the stop rule on Windows, macOS and Linux.
+
+## OPEN The "Bounce" macro does nothing (preset item, D-563)
+- **Seen:** "Bounce" drives only the depth of lane 1. No style template and no bundled preset switches that lane on or gives it a target, so turning the macro changes no sound. The styles bounce and upzaag use it. "Knock" (krach) and "Buzz" (microwave) have the same silent lane part, but each has a second target that sounds.
+- **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
+- **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
+
+## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: new rule, holds for the lanes of the test only (level lanes, D-585)
+- **Seen by the evaluator** (605619c1, Linux, clang 18, every note from 24 to 47, own lanes): 69 of 4520 readings that are inside a cap without lanes go over it with lanes. Those on bundled presets, all with lifting lanes:
+
+  | Preset | Note | Reading | Without lane | Lifting lane |
+  |---|---|---|---|---|
+  | `gabber_01` | 26 | distance, dB | 0.764 | 1.376 |
+  | `gabber_01` | 28 | distance, dB | 0.599 | 1.110 |
+  | `uptempo_01` | 27 | distance, dB | 0.925 | 1.790 |
+  | `zaag_01` | 47 | distance, dB | 0.988 | 1.224 |
+  | `zaag_01` | 33, 34, 35 | clean peak | 0.0091, 0.0075, 0.0060 | 0.0167, 0.0136, 0.0111 |
+  | `frenchcore_01` | 24 | clean peak | 0.0078 | 0.0103 |
+  | `uptempo_01` | 32 | live DC | 0.00035 | 0.00101 |
+  | `uptempo_01` | 38 | live DC | 0.00067 | 0.00127 |
+
+- **Not a fault of the lane code, as far as shown:** in all of these but one a constant lift of the same size reads worse, which fits the known live against reference difference (P4-ENG-002). The exception is `uptempo_01` at 38 (constant 0.00034). Seven planted lane defects were all caught by cases outside row 7.
+- **Since then (D-585):** over notes 24 to 47 a lane may read no worse than the worst constant level on its way. All readings of the table pass this except `uptempo_01` at 38 (live DC 0.00127 against 0.00115), which is on the list of exceptions with 55 readings of other kicks or notes.
+- **Judged again by the evaluator (2ad7097):** passes for the lanes of the test; eleven planted lane defects were all caught. With other lanes the rule breaks on bundled presets, see the next entry.
+- **Close when:** the orchestrator accepts the row with that scope.
+
+## OPEN A moving gain makes DC in the live voice, on bundled presets too (level lanes, D-585; related: D-453)
+- **Seen by the evaluator** (random lanes, 2 to 12 dB, 60 to 600 ms, 360 kicks on the bundled presets, notes 24 to 47). Those more than 1 percent over the rule of row 7:
+
+  | Preset | Note | Reading | Lane | Worst constant level |
+  |---|---|---|---|---|
+  | `raw_01` | 28 | live DC | 0.00358 | 0.00026 |
+  | `frenchcore_01` | 33 | live DC | 0.00277 | 0.0000018 |
+  | `raw_01` | 31 | live DC | 0.00225 | 0.00017 |
+  | `zaag_01` | 24 | live DC | 0.00205 | 0.0000060 |
+  | `zaag_01` | 35 | live DC | 0.00143 | 0.0000021 |
+  | `zaag_01` | 38 | live DC | 0.00136 | 0.0000025 |
+  | `frenchcore_01` | 33 | live DC | 0.00132 | 0.0000082 |
+  | `euphoric_01` | 31 | live DC | 0.00114 | 0.00023 |
+  | `uptempo_01` | 37 | live DC | 0.00134 | 0.00124 |
+  | `uptempo_01` | 26 | distance, dB | 1.177 | 1.099 |
+  | `zaag_01` | 33 | distance, dB | 1.042 | 0.774 |
+  | `zaag_01` | 40 | distance, dB | 1.099 | 1.061 |
+  | `gabber_01` | 27 | distance, dB | 1.628 | 1.586 |
+
+  A patch bred from `zaag_01` and `frenchcore_01` reads 0.0074 at 26, the fixture `heavy_drive_chain` 0.024 (about -32 dBFS). The limit is 0.001.
+- **Cause, shown for `zaag_01`, `uptempo_01` and `reverb_fdn_long`:** while the gain moves, the bus clipper clips the cycles of the bass unevenly. The Reference voice does the same. In `heavy_drive_chain` 0.011 of the 0.024 is there without the clipper.
+- **Shape:** in `heavy_drive_chain` at 26, 82 percent of it is in one cycle; in `zaag_01` at 26, 55 percent. In `uptempo_01` at 38 it is spread over many cycles.
+- **The stored render is not affected:** 2.2e-4 or less in every case tried. Only live playback has it.
+- **Not covered by D-453.** Joan accepted listed combinations, with all six bundled presets inside the rule. With moving lanes five of the six are not.
+- **Not known:** whether it can be heard. Nobody has listened to it.
+- **Close when:** Joan or the orchestrator has accepted it, or a fix that keeps flat tops is in, for example the bias before the clipper of D-443.
+
+## OPEN Punch hits above 0 dB: the graph's level bound is too low (found in the review of P4-ENG-003, older than it)
+- **Seen:** the level walk does not count `punch.level` in the retrigger hits when it is above 0 dB. Punch at +12 dB with three hits at 0 dB: bound 6.98, true worst case 15.92. The oversampling tier inside the graph can then be chosen too low. The bus clipper is not affected, it uses the real hit gains.
+- **Today:** only a lane on `punch.level` corrects the bound (D-564). Without one it stays as it was, because a correction could change existing renders.
+- **Close when:** the bound counts the punch level always, with a check of which presets change and a `KM_DSP_VERSION` decision.
+
+## NOTE P5-PLG-009: parameter changes before processBlock
+- **What:** while the editor is open and the host automates a parameter, JUCE's VST3 wrapper tells the editor's attachments on the audio thread, before `processBlock`. They end in JUCE's `triggerAsyncUpdate`, which posts a message and may lock or allocate. That is JUCE's standard way for every plugin with attachments. Solved by D-580: the window has no listeners any more.
+- **Measured on Linux** (Release VST3, 1500 blocks of 128 samples, D-581). Before, with the window open and one parameter changed per block: 1468 allocations, 1466 `write()` calls, a lock shared with the window's thread (at worst 4 ms of waiting with all 208 parameters per block, on a shared machine). Now: none of the three, with one parameter or with all.
+- **What remains is JUCE's own** and there with or without a window: three locks nobody else held in any run, one per `process()` call (the processor's callback lock) and two per change (the parameter's listener lock, the listener lock of `AudioProcessorValueTreeState`). On glibc the first change on a new audio thread also allocates once, for a `thread_local` of JUCE. Removing them means leaving `AudioProcessorValueTreeState` or patching JUCE.
+- **Not measured:** Windows and macOS. The listeners are gone there too.
+- **Not covered by** P5-PLG-009, which asks for the `processBlock` call graph.
+- **For the designed editor (P7):** `ParameterBinding`, no JUCE attachments; `check_plugin_glue.py` refuses them.
+
+## OPEN GCC 13: one exact comparison in the ADAA2 tests is off by one rounding step (older than P4-ENG-003)
+- **Seen:** "ADAA2 cached and pending values follow a curve change (D-022)" fails in a local GCC 13.3.0 Release build (Ubuntu 24.04, x86_64), every time. `tests/unit/test_adaa2.cpp:378` compares `cached.tick(0.8) == 0.5 * std::tanh(0.8)`: 0.33201838513392457 against 0.33201838513392451, a difference of one unit in the last place (5.6e-17). The other 140 checks of the case pass.
+- **Not affected:** clang 18 passes, and the Linux quality jobs use clang. The level lanes do not touch this code.
+- **Not found out:** the cause. A guess: GCC computes `std::tanh(0.8)` in the test at compile time and the engine calls the library at run time.
+- **Close when:** the cause is known, and the test either compares two values from the same source or GCC is declared unsupported for it. The test stays as it is until then.

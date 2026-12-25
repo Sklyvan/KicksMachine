@@ -1,0 +1,12 @@
+# Runs rt_probe. With MESSAGE it must die, with that text on stderr; without, it must exit 0 and be quiet.
+separate_arguments(ARGS)
+execute_process(COMMAND "${PROBE}" ${ARGS} RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(MESSAGE STREQUAL "")
+    if(NOT code EQUAL 0 OR NOT err STREQUAL "")
+        message(FATAL_ERROR "rt_probe ${ARGS}: expected a clean run, got exit ${code}: ${err}")
+    endif()
+elseif(code EQUAL 0)
+    message(FATAL_ERROR "rt_probe ${ARGS}: the violation went unnoticed")
+elseif(NOT err MATCHES "${MESSAGE}")
+    message(FATAL_ERROR "rt_probe ${ARGS}: exit ${code} without '${MESSAGE}': ${err}")
+endif()

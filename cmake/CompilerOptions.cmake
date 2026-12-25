@@ -92,8 +92,13 @@ if(KM_FASTMATH_REFERENCE)
     target_compile_definitions(km_options INTERFACE KM_FASTMATH_REFERENCE=1)
 endif()
 
+# P4-CI-001 (D-477): in these builds an allocation on the audio thread aborts. Never in a build people get.
 if(KM_ALLOC_GUARD)
-    target_compile_definitions(km_options INTERFACE KM_ALLOC_GUARD=1)
+    if(NOT CMAKE_CONFIGURATION_TYPES AND CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+        message(FATAL_ERROR "KM_ALLOC_GUARD is for Debug and RelWithDebInfo builds, not ${CMAKE_BUILD_TYPE} (D-477).")
+    endif()
+    set(KM_ALLOC_GUARD_DEFINITION "$<$<CONFIG:Debug,RelWithDebInfo>:KM_ALLOC_GUARD=1>")
+    target_compile_definitions(km_options INTERFACE ${KM_ALLOC_GUARD_DEFINITION})
 endif()
 
 if(KM_SANITIZE STREQUAL "asan")
