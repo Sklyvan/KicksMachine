@@ -3133,3 +3133,24 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Promised with it:** every preset with lanes is measured before it goes into the plugin, and Joan gets its live version to listen to.
 - **Extends D-453,** which covered kicks without moving lanes only. Kicks without lanes and stored renders do not change. No limit changes; the note in BLOCKERS stays open.
 - **Question 3 of the same answer:** P4-CI-001, P5-PLG-009, P5-PLG-003 and P5-DOC-001 may be marked as passed and merged.
+
+## D-595 Offline, a missing render is made between two calls of the real-time code (P4-CCH-009)
+- **Decision:** while the host says it is not in real time, the block is cut at its notes. A note whose render is not stored is rendered on the calling thread, filed, and started again on the same sample. Of several starts on one sample only the last is heard (P5-PLG-002 row 3), which preset loads use already.
+- **So both modes play through the same marked code.** The offline path adds a render before a note, never another way to play one.
+- **Alternatives refused:** waiting for the background thread (on Windows it runs below normal priority, and a busy wait could starve it when all cores are loaded); a second renderer per instance (23 MB more at 192 kHz: the one there is shared under a mutex the marked code never takes); no allocation at all (a beat-held kick can take 44 s, and memory for that cannot be set aside).
+- **Renders the cache has no room for** are kept beside it until they have played, so no kick length falls back to the live voice. Only running out of memory does, for that one note.
+- **A flag that is wrongly true on a live thread:** right sound, but a block with a new state takes as long as its render.
+
+## D-596 `processBlock` lost its real-time mark; what it does in real time keeps it (P4-CCH-009)
+- **Conflict:** two checks of P5-PLG-009 held `processBlock` real-time safe whatever the host's flag said. BRIEF 9b asks for a synchronous render when it is true.
+- **Decision:** `processBlock` only chooses. `playLive()` has the whole old body and the mark. A test pins the text of `processBlock`, and `check_audio_callgraph.py` refuses every other way to the offline path: twelve planted shortcuts are found.
+- **A third check, of P5-PAR-001 row 2,** read the body of `processBlock` for the values and the loader call. It follows them into the functions `processBlock` hands over to.
+- **`--rt-midi`:** no allocation is allowed in any block with the flag false, now 96 percent of them instead of half. Blocks with it true are played but not counted.
+- **Nothing is looser for the flag false.** For the flag true the old promise is gone, on purpose.
+
+## D-597 What the second acceptance line of P4-CCH-009 can show
+- "Within equivalence tolerance" has no value: P4-ENG-002 is open and nothing is frozen. No cap was made up.
+- **Shown instead:** with the flag false a note plays the samples of the plugin without this feature, live on a miss and stored on a hit. The distance between the two stays the question of P4-ENG-002.
+
+## D-598 A preset load waits for an offline block however long it takes (P4-CCH-009)
+- `PresetLoader::load()` gives up after one second when a block hangs. An offline block can render for longer, and the preset would be lost. That time is no longer counted. A block in real time still has its second.
