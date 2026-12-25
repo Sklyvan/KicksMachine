@@ -65,8 +65,10 @@ x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 The six other presets read at most 0.67. A test holds 44.1, 88.2 and 96 kHz to a list of the notes that are
 over. At macro ends it is worse: 11 of the 14 ends of `zaag_02` and 10 of `zaag_03` have a note over the limit
 at 48 kHz, on up to 18 and 19 of 24 notes. Worst over the six rates: 9.0 times (`zaag_02`, Hollow at 0) and
-6.2 times (`zaag_03`, Growl at 0). Two knobs at their ends together are not measured. Stored renders are inside
-the limit at all six rates and at every macro end at 48 kHz.
+6.2 times (`zaag_03`, Growl at 0). With several knobs at their ends together it is far worse: over
+all 128 combinations up to 43 times (`zaag_02`) and 55 times (`zaag_03`), 4.3 and 5.5 percent of the peak, with
+Drive, Hollow and Punch at 0 and the others at 1. The six other presets reach at most 4.9 times. Stored renders
+are inside the limit at all six rates, at every macro end and at the worst combinations checked.
 
 **Aliasing.** The kick held for 2.5 s without pitch moves, lanes, noise or detune, read from 0.6 to 2.4 s, so all
 that is wanted is a multiple of the note; the energy between, in dBFS (sine = 0 dB), median and worst note:
