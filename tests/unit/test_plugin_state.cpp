@@ -364,7 +364,7 @@ TEST_CASE("one revised host value is enough to be named as saved, a moved knob i
         Preset revised;
         REQUIRE(loadPreset(bundled.json, revised).ok);
         const float old = quantise(reg()[level], revised.values.at(level));
-        const float changed = old > -10.0f ? old - 1.5f : old + 1.5f;
+        const float changed = quantise(reg()[level], old > -10.0f ? old - 1.5f : old + 1.5f);
         revised.values.setAt(level, changed);
         const std::string text = savePreset(revised);
         const BundledPreset next{bundled.id, text};

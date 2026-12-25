@@ -20,6 +20,13 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
 6. **Uptempo** (`uptempo_01.json`, 200 BPM). Played on D2 to A#2, the tail sounds an octave lower (F#2 gives an F#1 tail). Listen for a minimal, rough kick with a sine sub under the distorted tail.
    `build\render_cli\render_cli.exe --preset plugin\presets\uptempo_01.json --note F#2 --bpm 200 --quality reference --out renders\uptempo_01_F#2.wav`
 
+## Zaag 02 and Zaag 03 (D-590)
+- **In the plugin:** play both over F1 to C2 and turn each of the four knobs (Punch, Crunch, Sub, Length). Does each kick sound as accepted, and is every knob useful? If yes, `"verified": true`.
+- **Aliasing at the worst notes:** `zaag_02` at A2 (45) and `zaag_03` at D2 (38), live and reference.
+  `build\render_cli\render_cli.exe --preset plugin\presets\zaag_03.json --note 38 --bpm 150 --quality live --out renders\zaag_03_38_live.wav`
+- **Compare:** the same with `--sr 192000`, where the aliasing is far lower. A haze that is still there is not aliasing: these kicks change from cycle to cycle.
+- **Problem if:** a rough haze stands out that has nothing to do with the note, or one note sounds clearly dirtier than its neighbours.
+
 ## Onset overshoot of the presets through the limiter (D-441)
 - **Claim to check:** the bus clipper holds the tail at its ceiling (-0.3 dBFS in all six presets), but a clipped wide-band onset leaves it above the ceiling, because the decimator removes the harmonics above the base band. The true-peak limiter (-0.1 dBTP) then turns the attack down. Measured at the note and tempo of the list above, velocity 127, 48 kHz, Live (LiveHq reads the same). "Held" is the time the limiter takes off more than 1 dB:
 
