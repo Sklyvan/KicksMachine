@@ -1,0 +1,57 @@
+# Stereo width: a side signal made after the cache
+
+Part of P3-DSP-019 (the widener and mono-below rows; the transient shaper stays open). Decisions D-606 to D-610. The three choices under Peaks, Render key and Parameters were confirmed by the lead session on 2026-12-25.
+
+## Behaviour
+1. The mid is today's output, untouched. side = g x low bypass (first-order high-pass (freq) (five second-order allpasses (mid))); left = mid + side, right = mid - side. Allpasses at 700, 1500, 3000, 6000, 11000 Hz, Q 0.7.
+2. One stage on the sum of the players, inside KickEngine, for live and stored kicks alike. It is linear and time-invariant while a kick sounds, so overlapping, stolen and retriggered notes each keep their own side; no state per note.
+3. Off (`widener.enabled` false, or width at most 1): the stage does not run and left = right = today's output, bit for bit.
+4. A mono output bus never gets the stage: it plays today's kick.
+
+## Parameters
+| Key | State | Meaning |
+|---|---|---|
+| `widener.enabled` | exists, default off | the switch |
+| `widener.width` | exists, 0 to 2, default 1 | side gain g = 2 (width - 1); at most 1: none, 1.5: 0 dB, 2: +6 dB |
+| `widener.lowBypass`, `monoBelow.*` | exist, default 200 Hz | the side is at least 60 dB down below the higher of the two; steep high-pass, full from 1.6 times that |
+| `widener.freq` | NEW, appended, schema v3, 500 to 16000 Hz, log, default 4000, automatable | corner of the first-order high-pass: the slope of the width over frequency |
+
+Values count from the next note-on, as all others. If a kick still sounds, gain and corner move over the new note's fade; from silence they are set at once, so a note after silence never depends on the one before. So automation across width 1 is free of clicks: a sounding kick keeps its width, and a note that takes over moves it along its fade.
+
+## Peaks
+The side alone is reduced, with lookahead, so that |mid| + |side| stays under the ceiling. The lookahead is the delay the verification stage has already, so latency does not change. Headroom comes from `master.gain`, which already scales the finished kick below 1. A wide preset is therefore quieter; `plugin/presets/README.md` says by how much.
+
+The gain on the side is smooth (window and average inside the lookahead) and the same for left and right. The engine's mono output is already held to -0.1 dBTP by the verification stage, for live kicks too, so left and right are compared with that ceiling. A voice outside the engine can pass 1.0; there (render_cli at a live quality) they are compared with the higher of the ceiling and the peak of the mono kick itself. The bound is tested, not proven by construction.
+
+A dead end, measured offline on seven presets at note 33: a limiter on left and right takes up to 6.6 dB off the first 20 ms of the kick.
+
+## Render key
+`widener.*` and `monoBelow.*` leave the key (`keyed` false): the stage is after the cache, and a moved knob must not cause a new render. The cache lives in memory only. The new `widener.freq` is not keyed either.
+
+## Tests, written first
+| # | Case | Threshold |
+|---|---|---|
+| 1 | off is today's output, all bundled presets, live and stored, four rates | bit-identical, left = right |
+| 2 | mono sum | (left + right) / 2 equals the mono output within 1e-6 of full scale, any width |
+| 3 | low bypass and mono below (P3-DSP-019, verbatim) | left minus right at least 60 dB under the mid below the edge, 20 to 500 Hz, all rates |
+| 4 | shape against frequency | on noise: side to mid within 0.5 dB of the formula, 250 Hz to 14 kHz, up to 0.4 fs, all rates |
+| 5 | the two reference groups | noise, freq and width from a fit: within 2 dB per octave |
+| 6 | true peak of left and right | at most -0.1 dBTP for all bundled presets, live and stored, notes 24 to 47, width 2, freq 500, 44.1 to 192 kHz, blocks of 1, 64, 480 and 4096; hostile input printed and capped after measuring |
+| 6b | the side reduction is smooth | the gain moves by at most 1 / (its window) a sample; a steady tone next to a peak gets no step |
+| 7 | block splits, reset, voice stealing, rolls, preset load while sounding | splits bit-identical; a roll equals the sum of its kicks' sides; no step |
+| 8 | idle | exact zeros and `isIdle()` once the side has run out; a note after idle has the same bits each time |
+| 9 | live and stored | the same mid gives the same side |
+| 10 | key | moving the width renders nothing new and costs no miss; the five entries leave the exact list in `test_cache_key.cpp`; control: a parameter that is heard in the render still changes the key |
+| 11 | real time | no allocation, lock or I/O; NaN and infinite values; no subnormals; latency as before |
+| 12 | schema | v1 and v2 snapshots still pass; v3 is frozen; every bundled preset and every old state plays the same bits as before, left = right |
+| 13 | mono bus | today's bits with width on |
+| 14 | render_cli `--stereo`, also in a batch | two channels; the same stage; without it the file is as today |
+| 15 | automation of the width across 1 during a roll | no step beyond that of the mono kick |
+| 16 | correlation of side and mid above 1 kHz, bundled presets | printed, no cap |
+| 17 | controls | side reduction off breaks 6; a side fed into the mid breaks 2 |
+
+## Budget
+The stage at most 4 us p99 per 128 samples at 48 kHz (0.15 percent of a core), aim 3; off: no measurable cost. Under 64 KB, latency 0 extra.
+
+## Out
+Transient shaper, a side signal inside the render, new macros in presets, any preset with width on, kicklab comparing width in its loss.
