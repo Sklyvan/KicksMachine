@@ -1,7 +1,7 @@
 # Progress
 
 ## Now
-- **Two new presets, Zaag 02 and Zaag 03 (D-590 to D-594, contract `zaag-bundled.md`, branch feat/zaag-bundled), TBDSTATE:** after listening rounds, `"verified": false` until heard in the plugin. Seven macros each. They break four authoring rules; the exception and its price are in `plugin/presets/README.md`.
+- **Two new presets, Zaag 02 and Zaag 03 (D-590 to D-594, contract `zaag-bundled.md`, branch feat/zaag-bundled), not evaluated:** after listening rounds, `"verified": false` until heard in the plugin. Seven macros each. They break four authoring rules; the exception and its price are in `plugin/presets/README.md`.
   - Bad and open (BLOCKERS): aliasing from two clippers in a row, live cost about 1.7 times the budget, live DC at some macro ends.
   - New tests: presets with their own lanes are judged as saved over notes 24 to 47, and a Zaag preset has to keep its attack over the play range.
 - **Cheaper note-ons, same bits (D-574, contract `note-on-cost.md`, branch feat/note-on-cost), review approved, not evaluated:** the render key keeps its parameter words until a parameter changes, and a layer's chain is skipped while its input and all its states are exactly zero. No render changes: 200 renders (25 presets, with and without lanes, four qualities) equal those of main, and so do the live streams of the six bundled presets. `KM_DSP_VERSION` stays.

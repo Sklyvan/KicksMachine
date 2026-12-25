@@ -22,7 +22,7 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
 
 ## Zaag 02 and Zaag 03 (D-590)
 - **In the plugin:** play both over C1 to B2 and turn each of the seven knobs. Does each kick sound as accepted, and is every knob useful? If yes, `"verified": true`.
-- **Aliasing at the worst notes:** `zaag_02` at TBD02 and `zaag_03` at D2 (38), live and reference.
+- **Aliasing at the worst notes:** `zaag_02` at A2 (45) and `zaag_03` at D2 (38), live and reference.
   `build\render_cli\render_cli.exe --preset plugin\presets\zaag_03.json --note 38 --bpm 150 --quality live --out renders\zaag_03_38_live.wav`
 - **Compare:** the same with `--sr 192000`, where the aliasing is far lower.
 - **Problem if:** a rough haze stands out that has nothing to do with the note, or one note sounds clearly dirtier than its neighbours.

@@ -47,9 +47,9 @@ x86_64, clang 18 Release, a shared cloud VM, notes C1 to B2 (24 to 47).
 
 | Rule | What they do | What it costs |
 |---|---|---|
-| no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | live DC up to TBD02 and 0.98 times the limit for a shipped kick (P4-ENG-001); without the lanes it is higher on most notes |
+| no automation lanes | three level lanes: the outputs of the last tail clipper, of the second crunch and of the punch | live DC up to 0.94 and 0.98 times the limit for a shipped kick (P4-ENG-001). The lanes are not the cause: without them it is higher on 19 and 23 of the 24 notes, up to 7 and 5.4 times the limit |
 | one shaper group per layer | two hard clippers in a row on the tail | aliasing, below: the second clipper lifts what the first one leaves over |
-| arguments at most 24 dB | the tail's clippers are driven far above it, so the graph warns `kWarnLiveQualityReduced` and Eco, Live and LiveHq all run them at the top live tier | the same aliasing at the three live qualities. The bus clipper stays inside: at most TBD02 and 18.3 dB as saved, TBD02 and 23.5 dB at a macro end |
+| arguments at most 24 dB | the tail's clippers are driven far above it, so the graph warns `kWarnLiveQualityReduced` and Eco, Live and LiveHq all run them at the top live tier | the same aliasing at the three live qualities. The bus clipper stays inside: at most 18.5 and 18.3 dB as saved, 20.2 and 23.5 dB at a macro end |
 | no pass-through block | the ring modulator at mix 0 stands between the two clippers | needed: without it the graph drops the second clipper and the sound changes a lot |
 
 **Aliasing.** The kick held still (no pitch moves, lanes or noise), so all that is wanted is a multiple of the
@@ -57,7 +57,7 @@ note; the energy between, in dBFS (sine = 0 dB), median and worst note:
 
 | Preset | Live | Reference |
 |---|---|---|
-| `zaag_02` | TBD02 | TBD02 |
+| `zaag_02` | -35, -23 (A2) | -37, -31 (F#1) |
 | `zaag_03` | -45, -33 (D2) | -48, -40 (D#2) |
 | `zaag_01`, every fifth note | -82, -66 (C1) | -77, -58 (F1) |
 
@@ -65,16 +65,16 @@ One tail clipper alone reads -52 to -87 dBFS live. The reference has a floor of 
 without any clipper. BRIEF 6.2 asks for -60 live and -80 in the reference of a single block; no test holds a
 whole preset to it. It is heard as a haze that changes with the note.
 
-**Live cost.** 128 samples at 48 kHz, p99 over all sounding blocks (D-573), three runs: TBD02 and 228 us,
-against 133 us (5 percent of a core) in BRIEF 9b and 130 us for `zaag_01` in the same runs. So about 1.7 times
+**Live cost.** 128 samples at 48 kHz, p99 over all sounding blocks (D-573), median of three runs: 228 and 235 us,
+against 133 us (5 percent of a core) in BRIEF 9b and 129 us for `zaag_01` in the same runs. So about 1.7 times
 over the budget. It is paid only while a kick plays live: until its stored render is ready, and on every hit
 while a macro moves (the simulator's live run is that case, sixteenths included, without the 2 to 3 us
-of the macro mapping itself). From the cache they cost what every kick costs, 4.4 us.
+of the macro mapping itself). From the cache they cost what every kick costs, 4.4 to 4.7 us.
 
 **Not affected.** No graph issue at any macro end. Cache keys, cached playback and the saved state pass the
 same tests as the other presets.
 
-Live DC at macro ends is over the limit on some notes: at worst TBD02 and 5.8 times (`zaag_03`, Growl at 0,
-note A2). Stored renders are inside it everywhere.
+Live DC at macro ends is over the limit on some notes: at worst 8.1 times (`zaag_02`, Hollow at 0,
+note G#2) and 5.8 times (`zaag_03`, Growl at 0, note A2). Stored renders are inside it everywhere.
 
 The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
