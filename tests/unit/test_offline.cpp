@@ -5,6 +5,7 @@
 
 #include "CacheHost.h"
 #include "EngineHost.h"
+#include "HalfLoad.h"
 
 #include "engine/BundledPresets.h"
 #include "engine/InstanceRenderThread.h"
@@ -454,6 +455,32 @@ TEST_CASE("offline: a load from another thread: every kick is the reference rend
     CHECK(heard[2] == 0);
 }
 
+TEST_CASE("offline: a load that arrives while a note's render is made", "[p4-cch-009][threads][engine]") {
+    // The load was announced before the block, so it does not wait: its snapshot comes in the middle of the
+    // render, and the note that is started again belongs to the new state and needs a second render.
+    const auto p = std::make_unique<Plugin>(192000.0);
+    Preset slow = entry("uptempo_01");
+    put(slow, "voice.length", 8.0f);
+    p->load(slow);
+    const auto quick = planOf(shortKick());
+    const auto before = storedKick(p->effective(), 29, 127, p->sr, p->bpm, 4000);
+    const auto after = storedKick(effectiveOf(quick, quick.hostValues), 29, 127, p->sr, p->bpm, 4000);
+    HalfLoad::begin(*p->loader, quick.snapshot, p->host.data());
+    std::atomic<bool> running{false};
+    std::thread loading([&] {
+        while (!running) std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5)); // the render takes tens of them
+        HalfLoad::finish(*p->loader, quick.snapshot);
+    });
+    p->offline = true;
+    running = true;
+    const auto got = p->block(4000, {noteAt(0)});
+    loading.join();
+    // A machine that lets the other thread sleep through the render hears the old state, whole.
+    CHECK((firstDifference(got, after) == -1 || firstDifference(got, before) == -1));
+    CHECK(p->engine->cacheMisses() == 0);
+}
+
 // ---- Row 7 ----
 
 TEST_CASE("offline: a load waits for a block that renders for seconds", "[p4-cch-009][threads][engine]") {
@@ -532,7 +559,12 @@ TEST_CASE("offline: without a worker", "[p4-cch-009][engine]") {
         p->load(shortKick());
         p->offline = true;
         const auto want = storedKick(p->effective(), 29, 127, 48000.0, 150.0, 13000);
+        trackLargeBlocks(40000);
         for (int repeat = 0; repeat < 2; ++repeat) CHECK(firstDifference(p->play(13000, {noteOn(0)}), want) == -1);
+        p->engine->release();
+        CHECK(liveLargeBlocks() == 0); // nobody else would free it
+        trackLargeBlocks(0);
+        REQUIRE(p->engine->prepare(48000.0, 512));
         p->offline = false; // live, as before
         EngineHost bare;
         bare.load(shortKick());
