@@ -10,6 +10,7 @@ import os
 import signal
 import tempfile
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -18,7 +19,7 @@ import numpy as np
 from kicklab.audio import load_audio, to_mono
 from kicklab.config import REPO_ROOT
 from kicklab.fit import constructions, result, search, space
-from kicklab.fit.engine import LANES_SINCE, Engine, dsp_version, read_schema
+from kicklab.fit.engine import DC_LIMIT, LANES_SINCE, PLAY_NOTES, Engine, dsp_version, read_schema
 from kicklab.fit.loss import MAX_SECONDS, PRE_ROLL, ReferenceLoss, estimate_note, onset
 
 LOG = logging.getLogger("kicklab.fit")
@@ -41,6 +42,11 @@ def _work(batch: list[dict], focus: str) -> list[float]:
     assert _WORKER is not None
     engine, loss = _WORKER
     return [loss(x, focus) for x in engine.render(batch)]
+
+
+def _dc_work(batch: list[dict], notes: tuple[int, ...]) -> list[list[float]]:
+    assert _WORKER is not None
+    return [_WORKER[0].live_dc(values, notes) for values in batch]
 
 
 class Pool:
@@ -67,9 +73,18 @@ class Pool:
 
     def __call__(self, batch: list[dict], focus: str = "all") -> list[float]:
         """One loss per parameter set, in order."""
+        return self._spread(_work, batch, focus)
+
+    def live_dc(self, batch: list[dict], places: tuple[int, ...] | None = None) -> list[list[float]]:
+        """Live DC as a share of its limit, per parameter set and note of ``PLAY_NOTES``."""
+        return self._spread(
+            _dc_work, batch, PLAY_NOTES if places is None else tuple(PLAY_NOTES[i] for i in places)
+        )
+
+    def _spread(self, work: Callable[[list[dict], object], list], batch: list[dict], option: object) -> list:
         chunks = [batch[i :: self._workers] for i in range(self._workers)]
-        jobs = [self._pool.submit(_work, c, focus) if c else None for c in chunks]
-        out = [0.0] * len(batch)
+        jobs = [self._pool.submit(work, c, option) if c else None for c in chunks]
+        out: list = [None] * len(batch)
         for i, job in enumerate(jobs):
             if job is not None:
                 out[i :: self._workers] = job.result()
@@ -144,11 +159,13 @@ def fit_signal(
 
     with Pool(reference, note, bpm, workers or os.cpu_count() or 1, tone) as pool:
         starts = dict(zip([c.name for c in built], pool([c.values({}) for c in built]), strict=True))
-        fit = search.fit(pool, built, seed=seed, budget=budget, add_lanes=add_lanes)
+        fit = search.fit(pool, built, seed=seed, budget=budget, add_lanes=add_lanes, live_dc=pool.live_dc)
     # What is reported is what the written preset gives, after rounding.
     values = result.preset_document(fit.values, schema, "Fit", "raw")["params"]
     with Engine(note, bpm) as engine:
         render = engine.render([values])[0]
+        shares = engine.live_dc(values)
+    worst = int(np.argmax(shares))
     report = {
         "note": note,
         "bpm": bpm,
@@ -161,6 +178,13 @@ def fit_signal(
         "race": fit.race,
         "polished": fit.polished,
         "lanes": fit.lanes,
+        "live_dc": {
+            "inside": shares[worst] <= 1.0,
+            "worst_percent": round(100 * DC_LIMIT * shares[worst], 4),
+            "worst_note": PLAY_NOTES[worst],
+            "limit_percent": 100 * DC_LIMIT,
+            "finalists": fit.dc,  # shares of the limit
+        },
         "terms": loss.terms(render),
         "cycle_similarity": {
             "reference": loss.cycle_similarity(reference),
@@ -189,6 +213,14 @@ def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", 
         fit.construction,
         min(report["bundled"].values()),
     )
+    dc = report["live_dc"]
+    if not dc["inside"]:
+        LOG.warning(
+            "live DC is over its limit: %.2f percent at note %d, limit %.1f percent",
+            dc["worst_percent"],
+            dc["worst_note"],
+            dc["limit_percent"],
+        )
     return result.write(
         root / f"fit_{ident}",
         values=fit.values,

@@ -48,6 +48,21 @@ def read_schema() -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
 
 
+DC_LIMIT = 1e-3  # live DC after the first 100 ms, as the engine's own tests (tests/RenderInvariants.h)
+DC_SKIP_SECONDS = 0.1
+PLAY_NOTES = tuple(range(24, 48))  # the notes a kick is played at (D-585)
+
+
+def dc_after_100ms(x: np.ndarray) -> float:
+    """The DC of a kick after its first 100 ms: a Blackman-Harris weighted mean, without its sign."""
+    y = np.asarray(x, dtype=np.float64)[round(DC_SKIP_SECONDS * SR) :]
+    if len(y) < 8:
+        return 0.0
+    t = 2 * np.pi * np.arange(len(y)) / (len(y) - 1)
+    w = 0.35875 - 0.48829 * np.cos(t) + 0.14128 * np.cos(2 * t) - 0.01168 * np.cos(3 * t)
+    return float(abs(np.sum(w * y) / np.sum(w)))
+
+
 class Engine:
     """One ``render_cli`` with its own temporary folder; use it as a context manager or call ``close``."""
 
@@ -71,8 +86,23 @@ class Engine:
         """Delete the temporary folder."""
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def render(self, batch: list[dict], macros: list[list] | None = None) -> list[np.ndarray]:
-        """Mono renders, in order; an entry the engine refuses comes back empty.
+    def live_dc(self, values: dict, notes: tuple[int, ...] = PLAY_NOTES) -> list[float]:
+        """The DC of live playback per note, as a share of ``DC_LIMIT``; infinite where nothing is rendered.
+
+        The render is as long as the kick: silence after it would hide the DC.
+        """
+        length = values.get("voice.length")
+        if length is None:
+            length = next(p["default"] for p in read_schema()["params"] if p["key"] == "voice.length")
+        extra = [{"note": n, "quality": "live", "seconds": float(length)} for n in notes]
+        renders = self.render([values] * len(notes), extra=extra)
+        return [dc_after_100ms(x) / DC_LIMIT if len(x) and np.isfinite(x).all() else np.inf for x in renders]
+
+    def render(
+        self, batch: list[dict], macros: list[list] | None = None, extra: list[dict] | None = None
+    ) -> list[np.ndarray]:
+        """Mono renders, in order; an entry the engine refuses comes back empty. ``extra``: more render
+        settings per entry.
 
         ``macros``: per entry, for existing presets. Without them the document says so itself: a file
         with no ``macros`` key gets the template of its style, which overwrites parameters.
@@ -89,7 +119,8 @@ class Engine:
             (self._tmp / f"p{i}.json").write_text(json.dumps(doc), encoding="utf-8")
             out = self._tmp / f"r{i}.wav"
             out.unlink(missing_ok=True)
-            entries.append({"preset": f"p{i}.json", "out": f"r{i}.wav", "note": self._note})
+            entry = {"preset": f"p{i}.json", "out": f"r{i}.wav", "note": self._note}
+            entries.append({**entry, **(extra[i] if extra else {})})
         batch_doc = {
             "format": "kicksmachine.render_batch",
             "version": 1,

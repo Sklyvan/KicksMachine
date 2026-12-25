@@ -400,6 +400,76 @@ def test_lanes_are_tried_also_when_a_construction_without_them_wins_the_race() -
     assert fit.lanes["laned"] < without.loss
 
 
+# ---- live DC (D-586)
+
+
+def _dc_of(*rules):
+    """Live DC per note from the values: the first rule that knows the construction's marker answers."""
+
+    def live_dc(batch: list[dict], places: tuple[int, ...] | None) -> list[list[float]]:
+        rows = [next(r for r in map(lambda f: f(v), rules) if r is not None) for v in batch]
+        return [row if places is None else [row[i] for i in places] for row in rows]
+
+    return live_dc
+
+
+DC_BUDGET = search.Budget(race=60, polish=400, swap=0, finalists=2, repair=300)
+HIDDEN = {"a": 300.0, "b": 35.0, "c": 14.0, "d": -12.0}
+
+
+def test_a_kick_over_the_live_dc_limit_loses_against_a_worse_one_inside_it() -> None:
+    perfect = constructions.Construction(
+        "perfect", {**HIDDEN, "over": 1}, [space.Param("e", 0, 1, 0.5, "body")]
+    )
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    dull = replace(_toy(), name="dull", params=[p for p in _toy().params if p.key != "d"], fixed={"d": -40.0})
+    without = search.fit(evaluate, [perfect, dull], seed=1, budget=DC_BUDGET)
+    assert without.construction == "perfect"
+    # Only one note of the 24 is over the limit: the search has to look at all of them.
+    live_dc = _dc_of(
+        lambda v: [0.1] * 17 + [3.0] + [0.1] * 6 if v.get("over") else None, lambda v: [0.2] * 24
+    )
+    fit = search.fit(evaluate, [perfect, dull], seed=1, budget=DC_BUDGET, live_dc=live_dc)
+    assert fit.construction == "dull"
+    assert fit.loss > without.loss
+    assert fit.dc == {"perfect": 3.0, "dull": 0.2}
+
+
+def test_live_dc_is_repaired_where_the_values_allow_it() -> None:
+    """More drive, more DC, and the worst note moves with it."""
+
+    def dc(v: dict) -> list[float]:
+        worst = 10 ** ((v["c"] - 10) / 10)  # the limit is at 10, the reference at 14
+        return [worst * 0.8 ** abs(note - int(v["c"])) for note in range(24)]
+
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    fit = search.fit(evaluate, [_toy()], seed=1, budget=DC_BUDGET, live_dc=_dc_of(dc))
+    assert fit.dc["toy"] <= 1.0
+    assert 7.0 < fit.values["c"] <= 10.0  # no further from the reference than needed
+    assert fit.values["a"] == pytest.approx(300, rel=0.15)
+
+
+def test_a_kick_that_cannot_be_repaired_is_returned_with_its_figure() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    fit = search.fit(
+        evaluate,
+        [_toy()],
+        seed=1,
+        budget=replace(DC_BUDGET, repair=60),
+        live_dc=_dc_of(lambda _: [np.inf] * 24),
+    )
+    assert fit.dc == {"toy": np.inf}
+    assert np.isfinite(fit.loss)
+
+
+def test_live_dc_inside_the_limit_changes_nothing() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    budget = replace(DC_BUDGET, polish=200)
+    a = search.fit(evaluate, [_toy()], seed=1, budget=budget)
+    b = search.fit(evaluate, [_toy()], seed=1, budget=budget, live_dc=_dc_of(lambda _: [1.0] * 24))
+    assert (a.values, a.loss) == (b.values, b.loss)
+
+
 # ---- kicks made outside the engine
 
 

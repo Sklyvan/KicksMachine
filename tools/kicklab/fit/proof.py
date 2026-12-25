@@ -89,6 +89,7 @@ def scaled(effort: float) -> search.Budget:
         polish=int(b.polish * effort),
         swap=int(b.swap * effort),
         lanes=int(b.lanes * effort),
+        repair=int(b.repair * effort),
     )
 
 

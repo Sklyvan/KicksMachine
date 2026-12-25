@@ -101,3 +101,24 @@ def test_every_lane_of_the_zaag_constructions_is_heard() -> None:
             for n, other in enumerate(renders[2:], 1):
                 size = min(len(other), len(renders[0]))
                 assert np.max(np.abs(other[:size] - renders[0][:size])) > 1e-3, (c.name, n)
+
+
+@pytest.mark.parametrize(
+    ("name", "note", "dc"),
+    [("heavy_drive_chain", 36, 0.007259), ("reverb_fdn_long", 29, 0.005956), ("asym_diode_dc", 29, 0.02877)],
+)
+def test_live_dc_reads_the_same_as_in_the_engines_own_tests(name: str, note: int, dc: float) -> None:
+    """The figures of ``kLeftOut`` in tests/unit/test_level_lanes.cpp."""
+    preset = REPO_ROOT / "tests" / "fixtures" / "presets" / f"{name}.json"
+    values = json.loads(preset.read_text(encoding="utf-8"))["params"]
+    with engine.Engine(note=60) as eng:
+        assert eng.live_dc(values, (note,))[0] * engine.DC_LIMIT == pytest.approx(dc, rel=0.01)
+        assert len(eng.live_dc(values)) == len(engine.PLAY_NOTES)
+
+
+def test_the_live_dc_of_the_pool_is_that_of_one_engine() -> None:
+    values = [c.values({}) for c in constructions.build_all()[:3]]
+    reference = np.sin(np.arange(20000) * 0.007)
+    with run.Pool(reference, 31, 160.0, 2, 31.0) as pool, engine.Engine(note=31) as eng:
+        assert pool.live_dc(values, (0, 9)) == [eng.live_dc(v, (24, 33)) for v in values]
+        assert pool.live_dc(values[:1]) == [eng.live_dc(values[0])]
