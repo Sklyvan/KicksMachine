@@ -7,6 +7,7 @@
 // P3-PRE-001: "Load, save, load yields byte-identical canonical JSON" for every corpus file.
 // P3-PAR-003: "Each style preset family declares macros; count between 4 and 8" and "Moving a macro
 // changes at least one underlying parameter monotonically" for every shipped style preset.
+// Contract zaag-bundled (D-592): a bundled Zaag preset keeps its attack over the play range.
 // P5-PAR-004 (D-526): every named macro of a shipped preset is heard, and its whole range is usable.
 
 #include "PresetCorpus.h"
@@ -15,6 +16,7 @@
 #include "TestUtils.h"
 
 #include "engine/Json.h"
+#include "engine/LayerGraph.h"
 #include "engine/Macros.h"
 #include "engine/ParamRegistry.h"
 #include "engine/Preset.h"
@@ -27,10 +29,13 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace km::engine;
@@ -94,6 +99,40 @@ double audibleChangeDb(const std::vector<float>& x, const std::vector<float>& y)
     }
     return std::sqrt(sum / n);
 }
+
+/// Level of the first 10 ms between lo and hi Hz against the level of the whole kick, dB. Two Butterworth
+/// biquads, causal, so nothing after the attack gets into it.
+double attackDb(std::vector<float> x, double lo, double hi) {
+    const double whole = km::test::inv::rmsDb(x);
+    for (const bool low : {false, true}) {
+        const double w = 2.0 * std::numbers::pi * (low ? hi : lo) / kRate, c = std::cos(w), alpha = std::sin(w) / std::numbers::sqrt2;
+        const double b0 = (low ? 1.0 - c : 1.0 + c) / 2.0, b1 = low ? 1.0 - c : -(1.0 + c), a0 = 1.0 + alpha;
+        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        for (float& v : x) {
+            const double in = static_cast<double>(v);
+            const double y = (b0 * in + b1 * x1 + b0 * x2 + 2.0 * c * y1 - (1.0 - alpha) * y2) / a0;
+            x2 = std::exchange(x1, in);
+            y2 = std::exchange(y1, y);
+            v = static_cast<float>(y);
+        }
+    }
+    x.resize(std::min(x.size(), static_cast<std::size_t>(0.010 * kRate)));
+    return km::test::inv::rmsDb(x) - whole;
+}
+
+/// How far a preset's attack moves from its own median over the notes.
+struct AttackSpread {
+    double below = 0.0, above = 0.0;
+};
+AttackSpread spreadOf(std::vector<double> db) {
+    REQUIRE_FALSE(db.empty());
+    std::sort(db.begin(), db.end());
+    const double median = 0.5 * (db[(db.size() - 1) / 2] + db[db.size() / 2]);
+    return {median - db.front(), db.back() - median};
+}
+constexpr double kBodyDb = 3.0;  ///< 150 Hz to 1 kHz, either way
+constexpr double kMidsDb = 4.0;  ///< 1 to 4 kHz, downwards
+bool keepsBody(const AttackSpread& s) { return s.below <= kBodyDb && s.above <= kBodyDb; }
 } // namespace
 
 TEST_CASE("every corpus preset file: load, save, load yields byte-identical canonical JSON", "[p3-pre-001][presets][corpus]") {
@@ -237,4 +276,78 @@ TEST_CASE("a shipped preset's macros stand where its parameters are", "[p5-par-0
                 CHECK(std::abs(mapped - written) <= 1e-5f * std::max(1.0f, std::abs(written)));
             }
     }
+}
+
+TEST_CASE("no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level", "[p5-par-004][macros][corpus]") {
+    std::size_t levels = 0;
+    for (const auto& e : km::test::corpus()) {
+        if (e.fixture) continue;
+        const int home = e.name == "zaag_02" ? 32 : e.name == "zaag_03" ? 29 : 0; // the level rule is for these two
+        auto level = [&](const ParamValues& v) {
+            const auto d = km::test::renderReference(v, home, 127, 150.0, kRate, true);
+            REQUIRE(d.ok);
+            return km::test::inv::rmsDb(d.x);
+        };
+        const double saved = home > 0 ? level(e.effective) : 0.0;
+        for (std::size_t m = 0; m < e.preset.macros.count; ++m)
+            for (const float knob : {0.0f, 1.0f}) {
+                ParamValues in = e.preset.values, out;
+                in.set(pid::macro(static_cast<std::uint32_t>(m)), knob);
+                applyMacros(e.preset.macros, in, out);
+                INFO(e.name << " macro " << e.preset.macros.macros[m].name() << " at " << knob);
+                CHECK(describeGraph(out.quantised(), CurveSet{}).issues == 0);
+                if (home == 0) continue;
+                ++levels;
+                const double change = level(out) - saved;
+                INFO("level " << change << " dB from the saved kick");
+                CHECK(std::abs(change) <= 4.0);
+            }
+    }
+    CHECK(levels == 16);
+}
+
+TEST_CASE("a bundled Zaag preset keeps its attack over the play range", "[presets][corpus][attack]") {
+    // A draft of zaag_02 lost its transient towards the high notes: 4.9 dB under its median (D-592).
+    std::size_t kicks = 0;
+    for (const auto& e : km::test::corpus()) {
+        if (e.fixture || e.preset.meta.style != "zaag") continue;
+        ++kicks;
+        std::vector<double> body, mids;
+        for (int note = 24; note <= 47; ++note) {
+            const auto d = km::test::renderReference(e.effective, note, 127, 150.0, kRate, true);
+            REQUIRE(d.ok);
+            body.push_back(attackDb(d.x, 150.0, 1000.0));
+            mids.push_back(attackDb(d.x, 1000.0, 4000.0));
+        }
+        const AttackSpread b = spreadOf(body), m = spreadOf(mids);
+        std::printf("attack | %s | body -%.2f +%.2f dB | mids -%.2f +%.2f dB\n", e.name.c_str(), b.below, b.above, m.below, m.above);
+        INFO(e.name << ": body " << b.below << " dB under and " << b.above << " dB over its median, mids " << m.below << " under");
+        CHECK(keepsBody(b));
+        CHECK(m.below <= kMidsDb);
+    }
+    CHECK(kicks >= 3);
+}
+
+TEST_CASE("the attack meter can fail (controls)", "[presets][corpus][attack]") {
+    // A steady sub an octave down with a 400 Hz hit in the first 10 ms, over the play range; the hit loses 4 dB on six notes.
+    auto kick = [](int note, double hitDb) {
+        const double f0 = 440.0 * std::exp2((note - 69) / 12.0), hit = 0.3 * std::pow(10.0, hitDb / 20.0);
+        std::vector<float> x(static_cast<std::size_t>(0.4 * kRate));
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            const double t = static_cast<double>(i) / kRate;
+            const double sub = 0.3 * std::sin(std::numbers::pi * f0 * t);
+            x[i] = static_cast<float>(sub + (t < 0.010 ? hit * std::sin(2.0 * std::numbers::pi * 400.0 * t) : 0.0));
+        }
+        return x;
+    };
+    std::vector<double> even, loses;
+    for (int note = 24; note <= 47; ++note) {
+        even.push_back(attackDb(kick(note, 0.0), 150.0, 1000.0));
+        loses.push_back(attackDb(kick(note, note >= 42 ? -4.0 : 0.0), 150.0, 1000.0));
+    }
+    CHECK(keepsBody(spreadOf(even)));
+    CHECK_FALSE(keepsBody(spreadOf(loses)));
+    const double lost = attackDb(kick(36, 0.0), 150.0, 1000.0) - attackDb(kick(36, -4.0), 150.0, 1000.0);
+    INFO("4 dB less hit reads " << lost << " dB");
+    CHECK(std::abs(lost - 4.0) < 0.5);
 }

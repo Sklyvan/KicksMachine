@@ -52,6 +52,11 @@ CYCLE_STEPS = (1, 2, 3, 5, 7)
 CYCLE_SPAN = (0.13, 0.385)  # seconds after the onset
 CYCLE_LAG = 0.015  # the best lag is searched within this share of the period
 
+# The attack on other notes (D-588): the level of three bands in two windows after the onset.
+ATTACK_BANDS = ((150.0, 1000.0), (1000.0, 5000.0), (5000.0, 16000.0))
+ATTACK_WINDOWS = ((0.0, 0.01), (0.01, 0.05))
+ATTACK_FLOOR_DB = -50.0  # of the energy of the whole kick
+
 PARTS = {"attack": (0.0, 0.03), "punch": (0.03, 0.12), "tail": (0.12, np.inf)}
 BANDS = {"low": (0.0, 150.0), "mid": (150.0, 2000.0), "high": (2000.0, np.inf)}
 
@@ -59,6 +64,23 @@ BANDS = {"low": (0.0, 150.0), "mid": (150.0, 2000.0), "high": (2000.0, np.inf)}
 @functools.lru_cache(maxsize=1)
 def _k_filters() -> list[tuple[np.ndarray, np.ndarray]]:
     return [(f.b, f.a) for f in pyln.Meter(SR)._filters.values()]
+
+
+@functools.lru_cache(maxsize=1)
+def _attack_filters() -> list[np.ndarray]:
+    return [butter(2, band, "bandpass", fs=SR, output="sos") for band in ATTACK_BANDS]
+
+
+def attack_levels(x: np.ndarray) -> np.ndarray:
+    """Energy per band and window of the attack, in dB of the energy of the whole kick."""
+    x = np.asarray(x, dtype=np.float64)
+    start = onset(x)
+    x = np.concatenate([np.zeros(max(0, -start)), x[max(0, start) :]])
+    levels = []
+    for sos in _attack_filters():
+        band = np.square(sosfilt(sos, x))
+        levels += [np.sum(band[round(a * SR) : round(b * SR)]) for a, b in ATTACK_WINDOWS]
+    return np.maximum(10 * np.log10(np.array(levels) / np.sum(x * x) + 1e-30), ATTACK_FLOOR_DB)
 
 
 @functools.lru_cache(maxsize=1)
@@ -164,6 +186,7 @@ class ReferenceLoss:
         }
         self._cells_ref = self._clip(cells)
         self._weights = {focus: self._make_weights(*spec) for focus, spec in FOCUS.items()}
+        self._ref_attack = attack_levels(reference)
         self._ref_parts = _db(_spectrum(self.reference, 1024, 128) @ _mel(1024, 40))
 
     def _prepare(self, x: np.ndarray) -> np.ndarray:
@@ -266,6 +289,12 @@ class ReferenceLoss:
             return WORST
         term = self.terms(render, focus)
         return sum(weight * term[name] for name, weight in WEIGHTS.items()) + CYCLE_WEIGHT * term["cycles"]
+
+    def attack(self, render: np.ndarray) -> float:
+        """Mean difference of the six :func:`attack_levels` to the reference in dB, for any played note."""
+        if not self._usable(np.asarray(render)):
+            return -ATTACK_FLOOR_DB
+        return float(np.mean(np.abs(attack_levels(render) - self._ref_attack)))
 
     def parts(self, render: np.ndarray) -> dict[str, dict[str, float]]:
         """Mean difference per part of the kick and band, in dB: absolute, and render minus reference.
