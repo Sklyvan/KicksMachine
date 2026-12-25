@@ -388,9 +388,13 @@ endif()
 # Stereo width (docs/contracts/stereo-width.md): its own binary while it is written.
 add_executable(km_width_tests
     unit/test_stereo_width.cpp
+    unit/test_stereo_engine.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_width_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_width_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
 target_link_libraries(km_width_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain Threads::Threads)
 if(MINGW)
     target_link_options(km_width_tests PRIVATE -static)

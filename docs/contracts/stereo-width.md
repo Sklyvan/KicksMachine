@@ -50,6 +50,13 @@ A dead end, measured offline on seven presets at note 33: a limiter on left and 
 | 16 | correlation of side and mid above 1 kHz, bundled presets | printed, no cap |
 | 17 | controls | side reduction off breaks 6; a side fed into the mid breaks 2 |
 
+## Tests that change, and why each is no weaker
+| Case | Change |
+|---|---|
+| "exact list of keyed parameters that are not audible" (`test_cache_key.cpp`) | the five entries of `widener.*` and `monoBelow.*` leave the list, because they leave the key. Row 10 has the control |
+| schema version cases (`test_param_schema_freeze.cpp`, `test_next_schema.cpp`) | the present version is 3 and "the next one" 4. The v1 and v2 snapshots stay as they are and are still checked |
+| planted faults of `test_check_audio_callgraph.py` | the source text they replace names the output `out`, not `mono`. The same faults are planted |
+
 ## Budget
 The stage at most 4 us p99 per 128 samples at 48 kHz (0.15 percent of a core), aim 3; off: no measurable cost. Under 64 KB, latency 0 extra.
 

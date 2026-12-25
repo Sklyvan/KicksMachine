@@ -548,8 +548,8 @@ def test_process_block_only_chooses_between_live_and_offline() -> None:
         ),
         (
             "engine/PresetLoader.cpp",
-            "    startBlock();\n    play(mono, numSamples",
-            "    processBlockOffline(mono, numSamples, hostValues, bpm, events, numEvents);\n    play(mono, numSamples",
+            "    startBlock();\n    play(out, numSamples",
+            "    processBlockOffline(mono, numSamples, hostValues, bpm, events, numEvents);\n    play(out, numSamples",
         ),
         (
             "plugin/PluginProcessor.cpp",
@@ -564,8 +564,8 @@ def test_process_block_only_chooses_between_live_and_offline() -> None:
         # The render itself, called by the code that plays.
         (
             "engine/PresetLoader.cpp",
-            "    engine_.processBlock(mono, numSamples",
-            "    engine_.renderMissed();\n    engine_.processBlock(mono, numSamples",
+            "    engine_.processBlock(out, numSamples",
+            "    engine_.renderMissed();\n    engine_.processBlock(out, numSamples",
         ),
         (
             "engine/KickEngine.cpp",

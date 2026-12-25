@@ -17,6 +17,11 @@ namespace km::engine {
 
 namespace {
 float dbToGain(float db) noexcept KM_REALTIME { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
+
+void silent(const AudioOut& out, std::size_t n) noexcept KM_REALTIME {
+    std::fill_n(out.left, n, 0.0f);
+    if (out.right != nullptr) std::fill_n(out.right, n, 0.0f);
+}
 } // namespace
 
 KickEngine::KickEngine(RenderExecutor* executor) : renders_(executor) {
@@ -457,23 +462,23 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
     std::fill(out + pos, out + n, 0.0f);
 }
 
-void KickEngine::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                               const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     KM_AUDIO_SCOPE;
     if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
-        std::fill_n(mono, numSamples, 0.0f);
+        silent(out, numSamples);
         return;
     }
     if (resetDue_.load(std::memory_order_seq_cst)) { // the reset() that met the last block
         silence();
         if (prepared_) verification_.reset();
     }
-    if (prepared_) playBlock(mono, numSamples, hostValues, bpm, events, numEvents);
-    else std::fill_n(mono, numSamples, 0.0f);
+    if (prepared_) playBlock(out, numSamples, hostValues, bpm, events, numEvents);
+    else silent(out, numSamples);
     gate_.leave();
 }
 
-void KickEngine::playBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                            const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     // Before the notes: nothing may be inserted, so nothing evicted, while a note looks for its render.
     if (renders_.serving()) renders_.beginBlock();
@@ -484,13 +489,14 @@ void KickEngine::playBlock(float* mono, std::size_t numSamples, const float* hos
     const std::size_t count = collectNotes(events, numEvents, numSamples);
     std::size_t pos = 0;
     for (std::size_t i = 0; i < count; ++i) {
-        render(mono + pos, notes_[i].offset - pos);
+        render(out.left + pos, notes_[i].offset - pos);
         pos = notes_[i].offset;
         // Of notes on one sample only the last is heard: the voice drops a kick that never sounded.
         if (i + 1 < count && notes_[i + 1].offset == pos) continue;
         startNote(notes_[i]);
     }
-    render(mono + pos, numSamples - pos);
+    render(out.left + pos, numSamples - pos);
+    if (out.right != nullptr) std::copy_n(out.left, numSamples, out.right); // STUB: no width yet
 }
 
 } // namespace km::engine

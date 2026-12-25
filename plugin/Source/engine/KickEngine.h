@@ -70,6 +70,17 @@ struct MidiEvent {
     std::uint8_t status = 0, data1 = 0, data2 = 0;
 };
 
+/// Where a block goes: left and right, or one channel alone, which never gets a side signal.
+struct AudioOut {
+    float* left = nullptr;
+    float* right = nullptr;
+    AudioOut(float* mono) noexcept KM_REALTIME : left(mono) {} // NOLINT(google-explicit-constructor): one channel is an output
+    AudioOut(float* l, float* r) noexcept KM_REALTIME : left(l), right(r) {}
+    [[nodiscard]] AudioOut from(std::size_t sample) const noexcept KM_REALTIME {
+        return {left + sample, right != nullptr ? right + sample : nullptr};
+    }
+};
+
 class KickEngine {
 public:
     static constexpr std::size_t kMaxNoteOnsPerBlock = 256;
@@ -101,9 +112,9 @@ public:
     /// state. The macros applied, and out.normalise off (D-537).
     static void playedValues(const MacroSet& macros, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME;
 
-    /// Writes numSamples samples to mono. hostValues: hostParams().size() plain values in that order.
+    /// Writes numSamples samples to out. hostValues: hostParams().size() plain values in that order.
     /// bpm: the host tempo, NaN when the host gives none (the last one stays, 120 before any).
-    void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                       const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
     /// Silence at once, no fade. Values and tempo stay. From any thread: during a block on another
     /// thread, that block ends as it would have and the next one starts silent.
@@ -218,7 +229,7 @@ private:
     std::size_t mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
 
     /// processBlock() behind the gate, prepared.
-    void playBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                    const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
     void updateValues(const float* hostValues) noexcept KM_REALTIME;
     /// Fills notes_ with the block's note-ons in offset order; returns how many.
