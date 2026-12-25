@@ -132,13 +132,15 @@ def read_reference(path: Path) -> np.ndarray:
 
 
 def bundled_losses(reference: np.ndarray, note: int, bpm: float, tone: float) -> dict[str, float]:
-    """The loss of every bundled preset, played at the note: what a user has today."""
+    """The loss of every bundled preset, played so that its tail is on the note: what a user has today."""
     loss = ReferenceLoss(reference, tone)
     paths = sorted((REPO_ROOT / "plugin" / "presets").glob("*.json"))
     docs = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
     batch, macros = [d["params"] for d in docs], [d.get("macros", []) for d in docs]
+    played = [{"note": note - 12 * int(values.get("tail.octave", 0))} for values in batch]
     with Engine(note, bpm) as engine:
-        return {p.stem: round(loss(x), 3) for p, x in zip(paths, engine.render(batch, macros), strict=True)}
+        renders = engine.render(batch, macros, played)
+    return {p.stem: round(loss(x), 3) for p, x in zip(paths, renders, strict=True)}
 
 
 def played_note(given: int | None, found: int, cents: float) -> tuple[int, float]:
@@ -152,7 +154,7 @@ def fit_signal(
     *,
     note: int | None = None,
     tail_octave: int = 0,
-    play_notes: tuple[int, ...] = PLAY_NOTES,
+    play_notes: tuple[int, ...] | None = None,
     bpm: float = 160.0,
     budget: search.Budget | None = None,
     only: list[str] | None = None,
@@ -163,13 +165,17 @@ def fit_signal(
     """Fit a signal; returns the fit, its report, the render and the parameter schema.
 
     ``note`` is the note the tail sounds at (default: estimated). With ``tail_octave`` -1 the kick is played
-    an octave above it, as Uptempo is. ``play_notes`` are the notes the preset is made for.
+    an octave above it. ``play_notes`` are the notes the preset is made for; by default those that put the
+    tail on ``PLAY_NOTES``: on much lower ones a short kick reads as DC. A start preset keeps its own octaves.
     """
     started = time.monotonic()
     schema = space.index_schema(read_schema())
     note, cents = played_note(note, *estimate_note(reference))
     tone = note + cents / 100
     tail_note, note = note, note - 12 * tail_octave
+    play_notes = play_notes or tuple(n - 12 * tail_octave for n in PLAY_NOTES)
+    if not 0 <= note <= 127:
+        raise ValueError("no MIDI note puts the tail there")
     loss = ReferenceLoss(reference, tone)
     built = [constructions.shift_octave(c, tail_octave) for c in constructions.build_all(loss.seconds)]
     for c in built:  # start in tune

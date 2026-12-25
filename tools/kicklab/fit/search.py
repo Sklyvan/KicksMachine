@@ -40,6 +40,7 @@ DC_NOTES = 3  # worst notes each round adds to the penalty: they move, so earlie
 
 # group of parameters, focus of the loss, share of the race budget
 STAGES = (("body", "body", 0.35), ("dist", "all", 0.45), ("click", "attack", 0.2))
+MAX_OCTAVE = 3  # of a layer, in the schema
 SWAPS_TRIED = 4  # most promising type swaps that get their own search
 
 
@@ -164,7 +165,8 @@ def _swaps(construction: Construction) -> list[Construction]:
     options = [(f"{s}.type", SHAPER_TYPES) for s in SHAPERS if fixed.get(f"{s}.enabled")]
     options += [(f"{s}.waveform", WAVEFORMS) for s in ("punch", "tail") if fixed.get(f"{s}.enabled")]
     if fixed.get("tail.enabled"):
-        options.append(("tail.octave", tuple(construction.octave + k for k in (0, 1, 2))))
+        lowest = construction.octave
+        options.append(("tail.octave", tuple(range(lowest, min(lowest + 2, MAX_OCTAVE) + 1))))
     return [
         replace(construction, name=f"{key}={choice}", fixed={**fixed, key: choice})
         for key, choices in options
@@ -272,19 +274,21 @@ def fit(
     def listening(state: _State) -> tuple[Live, tuple[int, ...], float] | None:
         return (live, state.heard, DC_WEIGHTS[0]) if live and state.heard else None
 
-    for i, state in enumerate(finalists):
+    with_lanes = []
+    for state in finalists:
         search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
         polished[state.construction.name] = round(state.loss, 4)
         if add_lanes and budget.lanes > 0 and state.construction.lane_targets:
             laned = _with_lanes(search, state, add_lanes, budget.lanes)
             lanes[state.construction.name] = round(laned.loss, 4)
-            if laned.loss < state.loss:
-                finalists[i] = laned
-    finalists.sort(key=lambda s: s.loss)
+            if laned.loss < state.loss:  # both stay: the lanes may be what puts the DC over its limit
+                with_lanes.append(laned)
+    finalists = sorted([*finalists, *with_lanes], key=lambda s: s.loss)
     for i, state in enumerate(finalists):
         settle(state, finalists[:i], first_round=True)
-        dc[state.construction.name] = round(state.dc, 3)
-        attack[state.construction.name] = round(state.attack, 3)
+        label = state.construction.name + (" with lanes" if state in with_lanes else "")
+        dc[label] = round(state.dc, 3)
+        attack[label] = round(state.attack, 3)
     best_state = min(finalists, key=_rank)
     name = best_state.construction.name
 

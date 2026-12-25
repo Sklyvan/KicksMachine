@@ -203,3 +203,29 @@ def test_the_pool_reads_the_notes_the_preset_is_made_for() -> None:
         loss = ReferenceLoss(reference, 26.0)
         assert [a for _, a in rows] == [loss.attack(x) for x in eng.live(values, (38, 42, 46))]
         assert pool.live([values], (2,))[0] == rows[2:]
+
+
+NO_SEARCH = search.Budget(race=0, polish=0, swap=0, finalists=1, lanes=0, repair=0)
+
+
+@pytest.mark.parametrize(("notes", "range_"), [(None, [36, 59]), ((38, 42, 46), [38, 46])])
+def test_a_fit_with_a_lower_tail_plays_an_octave_higher(notes, range_: list[int]) -> None:
+    built = constructions.build_all()[0]
+    with engine.Engine(note=26, bpm=200.0) as eng:
+        reference = eng.render([built.values({})])[0]
+    options = {"bpm": 200.0, "budget": NO_SEARCH, "only": [built.name], "workers": 1}
+    fit, report, _, _ = run.fit_signal(reference, tail_octave=-1, play_notes=notes, **options)
+    assert (report["note"], report["tail_note"], report["play_notes"]) == (38, 26, range_)
+    assert fit.values["tail.octave"] == -1
+    assert report["loss"] < 0.5
+    assert range_[0] <= report["live_dc"]["worst_note"] <= range_[1]
+    with pytest.raises(ValueError, match="no MIDI note"):
+        run.fit_signal(reference, tail_octave=3, **options)
+
+
+def test_a_bundled_preset_with_a_low_tail_is_compared_at_its_own_octave() -> None:
+    doc = json.loads((REPO_ROOT / "plugin" / "presets" / "uptempo_01.json").read_text(encoding="utf-8"))
+    assert doc["params"]["tail.octave"] == -1
+    with engine.Engine(note=38, bpm=200.0) as eng:
+        x = eng.render([doc["params"]], [doc["macros"]])[0]
+    assert run.bundled_losses(x, 26, 200.0, 26.0)["uptempo_01"] < 0.01

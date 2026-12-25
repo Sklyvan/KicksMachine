@@ -584,6 +584,116 @@ def test_a_search_for_the_attack_never_ends_over_the_dc_limit() -> None:
     assert fit.values["e"] >= 0.8
 
 
+# The searches after the finalists, with a loss that is a plain rule on the values: no audio.
+
+
+def _shaped(**fixed) -> constructions.Construction:
+    return constructions.Construction(
+        "shaped", {"shpA.enabled": True, "shpA.type": "hard", **fixed}, [space.Param("e", 0, 1, 0.5, "body")]
+    )
+
+
+def _rule(loss):
+    return lambda batch, focus: [loss(v) for v in batch]
+
+
+SWAP_BUDGET = search.Budget(race=0, polish=200, swap=30, finalists=2, lanes=60, repair=100)
+
+
+def test_a_swap_over_the_dc_limit_does_not_hide_a_good_one_inside() -> None:
+    losses = {"tanh": 1.0, "cubic": 3.0}
+    evaluate = _rule(lambda v: losses.get(v["shpA.type"], 5.0))
+    live = _attack_of(lambda v, n: 0.5, dc=lambda v: 5.0 if v["shpA.type"] == "tanh" else 0.1)
+    assert search.fit(evaluate, [_shaped()], budget=SWAP_BUDGET).values["shpA.type"] == "tanh"
+    fit = search.fit(evaluate, [_shaped()], budget=SWAP_BUDGET, live=live)
+    assert fit.values["shpA.type"] == "cubic"
+
+
+def test_the_last_polish_does_not_end_over_the_dc_limit() -> None:
+    """Only the swapped type gains from ``e``, and too much of it puts one note over the limit."""
+
+    def live(batch: list[dict], places: tuple[int, ...] | None) -> list[list[tuple[float, float]]]:
+        rows = [[(9.0 if v["e"] > 0.8 and n == 5 else 0.1, 0.5) for n in range(24)] for v in batch]
+        return rows if places is None else [[row[i] for i in places] for row in rows]
+
+    evaluate = _rule(lambda v: 3.0 - 2 * v["e"] if v["shpA.type"] == "tanh" else 5.0)
+    budget = replace(SWAP_BUDGET, swap=4)
+    assert search.fit(evaluate, [_shaped()], budget=budget).values["e"] > 0.8
+    fit = search.fit(evaluate, [_shaped()], budget=budget, live=live)
+    assert fit.values["shpA.type"] == "tanh"
+    assert fit.values["e"] <= 0.8
+
+
+def test_the_last_polish_listens_to_the_attack() -> None:
+    evaluate = _rule(lambda v: 2.0 if v["shpA.type"] == "tanh" else 5.0)
+    live = _attack_of(lambda v, n: 10 * abs(v["e"] - 0.1) if v["shpA.type"] == "tanh" else 1.0)
+    fit = search.fit(evaluate, [_shaped()], budget=replace(SWAP_BUDGET, swap=4), live=live)
+    assert fit.values["shpA.type"] == "tanh"
+    assert fit.values["e"] == pytest.approx(0.1, abs=0.03)
+
+
+def test_a_rival_over_the_limit_does_not_stop_the_repair_of_the_next() -> None:
+    closer, further = _shaped(lost=True), replace(_shaped(lost=False), name="further")
+    evaluate = _rule(lambda v: 1.0 if v["lost"] else 2.0)
+    live = _attack_of(lambda v, n: 0.1, dc=lambda v: 5.0 if v["lost"] else 4 * v["e"])
+    fit = search.fit(evaluate, [closer, further], budget=replace(SWAP_BUDGET, swap=0), live=live)
+    assert fit.construction == "further"
+    assert fit.dc["further"] <= 1.0
+
+
+def test_lanes_over_the_dc_limit_lose_against_the_same_kick_without_them() -> None:
+    """The case of the review: the lanes sound closer, but nothing brings them inside the limit."""
+
+    def add(c: constructions.Construction) -> constructions.Construction:
+        return replace(c, fixed={**c.fixed, "laned": True}, params=[*c.params, _LANE])
+
+    one = replace(_shaped(), lane_targets=("shpA",))
+    evaluate = _rule(lambda v: 2.0 - v["depth"] if v.get("laned") else 2.3)
+    live = _attack_of(lambda v, n: 0.1, dc=lambda v: 5.0 if v.get("laned") else 0.1)
+    budget = replace(SWAP_BUDGET, swap=0)
+    assert "depth" in search.fit(evaluate, [one], budget=budget, add_lanes=add).values
+    fit = search.fit(evaluate, [one], budget=budget, add_lanes=add, live=live)
+    assert "depth" not in fit.values
+    assert fit.dc == {"shaped": 0.1, "shaped with lanes": 5.0}
+
+
+_LANE = space.Param("depth", 0, 1, 0.5, "lane")
+
+
+def test_the_attack_figure_reads_the_end_of_the_attack_too() -> None:
+    kick = outside.plain()
+    late = (np.arange(len(kick)) > 0.015 * SR) & (np.arange(len(kick)) < 0.045 * SR)
+    assert ReferenceLoss(kick).attack(np.where(late, 0.3 * kick, kick)) > 1.0
+
+
+def test_a_start_preset_with_a_low_tail_keeps_its_octave_among_those_tried(schema) -> None:
+    low = constructions.from_preset({"params": {"tail.enabled": True, "tail.octave": -1}}, schema)
+    assert low.octave == -1
+    high = constructions.shift_octave(constructions.build_all()[0], 2)
+    tried = {c.fixed["tail.octave"] for c in search._swaps(high) if c.name.startswith("tail.octave")}
+    assert tried == {3}  # the schema ends there
+
+
+@pytest.mark.parametrize(
+    ("words", "octave", "notes"),
+    [
+        ([], 0, None),
+        (["--tail-octave", "-1"], -1, None),
+        (["--tail-octave", "-1", "--play-notes", "38", "40"], -1, (38, 39, 40)),
+    ],
+)
+def test_octave_and_notes_reach_the_fit(
+    words: list[str], octave: int, notes: tuple[int, ...] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = {}
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.update(k) or Path("x"))
+    assert main(["fit-reference", "x.wav", *words]) == 0
+    assert (seen["tail_octave"], seen["play_notes"]) == (octave, notes)
+
+
 def test_the_octaves_tried_follow_the_octave_of_the_tail() -> None:
     low = constructions.shift_octave(constructions.build_all()[0], -1)
     assert low.fixed["tail.octave"] == -1

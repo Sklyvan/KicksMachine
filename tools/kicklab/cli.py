@@ -85,15 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=range(-2, 3),
         default=0,
-        help="octave of the tail against the played note: -1 for Uptempo",
+        help="octave of the tail against the played note; a start preset keeps its own",
     )
     one.add_argument(
         "--play-notes",
         type=int,
         nargs=2,
         metavar=("LOWEST", "HIGHEST"),
-        default=(24, 47),
-        help="MIDI notes the preset is made for: live DC and attack are read at all of them",
+        help="MIDI notes the preset is made for: live DC and attack are read at all of them (default: "
+        "24 to 47, moved with --tail-octave)",
     )
     one.add_argument("--bpm", type=float, default=160.0, help="tempo of the render")
     one.add_argument("--preset", help="also start from this preset")
@@ -312,7 +312,7 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     except ValueError:
         LOG.error("unknown style")
         return 2
-    lowest, highest = args.play_notes
+    lowest, highest = args.play_notes or (0, 127)
     if not 0 <= lowest <= highest <= 127:
         LOG.error("the played notes go from a lower to a higher MIDI note, 0 to 127")
         return 2
@@ -325,7 +325,7 @@ def run_fit_reference(args: argparse.Namespace) -> int:
             style=args.style,
             note=args.note,
             tail_octave=args.tail_octave,
-            play_notes=tuple(range(lowest, highest + 1)),
+            play_notes=tuple(range(lowest, highest + 1)) if args.play_notes else None,
             bpm=args.bpm,
             start_preset=start,
             budget=scaled(args.effort),
