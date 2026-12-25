@@ -2,6 +2,21 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
+## OPEN Stereo width (part of P3-DSP-019, D-606 to D-610)
+Only with `widener.enabled` on. No preset has it on.
+- **Bass in the side:** below the edge the side is only 60 dB down while nothing turns it down. Otherwise up to -24 dB of the mid (-18 as left minus right), table in `plugin/presets/README.md`. Helps: 6 dB less `master.gain`. Would unblock it: a reduction that makes no bass and still lets the side be 0 where the mid stands at the ceiling. None is known.
+- **Cost:** all figures from a loaded shared cloud VM (2.1 GHz Xeon), 128 samples at 48 kHz. Owed: p99 on the reference machine, `km_bench --benchmark_filter="StereoWidth|EngineCachedBlock"`.
+
+| | median | p99 | budget (p99) |
+|---|---|---|---|
+| stage alone, width 2 | 4.3 us | 7.0 us | 4 us |
+| stage alone, settings moving every 375 ms | 4.3 us | 7.8 us | 4 us |
+| stored kick, one channel | 2.4 us | 3.4 us | 8 us |
+| stored kick, width 2 | 6.2 us | 9.9 us | 8 us |
+
+  The reviewer read 9.8 us as the median of the last row on the same machine under more load, and no difference between one channel and two with the width off.
+- If it is over on the reference machine: compute the side's detection only where |mid| + |side| comes near the ceiling.
+
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
 Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
 - CI at fe03704: `BM_TruePeakLimiter/2` median 3742 ns; stage 2 acting on every segment (`BM_TruePeakLimiterStage2Active`) p99 4.67 us (median of runs), 4.98 us (mean).

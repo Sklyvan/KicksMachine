@@ -25,26 +25,31 @@ The gain on the side is smooth (window and average inside the lookahead) and the
 
 A dead end, measured offline on seven presets at note 33: a limiter on left and right takes up to 6.6 dB off the first 20 ms of the kick.
 
+### Change of row 3 (lead session, 2026-12-25)
+The review found that the side has bass below the edge while it is turned down: the reduction comes after the low bypass and follows the bass period, and the highs it scales are harmonics of that bass. Worst reading -24 dB as a side (`zaag_01`, width 2, 500 Hz), -18 dB as left minus right. It cannot be filtered away: where the mid stands at the ceiling the side has to be exactly 0, and a filter after the reduction leaves something there. A slower reduction takes most of the width. The peak limit and the untouched mono sum come first, so row 3 holds only while nothing is turned down, and row 3b caps the rest. **The acceptance line of P3-DSP-019 is not met in full; the feature stays open.**
+
 ## Render key
 `widener.*` and `monoBelow.*` leave the key (`keyed` false): the stage is after the cache, and a moved knob must not cause a new render. The cache lives in memory only. The new `widener.freq` is not keyed either.
 
 ## Tests, written first
 | # | Case | Threshold |
 |---|---|---|
-| 1 | off is today's output, all bundled presets, live and stored, four rates | bit-identical, left = right |
+| 1 | off is today's output, all bundled presets, live and stored, four rates | bit-identical, left = right; above 48 kHz two presets, stored kicks at 48 kHz |
 | 2 | mono sum | (left + right) / 2 equals the mono output within 1e-6 of full scale, any width |
-| 3 | low bypass and mono below (P3-DSP-019, verbatim) | left minus right at least 60 dB under the mid below the edge, 20 to 500 Hz, all rates |
+| 3 | low bypass and mono below (P3-DSP-019), **while nothing is turned down** | side at least 60 dB under the mid below the edge, 5 to 500 Hz, all rates; also in the engine for every preset with `master.gain` 20 dB lower. See "Change of row 3" |
+| 3b | bass in the side while it is turned down | per bundled preset, narrow (1.48, 8400 Hz), wide (1.65, 1400 Hz) and width 2 with 500 Hz, as saved and 6 dB lower, note 33: at most the reading of 2026-12-25 plus 1 dB |
 | 4 | shape against frequency | on noise: side to mid within 0.5 dB of the formula, 250 Hz to 14 kHz, up to 0.4 fs, all rates |
 | 5 | the two reference groups | noise, freq and width from a fit: within 2 dB per octave |
 | 6 | true peak of left and right | at most -0.1 dBTP for all bundled presets, live and stored, notes 24 to 47, width 2, freq 500, 44.1 to 192 kHz, blocks of 1, 64, 480 and 4096; hostile input printed and capped after measuring |
-| 6b | the side reduction is smooth | the gain moves by at most 1 / (its window) a sample; a steady tone next to a peak gets no step |
+| 6b | the side reduction is smooth | the gain moves by at most 1/20 a sample; a steady tone next to a peak gets no step |
 | 7 | block splits, reset, voice stealing, rolls, preset load while sounding | splits bit-identical; a roll equals the sum of its kicks' sides; no step |
 | 8 | idle | exact zeros and `isIdle()` once the side has run out; a note after idle has the same bits each time |
 | 9 | live and stored | the same mid gives the same side |
 | 10 | key | moving the width renders nothing new and costs no miss; the five entries leave the exact list in `test_cache_key.cpp`; control: a parameter that is heard in the render still changes the key |
 | 11 | real time | no allocation, lock or I/O; NaN and infinite values; no subnormals; latency as before |
 | 12 | schema | v1 and v2 snapshots still pass; v3 is frozen; every bundled preset and every old state plays the same bits as before, left = right |
-| 13 | mono bus | today's bits with width on |
+| 13 | mono bus | today's bits with width on; one buffer for both channels counts as one channel; a block with one channel ends the side at once, until the next note |
+| 13b | two starts on one sample | the last one sets the side, from silence and over a sounding kick |
 | 14 | render_cli `--stereo`, also in a batch | two channels; the same stage; without it the file is as today |
 | 15 | automation of the width across 1 during a roll | no step beyond that of the mono kick |
 | 16 | correlation of side and mid above 1 kHz, bundled presets | printed, no cap |
@@ -53,7 +58,7 @@ A dead end, measured offline on seven presets at note 33: a limiter on left and 
 ## Tests that change, and why each is no weaker
 | Case | Change |
 |---|---|
-| "exact list of keyed parameters that are not audible" (`test_cache_key.cpp`) | the five entries of `widener.*` and `monoBelow.*` leave the list, because they leave the key. Row 10 has the control |
+| "exact list of keyed parameters that are not audible" (`test_cache_key.cpp`) | the five entries of `widener.*` and `monoBelow.*` leave the list, because they leave the key. They join the list of parameters outside the key in the same case, with `widener.freq`: there each must move neither key nor render. Row 10 has the control |
 | schema version cases (`test_param_schema_freeze.cpp`, `test_next_schema.cpp`) | the present version is 3 and "the next one" 4. The v1 and v2 snapshots stay as they are and are still checked |
 | planted faults of `test_check_audio_callgraph.py` | the source text they replace names the output `out`, not `mono`, and `outputOf(buffer)` in the plugin. The same faults are planted |
 | "the macro knobs are inside the 208" (`test_engine_macros.cpp`) | the exact number of host parameters is 209 now, in the name as well |
@@ -61,7 +66,7 @@ A dead end, measured offline on seven presets at note 33: a limiter on left and 
 | `plugin/presets/*.json` (no test, but a test wants them exactly as the engine saves them) | version 3 and `"widener.freq": 4000`, nothing else; a new case takes both out again and wants the same values |
 
 ## Budget
-The stage at most 4 us p99 per 128 samples at 48 kHz (0.15 percent of a core), aim 3; off: no measurable cost. Under 64 KB, latency 0 extra.
+The stage at most 4 us p99 per 128 samples at 48 kHz (0.15 percent of a core), aim 3; off: no measurable cost. Under 64 KB, latency 0 extra. Read by `BM_StereoWidth` (p99) and `BM_EngineCachedBlock/2`; not shown, see BLOCKERS "Stereo width".
 
 ## Out
 Transient shaper, a side signal inside the render, new macros in presets, any preset with width on, kicklab comparing width in its loss (`Engine.render(..., stereo=True)` gives left and right, tested).

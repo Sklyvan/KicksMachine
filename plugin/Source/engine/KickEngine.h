@@ -248,6 +248,12 @@ private:
     dsp::StereoWidth width_;    ///< left and right from the sum; fed ahead of the stage on it, whose delay is its lookahead
     std::array<float, kChunk> early_{};
     bool stereo_ = false;       ///< this block has two channels
+    /// What the notes since the last sample ask of the width stage. It is told at the next sample, so of
+    /// several starts on one sample the last one counts, as it does for the kick.
+    enum class WidthDue : std::uint8_t { Nothing, Begin, Schedule };
+    WidthDue widthDue_ = WidthDue::Nothing;
+    dsp::StereoWidth::Settings widthNext_{};
+    std::size_t widthFade_ = 1;
     std::array<float, kChunk> chunk_{}; ///< one player's samples
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix

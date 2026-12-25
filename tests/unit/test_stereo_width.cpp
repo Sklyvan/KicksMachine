@@ -255,10 +255,11 @@ TEST_CASE("width: the side is turned down smoothly", "[p3-dsp-019][width]") {
         last = gain;
         lastAt = i;
     }
+    std::printf("width | steepest gain %.4f a sample\n", static_cast<double>(steepest));
     INFO("steepest gain " << steepest << " a sample, away from the burst " << away);
     CHECK(reduced > 10);
     CHECK(away <= 1e-5f);
-    CHECK(steepest <= 1.0f / 8.0f);
+    CHECK(steepest <= 1.0f / 20.0f);
 }
 
 TEST_CASE("width: any cut of the stream gives the same bits", "[p3-dsp-019][width]") {

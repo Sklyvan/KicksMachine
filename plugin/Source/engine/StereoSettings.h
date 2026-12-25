@@ -33,6 +33,7 @@ inline dsp::StereoWidth::Settings stereoSettings(const ParamValues& effective) n
 /// Left and right, interleaved, as many frames as the mono kick has. ceiling: linear. Not for the audio thread.
 inline std::vector<float> widened(const std::vector<float>& mono, const ParamValues& effective, double sampleRate,
                                   int lookahead, float ceiling) {
+    const dsp::ScopedNoDenormals noDenormals; // as in the engine
     dsp::StereoWidth stage;
     stage.prepare(sampleRate, lookahead, ceiling);
     stage.begin(stereoSettings(effective));

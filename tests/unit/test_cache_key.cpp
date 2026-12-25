@@ -1056,7 +1056,9 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
 
     // Playback-only and macro parameters: neither the key nor the cacheable
     // product (B) moves.
-    std::vector<std::string> outside{"master.gain", "vel.gainDepth", "voice.declickMs"};
+    // Stereo width (D-608) is a stage after the cache.
+    std::vector<std::string> outside{"master.gain",       "vel.gainDepth", "voice.declickMs",   "widener.enabled", "widener.width",
+                                     "widener.lowBypass", "widener.freq",  "monoBelow.enabled", "monoBelow.freq"};
     for (std::uint32_t m = 0; m < pid::kNumMacros; ++m)
         outside.push_back("macro" + std::to_string(m + 1));
     std::size_t notKeyed = 0;

@@ -3246,8 +3246,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **`KM_DSP_VERSION` stays 8:** no render changes. The schema version is in the render key, so keys differ from those of an older build; the cache lives in memory only.
 
 ## D-607 Peaks: only the side is turned down
-- **Decision:** left and right are held by reducing the side, looking ahead by the 39 samples (48 kHz) the verification stage already waits. Latency is unchanged. Headroom comes from `master.gain`, so a wide preset is quieter: figures in `plugin/presets/README.md`.
+- **Decision:** left and right are held by reducing the side, looking ahead by the 39 samples (at every rate) the verification stage already waits. Latency is unchanged. Headroom comes from `master.gain`, so a wide preset is quieter: figures in `plugin/presets/README.md`.
 - **Why not a limiter on left and right:** measured offline, it takes up to 6.6 dB off the first 20 ms, and the mono sum is no longer the kick.
+- **Price: bass in the side.** Turning the side down follows the bass period, so up to -24 dB of the mid comes back below the edge (-18 dB as left minus right; `zaag_01`, width 2, 500 Hz). A wide kick as saved reads -33 to -50, a narrow one -54 or better. **What helps is about 6 dB less `master.gain`:** then a wide kick reads -57 dB or better (-52 as left minus right). The mono sum has none of it.
+- **Accepted by the lead session** against the other way, a low cut after the reduction: at the ceiling the side has to be exactly 0, so left or right would pass it. The 60 dB of P3-DSP-019 hold only while nothing is turned down, so that line is not met and the feature stays open. Capped per preset by a test.
 - **Result:** worst true peak -0.129 dBTP over all presets on notes 24 to 47, width 2, corner 500 Hz, live and stored, 44.1 to 192 kHz, one block size per rate. If the mono kick itself is over the ceiling, left and right go no higher than it does.
 - **It is tested, not proven.** Another input can read more.
 - **Cost of the smooth gain:** it makes products in the side. For `gabber_01`, wide, which has nearly nothing above 6 kHz, they stand at -87 and -99 dBFS per band.
@@ -3259,6 +3261,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-609 One filter state for all notes
 - **Decision:** the stage has one state on the sum of the players and not one per voice. It is linear while its settings stand, so overlapping, stolen and retriggered notes each keep their own side.
 - **Settings count from the next note-on.** From silence they are set at once and the stage starts from zero, so a kick after silence never depends on the past. Over a sounding kick gain and corner move along the fade of the new note, and so does the old kick's tail.
+- **Several starts on one sample:** the last one sets the side, as for the kick. The loader starts a note twice when a preset arrives under it.
 - **Correlation of side and mid** above 1 kHz is -0.11 to 0.16 for the presets. The references are under 0.1. Printed, no cap (lead session).
 
 ## D-610 render_cli and kicklab write the stereo result

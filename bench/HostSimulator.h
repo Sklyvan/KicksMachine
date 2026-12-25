@@ -189,8 +189,7 @@ private:
     void process(const km::engine::MidiEvent* events, std::size_t count) noexcept {
         loader_.beginBlock();
         for (std::size_t i = 0; i < paramCount_; ++i) values_[i] = host_[i].load(std::memory_order_relaxed);
-        loader_.processBlock(left_.data(), left_.size(), values_.data(), kBpm, events, count);
-        std::copy(left_.begin(), left_.end(), right_.begin());
+        loader_.processBlock({left_.data(), right_.data()}, left_.size(), values_.data(), kBpm, events, count);
     }
 
     static const km::engine::PresetCatalog& catalogue() {

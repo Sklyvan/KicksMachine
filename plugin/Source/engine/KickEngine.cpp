@@ -84,6 +84,7 @@ void KickEngine::reset() noexcept KM_REALTIME {
 void KickEngine::silence() noexcept KM_REALTIME {
     resetDue_.store(false, std::memory_order_seq_cst); // before the work: a reset() from here on counts again
     width_.reset();
+    widthDue_ = WidthDue::Nothing;
     setState(State::Idle);
     if (!prepared_) return;
     voice_.reset();
@@ -356,8 +357,9 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
     }
     if (stereo_) {
         // The stage is linear, so a kick that still sounds and this one need no side of their own.
-        if (fromSilence) width_.begin(stereoSettings(effective_));
-        else width_.schedule(stereoSettings(effective_), entryDelay_, declick);
+        if (widthDue_ == WidthDue::Nothing) widthDue_ = fromSilence ? WidthDue::Begin : WidthDue::Schedule;
+        widthNext_ = stereoSettings(effective_);
+        widthFade_ = declick;
     }
     const std::size_t p = choosePlayer();
     if (playerStates_[p].phase != PlayerState::Phase::Free) takePlayer(p);
@@ -470,6 +472,10 @@ std::size_t KickEngine::renderSum(float* out, std::size_t n) noexcept KM_REALTIM
 }
 
 void KickEngine::render(AudioOut out, std::size_t n) noexcept KM_REALTIME {
+    if (n == 0) return;
+    if (widthDue_ == WidthDue::Begin) width_.begin(widthNext_);
+    if (widthDue_ == WidthDue::Schedule) width_.schedule(widthNext_, entryDelay_, widthFade_);
+    widthDue_ = WidthDue::Nothing;
     const std::size_t sounded = renderSum(out.left, n);
     std::fill(out.left + sounded, out.left + n, 0.0f);
     // Both stages give the same samples for any partition: without a side, one run over what sounded.
@@ -490,6 +496,7 @@ void KickEngine::render(AudioOut out, std::size_t n) noexcept KM_REALTIME {
 void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                               const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     KM_AUDIO_SCOPE;
+    if (out.right == out.left) out.right = nullptr; // one buffer is one channel
     if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
         silent(out, numSamples);
         return;
@@ -512,7 +519,10 @@ void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* ho
     if (bpm == bpm) bpm_ = clampBpm(bpm); // NaN keeps the last tempo
 
     stereo_ = out.right != nullptr;
-    if (!stereo_ && !width_.isOff()) width_.reset(); // the host took a channel away; the next note sets it again
+    if (!stereo_) { // the host took a channel away; the next note sets the width again
+        widthDue_ = WidthDue::Nothing;
+        if (!width_.isOff()) width_.reset();
+    }
 
     const std::size_t count = collectNotes(events, numEvents, numSamples);
     std::size_t pos = 0;

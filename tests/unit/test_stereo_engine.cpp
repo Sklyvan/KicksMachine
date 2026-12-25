@@ -3,6 +3,7 @@
 
 #include "CacheHost.h"
 #include "EngineHost.h"
+#include "ResponseUtils.h"
 #include "TestUtils.h"
 
 #include "engine/BundledPresets.h"
@@ -171,6 +172,139 @@ TEST_CASE("width off: both channels are today's output, every bundled preset", "
             CHECK(same(two.right, mono.left));
             CHECK(a->engine->latencySamples() == b->engine->latencySamples());
         }
+}
+
+TEST_CASE("width off: both channels are today's output, stored kicks", "[p3-dsp-019][width][engine]") {
+    for (const auto& e : catalogue().entries()) {
+        CAPTURE(e.id);
+        const auto p = std::make_unique<Wide>(48000.0, true);
+        p->load(e.preset);
+        for (const auto& note : kRoll) { // one by one, so that each is stored
+            p->play(3000, {{0, note.status, note.data1, note.data2}});
+            p->serve();
+        }
+        const auto hits = p->engine->cacheHits();
+        p->engine->reset();
+        const auto two = p->play(29000, kRoll);
+        CHECK(p->engine->cacheHits() == hits + kRoll.size());
+        p->engine->reset();
+        const auto mono = p->play(29000, kRoll, 256, true);
+        CHECK(peakAbs(mono.left) > 0.1f);
+        CHECK(same(two.left, mono.left));
+        CHECK(same(two.right, mono.left));
+    }
+}
+
+TEST_CASE("width: of two starts on one sample the last one sets the side", "[p3-dsp-019][width][engine]") {
+    // PresetLoader starts a note twice when a load arrives under it: first with the held host values, then with the right ones.
+    // From silence, over a sounding wide kick, and over a sounding kick without width.
+    for (const float before : {0.0f, 1.0f, 1.7f}) {
+        CAPTURE(before);
+        std::array<Pair, 2> got;
+        for (const bool twice : {false, true}) {
+            const auto p = std::make_unique<Wide>();
+            p->load(wide(entry("zaag_01"), std::max(before, 1.0f)));
+            if (before > 0.0f) p->play(3000, {noteOn(0)});
+            if (twice) {
+                std::vector<float> stale = p->host;
+                stale[hostSlot("widener.width")] = 2.0f;
+                stale[hostSlot("widener.freq")] = 500.0f;
+                stale[hostSlot("widener.lowBypass")] = 20.0f;
+                float l = 0.0f, r = 0.0f;
+                const MidiEvent on = midiAt(0, 0x90, 33, 127);
+                p->engine->processBlock(AudioOut(&l, &r), 0, stale.data(), 150.0, &on, 1);
+            }
+            p->set("widener.width", 1.3f);
+            p->set("widener.freq", 9000.0f);
+            p->set("widener.lowBypass", 100.0f);
+            got[twice ? 1 : 0] = p->play(12000, {{0, 0x90, 33, 127}});
+        }
+        CHECK(got[0].left != got[0].right);
+        CHECK(same(got[0].left, got[1].left));
+        CHECK(same(got[0].right, got[1].right));
+    }
+}
+
+TEST_CASE("width: one channel for a while, and both channels in one buffer", "[p3-dsp-019][width][engine]") {
+    const auto a = std::make_unique<Wide>(), b = std::make_unique<Wide>(), c = std::make_unique<Wide>(), fresh = std::make_unique<Wide>();
+    for (Wide* p : {a.get(), b.get(), c.get(), fresh.get()}) p->load(wide(entry("zaag_01"), 1.8f, 900.0f));
+    const auto mono = a->play(9000, {noteOn(0)}, 256, true);
+    // A block without a right channel ends the side: the rest of that kick is mono, the next one is wide again.
+    b->play(3000, {noteOn(0)});
+    b->play(1000, {}, 256, true);
+    const auto rest = b->play(5000, {});
+    CHECK(same(rest.left, rest.right));
+    CHECK(std::equal(rest.left.begin(), rest.left.end(), mono.left.begin() + 4000));
+    b->engine->reset();
+    const auto again = b->play(9000, {noteOn(0)}), first = fresh->play(9000, {noteOn(0)});
+    CHECK(again.left != again.right);
+    CHECK(same(again.left, first.left));
+    CHECK(same(again.right, first.right));
+    // The same buffer twice is one channel.
+    std::vector<float> both(9000);
+    const MidiEvent on = midiAt(0, 0x90, 29, 127);
+    const auto expected = [&] { fresh->engine->reset(); std::vector<float> x(9000); fresh->engine->processBlock(AudioOut(x.data()), x.size(), fresh->host.data(), 150.0, &on, 1); return x; }();
+    c->engine->processBlock(AudioOut(both.data(), both.data()), both.size(), c->host.data(), 150.0, &on, 1);
+    CHECK(peakAbs(expected) > 0.1f);
+    CHECK(same(both, expected));
+}
+
+TEST_CASE("width: bass in the side while it is turned down", "[p3-dsp-019][width][engine]") {
+    // The side starts above 200 Hz. Turning it down for the peaks follows the bass period and so puts some bass back; the
+    // mono sum has none of it. Accepted by the lead session (D-607, BLOCKERS "Stereo width"). Caps: the readings of
+    // 2026-12-25 on note 33, 20 to 200 Hz, plus 1 dB. Lowered by 20 dB nothing is turned down: the 60 dB of the contract.
+    struct Row {
+        std::string id;
+        std::array<double, 6> caps; // narrow, wide, most; each as saved and 6 dB lower
+    };
+    const std::vector<Row> rows{
+        {"init", {-114.5, -114.5, -46.6, -95.4, -33.6, -83.0}},
+        {"euphoric_01", {-64.3, -108.3, -43.3, -58.6, -30.0, -37.2}},
+        {"raw_01", {-64.4, -106.7, -42.0, -56.9, -29.7, -36.1}},
+        {"zaag_01", {-58.5, -112.1, -31.8, -93.1, -23.1, -41.0}},
+        {"zaag_02", {-55.8, -118.6, -41.6, -62.9, -39.6, -37.8}},
+        {"zaag_03", {-54.8, -116.7, -48.6, -70.4, -45.2, -44.1}},
+        {"gabber_01", {-110.5, -110.5, -42.7, -91.4, -34.6, -44.2}},
+        {"frenchcore_01", {-53.0, -109.4, -32.3, -57.5, -27.0, -31.4}},
+        {"uptempo_01", {-60.8, -106.9, -37.6, -87.8, -28.4, -37.6}},
+    };
+    struct Kind {
+        const char* name;
+        float width, freq;
+    };
+    constexpr std::array<Kind, 3> kKinds{{{"narrow", 1.48f, 8400.0f}, {"wide", 1.65f, 1400.0f}, {"most", 2.0f, 500.0f}}};
+    const auto energy = [](const std::vector<float>& x) {
+        double sum = 0.0;
+        for (double f = 20.0; f <= 200.0; f += 3.0) sum += std::pow(static_cast<double>(km::test::dtftMag(x, f, 48000.0)), 2.0);
+        return 10.0 * std::log10(sum + 1e-30);
+    };
+    const auto bassInSide = [&](const Preset& saved, const Kind& kind, float lower) {
+        Preset p = wide(saved, kind.width, kind.freq, 200.0f);
+        put(p, "master.gain", p.values.at(*ParamRegistry::instance().indexOf("master.gain")) - lower);
+        const auto w = std::make_unique<Wide>();
+        w->load(p);
+        const auto s = w->play(48000, {{0, 0x90, 33, 127}});
+        std::vector<float> mid(s.left.size());
+        for (std::size_t i = 0; i < mid.size(); ++i) mid[i] = 0.5f * (s.left[i] + s.right[i]);
+        return energy(sideOf(s)) - energy(mid);
+    };
+    for (const auto& e : catalogue().entries()) {
+        CAPTURE(e.id);
+        const auto row = std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.id == e.id; });
+        CHECK(row != rows.end()); // a new preset needs its readings
+        std::printf("width | bass in the side, %-13s", std::string(e.id).c_str());
+        for (std::size_t k = 0; k < kKinds.size(); ++k) {
+            CAPTURE(kKinds[k].name);
+            for (const std::size_t lowered : {0u, 1u}) {
+                const double db = bassInSide(e.preset, kKinds[k], lowered == 1 ? 6.0f : 0.0f);
+                std::printf(" %6.1f", db);
+                CAPTURE(lowered);
+                if (row != rows.end()) CHECK(db <= row->caps[2 * k + lowered]);
+            }
+            CHECK(bassInSide(e.preset, kKinds[k], 20.0f) <= -60.0);
+        }
+        std::printf(" dB\n");
+    }
 }
 
 TEST_CASE("width at most 1 is off as well", "[p3-dsp-019][width][engine]") {
@@ -426,6 +560,13 @@ TEST_CASE("width: a preset load while a kick sounds", "[p3-dsp-019][width][engin
     const auto [error, side] = sumError(s, mono.left);
     CHECK(error <= 1e-6);
     CHECK(side > 0.01);
+    // No step in the side: its largest one while the new note takes over is at most that of the two kicks alone.
+    const auto old = std::make_unique<Wide>(), fresh = std::make_unique<Wide>();
+    old->load(wide(entry("zaag_01"), 1.9f));
+    fresh->load(wide(entry("raw_01"), 1.3f, 9000.0f));
+    const auto was = sideOf(old->play(24000, {noteOn(0)})), is = sideOf(fresh->play(18000, {noteOn(0)}));
+    CHECK(largestStep(sideOf(s), 2990, 3300) <= 1.05f * largestStep(was, 2990, 3300)); // the load itself
+    CHECK(largestStep(sideOf(s), 5990, 6400) <= 1.05f * (largestStep(was, 5990, 6400) + largestStep(is, 1, 400)));
 }
 
 TEST_CASE("width: how side and mid correlate above 1 kHz", "[p3-dsp-019][width][engine]") {
