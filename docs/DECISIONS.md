@@ -3523,9 +3523,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
 - **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
 - **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it. Planted once each: 40 ms in the constructor, in the restore and in prepareToPlay fail all 20 cases.
-- **Open:** no pre-warm exists yet (P4-CCH-010). The test shows the background render of today; the second acceptance sentence is judged again with the pre-warm.
-- **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on.
-- **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Not measured: Windows, macOS, the reference machine; there the test only judges.
+- **Update, with the pre-warm of P4-CCH-010 in:** none of 360 cold starts rendered on the calling thread, the first render ended 21 ms or more after the first block, worst start 40.1 ms (evaluator, busy cloud VM). The first note after a restore is a stored one, checked in the real processor by ctest `plugin_probe`.
+- **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on, but the volume at 0 dB: the random one was about -47 dB, so the state could not be heard.
+- **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Windows and macOS pass in CI, and the log shows their worst times as `KM_READING plugin_startup_*`. Not measured: the reference machine.
 - **Revert:** remove the test.
 
 ## D-628 The processor does not know its window (P5-PLG-006)
