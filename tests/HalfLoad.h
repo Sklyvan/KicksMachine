@@ -7,9 +7,10 @@
 namespace km::engine {
 
 struct HalfLoad {
-    static void begin(PresetLoader& loader, const EngineSnapshot& snapshot, const float* hostValuesNow) {
+    static void begin(PresetLoader& loader, const EngineSnapshot& snapshot, const float* hostValuesNow,
+                      const RecentNotes* recent = nullptr) { // recent: of a restored state
         loader.loading_.store(true);
-        loader.announce(snapshot, hostValuesNow);
+        loader.announce(snapshot, hostValuesNow, recent);
     }
     /// The rest of load(), on the thread of begin() or after it.
     static void finish(PresetLoader& loader, const EngineSnapshot& snapshot) {

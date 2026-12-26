@@ -49,7 +49,8 @@ public:
     [[nodiscard]] Session session() const;
 
 private:
-    bool apply(const LoadPlan& plan, const Session& next, Write how);
+    /// recent: of a restored state, else null.
+    bool apply(const LoadPlan& plan, const Session& next, Write how, const RecentNotes* recent = nullptr);
 
     PresetLoader& loader_;
     Host host_;

@@ -162,7 +162,7 @@ Six hand-written presets, one per feature, built from the BRIEF 4 construction a
 | BLOCKED P4-ENG-001: live voice DC after the bus clipper (0.03 worst) | orchestrator | P4-ENG-001 starts with a measured try of option B (causal 15 Hz high-pass plus headroom) and the phaser fix; after 3 rounds keep the flag. Cached hits are clean since D-265 |
 | Live and reference differ by the D-265 subsonic pass (up to 1.8e-2, above -40 dBFS) | planner of P4-ENG-002 | the contract applies an equivalent stage before comparing, or states the exclusion |
 | D-019 against BRIEF 6.2: Live 16x or 8x above a shaper argument of 16 | Joan | Live stays 8x with a warning flag; milestone presets stay at or below 16 |
-| 44.1 kHz is unproven (P1-ENG-007, P3-DSP-026C) | Joan: run Live at 48 kHz | P1-ENG-007 in a free lane |
+| 44.1 kHz: measured within 1.5 dB of 48 kHz up to 16 kHz, darker above; not passed (P1-ENG-007, D-630, P3-DSP-026C) | Joan: run Live at 48 kHz | P1-ENG-007 in a free lane |
 | Two shaper groups in series alias on bright content (P3-DSP-026B) | lane D | authoring rule, and an aliasing reading per preset in its PR |
 | Worst legal graph is over the live budget; `describeGraph` plus `configure` reads 31 to 34 us against 30 | lanes A and B | `setParams` only on change or at note-on; per-bell bound cache; per-preset gate in P4-PRF-004 |
 | No designed UI | orchestrator (PD-2) | plain editor: preset drop-down, macro sliders, generic parameter list |

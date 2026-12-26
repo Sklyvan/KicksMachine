@@ -2873,7 +2873,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Alternative, huge input:** count it as 0, as `LiveFormant` does (rejected here: it changes the bypass, which has to be bit for bit).
 - **Decision, timing:** the p99 row and the filtered row (costliest block index, minimum of 5 runs, below 26.67 us) gate everywhere. The raw worst block keeps its limit of 53.3 us and gates on the reference machine only; elsewhere it prints its reading.
 - **Why:** on an idle shared machine it exceeded the limit in 1 of 15 runs, from the scheduler. The filtered row is tighter and does not see that.
-- **How a machine is told apart:** no ctest timing test did so (they only relax in instrumented builds). The raw row reuses the switch of `km_bench` (D-140, `bench/BenchGate.h`): `KM_BENCH_REPORT_ONLY=1` marks a machine that is not the reference machine. Unset, it gates as before. The ctest steps of `ci.yml` and `release.yml` set it, on those steps only, so the raw row reports only on the CI runners (`tests/scripts/test_ci_report_only.py`). Nothing else in the ctest suite reads it, and those workflows do not build `km_bench`.
+- **How a machine is told apart:** no ctest timing test did so (they only relax in instrumented builds). The raw row reuses the switch of `km_bench` (D-140, `bench/BenchGate.h`): `KM_BENCH_REPORT_ONLY=1` marks a machine that is not the reference machine. Unset, it gates as before. The ctest steps of `ci.yml` and `release.yml` set it, on those steps only, so the raw row reports only on the CI runners (`tests/scripts/test_ci_report_only.py`). Nothing else in the ctest suite read it then (since D-615 the two idle cases of the render threads do), and those workflows do not build `km_bench`.
 - **Revert:** the clamp and `toFloatRange()` in `FormantShifter.cpp`; `gateRawWorst` in `test_live_formant.cpp`.
 
 ## D-454 The per-note limiter stage keeps the voice's safety clamp
@@ -3367,17 +3367,36 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not weaker:** no check, count or tolerance changed. Four planted faults (`drain` reads or writes the header or a sample after the push) each make the test fail.
 - Allowed by the lead session (2026-12-26) under the condition that the evaluator judges it.
 
+## D-613 Four checks follow the empty cache and the saved notes (P4-CCH-010)
+- **Two wanted a stored kick at once after a restore:** `checkReopenedSets` of the plugin probe, and the undo step of "a restored state never plays a stored kick of the old state". BRIEF 9b and the acceptance of P4-CCH-010 say that a restore empties the cache; both checks are older. Now the first note must be exactly the live kick with no hit, and after that exactly the stored kick of before.
+- **`checkRestoreFromTempo`** compares two saved states byte for byte after a note, and a state now names the notes played. So the source plays the same note before it is saved.
+- **`checkHeadless`** needs live notes. Its A1 lies in the octave that is rendered ahead, and stayed live only because the test was faster than the pool. It plays D2 now.
+- **Planted faults:** a restore that keeps the cache and a later stored kick that differs each fail both checks of the first kind; a hit on D2 fails the headless one, and so does the old A1 on a slow machine.
+- Allowed by the lead session (2026-12-26) under the condition that the evaluator judges them.
+
 ## D-614 The state may hold the recent notes (P4-CCH-010)
 - Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
 
 ## D-615 On a shared runner the pool's own idle cost gates, not the runner's (P4-CCH-008, row 12)
 - **What happened:** Windows CI on e3fb27e read 0.0513 percent for the pool against 0.05, after five attempts. A thread that only sleeps cost 0.0375 there. So three quarters of the budget were the runner's price for waking up.
 - **Decision:** with `KM_BENCH_REPORT_ONLY=1` (D-140, D-509) the whole share is reported. Where the bare sleeper is under the budget, what the pool adds to it gates, at 0.025 percent. Without the variable the 0.05 percent gate as before. Where the sleeper alone is over the budget nothing changes in either mode.
-- **Why 0.025:** 0.05 percent leaves 5 us for each of 100 polls a second. Half of that is for the pool, half for the wake-up. The failed run read 0.014. The condition variable that D-420 replaced added 0.026 to 0.040 there and would fail.
+- **Why 0.025:** 0.05 percent leaves 5 us for each of 100 polls a second. Half of that is for the pool, half for the wake-up. The failed run read 0.014. The condition variable that D-420 replaced added 0.026 to 0.040 there and would probably fail: at the low end it is just over the limit, and the best of five attempts counts. An even split is a choice, not a derivation.
 - **New in both modes:** at most 110 polls a second, from the 10 ms of the contract and not from the constant in the code. The counts (one thread polls, twenty instances cost the polls of one) gate everywhere, as before.
 - **Planted faults, in both modes:** every thread polls, and a wait of 1 ms. Both fail. On Windows a timeout ends at a tick of the clock, so a shorter wait would not poll more often there unless the host made the tick faster; the Linux job shows that fault.
-- **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note wait up to 65.6 ms for its render on Windows. The contract says 10 ms.
+- **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note after a pause wait up to 65.6 ms for its render on Windows, where it is up to 25.6 ms now (D-420). The contract says 10 ms elsewhere.
 - **Still open:** the reading on the reference machine (BLOCKERS).
+- **The older idle case of P4-CCH-007 follows the same rule** ("the worker is quiet and low priority"): one function for both (`tests/IdleBudget.h`). It had the same edge, a sleeper just under 0.05 percent (D-459, "Weak spot"); no Windows run has hit it there yet. Without the variable its limits are as before; the limit on the polls is new in both modes. Its two planted costs (20 us at each wake, 1 ms at every 40th) must fail in both modes. With `kWaitMs` itself at 1 ms the sleeper waits as briefly as the worker, so only the limit on the polls sees it, in both modes.
+
+## D-616 The pool's idle check gets the sleeper of D-459 (P4-CCH-008, row 12)
+- **What happened:** the first macOS run (17c241de) read at least 0.111 percent more for the pool than for the sleeper, against 0.05, in all five attempts. One instance cost almost what twenty did (0.220 and 0.232 percent).
+- **Why, from the same job:** the pool's thread wakes on a critical kqueue timer, 166 times in two seconds, about 28 us per wake. A bare timer of that kind costs 26.4 us, and so does the older render thread. The pool's sleeper was a plain sleep. In another case of that job macOS ended such a sleep after 42 ms (median) instead of 10. So it probably woke far less often and read too low; its rate was not printed. That is the mistake D-459 corrected in the older case.
+- **Decision:** both cases use one sleeper, `BareWait` in `tests/IdleBudget.h`: a bare critical timer on macOS, a plain sleep elsewhere. An attempt counts only when pool and sleeper wake equally often, within 10 percent, as in D-459; with none the case fails. Limits, attempts and counts stay. Nothing changes for Windows and Linux but that rule.
+- **Not made cheaper:** most of the 28 us is the wake. What the poll itself costs does not show yet: the bare timer read 26 to 37 us in three cases of that job, more scatter than the difference. The new readings of one case can say it. A timer that repeats instead of one per wait might save a part of it (BLOCKERS). Not tried, no Mac here.
+- **Still over the budget there:** about 0.23 percent of a core on that macOS runner, against 0.05. The case prints it and does not judge it, because the bare timer alone is over the budget too (BLOCKERS).
+- **New readings:** cost per wake of the pool with one and with twenty instances and of the sleeper, wakes per second of both, attempts that could be compared.
+- **Planted (Linux):** 12 us more per poll fails in both modes. A wait of 12 ms, and one of 25 ms from the 80th wait on, fail now and passed before.
+- **To watch on macOS:** pool and sleeper have to wake equally often within 10 percent. Two readings of the pool in that job were 157 and 166 polls, so there is not much room; `pool_idle_compared` shows it.
+- **Not shown yet:** a macOS run with the new sleeper.
 
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
@@ -3509,6 +3528,68 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not shown:** Windows and macOS, until the first run there.
 - **Revert:** take the options out of both workflows and out of `ARGUMENTS` in `test_ci_pluginval_gui.py`.
 
+## D-630 The sound from 44.1 to 192 kHz, measured (P1-ENG-007)
+All eight bundled presets on every note they are made for (65 kicks), live and stored, each against its own 48 kHz render. Largest difference found, in dB:
+
+| | 60 Hz to 4 kHz | the same, first 60 ms | 4 to 8 kHz | 8 to 12 kHz | 12 to 16 kHz | 16 to 20 kHz |
+|---|---|---|---|---|---|---|
+| live 44.1 | 0.6 | 1.5 (`zaag_03`) | 0.2 | +1.0 | -0.8 | -4.2 |
+| live 96 | 0.4 | 1.1 (`zaag_03`) | 0.4 | -3.2 | -5.3 | +6.1 |
+| live 192 | 0.6 | 1.0 (`zaag_03`) | 0.6 | -3.6 | -5.9 | +8.3 |
+| stored 44.1 | 0.7 | 1.0 (`zaag_03`) | 0.5 | +1.2 | +1.5 | -7.8 |
+| stored 96 | 1.1 | 1.1 | 0.9 | +1.7 | -4.4 | +6.4 |
+| stored 192 | 1.8 | 1.8 | 1.8 | +2.5 | +4.2 | +8.3 |
+
+- **The same at every rate:** tail pitch within 0.5 cents, onset within 0.011 ms, the end of the kick within 2.4 ms, peak of a stored kick within 0.01 dB. From 20 to 60 Hz live moves by 0.1 dB at most, stored kicks by 0.3 dB at 44.1 and up to 1.3 dB at 192 kHz. The peak of the live voice, before the plugin's limiter, differs by up to 1.6 dB.
+- **Pitch is read on the strongest of the first four harmonics.** On note 38 of `uptempo_01` tail and rumble nearly cancel the fundamental (19 dB under the rest); read there it seemed to move by 3.3 cents.
+- **44.1 kHz is close to 48 kHz up to 16 kHz.** 88.2 kHz reads like 96, 176.4 like 192.
+- **The spectral distance of the contract does not pass.** Worst 5.7 at 44.1 and 6.7 at 192 kHz, median 2.0 and 4.9 (live). A script measured it, with a floor 60 dB under the loudest bin instead of the contract's -90 dBFS. The feature stays `passes: false`.
+- **Not judged by ear.**
+
+## D-631 Why it differs (P1-ENG-007)
+- **Treble above 48 kHz, main cause: the band-limit before each clipper (D-310, D-355) is a fraction of the rate.** It ends at 18 kHz at 48 kHz, at 36 at 96 and at 72 at 192, so the clipper gets other input. With the edge kept at 18 kHz most of the difference goes (D-635). Reference uses the same filter again after the clipper (D-356).
+- **The level of a stored kick above 48 kHz** (up to 1.8 dB louder, `raw_01`) has the same cause: with the edge fixed it stays within 0.8 dB from 60 Hz to 4 kHz.
+- **EQ bands outside an oversampled segment.** The bilinear design squeezes their curve towards Nyquist, so the top differs with the rate. The sign depends on the band: calculated at 14 kHz, a high cut at 4 kHz (Q 0.7) is 4.5 dB brighter at 96 than at 48 kHz, a deep bell at 5.7 kHz 2 dB darker. The cuts of the noise layer do the same.
+- **The noise layer** draws one value per sample: another sequence at each rate and less level per Hz as the rate rises. Fixture `layer_noise_seeded`, live, at 192 kHz: 4 to 6 dB down in every band up to 16 kHz (6 expected). Only `zaag_02` and `zaag_03` use noise. Without it the distance of `zaag_03` at 44.1 kHz falls from 5.2 to 3.7 on note 33, that of `zaag_02` hardly moves.
+- **16 to 20 kHz at 44.1 kHz:** the known half-band edge (P3-DSP-026C).
+- **Sub-blocks, a suspect of the contract:** not a cause for these presets, as far as reading the code shows. Envelopes, lanes and smoothers run per sample; only lifetime and rest decisions sit on the 32-sample grid.
+- **Candidate, not measured:** a tail repitched downwards ends lower in frequency at 48 kHz than at 96.
+- **Not explained:** the distance that is left once the edge is fixed. On `raw_01`, note 33, 96 kHz, no stage switched off alone or in the two groups tried brings it under 2.3 (3.7 with all on).
+- **Not a rate fault:** `eq_stack_extreme` falls silent on some notes, at 44.1 and at 48 kHz. That is the limiter past about 260 dB of reduction (D-266).
+
+## D-632 Tests for what holds across the rates (P1-ENG-007)
+- **Decision:** `tests/unit/test_sample_rate_invariance.cpp` compares each bundled preset with its own 48 kHz render: 1 dB per band from 25 Hz to 4 kHz, 5 cents, one 48 kHz sample of onset, 5 ms at the end of the kick, 0.05 dB of stored peak. Two notes each run in `fast`, every note in `slow`. A further case holds the host block (1, 32, 509, 4096) to the same bits at 44.1, 88.2 and 192 kHz.
+- **Ratchets, which only stop today's difference from growing:** 2 dB for a stored kick above 48 kHz as a whole, 2 dB for its balance, 2 dB for the first 60 ms below 60 Hz and of the presets with noise.
+- **"Live" is the voice at Live quality,** before the playback gain and the engine's limiter. Eco, LiveHq and the delivered live level are not read.
+- **Left out, because it does not hold:** everything above 4 kHz and the distance. So these tests passing is not the acceptance.
+- **How it reads:** each render at its own rate, no resampler. Band edges overlap; with hard edges the reading itself moved by up to 3 dB between the 44.1 and the 48 kHz family. A control plants 1.1 dB, 6 cents, a shift of 0.03 ms and a sample, 0.1 dB of peak and an end 6 ms early.
+
+## D-633 Open proposals: what would bring the rates together (P1-ENG-007)
+**None is adopted; no engine code changed.**
+1. **Keep the band-limit at 18 kHz from 88.2 kHz up.** Prototype and numbers in D-635. Joan listens first, because it changes the treble of approved presets.
+2. **One noise sequence, defined at 48 kHz** (D-366 of the contract). Not now: at 44.1 kHz it changes `zaag_02` and `zaag_03`, which Joan has just approved.
+3. **EQ: left as it is.** A design without the squeeze would change the sound at 48 kHz.
+4. **The contract's limit stays as written, and nothing is frozen.** It caps the tolerance at half the smallest control. A 0.5 dB level change reads 0.5, so the cap is 0.25 at most; the worst reading is 6.7 today and 6.3 with step 1. Another measure is proposed after step 1 is decided, with a reason that does not come from these readings.
+5. **Alternative from the review, not tried: render the voice at 48 kHz and resample to the host rate.** It would remove every cause above at once and leave 48 kHz as it is. It changes 44.1 kHz too, leaves nothing above 24 kHz, and needs a resampler on the live path.
+
+## D-635 The band-limit at 18 kHz, prototype measured (P1-ENG-007)
+A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. All 232 renders at 44.1 and all 232 at 48 kHz are byte-identical to main. Against the 48 kHz render, 65 kicks, largest difference in dB, today and prototype:
+
+| | 60 Hz to 4 kHz | 8 to 12 kHz | 12 to 16 kHz | 16 to 20 kHz | median distance |
+|---|---|---|---|---|---|
+| live 96 | 0.4, 0.3 | -3.2, -1.5 | -5.3, -1.5 | +6.1, +2.3 | 4.4, 2.4 |
+| live 192 | 0.6, 0.5 | -3.6, -1.5 | -5.9, -1.4 | +8.3, +3.2 | 4.9, 3.1 |
+| stored 96 | 1.1, 0.7 | +1.7, -1.5 | -4.4, -2.2 | +6.4, +1.4 | 3.6, 2.3 |
+| stored 192 | 1.8, 0.8 | +2.5, -1.6 | +4.2, -2.2 | +8.3, +1.9 | 4.2, 3.0 |
+
+- **One preset gets worse:** `frenchcore_01`, 8 to 16 kHz, live -1.2 to -1.5 dB at 96 kHz, stored +1.0 to -2.2. The worst distance hardly moves (6.7 to 6.3).
+- **The peak of the live voice falls further under that at 48 kHz:** 3.3 dB at most (`zaag_02`), 1.6 today.
+- **Aliasing, rich layers, worst reading** (limits -60 live, -80 Reference): live 88.2, 96, 176.4, 192 kHz -72.8, -76.8, -82.0, -82.0 today and -78.1, -82.0, -86.8, -87.4 with it; Reference -96.6, -98.2, -114.0, -115.0 and -102.2, -98.9, -99.6, -100.7. All inside. The harness also asks that no test tone falls 12 dB; tones above 20 kHz now do, so 8 of the 14 cases fail on that guard.
+- **Live cost** per 128 samples, thread time: up to 2.4 us more on the mean at 96 and 3.4 at 192 kHz. The block with the note-on takes up to 2.2 us more at 96 and 25 us more at 192 kHz (113 to 138 of 667 us), because the voice renders its own delay in advance there.
+- **Latency:** the filter delays by about 0.06 ms per pass (0.013 at 96 kHz today). The voice removes that at note-on, and the latency told to the host comes from the output limiter alone, so it does not follow.
+- **What adoption still needs:** seven fast tests fail on the prototype. Five pin the old edge or the default voice at 96 and 192 kHz (golden, evaluator only). One is the live DC list: `zaag_02` note 32 reads 1.41 of the limit and `zaag_03` note 28 1.03, neither listed at 88.2 kHz, with note 32 also at 96 kHz (1.39). One is memory at 192 kHz, 7.6 kB over a limit that main meets with 17 kB to spare.
+- **Correction:** the first trial read `uptempo_01` as worse. That was a fault of the trial, which left the layer chains on the old filter. With it fixed the preset improves (12 to 16 kHz, live, 96 kHz: +2.8 to +0.1 dB at most).
+
 ## D-644 Notch and band-pass bells sound (P4-ENG-003, slice 1)
 - **Decision:** both are the RBJ cookbook filters in `RbjBiquad.h`, run by the same `StaticEq` as the other bells, at the base rate or inside a shaper segment. The notch is zero at its frequency. The band-pass is 0 dB at its centre, so Q changes only its width. Both ignore the gain, as the cuts do.
 - **Nothing else moves:** 742 renders (8 presets and 19 fixtures; live and stored at 44.1, 48, 88.2, 96, 176.4 and 192 kHz, Eco and Live HQ at 48) are byte-identical to main. No preset or fixture uses either type.
@@ -3558,7 +3639,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **For the user guide** (none exists yet; the same text is in the contract and in BLOCKERS):
   - "Bias makes a shaper push harder on one side of the wave and adds even overtones. Even a very small Bias changes the shape of the lows a little. It works best at low and medium drive: above +30 dB it does less and less, and from +44 dB nothing."
   - "High Bias shifts the wave off its centre while you play live, by up to about 13 percent of full scale in our tests. The stored version of the kick, which takes over once it has been rendered in the background, does not have that shift."
-  - "Bias may have no effect in a kick with a hard clip that is not clipping, next to another shaper: Bias would make it clip, and the two together would add false tones. Switch that hard clip off, or give it more drive or less, and try again."
+  - "Bias may have no effect in a kick with a hard clip that is not clipping, next to another shaper: Bias would make it clip, and the two together would add false tones. Switch that hard clip off and try again."
   - "Character of the diode: above +36 dB of drive the upper half of the knob does less, and from +44 dB everything above the middle sounds like the middle."
 - **Nothing else moves:** of the 742 renders of D-644 only the 28 of `asym_diode_dc` change. It stores Bias 0.7 for this purpose. Every reading pinned on it keeps its value and gets the kick it was taken from, the fixture at bias 0; the fixture as saved gets readings of its own from the evaluator.
 - **Alternative:** a range of 0.2 of today's, which keeps `raw_01` near 3.5 percent. Rejected: the control would do little.

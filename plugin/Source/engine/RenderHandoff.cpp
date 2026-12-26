@@ -31,6 +31,8 @@ std::size_t RenderHandoff::drain(RenderCache& cache) noexcept KM_REALTIME {
     return arrivals;
 }
 
+void RenderHandoff::retireStored(RenderCache& cache) noexcept KM_REALTIME { cache.clear(retired_); }
+
 bool RenderHandoff::tryDeliver(CachedRender* entry) noexcept {
     assert(entry != nullptr);
     return finished_.tryPush(entry);

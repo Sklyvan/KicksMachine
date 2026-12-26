@@ -32,6 +32,8 @@ public:
     /// into `cache`, then hands retired entries to the deferred-free queue until it is full; the rest
     /// waits on the retired list for the next block. Returns the number of arrivals taken.
     std::size_t drain(RenderCache& cache) noexcept KM_REALTIME;
+    /// Audio thread: takes every render that does not play out of `cache`; the next drain() hands them back.
+    void retireStored(RenderCache& cache) noexcept KM_REALTIME;
     /// Audio thread: retired entries still waiting for room in the deferred-free queue.
     [[nodiscard]] std::size_t retiredWaiting() const noexcept KM_REALTIME { return retired_.size(); }
 
