@@ -14,7 +14,7 @@ Only with `widener.enabled` on. No preset has it on.
 | stage alone, settings moving | 3.0 us | 5.5 us | 3.2 us | 4 us |
 | stored kick, width 2 | 4.3 us | 7.3 us | not read | 8 us |
 
-  After D-625, which took a third off. The third column leaves the noise of the VM out, so the budget is probably met with AVX2. Without AVX2 the filters cost what they did (4.6 us mean).
+  After D-625, which took a third off. As measured the p99 is over the budget. The third column leaves the noise of the VM out and is under it. Without AVX2 only the search for peaks got cheaper; not measured (before: 4.6 us mean for the whole stage).
 
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
 Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).

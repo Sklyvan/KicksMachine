@@ -251,9 +251,9 @@ void StereoWidth::makeSideAvx2(const float* x, float* s, std::size_t k, bool fad
     std::array<double, kChunk> gain, corner, edge, out;
     const bool moving = fading && from_.edge != to_.edge;
     if (fading) {
-        const double len = static_cast<double>(fadeLen_);
+        const double len = static_cast<double>(fadeLen_), done = static_cast<double>(fadePos_);
         for (std::size_t i = 0; i < k; ++i) {
-            const double t = static_cast<double>(static_cast<int>(fadePos_ + i + 1)) / len;
+            const double t = (done + static_cast<double>(static_cast<int>(i + 1))) / len; // whole numbers: exact
             gain[i] = from_.gain + (to_.gain - from_.gain) * t;
             corner[i] = from_.corner + (to_.corner - from_.corner) * t;
             edge[i] = from_.edge + (to_.edge - from_.edge) * t;
