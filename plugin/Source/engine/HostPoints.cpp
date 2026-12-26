@@ -10,7 +10,7 @@ namespace {
 float plainOf(const HostParam& param, float normalised) noexcept KM_REALTIME {
     const ParamSpec& spec = ParamRegistry::instance()[param.index];
     if (spec.type != ParamType::Int && spec.type != ParamType::Choice) return hostFromNormalised(param, normalised);
-    return std::nearbyint(spec.min + normalised * (spec.max - spec.min)); // a half goes to the even step
+    return std::nearbyint(spec.min + normalised * (spec.max - spec.min)) + 0.0f; // a half goes to the even step; no -0
 }
 } // namespace
 

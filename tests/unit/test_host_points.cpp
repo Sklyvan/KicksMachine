@@ -266,7 +266,11 @@ TEST_CASE("host points: a value half way between two steps is the one JUCE takes
             points->addQueue(slot, half, queueOf(q));
             points->setLast(last.data());
             INFO(param.id << " at " << exact);
-            for (const std::size_t s : {std::size_t{0}, std::size_t{50}, std::size_t{120}}) CHECK(points->at(s)[slot] == even);
+            for (const std::size_t s : {std::size_t{0}, std::size_t{50}, std::size_t{120}}) {
+                const float got = points->at(s)[slot];
+                CHECK(got == even);
+                CHECK_FALSE((got == 0.0f && std::signbit(got))); // the engine compares host values as bytes
+            }
             ++halves;
             apart += hostFromNormalised(param, half) != even ? 1 : 0;
         }
