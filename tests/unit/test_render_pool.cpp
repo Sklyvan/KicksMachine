@@ -17,6 +17,7 @@
 
 #include "BenchGate.h"
 #include "CacheHost.h"
+#include "IdleBudget.h"
 #include "TestUtils.h"
 #include "ThreadCpuTime.h"
 
@@ -2203,32 +2204,10 @@ TEST_CASE("an idle thread keeps no renderer", "[p4-cch-008][threads]") {
 // ---- row 12: idle cost
 // -------------------------------------------------------------------------
 
-constexpr double kIdleShare =
-    0.0005; // 0.05 percent of a core, as P4-CCH-007 row 6
-
-struct IdleCost {
-  double value = 1.0, limit = kIdleShare; ///< what is judged
-  double added = 1.0, addedLimit = kIdleShare; ///< the leader above the sleeper
-  [[nodiscard]] double used() const { return value / limit; }
-};
-
-/// As in P4-CCH-007: where a bare sleeper stays under the budget the leader must
-/// too, else the leader may cost at most the budget more than the sleeper.
-///
-/// Report only (KM_BENCH_REPORT_ONLY=1, D-615) is not the reference machine. A
-/// sleeper just under the budget leaves no room there, whatever the pool does, so
-/// the pool's own part is judged instead: half of the budget, 2.5 us of the 5 us
-/// that 0.05 percent leaves for each of 100 polls a second.
-IdleCost idleCost(double leader, double sleeper, bool reportOnly) {
-  const bool fits = sleeper < kIdleShare;
-  IdleCost cost;
-  cost.added = leader - sleeper;
-  cost.addedLimit = fits && reportOnly ? kIdleShare / 2.0 : kIdleShare;
-  const bool whole = fits && !reportOnly;
-  cost.value = whole ? leader : cost.added;
-  cost.limit = whole ? kIdleShare : cost.addedLimit;
-  return cost;
-}
+using km::test::IdleCost;
+using km::test::idleCost;
+using km::test::kIdleShare;
+using km::test::kMostPollsPerMs;
 
 TEST_CASE("what an idle poll may cost, with and without a reference machine",
           "[p4-cch-008]") {
@@ -2256,8 +2235,6 @@ TEST_CASE("what an idle poll may cost, with and without a reference machine",
 
 TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread
-  // One poll in 10 ms (R3), and 10 percent. Not from kIdleWaitMs, which it judges.
-  constexpr double kMostPerMs = 1.1 / 10.0;
   constexpr int kAttempts = 5;
   const bool reportOnly = km::bench::reportOnly(
       km::test::envValue("KM_BENCH_REPORT_ONLY").c_str());
@@ -2306,8 +2283,8 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   CHECK(alike(twenty.fewest, twenty.calls));
   CHECK(one.otherCalls == 0u); // one thread polls, the other three sleep
   CHECK(twenty.otherCalls == 0u);
-  CHECK(one.leader.rate() <= kMostPerMs);
-  CHECK(twenty.leader.rate() <= kMostPerMs);
+  CHECK(one.leader.rate() <= kMostPollsPerMs);
+  CHECK(twenty.leader.rate() <= kMostPollsPerMs);
   if (plainBuild()) {
     CHECK(judged < 1.0);
     CHECK(twenty.processShare - twenty.leader.share() <
