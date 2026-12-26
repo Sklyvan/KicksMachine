@@ -3405,3 +3405,20 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Tests:** the existing `StaticEq`, bell bound and block bound cases now run all seven types. `test_engine_wiring.cpp` measures both through the graph from 44.1 to 192 kHz, live and Reference, and checks that the host block size changes no bit.
 - **Alternative:** the constant-skirt band-pass (peak gain Q). Rejected: at high Q it would raise the level by up to 32 dB.
 - **Version:** `KM_DSP_VERSION` goes up once, with the last part of the slice. Until the evaluator regenerates the record, "the DSP fingerprint matches the golden record" fails, because the fingerprint kick now holds both types.
+
+## D-645 Character of the diode, the inflator and the wavefolder (P4-ENG-003, slice 1)
+- **Decision:** `shpX.shape` sets one property of the group's shape. Higher is more overtones; 0.5 is the shape every kick had before.
+
+  | Type | Character 0 | 0.5 (default, as before) | 1 |
+  |---|---|---|---|
+  | diode | symmetric (asymmetry 0) | asymmetry 0.5 | asymmetry 1 |
+  | inflator | curve -50 % | curve 0 | curve +50 % |
+  | wavefolder | round corners (softness 1) | softness 0.5 | sharp corners (softness 0.25) |
+
+- **Not wired:** the other types ignore it. The bitcrusher plays 8 bits, while D-020 gives 12 bits at the default 0.5: wiring it would change saved kicks. This is an open point for Joan. The waveshaper has five separate curves and plays tanh. The remaining six have nothing to set.
+- **The diode above +36 dB of drive:** the upper half of Character closes, linearly in dB, from 1 at +36 dB to 0.5 at +44 dB. From +44 dB on, everything above 0.5 sounds like 0.5. Without this a live diode at Character 1 reads -54.1 dBFS at +48 dB against the limit of -60. With it the sweep (Character 0.5 to 1, +36 to +44 dB) reads -60.5 at worst. The lower half is open at every drive. The user guide must say that the upper half of the diode's Character does less above +36 dB and nothing from +44 dB.
+- **Tried:** a closing that ends at +48 dB. It read -59.4 between +44 and +47 dB, which a sweep in 6 dB steps does not show.
+- **Found on the way:** at the default Character the live diode is over the limit from about +46 dB, as on main: -59.92 at +46 and -59.70 at +47 dB, next to the known -59.5 at +48 dB (`docs/BLOCKERS.md`). Nothing here changes that sound.
+- **When it applies:** the graph reads Character and drive once per note, after the macros. Neither moves under a sounding note, so there is no step in one. The closing follows the group's own drive, not the level that reaches it.
+- **Nothing else moves:** the 742 renders of D-644 are byte-identical to main. Every preset and fixture stores 0.5.
+- **Tests:** harmonics against each shape's formula from 44.1 to 192 kHz, live and Reference; the kick-band sweep over drive and Character; one voice reused with another Character. The cache key case has a type that reads Character in every group, so `shape` left its list of silent parameters.

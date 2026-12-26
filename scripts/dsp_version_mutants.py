@@ -168,11 +168,23 @@ MUTANTS: tuple[Mutant, ...] = (
         "return a + 0.25 * std::expm1(-4.0 * a);",
         "return a + 0.2501 * std::expm1(-4.0 * a);",
     ),
-    Mutant(  # the asymmetry the engine renders (setAsymmetry has no caller yet, see EQUIVALENT)
+    Mutant(  # the reviewer's M3 of the first review; Character sets the asymmetry since D-645
         "shaper-diode",
         f"{SRC}/dsp/Waveshapers.h",
-        "double a = 0.6;",
-        "double a = 0.61;",
+        "a = 1.0 - 0.8 * std::clamp(asymmetry, 0.0, 1.0);",
+        "a = 1.0 - 0.81 * std::clamp(asymmetry, 0.0, 1.0);",
+    ),
+    Mutant(
+        "character-inflator",
+        f"{SRC}/engine/LayerGraph.cpp",
+        "fn.setCurve(c - 0.5);",
+        "fn.setCurve(c - 0.51);",
+    ),
+    Mutant(
+        "character-wavefolder",
+        f"{SRC}/engine/LayerGraph.cpp",
+        "fn.setSoftness(c <= 0.5 ? 1.0 - c :",
+        "fn.setSoftness(c <= 0.5 ? 1.01 - c :",
     ),
     Mutant(
         "shaper-waveshaper",
@@ -258,20 +270,9 @@ MUTANTS: tuple[Mutant, ...] = (
 
 # Changes the fingerprint cannot see because no parameter reaches the code: they move no render, so
 # no bump is due. Each names the setter that has no caller in plugin/Source or render_cli yet
-# (tests/scripts/test_dsp_version_mutants.py checks that); when the setter gains one, the parameter
-# lands, the fingerprint case "the fingerprint cases render every shaper type ..." fails on its
-# Character check, and the mutant moves to MUTANTS.
-EQUIVALENT: tuple[tuple[Mutant, str], ...] = (
-    (
-        Mutant(  # the reviewer's M3
-            "shaper-diode-asymmetry",
-            f"{SRC}/dsp/Waveshapers.h",
-            "a = 1.0 - 0.8 * std::clamp(asymmetry, 0.0, 1.0);",
-            "a = 1.0 - 0.81 * std::clamp(asymmetry, 0.0, 1.0);",
-        ),
-        "setAsymmetry",
-    ),
-)
+# (tests/scripts/test_dsp_version_mutants.py checks that); when the setter gains one, the mutant moves
+# to MUTANTS. None today: the last one, the diode's asymmetry, got its caller with D-645.
+EQUIVALENT: tuple[tuple[Mutant, str], ...] = ()
 
 
 def apply(root: Path, mutant: Mutant) -> bytes:

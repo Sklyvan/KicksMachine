@@ -55,6 +55,26 @@ void withShaperType(std::size_t type, F&& f) noexcept {
 template <std::size_t I>
 using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
 
+/// Character (`shpX.shape`, 0 to 1, D-645): higher is more overtones, 0.5 is the shape's own default.
+/// Diode: how much further the negative half reaches. Inflator: the curve, -50 to +50 %. Wavefolder:
+/// the corners, round to sharp. The other shapes do not read it: the bitcrusher plays 8 bits and the
+/// waveshaper tanh whatever it says, and the rest have nothing to set. Above +36 dB of drive the diode's
+/// upper half closes, from 1 at +36 dB to 0.5 at +44 dB: a more lopsided diode aliases over -60 dBFS there.
+/// The graph reads both once per note, so neither moves under a sounding one.
+template <typename Fn>
+void setCharacter(dsp::ShaperStage<Fn>& stage, const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME {
+    const float character = v.get(pid::shaper(group, pid::ShaperSlot::Shape));
+    const double c = std::clamp(static_cast<double>(character), 0.0, 1.0);
+    Fn fn = stage.shaper();
+    if constexpr (std::is_same_v<Fn, sh::Diode>) {
+        const double driveDb = static_cast<double>(v.get(pid::shaper(group, pid::ShaperSlot::Drive)));
+        fn.setAsymmetry(std::min(c, std::clamp(1.0 - (driveDb - 36.0) / 16.0, 0.5, 1.0)));
+    } else if constexpr (std::is_same_v<Fn, sh::Inflator>) fn.setCurve(c - 0.5);
+    else if constexpr (std::is_same_v<Fn, sh::Wavefolder>) fn.setSoftness(c <= 0.5 ? 1.0 - c : 0.75 - 0.5 * c);
+    else return;
+    stage.setShaper(fn);
+}
+
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
 /// Linear drive of a shaper group for its drive in dB, with the voice clipper's tie rule at the
@@ -375,6 +395,7 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         withShaperType(static_cast<std::size_t>(v.getInt(pid::shaper(g, pid::ShaperSlot::Type))), [&](auto I) {
             StageOf<decltype(I)::value> s;
             s.setDrive(drive);
+            setCharacter(s, v, g);
             // Every reprocess pass is a shaper in series (D-254): each counts in the layout rule.
             for (int p = 0; p < passes; ++p) walkShaper(s, w, true);
         });
@@ -867,6 +888,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         for (int p = 0; p < G.passes; ++p) {
                             auto& st = arr[static_cast<std::size_t>(p)];
                             st.setDrive(drive);
+                            setCharacter(st, v, g);
                             st.reset();
                             gh += st.delayHalfSamples();
                         }

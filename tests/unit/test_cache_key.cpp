@@ -204,7 +204,7 @@ ParamValues allOnBase(std::size_t b) {
                                                         {kBus, kRumble, kTick, kPunch},
                                                         {kTail, kPunch, kTok, kRumble}};
     static constexpr int kShaperTypeSets[kNumBases][4] = {
-        {1, 5, 9, 10}, {0, 2, 3, 4}, {6, 7, 8, 1}, {10, 9, 5, 0}, {1, 1, 1, 1}};
+        {1, 5, 9, 10}, {0, 2, 3, 4}, {7, 6, 8, 1}, {10, 0, 5, 9}, {1, 1, 1, 1}};
     for (std::size_t g = 0; g < 4; ++g) {
         const std::string k = kShaperKeys[g];
         put(v, k + ".enabled", 1.0f);
@@ -301,9 +301,10 @@ std::set<std::string> expectedInert() {
         for (const char* n : names)
             s.insert(prefix + n);
     };
-    // Shaper bias and shape (Character) of the four groups.
+    // Shaper bias of the four groups. Character sounds (D-645): each group is a diode, an inflator or a
+    // wavefolder in one of the bases.
     for (const char* g : kShaperKeys)
-        add(g, {".bias", ".shape"});
+        add(g, {".bias"});
     // Phaser spread; reverb size and modulation (both reverbs).
     add("phaser", {".spread"});
     add("revA", {".size", ".mod"});
@@ -1032,8 +1033,8 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
     CHECK(audibleButListed.empty());
     CHECK(inertButNotListed.empty());
 
-    // Notch and band-pass are reserved bell types: the bell passes through, the
-    // key still moves.
+    // Notch and band-pass bells (D-644): each sounds, unlike no bell and unlike
+    // the other, and moves the key.
     {
         VoiceRenderer voice;
         const RenderContext ctx = context();
@@ -1044,10 +1045,15 @@ TEST_CASE("exact list of keyed parameters that are not audible", "[p4-cch-001][c
             put(off, k + ".enabled", 0.0f);
             const auto without = voice.render(off, kSamples);
             CHECK(nonFiniteSamples(without) == 0);
+            std::vector<float> last;
             for (const float type : {5.0f, 6.0f}) {
                 ParamValues v = bases[0];
                 put(v, k + ".type", type);
-                CHECK(sameBits(voice.render(v, kSamples), without));
+                const auto x = voice.render(v, kSamples);
+                CHECK(nonFiniteSamples(x) == 0);
+                CHECK_FALSE(sameBits(x, without));
+                CHECK_FALSE(sameBits(x, last));
+                last = x;
                 CHECK_FALSE(*keyOf(v, ctx) == *keyOf(bases[0], ctx));
             }
             CHECK_FALSE(sameBits(without, refs[0]));

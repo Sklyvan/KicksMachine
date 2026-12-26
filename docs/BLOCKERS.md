@@ -226,6 +226,7 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 
 ## KNOWN EXCEPTION P4 (diode at +48 dB in Live: -59.5 dBFS against the -60 gate)
 - **What:** one shaper group of type diode at +48 dB of drive (argument 251) reads -59.5 dBFS of aliasing in the kick band in Live, 0.5 dB over the -60 gate. D-019 asks for 16x above an argument of 16, but BRIEF 6.2 keeps 16x offline only (D-254 round 2), so Live stays at IIR 8x and `describeGraph` sets `kWarnLiveQualityReduced` in `GraphDesc::warnings`. Every other type meets -60 at every drive to +48 dB at 8x; Reference (FIR 8x) reads -89.6 at worst.
+- **Wider than the pin (2026-12-26, D-645):** between the 6 dB steps of that sweep the same diode reads -59.92 at +46 and -59.70 at +47 dB. +44 dB passes with -60.5. Same cause, same sound as before; no test holds these two points yet.
 - **Pinned by:** `test_layer_graph_round1.cpp` "one shaper group meets the kick-band gates ...": the diode +48 dB Live case is gated at exactly -59.5, every other case at -60. A change that makes it worse fails.
 - **Both figures (DSP review round 3):** on the 16 committed kick-band tones the diode +48 dB Live case reads -59.509 dBFS (pinned at -59.5). Over all 48 kick-band tones it reads -58.81 dBFS at 3618 Hz, 1.2 dB over the gate. On that tone at +48 dB every other type is only 0.1 to 0.7 dB inside the gate: overdrive -60.08, halfsine -60.15, cubic and inflator -60.16, hard clip and bitcrusher -60.29, tanh -60.70.
 - **Follow-up:** add the 3618 Hz tone to the +42 and +48 dB cases of the sweep, each pinned at its measured value. The -59.5 pin has 0.009 dB of margin on other compilers: if it trips on MSVC or macOS, re-pin at the measured value plus a stated tolerance, no looser.
@@ -270,7 +271,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **Sample rate (D-495):** `KickEngine::prepare()` uses `quantiseSampleRate(rate)` for everything (D-535), test "a render at a fractional rate is the render its key names".
 
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
-- Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. The fitter must hold these at their defaults until their mapping lands.
+- Shaper `bias` of the four groups, `shape` (Character) on every type but the diode, the inflator and the wavefolder (D-645), the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. The fitter must hold these at their defaults until their mapping lands.
 
 
 ## RESOLVED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)

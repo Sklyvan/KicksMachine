@@ -129,6 +129,53 @@ TEST_CASE("one shaper group meets the kick-band gates at every drive up to +48 d
         }
 }
 
+TEST_CASE("Character meets the kick-band gates at every drive up to +48 dB in the types that read it",
+          "[p4-eng-003][graph][sweep]") {
+    // D-645: the diode's upper half closes from +36 to +44 dB, so the steps are finer there. From +44 dB on it
+    // is the diode at Character 0.5, bit for bit: what every kick had before, with the live readings of
+    // docs/BLOCKERS.md (-59.92 at +46, -59.70 at +47, -59.5 at +48 dB). No exception is made here.
+    Rigs rigs;
+    const auto bins = kickBandBins();
+    const auto valuesFor = [](int type, float drive, float character) {
+        ParamValues v;
+        setGroup(v, 0, Route::Tok, 0, type, drive);
+        v.set(pid::shaper(0, pid::ShaperSlot::Shape), character);
+        return v.quantised();
+    };
+    const auto check = [&](int type, float drive, float character) {
+        const ParamValues q = valuesFor(type, drive, character);
+        const double live = worstAliasing(rigs.live, q, Route::Tok, bins), ref = worstAliasing(rigs.ref, q, Route::Tok, bins);
+        INFO(kTypeNames[type] << " +" << drive << " dB, Character " << character << ": live " << live << ", reference " << ref);
+        CHECK(live <= kLiveGate);
+        CHECK(ref <= kReferenceGate);
+    };
+    for (int type : {5, 7, 9})
+        for (float character : {0.0f, 0.25f, 0.75f, 1.0f})
+            for (float drive : {0.0f, 6.0f, 12.0f, 18.0f, 24.0f, 30.0f, 36.0f, 42.0f, 48.0f})
+                if (type != 5 || character < 0.5f || drive < 36.0f) check(type, drive, character);
+    for (float character : {0.5f, 0.6f, 0.7f, 0.75f, 0.8f, 0.9f, 1.0f})
+        for (float drive : {36.0f, 37.0f, 38.0f, 39.0f, 40.0f, 41.0f, 42.0f, 42.5f, 43.0f, 43.5f, 44.0f}) check(5, drive, character);
+    std::vector<float> x(8192), a(x.size()), b(x.size());
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * 60.0 * static_cast<double>(i) / kSr));
+    for (LayerGraph* g : {&rigs.live, &rigs.ref}) {
+        const auto run = [&](float drive, float character, std::vector<float>& y) {
+            const ParamValues q = valuesFor(5, drive, character);
+            g->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+            g->processChain(Route::Tok, x.data(), y.data(), x.size());
+        };
+        for (float drive : {44.0f, 45.0f, 46.0f, 47.0f, 48.0f}) {
+            run(drive, 0.5f, a);
+            for (float character : {0.501f, 0.75f, 1.0f}) {
+                run(drive, character, b);
+                CHECK(a == b);
+            }
+            run(drive, 0.4f, b); // the lower half stays open
+            CHECK_FALSE(a == b);
+        }
+    }
+}
+
 TEST_CASE("gain before a segment raises its level: the live sweep stays under the gate", "[p1-eng-003][graph][sweep][round1]") {
     // Fix 2: a gain-only group (+12 dB) or a base-rate low shelf (+12 dB) before tanh +2 dB.
     Rigs rigs;

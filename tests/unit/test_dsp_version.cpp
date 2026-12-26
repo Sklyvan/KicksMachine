@@ -978,33 +978,28 @@ TEST_CASE("the fingerprint cases render every shaper type and waveform and quali
         CHECK(maxDiff(renderLive(off, kRate, RenderQuality::LiveHq), renderLive(lin, kRate, RenderQuality::LiveHq)) > kNonlinear);
     }
 
-    // Character and bias are not read by the graph yet (LayerGraph.cpp reads type, drive, passes,
-    // mix and output gain), so every shaper runs its default parameters: the diode at asymmetry 0.5,
-    // the waveshaper's tanh curve, the inflator at curve 0 and full effect, the wavefolder at softness
-    // 0.5, the bitcrusher at 8 bits. The kick variants already hold Character 0.25 and Bias 0.2, away
-    // from the defaults, so a landing moves the fingerprint itself; this check runs every shaper type
-    // (the three kShaperSets variants) at a third value and names the slot. When it fails they have
-    // landed: add mutants of the parameter mapping (docs/DSP_VERSION.md).
+    // Character reaches the diode, the inflator and the wavefolder (D-645) and no other type; bias is not
+    // read yet. The kick variants hold Character 0.25 and Bias 0.2, away from the defaults, so a change of
+    // either mapping moves the fingerprint itself. This check runs every shaper type (the three
+    // kShaperSets variants) at a third value and names the slot: when it fails for a type that reads
+    // nothing, that one has landed: add mutants of the parameter mapping (docs/DSP_VERSION.md).
+    const std::set<std::string> readsCharacter{"diode", "inflator", "wavefolder"};
     for (std::size_t k = 0; k < kShaperSets.size(); ++k) {
-        INFO("kick variant " << kKickNames[k] << ", shaper types " << kShaperSets[k][0] << ", " << kShaperSets[k][1] << ", "
-                             << kShaperSets[k][2] << ", " << kShaperSets[k][3]);
         const ParamValues& base = all[k].effective;
-        ParamValues shape = base, bias = base;
-        for (const char* g : kGroups) {
-            const std::size_t s = paramIndex(std::string(g) + ".shape"), b = paramIndex(std::string(g) + ".bias");
+        ParamValues bias = base;
+        for (std::size_t n = 0; n < std::size(kGroups); ++n) {
+            const std::string g = kGroups[n], type = kShaperSets[k][n];
+            const std::size_t s = paramIndex(g + ".shape"), b = paramIndex(g + ".bias");
             REQUIRE(base.at(s) == 0.25f); // the preset value, away from the 0.5 default
             REQUIRE(std::abs(base.at(b) - 0.2f) < 1e-6f);
+            ParamValues shape = base;
             shape.setAt(s, 0.95f);
             bias.setAt(b, -0.7f);
+            INFO("kick variant " << kKickNames[k] << ", " << g << " (" << type << ") at Character 0.95");
+            CHECK((renderLive(shape, kRate) == live[k]) == (readsCharacter.count(type) == 0));
         }
-        {
-            INFO("Character 0.95 on every group");
-            CHECK(renderLive(shape, kRate) == live[k]);
-        }
-        {
-            INFO("Bias -0.7 on every group");
-            CHECK(renderLive(bias, kRate) == live[k]);
-        }
+        INFO("kick variant " << kKickNames[k] << ", Bias -0.7 on every group");
+        CHECK(renderLive(bias, kRate) == live[k]);
     }
 }
 
