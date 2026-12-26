@@ -40,7 +40,7 @@ public:
     void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) KM_REALTIME override;
     using AudioProcessor::processBlockBypassed;
 
-    juce::AudioProcessorEditor* createEditor() override;
+    juce::AudioProcessorEditor* createEditor() override; ///< in PluginEditor.cpp, the only way to the window
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }

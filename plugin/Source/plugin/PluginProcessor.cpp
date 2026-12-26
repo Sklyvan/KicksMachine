@@ -2,7 +2,6 @@
 
 #include "engine/BundledPresets.h"
 #include "engine/ParamRegistry.h"
-#include "plugin/PluginEditor.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -170,8 +169,6 @@ km::engine::Favourites& KicksMachineProcessor::favourites() {
     }
     return *favourites_;
 }
-
-juce::AudioProcessorEditor* KicksMachineProcessor::createEditor() { return new KicksMachineEditor(*this); }
 
 void KicksMachineProcessor::getStateInformation(juce::MemoryBlock& destData) {
     // Beside the state proper, which is the same before and after a note was played.

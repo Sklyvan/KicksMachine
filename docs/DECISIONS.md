@@ -3385,7 +3385,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Planted faults, in both modes:** every thread polls, and a wait of 1 ms. Both fail. On Windows a timeout ends at a tick of the clock, so a shorter wait would not poll more often there unless the host made the tick faster; the Linux job shows that fault.
 - **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note after a pause wait up to 65.6 ms for its render on Windows, where it is up to 25.6 ms now (D-420). The contract says 10 ms elsewhere.
 - **Still open:** the reading on the reference machine (BLOCKERS).
-- **The older idle case of P4-CCH-007 follows the same rule** ("the worker is quiet and low priority"): one function for both (`tests/IdleBudget.h`). It had the same edge: 0.071 and 0.085 percent in two of five Windows runs. Without the variable its limits are as before; the limit on the polls is new in both modes. Its two planted costs (20 us at each wake, 1 ms at every 40th) must fail in both modes. A wait of 1 ms fails in both too, without the variable only by the limit on the polls: the sleeper waits as long as the worker.
+- **The older idle case of P4-CCH-007 follows the same rule** ("the worker is quiet and low priority"): one function for both (`tests/IdleBudget.h`). It had the same edge, a sleeper just under 0.05 percent (D-459, "Weak spot"); no Windows run has hit it there yet. Without the variable its limits are as before; the limit on the polls is new in both modes. Its two planted costs (20 us at each wake, 1 ms at every 40th) must fail in both modes. With `kWaitMs` itself at 1 ms the sleeper waits as briefly as the worker, so only the limit on the polls sees it, in both modes.
 
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
@@ -3448,3 +3448,25 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
 - **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
 - **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
+
+## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
+- **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
+- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it. Planted once each: 40 ms in the constructor, in the restore and in prepareToPlay fail all 20 cases.
+- **Open:** no pre-warm exists yet (P4-CCH-010). The test shows the background render of today; the second acceptance sentence is judged again with the pre-warm.
+- **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on.
+- **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Not measured: Windows, macOS, the reference machine; there the test only judges.
+- **Revert:** remove the test.
+
+## D-628 The processor does not know its window (P5-PLG-006)
+- **Problem:** `PluginProcessor.cpp` included the editor's header, for `createEditor()` alone.
+- **Decision:** `createEditor()` is in `PluginEditor.cpp`. `check_plugin_glue.py` refuses window headers and a list of names (window classes, starting the message thread, waiting for it) in every glue file but those it lists (`WINDOW_FILES`); a new window file is added there on purpose. Posting a message without waiting stays allowed.
+- **Runtime proof:** `km_plugin_probe --no-editor`, without any JUCE runtime and with a stuck message thread. It sees a window by `juce::Desktop`, which every stock widget makes.
+- **Known:** JUCE's parameter tree has a 10 Hz timer of its own. It starts no thread without a message loop, and the sound does not need it.
+- **Revert:** move the function back.
+
+## D-629 pluginval runs with the settings of D-489 (P5-PLG-010)
+- **Found:** the CI step had no fixed seed, stopped at 96 kHz and used blocks of 64 to 1024, and nothing proved that the gate can fail.
+- **Decision** (lead session): `ci.yml` and `release.yml` pass seed 1, 44.1 to 192 kHz and blocks of 32 to 2048. A second run on a path without a plugin has to be refused, with pluginval's own FAILURE line, or the step fails. Strictness 10 and all time limits stay.
+- **Price:** a fixed seed fuzzes the same values in every run. A failure can be repeated, but new values are no longer tried.
+- **Not shown:** Windows and macOS, until the first run there.
+- **Revert:** take the options out of both workflows and out of `ARGUMENTS` in `test_ci_pluginval_gui.py`.
