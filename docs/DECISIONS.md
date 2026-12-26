@@ -3522,4 +3522,13 @@ Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono 
 ## D-660 Punch of five Uptempo presets has more targets than in Zaag
 - Crunch, Sub and Length are built as in Zaag 02 and 03. Length runs from 310 ms of hold (285 for 07 and 08) to the saved 420.
 - On 03 and 06 Punch is the output of the punch shaper, as in Zaag. On 02, 04, 05, 07 and 08 the punch layer lies so far under the rest that this alone changes the kick by 0.1 to 0.8 dB. There Punch also opens the punch lane and, on 04 and 07, takes back the cuts of the punch EQ. It is saved at 0 and only adds: 0.9 to 3.2 dB between its ends.
+- `uptempo_08`: the first range of Punch, output 2.07 to 12 dB and lane depth -1 to -0.5, put the output beside a rounding tie at half of all knob positions, where two builds could round apart. It is now 2.07 to 11.07 dB and -1 to -0.4. The saved sound is the same bits.
 - Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.
+
+## D-661 OPEN: what Uptempo 02 to 08 would need from the accepted tests
+**Nothing here is approved. Joan decides, and until then the cases stay red on the branch.** No rule, cap or existing entry is changed.
+- **Live DC** (P4-ENG-001, 0.1 percent of the peak). Worst note as saved at 48 kHz, percent: 02 2.6, 03 1.3, 04 1.1, 05 1.6, 06 1.3, 07 9.5, 08 18.1. The stored render has no offset. `tests/BundledDcExceptions.h` is the empty list for it.
+- **It can not be lowered without a change to the sound.** 26 minutes of search per kick over start phases, levels, attacks, tuning, lane values and the bus clipper drive, with a loss of at most 0.48 against the draft: 02 to 1.8, 03 1.1, 04 1.0, 05 1.4, 06 1.2, 07 6.9, 08 17.8 percent. None is adopted.
+- **Tail on the note** (P5-PLG-002, 5 cents): 02 at note 33 reads 6.8, 05 at 29 5.1 to 5.8 and at 33 19.1, 06 at 36 9.9 cents. The sub alone is on the key; the saw slides in pitch for 0.9 to 1.2 s and turns the phase of the sum.
+- **A lane against the constant levels on its way** (D-585): 07 at note 24, 4.377 against 4.288 dB. The other 167 readings pass.
+- **Live against stored per note** (row 7): 1.9 to 6.0 dB, over the cap on every note, as with Zaag 02 and 03 (D-591). The figures are already in `kOwnLanes`, prepared and open like the rest.
