@@ -3397,7 +3397,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **New readings:** cost per wake of the pool with one and with twenty instances and of the sleeper, wakes per second of both, attempts that could be compared.
 - **Planted (Linux):** 12 us more per poll fails in both modes. A wait of 12 ms, and one of 25 ms from the 80th wait on, fail now and passed before.
 - **To watch on macOS:** pool and sleeper have to wake equally often within 10 percent. Two readings of the pool in that job were 157 and 166 polls, so there is not much room; `pool_idle_compared` shows it.
-- **Not shown yet:** a macOS run with the new sleeper.
+- **Shown on macOS (main at 77e0910c, read by the lead session):** `pool_idle_added` 0.0292 against 0.05, wake 30.96 us against 27.97 for the sleeper, 83.2 wakes per second against 81.6. It needed 4 of the 5 attempts, which is close. If a run there ever fails for lack of a comparable attempt, look at how the attempts are paired, not at the limit.
 
 ## D-650 The host's automation points come through a changed copy of JUCE's VST3 wrapper (P5-PAR-002)
 - **What was wrong:** a note played the last value its parameters get in the block. In a block of 128 with a change at sample 77, a note at sample 0 had the new value already; in blocks of 64 it had the old one. JUCE passes on the last point of each queue only and drops its sample.
