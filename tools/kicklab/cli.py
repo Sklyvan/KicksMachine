@@ -100,6 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-dc-gate", action="store_true", help="only report the live DC, do not keep it inside its limit"
     )
     gate.add_argument(
+        "--soft-dc-gate",
+        action="store_true",
+        help="live DC over 1 percent costs loss, but may stay over its limit",
+    )
+    gate.add_argument(
         "--compare-dc-gate", action="store_true", help="fit with and without the gate and say what it costs"
     )
     one.add_argument("--bpm", type=float, default=160.0, help="tempo of the render")
@@ -343,6 +348,7 @@ def run_fit_reference(args: argparse.Namespace) -> int:
                 bpm=args.bpm,
                 start_preset=start,
                 dc_gate=gate,
+                dc_soft=args.soft_dc_gate,
                 only=["start_preset"] if args.preset_only else None,
                 budget=scaled(args.effort),
                 seed=args.seed,

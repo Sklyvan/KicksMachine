@@ -750,6 +750,41 @@ def test_without_the_gate_the_search_does_not_move_for_the_dc() -> None:
     assert fit.dc["toy"] > 1.0
 
 
+def test_the_soft_gate_costs_from_one_percent_on() -> None:
+    rows = [[(share, 0.0), (0.1, 0.0)] for share in (0.5, 10.0, 20.0, 40.0)]
+    assert [search._soft(r) for r in rows] == pytest.approx([0.0, 0.0, 0.5, 1.5])
+    assert np.isfinite(search._soft([(np.inf, 0.0)]))
+
+
+def test_under_the_soft_gate_a_much_closer_kick_may_stay_over_the_limit() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    one = [space.Param("e", 0, 1, 0.5, "body")]
+    close = constructions.Construction("close", HIDDEN, one)
+    inside = constructions.Construction("inside", {**HIDDEN, "c": 16.0}, one)
+    price = evaluate([inside.values({})], "all")[0]
+    assert price > 0.2
+    for share, winner in ((10 + 10 * price, "close"), (10 + 40 * price, "inside")):  # half and twice it
+        live = _dc_of(lambda v, share=share: [0.1, share if v["c"] < 15 else 0.2])
+        fit = search.fit(evaluate, [close, inside], budget=DC_BUDGET, live=live, dc_soft=True)
+        assert fit.construction == winner
+        assert fit.dc["close"] == pytest.approx(share, abs=1e-3)
+
+
+def test_a_warm_start_hears_the_dc_while_everything_moves_only_under_the_soft_gate() -> None:
+    warm = constructions.Construction(
+        "warm", {}, [space.Param(k, 0, 1, 0.5, "body") for k in ("a", "b")], warm=True, pinned=True
+    )
+    budget = search.Budget(swap=0, repair=0, warm=1500)
+    # The loss hears only a; the DC goes away along b, which the loss does not hear.
+    live = _attack_of(lambda v, n: 0.0, dc=lambda v: 100 * max(0.0, 0.9 - v["b"]))
+    options = {"budget": budget, "live": live}
+    soft = search.fit(_rule(lambda v: 1 + abs(v["a"] - 0.6)), [warm], dc_soft=True, **options)
+    assert soft.dc["warm"] < 12
+    assert soft.values["a"] == pytest.approx(0.6, abs=0.05)
+    off = search.fit(_rule(lambda v: 1 + abs(v["a"] - 0.6)), [warm], dc_gate=False, **options)
+    assert off.dc["warm"] > 20
+
+
 def _punched(note: int = 34, **fixed) -> constructions.Construction:
     c = constructions.Construction(
         "punched", {**HIDDEN, "punch.enabled": True, **fixed}, [space.Param("e", 0, 1, 0.5, "body")]
@@ -800,6 +835,9 @@ def test_the_switch_of_the_dc_gate_reaches_the_fit(
     monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.update(k) or Path("x"))
     assert main(["fit-reference", "x.wav", *words]) == 0
     assert seen["dc_gate"] is gate
+    assert seen["dc_soft"] is False
+    assert main(["fit-reference", "x.wav", "--soft-dc-gate"]) == 0
+    assert seen["dc_soft"] is True
 
 
 def test_the_uptempo_kick_has_the_measured_build() -> None:

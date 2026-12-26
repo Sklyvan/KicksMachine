@@ -14,7 +14,8 @@ beside a pinned one.
 Live DC is a gate (D-587). The loss hears one note of the stored render, where the renderer has removed the
 DC, so each finalist is also read live over the notes it is played at. One over the limit is repaired: the
 search goes on with a penalty at its worst notes. A kick inside the limit wins against every one outside it.
-The gate can be switched off per fit; the DC is then only read (D-589).
+The gate can be switched off per fit; the DC is then only read (D-589). Or it is soft: DC over 1 percent
+costs loss, in proportion, and a start preset hears that already while everything moves (D-621).
 
 The same live notes show whether the attack holds on other notes than the fitted one (D-588): fixed filters
 under a source that follows the key change it. That difference is part of the loss from the finalists on.
@@ -36,6 +37,12 @@ from kicklab.fit.space import Param
 Evaluate = Callable[[list[dict], str], list[float]]
 AddLanes = Callable[[Construction], Construction]
 Live = Callable[[list[dict], tuple[int, ...] | None], list[list[tuple[float, float]]]]
+Rows = list[tuple[float, float]]  # per note: DC as a share of its limit, attack error in dB
+Listening = tuple[Live, tuple[int, ...], Callable[[Rows], float]]  # which notes, and what their DC costs
+SOFT_FROM = 10.0  # shares of the limit, 1 percent: where DC starts to cost under the soft gate
+SOFT_GOAL = 20.0  # the search goes on while the DC is over this
+SOFT_WEIGHT = 0.05  # loss per share: 0.5 per percent
+SOFT_WARM = 0.4  # of the renders of the last warm stage, when each also plays the heard notes
 DC_WEIGHTS = (0.3, 1.0, 3.0)  # loss per dB of live DC over DC_AIM, per round of the repair
 DC_AIM = 0.7  # share of the limit the repair aims at: other notes read higher than the ones it hears
 DC_STEP = 0.02  # small: larger first steps lose the fit (D-587)
@@ -84,9 +91,9 @@ class Fit:
 class _State:
     """A construction with its current best values."""
 
-    def __init__(self, construction: Construction, loss: float, gated: bool = True) -> None:
+    def __init__(self, construction: Construction, loss: float, gate: str = "hard") -> None:
         self.construction = construction
-        self.gated = gated  # whether the live DC limit decides, or is only read
+        self.gate = gate  # hard: the live DC limit decides; soft: DC costs loss; off: it is only read
         self.moved = {p.key: p.start for p in construction.params}
         self.loss = loss
         self.dc = 0.0  # worst live DC over the played notes, as a share of its limit
@@ -96,14 +103,20 @@ class _State:
     @property
     def over(self) -> bool:
         """Outside the live DC limit, where that counts."""
-        return self.gated and self.dc > 1.0
+        return self.gate == "hard" and self.dc > 1.0
+
+    def dc_cost(self, weight: float) -> Callable[[Rows], float]:
+        """What the DC of live notes adds to the loss; ``weight`` is that of the hard gate."""
+        if self.gate == "hard":
+            return lambda rows: _penalty(rows, weight)
+        return _soft if self.gate == "soft" else lambda rows: 0.0
 
     def values(self) -> dict[str, object]:
         return self.construction.values(self.moved)
 
     def variant(self, construction: Construction, loss: float) -> _State:
         """The same values in another construction."""
-        out = _State(construction, loss, self.gated)
+        out = _State(construction, loss, self.gate)
         out.moved.update(self.moved)
         out.heard = self.heard
         return out
@@ -126,10 +139,10 @@ class _Search:
         focus: str,
         sigma: float,
         budget: int,
-        live: tuple[Live, tuple[int, ...], float] | None = None,
+        live: Listening | None = None,
     ) -> None:
         """Move ``params`` of ``state``; under focus "all" a worse end is never kept. ``live``: attack
-        and DC of live playback count as well, at these notes and with this weight of the DC."""
+        and DC of live playback count as well, at these notes and with this cost of the DC."""
         if not params or budget <= 0:
             return
         # CMA-ES needs two dimensions: a lone parameter gets a partner that does nothing.
@@ -153,10 +166,10 @@ class _Search:
             losses = self.losses(batch, focus)
             if live is None:
                 return losses
-            listen, notes, weight = live
+            listen, notes, dc_cost = live
             self.renders += len(batch) * len(notes)
             return [
-                loss + _attack(rows) + _penalty(rows, weight)
+                loss + _attack(rows) + dc_cost(rows)
                 for loss, rows in zip(losses, listen(batch, notes), strict=True)
             ]
 
@@ -204,6 +217,16 @@ def _penalty(rows: list[tuple[float, float]], weight: float = DC_WEIGHTS[0]) -> 
     return weight * 20 * float(np.log10(max(1.0, min(max(dc for dc, _ in rows), 1e6) / DC_AIM)))
 
 
+def _soft(rows: Rows) -> float:
+    """The loss that live DC adds under the soft gate: nothing up to 1 percent, then in proportion."""
+    return SOFT_WEIGHT * max(0.0, min(max(dc for dc, _ in rows), 1e6) - SOFT_FROM)
+
+
+def _spread(notes: int) -> list[int]:
+    """Places of the notes a search listens to at first."""
+    return list(dict.fromkeys(np.linspace(0, notes - 1, ATTACK_NOTES).round().astype(int).tolist()))
+
+
 def _attack(rows: list[tuple[float, float]]) -> float:
     """The loss that the attack adds."""
     errors = [attack for _, attack in rows]
@@ -240,22 +263,25 @@ def _settle(
         _, state.dc, state.attack, _, _, state.construction = now
         shares = [dc for dc, _ in rows]
         best = now if best is None or now[0] < best[0] else best
-        done = not state.over and (turn > 0 or not first_round or state.attack == 0)
+        too_high = state.over or (state.gate == "soft" and state.dc > SOFT_GOAL)
+        done = not too_high and (turn > 0 or not first_round or state.attack == 0)
         if done or weight is None or budget <= 0 or state.loss >= beat:
             break
-        spread = np.linspace(0, len(rows) - 1, ATTACK_NOTES).round().astype(int).tolist()
-        heard = list(dict.fromkeys([*state.heard, *spread]))
-        if state.gated and state.dc > DC_AIM:
+        heard = list(dict.fromkeys([*state.heard, *_spread(len(rows))]))
+        if state.dc > {"hard": DC_AIM, "soft": SOFT_FROM}.get(state.gate, np.inf):
             heard += [int(i) for i in np.argsort(shares)[::-1] if i not in heard][:DC_NOTES]
         state.heard = tuple(heard)
-        listening = (live, state.heard, weight if state.gated else 0.0)
+        listening = (live, state.heard, state.dc_cost(weight))
         search.minimise(state, state.construction.params, "all", DC_STEP, budget, listening)
     _, state.dc, state.attack, state.loss, state.moved, state.construction = best
 
 
 def _rank(state: _State) -> tuple[bool, float]:
     """Order of finished states: those inside the live DC limit first."""
-    return state.over, state.loss + state.attack + (_penalty([(state.dc, 0.0)]) if state.over else 0.0)
+    counts = state.over or state.gate == "soft"
+    return state.over, state.loss + state.attack + (
+        state.dc_cost(DC_WEIGHTS[0])([(state.dc, 0.0)]) if counts else 0.0
+    )
 
 
 def fit(
@@ -266,18 +292,21 @@ def fit(
     add_lanes: AddLanes | None = None,
     live: Live | None = None,
     dc_gate: bool = True,
+    dc_soft: bool = False,
 ) -> Fit:
     """Search the constructions; ``evaluate(batch, focus)`` returns one loss per parameter set.
 
     ``add_lanes`` returns a construction with its level lanes; ``None`` for an engine without them.
     ``live(batch, notes)`` returns, per note of live playback, the DC as a share of its limit and how far the
     attack is from that of the reference in dB: for the notes at these places of the range, or for all.
-    Without ``dc_gate`` that DC is read and reported, but changes nothing.
+    Without ``dc_gate`` that DC is read and reported, but changes nothing. With ``dc_soft`` it costs loss from
+    1 percent on instead of being kept inside the limit.
     """
+    gate = "soft" if dc_soft else "hard" if dc_gate else "off"
     budget = budget or Budget()
     search = _Search(evaluate, 1000 * seed)
     states = [
-        _State(c, loss, dc_gate)
+        _State(c, loss, gate)
         for c, loss in zip(constructions, search.losses([c.values({}) for c in constructions]), strict=True)
     ]
     race = {}
@@ -309,15 +338,19 @@ def fit(
             beat = min((s.loss + s.attack for s in rivals if not s.over), default=np.inf)
             _settle(search, state, live, budget.repair, beat, first_round)
 
-    def listening(state: _State) -> tuple[Live, tuple[int, ...], float] | None:
-        return (live, state.heard, DC_WEIGHTS[0] if dc_gate else 0.0) if live and state.heard else None
+    def listening(state: _State) -> Listening | None:
+        return (live, state.heard, state.dc_cost(DC_WEIGHTS[0])) if live and state.heard else None
 
     with_lanes = []
     for state in finalists:
         if state.construction.warm:
             for groups, sigma, share in WARM_STAGES:
                 params = [p for p in state.construction.params if not groups or p.group in groups]
-                search.minimise(state, params, "all", sigma, int(share * budget.warm))
+                renders, hears = int(share * budget.warm), None
+                if live and gate == "soft" and not groups:
+                    state.heard = tuple(_spread(len(live([state.values()], None)[0])))
+                    renders, hears = int(SOFT_WARM * renders), listening(state)
+                search.minimise(state, params, "all", sigma, renders, hears)
         else:
             search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
         polished[state.construction.name] = round(state.loss, 4)
