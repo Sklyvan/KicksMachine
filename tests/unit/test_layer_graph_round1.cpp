@@ -132,8 +132,9 @@ TEST_CASE("one shaper group meets the kick-band gates at every drive up to +48 d
 
 TEST_CASE("the live diode just below +48 dB is no worse than its known exception", "[p4-eng-003][graph][sweep]") {
     // docs/BLOCKERS.md, KNOWN EXCEPTION P4: over the gate between the 6 dB steps of the case above, on main as well.
-    // One pinned reading per drive.
-    constexpr std::array<std::pair<float, double>, 2> kKnown{{{46.0f, kLiveGate}, {47.0f, kLiveGate}}};
+    // One pinned reading per drive: -59.9202 and -59.6974 with clang 18 and with GCC 13, rounded up by up to
+    // 0.01 dB for other maths libraries.
+    constexpr std::array<std::pair<float, double>, 2> kKnown{{{46.0f, -59.91}, {47.0f, -59.69}}};
     Rigs rigs;
     const auto bins = kickBandBins();
     for (const auto& [drive, reading] : kKnown) {
