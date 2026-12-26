@@ -349,6 +349,7 @@ def run_fit_reference(args: argparse.Namespace) -> int:
                 workers=args.workers,
             )
             folders.append(folder)
+            LOG.info("written to renders/fit/%s", folder.name)
     except run.UnusableReferenceError:
         LOG.error("unusable reference: unreadable, silent, not finite, or its channels cancel in mono")
         return 2
@@ -358,8 +359,6 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     except Exception as exc:
         _log_failed_fit(type(exc))
         return 2
-    for folder in folders:
-        LOG.info("written to renders/fit/%s", folder.name)
     if args.compare_dc_gate:
         reports = [json.loads((f / "report.json").read_text(encoding="utf-8")) for f in folders]
         LOG.info("%s", run.gate_cost(*reports))

@@ -187,11 +187,7 @@ def fit_signal(
         ]
     if start_preset is not None:
         warm = constructions.from_preset(start_preset, schema)
-        warm.params = [  # in tune with the reference, whatever the preset adds to the note
-            replace(p, start=min(p.hi, max(p.lo, p.start + cents))) if p.key == "tune.cents" else p
-            for p in warm.params
-        ]
-        built.append(warm)
+        built.append(_in_tune(warm, cents, loss, note, bpm))
     built = [constructions.track_punch(c, note) for c in built]
     if only:
         built = [c for c in built if c.name in only]
@@ -261,13 +257,29 @@ def fit_signal(
     return fit, report, render, schema
 
 
+def _in_tune(
+    warm: constructions.Construction, cents: float, loss: ReferenceLoss, note: int, bpm: float
+) -> constructions.Construction:
+    """The start preset with its own tuning, or with ``cents`` of the reference where that is closer.
+
+    A preset fitted to this reference has the cents already, one made on the note does not.
+    """
+    tune = next(p for p in warm.params if p.key == "tune.cents")
+    tried = [tune.start, *(min(tune.hi, max(tune.lo, c)) for c in (cents, tune.start + cents))]
+    with Engine(note, bpm) as engine:
+        found = [loss(x) for x in engine.render([warm.values({"tune.cents": c}) for c in tried])]
+    best = replace(tune, start=tried[int(np.argmin(found))])
+    return replace(warm, params=[best if p.key == tune.key else p for p in warm.params])
+
+
 def gate_cost(gated: dict, free: dict) -> str:
     """One line on what the DC gate cost, from the reports of a fit with it and one without."""
     return (
         f"the DC gate costs {gated['loss'] - free['loss']:+.2f} dB of loss: "
         f"{gated['loss']:.2f} with it (live DC {gated['live_dc']['worst_percent']:.2f} percent), "
         f"{free['loss']:.2f} without ({free['live_dc']['worst_percent']:.2f} percent, "
-        f"limit {free['live_dc']['limit_percent']:.1f})"
+        f"limit {free['live_dc']['limit_percent']:.1f}); "
+        f"attack {gated['attack']['mean_db']:.2f} and {free['attack']['mean_db']:.2f} dB off"
     )
 
 

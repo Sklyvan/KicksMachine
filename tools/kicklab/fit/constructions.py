@@ -427,6 +427,8 @@ def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset
                 suffix == "ampHold" and values[f"{layer}.lengthMode"] != "ms"
             ):
                 free(f"{layer}.{suffix}", lo, hi, "level" if suffix == "level" else group, log)
+        if values.get(f"{layer}.lengthMode") == "beats":
+            free(f"{layer}.ampHoldBeats", 0, 4, group)
         for suffix, lo, hi in (("startPhase", 0, 1), ("fine", -100, 100)):
             if f"{layer}.{suffix}" in schema:
                 free(f"{layer}.{suffix}", lo, hi, group)
@@ -450,18 +452,24 @@ def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset
     if values["busClip.enabled"]:
         free("busClip.drive", 0, 24, "dist")
     ordered = []
+    levels = {schema[f"{x}.level"]["id"] for x in LAYERS if values[f"{x}.enabled"]}
+    levels |= {schema[f"{s}.outGain"]["id"] for s in SHAPERS if values[f"{s}.enabled"]}
     for lane in (f"lane{n}" for n in range(1, 9)):
-        if not values[f"{lane}.enabled"]:
+        if not values[f"{lane}.enabled"] or values[f"{lane}.target"] not in levels:
             continue
         depth, points = float(values[f"{lane}.depth"]), int(values[f"{lane}.points"])
         free(f"{lane}.depth", *((-1, 0) if depth < 0 else (0, 1)), "level")
         if values[f"{lane}.syncMode"] == "seconds":
             free(f"{lane}.lengthMs", 50, 2000, "level", log=True)
+        else:
+            free(f"{lane}.lengthBeats", 0.05, 4, "level", log=True)
         for k in range(1, points + 1):
             free(f"{lane}.p{k}.value", 0, 1, "level")
             if k < points:
                 free(f"{lane}.p{k}.tension", -1, 1, "level")
         for k in range(2, points):
+            # As the engine reads them: a point never comes before the one in front of it.
+            values[f"{lane}.p{k}.time"] = max(values[f"{lane}.p{j}.time"] for j in range(1, k + 1))
             free(f"{lane}.p{k}.time", 0, 1, "level")
         ordered.append(tuple(f"{lane}.p{k}.time" for k in range(2, points)))
     moved = {p.key for p in params}

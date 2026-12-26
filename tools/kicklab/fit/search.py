@@ -8,7 +8,8 @@ A start preset is near its goal, so it skips the race: first its levels and lane
 filters, then everything, all with a small spread (D-620). It always reaches the finals.
 
 Level lanes come in after the polish, from no effect and with a small step. The race cannot see what they
-would give, so the best construction that can take them is polished as well, wherever it ended.
+would give, so one construction that can take them is always polished as well: the pinned one, or without
+it the best in the race.
 
 Live DC is a gate (D-587). The loss hears one note of the stored render, where the renderer has removed the
 DC, so each finalist is also read live over the notes it is played at. One over the limit is repaired: the

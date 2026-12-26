@@ -213,7 +213,7 @@ def uptempo() -> np.ndarray:
     """An Uptempo kick on note 29, 390 ms long, built as the private references measure (D-589).
 
     A saturated sub from start to end, 95 ms of mid-heavy punch, then a hollow with everything above 1 kHz
-    about 30 dB down while the sub stays full, and a crunch that is back from 210 ms to the end.
+    38 dB below the punch while the sub stays full, and a crunch that is back from 210 ms to the end.
     """
     t = _time(0.39)
     note = 440 * 2 ** ((29 - 69) / 12)

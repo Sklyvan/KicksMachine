@@ -851,6 +851,31 @@ def test_a_start_preset_frees_its_gains_and_lanes_inside_the_registry(path: Path
         space.check_value(schema, key, value)
 
 
+def _lane(target: int, **more) -> dict:
+    return {"tail.enabled": True, "lane1.enabled": True, "lane1.target": target, "lane1.points": 5, **more}
+
+
+def test_a_start_preset_in_beats_frees_its_lengths_in_beats(schema) -> None:
+    beats = {"lane1.syncMode": "beats", "tail.lengthMode": "beats", "tail.ampHoldBeats": 0.75}
+    c = constructions.from_preset({"params": _lane(schema["tail.level"]["id"], **beats)}, schema)
+    free = {p.key: p.start for p in c.params}
+    assert (free["tail.ampHoldBeats"], free["lane1.lengthBeats"]) == (0.75, 1.0)
+    assert not {"tail.ampHold", "lane1.lengthMs"} & set(free)
+
+
+def test_a_lane_that_moves_no_sounding_level_stays_fixed(schema) -> None:
+    for target in (0, schema["punch.level"]["id"], schema["shpA.outGain"]["id"]):  # none of them is on
+        c = constructions.from_preset({"params": _lane(target, **{"punch.enabled": False})}, schema)
+        assert not [p.key for p in c.params if p.key.startswith("lane")]
+        assert c.fixed["lane1.target"] == target
+
+
+def test_lane_times_out_of_order_are_read_as_the_engine_does(schema) -> None:
+    times = {f"lane1.p{k}.time": t for k, t in ((2, 0.6), (3, 0.2), (4, 0.7))}
+    c = constructions.from_preset({"params": _lane(schema["tail.level"]["id"], **times)}, schema)
+    assert [c.values({})[f"lane1.p{k}.time"] for k in (2, 3, 4)] == [0.6, 0.6, 0.7]
+
+
 def test_a_warm_start_moves_levels_then_drives_then_everything_in_small_steps() -> None:
     names = {"g": "level", "d": "dist", "b": "body"}
     warm = constructions.Construction(
@@ -903,7 +928,8 @@ def test_the_price_of_the_dc_gate_is_said_when_both_are_run(
         folder = tmp_path / f"fit_{len(seen)}"
         folder.mkdir()
         dc = {"worst_percent": 0.06 if dc_gate else 3.09, "limit_percent": 0.1}
-        report = {"loss": 5.72 if dc_gate else 4.19, "live_dc": dc}
+        attack = {"mean_db": 0.56 if dc_gate else 0.43}
+        report = {"loss": 5.72 if dc_gate else 4.19, "live_dc": dc, "attack": attack}
         (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
         return folder
 
@@ -912,6 +938,7 @@ def test_the_price_of_the_dc_gate_is_said_when_both_are_run(
         assert main(["fit-reference", "x.wav", "--compare-dc-gate"]) == 0
     assert seen == [(True, None), (False, None)]
     assert "the DC gate costs +1.53 dB of loss" in caplog.text
+    assert "attack 0.56 and 0.43 dB off" in caplog.text
     seen.clear()
     assert main(["fit-reference", "x.wav", "--preset-only"]) == 2
     assert seen == []

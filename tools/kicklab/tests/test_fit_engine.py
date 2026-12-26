@@ -252,6 +252,23 @@ def test_the_pool_reads_the_notes_the_preset_is_made_for() -> None:
 NO_SEARCH = search.Budget(race=0, polish=0, swap=0, finalists=1, lanes=0, repair=0)
 
 
+@pytest.mark.parametrize("cents", [0.0, 30.0])
+def test_a_fit_of_a_presets_own_sound_starts_at_the_preset(cents: float) -> None:
+    """Also when the preset is tuned: its cents are not added a second time."""
+    doc = json.loads((REPO_ROOT / "plugin" / "presets" / "gabber_01.json").read_text(encoding="utf-8"))
+    params = {**doc["params"], "tune.cents": cents}
+    params.update({f"macro{i}": 0.0 for i in range(1, 9)})
+    with engine.Engine(note=31) as eng:
+        reference = eng.render([params])[0]
+    options = {"budget": replace(NO_SEARCH, warm=0), "only": ["start_preset"], "workers": 1}
+    fit, report, _, _ = run.fit_signal(reference, note=31, start_preset={"params": params}, **options)
+    assert fit.values["tune.cents"] == cents
+    assert report["loss_at_start"] < 0.05
+    detuned = {"params": {**params, "tune.cents": 0.0}}
+    fit, _, _, _ = run.fit_signal(reference, note=31, start_preset=detuned, **options)
+    assert fit.values["tune.cents"] == pytest.approx(cents, abs=5.0)
+
+
 @pytest.mark.parametrize(("notes", "range_"), [(None, [36, 59]), ((38, 42, 46), [38, 46])])
 def test_a_fit_with_a_lower_tail_plays_an_octave_higher(notes, range_: list[int]) -> None:
     built = constructions.build_all()[0]
