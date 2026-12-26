@@ -13,6 +13,13 @@
 //   --editor            the interim editor, worked through its own controls (P5-PRE-001, P5-PAR-004)
 //   --controls          of --editor only the controls against the host values (P5-PAR-004 rows 12 to 16):
 //                       runs in sanitizer builds, which cannot count allocations
+//   --startup-states DIR  writes the states of --startup: every bundled preset, and a heavy one
+//   --startup RATE restore|prepare [--plant render] FILE...  time from the constructor to the first audible
+//                       block for each state, in one process: the first is a cold start (P5-PRF-001). The
+//                       word says what the host does first. The plant renders the kick in that path
+//   --no-editor         every state played with no message loop and no window class in the process, then on
+//                       a thread of its own while the message thread is stuck (P5-PLG-006). With --plant
+//                       window or message the host breaks that inside processBlock(): proof of the check
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
 // scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
 // code 1 when the glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
@@ -1276,8 +1283,9 @@ template <typename Block> Values playNotes(double rate, const Block& block) {
 
 /// The state in a plugin that never had an editor: setStateInformation(), prepareToPlay(), notes. With
 /// `editorFirst` a window opens and closes before that.
-Values throughPlugin(const juce::MemoryBlock& state, double rate, bool editorFirst) {
+Values throughPlugin(const juce::MemoryBlock& state, double rate, bool editorFirst, juce::AudioPlayHead* head = nullptr) {
     const auto processor = std::make_unique<KicksMachineProcessor>();
+    processor->setPlayHead(head);
     if (editorFirst) openEditor(*processor).reset();
     restore(*processor, state);
     processor->setRateAndBufferSizeDetails(rate, kBlock);
@@ -1317,15 +1325,15 @@ Values throughEngine(const juce::MemoryBlock& state, double rate) {
     });
 }
 
-/// P5-PLG-004 row 9: every preset with its knobs moved, and the frozen states, at two rates. The plugin
-/// without an editor, the bare engine and a plugin whose editor was open before give the same samples.
-juce::Array<juce::var> checkHeadless() {
-    struct Set {
-        std::string id;
-        juce::MemoryBlock state;
-        std::string hash[2];
-    };
-    std::vector<Set> sets;
+struct HeadlessSet {
+    std::string id;
+    juce::MemoryBlock state;
+    std::string hash[2]; ///< one per rate, of checkHeadless()
+};
+
+/// Every preset with its knobs moved, and the frozen states.
+std::vector<HeadlessSet> headlessSets() {
+    std::vector<HeadlessSet> sets;
     for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
         const auto saving = std::make_unique<KicksMachineProcessor>();
         if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
@@ -1340,6 +1348,13 @@ juce::Array<juce::var> checkHeadless() {
         if (!file.loadFileAsData(state)) throw std::runtime_error("a state fixture cannot be read");
         sets.push_back({file.getFileNameWithoutExtension().toStdString(), state, {}});
     }
+    return sets;
+}
+
+/// P5-PLG-004 row 9: every preset with its knobs moved, and the frozen states, at two rates. The plugin
+/// without an editor, the bare engine and a plugin whose editor was open before give the same samples.
+juce::Array<juce::var> checkHeadless() {
+    std::vector<HeadlessSet> sets = headlessSets();
     constexpr double rates[] = {44100.0, 96000.0};
     auto hashOf = [](const Values& x) { return km::test::sha256Hex(x.data(), x.size() * sizeof(float)); };
     for (auto& set : sets)
@@ -1894,6 +1909,141 @@ int runRtMidi(const juce::String& plant) {
     return 0;
 }
 
+/// The states runStartup() reads, from another process, so that nothing is warm there.
+int writeStartupStates(const juce::String& path) {
+    const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(path);
+    if (!folder.createDirectory()) throw std::runtime_error("the folder for the states cannot be made");
+    const auto write = [&](const juce::String& name, KicksMachineProcessor& from) {
+        const auto state = stateOf(from);
+        if (!folder.getChildFile(name + ".state").replaceWithData(state.getData(), state.getSize()))
+            throw std::runtime_error("a state cannot be written");
+    };
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        if (!processor->loadPreset(entry.id)) throw std::runtime_error("a bundled preset does not load");
+        write(juce::String(entry.id), *processor);
+    }
+    // Everything a host value can switch on is on, and no value is the preset's.
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    if (!processor->loadPreset("zaag_02")) throw std::runtime_error("the heavy preset does not load");
+    juce::Random random(200);
+    randomise(*processor, random);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(idsOf(*processor).size()); ++i)
+        if (auto& p = processor->hostParameter(i); dynamic_cast<juce::AudioParameterBool*>(&p) != nullptr) p.setValueNotifyingHost(1.0f);
+    write("heavy", *processor);
+    return 0;
+}
+
+/// What a host does when it opens a set, timed. `renderInPath` makes the block wait for the stored render.
+int runStartup(double rate, bool restoreFirst, bool renderInPath, const juce::StringArray& files) {
+    using Clock = std::chrono::steady_clock;
+    juce::Array<juce::var> list;
+    for (const auto& name : files) {
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(name);
+        juce::MemoryBlock state;
+        if (!file.loadFileAsData(state)) throw std::runtime_error("a state file cannot be read");
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        juce::MidiBuffer note, none;
+        note.addEvent(juce::MidiMessage::noteOn(1, 29, juce::uint8{127}), 0);
+        const auto ms = [](Clock::time_point from, Clock::time_point to) {
+            return std::chrono::duration<double, std::milli>(to - from).count();
+        };
+
+        const auto start = Clock::now();
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        const auto made = Clock::now();
+        const auto prepareNow = [&] {
+            processor->setNonRealtime(renderInPath);
+            processor->setRateAndBufferSizeDetails(rate, kBlock);
+            processor->prepareToPlay(rate, kBlock);
+        };
+        if (restoreFirst) restore(*processor, state);
+        else prepareNow();
+        const auto half = Clock::now();
+        if (restoreFirst) prepareNow();
+        else restore(*processor, state);
+        const auto ready = Clock::now();
+        int blocks = 0;
+        float peak = 0.0f;
+        for (; blocks < 1000 && !(peak > 0.0f); ++blocks) {
+            processor->processBlock(buffer, blocks == 0 ? note : none);
+            peak = buffer.getMagnitude(0, kBlock);
+        }
+        const auto heard = Clock::now();
+        if (!(peak > 0.0f) || !std::isfinite(peak)) throw std::runtime_error("the first note is not heard");
+        if (stateOf(*processor) != state) throw std::runtime_error("the state was not restored");
+        const double first = ms(made, half), second = ms(half, ready);
+        list.add(object({{"state", file.getFileNameWithoutExtension()},
+                         {"cold", list.isEmpty()},
+                         {"constructMs", ms(start, made)},
+                         {"restoreMs", restoreFirst ? first : second},
+                         {"prepareMs", restoreFirst ? second : first},
+                         {"playMs", ms(ready, heard)},
+                         {"totalMs", ms(start, heard)},
+                         {"blocks", blocks}}));
+    }
+    std::cout << juce::JSON::toString(object({{"mode", "startup"},
+                                              {"sampleRate", rate},
+                                              {"first", restoreFirst ? "restore" : "prepare"},
+                                              {"runs", list}}))
+              << "\n";
+    return 0;
+}
+
+/// A host's play head that does, inside processBlock(), what an instance without an editor must not do.
+struct UiPlantingHead final : juce::AudioPlayHead {
+    explicit UiPlantingHead(const juce::String& what) : plant(what) {}
+    juce::Optional<PositionInfo> getPosition() const override {
+        if (plant == "window") const juce::Label label;
+        if (plant == "message") juce::MessageManager::getInstance();
+        return {};
+    }
+    juce::String plant;
+};
+
+/// P5-PLG-006. No JUCE runtime may exist when this starts: main() calls it before it makes one.
+int runNoEditor(const juce::String& plant) {
+    constexpr double rate = 48000.0;
+    UiPlantingHead head(plant);
+    const auto noWindow = [] {
+        // Fonts, colours, screens and every stock widget go through it.
+        if (juce::Desktop::getInstanceWithoutCreating() != nullptr)
+            throw std::runtime_error("an instance without an editor makes window resources");
+    };
+    const auto play = [&](const std::vector<HeadlessSet>& sets, juce::AudioPlayHead* with) {
+        for (const auto& set : sets) {
+            const Values kicks = throughPlugin(set.state, rate, false, with);
+            if (!(peak(kicks) > 1e-5f)) throw std::runtime_error("silent without an editor: " + set.id);
+            if (kicks != throughEngine(set.state, rate)) throw std::runtime_error("not the engine's sound without an editor: " + set.id);
+            noWindow();
+        }
+    };
+    const auto noMessages = [] {
+        if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
+            throw std::runtime_error("an instance without an editor starts the message thread");
+    };
+    noMessages();
+    noWindow();
+    const auto sets = headlessSets();
+    play(sets, plant.isEmpty() ? nullptr : &head);
+    noMessages();
+
+    // A message thread that exists and never answers: whoever waits for it hangs here.
+    const juce::ScopedJuceInitialiser_GUI juceRuntime;
+    std::string wrong;
+    std::thread other([&] {
+        try {
+            play(sets, nullptr);
+        } catch (const std::exception& e) {
+            wrong = e.what();
+        }
+    });
+    other.join();
+    if (!wrong.empty()) throw std::runtime_error("with a stuck message thread: " + wrong);
+    std::cout << juce::JSON::toString(object({{"mode", "no-editor"}, {"states", static_cast<int>(sets.size())}})) << "\n";
+    return 0;
+}
+
 int saveScreenshot(const juce::String& path) {
     const auto processor = std::make_unique<KicksMachineProcessor>();
     if (!processor->loadPreset(kMacroPreset)) throw std::runtime_error("the macro preset does not load");
@@ -1910,8 +2060,17 @@ int saveScreenshot(const juce::String& path) {
 } // namespace
 
 int main(int argc, char** argv) {
-    const juce::ScopedJuceInitialiser_GUI juceRuntime;
     const juce::StringArray args(argv + 1, argc - 1);
+    try { // the one mode that must not find a JUCE runtime
+        if (args == juce::StringArray{"--no-editor"}) return runNoEditor({});
+        if (args.size() == 3 && args[0] == "--no-editor" && args[1] == "--plant" &&
+            juce::StringArray{"window", "message"}.contains(args[2]))
+            return runNoEditor(args[2]);
+    } catch (const std::exception& e) {
+        std::cerr << "km_plugin_probe: " << e.what() << "\n";
+        return 1;
+    }
+    const juce::ScopedJuceInitialiser_GUI juceRuntime;
     try {
         if (args == juce::StringArray{"--params"}) return runParams();
         if (args == juce::StringArray{"--state-roundtrip"}) return runStateRoundtrip();
@@ -1928,6 +2087,14 @@ int main(int argc, char** argv) {
             std::cout << "controls right, " << (checkControls() ? "window refreshes" : "no display") << "\n";
             return 0;
         }
+        if (args.size() == 2 && args[0] == "--startup-states") return writeStartupStates(args[1]);
+        if (args.size() >= 4 && args[0] == "--startup" && args[1].getDoubleValue() > 0.0 &&
+            (args[2] == "restore" || args[2] == "prepare")) {
+            const bool planted = args[3] == "--plant" && args[4] == "render";
+            auto files = args;
+            files.removeRange(0, planted ? 5 : 3);
+            if (!files.isEmpty()) return runStartup(args[1].getDoubleValue(), args[2] == "restore", planted, files);
+        }
         if (args.size() == 2 && args[0] == "--screenshot") return saveScreenshot(args[1]);
         if (args.size() == 3 && args[0] == "--editor" && args[1] == "--screenshot") {
             runEditor();
@@ -1937,6 +2104,6 @@ int main(int argc, char** argv) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | --controls | [--editor] [--screenshot FILE.png]\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | --controls | --startup-states DIR | --startup RATE restore|prepare [--plant render] FILE... | --no-editor [--plant window|message] | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }

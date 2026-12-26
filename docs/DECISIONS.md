@@ -3361,3 +3361,21 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Known:** a search starts at 0.02 to 0.98 of a range, so values at an end move a little at first. A probe without this ended no better.
 - **Not shown:** the warm start with the gate on, real references, other proof kicks, how the results sound. Times are from a shared machine.
 - **Revert:** no `add_headroom` in `run.py`; `pinned` off in `zaag_two_crunches`; without `--preset` nothing else applies.
+
+## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
+- **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
+- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The stored render is kept out of this path by a control that puts it in: its first block takes 23 ms at 48 kHz and 92 at 192.
+- **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on.
+- **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Not measured: Windows, macOS, the reference machine; there the test only judges.
+- **Revert:** remove the test.
+
+## D-628 The processor does not know its window (P5-PLG-006)
+- **Problem:** `PluginProcessor.cpp` included the editor's header, for `createEditor()` alone.
+- **Decision:** `createEditor()` is in `PluginEditor.cpp`. `check_plugin_glue.py` refuses window headers, window classes and waiting for the message thread in every glue file but those it lists (`WINDOW_FILES`); a new window file is added there on purpose. Posting a message without waiting stays allowed.
+- **Runtime proof:** `km_plugin_probe --no-editor`, without any JUCE runtime and with a stuck message thread. It sees a window by `juce::Desktop`, which every stock widget makes.
+- **Known:** JUCE's parameter tree has a 10 Hz timer of its own. It starts no thread without a message loop, and the sound does not need it.
+- **Revert:** move the function back.
+
+## D-629 pluginval: the acceptance is met, D-489 is not (P5-PLG-010)
+- **Found:** the CI step has no fixed seed, stops at 96 kHz and uses blocks of 64 to 1024, and nothing proves that the gate can fail. Evidence and the list are in `docs/contracts/P5-PLG-010.md`.
+- **Decision:** nothing is changed in the workflows here. With all options of D-489 pluginval passes on Linux in 14 s, so adding them is expected to be cheap; that is for the ci-release-engineer.

@@ -134,3 +134,38 @@ def test_a_failure_is_not_retried(tmp_path: Path, workflow: str, system: str) ->
     done = run_step(tmp_path, workflow, system, body)
     assert done.returncode != 0
     assert (tmp_path / "calls").read_text(encoding="utf-8") == "run\n"
+
+
+# P5-PLG-010: the log is in the job summary, whatever the result. 149 lines on both systems so far.
+@posix
+@pytest.mark.parametrize("result", ["SUCCESS", "*** FAILED: 1 TESTS"])
+def test_the_whole_log_is_in_the_job_summary(tmp_path: Path, result: str) -> None:
+    steps = build_job("ci.yml")["steps"]
+    names = [s.get("name") for s in steps]
+    step = steps[names.index("Job summary")]
+    assert step["if"] == "always()"
+    assert names.index("Job summary") > names.index(STEP_NAME)
+    log = [f"line {i}" for i in range(300)] + [result]
+    (tmp_path / "plugin-checks").mkdir()
+    (tmp_path / "plugin-checks" / "pluginval.log").write_text(
+        "\n".join(log) + "\n", encoding="utf-8"
+    )
+    text = step["run"]
+    for expression in (
+        "matrix.key",
+        "steps.vst3.outputs.path",
+        "steps.standalone.outputs.path",
+    ):
+        text = text.replace(f"${{{{ {expression} }}}}", "x")
+    assert "${{" not in text, "an expression this test does not fill in"
+    summary = tmp_path / "summary.md"
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", text],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
+    )
+    assert done.returncode == 0, done.stderr
+    assert "\n".join(log) in summary.read_text(encoding="utf-8")

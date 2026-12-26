@@ -18,7 +18,11 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
 - nobody listens to a host parameter, JUCE's own attachments included: JUCE's VST3 wrapper calls the
   listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
-- the plugin does not link ``juce_dsp``.
+- the plugin does not link ``juce_dsp``;
+- only the window's own files (``WINDOW_FILES``) know the window (P5-PLG-006): every other glue file
+  reaches none of their headers, not even through another header, and no JUCE GUI module header, names
+  no window class of theirs or of JUCE, and neither starts nor waits for the message thread. The audio
+  callbacks are not in a window file.
 
 Usage
 -----
@@ -85,6 +89,21 @@ UI_CALL = re.compile(
     r"\b(?:repaint|triggerAsyncUpdate|startTimer(?:Hz)?|callAsync|MessageManager|"
     r"sendChangeMessage)\b"
 )
+# The files the window is made of, by stem. A new one is added here on purpose.
+WINDOW_FILES = {"PluginEditor", "ParameterBinding"}
+GUI_HEADER = re.compile(
+    r"^juce_(?:gui_\w+|audio_utils|opengl|animation|graphics)(?:/|\.h|$)|^JuceHeader\.h$"
+)
+# AudioProcessorEditor stays allowed: createEditor() returns a pointer to one.
+WINDOW_NAME = re.compile(
+    r"\bKicksMachineEditor\b|\bParameterBinding\b|\busing\s+namespace\s+juce\b"
+    r"|\bjuce\s*::\s*(?:\w*Component|Label|Slider|ComboBox|\w*Button|PopupMenu|TextEditor|Viewport"
+    r"|ListBox|TreeView|LookAndFeel\w*|Desktop|Displays?|\w*Window|\w*Browser|FileChooser|SplashScreen"
+    r"|Font\w*|Typeface\w*|Graphics\w*|Image\w*|Drawable\w*|Path|Timer|VBlankAttachment|MouseCursor"
+    r"|MouseEvent|ModalComponentManager|GenericAudioProcessorEditor|MessageManagerLock|WaitableEvent)\b"
+    r"|\bnew\s+(?:\w+\s*::\s*)*\w*Editor\b"
+    r"|\bMessageManager\s*::\s*(?:getInstance|callSync|Lock)\b|\bcallFunctionOnMessageThread\b"
+)
 LISTENS = re.compile(
     r"\b\w*ParameterAttachment\b|\b(?:Slider|ComboBox|Button)Attachment\b"
     r"|\b(?:AudioProcessorParameter|AudioProcessorValueTreeState)\s*::\s*Listener\b"
@@ -135,6 +154,32 @@ def glue_files(root: Path) -> list[Path]:
     if not directory.is_dir():
         return []
     return sorted(p for p in directory.rglob("*") if p.suffix in SUFFIXES)
+
+
+def window_reached(root: Path, start: Path) -> list[str]:
+    """How ``start`` gets at the window: chains of quoted includes, read inside plugin/Source."""
+    source = root / "plugin" / "Source"
+    found: list[str] = []
+    seen = {start.resolve()}
+    waiting = [(start, start.name)]
+    while waiting:
+        path, chain = waiting.pop()
+        text = code_only(
+            path.read_text(encoding="utf-8", errors="replace"), keep_strings=True
+        )
+        for match in INCLUDE.finditer(text):
+            header = match.group(1).replace("\\", "/")
+            step = f"{chain} > {header}"
+            target = next(
+                (p for p in (path.parent / header, source / header) if p.is_file()),
+                None,
+            )
+            if GUI_HEADER.search(header) or Path(header).stem in WINDOW_FILES:
+                found.append(step)
+            elif target is not None and target.resolve() not in seen:
+                seen.add(target.resolve())
+                waiting.append((target, step))
+    return found
 
 
 def check(root: Path) -> list[str]:
@@ -189,6 +234,20 @@ def check(root: Path) -> list[str]:
             report(match.start(), "names juce::dsp")
         for match in PROCESS_FLOAT.finditer(code):
             report(match.start(), "declares a process(float* function")
+
+        if path.stem in WINDOW_FILES:
+            for start, _, _ in function_bodies(code, AUDIO_CALLBACK):
+                report(start, "an audio callback in a file of the window")
+        else:
+            violations.extend(
+                f"{where}: knows the window ({chain})"
+                for chain in window_reached(root, path)
+            )
+            for match in WINDOW_NAME.finditer(code):
+                report(
+                    match.start(),
+                    f"names the window or the message thread ({' '.join(match.group(0).split())})",
+                )
 
         past_loader += [
             f"{where}:{line_of(code, match.start())}: goes past the PresetLoader "
