@@ -1,5 +1,6 @@
 #include "dsp/StereoWidth.h"
 
+#include "dsp/StereoWidthKernels.h"
 #include "dsp/TruePeak.h"
 
 #include <algorithm>
@@ -58,7 +59,7 @@ void slidingSum(float* in, float* out, std::size_t n, std::size_t width) noexcep
 
 } // namespace
 
-void StereoWidth::prepare(double sampleRate, int lookahead, float ceiling) noexcept {
+void StereoWidth::prepare(double sampleRate, int lookahead, float ceiling, simd::Path wanted) noexcept {
     fs_ = sampleRate;
     look_ = static_cast<std::size_t>(std::clamp(lookahead, kMinLookahead, kMaxLookahead));
     average_ = look_ - (kSupport - 1);
@@ -66,7 +67,18 @@ void StereoWidth::prepare(double sampleRate, int lookahead, float ceiling) noexc
     flushed_ = look_ + hold_ + average_ + kSupport;
     quietNeeded_ = static_cast<std::size_t>(kQuietSeconds * fs_);
     ceiling_ = ceiling * static_cast<float>(std::pow(10.0, -kMarginDb / 20.0));
-    path_ = simd::resolve(simd::Path::Avx2);
+    path_ = simd::resolve(wanted);
+    // Of the three interpolators the largest sum of tap magnitudes, read from an impulse, a little up for rounding.
+    reach_ = 1.0f;
+    for (int phase = 1; phase < 4; ++phase) {
+        std::array<float, 2 * kSupport + 1> in{};
+        std::array<float, kSupport + 1> out{};
+        in[kSupport] = 1.0f;
+        truepeak::steeringPhase(in.data(), out.size(), phase, out.data(), path_);
+        float sum = 0.0f;
+        for (const float v : out) sum += std::abs(v);
+        reach_ = std::max(reach_, 1.0001f * sum);
+    }
     for (std::size_t i = 0; i < kAllpasses; ++i) {
         const double w = 2.0 * std::numbers::pi * kAllpassHz[i] / fs_;
         const double alpha = std::sin(w) / (2.0 * kAllpassQ);
@@ -225,6 +237,72 @@ void StereoWidth::makeSide(const float* x, float* s, std::size_t k, bool fading)
     hp_ = hp;
 }
 
+void StereoWidth::makeSideAvx2(const float* x, float* s, std::size_t k, bool fading) noexcept KM_REALTIME {
+    width::Filters f{};
+    std::copy_n(ic1_.data(), kSections, f.ic1);
+    std::copy_n(ic2_.data(), kSections, f.ic2);
+    for (std::size_t a = 0; a < kAllpasses; ++a) {
+        f.apBand[a] = apCoef_[a][0];
+        f.apEnd[a] = apCoef_[a][1];
+        f.z1[a] = z1_[a];
+        f.z2[a] = z2_[a];
+    }
+    f.hp = hp_;
+    std::array<double, kChunk> gain, corner, edge, out;
+    const bool moving = fading && from_.edge != to_.edge;
+    if (fading) {
+        const double len = static_cast<double>(fadeLen_);
+        for (std::size_t i = 0; i < k; ++i) {
+            const double t = static_cast<double>(static_cast<int>(fadePos_ + i + 1)) / len;
+            gain[i] = from_.gain + (to_.gain - from_.gain) * t;
+            corner[i] = from_.corner + (to_.corner - from_.corner) * t;
+            edge[i] = from_.edge + (to_.edge - from_.edge) * t;
+        }
+        fadePos_ += k;
+        now_.gain = gain[k - 1];
+        now_.corner = corner[k - 1];
+        if (moving) {
+            now_.edge = edge[k - 1];
+            for (std::size_t q = 0; q < kSections; ++q) {
+                f.freq[q] = kElliptic[q].freq;
+                f.damping[q] = kElliptic[q].damping;
+                f.notch[q] = kElliptic[q].notch - 1.0;
+            }
+        }
+    } else {
+        std::fill_n(gain.begin(), k, now_.gain);
+        std::fill_n(corner.begin(), k, now_.corner);
+    }
+    if (!moving)
+        for (std::size_t q = 0; q < kSections; ++q) {
+            const Section& c = sec_[q];
+            f.coef[0][q] = c.outIn;
+            f.coef[1][q] = c.outBand;
+            f.coef[2][q] = c.outLow;
+            f.coef[3][q] = c.keep;
+            f.coef[4][q] = c.band;
+            f.coef[5][q] = c.low;
+        }
+    width::filtersAvx2(f, x, corner.data(), moving ? edge.data() : nullptr, out.data(), k);
+    if (moving) setEdge(now_.edge);
+
+    for (std::size_t i = 0; i < k; ++i) out[i] *= kEllipticGain;
+    for (std::size_t i = 0; i < k; ++i) s[i] = static_cast<float>(out[i] * gain[i]);
+    // Both counts are over the newest samples in a row, so they are read from the end.
+    std::size_t quiet = 0, zeroRun = 0;
+    while (quiet < k && x[k - 1 - quiet] == 0.0f && std::abs(out[k - 1 - quiet]) < kInaudible) ++quiet;
+    while (zeroRun < k && x[k - 1 - zeroRun] == 0.0f && s[k - 1 - zeroRun] == 0.0f) ++zeroRun;
+    quiet_ = quiet < k ? quiet : quiet_ + k;
+    zeroRun_ = zeroRun < k ? zeroRun : std::min(zeroRun_ + k, flushed_);
+    for (std::size_t a = 0; a < kAllpasses; ++a) {
+        z1_[a] = f.z1[a];
+        z2_[a] = f.z2[a];
+    }
+    hp_ = f.hp;
+    std::copy_n(f.ic1, kSections, ic1_.data());
+    std::copy_n(f.ic2, kSections, ic2_.data());
+}
+
 bool StereoWidth::sideFactor(std::size_t k) noexcept KM_REALTIME {
     // Point i of the chunk lies between the inputs 10 and 9 samples back; mid and side are read together,
     // |mid| + |side| is the larger of |left| and |right| there.
@@ -233,7 +311,17 @@ bool StereoWidth::sideFactor(std::size_t k) noexcept KM_REALTIME {
     const float* const x = x_.data();
     const float* const s = s_.data() + look_ - kSupport;
     for (std::size_t i = 0; i < k; ++i) need[i] = 0.0f;
-    for (int phase = 0; phase < 4; ++phase) {
+    // Where no point between the samples can pass the ceiling there is nothing to look for.
+    std::array<float, 4> mids{}, sides{};
+    for (std::size_t i = 0; i < k + kSupport; i += 4)
+        for (std::size_t l = 0; l < 4; ++l) {
+            const std::size_t at = std::min(i + l, k + kSupport - 1);
+            const float m = std::abs(x[at]), d = std::abs(s[at]);
+            mids[l] = mids[l] < m ? m : mids[l];
+            sides[l] = sides[l] < d ? d : sides[l];
+        }
+    const float most = reach_ * (std::max({mids[0], mids[1], mids[2], mids[3]}) + std::max({sides[0], sides[1], sides[2], sides[3]}));
+    for (int phase = 0; phase < 4 && most > ceiling_; ++phase) {
         const float* m = x + 10;
         const float* d = s + 10;
         if (phase > 0) {
@@ -298,7 +386,9 @@ void StereoWidth::processChunk(const float* early, const float* mid, float* left
         const bool fading = fadeLen_ > 0;
         if (fading) m = std::min(m, fadeLen_ - fadePos_);
         if (running_) {
-            makeSide(x + pos, s + pos, m, fading);
+            const bool rests = quiet_ + m >= quietNeeded_; // the filters may be emptied inside
+            if (path_ == simd::Path::Avx2 && m >= width::kMinRun && !rests) makeSideAvx2(x + pos, s + pos, m, fading);
+            else makeSide(x + pos, s + pos, m, fading);
         } else {
             std::fill_n(s + pos, m, 0.0f);
             zeroRun_ = std::min(zeroRun_ + m, flushed_);
@@ -342,5 +432,11 @@ void StereoWidth::process(const float* early, const float* mid, float* left, flo
         pos += k;
     }
 }
+
+#if !KM_SIMD_AVX2_DISPATCH
+// Never called (simd::resolve() does not give Avx2); defined so the call links.
+void width::filtersAvx2(Filters&, const float*, const double*, const double*, double*, std::size_t) noexcept KM_REALTIME {}
+bool width::avx2UnitHasAvx2() noexcept { return false; }
+#endif
 
 } // namespace km::dsp

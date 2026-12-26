@@ -14,9 +14,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <limits>
 #include <memory>
+#include <limits>
 #include <numbers>
+#include <random>
 #include <vector>
 
 using namespace km::test;
@@ -48,9 +49,9 @@ struct Stereo {
 
 /// x through the stage as the engine runs it: early = x, mid = x kLook samples later.
 Stereo run(const std::vector<float>& x, double sr, const Settings& s, const std::vector<std::size_t>& cut = {256},
-           const std::vector<Change>& changes = {}) {
+           const std::vector<Change>& changes = {}, km::dsp::simd::Path path = km::dsp::simd::Path::Avx2) {
     const auto stage = std::make_unique<StereoWidth>();
-    stage->prepare(sr, kLook, kCeiling);
+    stage->prepare(sr, kLook, kCeiling, path);
     stage->begin(s);
     Stereo o;
     const std::size_t n = x.size();
@@ -260,6 +261,40 @@ TEST_CASE("width: the side is turned down smoothly", "[p3-dsp-019][width]") {
     CHECK(reduced > 10);
     CHECK(away <= 1e-5f);
     CHECK(steepest <= 1.0f / 20.0f);
+}
+
+TEST_CASE("width: every path gives the same bits", "[p3-dsp-019][width][simd]") {
+    // AVX2 runs the filters side by side and skips the peaks where none can be (D-625). Loud, quiet and silent stretches, settings
+    // that move with and without the edge, and pieces shorter than the filters are deep.
+    using km::dsp::simd::Path;
+    INFO("AVX2 " << km::dsp::simd::isAvailable(Path::Avx2));
+    std::mt19937 rng(625);
+    const auto draw = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
+    const auto setting = [&] { return Settings{static_cast<float>(draw(0.8, 2.0)), static_cast<float>(draw(500, 16000)), static_cast<float>(draw(20, 500))}; };
+    for (const double sr : kRates)
+        for (int story = 0; story < 6; ++story) {
+            CAPTURE(sr, story);
+            auto x = clippedKick(sr, 0.4, story == 5 ? 0.3f : 8.0f);
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                x[i] += 0.02f * static_cast<float>(draw(-1, 1));
+                if (story == 4) x[i] *= 1e-6f;
+                if (i > x.size() / 2 && i < x.size() / 2 + static_cast<std::size_t>(0.1 * sr)) x[i] = 0.0f;
+            }
+            if (story == 3) x[5000] = std::numeric_limits<float>::infinity();
+            std::vector<Change> changes;
+            for (std::size_t at = 500; at < x.size() - 1000; at += static_cast<std::size_t>(draw(200, 4000))) {
+                Settings to = setting();
+                if (!changes.empty() && changes.size() % 3 == 0) to.bypassHz = changes.back().to.bypassHz; // the edge stands
+                changes.push_back({at, to, static_cast<std::size_t>(draw(0, 100)), static_cast<std::size_t>(draw(1, 600))});
+            }
+            const Settings s = setting();
+            const std::vector<std::size_t> cut{128, 1, 4, 5, 6, 7, 133, 480, 3};
+            const auto plain = run(x, sr, s, cut, changes, Path::Baseline), fast = run(x, sr, s, cut, changes);
+            CHECK(plain.left != plain.right);
+            CHECK(fast.left == plain.left);
+            CHECK(fast.right == plain.right);
+            CHECK(fast.factor == plain.factor);
+        }
 }
 
 TEST_CASE("width: any cut of the stream gives the same bits", "[p3-dsp-019][width]") {

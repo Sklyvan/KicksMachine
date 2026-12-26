@@ -3317,3 +3317,18 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Tests that judge a clock run alone** (`RUN_SERIAL`): all with `[timing]` and `[perf]` as before, 17 more by name in `tests/CMakeLists.txt`, and `plugin_probe`. Tests that only give up after a long wait run beside others. `tests/scripts/test_serial_tests.py` fails for a renamed case and for a new one that reads a clock and is not in the list.
 - **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
 - **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
+
+## D-625 The width stage is cheaper with the same bits
+- **Where the time went** (median block of a loud kick, 7,200 cycles): the nine filter sections 55 percent, the 4x peak detection 33.
+- **Filters:** on AVX2 the sections run side by side, each lane on a neighbouring sample (`StereoWidthAvx2.cpp`). Every sample still sees the same operations in the same order. A moving edge is computed the same way, four at once. Short pieces and the last 20 ms before silence take the scalar loop.
+- **Detection:** `phaseAvx2` keeps its sums in registers and reads the samples once instead of twenty times. The peak limiter uses it too and gains about 10 percent. Where no point between samples can reach the ceiling the search is left out.
+- **Bits:** equal over 300 random stories against the old code, and a test compares both paths. Without AVX2 (arm64, old CPUs) only the last point helps.
+- **Before and after,** us per 128 samples at 48 kHz, one cloud VM, interleaved runs, median of five:
+
+| | mean | p99 |
+|---|---|---|
+| stage alone, width 2 | 4.6, now 3.1 | 8.3, now 4.8 |
+| the same, settings moving | 5.0, now 3.0 | 10.2, now 5.5 |
+| stored kick, width 2 | 7.2, now 4.3 | 16.3, now 7.3 |
+
+- **The p99 there is mostly the VM.** With the best of 400 passes for each block, the p99 over the blocks is 4.1, now 2.9 us; with one change of settings its worst block 6.3, now 3.4. Under the budget of 4, but the reference machine has the last word.

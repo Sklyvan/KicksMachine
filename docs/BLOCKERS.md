@@ -8,15 +8,13 @@ Only with `widener.enabled` on. No preset has it on.
 - **Known limit, nothing to change (lead session):** left and right stay under -0.1 dBTP on the 4x meter of the project. A 16x meter read up to +0.26 dBTP on one random roll at 48 kHz (evaluator), with the mono kick at -0.15.
 - **Cost:** all figures from a loaded shared cloud VM (2.1 GHz Xeon), 128 samples at 48 kHz. Owed: p99 on the reference machine, `km_bench --benchmark_filter="StereoWidth|EngineCachedBlock"`.
 
-| | median | p99 | budget (p99) |
-|---|---|---|---|
-| stage alone, width 2 | 4.3 us | 7.0 us | 4 us |
-| stage alone, settings moving every 375 ms | 4.3 us | 7.8 us | 4 us |
-| stored kick, one channel | 2.4 us | 3.4 us | 8 us |
-| stored kick, width 2 | 6.2 us | 9.9 us | 8 us |
+| | mean | p99 | best of 400 passes, p99 over the blocks | budget (p99) |
+|---|---|---|---|---|
+| stage alone, width 2 | 3.1 us | 4.8 us | 2.9 us | 4 us |
+| stage alone, settings moving | 3.0 us | 5.5 us | 3.2 us | 4 us |
+| stored kick, width 2 | 4.3 us | 7.3 us | not read | 8 us |
 
-  The reviewer read 9.8 us as the median of the last row on the same machine under more load, and no difference between one channel and two with the width off.
-- If it is over on the reference machine: compute the side's detection only where |mid| + |side| comes near the ceiling.
+  After D-625, which took a third off. The third column leaves the noise of the VM out, so the budget is probably met with AVX2. Without AVX2 the filters cost what they did (4.6 us mean).
 
 ## OPEN P1-DSP-020 cost (true-peak limiter against the 0.2% budget)
 Linked stereo, 128 samples at 48 kHz, against a budget of 5333 ns (0.2% of one core). History: CI GCC 7551 ns (6669c7d), 5857 ns median (f023004). Both float kernels now run on the AVX2 dispatch path (D-252).
