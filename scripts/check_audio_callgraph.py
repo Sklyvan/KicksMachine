@@ -2,7 +2,8 @@
 """Nothing the audio callbacks can reach touches the window, the message thread or a lock (P5-PLG-009, D-566).
 
 The call graph is read from the sources: the bodies of ``processBlock``, ``processBlockBypassed`` and
-``reset`` under ``plugin/Source/plugin/`` and, to a fixed point, every function and macro they name, there
+``reset`` and of the two functions JUCE's wrapper calls around them (``HostPointReader.cpp``) under
+``plugin/Source/plugin/`` and, to a fixed point, every function and macro they name, there
 and under ``plugin/Source/engine/`` and ``dsp/``. A name stands for every function that has it, and a type for
 its constructors and destructor; operators are always followed. So the graph is too large rather than too
 small; only ``x.load()`` and ``x.load(std::memory_order...)`` are known to be an atomic's. In the engine, where
@@ -41,7 +42,15 @@ SOURCES = Path("plugin") / "Source"
 GLUE = "plugin"  # and every folder that is not named below
 ENGINE = "engine"  # and dsp/, which follows the same rules
 SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
-ROOTS = ("processBlock", "playLive", "processBlockBypassed", "reset")
+ROOTS = (
+    "processBlock",
+    "playLive",
+    "processBlockBypassed",
+    "reset",
+    # Called by the build's copy of JUCE's VST3 wrapper (P5-PAR-002, D-650).
+    "beginHostPoints",
+    "endHostPoints",
+)
 
 COMMENT_OR_LITERAL = re.compile(
     r"""//[^\n]*|/\*.*?\*/|R"([^()\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-z])'(?:\\.|[^'\\\n])+'""",

@@ -72,6 +72,9 @@ KicksMachineProcessor::KicksMachineProcessor()
         hostParameters_[parameterCount_] = parameters_.getParameter(juce::String(p.id));
         cached_[parameterCount_++] = parameters_.getRawParameterValue(juce::String(p.id));
     }
+    slotOf_.fill(slotOf_.size());
+    for (std::size_t i = 0; i < parameterCount_; ++i)
+        slotOf_[static_cast<std::size_t>(hostParameters_[i]->getParameterIndex())] = i;
 }
 
 bool KicksMachineProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -94,7 +97,7 @@ void KicksMachineProcessor::playLive(juce::AudioBuffer<float>& buffer, const juc
     if (buffer.getNumChannels() == 0) return;
     const Input in = readInput(midi);
     loader_.processBlock(outputOf(buffer), static_cast<std::size_t>(buffer.getNumSamples()), values_.data(),
-                         in.bpm, events_.data(), in.events);
+                         in.bpm, events_.data(), in.events, &points_);
     copyToAllChannels(buffer);
 }
 
@@ -102,7 +105,7 @@ void KicksMachineProcessor::playOffline(juce::AudioBuffer<float>& buffer, const 
     if (buffer.getNumChannels() == 0) return;
     const Input in = readInput(midi);
     loader_.processBlockOffline(outputOf(buffer), static_cast<std::size_t>(buffer.getNumSamples()),
-                                values_.data(), in.bpm, events_.data(), in.events);
+                                values_.data(), in.bpm, events_.data(), in.events, &points_);
     copyToAllChannels(buffer);
 }
 
@@ -114,6 +117,7 @@ KicksMachineProcessor::Input KicksMachineProcessor::readInput(const juce::MidiBu
 
     loader_.beginBlock(); // after the host was asked, before the values are read; the loader's block call ends it
     for (std::size_t i = 0; i < parameterCount_; ++i) values_[i] = cached_[i]->load(std::memory_order_relaxed);
+    points_.setLast(values_.data());
 
     for (const auto meta : midi) {
         const bool noteOn = meta.numBytes == 3 && (meta.data[0] & 0xF0) == 0x90;
@@ -121,6 +125,12 @@ KicksMachineProcessor::Input KicksMachineProcessor::readInput(const juce::MidiBu
         events_[in.events++] = {meta.samplePosition, meta.data[0], meta.data[1], meta.data[2]};
     }
     return in;
+}
+
+void KicksMachineProcessor::addHostPoints(const juce::AudioProcessorParameter& parameter,
+                                          const km::engine::PointQueue& queue) noexcept KM_REALTIME {
+    const auto index = static_cast<std::size_t>(parameter.getParameterIndex()); // -1 is out of range too
+    if (index < slotOf_.size()) points_.addQueue(slotOf_[index], parameter.getValue(), queue);
 }
 
 void KicksMachineProcessor::copyToAllChannels(juce::AudioBuffer<float>& buffer) KM_REALTIME {
