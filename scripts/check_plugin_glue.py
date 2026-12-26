@@ -47,6 +47,7 @@ ENGINE_ALLOWED = {
     "InstanceRenderThread.h",
     "RenderPool.h",
     "HostParams.h",
+    "HostPoints.h",
     "ParamRegistry.h",
     "Preset.h",
     "Session.h",

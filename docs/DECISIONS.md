@@ -2572,6 +2572,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
   - On ARM the order of the block counter and the relaxed reads of the parameters is not guaranteed by the letter of the C++ memory model. The window is nanoseconds, against microseconds between the last write of a load and the next load.
 - **Keep:** no early return between `beginBlock()` and `processBlock()` in the glue. The counter would stay odd and every later load be refused after a second.
 - **Also fixed before the review:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
+- **Update (P5-PAR-002):** note-ons that find no room next to a load are counted now, in `droppedNoteOns()`; so are those in a block with automation points and those over the 512 the glue passes on.
 
 ## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
 - **Decision:** `setStateInformation()` sets the host parameters only, as before. The preset that is loaded stays, with its internal parameters and macros.
@@ -3396,7 +3397,20 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **New readings:** cost per wake of the pool with one and with twenty instances and of the sleeper, wakes per second of both, attempts that could be compared.
 - **Planted (Linux):** 12 us more per poll fails in both modes. A wait of 12 ms, and one of 25 ms from the 80th wait on, fail now and passed before.
 - **To watch on macOS:** pool and sleeper have to wake equally often within 10 percent. Two readings of the pool in that job were 157 and 166 polls, so there is not much room; `pool_idle_compared` shows it.
-- **Not shown yet:** a macOS run with the new sleeper.
+- **Shown on macOS (main at 77e0910c, read by the lead session):** `pool_idle_added` 0.0292 against 0.05, wake 30.96 us against 27.97 for the sleeper, 83.2 wakes per second against 81.6. It needed 4 of the 5 attempts, which is close. If a run there ever fails for lack of a comparable attempt, look at how the attempts are paired, not at the limit.
+
+## D-650 The host's automation points come through a changed copy of JUCE's VST3 wrapper (P5-PAR-002)
+- **What was wrong:** a note played the last value its parameters get in the block. In a block of 128 with a change at sample 77, a note at sample 0 had the new value already; in blocks of 64 it had the old one. JUCE passes on the last point of each queue only and drops its sample.
+- **Decision:** every note plays the values of its own sample. The build makes a copy of `juce_audio_plugin_client_VST3.cpp` with one include and one object more, as D-522 does for the network code; configure fails when JUCE moves the place. `engine/HostPoints` works out the values, `PresetLoader` makes one engine call per sample with a note. `KickEngine` and `KickVoice` are unchanged.
+- **Between points:** straight lines, as the VST3 header says. Parameters with steps hold until the point.
+- **Not taken:** the layer through `VST3ClientExtensions::queryIAudioProcessor`. It works, but JUCE asserts on every load in Debug.
+- **Cost (Linux VM, engine alone, block of 128):** one note with one moving parameter 97 us against 91 without, all 209 moving 101. 19 notes in one block, which is no music: 274 us without points, 400 with one parameter, 564 with 209 parameters of four points each; the block lasts 2667 us. All 209 moving without a note: 4 us.
+- **Revert:** remove `km_juce_with_host_points()` from `cmake/Dependencies.cmake`; every block then has one value again.
+
+## D-651 "Within 1 sample" for a kick that already sounds (P5-PAR-002)
+- **Decision:** the change begins at its sample, within 1 sample, and is complete after a ramp of 4/3 ms (64 samples at 48 kHz). Only points of the host do this, and only `master.gain`, the widener's three values and `monoBelow.freq`.
+- **Why:** complete after one sample and "max sample step below 0.02 at -6 dBFS" (P5-PAR-003) exclude each other for any jump over 0.35 dB.
+- **State:** decided, not built yet.
 
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.

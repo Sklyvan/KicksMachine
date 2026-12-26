@@ -5,12 +5,14 @@
 
 #include "engine/Favourites.h"
 #include "engine/HostParams.h"
+#include "engine/HostPoints.h"
 #include "engine/KickEngine.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
 #include "engine/RenderPool.h"
 #include "engine/Session.h"
 #include "engine/SessionController.h"
+#include "plugin/HostPointReader.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -22,7 +24,9 @@
 #include <optional>
 #include <string_view>
 
-class KicksMachineProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater {
+class KicksMachineProcessor final : public juce::AudioProcessor,
+                                    public km::plugin::HostPointReceiver,
+                                    private juce::AsyncUpdater {
 public:
     KicksMachineProcessor();
     ~KicksMachineProcessor() override { cancelPendingUpdate(); }
@@ -67,6 +71,9 @@ public:
 
     /// The host values as the next block reads them, plain, in hostParams() order. Any thread.
     void readHostParameters(float* values) const noexcept;
+
+    void addHostPoints(const juce::AudioProcessorParameter& parameter, const km::engine::PointQueue& queue) noexcept KM_REALTIME override;
+    void clearHostPoints() noexcept KM_REALTIME override { points_.clear(); }
 
     // Message thread only from here on.
 
@@ -118,7 +125,9 @@ private:
     std::array<juce::RangedAudioParameter*, km::engine::kMaxAutomatable> hostParameters_{}; ///< in hostParams() order
     std::array<std::atomic<float>*, km::engine::kMaxAutomatable> cached_{}; ///< in hostParams() order
     std::size_t parameterCount_ = 0;
+    std::array<std::size_t, km::engine::kMaxAutomatable> slotOf_{}; ///< by JUCE's parameter index
     std::array<float, km::engine::kMaxAutomatable> values_{};
+    km::engine::HostPoints points_;
     std::array<km::engine::MidiEvent, kMaxEvents> events_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(KicksMachineProcessor)
