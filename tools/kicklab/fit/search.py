@@ -8,8 +8,8 @@ A start preset is near its goal, so it skips the race: first its levels and lane
 filters, then everything, all with a small spread (D-620). It always reaches the finals.
 
 Level lanes come in after the polish, from no effect and with a small step. The race cannot see what they
-would give, so one construction that can take them is always polished as well: the pinned one, or without
-it the best in the race.
+would give, so the best construction that can take them is polished as well, wherever it ended, also
+beside a pinned one.
 
 Live DC is a gate (D-587). The loss hears one note of the stored render, where the renderer has removed the
 DC, so each finalist is also read live over the notes it is played at. One over the limit is repaired: the
@@ -60,7 +60,7 @@ class Budget:
     polish: int = 8000  # per finalist
     swap: int = 600  # per promising swap, 0 for none
     finalists: int = 2  # with the pinned ones, but at least one that is not pinned
-    warm: int = 30000  # for a start preset, in place of race, polish and lanes; about a whole cold start
+    warm: int = 60000  # for a start preset, in place of race, polish and lanes; as long as a cold start
     lanes: int = 3000  # per finalist that can take level lanes
     repair: int = 5000  # per round, for a kick over the live DC limit; each costs a few live renders more
 
@@ -296,8 +296,12 @@ def fit(
     pinned = [s for s in states if s.construction.pinned]
     others = [s for s in ranked if not s.construction.pinned]
     finalists = pinned + others[: max(1, budget.finalists - len(pinned))]
-    if add_lanes and budget.lanes > 0 and not any(s.construction.lane_targets for s in finalists):
-        finalists += [s for s in ranked if s.construction.lane_targets][:1]
+    if (
+        add_lanes
+        and budget.lanes > 0
+        and not any(s.construction.lane_targets for s in finalists if not s.construction.pinned)
+    ):
+        finalists += [s for s in others if s.construction.lane_targets][:1]
     polished, lanes, dc, attack = {}, {}, {}, {}
 
     def settle(state: _State, rivals: list[_State], first_round: bool = False) -> None:

@@ -225,6 +225,22 @@ def test_the_hollow_opens_only_when_the_lanes_of_both_crunches_go_down() -> None
     assert max(up - first, up - second) < 0.5 * (up - both)
 
 
+@pytest.mark.parametrize("name", ["zaag_02", "zaag_03"])
+def test_headroom_keeps_the_sound_and_lets_the_hollow_go_deeper(name: str) -> None:
+    schema = space.index_schema(engine.read_schema())
+    doc = json.loads((REPO_ROOT / "plugin" / "presets" / f"{name}.json").read_text(encoding="utf-8"))
+    c = constructions.from_preset(doc, schema)
+    more = constructions.add_headroom(c, schema)
+    down = {f"lane{n}.p{k}.value": 1.0 for n in (1, 2, 3) for k in range(1, 6)}
+    down.update({f"lane{n}.depth": -1.0 for n in (1, 2, 3)})
+    with engine.Engine(note=29) as eng:
+        plain, roomy, low, lower = eng.render(
+            [c.values({}), more.values({}), c.values(down), more.values(down)]
+        )
+    assert ReferenceLoss(plain)(roomy) < 0.1
+    assert _level_above_1k(low, 0.12, 0.3) - _level_above_1k(lower, 0.12, 0.3) > 4
+
+
 def test_the_second_crunch_follows_the_key() -> None:
     crunch = next(c for c in constructions.build_all() if c.name == "zaag_two_crunches").values({})
     crunch.update({f"{x}.enabled": False for x in ("punch", "tail", "rumble", "tok", "noise")})

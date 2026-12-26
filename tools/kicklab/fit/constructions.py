@@ -395,6 +395,33 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
     return out
 
 
+HEADROOM_TO = 11.0  # dB, where the output gain of a shaper with a lane starts
+
+
+def add_headroom(c: Construction, schema: dict[str, dict]) -> Construction:
+    """The construction with room below its lanes, where equalisers are free for it (D-620).
+
+    An output gain ends at -24 dB, so a layer whose gain is near 0 dB cannot fall further than that. The gain
+    is raised, and a shelf from 20 Hz up behind the shaper takes the same off again: the sound stays, and the
+    lane can fall by as much more.
+    """
+    fixed, params = dict(c.fixed), {p.key: p for p in c.params}
+    shapers = {schema[f"{s}.outGain"]["id"]: s for s in SHAPERS}
+    unused = [f"eq{i:02d}" for i in range(1, 21) if not fixed.get(f"eq{i:02d}.enabled")]
+    for lane in (f"lane{n}" for n in range(1, 9)):
+        shaper = shapers.pop(fixed.get(f"{lane}.target"), None) if f"{lane}.depth" in params else None
+        gain = params.get(f"{shaper}.outGain")
+        if gain is None or not unused or gain.start >= HEADROOM_TO:
+            continue
+        added, eq = min(HEADROOM_TO - gain.start, 24.0), unused.pop(0)
+        params[gain.key] = replace(gain, start=gain.start + added)
+        fixed.update({f"{eq}.enabled": True, f"{eq}.type": "highShelf", f"{eq}.freq": 20.0, f"{eq}.q": 0.7})
+        fixed.update({f"{eq}.{k}": fixed[f"{shaper}.{k}"] for k in ("route", "position")})
+        fixed.pop(f"{eq}.gain", None)
+        params[f"{eq}.gain"] = Param(f"{eq}.gain", -24.0, 24.0, -added, "level")
+    return replace(c, fixed=fixed, params=list(params.values()))
+
+
 def _range(lo: float, hi: float, value: float) -> tuple[float, float]:
     return min(lo, value), max(hi, value)
 

@@ -187,6 +187,7 @@ def fit_signal(
         ]
     if start_preset is not None:
         warm = constructions.from_preset(start_preset, schema)
+        warm = constructions.add_headroom(warm, schema)
         built.append(_in_tune(warm, cents, loss, note, bpm))
     built = [constructions.track_punch(c, note) for c in built]
     if only:

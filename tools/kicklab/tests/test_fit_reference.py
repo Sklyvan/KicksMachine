@@ -915,6 +915,37 @@ def test_a_pinned_construction_reaches_the_finals_beside_the_best_other() -> Non
     assert [c.name for c in constructions.build_all() if c.pinned] == ["zaag_two_crunches"]
 
 
+def test_the_best_other_construction_with_lanes_is_polished_beside_a_pinned_one() -> None:
+    def one(name: str, start: float, **more) -> constructions.Construction:
+        free = [space.Param("e", 0, 1, 0.5, "body")]
+        return constructions.Construction(name, {"at": start}, free, **more)
+
+    laned = {"lane_targets": ("shpA",)}
+    built = [one("plain", 1.0), one("saw", 2.0, **laned), one("square", 3.0, **laned)]
+    built.append(one("pinned", 9.0, pinned=True, **laned))
+    budget = replace(SWAP_BUDGET, swap=0)
+    fit = search.fit(_rule(lambda v: v["at"]), built, budget=budget, add_lanes=lambda c: c)
+    assert set(fit.polished) == {"plain", "saw", "pinned"}
+
+
+def test_headroom_takes_free_equalisers_and_only_for_lanes(schema) -> None:
+    for path in PRESETS:
+        c = constructions.from_preset(json.loads(path.read_text(encoding="utf-8")), schema)
+        more = constructions.add_headroom(c, schema)
+        before, after = c.values({}), more.values({})
+        added = [k for k in schema if k.endswith(".enabled") and after[k] and not before[k]]
+        lanes = sum(p.key.endswith(".depth") and p.key.startswith("lane") for p in c.params)
+        assert len(added) == lanes, path.stem
+        if not lanes:
+            assert before == after
+        for key, value in after.items():
+            space.check_value(schema, key, value)
+        shelves = sum(after[k.replace("enabled", "gain")] for k in added)
+        raised = sum(after[f"{s}.outGain"] - before[f"{s}.outGain"] for s in constructions.SHAPERS)
+        assert raised == pytest.approx(-shelves)
+        assert (raised > 0) == (lanes > 0)
+
+
 def test_the_price_of_the_dc_gate_is_said_when_both_are_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
