@@ -315,6 +315,30 @@ void checkBundled(bool reference, int step) {
     }
 }
 
+/// Live voice and stored kick of these presets at 44.1, 88.2 and 192 kHz, the same bits for every host block.
+void checkBlocks(const std::vector<const test::CorpusEntry*>& presets) {
+    // test_block_independence.cpp asks this of every quality and corpus entry, at 48 kHz only.
+    const auto sameBits = [](const std::vector<float>& a, const std::vector<float>& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+    };
+    for (const auto* e : presets) {
+        const Use* use = useOf(e->name);
+        REQUIRE(use != nullptr);
+        const int note = use->notes.low + 4;
+        for (const double sr : {44100.0, 88200.0, 192000.0}) {
+            INFO(e->name << " at " << sr << " Hz");
+            const auto a = live(*e, note, sr), b = stored(*e, note, sr);
+            CHECK(test::peakAbs(a) > 0.1f);
+            CHECK(test::peakAbs(b) > 0.1f);
+            for (const std::size_t block : {std::size_t{1}, std::size_t{32}, std::size_t{509}, std::size_t{4096}}) {
+                INFO("blocks of " << block);
+                CHECK(sameBits(a, live(*e, note, sr, block)));
+                CHECK(sameBits(b, stored(*e, note, sr, block)));
+            }
+        }
+    }
+}
+
 } // namespace
 
 TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets", "[p1-eng-007][fast]") {
@@ -334,26 +358,13 @@ TEST_CASE("sample rate: every note the bundled presets are made for, stored", "[
 }
 
 TEST_CASE("sample rate: the host block does not change a bit at 44.1, 88.2 and 192 kHz", "[p1-eng-007][fast]") {
-    // test_block_independence.cpp asks this of every quality and corpus entry, at 48 kHz only.
-    const auto sameBits = [](const std::vector<float>& a, const std::vector<float>& b) {
-        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
-    };
-    for (const auto* e : bundled()) {
-        const Use* use = useOf(e->name);
-        REQUIRE(use != nullptr);
-        const int note = use->notes.low + 4;
-        for (const double sr : {44100.0, 88200.0, 192000.0}) {
-            INFO(e->name << " at " << sr << " Hz");
-            const auto a = live(*e, note, sr), b = stored(*e, note, sr);
-            CHECK(test::peakAbs(a) > 0.1f);
-            CHECK(test::peakAbs(b) > 0.1f);
-            for (const std::size_t block : {std::size_t{1}, std::size_t{32}, std::size_t{509}, std::size_t{4096}}) {
-                INFO("blocks of " << block);
-                CHECK(sameBits(a, live(*e, note, sr, block)));
-                CHECK(sameBits(b, stored(*e, note, sr, block)));
-            }
-        }
-    }
+    const auto* e = test::findEntry("zaag_02"); // noise, lanes, four groups, phaser and ring
+    REQUIRE(e != nullptr);
+    checkBlocks({e});
+}
+
+TEST_CASE("sample rate: the host block does not change a bit, every bundled preset", "[p1-eng-007][slow]") {
+    checkBlocks(bundled());
 }
 
 TEST_CASE("sample rate: plain tails keep their pitch and level", "[p1-eng-007][fast]") {
