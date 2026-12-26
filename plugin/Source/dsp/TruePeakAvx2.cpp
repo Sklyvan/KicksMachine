@@ -15,7 +15,24 @@ struct Avx2Tag {};
 } // namespace
 
 void phaseAvx2(const float* lin, std::size_t n, const float* taps, float* acc) noexcept KM_REALTIME {
-    kimpl::phase<Avx2Tag>(lin, n, taps, acc);
+    // Same sums in the same order as kimpl::phase, but 32 samples at a time with the sums held in registers (D-625).
+    std::size_t i = 0;
+    for (; i + 32 <= n; i += 32) {
+        __m256 a = _mm256_setzero_ps(), b = a, c = a, d = a;
+        for (std::size_t u = 1; u <= 20; ++u) {
+            const __m256 tap = _mm256_broadcast_ss(taps + u);
+            const float* src = lin + i + u;
+            a = _mm256_add_ps(a, _mm256_mul_ps(tap, _mm256_loadu_ps(src)));
+            b = _mm256_add_ps(b, _mm256_mul_ps(tap, _mm256_loadu_ps(src + 8)));
+            c = _mm256_add_ps(c, _mm256_mul_ps(tap, _mm256_loadu_ps(src + 16)));
+            d = _mm256_add_ps(d, _mm256_mul_ps(tap, _mm256_loadu_ps(src + 24)));
+        }
+        _mm256_storeu_ps(acc + i, a);
+        _mm256_storeu_ps(acc + i + 8, b);
+        _mm256_storeu_ps(acc + i + 16, c);
+        _mm256_storeu_ps(acc + i + 24, d);
+    }
+    if (i < n) kimpl::phase<Avx2Tag>(lin + i, n - i, taps, acc + i);
 }
 
 // kimpl::segment<_, 8> written out: the generic loops stayed scalar in this unit (measured 5x slower
