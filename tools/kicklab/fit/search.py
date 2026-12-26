@@ -4,6 +4,9 @@ Race: every construction gets a short search in stages (pitch and body, then dis
 click and noise). The best ones are polished with everything free. Then
 the distortion types and waveforms of the winner are swapped one at a time.
 
+A start preset is near its goal, so it skips the race: first its levels and lanes move, then drives and
+filters, then everything, all with a small spread (D-620). It always reaches the finals.
+
 Level lanes come in after the polish, from no effect and with a small step. The race cannot see what they
 would give, so the best construction that can take them is polished as well, wherever it ended.
 
@@ -42,6 +45,8 @@ DC_NOTES = 3  # worst notes each round adds to the penalty: they move, so earlie
 
 # group of parameters, focus of the loss, share of the race budget
 STAGES = (("body", "body", 0.35), ("dist", "all", 0.45), ("click", "attack", 0.2))
+# groups, spread and share of the warm budget; no groups: everything
+WARM_STAGES = ((("level",), 0.05, 0.25), (("dist",), 0.05, 0.25), ((), 0.03, 0.5))
 MAX_OCTAVE = 3  # of a layer, in the schema
 SWAPS_TRIED = 4  # most promising type swaps that get their own search
 
@@ -53,7 +58,8 @@ class Budget:
     race: int = 500  # per construction
     polish: int = 8000  # per finalist
     swap: int = 600  # per promising swap, 0 for none
-    finalists: int = 2
+    finalists: int = 2  # with the pinned ones, but at least one that is not pinned
+    warm: int = 30000  # for a start preset, in place of race, polish and lanes; about a whole cold start
     lanes: int = 3000  # per finalist that can take level lanes
     repair: int = 5000  # per round, for a kick over the live DC limit; each costs a few live renders more
 
@@ -275,6 +281,8 @@ def fit(
     ]
     race = {}
     for state in states:
+        if state.construction.warm:
+            continue
         best = (state.loss, dict(state.moved))
         for group, focus, share in STAGES:
             params = [p for p in state.construction.params if p.group == group]
@@ -283,8 +291,10 @@ def fit(
         state.loss, state.moved = best
         race[state.construction.name] = round(state.loss, 4)
 
-    ranked = sorted(states, key=lambda s: s.loss)
-    finalists = ranked[: budget.finalists]
+    ranked = sorted((s for s in states if not s.construction.warm), key=lambda s: s.loss)
+    pinned = [s for s in states if s.construction.pinned]
+    others = [s for s in ranked if not s.construction.pinned]
+    finalists = pinned + others[: max(1, budget.finalists - len(pinned))]
     if add_lanes and budget.lanes > 0 and not any(s.construction.lane_targets for s in finalists):
         finalists += [s for s in ranked if s.construction.lane_targets][:1]
     polished, lanes, dc, attack = {}, {}, {}, {}
@@ -299,7 +309,12 @@ def fit(
 
     with_lanes = []
     for state in finalists:
-        search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
+        if state.construction.warm:
+            for groups, sigma, share in WARM_STAGES:
+                params = [p for p in state.construction.params if not groups or p.group in groups]
+                search.minimise(state, params, "all", sigma, int(share * budget.warm))
+        else:
+            search.minimise(state, state.construction.params, "all", 0.07, budget.polish)
         polished[state.construction.name] = round(state.loss, 4)
         if add_lanes and budget.lanes > 0 and state.construction.lane_targets:
             laned = _with_lanes(search, state, add_lanes, budget.lanes)

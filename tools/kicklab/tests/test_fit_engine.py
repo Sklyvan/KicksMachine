@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
+from scipy.signal import butter, sosfiltfilt
 
 from kicklab.config import REPO_ROOT
 from kicklab.fit import constructions, engine, result, run, search, space
@@ -200,6 +201,28 @@ def test_a_tail_an_octave_lower_is_the_same_kick_played_an_octave_higher() -> No
     for c, x, y, z in zip(built, a, b, plain, strict=True):
         loss = ReferenceLoss(x, 26)  # not zero: the engine repitches from another base, 0.001 to 1.3
         assert loss(y) < 0.3 * loss(z), c.name
+
+
+def _level_above_1k(x: np.ndarray, start: float, end: float) -> float:
+    band = sosfiltfilt(butter(4, 1000, "highpass", fs=SR, output="sos"), x)
+    return 10 * np.log10(np.mean(band[int(start * SR) : int(end * SR)] ** 2))
+
+
+def test_the_hollow_opens_only_when_the_lanes_of_both_crunches_go_down() -> None:
+    schema = space.index_schema(engine.read_schema())
+    c = next(c for c in constructions.build_all() if c.name == "zaag_two_crunches")
+    laned = constructions.add_lanes(c, schema, 0.4)
+    quiet = {"noise.level": -60.0, "tok.level": -40.0, "busClip.drive": 0.0, "rumble.level": -6.0}
+
+    def down(*lanes: int) -> dict[str, object]:
+        return laned.values({**quiet, **{f"lane{n}.p{k}.value": 1.0 for n in lanes for k in range(1, 6)}})
+
+    with engine.Engine(note=29) as eng:
+        renders = eng.render([down(), down(1, 2, 3), down(1, 3), down(2, 3)])
+    # the punch has ended here
+    up, both, first, second = (_level_above_1k(x, 0.15, 0.3) for x in renders)
+    assert up - both > 15
+    assert max(up - first, up - second) < 0.5 * (up - both)
 
 
 def test_the_second_crunch_follows_the_key() -> None:

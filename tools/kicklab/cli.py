@@ -95,11 +95,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="MIDI notes the preset is made for: live DC and attack are read at all of them (default: "
         "24 to 47, moved with --tail-octave)",
     )
-    one.add_argument(
+    gate = one.add_mutually_exclusive_group()
+    gate.add_argument(
         "--no-dc-gate", action="store_true", help="only report the live DC, do not keep it inside its limit"
+    )
+    gate.add_argument(
+        "--compare-dc-gate", action="store_true", help="fit with and without the gate and say what it costs"
     )
     one.add_argument("--bpm", type=float, default=160.0, help="tempo of the render")
     one.add_argument("--preset", help="also start from this preset")
+    one.add_argument("--preset-only", action="store_true", help="start from --preset and nothing else")
     one.add_argument("--style", default="raw", help="style written into the preset")
     one.add_argument("--effort", type=float, default=1.0, help="scales the number of renders")
     one.add_argument("--seed", type=int, default=1, help="another seed gives another search")
@@ -315,6 +320,9 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     except ValueError:
         LOG.error("unknown style")
         return 2
+    if args.preset_only and start is None:
+        LOG.error("--preset-only needs --preset")
+        return 2
     lowest, highest = args.play_notes or (0, 127)
     if not 0 <= lowest <= highest <= 127:
         LOG.error("the played notes go from a lower to a higher MIDI note, 0 to 127")
@@ -322,20 +330,25 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     # A path with spaces and no quotes arrives in pieces.
     name = sys.stdin.readline().rstrip("\r\n") if args.reference == ["-"] else " ".join(args.reference)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the temporary folders go away
+    gates = (True, False) if args.compare_dc_gate else (not args.no_dc_gate,)
+    folders = []
     try:
-        folder = run.fit_file(
-            Path(name),
-            style=args.style,
-            note=args.note,
-            tail_octave=args.tail_octave,
-            play_notes=tuple(range(lowest, highest + 1)) if args.play_notes else None,
-            bpm=args.bpm,
-            start_preset=start,
-            dc_gate=not args.no_dc_gate,
-            budget=scaled(args.effort),
-            seed=args.seed,
-            workers=args.workers,
-        )
+        for gate in gates:
+            folder = run.fit_file(
+                Path(name),
+                style=args.style,
+                note=args.note,
+                tail_octave=args.tail_octave,
+                play_notes=tuple(range(lowest, highest + 1)) if args.play_notes else None,
+                bpm=args.bpm,
+                start_preset=start,
+                dc_gate=gate,
+                only=["start_preset"] if args.preset_only else None,
+                budget=scaled(args.effort),
+                seed=args.seed,
+                workers=args.workers,
+            )
+            folders.append(folder)
     except run.UnusableReferenceError:
         LOG.error("unusable reference: unreadable, silent, not finite, or its channels cancel in mono")
         return 2
@@ -345,7 +358,11 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     except Exception as exc:
         _log_failed_fit(type(exc))
         return 2
-    LOG.info("written to renders/fit/%s", folder.name)
+    for folder in folders:
+        LOG.info("written to renders/fit/%s", folder.name)
+    if args.compare_dc_gate:
+        reports = [json.loads((f / "report.json").read_text(encoding="utf-8")) for f in folders]
+        LOG.info("%s", run.gate_cost(*reports))
     return 0
 
 

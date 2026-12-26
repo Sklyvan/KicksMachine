@@ -818,6 +818,116 @@ def test_the_uptempo_kick_has_the_measured_build() -> None:
     assert max(subs) - min(subs) < 2.0
 
 
+# ---- warm start from a preset (D-620)
+
+PRESETS = sorted((REPO / "plugin" / "presets").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", PRESETS, ids=lambda p: p.stem)
+def test_a_start_preset_frees_its_gains_and_lanes_inside_the_registry(path: Path, schema) -> None:
+    preset = json.loads(path.read_text(encoding="utf-8"))["params"]
+    c = constructions.from_preset({"params": preset}, schema)
+    assert c.warm and c.pinned
+    free = {p.key: p for p in c.params}
+    assert len(free) == len(c.params)
+    expected = {f"{s}.outGain" for s in constructions.SHAPERS if preset[f"{s}.enabled"]}
+    expected |= {f"{x}.level" for x in constructions.LAYERS if preset[f"{x}.enabled"]}
+    for lane in (f"lane{n}" for n in range(1, 9)):
+        if preset[f"{lane}.enabled"]:
+            last = preset[f"{lane}.points"]
+            expected |= {f"{lane}.depth", f"{lane}.lengthMs"}
+            expected |= {f"{lane}.p{k}.value" for k in range(1, last + 1)}
+            expected |= {f"{lane}.p{k}.time" for k in range(2, last)}
+            expected |= {f"{lane}.p{k}.tension" for k in range(1, last)}
+    assert {p.key for p in c.params if p.group == "level"} == expected
+    for p in c.params:
+        spec = schema[p.key]
+        assert spec["min"] <= p.lo <= p.start <= p.hi <= spec["max"], p.key
+    rng = np.random.default_rng(3)
+    moved = c.values({p.key: p.from_unit(rng.random()) for p in c.params})
+    for keys in c.ordered:
+        assert [moved[k] for k in keys] == sorted(moved[k] for k in keys)
+    for key, value in moved.items():
+        space.check_value(schema, key, value)
+
+
+def test_a_warm_start_moves_levels_then_drives_then_everything_in_small_steps() -> None:
+    names = {"g": "level", "d": "dist", "b": "body"}
+    warm = constructions.Construction(
+        "warm", {}, [space.Param(k, 0, 1, 0.5, group) for k, group in names.items()], warm=True, pinned=True
+    )
+    seen = []
+
+    def evaluate(batch: list[dict], focus: str) -> list[float]:
+        assert focus == "all"
+        seen.extend(dict(v) for v in batch)
+        return [1 + abs(v["g"] - 0.9) + abs(v["d"] - 0.1) + abs(v["b"] - 0.9) for v in batch]
+
+    budget = search.Budget(race=1000, polish=1000, swap=0, finalists=1, warm=200)
+    fit = search.fit(evaluate, [warm], budget=budget)
+    assert fit.construction == "warm"
+    assert fit.loss < 2.2
+    moves = [[k for k in names if len({v[k] for v in seen[a:b]}) > 1] for a, b in ((0, 45), (60, 95))]
+    assert moves[0] == ["g"]
+    assert "b" not in moves[1] and "d" in moves[1]
+    assert len({v["b"] for v in seen[110:]}) > 5
+    assert len(seen) < 260  # neither the race nor the polish of a cold start
+    assert max(abs(v["g"] - 0.5) for v in seen[:9]) < 0.25
+
+
+def test_a_pinned_construction_reaches_the_finals_beside_the_best_other() -> None:
+    def one(name: str, start: float, pinned: bool = False) -> constructions.Construction:
+        return constructions.Construction(
+            name, {"at": start}, [space.Param("e", 0, 1, 0.5, "body")], pinned=pinned
+        )
+
+    built = [one("best", 1.0), one("second", 2.0), one("third", 3.0), one("last", 9.0, pinned=True)]
+    for finalists in (1, 2):
+        budget = replace(SWAP_BUDGET, swap=0, finalists=finalists)
+        fit = search.fit(_rule(lambda v: v["at"]), built, budget=budget)
+        assert set(fit.polished) == {"best", "last"}
+        assert fit.construction == "best"
+    assert [c.name for c in constructions.build_all() if c.pinned] == ["zaag_two_crunches"]
+
+
+def test_the_price_of_the_dc_gate_is_said_when_both_are_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = []
+
+    def fit_file(*_: object, dc_gate: bool, only: list[str] | None, **__: object) -> Path:
+        seen.append((dc_gate, only))
+        folder = tmp_path / f"fit_{len(seen)}"
+        folder.mkdir()
+        dc = {"worst_percent": 0.06 if dc_gate else 3.09, "limit_percent": 0.1}
+        report = {"loss": 5.72 if dc_gate else 4.19, "live_dc": dc}
+        (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        return folder
+
+    monkeypatch.setattr(run, "fit_file", fit_file)
+    with caplog.at_level(logging.INFO):
+        assert main(["fit-reference", "x.wav", "--compare-dc-gate"]) == 0
+    assert seen == [(True, None), (False, None)]
+    assert "the DC gate costs +1.53 dB of loss" in caplog.text
+    seen.clear()
+    assert main(["fit-reference", "x.wav", "--preset-only"]) == 2
+    assert seen == []
+
+
+def test_preset_only_starts_from_the_preset_and_nothing_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = []
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.append(k) or Path("x"))
+    for words, only in (([], None), (["--preset-only"], ["start_preset"])):
+        assert main(["fit-reference", "x.wav", "--preset", str(PRESETS[0]), *words]) == 0
+        assert (seen[-1]["only"], seen[-1]["start_preset"]["format"]) == (only, "kicksmachine.preset")
+
+
 # ---- kicks made outside the engine
 
 

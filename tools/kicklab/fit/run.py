@@ -12,6 +12,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -185,7 +186,12 @@ def fit_signal(
             space.Param(p.key, p.lo, p.hi, cents, p.group) if p.key == "tune.cents" else p for p in c.params
         ]
     if start_preset is not None:
-        built.append(constructions.from_preset(start_preset, schema))
+        warm = constructions.from_preset(start_preset, schema)
+        warm.params = [  # in tune with the reference, whatever the preset adds to the note
+            replace(p, start=min(p.hi, max(p.lo, p.start + cents))) if p.key == "tune.cents" else p
+            for p in warm.params
+        ]
+        built.append(warm)
     built = [constructions.track_punch(c, note) for c in built]
     if only:
         built = [c for c in built if c.name in only]
@@ -253,6 +259,16 @@ def fit_signal(
     }
     fit.values = values
     return fit, report, render, schema
+
+
+def gate_cost(gated: dict, free: dict) -> str:
+    """One line on what the DC gate cost, from the reports of a fit with it and one without."""
+    return (
+        f"the DC gate costs {gated['loss'] - free['loss']:+.2f} dB of loss: "
+        f"{gated['loss']:.2f} with it (live DC {gated['live_dc']['worst_percent']:.2f} percent), "
+        f"{free['loss']:.2f} without ({free['live_dc']['worst_percent']:.2f} percent, "
+        f"limit {free['live_dc']['limit_percent']:.1f})"
+    )
 
 
 def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", **options: object) -> Path:

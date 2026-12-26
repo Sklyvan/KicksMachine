@@ -75,6 +75,8 @@ class Construction:
     octave: int = 0  # the lowest octave of the tail that the search tries
     ordered: tuple[tuple[str, ...], ...] = ()  # keys whose values are sorted: the times of a lane
     key_tracks: tuple[float, ...] = ()  # tried for the punch; all sound the same at the fitted note
+    warm: bool = False  # starts from a finished preset: searched in small steps, see search.WARM_STAGES
+    pinned: bool = False  # goes to the finals wherever the race puts it
 
     def values(self, moved: dict[str, float]) -> dict[str, object]:
         """All parameter values: fixed, then start values, then the moved ones."""
@@ -173,10 +175,10 @@ class _Builder:
             if not last:
                 self.bell(route, k + 1, 900 if k else 250, 3)
 
-    def finish(self) -> Construction:
-        """The shared end: bus EQ, bus clipper, a click and a noise layer."""
-        for freq, gain in ((60, 0), (180, 0), (500, 0), (1500, 0), (4000, 0)):
-            self.bell("bus", 5, freq, gain)
+    def finish(self, bus: tuple[float, ...] = (60, 180, 500, 1500, 4000)) -> Construction:
+        """The shared end: bells on the ``bus``, bus clipper, a click and a noise layer."""
+        for freq in bus:
+            self.bell("bus", 5, freq, 0)
         self.bell("bus", 6, 30, 0, 0.7, "lowCut")
         self.bell("bus", 6, 18000, 0, 0.7, "highCut")
         self.free("busClip.drive", 0, 24, 3, "dist")
@@ -335,16 +337,15 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
     # crunch that comes in after it, all of it hard into the bus clipper. On two references the best
     # crunch was a saw through two hard shapers, with a second one an octave up that drifts by itself.
     flat = {"pitchTension": 0, "ampTension": 0}
-    for name, wave, octave_up in (
-        ("zaag_saw", "saw", False),
-        ("zaag_square", "square", False),
-        ("zaag_two_crunches", "saw", True),
+    ms = 1000 * min(max(seconds, 0.05), 2.5)
+    sub = {"pitchStart": 4, "pitchTime": 20, "ampAttack": 0, "ampHold": ms, "ampDecay": 100}
+    punch = {"pitchStart": 14, "pitchTime": 40, "ampAttack": 0, "ampHold": 60, "ampDecay": 30}
+    crunch = {"pitchStart": 0, "pitchTime": 40, "ampAttack": 100, "ampHold": ms, "ampDecay": 100}
+    for name, wave in (
+        ("zaag_saw", "saw"),
+        ("zaag_square", "square"),
     ):
         b = _Builder(name, seconds)
-        ms = 1000 * b.seconds
-        sub = {"pitchStart": 4, "pitchTime": 20, "ampAttack": 0, "ampHold": ms, "ampDecay": 100}
-        punch = {"pitchStart": 14, "pitchTime": 40, "ampAttack": 0, "ampHold": 60, "ampDecay": 30}
-        crunch = {"pitchStart": 0, "pitchTime": 40, "ampAttack": 100, "ampHold": ms, "ampDecay": 100}
         b.layer("rumble", "sine", level=0, **sub, **flat)
         b.layer("punch", wave, level=0, **punch, **flat)
         b.layer("tail", wave, drift=True, level=0, **crunch, **flat)
@@ -355,16 +356,35 @@ def build_all(seconds: float = 0.4) -> list[Construction]:
         b.bell("tail", 2, 700, 5)
         b.bell("tail", 2, 2500, 5)
         b.bell("punch", 1, 700, 5)
-        if octave_up:
-            b.layer("tick", wave, drift=True, level=-6, **crunch, **flat)
-            b.fixed.update({"tick.octave": 1, "tick.keyTrack": 1.0})  # a tick stays on one note by default
-            b.bell("tick", 0, 200, 0, 0.7, "lowCut")
-            b.chain("tick", ["hard"], [12])
-            b.bell("tick", 1, 2000, 4)
         zaag = b.finish()
         zaag.params = [replace(p, start=12.0) if p.key == "busClip.drive" else p for p in zaag.params]
-        zaag.lane_targets = ("shpC", "shpD", "shpA") if octave_up else ("shpC", "shpA")
+        zaag.lane_targets = ("shpC", "shpA")
         out.append(zaag)
+
+    # The build of Zaag 02 and 03: a low cut, three bells and a shelf after the punch's clipper and between
+    # the two of the crunch, so only the sub is left when all three lanes are down (D-620).
+    b = _Builder("zaag_two_crunches", seconds)
+    b.layer("rumble", "sine", level=0, **sub, **flat)
+    b.layer("punch", "square", level=0, **punch, **flat)
+    b.layer("tail", "saw", drift=True, level=0, **crunch, **flat)
+    b.layer("tick", "saw", drift=True, level=-6, **crunch, **flat)
+    b.fixed.update({"tick.octave": 1, "tick.keyTrack": 1.0})  # a tick stays on one note by default
+    b.chain("punch", ["hard"], [16])
+    b.chain("tail", ["hard", "hard"], [36, 20])
+    b.chain("tick", ["hard"], [20])
+    for route, low, bells in (("punch", 300, (500, 1000, 2500)), ("tail", 600, (1000, 4000))):
+        b.bell(route, 1, low, 0, 0.7, "lowCut")
+        for freq in bells:
+            b.bell(route, 1, freq, 3)
+        b.bell(route, 1, 5000, 3, 0.7, "highShelf")
+    b.bell("tail", 2, 700, 0)
+    b.bell("tick", 1, 100, 0, 0.7, "lowCut")
+    b.bell("tick", 1, 2000, 4)
+    zaag = b.finish(bus=(240, 2000))
+    zaag.params = [replace(p, start=14.0) if p.key == "busClip.drive" else p for p in zaag.params]
+    zaag.lane_targets = ("shpC", "shpD", "shpA")
+    zaag.pinned = True
+    out.append(zaag)
 
     b = _Builder("layers_split", seconds)
     _punch(b)
@@ -380,7 +400,10 @@ def _range(lo: float, hi: float, value: float) -> tuple[float, float]:
 
 
 def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset") -> Construction:
-    """The structure of an existing preset, with the numbers of its enabled blocks set free."""
+    """The structure of an existing preset, with the numbers of its enabled blocks set free.
+
+    Also its output gains and level lanes. Ranges are widened to hold the preset's own values.
+    """
     values = {key: spec["default"] for key, spec in schema.items()}
     if not isinstance(preset, dict) or not isinstance(preset.get("params"), dict):
         raise ValueError("the start preset has no parameters")
@@ -403,16 +426,22 @@ def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset
             if f"{layer}.{suffix}" in schema and not (
                 suffix == "ampHold" and values[f"{layer}.lengthMode"] != "ms"
             ):
-                free(f"{layer}.{suffix}", lo, hi, group, log)
+                free(f"{layer}.{suffix}", lo, hi, "level" if suffix == "level" else group, log)
+        for suffix, lo, hi in (("startPhase", 0, 1), ("fine", -100, 100)):
+            if f"{layer}.{suffix}" in schema:
+                free(f"{layer}.{suffix}", lo, hi, group)
     if values["noise.enabled"]:
         free("noise.lowCut", 20, 8000, "click", log=True)
         free("noise.highCut", 1000, 20000, "click", log=True)
     for shaper in SHAPERS:
         if values[f"{shaper}.enabled"]:
             free(f"{shaper}.drive", 0, 40, "dist")
+            free(f"{shaper}.outGain", -24, 12, "level")
     for i in range(1, 21):
         if values[f"eq{i:02d}.enabled"]:
             for suffix, (lo, hi, log) in _EQ.items():
+                if suffix == "gain" and values[f"eq{i:02d}.type"] in ("lowCut", "highCut"):
+                    continue
                 free(f"eq{i:02d}.{suffix}", lo, hi, "dist", log)
     for effect, specs in _FX.items():
         if values[f"{effect}.enabled"]:
@@ -420,8 +449,29 @@ def from_preset(preset: dict, schema: dict[str, dict], name: str = "start_preset
                 free(f"{effect}.{suffix}", lo, hi, "dist", log)
     if values["busClip.enabled"]:
         free("busClip.drive", 0, 24, "dist")
-    if not any(p.group == "click" for p in params):  # so every stage has something to move
-        free("master.gain", -1, 1, "click")
+    ordered = []
+    for lane in (f"lane{n}" for n in range(1, 9)):
+        if not values[f"{lane}.enabled"]:
+            continue
+        depth, points = float(values[f"{lane}.depth"]), int(values[f"{lane}.points"])
+        free(f"{lane}.depth", *((-1, 0) if depth < 0 else (0, 1)), "level")
+        if values[f"{lane}.syncMode"] == "seconds":
+            free(f"{lane}.lengthMs", 50, 2000, "level", log=True)
+        for k in range(1, points + 1):
+            free(f"{lane}.p{k}.value", 0, 1, "level")
+            if k < points:
+                free(f"{lane}.p{k}.tension", -1, 1, "level")
+        for k in range(2, points):
+            free(f"{lane}.p{k}.time", 0, 1, "level")
+        ordered.append(tuple(f"{lane}.p{k}.time" for k in range(2, points)))
     moved = {p.key for p in params}
     fixed = {k: v for k, v in values.items() if k not in moved}
-    return Construction(name, fixed, params, octave=min(0, int(values["tail.octave"])))
+    return Construction(
+        name,
+        fixed,
+        params,
+        octave=min(0, int(values["tail.octave"])),
+        ordered=tuple(ordered),
+        warm=True,
+        pinned=True,
+    )
