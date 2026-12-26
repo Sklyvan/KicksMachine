@@ -231,14 +231,16 @@ struct Notes final : Vst::IEventList {
         *object = nullptr;
         return kNoInterface;
     }
-    int32 PLUGIN_API getEventCount() override { return used; }
-    tresult PLUGIN_API getEvent(int32, Vst::Event& out) override {
+    int32 PLUGIN_API getEventCount() override { return used == 0 ? 0 : used + silent; }
+    tresult PLUGIN_API getEvent(int32 i, Vst::Event& out) override {
         out = event;
+        if (i < silent) out.noteOn.velocity = 0.0f;
         return kResultTrue;
     }
     tresult PLUGIN_API addEvent(Vst::Event&) override { return kResultFalse; }
     Vst::Event event{};
     int32 used = 0;
+    int32 silent = 0; ///< as many notes of velocity 0 in front of it: note-offs
 };
 
 /// Three seconds from a note at sample 0, as fast as it goes.
@@ -321,6 +323,7 @@ struct Song {
     double before = 0.0;                             ///< the value up to the first point
     std::vector<std::pair<int, double>> points;      ///< sample and value, in order; straight lines between
     std::vector<int> notes;                          ///< samples, in order
+    int silent = 0;                                  ///< note-offs in front of each
     int length = 0;
 
     [[nodiscard]] double at(int sample) const {
@@ -353,6 +356,7 @@ std::vector<float> playSong(Vst::IAudioProcessor& processor, const Song& song, i
     automation.points.resize(1);
     automation.points[0].id = song.id;
     Notes notes;
+    notes.silent = song.silent;
     notes.event.type = Vst::Event::kNoteOnEvent;
     notes.event.noteOn.pitch = 33;
     notes.event.noteOn.velocity = 1.0f;
@@ -439,6 +443,12 @@ int points(Vst::IAudioProcessor& processor, Vst::IEditController& controller) {
         const bool right = playSong(processor, song, 128) == kickOf(offset < 77 ? kOld : kNew, song.notes[0]);
         check(right, "jump at 77 of 128, note at " + std::to_string(offset) + (offset < 77 ? ", old value" : ", new value"));
     }
+
+    // More note-offs on a note's sample than the plugin takes notes in a block.
+    const auto alone = playSong(processor, song, 128);
+    song.silent = 600;
+    check(playSong(processor, song, 128) == alone, "a note after 600 note-offs is heard");
+    song.silent = 0;
 
     // The same in real time. There a kick is the live one or, once its render is made, the stored one, so it is
     // compared by distance: a wrong value is much further away than live is from stored.
