@@ -104,6 +104,8 @@ enum GraphWarning : std::uint32_t {
     /// A segment's shaper argument is above 16, where D-019 asks for 16x. 16x is offline only
     /// (BRIEF 6.2): a Live render runs the segment at IIR 8x and its aliasing may exceed the Live
     /// gate (D-254 round 2). Reference renders are unaffected.
+    /// Judged with Bias too, also when the Bias is refused (kIssueBiasRejected): then it can be set although the
+    /// kick that plays, the one without Bias, stays under 16.
     kWarnLiveQualityReduced = 1u << 0,
     /// An enabled disperser asks for more than dsp::AllpassDisperser::kMaxLiveStages (32) stages: a
     /// live render (Eco, Live, LiveHq) runs 32, a Reference render all of them (BRIEF 6.1, D-415).
