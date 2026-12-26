@@ -53,6 +53,8 @@ public:
     [[nodiscard]] bool isSilent() const noexcept KM_REALTIME { return zeroRun_ >= flushed_ && !pending_ && fadeLen_ == 0; }
     /// The side is off and has run out: left and right are copies until the next begin() or schedule().
     [[nodiscard]] bool isOff() const noexcept KM_REALTIME { return isSilent() && !running_; }
+    /// The filters run: a schedule() goes on from what they hold and does not start them again.
+    [[nodiscard]] bool isRunning() const noexcept KM_REALTIME { return running_; }
     /// Smallest factor on the side since reset(), 1 when it was never turned down.
     [[nodiscard]] float minSideFactor() const noexcept { return minFactor_; }
 

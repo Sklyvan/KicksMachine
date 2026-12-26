@@ -1,0 +1,325 @@
+#include "engine/RunningOutput.h"
+
+#include "engine/HostParams.h"
+#include "engine/ParamIds.h"
+#include "engine/ParamRegistry.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace km::engine {
+
+std::size_t moveSamples(double sampleRate) noexcept {
+    return static_cast<std::size_t>(std::max(1L, std::lround(sampleRate * 0.004 / 3.0)));
+}
+
+// ---- MovingParam ----
+
+MovingParam::Source MovingParam::sourceOf(ParamId id) {
+    Source s;
+    const auto list = hostParams();
+    const auto index = ParamRegistry::instance().indexOf(id);
+    for (std::size_t i = 0; i < list.size() && index; ++i)
+        if (list[i].index == *index) {
+            s.slot = i;
+            s.param = &list[i];
+            s.spec = &ParamRegistry::instance()[*index];
+        }
+    return s;
+}
+
+MovingParam::MovingParam(ParamId id) : id_(id), spec_(ParamRegistry::instance().find(id)), own_(sourceOf(id)) {
+    for (std::size_t m = 0; m < knobs_.size(); ++m) knobs_[m] = sourceOf(pid::macro(static_cast<std::uint32_t>(m)));
+}
+
+void MovingParam::Source::begin(const HostPoints& points, const ParamValues& base) noexcept KM_REALTIME {
+    curved = slot != kNoSlot && points.curveOf(slot, curve);
+    if (slot == kNoSlot) return;
+    value = curved ? sanitise(*spec, points.last(slot)) : base.at(param->index);
+}
+
+float MovingParam::Source::at(std::int64_t sample) noexcept KM_REALTIME {
+    return curved ? sanitise(*spec, curve.at(sample, *param, value)) : value;
+}
+
+void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const ParamValues& base) noexcept KM_REALTIME {
+    termCount_ = 0;
+    still_ = false;
+    std::array<bool, kMaxMacros> used{};
+    for (std::size_t m = 0; m < macros.count && m < kMaxMacros; ++m)
+        for (std::size_t t = 0; t < macros.macros[m].targetCount && t < kMaxMacroTargets; ++t) {
+            const MacroTarget& target = macros.macros[m].targets[t];
+            if (target.param != id_ || !std::isfinite(target.from) || !std::isfinite(target.to) || !std::isfinite(target.curve))
+                continue; // as applyMacros()
+            terms_[termCount_++] = {m, target};
+            used[m] = true;
+        }
+    if (termCount_ == 0) {
+        own_.begin(points, base);
+        moves_ = own_.curved;
+        return;
+    }
+    moves_ = false; // a mapped parameter has the macros' value, whatever the host sends for itself
+    for (std::size_t m = 0; m < kMaxMacros; ++m) {
+        if (!used[m]) continue;
+        knobs_[m].begin(points, base);
+        moves_ = moves_ || knobs_[m].curved;
+    }
+}
+
+float MovingParam::at(std::size_t sample) noexcept KM_REALTIME {
+    if (still_) return value_;
+    const auto now = static_cast<std::int64_t>(sample);
+    float v = 0.0f;
+    still_ = true;
+    if (termCount_ == 0) {
+        v = own_.at(now);
+        still_ = own_.done();
+    }
+    for (std::size_t i = 0; i < termCount_; ++i) { // the first mapping sets, the others add, as in applyMacros()
+        Source& knob = knobs_[terms_[i].macro];
+        const float mapped = macroTargetValue(terms_[i].target, knob.at(now));
+        v = sanitise(*spec_, i == 0 ? mapped : v + (mapped - terms_[i].target.from));
+        still_ = still_ && knob.done();
+    }
+    return value_ = quantise(*spec_, v);
+}
+
+// ---- NoteGain ----
+
+void NoteGain::prepare(double sampleRate, std::size_t delay, std::size_t maxChunk) {
+    delay_ = delay;
+    goals_.assign(moveSamples(sampleRate), 1.0f);
+    late_.assign(delay + maxChunk, 1.0f);
+    ups_.assign(maxChunk, 1.0f);
+    downs_.assign(maxChunk, 1.0f);
+    start(1.0f, 1.0f);
+}
+
+void NoteGain::start(float velocityGain, float gain) noexcept KM_REALTIME {
+    velocity_ = velocityGain;
+    gain_ = gain;
+    moving_ = false;
+}
+
+bool NoteGain::next(const float* master, std::size_t n) noexcept KM_REALTIME {
+    const std::size_t length = goals_.size();
+    if (!moving_) {
+        std::size_t same = 0;
+        if (master != nullptr)
+            while (same < n && velocity_ * master[same] == gain_) ++same;
+        if (master == nullptr || same == n) return false;
+        moving_ = true;
+        std::fill(goals_.begin(), goals_.end(), gain_);
+        std::fill(late_.begin(), late_.end(), gain_);
+        sum_ = static_cast<double>(gain_) * static_cast<double>(length);
+        at_ = 0;
+        held_ = length + delay_;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const float goal = master != nullptr ? velocity_ * master[i] : gain_;
+        held_ = goal == gain_ ? held_ + 1 : 1;
+        gain_ = goal;
+        sum_ += static_cast<double>(goal) - static_cast<double>(goals_[at_]);
+        goals_[at_] = goal;
+        at_ = at_ + 1 < length ? at_ + 1 : 0;
+        if (held_ == length) sum_ = static_cast<double>(goal) * static_cast<double>(length); // no rounding is carried on
+        const float gain = held_ >= length ? goal : static_cast<float>(sum_ / static_cast<double>(length));
+        late_[delay_ + i] = gain;
+        ups_[i] = std::max(gain, 1.0f);
+        downs_[i] = std::min(late_[i], 1.0f);
+    }
+    std::copy_n(late_.begin() + static_cast<std::ptrdiff_t>(n), delay_, late_.begin());
+    if (held_ >= length + delay_) moving_ = false; // what was handed out holds, and so does all that is late
+    return true;
+}
+
+// ---- WidthMoves ----
+
+WidthMoves::WidthMoves()
+    : params_{MovingParam(pid::fx(pid::Fx::Widener, pid::kWidenerWidth)), MovingParam(pid::fx(pid::Fx::Widener, pid::kWidenerFreq)),
+              MovingParam(pid::fx(pid::Fx::Widener, pid::kWidenerLowBypass)), MovingParam(pid::fx(pid::Fx::MonoBelow, pid::kMonoBelowFreq))} {}
+
+void WidthMoves::prepare(double sampleRate, std::size_t delay, std::size_t maxChunk) {
+    length_ = moveSamples(sampleRate);
+    delay_ = delay;
+    maxChunk_ = maxChunk;
+    piece_ = std::clamp<std::size_t>(length_ / 4, 1, delay);
+    goals_.assign(length_, Values{});
+    bends_.assign(length_, 0);
+    ahead_.assign(delay + maxChunk, Point{});
+    fadeLeft_ = 0;
+    moves_ = leading_ = false;
+}
+
+void WidthMoves::beginBlock(const HostPoints& points, const MacroSet& macros, const ParamValues& base) noexcept KM_REALTIME {
+    moves_ = false;
+    for (auto& p : params_) {
+        p.begin(points, macros, base);
+        moves_ = moves_ || p.moves();
+    }
+}
+
+void WidthMoves::endBlock() noexcept KM_REALTIME {
+    moves_ = false;
+    for (auto& p : params_) p.end();
+}
+
+// Frequencies are averaged as logarithms: a jump over octaves then takes the same time for each of them.
+WidthMoves::Values WidthMoves::scaled(const Values& v) noexcept KM_REALTIME { return {v[0], std::log(v[1]), std::log(v[2])}; }
+WidthMoves::Values WidthMoves::average() const noexcept KM_REALTIME {
+    const double part = 1.0 / static_cast<double>(length_);
+    return {sum_[0] * part, std::exp(sum_[1] * part), std::exp(sum_[2] * part)};
+}
+
+WidthMoves::Values WidthMoves::goal() const noexcept KM_REALTIME { // stereoSettings() of the values
+    return {widener_ ? static_cast<double>(raw_[0]) : 1.0, static_cast<double>(raw_[1]),
+            static_cast<double>(monoBelow_ ? std::max(raw_[2], raw_[3]) : raw_[2])};
+}
+
+WidthMoves::Values WidthMoves::faded() const noexcept KM_REALTIME {
+    const double part = static_cast<double>(fadeLeft_) / static_cast<double>(fadeLen_);
+    return {fadeFrom_[0] * part, fadeFrom_[1] * part, fadeFrom_[2] * part};
+}
+
+void WidthMoves::settleAt(const Values& settings) noexcept KM_REALTIME {
+    goal_ = settings;
+    const Values v = scaled(settings);
+    std::fill(goals_.begin(), goals_.end(), v);
+    std::fill(bends_.begin(), bends_.end(), std::uint8_t{0});
+    for (std::size_t c = 0; c < kValues; ++c) sum_[c] = v[c] * static_cast<double>(length_);
+    last_ = beforeLast_ = v;
+    at_ = 0;
+    held_ = length_;
+}
+
+bool WidthMoves::note(const ParamValues& effective, std::size_t fade, bool fromSilence) noexcept KM_REALTIME {
+    const auto step = [&](pid::Fx fx, std::uint32_t slot) noexcept KM_REALTIME {
+        const ParamId id = pid::fx(fx, slot);
+        return quantise(*ParamRegistry::instance().find(id), effective.get(id));
+    };
+    Values before = goal();
+    if (leading_ && calm_ >= delay_ + piece_) leading_ = false; // the stage stands where it was sent
+    if (leading_ && held_ < length_) before = average();
+    const Values rest = faded();
+    raw_ = {step(pid::Fx::Widener, pid::kWidenerWidth), step(pid::Fx::Widener, pid::kWidenerFreq),
+            step(pid::Fx::Widener, pid::kWidenerLowBypass), step(pid::Fx::MonoBelow, pid::kMonoBelowFreq)};
+    widener_ = step(pid::Fx::Widener, pid::kFxEnabled) >= 0.5f;
+    monoBelow_ = step(pid::Fx::MonoBelow, pid::kFxEnabled) >= 0.5f;
+    const Values goes = goal();
+    for (std::size_t c = 0; c < kValues; ++c) fadeFrom_[c] = before[c] + rest[c] - goes[c];
+    fadeLen_ = std::max<std::size_t>(fade, 1);
+    fadeLeft_ = fromSilence || fadeFrom_ == Values{} ? 0 : fadeLen_;
+    if (fromSilence) leading_ = false;
+    if (!leading_) return true;
+    settleAt(goes);
+    return false;
+}
+
+bool WidthMoves::same(const Values& a, const Values& b) noexcept KM_REALTIME {
+    return (a[0] <= 1.0 && b[0] <= 1.0) || a == b; // without a side the filters do not matter
+}
+
+dsp::StereoWidth::Settings WidthMoves::settingsOf(const Values& v) noexcept KM_REALTIME {
+    return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+}
+
+void WidthMoves::lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME {
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t p = 0; p < params_.size(); ++p)
+            if (params_[p].moves()) raw_[p] = params_[p].at(sample + i);
+        const Values settings = goal();
+        const bool stays = settings == goal_;
+        held_ = stays ? held_ + 1 : 1;
+        goal_ = settings;
+        const Values g = stays ? last_ : scaled(settings);
+        // A bend: the line turns by more than 0.02 or 2 percent within a sample. Smaller ones are part of a curve.
+        bool bend = false;
+        for (std::size_t c = 0; c < kValues; ++c) bend = bend || std::abs(g[c] - 2.0 * last_[c] + beforeLast_[c]) > 0.02;
+        beforeLast_ = last_;
+        last_ = g;
+        Point& to = ahead_[delay_ + i];
+        to.cut = bend || bends_[at_] != 0;
+        bends_[at_] = bend ? 1 : 0;
+        const Values& old = goals_[at_];
+        for (std::size_t c = 0; c < kValues; ++c) sum_[c] += g[c] - old[c];
+        goals_[at_] = g;
+        at_ = at_ + 1 < length_ ? at_ + 1 : 0;
+        if (held_ == length_) // no rounding is carried on
+            for (std::size_t c = 0; c < kValues; ++c) sum_[c] = g[c] * static_cast<double>(length_);
+        to.v = held_ < length_ ? average() : settings;
+        if (fadeLeft_ > 0) {
+            --fadeLeft_;
+            const Values rest = faded();
+            for (std::size_t c = 0; c < kValues; ++c) to.v[c] += rest[c];
+        }
+        calm_ = held_ >= length_ && fadeLeft_ == 0 ? calm_ + 1 : 0;
+        const bool side = to.v[0] > 1.0;
+        to.rise = side && ahead_[delay_ + i - 1].v[0] <= 1.0;
+    }
+}
+
+void WidthMoves::process(dsp::StereoWidth& stage, std::size_t sample, const float* early, const float* mid, float* left, float* right,
+                         std::size_t n) noexcept KM_REALTIME {
+    for (std::size_t done = 0; done < n;) {
+        const std::size_t k = std::min(n - done, maxChunk_);
+        if (!leading_) {
+            leading_ = true;
+            Values v = goal();
+            settleAt(v);
+            const Values rest = faded();
+            for (std::size_t c = 0; c < kValues; ++c) v[c] += rest[c];
+            std::fill(ahead_.begin(), ahead_.end(), Point{v, false, false});
+            now_ = v;
+            hold_ = delay_; // until the first point arrives there, the stage does what the last note said
+            pieceLeft_ = 0;
+            calm_ = 0;
+        }
+        lead(sample + done, k);
+        std::size_t i = 0;
+        const auto run = [&](std::size_t m) noexcept KM_REALTIME {
+            while (m > 0) {
+                std::size_t j = 0;
+                while (j < m && !ahead_[delay_ + i + j].rise) ++j;
+                if (j == 0) {
+                    // A side sets in `delay` samples from now: the filters start, unheard, to have settled by then.
+                    if (!stage.isRunning()) stage.schedule(settingsOf(ahead_[delay_ + i].v), delay_, piece_);
+                    j = 1;
+                    while (j < m && !ahead_[delay_ + i + j].rise) ++j;
+                }
+                const std::size_t at = done + i;
+                stage.process(early + at, mid + at, left + at, right + at, j);
+                i += j;
+                m -= j;
+            }
+        };
+        while (i < k) {
+            if (hold_ > 0) {
+                const std::size_t m = std::min(hold_, k - i);
+                hold_ -= m;
+                run(m);
+                continue;
+            }
+            if (pieceLeft_ == 0) {
+                std::size_t still = 0;
+                while (i + still < k && same(ahead_[i + still].v, now_)) ++still;
+                if (still > 0) {
+                    run(still);
+                    continue;
+                }
+                std::size_t m = 1;
+                while (m < piece_ && !ahead_[i + m].cut) ++m;
+                now_ = ahead_[i + m - 1].v;
+                stage.schedule(settingsOf(now_), 0, m);
+                pieceLeft_ = m;
+            }
+            const std::size_t m = std::min(pieceLeft_, k - i);
+            pieceLeft_ -= m;
+            run(m);
+        }
+        std::copy_n(ahead_.begin() + static_cast<std::ptrdiff_t>(k), delay_, ahead_.begin());
+        done += k;
+    }
+}
+
+} // namespace km::engine

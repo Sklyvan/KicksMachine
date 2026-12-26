@@ -29,13 +29,28 @@ struct PointQueue {
     bool (*read)(void* host, int index, int& sample, double& normalised) = nullptr;
 };
 
+/// One parameter's line through its points: from the last value before the block to the point that is next.
+struct HostCurve {
+    PointQueue queue;
+    double before = 0.0;               ///< the value at sample -1
+    int next = 0;                      ///< index of the point after `to`
+    std::int64_t from = -1, to = -1;   ///< the line that is running
+    double fromValue = 0.0, toValue = 0.0;
+    bool line = false;                 ///< false: behind the last point
+
+    void rewind() noexcept KM_REALTIME;
+    void advance() noexcept KM_REALTIME;
+    /// Plain value at a sample; last: the block's last value, for behind the last point. Samples may not go back.
+    [[nodiscard]] float at(std::int64_t sample, const HostParam& param, float last) noexcept KM_REALTIME;
+};
+
 class HostPoints {
 public:
     /// Asks for hostParams(), which allocates once: not on the audio thread.
     HostPoints() : params_(hostParams()) {}
 
     /// No points: the host has none for this block.
-    void clear() noexcept KM_REALTIME { count_ = 0; }
+    void clear() noexcept KM_REALTIME { count_ = inside_ = 0; }
     /// before: the value before this block, 0 to 1. At most one queue per slot; one over the capacity is
     /// left out, and its parameter has the block's last value throughout.
     void addQueue(std::size_t slot, float before, const PointQueue& queue) noexcept KM_REALTIME;
@@ -43,26 +58,34 @@ public:
     /// stay until the next clear().
     void setLast(const float* last) noexcept KM_REALTIME;
     /// Some value moves inside the block.
-    [[nodiscard]] bool any() const noexcept KM_REALTIME { return count_ > 0; }
+    [[nodiscard]] bool any() const noexcept KM_REALTIME { return inside_ > 0; }
+    /// The host sent points, if only at the first sample.
+    [[nodiscard]] bool sent() const noexcept KM_REALTIME { return count_ > 0; }
+    /// The points of one slot, from the start of the block, to be read apart from at(). False: it has none.
+    bool curveOf(std::size_t slot, HostCurve& curve) const noexcept KM_REALTIME;
+    [[nodiscard]] const HostParam& param(std::size_t slot) const noexcept KM_REALTIME { return params_[slot]; }
+    /// The block's last value of a slot.
+    [[nodiscard]] float last(std::size_t slot) const noexcept KM_REALTIME { return last_[slot]; }
     /// Plain values at a sample, in hostParams() order, until the next call. After setLast(); samples may not go back.
     const float* at(std::size_t sample) noexcept KM_REALTIME;
 
 private:
-    struct Curve {
+    struct Curve : HostCurve {
         std::size_t slot = 0;
-        PointQueue queue;
-        int next = 0;                      ///< index of the point after `to`
-        std::int64_t from = -1, to = -1;   ///< the line that is running
-        double fromValue = 0.0, toValue = 0.0;
-        bool line = false;                 ///< false: behind the last point
     };
-    static void advance(Curve& curve) noexcept KM_REALTIME;
 
     std::span<const HostParam> params_;
     std::array<Curve, kMaxAutomatable> curves_{};
-    std::size_t count_ = 0;
+    std::size_t count_ = 0;  ///< curves
+    std::size_t inside_ = 0; ///< those that move behind the first sample
     const float* last_ = nullptr;
     std::array<float, kMaxAutomatable> values_{};
+};
+
+/// The points of the block an engine call belongs to, and the sample of the block the call starts at.
+struct HostMoves {
+    const HostPoints* points = nullptr;
+    std::size_t at = 0;
 };
 
 } // namespace km::engine
