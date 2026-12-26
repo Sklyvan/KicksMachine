@@ -209,6 +209,21 @@ def zaag_drift() -> np.ndarray:
     return _zaag(np.clip((_time() - 0.05) / 0.06, 0, 1), 60 * np.exp(-_time() / 0.2))
 
 
+def uptempo() -> np.ndarray:
+    """An Uptempo kick on note 29, 390 ms long, built as the private references measure (D-589).
+
+    A saturated sub from start to end, 95 ms of mid-heavy punch, then a hollow with everything above 1 kHz
+    38 dB below the punch while the sub stays full, and a crunch that is back from 210 ms to the end.
+    """
+    t = _time(0.39)
+    note = 440 * 2 ** ((29 - 69) / 12)
+    punch = _bell(_dense(_phase(t, note)), 700, 6, 1.0) * np.clip((0.105 - t) / 0.02, 0, 1)
+    crunch = _bell(_dense(2 * np.pi * note * t), 2000, 6, 1.5)
+    level = np.maximum(np.clip((t - 0.19) / 0.02, 0, 1), 0.014)
+    sub = np.tanh(2 * np.sin(2 * np.pi * note * t))
+    return _unit(_gate(np.clip(1.2 * (0.8 * sub + 0.7 * punch + 1.0 * level * crunch), -1, 1)))
+
+
 KICKS: dict[str, Callable[[], np.ndarray]] = {
     f.__name__: f
     for f in (
@@ -229,11 +244,12 @@ KICKS: dict[str, Callable[[], np.ndarray]] = {
         zaag_even,
         zaag_swell,
         zaag_drift,
+        uptempo,
     )
 }
 
 
-CONTROL = {name: "plain" for name in KICKS if name not in ("plain", "saw", "zaag_even")}
+CONTROL = {name: "plain" for name in KICKS if name not in ("plain", "saw", "zaag_even", "uptempo")}
 CONTROL.update({"detuned": "saw", "zaag_swell": "zaag_even", "zaag_drift": "zaag_even"})
 RANDOM = {"click_layer": click_layer, "reverb_gate": reverb_gate}  # these hold noise and take a seed
 

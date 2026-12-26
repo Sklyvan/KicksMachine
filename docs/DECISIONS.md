@@ -3177,6 +3177,25 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not shown:** other seeds, real kicks, how the results sound, a fit with a lower tail on more than the planted tests.
 - **Revert:** set `ATTACK_WEIGHT` to 0.
 
+## D-589 The fitter prepared for Uptempo: deeper lanes, key tracking of the punch, a DC gate that can be off
+- **Lanes:** a level lane covers the whole 36 dB range of an output gain, 21.6 dB before. It starts without effect at a gain of 0 dB, where it reaches 24 dB down. The gain is free up to 12 dB, which gives the rest.
+- **Why not start at 12 dB:** lane values are stored in steps of 0.001, so no value gives exactly 0 dB, and the start would no longer be the same kick bit for bit.
+- **Key tracking of the punch:** full, 0.75, 0.5, 0.25 and none are tried at every live reading. The punch turns around the fitted note, so the stored render there is the same with all of them and the attack term of D-588 decides. A tie keeps full tracking. A start preset with its own setting keeps it.
+- **DC gate:** `--no-dc-gate` lets the live DC be read and reported, but it decides nothing. The default stays on.
+- **Proof kick `uptempo`:** note 29, 390 ms, saturated sub from start to end, 95 ms of punch, then the band above 1 kHz drops by 38 dB while the sub stays full, and a crunch returns until the end.
+- **Figures** (that kick, seed 1, 200 BPM, one fit each; hollow = level above 1 kHz in the punch minus that in the hollow, 38.2 dB in the target):
+
+| Code | Loss | Attack, mean / worst note | Worst live DC (note) | Punch key tracking | Hollow | Minutes |
+|---|---|---|---|---|---|---|
+| before (339c757), gate on | 6.44 | 0.64 / 1.30 dB | 0.081 % (30) | 1 | 24.1 dB | 45 |
+| now (643b200), gate on | 5.72 | 0.56 / 0.76 dB | 0.062 % (41) | 0.25 | 25.5 dB | 55 |
+| now (643b200), gate off | 4.19 | 0.43 / 0.76 dB | 3.09 % (42) | 0 | 23.3 dB | 21 |
+
+- **Reading:** the gate costs 1.5 of the loss here. With full tracking the two new fits would read 0.88 and 0.62 dB, so the key tracking gives 0.2 to 0.3 dB.
+- **Not reached: the hollow.** No lane uses its depth. In the fit without the gate a deeper lane makes the loss worse (4.2 to 5.2), and the other layers leave the band 28 dB below the punch even with the lane fully down. So the depth of the lanes is not what limits it.
+- **Not shown:** other seeds, real references, how the results sound, a warm start. The construction with two crunches never became a finalist from a cold start. (D-620 changes that and adds the warm start.)
+- **Revert:** `LANE_DEPTH` to -0.6 and no `track_punch` in `run.py`.
+
 ## D-590 Zaag 02 and Zaag 03 are bundled with an exception to the authoring rules
 - **What:** two presets after listening rounds. They break five rules: level lanes, two hard clippers in a row on one layer, clipper arguments far above 24 dB, a ring modulator at mix 0 that only separates the two clippers, and saw layers with a positive flanger into the bus clipper.
 - **Decision (orchestrator):** the exception holds for these two files and is no new general allowance. The price of each rule is measured and stands in `plugin/presets/README.md`; what is bad is named there and in BLOCKERS: aliasing up to -23 and -33 dBFS live, live cost about 1.7 times the budget, live DC over the limit at most sample rates (D-599).
@@ -3317,3 +3336,28 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Tests that judge a clock run alone** (`RUN_SERIAL`): all with `[timing]` and `[perf]` as before, 17 more by name in `tests/CMakeLists.txt`, and `plugin_probe`. Tests that only give up after a long wait run beside others. `tests/scripts/test_serial_tests.py` fails for a renamed case and for a new one that reads a clock and is not in the list.
 - **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
 - **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
+
+## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
+- **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
+- **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.
+- **Tuning:** the preset's own cents, those of the reference and the sum are tried, the closest starts. Adding them always would detune a preset that was fitted to the same sound.
+- **Room below the lanes:** an output gain ends at -24 dB. With all lanes down Zaag 02 and 03 still leave -39 dB above 1 kHz, the proof kick has -54. So the gain of each shaper with a lane starts at 11 dB, and a shelf from 20 Hz up in an unused equaliser takes the same off again. The sound stays (0.06 dB in the loss), the floor falls by 6 to 8 dB. Without this the hollow stopped at 23 and 26 dB.
+- **Finals:** `zaag_two_crunches` always goes there, beside the best other construction and the best other one with lanes. Without that last one the cold start lost its winner (loss 5.7). The construction now has the build of Zaag 02 and 03: a low cut, bells and a shelf behind the first clippers. It uses all 20 equalisers, so it has no room for the shelves above.
+- **Price of the DC gate:** `--compare-dc-gate` fits with and without it and says what it costs. The gate stays on by default, for every start.
+- **Figures** (proof kick `uptempo`, 200 BPM, gate off, commit 280e386; hollow as in D-589, 38.2 dB in the target, goal over 32):
+
+| Start | Seed | Loss | Attack, mean / worst note | Worst live DC (note) | Hollow | Minutes |
+|---|---|---|---|---|---|---|
+| zaag_02 | 1 | 3.15 | 0.64 / 0.99 dB | 12.9 % (38) | 34.4 dB | 20 |
+| zaag_02 | 2 | 4.05 | 0.61 / 0.83 dB | 13.7 % (43) | 32.4 dB | 28 |
+| zaag_03 | 1 | 4.37 | 0.87 / 1.35 dB | 15.1 % (39) | 41.8 dB | 18 |
+| zaag_03 | 2 | 4.16 | 0.89 / 1.32 dB | 10.1 % (45) | 30.5 dB | 24 |
+| cold | 1 | 4.94 | 0.55 / 1.03 dB | 6.3 % (33) | 23.8 dB | 21 |
+| cold | 2 | 4.46 | 0.60 / 1.28 dB | 8.8 % (46) | 20.3 dB | 19 |
+
+- **Reading:** each warm start beats the cold one of its seed, by 0.3 to 1.8. Three of four reach the goal for the hollow. Both cold starts end on `zaag_saw`; `zaag_two_crunches` stays behind it (6.5 and 6.7 after its polish).
+- **Live DC is 100 to 150 times its limit** in the warm fits. They show what the search reaches and are not presets to ship.
+- **The attack term costs loss:** up to 1 dB between the warm search and the end.
+- **Known:** a search starts at 0.02 to 0.98 of a range, so values at an end move a little at first. A probe without this ended no better.
+- **Not shown:** the warm start with the gate on, real references, other proof kicks, how the results sound. Times are from a shared machine.
+- **Revert:** no `add_headroom` in `run.py`; `pinned` off in `zaag_two_crunches`; without `--preset` nothing else applies.
