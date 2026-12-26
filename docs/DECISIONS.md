@@ -3398,3 +3398,41 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
 - **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
 - **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
+
+## D-630 The sound from 44.1 to 192 kHz, measured (P1-ENG-007)
+All eight bundled presets on every note they are made for (65 kicks), live and stored, each against its own 48 kHz render. Largest difference found, in dB:
+
+| | 60 Hz to 4 kHz | the same, first 60 ms | 4 to 8 kHz | 8 to 12 kHz | 12 to 16 kHz | 16 to 20 kHz |
+|---|---|---|---|---|---|---|
+| live 44.1 | 0.6 | 1.5 (`zaag_03`) | 0.2 | +1.0 | -0.8 | -4.2 |
+| live 96 | 0.4 | 1.1 (`zaag_03`) | 0.4 | -3.2 | -5.3 | +6.1 |
+| live 192 | 0.6 | 1.0 (`zaag_03`) | 0.6 | -3.6 | -5.9 | +8.3 |
+| stored 44.1 | 0.7 | 1.0 (`zaag_03`) | 0.5 | +1.2 | +1.5 | -7.8 |
+| stored 96 | 1.1 | 1.1 | 0.9 | +1.7 | -4.4 | +6.4 |
+| stored 192 | 1.8 | 1.8 | 1.8 | +2.5 | +4.2 | +8.3 |
+
+- **The same at every rate:** tail pitch within 3.3 cents (`uptempo_01`, the others within 0.2), onset within 0.011 ms, length within one sample, peak of a stored kick within 0.01 dB. The live peak before the plugin's limiter differs by up to 1.6 dB.
+- **44.1 kHz is close to 48 kHz up to 16 kHz.** 88.2 kHz reads like 96, 176.4 like 192.
+- **The spectral distance of the contract does not pass.** Worst 5.7 at 44.1 and 6.7 at 192 kHz, median 2.0 and 4.9 (live). A script measured it, with a floor 60 dB under the loudest bin instead of the contract's -90 dBFS. The feature stays `passes: false`.
+- **Not judged by ear.**
+
+## D-631 Why it differs (P1-ENG-007)
+- **Treble above 48 kHz, main cause: the band-limit before each clipper (D-310, D-355) is a fraction of the rate.** It ends at 18 kHz at 48 kHz, at 36 at 96 and at 72 at 192, so the clipper gets other input. Tried in a scratch copy with the edge kept at 18 kHz (order 13), live, 96 kHz, one note, 12 to 16 kHz: `euphoric_01` -4.7 to -0.1 dB, `raw_01` -3.8 to -0.1, `zaag_03` -2.2 to +0.1, `zaag_01` +3.7 to +1.1. **Worse:** `uptempo_01` +2.8 to +9.5, in a band that is more than 50 dB under its loudest one today.
+- **EQ cuts near the top.** The bilinear design squeezes a high cut towards Nyquist. Calculated for 4 kHz, Q 0.7, at 14 kHz: 4.5 dB brighter at 96 than at 48 kHz, 1.4 dB darker at 44.1. This is probably the rest of `zaag_01`.
+- **A stored kick is louder above 48 kHz** (up to 1.8 dB, `raw_01`): the live level of the same bands stays within 0.6 dB and the live peak falls, so the limiter has less to turn down.
+- **The noise layer** draws one value per sample: another sequence at each rate and less level per Hz as the rate rises. Fixture `layer_noise_seeded`, live, at 192 kHz: 4 to 6 dB down in every band up to 16 kHz (6 expected). Only `zaag_02` and `zaag_03` use noise. Without it the distance of `zaag_03` at 44.1 kHz falls from 5.2 to 3.7 on note 33, that of `zaag_02` hardly moves.
+- **16 to 20 kHz at 44.1 kHz:** the known half-band edge (P3-DSP-026C).
+- **Not explained:** what remains of the distance once the edge is fixed, 2.0 to 5.3 on seven of the eight presets at 96 kHz (live, one note). At 44.1 kHz most of it lies above 8 kHz.
+- **Not a rate fault:** `eq_stack_extreme` falls silent on some notes, at 44.1 and at 48 kHz. That is the limiter past about 260 dB of reduction (D-266).
+
+## D-632 Tests for what holds across the rates (P1-ENG-007)
+- **Decision:** `tests/unit/test_sample_rate_invariance.cpp` holds the bundled presets to 1 dB per band from 60 Hz to 4 kHz, 5 cents, 0.05 ms onset, one sample of length and 0.05 dB of stored peak. Two notes each run in `fast`, every note in `slow`.
+- **Left out, because it does not hold:** everything above 4 kHz, the band levels of stored kicks above 48 kHz, the first 60 ms of the two presets with noise, the distance. So these tests passing is not the acceptance.
+- **How it reads:** each render at its own rate, no resampler. Band edges overlap; with hard edges the reading itself moved by up to 3 dB between the 44.1 and the 48 kHz family. A control plants 1.1 dB, 6 cents and 0.1 ms.
+
+## D-633 Proposal: what would bring the rates together (P1-ENG-007)
+**Not adopted, no engine code changed.**
+1. **Keep the band-limit at 18 kHz from 88.2 kHz up,** with a coefficient set per rate. 44.1 and 48 kHz stay bit-identical. It moves the treble of the presets Joan approved at 88.2 kHz and up, the live peak (up to 3.3 dB under that at 48 kHz in the trial, 1.3 today), `KM_DSP_VERSION`, and the reported live latency at those rates (the filter's delay goes from 1.3 to about 5 samples at 96 and 10 to 12 at 192 kHz). Aliasing and cost of it are not measured.
+2. **One noise sequence, defined at 48 kHz** (D-366 of the contract). 48 kHz stays bit-identical; at 44.1 kHz the click of `zaag_02` and `zaag_03` changes.
+3. **EQ: leave it.** A design without the squeeze would change the sound at 48 kHz.
+4. **The contract's limit needs a decision.** It caps the tolerance at half the smallest control. A 0.5 dB level change reads 0.5, so the cap is 0.25 at most, and nothing here comes near it, with or without step 1.

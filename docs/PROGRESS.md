@@ -1,6 +1,10 @@
 # Progress
 
 ## Now
+- **The same sound from 44.1 to 192 kHz (P1-ENG-007, D-630 to D-633, branch feat/rate-consistency), measured, not passed; `passes` untouched, no engine code changed:**
+  - At every rate the bundled presets keep body and mids (live within 1 dB per band up to 4 kHz), tail pitch, onset, length and stored peak. New tests hold this.
+  - 44.1 kHz is within 1.5 dB of 48 kHz up to 16 kHz. From 88.2 kHz up the treble differs by up to 5.9 dB below 16 kHz, mainly because the filter before the clippers moves with the rate.
+  - The contract's spectral distance fails and its limit cannot be met as written. Fixes are proposed in D-633 and wait for an answer. Nobody has listened.
 - **Stereo width (part of P3-DSP-019, D-606 to D-610, contract `stereo-width.md`, branch feat/stereo-width); `passes` untouched, the transient shaper of that feature is open:** a side signal made after the cache; the mono sum is the kick of before. Off in every preset, and off is bit-identical.
   - New parameter `widener.freq`, schema v3, 209 host parameters. Old presets and projects load as before.
   - Left and right stay under -0.1 dBTP by turning down the side only, so a wide preset has to be quieter, about 3 to 4 dB for a narrow and 6 dB for a wide kick.
