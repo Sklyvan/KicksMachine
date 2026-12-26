@@ -590,7 +590,7 @@ void checkReopenedSets() {
     if (peak(otherHit) <= 0.1f) throw std::runtime_error("the moved preset is silent");
     Values init;
     for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
-        const auto saving = std::make_unique<KicksMachineProcessor>();
+        auto saving = std::make_unique<KicksMachineProcessor>();
         if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
         const juce::StringArray ids = idsOf(*saving);
         for (int m = 1; m <= 8; ++m)
@@ -639,6 +639,7 @@ void checkReopenedSets() {
         const auto hits = opened->engine().cacheHits();
         if (playKick(*opened, kHit) != otherHit || opened->engine().cacheHits() != hits)
             throw std::runtime_error("a restored state plays a stored kick of the state before: " + entry.id);
+        saving.reset(); // else the pool shares its render, and none is made anew
         restore(*opened, state);
         opened->reset();
         // BRIEF 9b: a restore empties the cache (D-613). The render made anew is the one from before.

@@ -887,8 +887,18 @@ TEST_CASE("a restored state never plays a stored kick of the old state", "[p5-pl
         }
         return out;
     };
+    // As a preset load does it: the cache keeps its renders.
+    const auto load = [](Instance& x, const Preset& p) {
+        const LoadPlan plan = Session::planOf(p);
+        std::vector<float> before(kMaxAutomatable);
+        for (std::size_t i = 0; i < hostParams().size(); ++i) before[i] = x.host[i].load();
+        REQUIRE(x.loader.load(plan.snapshot, before.data()));
+        for (std::size_t i = 0; i < hostParams().size(); ++i) x.host[i] = plan.hostValues[i];
+        x.loader.hostValuesWritten();
+    };
+    const std::array<Preset, 5> presets{base, value, macros, curve, other};
     std::vector<State> states;
-    for (const Preset& p : {base, value, macros, curve, other}) {
+    for (const Preset& p : presets) {
         cached::ManualExecutor exec;
         Instance x(shipped(), 48000.0, 1024, &exec);
         put(x, p);
@@ -937,6 +947,18 @@ TEST_CASE("a restored state never plays a stored kick of the old state", "[p5-pl
                 REQUIRE(exec.serve());
                 x.block(64);
                 CHECK(hit(x) == states[from].stored);
+                // A restore empties the cache, so only a load shows that the key tells the two apart.
+                load(x, presets[to]);
+                const auto beforeLoad = x.engine->cacheHits();
+                CHECK(hit(x) == states[to].live);
+                CHECK(x.engine->cacheHits() == beforeLoad);
+                REQUIRE(exec.serve());
+                x.block(64);
+                CHECK(hit(x) == states[to].stored);
+                load(x, presets[from]);
+                const auto beforeBack = x.engine->cacheHits();
+                CHECK(hit(x) == states[from].stored);
+                CHECK(x.engine->cacheHits() == beforeBack + 1);
             }
 }
 

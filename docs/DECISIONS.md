@@ -2873,7 +2873,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Alternative, huge input:** count it as 0, as `LiveFormant` does (rejected here: it changes the bypass, which has to be bit for bit).
 - **Decision, timing:** the p99 row and the filtered row (costliest block index, minimum of 5 runs, below 26.67 us) gate everywhere. The raw worst block keeps its limit of 53.3 us and gates on the reference machine only; elsewhere it prints its reading.
 - **Why:** on an idle shared machine it exceeded the limit in 1 of 15 runs, from the scheduler. The filtered row is tighter and does not see that.
-- **How a machine is told apart:** no ctest timing test did so (they only relax in instrumented builds). The raw row reuses the switch of `km_bench` (D-140, `bench/BenchGate.h`): `KM_BENCH_REPORT_ONLY=1` marks a machine that is not the reference machine. Unset, it gates as before. The ctest steps of `ci.yml` and `release.yml` set it, on those steps only, so the raw row reports only on the CI runners (`tests/scripts/test_ci_report_only.py`). Nothing else in the ctest suite reads it, and those workflows do not build `km_bench`.
+- **How a machine is told apart:** no ctest timing test did so (they only relax in instrumented builds). The raw row reuses the switch of `km_bench` (D-140, `bench/BenchGate.h`): `KM_BENCH_REPORT_ONLY=1` marks a machine that is not the reference machine. Unset, it gates as before. The ctest steps of `ci.yml` and `release.yml` set it, on those steps only, so the raw row reports only on the CI runners (`tests/scripts/test_ci_report_only.py`). Nothing else in the ctest suite read it then (since D-615 the idle case of the render pool does), and those workflows do not build `km_bench`.
 - **Revert:** the clamp and `toFloatRange()` in `FormantShifter.cpp`; `gateRawWorst` in `test_live_formant.cpp`.
 
 ## D-454 The per-note limiter stage keeps the voice's safety clamp
@@ -3377,6 +3377,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-614 The state may hold the recent notes (P4-CCH-010)
 - Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
 
+## D-615 On a shared runner the pool's own idle cost gates, not the runner's (P4-CCH-008, row 12)
+- **What happened:** Windows CI on e3fb27e read 0.0513 percent for the pool against 0.05, after five attempts. A thread that only sleeps cost 0.0375 there. So three quarters of the budget were the runner's price for waking up.
+- **Decision:** with `KM_BENCH_REPORT_ONLY=1` (D-140, D-509) the whole share is reported. Where the bare sleeper is under the budget, what the pool adds to it gates, at 0.025 percent. Without the variable the 0.05 percent gate as before. Where the sleeper alone is over the budget nothing changes in either mode.
+- **Why 0.025:** 0.05 percent leaves 5 us for each of 100 polls a second. Half of that is for the pool, half for the wake-up. The failed run read 0.014. The condition variable that D-420 replaced added 0.026 to 0.040 there and would probably fail: at the low end it is just over the limit, and the best of five attempts counts. An even split is a choice, not a derivation.
+- **New in both modes:** at most 110 polls a second, from the 10 ms of the contract and not from the constant in the code. The counts (one thread polls, twenty instances cost the polls of one) gate everywhere, as before.
+- **Planted faults, in both modes:** every thread polls, and a wait of 1 ms. Both fail. On Windows a timeout ends at a tick of the clock, so a shorter wait would not poll more often there unless the host made the tick faster; the Linux job shows that fault.
+- **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note after a pause wait up to 65.6 ms for its render on Windows, where it is up to 25.6 ms now (D-420). The contract says 10 ms elsewhere.
+- **Still open:** the reading on the reference machine (BLOCKERS). The older idle case of P4-CCH-007 has the same edge and does not read the variable.
+
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
 - **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.
@@ -3401,3 +3410,40 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Known:** a search starts at 0.02 to 0.98 of a range, so values at an end move a little at first. A probe without this ended no better.
 - **Not shown:** the warm start with the gate on, real references, other proof kicks, how the results sound. Times are from a shared machine.
 - **Revert:** no `add_headroom` in `run.py`; `pinned` off in `zaag_two_crunches`; without `--preset` nothing else applies.
+
+## D-625 The width stage is cheaper with the same bits
+- **Where the time went** (median block of a loud kick, 7,200 cycles): the nine filter sections 55 percent, the 4x peak detection 33.
+- **Filters:** on AVX2 the sections run side by side, each lane on a neighbouring sample (`StereoWidthAvx2.cpp`). Every sample still sees the same operations in the same order. A moving edge is computed the same way, four at once. Pieces under 5 samples, and a piece in which the count of 20 ms of silence may run out, take the scalar loop.
+- **Detection:** `phaseAvx2` keeps its sums in registers instead of writing them back after each of the 20 taps. The peak limiter uses it too and gains about 10 percent. Where no point between samples can reach the ceiling the search is left out.
+- **Bits:** a test compares the filters with the sections in turn, on doubles, outputs and states. Another compares both paths through the stage, a third the peak search with an independent calculation. Against the old code the reviewer found no difference in 3,000 random runs at 44.1 to 192 kHz.
+- **Not covered:** a side that is NaN, where the old code turned the side off around it. That needs filters that blow up, which was seen at 8 to 11 kHz only.
+- Without AVX2 (arm64, old CPUs) only the last point helps.
+- **Before and after,** us per 128 samples at 48 kHz, one cloud VM, interleaved runs, median of five:
+
+| | mean | p99 |
+|---|---|---|
+| stage alone, width 2 | 4.6, now 3.1 | 8.3, now 4.8 |
+| the same, settings moving | 5.0, now 3.0 | 10.2, now 5.5 |
+| stored kick, width 2 | 7.2, now 4.3 | 16.3, now 7.3 |
+
+- **The p99 there is mostly the VM.** With the best of 400 passes for each block, the p99 over the blocks is 4.1, now 2.9 us; with one change of settings its worst block 6.3, now 3.4. Under the budget of 4, but the reference machine has the last word.
+
+## D-626 Proposal: Punch and Length of Zaag 02 and 03 that do something
+**A proposal, not adopted.** The presets in the repo are unchanged. Joan decides after listening. The saved sound would stay bit-identical (20 renders per preset).
+- **Punch** gets other targets. `zaag_02`: drive of the second shaper, attack times of tail and rumble, noise level, one EQ gain; saved at 0.5. `zaag_03`: attack times of rumble and tail; saved at 0.4.
+- **Length** goes from a kick that is 10 dB down at about 280 ms to the full 400 ms: all holds and the flanger mix. The flanger works as an echo of 356 ms on F1, so on a short kick it is a second hit and has to fall too. The saved position is the top.
+- **Three layer decays and tensions change** in each file. They lie after the end of the saved kick, so they are heard only below the top of Length.
+
+| note 29, distance to the saved kick | whole | 0 to 60 ms | first 10 ms, body and mids | today: whole, 0 to 60 ms |
+|---|---|---|---|---|
+| 02 Punch 0 | 0.72 | 2.30 | -1.6, -4.3 dB | 0.71, 2.43 |
+| 02 Punch 1 | 0.97 | 3.72 | +1.4, +3.1 dB | 0.22, 0.80 |
+| 03 Punch 0 | 0.74 | 2.69 | -2.3, -4.9 dB | 0, 0 (saved there) |
+| 03 Punch 1 | 0.85 | 4.73 | +0.6, +0.2 dB | 1.04, 4.22 |
+| 02 Length 0 | 10.62 | | level -4.0 dB | 1.19 |
+| 03 Length 0 | 10.04 | | level -3.8 dB | 1.02 |
+
+- **What Punch can not do:** on `zaag_03` upwards the bus clipper is already full, so more punch is mostly less bass and body in the first 60 ms (-5 and -10 dB, mids +3) and hardly a louder click.
+- **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
+- **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
+- **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.

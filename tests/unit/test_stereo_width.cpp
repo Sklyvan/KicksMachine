@@ -6,6 +6,7 @@
 #include "TestUtils.h"
 
 #include "dsp/StereoWidth.h"
+#include "dsp/StereoWidthKernels.h"
 #include "dsp/TruePeak.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +18,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <vector>
 
 using namespace km::test;
@@ -38,6 +40,7 @@ struct Change {
 struct Stereo {
     std::vector<float> left, right, mid;
     double factor = 1.0;
+    std::vector<int> rest; ///< after each call: 1 silent, 2 off as well
 
     [[nodiscard]] std::vector<float> side() const {
         std::vector<float> s(left.size());
@@ -48,9 +51,9 @@ struct Stereo {
 
 /// x through the stage as the engine runs it: early = x, mid = x kLook samples later.
 Stereo run(const std::vector<float>& x, double sr, const Settings& s, const std::vector<std::size_t>& cut = {256},
-           const std::vector<Change>& changes = {}) {
+           const std::vector<Change>& changes = {}, km::dsp::simd::Path path = km::dsp::simd::Path::Avx2) {
     const auto stage = std::make_unique<StereoWidth>();
-    stage->prepare(sr, kLook, kCeiling);
+    stage->prepare(sr, kLook, kCeiling, path);
     stage->begin(s);
     Stereo o;
     const std::size_t n = x.size();
@@ -67,6 +70,7 @@ Stereo run(const std::vector<float>& x, double sr, const Settings& s, const std:
         std::size_t len = std::min(n - pos, cut[k++ % cut.size()]);
         if (next < changes.size()) len = std::min(len, changes[next].at - pos);
         stage->process(x.data() + pos, o.left.data() + pos, o.left.data() + pos, o.right.data() + pos, len); // in place, as in the engine
+        o.rest.push_back((stage->isSilent() ? 1 : 0) + (stage->isOff() ? 1 : 0));
         pos += len;
     }
     o.factor = static_cast<double>(stage->minSideFactor());
@@ -260,6 +264,186 @@ TEST_CASE("width: the side is turned down smoothly", "[p3-dsp-019][width]") {
     CHECK(reduced > 10);
     CHECK(away <= 1e-5f);
     CHECK(steepest <= 1.0f / 20.0f);
+}
+
+TEST_CASE("width: every path gives the same bits", "[p3-dsp-019][width][simd]") {
+    // AVX2 runs the filters side by side and skips the peaks where none can be (D-625). Loud, quiet and silent stretches, settings
+    // that move with and without the edge, and pieces shorter than the filters are deep.
+    using km::dsp::simd::Path;
+    if (!km::dsp::simd::isAvailable(Path::Avx2)) SKIP("no AVX2 here: one path only");
+    std::mt19937 rng(625);
+    const auto draw = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
+    const auto setting = [&] { return Settings{static_cast<float>(draw(0.8, 2.0)), static_cast<float>(draw(500, 16000)), static_cast<float>(draw(20, 500))}; };
+    for (const double sr : kRates)
+        for (int story = 0; story < 6; ++story) {
+            CAPTURE(sr, story);
+            auto x = clippedKick(sr, 0.4, story == 5 ? 0.3f : 8.0f);
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                x[i] += 0.02f * static_cast<float>(draw(-1, 1));
+                if (story == 4) x[i] *= 1e-6f;
+                if (i > x.size() / 2 && i < x.size() / 2 + static_cast<std::size_t>(0.1 * sr)) x[i] = 0.0f;
+            }
+            if (story == 3) x[5000] = std::numeric_limits<float>::infinity();
+            std::vector<Change> changes;
+            for (std::size_t at = 500; at < x.size() - 1000; at += static_cast<std::size_t>(draw(200, 4000))) {
+                Settings to = setting();
+                if (!changes.empty() && changes.size() % 3 == 0) to.bypassHz = changes.back().to.bypassHz; // the edge stands
+                changes.push_back({at, to, static_cast<std::size_t>(draw(0, 100)), static_cast<std::size_t>(draw(1, 600))});
+            }
+            const Settings s = setting();
+            const std::vector<std::size_t> cut{128, 1, 4, 5, 6, 7, 133, 480, 3};
+            const auto plain = run(x, sr, s, cut, changes, Path::Baseline), fast = run(x, sr, s, cut, changes);
+            CHECK(plain.left != plain.right);
+            CHECK(fast.left == plain.left);
+            CHECK(fast.right == plain.right);
+            CHECK(fast.factor == plain.factor);
+            CHECK(fast.rest == plain.rest);
+        }
+}
+
+namespace {
+
+/// The nine sections one after the other on one sample, written from their equations: five allpasses in transposed
+/// direct form II, a trapezoidal one-pole high-pass, three trapezoidal state variable filters.
+double sectionsInTurn(km::dsp::width::Filters& f, double v, double corner, const double* edge) {
+    for (int a = 0; a < 5; ++a) {
+        const double y = f.apEnd[a] * v + f.z1[a];
+        f.z1[a] = f.apBand[a] * (v - y) + f.z2[a];
+        f.z2[a] = v - f.apEnd[a] * y;
+        v = y;
+    }
+    const double d = (v - f.hp) * corner, low = d + f.hp;
+    f.hp = low + d;
+    v = v - low;
+    for (int q = 0; q < 3; ++q) {
+        double c[6];
+        for (int n = 0; n < 6; ++n) c[n] = f.coef[n][q];
+        if (edge != nullptr) {
+            const double g = f.freq[q] * *edge, r = f.damping[q], z = f.notch[q];
+            const double a1 = 1.0 / (1.0 + g * (g + r)), a2 = g * a1, a3 = g * a2;
+            c[0] = 1.0 + z * a3 - r * a2;
+            c[1] = z * a2 - r * a1;
+            c[2] = z * (1.0 - a3) + r * a2;
+            c[3] = 2.0 * a1 - 1.0;
+            c[4] = 2.0 * a2;
+            c[5] = 2.0 * a3;
+        }
+        const double b = f.ic1[q], l = f.ic2[q], e = v - l;
+        const double y = c[0] * v + (c[1] * b + c[2] * l);
+        f.ic1[q] = c[3] * b + c[4] * e;
+        f.ic2[q] = l + c[4] * b + c[5] * e;
+        v = y;
+    }
+    return v;
+}
+
+} // namespace
+
+TEST_CASE("width: the AVX2 filters give the same doubles as the sections in turn", "[p3-dsp-019][width][simd]") {
+    // On doubles, outputs and states: a difference in the last place hardly ever survives the cast to float.
+    namespace width = km::dsp::width;
+    if (!km::dsp::simd::isAvailable(km::dsp::simd::Path::Avx2)) SKIP("no AVX2 here");
+    REQUIRE(width::avx2UnitHasAvx2());
+    std::mt19937 rng(6251);
+    const auto draw = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(rng); };
+    long differing = 0;
+    for (int story = 0; story < 400; ++story) {
+        const bool moving = story % 2 == 1;
+        width::Filters f{};
+        for (int a = 0; a < 5; ++a) {
+            f.apBand[a] = draw(-1.9, 1.9);
+            f.apEnd[a] = draw(0.2, 0.95);
+        }
+        for (int q = 0; q < 3; ++q) {
+            f.freq[q] = draw(0.5, 1.5);
+            f.damping[q] = draw(0.1, 1.5);
+            f.notch[q] = draw(-0.9, 0.5);
+            for (auto& c : f.coef) c[q] = draw(-0.5, 0.9);
+        }
+        auto plain = f;
+        for (int piece = 0; piece < 4; ++piece) {
+            const auto k = static_cast<std::size_t>(story < 248 ? 5 + story / 2 : std::uniform_int_distribution<int>(5, 128)(rng));
+            std::vector<float> x(k);
+            std::vector<double> corner(k), edge(k), out(k), want(k);
+            for (std::size_t i = 0; i < k; ++i) {
+                x[i] = static_cast<float>(draw(-1, 1));
+                corner[i] = draw(0.03, 0.6);
+                edge[i] = draw(0.001, 0.05);
+            }
+            width::filtersAvx2(f, x.data(), corner.data(), moving ? edge.data() : nullptr, out.data(), k);
+            for (std::size_t i = 0; i < k; ++i)
+                want[i] = sectionsInTurn(plain, static_cast<double>(x[i]), corner[i], moving ? &edge[i] : nullptr);
+            for (std::size_t i = 0; i < k; ++i) differing += out[i] != want[i];
+            for (int a = 0; a < 5; ++a) differing += f.z1[a] != plain.z1[a] || f.z2[a] != plain.z2[a];
+            for (int q = 0; q < 3; ++q) differing += f.ic1[q] != plain.ic1[q] || f.ic2[q] != plain.ic2[q];
+            differing += f.hp != plain.hp;
+            REQUIRE(std::isfinite(plain.hp));
+        }
+    }
+    CHECK(differing == 0);
+}
+
+TEST_CASE("width: the side is turned down exactly where a point between samples passes the ceiling", "[p3-dsp-019][width][simd]") {
+    // The input that makes the most of the interpolator, its taps' signs, up to 3 percent around the level where the
+    // largest point meets the ceiling. The stage leaves the search out below some level (D-625); a bound that is too
+    // generous fails here. The points are worked out from the side of a stage with a ceiling nothing reaches.
+    using km::dsp::simd::Path;
+    constexpr std::size_t n = 700;
+    const auto side = [](const std::vector<float>& x, float ceiling, Path path, float& factor) {
+        const auto stage = std::make_unique<StereoWidth>();
+        stage->prepare(48000.0, kLook, ceiling, path);
+        stage->begin({1.001f, 4000.0f, 200.0f}); // little side, so the bound on the sum is tight
+        const std::vector<float> none(x.size(), 0.0f);
+        std::vector<float> l(x.size()), r(x.size());
+        stage->process(x.data(), none.data(), l.data(), r.data(), x.size());
+        factor = stage->minSideFactor();
+        return l;
+    };
+    const float top = kCeiling * static_cast<float>(std::pow(10.0, -0.05 / 20.0)); // the stage aims 0.05 dB lower
+    const auto largestPoint = [&](const std::vector<float>& x) {
+        float factor = 1.0f;
+        auto s = side(x, 1000.0f, Path::Baseline, factor);
+        REQUIRE(factor == 1.0f);
+        s.erase(s.begin(), s.begin() + kLook);
+        float most = 0.0f;
+        std::vector<float> m(s.size() - 20), d(m.size());
+        for (int p = 1; p < 4; ++p) {
+            km::dsp::truepeak::steeringPhase(x.data(), m.size(), p, m.data(), Path::Baseline);
+            km::dsp::truepeak::steeringPhase(s.data(), d.size(), p, d.data(), Path::Baseline);
+            for (std::size_t i = 0; i < m.size(); ++i) most = std::max(most, std::abs(m[i]) + std::abs(d[i]));
+        }
+        return most;
+    };
+    int over = 0, under = 0;
+    for (int phase = 1; phase < 4; ++phase) {
+        std::vector<float> impulse(41, 0.0f), taps(21);
+        impulse[20] = 1.0f;
+        km::dsp::truepeak::steeringPhase(impulse.data(), taps.size(), phase, taps.data(), Path::Baseline);
+        for (const std::size_t at : {300u, 383u, 384u, 397u}) {
+            std::vector<float> signs(n, 0.0f);
+            for (std::size_t u = 0; u < taps.size(); ++u) signs[at + u] = taps[20 - u] < 0.0f ? -1.0f : 1.0f;
+            const float unit = largestPoint(signs);
+            for (int step = -30; step <= 30; ++step) {
+                auto x = signs;
+                for (float& v : x) v *= top / unit * (1.0f + 0.001f * static_cast<float>(step));
+                const float most = largestPoint(x);
+                for (const Path path : {Path::Baseline, Path::Avx2}) {
+                    float factor = 1.0f;
+                    (void)side(x, kCeiling, path, factor);
+                    INFO("phase " << phase << ", step " << step << ", at " << at << ", largest point " << most << ", factor " << factor);
+                    if (most > top * 1.000002f) {
+                        CHECK(factor < 1.0f);
+                        ++over;
+                    } else if (most < top * 0.999998f) {
+                        CHECK(factor == 1.0f);
+                        ++under;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(over > 100);
+    CHECK(under > 100);
 }
 
 TEST_CASE("width: any cut of the stream gives the same bits", "[p3-dsp-019][width]") {

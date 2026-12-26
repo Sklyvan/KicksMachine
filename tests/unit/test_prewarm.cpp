@@ -644,7 +644,6 @@ TEST_CASE(
   CHECK(r.size() == 12u);
 }
 
-// What a host does with a saved set: the state arrives before prepareToPlay.
 TEST_CASE("a knob that is not in the stored kick does not stop the warming", "[p4-cch-010][threads]") {
   const auto &reg = ParamRegistry::instance();
   Rig r(makePool());
@@ -670,6 +669,7 @@ TEST_CASE("a knob that is not in the stored kick does not stop the warming", "[p
   CHECK(r.warmups() == warmups + 1);
 }
 
+// What a host does with a saved set: the state arrives before prepareToPlay.
 TEST_CASE("a state restored before prepare() is warmed after it",
           "[p4-cch-010][threads]") {
   const Preset b = tone(0.25f, -18.0f);
@@ -745,6 +745,26 @@ TEST_CASE("a kick that sounds during a restore ends as it would have, and 13 "
   for (const int n : kOctave)
     checkEntry(r, h, n);
   CHECK(r.find(was, 29) == nullptr);
+}
+
+// Only a note that waits for its end keeps the old render, and no new one may find it.
+TEST_CASE("the same state restored while its kick sounds plays live at first", "[p4-cch-010][threads]") {
+  const Preset p = tone(2.5f);
+  const Heard h = heard(p);
+  Rig r(makePool());
+  r.load(p);
+  r.tap(29);
+  REQUIRE(arrive(r, h, 29));
+  settle(r);
+  r.host.engine->reset();
+  const auto hits = r.hits();
+  r.block(64, {noteAt(0, 29)});
+  REQUIRE(r.hits() == hits + 1);
+  r.restore(p, {});
+  r.block(64);
+  REQUIRE(r.find(h, 29) != nullptr); // it sounds
+  r.block(64, {noteAt(0, 29)});
+  CHECK(r.hits() == hits + 1);
 }
 
 TEST_CASE("a render of the time before a restore is dropped, under way or "

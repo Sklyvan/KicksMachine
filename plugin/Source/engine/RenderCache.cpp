@@ -44,7 +44,7 @@ CachedRender* CachedRender::create(const RenderKey& key, std::size_t frames, int
     if (bytes == 0) return nullptr;
     void* block = ::operator new(bytes, std::nothrow);
     if (block == nullptr) return nullptr;
-    auto* samples = reinterpret_cast<float*>(static_cast<std::byte*>(block) + sizeof(CachedRender));
+    auto* samples = reinterpret_cast<float*>(static_cast<char*>(block) + sizeof(CachedRender));
     std::uninitialized_fill_n(samples, frames * static_cast<std::size_t>(channels), 0.0f);
     return ::new (block) CachedRender(key, frames, channels, bytes, sampleRateOf(key), nullptr, samples);
 }
