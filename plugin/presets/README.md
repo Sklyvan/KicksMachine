@@ -152,7 +152,7 @@ goes until `master.gain` comes down, and the mono sum is quieter by exactly that
 | narrow (width 1.48, freq 8400) | 0 to 5.4 | 0 to 2.9 | 0 to 0.5 | none |
 | wide (width 1.65, freq 1400) | 0.4 to 16.5 | 0 to 11.7 | 0 to 5.8 | 0 to 2.1 |
 
-These are the lowest and highest of the eight presets here. `gabber_01` has hardly any highs and needs nothing;
+These are the lowest and highest of the eight older presets here. `gabber_01` has hardly any highs and needs nothing;
 `raw_01` and `euphoric_01` need the most. Rule: lower `master.gain` by 3 to 4 dB for a narrow kick and by about 6 dB
 for a wide one, then check with `render_cli --stereo`.
 
@@ -170,6 +170,13 @@ notes 24 to 47:
 | `gabber_01` | under -90 | under -90 | -36 | -85 | -28 | -45 |
 | `frenchcore_01` | -43 | under -90 | -23 | -53 | -18 | -23 |
 | `uptempo_01` | -58 | under -90 | -34 | -84 | -23 | -34 |
+| `uptempo_02` | -53 | under -90 | -33 | -55 | -26 | -30 |
+| `uptempo_03` | -43 | under -90 | -25 | -37 | -18 | -16 |
+| `uptempo_04` | -59 | under -90 | -36 | -60 | -31 | -35 |
+| `uptempo_05` | -55 | under -90 | -35 | -60 | -26 | -35 |
+| `uptempo_06` | -60 | under -90 | -38 | -55 | -28 | -36 |
+| `uptempo_07` | -54 | under -90 | -34 | -57 | -26 | -34 |
+| `uptempo_08` | -54 | under -90 | -32 | -58 | -26 | -31 |
 
 Note 33 alone is often much better: these are single notes. What mostly helps is `master.gain`: 6 dB less brings a wide
 kick to -49 dB or better and a narrow one under -90 dB. **At width 2 with
