@@ -22,6 +22,8 @@ variations and a render-against-target test.
 | `gabber_01.json` | Gabber, 175 BPM | F1 to C2 | one long 909-style sine with a pitch drop, driven through overdrive towards a square and low-passed |
 | `frenchcore_01.json` | Frenchcore, 200 BPM | F1 to C2 | sine punch through a tanh saturator; square tail held 1.25 beats (tempo-relative), high shelf and low cut into a hard clipper, then a mid bell, static resonant sub bell and a cut near 300 Hz; bus clip last |
 | `uptempo_01.json` | Uptempo, 200 BPM | D2 to A#2 (tail sounds an octave lower) | sine sub, sine punch and triangle tail layers; maximum bass boost at the kick frequency into a hard clipper; mid bell after it; bus clip last |
+| `uptempo_02.json` to `uptempo_06.json` | Uptempo, 200 BPM | F1 (accepted there), ranges below | the construction of Zaag 02 and 03 around the accepted kicks: keyed saw through two hard clippers in a row, a second saw an octave up, sine sub, square punch; three level lanes; `uptempo_05` is mono, the others have width |
+| `uptempo_07.json`, `uptempo_08.json` | Uptempo, 160 BPM | E1 (accepted there), ranges below | the same construction with more level into the bus clipper |
 
 Authoring rules (plan section 4, D-412, D-414, D-415): no automation lanes; no pass-through or
 unwired block (vocoder, formant, multiband, transient, gated or distorted reverb, shaper bias and
@@ -104,8 +106,34 @@ same tests as the other presets.
 
 The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
 
+## Uptempo 02 to 08: where to play them (D-658 to D-661)
+
+Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer
+and drive, and their live DC is far over the limit for a shipped kick. **Whether that is allowed is not decided yet.** Until it
+is, their live DC tests are red.
+
+While a kick plays live, a part of it sits off zero. Once its stored render is ready it does not, and an export uses stored
+renders. The offset itself can not be heard, but it takes headroom and can click where a kick is cut or a limiter follows.
+Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
+
+| Preset | Home | Highest, at | Under 2 percent | Keeps its attack |
+|---|---|---|---|---|
+| `uptempo_02` | F1 | 2.6, A#2 | C1 to G#2, B2 | C1 to B2 |
+| `uptempo_03` | F1 | 1.3, G2 | C1 to B2 | C1 to B2 |
+| `uptempo_04` | F1 | 1.1, G2 | C1 to B2 | D#1 to B2 |
+| `uptempo_05` | F1 | 1.6, G1 | C1 to B2 | C1 to B2 |
+| `uptempo_06` | F1 | 1.3, E1 | C1 to B2 | C1 to B2 |
+| `uptempo_07` | E1 | 9.5, F#2 | G1, G#1, C#2, E2, G#2, A2, B2 | C1 to B2 |
+| `uptempo_08` | E1 | 18.1, E2 | D#1, F1 to G1, B1 to C#2, G#2 | C1 to B2 |
+
+- **`uptempo_08`: play it from C1 to C#2.** There it stays at or under 5.0 percent. From D2 to G2 it reads 9 to 18 percent, so
+  live and stored differ most there; A#2 reads 9.
+- **`uptempo_07`: no range is clean.** It reads 4 to 7 percent from C1 to F#1 and most at D#2 (7.4) and F#2 (9.5). Leave those two out.
+- **For the final sound listen to the stored kick:** let it play once after a change, or export.
+- **Knobs raise it.** Worst found by a search with several knobs moved: 02 to 06 2.0 to 3.6, 07 11.9, 08 19.4 percent.
+
 ## Stereo width (D-606 to D-610)
-All presets here are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
+`uptempo_02`, `03`, `04`, `06`, `07` and `08` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
 plus right is still the mono kick.
 
 | Parameter | Does |
