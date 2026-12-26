@@ -19,6 +19,7 @@
 #include "engine/KickVoice.h"
 #include "engine/LayerGraph.h"
 #include "engine/LevelLanes.h"
+#include "engine/Macros.h"
 #include "engine/RenderKey.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -32,6 +33,7 @@
 #include <numbers>
 #include <random>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -599,8 +601,9 @@ std::vector<ParamValues> idleLanes(const ParamValues& base) {
 
 void checkIdleLanes(RenderQuality q) {
     for (const CorpusEntry& e : corpus()) {
-        const auto still = renderLive(e.effective, q, 33, 100, 170.0, kSr, 128);
-        for (const ParamValues& v : idleLanes(e.effective)) {
+        const ParamValues base = lanesOff(e.effective); // idleLanes() replaces a preset's own lanes
+        const auto still = renderLive(base, q, 33, 100, 170.0, kSr, 128);
+        for (const ParamValues& v : idleLanes(base)) {
             INFO(e.name << " at " << qualityName(q));
             CHECK(sameBytes(renderLive(v, q, 33, 100, 170.0, kSr, 128), still));
         }
@@ -1127,15 +1130,87 @@ const CorpusEntry& corpusEntry(const std::string& name) {
 
 constexpr double kLiftDb = 6.0; ///< of the lifting lanes, on every layer level and every shaper output
 
+/// Bundled presets with lanes of their own (contract zaag-bundled, D-591). The row 7 cases below play the test's
+/// lanes in place of a preset's own, which for these is a kick nobody ships; they are judged as saved instead.
+/// `distance` is live against reference on the day of the entry, notes 24 to 47; 0: inside the cap.
+struct OwnLanes {
+    const char* name;
+    std::array<double, 24> distance;
+};
+const std::vector<OwnLanes> kOwnLanes{
+    {"zaag_02", {3.879, 4.427, 4.553, 3.881, 4.482, 4.144, 5.001, 4.011, 4.784, 4.417, 5.688, 4.574,
+                 4.415, 5.218, 4.420, 4.783, 5.694, 4.043, 4.054, 4.930, 5.671, 4.984, 5.093, 5.054}},
+    {"zaag_03", {3.153, 3.129, 3.193, 3.189, 3.198, 3.767, 3.740, 3.162, 3.744, 3.047, 3.299, 2.941,
+                 3.501, 3.831, 3.241, 3.480, 3.890, 3.598, 3.328, 3.467, 3.113, 3.250, 3.463, 3.943}},
+};
+
+/// Live DC of a kick as saved in times the limit for a shipped kick (P4-ENG-001), 1e-3 x max(1, peak).
+double liveDcOfLimit(const ParamValues& v, int note, double sr) {
+    const auto x = render(v, RenderQuality::Live, note, sr);
+    return inv::dcAfter100ms(x, sr) / (inv::kDcLimit * std::max(1.0, static_cast<double>(inv::maxAbs(x))));
+}
+
+/// Bundled presets over that limit away from 48 kHz (D-599), at 44.1, 88.2 and 96 kHz, notes 24 to 47. An entry
+/// excuses one note at one rate, up to 5 percent above its reading, and has to go once the kick is as far inside.
+/// One is a close call under the limit, listed because another compiler may put it over (as in D-585).
+struct OverAtRate {
+    const char* name;
+    double sr;
+    int note;
+    double ofLimit;
+};
+const std::vector<OverAtRate> kOverAtRate{
+    {"zaag_02", 44100.0, 37, 1.14},
+    {"zaag_02", 88200.0, 26, 0.995}, // close call
+    {"zaag_02", 88200.0, 30, 1.27},
+    {"zaag_02", 88200.0, 34, 2.12},
+    {"zaag_02", 88200.0, 45, 2.63},
+    {"zaag_02", 96000.0, 26, 1.03},
+    {"zaag_02", 96000.0, 30, 1.37},
+    {"zaag_02", 96000.0, 34, 2.05},
+    {"zaag_02", 96000.0, 45, 2.43},
+    {"zaag_03", 96000.0, 28, 1.02},
+};
+
+/// A bundled preset with a lane that acts on a level that sounds, however little or late it moves.
+bool hasOwnLanes(const CorpusEntry& e) {
+    if (e.fixture) return false;
+    const ParamValues q = e.effective.quantised();
+    auto acts = [&](ParamId target, ParamId enabled) {
+        if (!q.getBool(enabled)) return false;
+        for (std::uint32_t i = 0; i < pid::kNumLanes; ++i)
+            if (laneMoves(q, i, target) && std::fpclassify(q.get(pid::lane(i, LaneSlot::Depth))) != FP_ZERO) return true;
+        return false;
+    };
+    bool any = false;
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
+        any = any || acts(level(static_cast<Layer>(l)), pid::layer(static_cast<Layer>(l), LayerSlot::Enabled));
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) any = any || acts(outGain(g), pid::shaper(g, ShaperSlot::Enabled));
+    return any;
+}
+
+/// Every bundled preset is judged either with the test's lanes or as saved.
+void checkAllJudged(std::size_t withTestLanes) {
+    std::size_t bundled = 0;
+    for (const CorpusEntry& e : corpus()) bundled += e.fixture ? 0u : 1u;
+    CHECK(withTestLanes == bundled - kOwnLanes.size());
+    // By name, so that none of the presets the cases were written for can leave them.
+    for (const char* name : {"euphoric_01", "frenchcore_01", "gabber_01", "raw_01", "uptempo_01", "zaag_01"}) {
+        INFO(name);
+        CHECK_FALSE(hasOwnLanes(corpusEntry(name)));
+    }
+}
+
 } // namespace
 
 namespace {
 
 /// Row 7 on every audible corpus kick of one directory at notes 29 and 36: without lanes, lowering and lifting.
 void checkRow7(bool fixtures) {
-    std::size_t leftOut = 0, breaks = 0, liftedLevels = 0, liftedOutputs = 0;
+    std::size_t leftOut = 0, breaks = 0, liftedLevels = 0, liftedOutputs = 0, judged = 0;
     for (const CorpusEntry& e : corpus()) {
-        if (e.fixture != fixtures || e.silentByDesign()) continue;
+        if (e.fixture != fixtures || e.silentByDesign() || hasOwnLanes(e)) continue;
+        ++judged;
         const ParamValues still = lanesOff(e.effective), lowered = withLanes(still), lifted = withLanes(still, kLiftDb, kLiftDb);
         for (std::uint32_t l = 0; l < pid::kNumLayers; ++l)
             liftedLevels += highestLevelDb(lifted, level(static_cast<Layer>(l))) > still.get(level(static_cast<Layer>(l))) + 5.0f ? 1u : 0u;
@@ -1183,6 +1258,7 @@ void checkRow7(bool fixtures) {
     auto isFixture = [](const char* name) { return corpusEntry(name).fixture; };
     CHECK(leftOut == static_cast<std::size_t>(std::count_if(kLeftOut.begin(), kLeftOut.end(), [&](const LeftOut& x) { return isFixture(x.name) == fixtures; })));
     CHECK(breaks == (fixtures ? kLaneBreaks.size() : 0u));
+    if (!fixtures) checkAllJudged(judged);
     CHECK(liftedLevels >= 6);
     CHECK(liftedOutputs >= 4);
 }
@@ -1303,9 +1379,10 @@ constexpr double kTie = 0.995;    ///< printed from here on, for the list
 constexpr double kKeepsIt = 0.99; ///< an entry under this share of its limit has to leave the list
 
 void checkRow7Rule(bool fixtures, int firstNote, int lastNote) {
-    std::size_t listed = 0;
+    std::size_t listed = 0, judged = 0;
     for (const CorpusEntry& e : corpus()) {
-        if (e.fixture != fixtures || e.silentByDesign()) continue;
+        if (e.fixture != fixtures || e.silentByDesign() || hasOwnLanes(e)) continue;
+        ++judged;
         const ParamValues still = lanesOff(e.effective);
         for (int note = firstNote; note <= lastNote; ++note)
             for (const bool lifts : {false, true}) {
@@ -1340,6 +1417,7 @@ void checkRow7Rule(bool fixtures, int firstNote, int lastNote) {
                 }
             }
     }
+    if (!fixtures) checkAllJudged(judged);
     // Every line of the list names a kick of the corpus and a note that is tested.
     CHECK(listed == static_cast<std::size_t>(std::count_if(kMovementBreaks.begin(), kMovementBreaks.end(), [&](const MovementBreak& b) {
               return corpusEntry(b.name).fixture == fixtures && b.note >= firstNote && b.note <= lastNote;
@@ -1381,6 +1459,221 @@ TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixtur
 TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixture presets, notes 44 to 47", "[p4-eng-003][lanes][equivalence][slow]") {
     checkRow7Rule(true, 44, 47);
 }
+
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[p4-eng-003][lanes][equivalence]") {
+    std::size_t found = 0;
+    for (const CorpusEntry& e : corpus()) {
+        const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
+        INFO(e.name);
+        CHECK(hasOwnLanes(e) == (own != kOwnLanes.end())); // a preset with lanes has to be named here
+        if (own == kOwnLanes.end()) continue;
+        ++found;
+        for (int note = 24; note <= 47; ++note) {
+            const Readings r = readings(e.effective, note);
+            const double peak = inv::maxAbs(render(e.effective, RenderQuality::Live, note));
+            const double listed = own->distance[static_cast<std::size_t>(note - 24)];
+            std::printf("row 7 as saved | %s | %d | %.4g dB | live DC %.4g, of its limit %.3f | clean %.3g | reference DC %.3g | true peak %.3f\n",
+                        e.name.c_str(), note, r[kDistance], r[kLiveDc], r[kLiveDc] / (inv::kDcLimit * std::max(1.0, peak)), r[kCleanPeak],
+                        r[kReferenceDc], r[kTruePeak]);
+            INFO("note " << note << ", distance " << r[kDistance] << " dB, listed " << listed << ", live DC " << r[kLiveDc] << " at a peak of " << peak);
+            CHECK(inside(kCleanPeak, r[kCleanPeak]));
+            CHECK(inside(kReferenceDc, r[kReferenceDc]));
+            CHECK(inside(kTruePeak, r[kTruePeak]));
+            // The rule for a shipped kick (P4-ENG-001); the plain cap of row 7 belongs to the test's lanes.
+            CHECK(r[kLiveDc] < inv::kDcLimit * std::max(1.0, peak));
+            CHECK(inside(kDistance, r[kDistance]) == (listed == 0.0)); // over the cap: with a figure; inside it: 0
+            if (listed == 0.0) continue;
+            const bool near = r[kDistance] <= kReadingMargin * listed;
+            CHECK(near);
+            // The rule of D-585. Up to 97 renders a note, so not for a reading that has failed already.
+            if (near) CHECK(r[kDistance] <= worstOnTheWay(e.effective, note, kDistance, r[kDistance]));
+        }
+    }
+    CHECK(found == kOwnLanes.size());
+}
+
+TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003][lanes]") {
+    CorpusEntry e = corpusEntry("zaag_01");
+    CHECK_FALSE(hasOwnLanes(e));
+    const ParamValues still = e.effective;
+    setLane(e.effective, 0, outGain(0), 0.01f, 300.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}}); // 0.4 dB
+    CHECK(hasOwnLanes(e));
+    e.effective = still;
+    setLane(e.effective, 0, outGain(0), -0.5f, 4000.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}}); // after 2 s
+    CHECK(hasOwnLanes(e));
+    e.effective.set(pid::shaper(0, ShaperSlot::Enabled), 0.0f); // its target does not sound
+    CHECK_FALSE(hasOwnLanes(e));
+}
+
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "[p4-eng-001][lanes][live-dc]") {
+    std::size_t found = 0;
+    for (const CorpusEntry& e : corpus()) {
+        if (e.fixture) continue;
+        for (const double sr : {44100.0, 88200.0, 96000.0}) {
+            for (int note = 24; note <= 47; ++note) {
+                const double r = liveDcOfLimit(e.effective, note, sr);
+                const auto entry = std::find_if(kOverAtRate.begin(), kOverAtRate.end(), [&](const OverAtRate& o) {
+                    return e.name == o.name && o.note == note && std::abs(o.sr - sr) < 1.0;
+                });
+                const bool listed = entry != kOverAtRate.end();
+                if (listed || r > 0.95) std::printf("live DC | %s | %.0f Hz | %d | %.4f of the limit%s\n", e.name.c_str(), sr, note, r, listed ? ", listed" : "");
+                INFO(e.name << " at " << sr << " Hz, note " << note << ": " << r << " of the limit");
+                if (!listed) {
+                    CHECK(r < 1.0);
+                    continue;
+                }
+                ++found;
+                CHECK(r <= kReadingMargin * entry->ofLimit);
+                CHECK(r > 1.0 / kReadingMargin); // well inside: take the entry out
+            }
+        }
+    }
+    CHECK(found == kOverAtRate.size());
+}
+
+namespace {
+
+/// Live DC of a preset with its own lanes under its macros (D-600), in times the limit of P4-ENG-001. The highest
+/// readings come from a search. A sample of positions cannot prove that no other position reads more.
+constexpr double kMacroDcCap = 9.0; ///< 0.9 percent of the peak
+
+using Knobs = std::array<float, 4>; ///< Punch, Crunch, Sub, Length
+
+struct MacroDcWorst {
+    double value = 0.0;
+    int note = 0;
+    Knobs at{};
+};
+
+double macroDc(const Preset& p, const Knobs& k, int note, double sr) {
+    ParamValues in = p.values, v;
+    for (std::uint32_t m = 0; m < k.size(); ++m) in.set(pid::macro(m), k[m]);
+    applyMacros(p.macros, in, v);
+    return liveDcOfLimit(v, note, sr);
+}
+
+/// Checks one position on the given notes and keeps the highest reading.
+void checkMacroDc(const CorpusEntry& e, double sr, const Knobs& k, const std::vector<int>& notes, MacroDcWorst& worst) {
+    for (const int note : notes) {
+        const double r = macroDc(e.preset, k, note, sr);
+        INFO(e.name << " at " << sr << " Hz, note " << note << ", knobs " << k[0] << " " << k[1] << " " << k[2] << " " << k[3] << ": " << r << " times the limit");
+        CHECK(r <= kMacroDcCap); // false for NaN
+        if (r > worst.value) worst = {r, note, k};
+    }
+}
+
+void printMacroDc(const CorpusEntry& e, double sr, const MacroDcWorst& w) {
+    std::printf("macro DC | %s | %.0f Hz | %.3f times the limit | note %d, knobs %.3f %.3f %.3f %.3f\n", e.name.c_str(), sr, w.value, w.note,
+                static_cast<double>(w.at[0]), static_cast<double>(w.at[1]), static_cast<double>(w.at[2]), static_cast<double>(w.at[3]));
+}
+
+const CorpusEntry& fourKnobPreset(const char* name) {
+    const CorpusEntry& e = corpusEntry(name);
+    REQUIRE(e.preset.macros.count == Knobs{}.size());
+    REQUIRE(e.preset.macros.macros[3].name() == "Length");
+    return e;
+}
+
+void checkMacroCorners(const CorpusEntry& e, double sr, const std::vector<int>& notes, MacroDcWorst& worst) {
+    for (int c = 0; c < 16; ++c) {
+        Knobs k{};
+        for (std::size_t m = 0; m < k.size(); ++m) k[m] = static_cast<float>((c >> m) & 1);
+        checkMacroDc(e, sr, k, notes, worst);
+    }
+}
+
+/// The highest position a search found per preset and rate: Length in 100 steps on every note, then climbing (D-600).
+struct MacroDcPin {
+    const char* name;
+    double sr;
+    int note;
+    Knobs at;
+};
+constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
+    {"zaag_03", 48000.0, 38, {0.424f, 1.000f, 0.000f, 0.174f}}, // 6.81
+    {"zaag_02", 48000.0, 37, {0.530f, 1.000f, 0.347f, 0.270f}}, // 7.60
+    {"zaag_03", 44100.0, 38, {0.180f, 1.000f, 0.000f, 0.067f}}, // 6.46
+    {"zaag_02", 44100.0, 37, {0.002f, 1.000f, 0.320f, 0.266f}}, // 7.93
+    {"zaag_03", 96000.0, 38, {0.212f, 1.000f, 0.000f, 0.070f}}, // 7.34
+    {"zaag_02", 96000.0, 45, {0.954f, 1.000f, 1.000f, 0.053f}}, // 7.80
+    {"zaag_03", 88200.0, 38, {0.190f, 1.000f, 0.000f, 0.069f}}, // 7.14
+    {"zaag_02", 88200.0, 45, {0.907f, 1.000f, 1.000f, 0.560f}}, // 7.61
+}};
+
+/// One preset, one rate: the corners and 24 fixed positions in between on every note, then Length in 40 steps on the notes
+/// that read highest. This does not catch every spike of a wider range: after a change of a range, search again (D-600).
+/// Length moves the point in the cycle where the layers stop, so the reading jumps within 1 ms of hold.
+void checkMacroPositions(const char* name, double sr) {
+    const CorpusEntry& e = fourKnobPreset(name);
+    MacroDcWorst worst;
+    std::vector<int> all;
+    for (int note = 24; note <= 47; ++note) all.push_back(note);
+    checkMacroCorners(e, sr, all, worst);
+    std::mt19937 gen(596);
+    for (int i = 0; i < 24; ++i) {
+        Knobs k{};
+        for (float& v : k) v = static_cast<float>(gen() % 1001u) / 1000.0f;
+        checkMacroDc(e, sr, k, all, worst);
+    }
+    for (const float sub : {0.0f, 0.3f, 1.0f})
+        for (int i = 0; i <= 40; ++i) checkMacroDc(e, sr, {0.5f, 1.0f, sub, static_cast<float>(i) / 40.0f}, {24, 25, 37, 38, 45}, worst);
+    int pins = 0;
+    for (const MacroDcPin& pin : kMacroDcPins) {
+        if (std::string_view(name) != pin.name || sr != pin.sr) continue;
+        checkMacroDc(e, sr, pin.at, {pin.note}, worst);
+        ++pins;
+    }
+    CHECK(pins == 1);
+    printMacroDc(e, sr, worst);
+}
+
+} // namespace
+
+TEST_CASE("live DC under the macros of Zaag 02 and 03 stays under its cap at the corners", "[p4-eng-001][lanes][live-dc][macros]") {
+    CHECK(kOwnLanes.size() == 2); // a third preset needs its own slow cases below
+    for (const OwnLanes& own : kOwnLanes) {
+        const CorpusEntry& e = fourKnobPreset(own.name);
+        MacroDcWorst worst;
+        checkMacroCorners(e, kSr, {24, 27, 30, 33, 36, 39, 42, 45}, worst);
+        CHECK(worst.value > 1.0); // the reading is not of a dead meter
+        printMacroDc(e, kSr, worst);
+    }
+}
+
+TEST_CASE("control for the macro cap: a Length that stops the kick early is over it", "[p4-eng-001][lanes][live-dc][macros]") {
+    // Zaag 03 with the first ranges of its macros. The corners and random positions had missed this spike.
+    Preset p = fourKnobPreset("zaag_03").preset;
+    const auto& reg = ParamRegistry::instance();
+    const auto widen = [&](const char* key, float from, float to) {
+        int found = 0;
+        for (std::size_t m = 0; m < p.macros.count; ++m)
+            for (std::size_t t = 0; t < p.macros.macros[m].targetCount; ++t) {
+                auto& target = p.macros.macros[m].targets[t];
+                if (target.param != reg.find(key)->id) continue;
+                target.from = from;
+                target.to = to;
+                ++found;
+            }
+        REQUIRE(found == 1);
+    };
+    widen("shpC.outGain", -6.0f, 8.8875f);
+    widen("rumble.level", -4.0f, 11.555556f);
+    for (const char* key : {"tail.ampHold", "tok.ampHold", "rumble.ampHold"}) widen(key, 140.0f, 420.0f);
+    widen("rumble.ampDecay", 120.0f, 20.0f);
+    double worst = 0.0;
+    for (int i = 0; i <= 10; ++i) worst = std::max(worst, macroDc(p, {0.266f, 1.0f, 0.906f, 0.155f + 0.001f * static_cast<float>(i)}, 24, kSr));
+    INFO(worst << " times the limit");
+    CHECK(worst > kMacroDcCap);
+}
+
+TEST_CASE("live DC over the macro positions, zaag_02, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 44100.0); }
+TEST_CASE("live DC over the macro positions, zaag_02, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 48000.0); }
+TEST_CASE("live DC over the macro positions, zaag_02, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 88200.0); }
+TEST_CASE("live DC over the macro positions, zaag_02, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_02", 96000.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 44100.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 48000.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 88200.0); }
+TEST_CASE("live DC over the macro positions, zaag_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 96000.0); }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {
     // The kick before its bus clipper, through a tanh outside the engine: the same DC, from a signal that has less than
