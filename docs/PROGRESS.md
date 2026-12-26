@@ -1,6 +1,11 @@
 # Progress
 
 ## Now
+- **Three small plugin items (D-627 to D-629, branch feat/plugin-small-items), on Linux; `passes` untouched:**
+  - Load plus restore to the first note (P5-PRF-001): worst 15 ms on a cloud VM, limit 200. Nothing had to be made faster; ctest `plugin_startup` guards it. Open: its second sentence is about the pre-warm, which does not exist yet (P4-CCH-010). Windows and macOS not measured.
+  - No editor, no window (P5-PLG-006): the processor no longer includes the editor's header, and plays every preset with no message thread in the process. Planted window calls fail in the static check and at run time.
+  - Evaluated once: P5-PLG-006 passes, P5-PRF-001 fails until there is a pre-warm to judge, P5-PLG-010 met its two sentences but not the joint contract (that part is added since). Findings on the tests are fixed, the fixes not evaluated again.
+  - pluginval (P5-PLG-010): both acceptance sentences are met on Windows and macOS. New in both workflows: fixed seed, up to 192 kHz, blocks of 32 to 2048 (D-489), and a control run that must be refused. These have run on Linux only so far.
 - **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, evaluated on Linux; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
   - The renderer (23 MB at 192 kHz) belongs to a thread that works, not to each instance. One idle thread polls for all.
   - Leaving does not wait for a render under way. The last instance joins the threads; a test loads and unloads a module 20 times.
