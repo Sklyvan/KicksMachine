@@ -1121,8 +1121,26 @@ ParamValues constantChange(const ParamValues& moved, bool lifts) {
     return v;
 }
 
+/// The corpus of the row 7 cases. asym_diode_dc stores Bias 0.7, which sounds since D-646: its readings from
+/// before keep the kick they were taken from, the fixture at Bias 0, under its name. The fixture as saved is one
+/// kick more, with entries of its own.
+constexpr const char* kBiasedAsSaved = "asym_diode_dc as saved";
+const std::vector<CorpusEntry>& kicks() {
+    static const std::vector<CorpusEntry> all = [] {
+        std::vector<CorpusEntry> v = corpus();
+        const auto diode = std::find_if(v.begin(), v.end(), [](const CorpusEntry& e) { return e.name == "asym_diode_dc"; });
+        if (diode == v.end()) return v; // corpusEntry() names it missing
+        CorpusEntry saved = *diode;
+        saved.name = kBiasedAsSaved;
+        diode->effective.set(pid::shaper(0, ShaperSlot::Bias), 0.0f);
+        v.push_back(std::move(saved));
+        return v;
+    }();
+    return all;
+}
+
 const CorpusEntry& corpusEntry(const std::string& name) {
-    for (const CorpusEntry& e : corpus())
+    for (const CorpusEntry& e : kicks())
         if (e.name == name) return e;
     FAIL("no preset " << name);
     return corpus().front();
@@ -1208,7 +1226,7 @@ namespace {
 /// Row 7 on every audible corpus kick of one directory at notes 29 and 36: without lanes, lowering and lifting.
 void checkRow7(bool fixtures) {
     std::size_t leftOut = 0, breaks = 0, liftedLevels = 0, liftedOutputs = 0, judged = 0;
-    for (const CorpusEntry& e : corpus()) {
+    for (const CorpusEntry& e : kicks()) {
         if (e.fixture != fixtures || e.silentByDesign() || hasOwnLanes(e)) continue;
         ++judged;
         const ParamValues still = lanesOff(e.effective), lowered = withLanes(still), lifted = withLanes(still, kLiftDb, kLiftDb);
@@ -1380,7 +1398,7 @@ constexpr double kKeepsIt = 0.99; ///< an entry under this share of its limit ha
 
 void checkRow7Rule(bool fixtures, int firstNote, int lastNote) {
     std::size_t listed = 0, judged = 0;
-    for (const CorpusEntry& e : corpus()) {
+    for (const CorpusEntry& e : kicks()) {
         if (e.fixture != fixtures || e.silentByDesign() || hasOwnLanes(e)) continue;
         ++judged;
         const ParamValues still = lanesOff(e.effective);

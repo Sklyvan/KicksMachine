@@ -3422,3 +3422,36 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **When it applies:** the graph reads Character and drive once per note, after the macros. Neither moves under a sounding note, so there is no step in one. The closing follows the group's own drive, not the level that reaches it.
 - **Nothing else moves:** the 742 renders of D-644 are byte-identical to main. Every preset and fixture stores 0.5.
 - **Tests:** harmonics against each shape's formula from 44.1 to 192 kHz, live and Reference; the kick-band sweep over drive and Character; one voice reused with another Character. The cache key case has a type that reads Character in every group, so `shape` left its list of silent parameters.
+
+## D-646 Bias of the shaper groups (P4-ENG-003, slice 1)
+- **Decision:** `shpX.bias` is added to the shape's argument after the drive, the same way for all eleven types: output = gain x (f(drive x input + bias) - f(bias)). A 7 Hz DC blocker follows, as the diode has. So silence stays silent, a note starts without a step, and an idle layer still sleeps. With bias 0 the code path is the old one.
+- **It closes at high drive:** the range of Bias goes linearly in dB from full at +30 dB of drive to 0 at +44 dB, for every type. Without this the live voice breaks the aliasing limit of -60 dBFS: overdrive from +34 to +40 dB (worst -59.56), diode from +41 dB (worst -58.84), inflator at Character 1 from +36 to +39 dB (worst -59.90). With it the sweep over type, drive, bias and Character reads -60.24 live and -87.8 Reference at worst. An offset of 1 on an argument of about 63 (+36 dB) changes little anyway.
+- **The layout rule leaves Bias out:** otherwise turning it up would drop a group from the chain. Two biased shapers at the limit of that rule read -77.7 live and -94.7 Reference at worst, and a test holds the limits there.
+- **When it applies:** read once per note, after the macros, like Character and drive. It is in the render key.
+- **Live DC, accepted and documented:** Bias can push the live voice far over the DC rule. Every active group at the same bias, 48 kHz, percent of full scale, notes F1 / C2:
+
+  | Preset | 0 | 0.1 | 0.3 | 1.0 |
+  |---|---|---|---|---|
+  | raw_01 | 0.03 / 0.01 | 0.2 / 1.9 | 0.5 / 5.4 | 3.3 / 12.7 |
+  | frenchcore_01 | 0.0 / 0.0 | 0.6 / 0.8 | 1.8 / 2.5 | 7.9 / 10.3 |
+  | euphoric_01 | 0.03 / 0.01 | 0.04 / 0.8 | 0.2 / 2.2 | 0.5 / 5.8 |
+  | gabber_01 | 0.01 / 0.01 | 1.1 / 1.2 | 2.5 / 2.7 | 3.4 / 3.8 |
+  | uptempo_01, zaag_01, zaag_02, zaag_03 | at most 0.08 | at most 0.13 | at most 0.24 | at most 0.42 |
+
+- **Where it comes from:** on `raw_01`, `frenchcore_01`, `euphoric_01` and `uptempo_01` at bias 1 the bus clipper makes nearly all of it from the lopsided wave: with the clipper off they read 0.02 or less. On `gabber_01` 1.5 percent is there before the clipper.
+- **Why accepted:** the default is 0, no bundled preset uses it, and stored kicks stay clean (0.02 at most in this table). A test holds the stored side at bias -1 and 1 on every bundled preset. The preset rule is unchanged: a bundled preset with Bias must meet the live DC rule like every other.
+- **For the user guide:** "Bias makes a shaper push harder on one side of the wave and adds even overtones. It works best at low and medium drive: above +30 dB it does less and less, and from +44 dB nothing. High Bias shifts the wave off its centre while you play live. The stored version of the kick, which plays from the second hit on, does not have that shift."
+- **Nothing else moves:** of the 742 renders of D-644 only the 28 of `asym_diode_dc` change. It stores Bias 0.7 for this purpose. Every reading pinned on it keeps its value and gets the kick it was taken from, the fixture at bias 0; the fixture as saved gets readings of its own from the evaluator.
+- **Alternative:** a range of 0.2 of today's, which keeps `raw_01` near 3.5 percent. Rejected: the control would do little.
+
+## D-647 Phaser spread stays without effect (P4-ENG-003, slice 1)
+- **Decision:** not wired. Spread means different phases left and right, and the layer graph is mono: there is no second channel for it to sound on. The stereo part of the plugin comes after the cache and has no phaser.
+- **Alternative:** spreading the notches in mono. Rejected: that is another effect under the name of this one, and would have to change when the graph gets a second channel.
+
+## D-648 Reverb size and mod stay without effect in this slice (P4-ENG-003)
+- **Decision:** out of slice 1. A version for the plate only was possible for part of it, but a knob that works for one of two reverb types confuses more than it helps.
+
+## D-649 Controls without effect in the editor: proposal, not built (P4-ENG-003)
+- **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, phaser spread, reverb size and mod, and the blocks that only pass sound through.
+- **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
+- **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).

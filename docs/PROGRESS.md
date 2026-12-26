@@ -1,6 +1,11 @@
 # Progress
 
 ## Now
+- **Controls that did nothing now sound, slice 1 (P4-ENG-003, D-644 to D-649, branch feat/inert-params); `passes` untouched:** notch and band-pass bells, Character of the diode, the inflator and the wavefolder, Bias of all shapers. At their defaults every render is bit-identical to main (742 renders).
+  - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.
+  - **Bias makes live DC,** up to 12.7 percent at full Bias (D-646). Stored kicks stay clean.
+  - Still without effect: Character on the other eight types, phaser spread, reverb size and mod. The editor shows them as normal controls (proposal in D-649).
+  - **Open for Joan:** the bitcrusher plays 8 bits, D-020 says 12 at the default. Changing it would change saved kicks.
 - **Stereo width (part of P3-DSP-019, D-606 to D-610, contract `stereo-width.md`, branch feat/stereo-width); `passes` untouched, the transient shaper of that feature is open:** a side signal made after the cache; the mono sum is the kick of before. Off in every preset, and off is bit-identical.
   - New parameter `widener.freq`, schema v3, 209 host parameters. Old presets and projects load as before.
   - Left and right stay under -0.1 dBTP by turning down the side only, so a wide preset has to be quieter, about 3 to 4 dB for a narrow and 6 dB for a wide kick.

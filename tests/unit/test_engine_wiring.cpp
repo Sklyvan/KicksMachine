@@ -3,6 +3,7 @@
 // default leaves every sample as it was, and that the host block size does not matter.
 #include "PresetCorpus.h"
 #include "RenderHelpers.h"
+#include "RenderInvariants.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Waveshapers.h"
 #include "engine/LayerGraph.h"
@@ -250,4 +251,155 @@ TEST_CASE("the diode's upper Character half closes without a step between +36 an
     }
     INFO("largest move of the second harmonic " << largest);
     CHECK(largest < 0.03);
+}
+
+// Bias (D-646): the shape works around another point. f(drive x + bias) - f(bias), then the 7 Hz blocker.
+TEST_CASE("Bias shifts the working point of every shaper type as its formula says", "[p4-eng-003][fast][wiring]") {
+    namespace sh = km::dsp::shape;
+    const auto check = [](int type, const auto& fn) {
+        for (const double sr : {44100.0, 48000.0, 192000.0})
+            for (const RenderQuality quality : {RenderQuality::Live, RenderQuality::Reference})
+                for (const float bias : {-0.7f, 0.1f, 0.3f, 1.0f}) {
+                    ParamValues v;
+                    group(v, 0, Route::Tail, 0, type, 12.0f);
+                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+                    const auto want = harmonicsOfShape(fn, 12.0, static_cast<double>(bias)), got = harmonicsOf(v, sr, quality);
+                    for (std::size_t k = 0; k < got.size(); ++k) {
+                        INFO("type " << type << ", bias " << bias << ", " << sr << " Hz, harmonic " << k + 1 << ": " << got[k]
+                                     << " wanted " << want[k]);
+                        CHECK(std::abs(got[k] - want[k]) < 0.004);
+                    }
+                }
+    };
+    check(0, sh::HardClip{});
+    check(1, sh::Tanh{});
+    check(2, sh::Cubic{});
+    check(3, sh::SineFold{});
+    check(4, sh::Overdrive{});
+    check(5, sh::Diode{});
+    check(6, sh::Waveshaper{});
+    check(7, sh::Inflator{});
+    check(8, sh::HalfSine{});
+    check(9, sh::Wavefolder{});
+    check(10, sh::Bitcrusher{});
+}
+
+TEST_CASE("a biased shaper is silent on silence, starts without a step and lets its layer sleep", "[p4-eng-003][fast][wiring]") {
+    for (int type = 0; type < 11; ++type)
+        for (const RenderQuality quality : {RenderQuality::Live, RenderQuality::Reference}) {
+            INFO("type " << type);
+            ParamValues v;
+            group(v, 0, Route::Tail, 0, type, 0.0f);
+            v.set(pid::shaper(0, pid::ShaperSlot::Bias), -0.7f);
+            v.set(pid::shaper(0, pid::ShaperSlot::Passes), 2.0f);
+            const auto y = chain(v, Route::Tail, std::vector<float>(4096, 0.0f), 48000.0, quality);
+            CHECK(std::all_of(y.begin(), y.end(), [](float s) { return std::abs(s) < 1e-9f; }));
+        }
+    ParamValues v;
+    group(v, 0, Route::Tail, 0, 1, 6.0f);
+    v.set(pid::shaper(0, pid::ShaperSlot::Bias), 0.4f);
+    LayerGraph g;
+    g.prepare(48000.0, 32, RenderQuality::Live);
+    const ParamValues p = v.quantised();
+    g.configure(p, CurveSet{}, describeGraph(p, CurveSet{}), 41);
+    const std::vector<float> zeros(4096, 0.0f);
+    std::vector<float> out(zeros.size());
+    std::array<const float*, 6> sources{};
+    sources.fill(zeros.data());
+    g.process(sources, out.data(), out.size());
+    const auto first = g.restSkippedSamples();
+    CHECK(first == zeros.size()); // the biased layer, the only one with a chain
+    g.reset();
+    g.process(sources, out.data(), out.size());
+    CHECK(g.restSkippedSamples() == 2 * first);
+}
+
+TEST_CASE("biased and re-characterised shapers render the same bits for every host block and stay inside the bound",
+          "[p4-eng-003][fast][wiring]") {
+    for (int type = 0; type < 11; ++type) {
+        ParamValues v;
+        group(v, 0, Route::Tail, 0, type, 9.0f);
+        v.set(pid::shaper(0, pid::ShaperSlot::Bias), type % 2 == 0 ? 0.35f : -0.9f);
+        v.set(pid::shaper(0, pid::ShaperSlot::Shape), 0.8f);
+        v.set(pid::shaper(0, pid::ShaperSlot::Mix), 0.7f);
+        const auto whole = liveInBlocks(v, 48000.0, 512);
+        for (const std::size_t block : {std::size_t{1}, std::size_t{333}, std::size_t{4096}}) {
+            INFO("type " << type << ", blocks of " << block);
+            CHECK(sameBytes(whole, liveInBlocks(v, 48000.0, block)));
+        }
+        // The level walk's bound against full-scale sines, squares and steps.
+        for (std::uint32_t l = 0; l < 6; ++l)
+            v.set(pid::layer(static_cast<pid::Layer>(l), pid::LayerSlot::Enabled), l == 3 ? 1.0f : 0.0f);
+        v.set(pid::layer(pid::Layer::Tail, pid::LayerSlot::Level), 0.0f);
+        v.set(pid::shaper(0, pid::ShaperSlot::Mix), 1.0f);
+        double ringing = 1.0; // the unbiased shaper's own excess: the half-bands ring behind a square's edge
+        for (const float bias : {0.0f, -1.0f, -0.3f, 0.6f, 1.0f}) {
+            v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+            auto g = std::make_unique<LayerGraph>();
+            g->prepare(48000.0, 32, RenderQuality::Live);
+            const ParamValues p = v.quantised();
+            g->configure(p, CurveSet{}, describeGraph(p, CurveSet{}), 41);
+            const double bound = g->outputBound();
+            double peak = 0.0;
+            for (const double hz : {3.0, 40.0, 900.0})
+                for (const bool square : {false, true}) {
+                    std::vector<float> x(48000);
+                    for (std::size_t i = 0; i < x.size(); ++i) {
+                        const double s = std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / 48000.0);
+                        x[i] = static_cast<float>(square ? (s >= 0.0 ? 1.0 : -1.0) : s);
+                    }
+                    for (const float s : chain(v, Route::Tail, x, 48000.0, RenderQuality::Live)) peak = std::max(peak, std::abs(static_cast<double>(s)));
+                }
+            INFO("type " << type << ", bias " << bias << ": peak " << peak << ", bound " << bound);
+            if (bias == 0.0f) ringing = std::max(1.0, peak / bound);
+            else CHECK(peak <= 1.02 * ringing * bound);
+        }
+    }
+}
+
+TEST_CASE("turning Bias up does not drop a shaper from a chain that runs without it", "[p4-eng-003][fast][wiring]") {
+    // The layout rule (D-190) at its limit for each pair, found without bias; then every bias.
+    for (const int first : {0, 1, 2, 5, 6, 7, 8})
+        for (const int second : {1, 2, 5, 6, 7, 8}) {
+            ParamValues v;
+            float drive = 12.0f;
+            const auto rejected = [&] {
+                group(v, 0, Route::Tail, 0, first, drive);
+                group(v, 1, Route::Tail, 1, second, drive);
+                return (describeGraph(v.quantised(), CurveSet{}).issues & kIssueLayoutRejected) != 0;
+            };
+            while (drive > 0.0f && rejected()) drive -= 0.5f;
+            if (rejected()) continue; // never accepted together
+            for (const float a : {-1.0f, 0.0f, 0.001f, 1.0f})
+                for (const float b : {-1.0f, 0.0f, 0.001f, 1.0f}) {
+                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), a);
+                    v.set(pid::shaper(1, pid::ShaperSlot::Bias), b);
+                    INFO("types " << first << ", " << second << " at +" << drive << " dB, bias " << a << ", " << b);
+                    CHECK_FALSE(rejected());
+                }
+            v.set(pid::shaper(0, pid::ShaperSlot::Bias), 0.0f);
+            v.set(pid::shaper(1, pid::ShaperSlot::Bias), 0.0f);
+        }
+}
+
+TEST_CASE("a stored kick of a bundled preset keeps the DC limit with Bias at both ends", "[p4-eng-003][fast][wiring]") {
+    // The live voice does not (D-646): mostly its bus clipper makes DC of the lopsided wave. The stored kick takes it out.
+    std::size_t biased = 0;
+    for (const CorpusEntry& e : corpus()) {
+        if (e.fixture) continue;
+        for (const float bias : {-1.0f, 1.0f}) {
+            ParamValues v = e.effective;
+            for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) v.set(pid::shaper(g, pid::ShaperSlot::Bias), bias);
+            for (const int note : {29, 36})
+                for (const bool playback : {false, true}) {
+                    const auto d = renderReference(v, note, 127, 150.0, 48000.0, playback);
+                    const double dc = inv::dcAfter100ms(d.x, 48000.0);
+                    INFO(e.name << ", bias " << bias << ", note " << note << ", playback gain " << playback << ": " << dc);
+                    REQUIRE(d.ok);
+                    CHECK(dc < inv::kDcLimit);
+                    biased += sameBytes(d.x, renderReference(e.effective, note, 127, 150.0, 48000.0, playback).x) ? 0u : 1u;
+                }
+        }
+    }
+    CHECK(biased == 8u * 2u * 2u * 2u); // Bias sounds in each of them
 }

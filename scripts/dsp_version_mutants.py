@@ -175,6 +175,18 @@ MUTANTS: tuple[Mutant, ...] = (
         "a = 1.0 - 0.81 * std::clamp(asymmetry, 0.0, 1.0);",
     ),
     Mutant(
+        "bias-rest",
+        f"{SRC}/dsp/NonlinearStage.h",
+        "rest = fn_.f(bias);",
+        "rest = 0.99 * fn_.f(bias);",
+    ),
+    Mutant(
+        "bias-dc-blocker",
+        f"{SRC}/dsp/NonlinearStage.h",
+        "-std::expm1(-2.0 * std::numbers::pi * 7.0 / sampleRate)",
+        "-std::expm1(-2.0 * std::numbers::pi * 7.5 / sampleRate)",
+    ),
+    Mutant(
         "character-inflator",
         f"{SRC}/engine/LayerGraph.cpp",
         "fn.setCurve(c - 0.5);",

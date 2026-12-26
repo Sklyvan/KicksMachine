@@ -52,7 +52,7 @@ struct Combo {
 };
 
 /// The live-path combinations whose DC is over the threshold today (48 kHz, D-260 meter): the bus
-/// clipper's intermodulation (asym_diode_dc 0.026 to 0.029, heavy_drive_chain C2 7.3e-3,
+/// clipper's intermodulation (asym_diode_dc 0.026 to 0.029, about 0.09 since its Bias sounds, D-646; heavy_drive_chain C2 7.3e-3,
 /// effects_all_on 3.0e-3 at F1 and 1.25e-2 at C2), plus reverb_fdn_long 6.0e-3. Since its loop corner
 /// went to 6 Hz (D-444) the phaser keeps the rule ahead of the clipper, but it still shapes what the
 /// clipper turns into DC: at C2 effects_all_on reads 0.07 x the limit without it. BLOCKERS P4-ENG-001.

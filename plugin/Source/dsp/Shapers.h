@@ -470,13 +470,14 @@ public:
     /// resets. The rate and block size do not change the maths.
     void prepare(double /*sampleRate*/, int /*maxBlock*/) noexcept { reset(); }
 
-    void reset() noexcept {
-        x1_ = 0.0;
-        F1_ = fn_.F(0.0);
+    /// `x0`: the constant input the state comes from (the bias of a biased shaper, 0 otherwise).
+    void reset(double x0 = 0.0) noexcept {
+        x1_ = x0;
+        F1_ = fn_.F(x0);
     }
 
-    /// The state is the one reset() leaves.
-    [[nodiscard]] bool atRest() const noexcept { return x1_ == 0.0 && F1_ == fn_.F(0.0); }
+    /// The state is the one reset(x0) leaves.
+    [[nodiscard]] bool atRest(double x0 = 0.0) const noexcept { return x1_ == x0 && F1_ == fn_.F(x0); }
 
     double tick(double x) noexcept {
         const double dx = x - x1_;
@@ -569,11 +570,12 @@ public:
     /// Block interface (P1-DSP-001): prepare() only resets (two samples of state, no buffers).
     void prepare(double /*sampleRate*/, int /*maxBlock*/) noexcept { reset(); }
 
-    void reset() noexcept {
-        x1_ = 0.0;
-        x2_ = 0.0;
-        F2x1_ = fn_.F2(0.0);
-        d12_ = fn_.F(0.0); // D(0, 0)
+    /// `x0`: see Adaa1::reset().
+    void reset(double x0 = 0.0) noexcept {
+        x1_ = x0;
+        x2_ = x0;
+        F2x1_ = fn_.F2(x0);
+        d12_ = fn_.F(x0); // D(x0, x0)
         pending_ = false;
         forgetMemo();
     }

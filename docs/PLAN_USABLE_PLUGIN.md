@@ -166,6 +166,7 @@ Six hand-written presets, one per feature, built from the BRIEF 4 construction a
 | Two shaper groups in series alias on bright content (P3-DSP-026B) | lane D | authoring rule, and an aliasing reading per preset in its PR |
 | Worst legal graph is over the live budget; `describeGraph` plus `configure` reads 31 to 34 us against 30 | lanes A and B | `setParams` only on change or at note-on; per-bell bound cache; per-preset gate in P4-PRF-004 |
 | No designed UI | orchestrator (PD-2) | plain editor: preset drop-down, macro sliders, generic parameter list |
+| Controls without effect look like normal ones in the list | editor work | grey the row out with "no effect yet"; Character depends on the type of its group (D-649) |
 | `feature_list.json` holds 278 of at most 280 features | orchestrator (PD-5) | two ids left for the wiring gaps |
 | Install with admin rights, rescan in Live | Joan | `docs/FOR_JOAN.md` item 2 |
 | Ableton checklist at checkpoint A and at the milestone | Joan | P5-DOC-001; findings open wave 4 |

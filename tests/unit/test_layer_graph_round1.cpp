@@ -129,6 +129,21 @@ TEST_CASE("one shaper group meets the kick-band gates at every drive up to +48 d
         }
 }
 
+TEST_CASE("the live diode just below +48 dB is no worse than its known exception", "[p4-eng-003][graph][sweep]") {
+    // docs/BLOCKERS.md, KNOWN EXCEPTION P4: over the gate between the 6 dB steps of the case above, on main as well.
+    // One pinned reading per drive.
+    constexpr std::array<std::pair<float, double>, 2> kKnown{{{46.0f, kLiveGate}, {47.0f, kLiveGate}}};
+    Rigs rigs;
+    const auto bins = kickBandBins();
+    for (const auto& [drive, reading] : kKnown) {
+        ParamValues v;
+        setGroup(v, 0, Route::Tok, 0, 5, drive);
+        const double live = worstAliasing(rigs.live, v.quantised(), Route::Tok, bins);
+        INFO("diode +" << drive << " dB: live " << live);
+        CHECK(live <= reading);
+    }
+}
+
 TEST_CASE("Character meets the kick-band gates at every drive up to +48 dB in the types that read it",
           "[p4-eng-003][graph][sweep]") {
     // D-645: the diode's upper half closes from +36 to +44 dB, so the steps are finer there. From +44 dB on it
@@ -174,6 +189,98 @@ TEST_CASE("Character meets the kick-band gates at every drive up to +48 dB in th
             CHECK_FALSE(a == b);
         }
     }
+}
+
+namespace {
+
+/// Bias alone and with Character. An odd shape reads the same for bias and -bias; the diode gets both.
+void biasMeetsTheGates(std::initializer_list<int> types) {
+    Rigs rigs;
+    const auto bins = kickBandBins();
+    const auto check = [&](int type, float drive, float bias, float character) {
+        ParamValues v;
+        setGroup(v, 0, Route::Tok, 0, type, drive);
+        v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+        v.set(pid::shaper(0, pid::ShaperSlot::Shape), character);
+        const ParamValues q = v.quantised();
+        const double live = worstAliasing(rigs.live, q, Route::Tok, bins), ref = worstAliasing(rigs.ref, q, Route::Tok, bins);
+        INFO(kTypeNames[type] << " +" << drive << " dB, bias " << bias << ", Character " << character << ": live " << live
+                              << ", reference " << ref);
+        CHECK(live <= kLiveGate);
+        CHECK(ref <= kReferenceGate);
+    };
+    // D-646: the range of Bias closes from +30 to +44 dB. From there on it is the shaper without bias, bit for
+    // bit, with the readings of the cases above (the diode's known exception at +46 dB and up).
+    for (int type : types) {
+        std::vector<float> biases{0.3f, 1.0f};
+        if (type == 5) biases.push_back(-1.0f);
+        for (float bias : biases)
+            for (float drive : {0.0f, 6.0f, 12.0f, 18.0f, 24.0f, 30.0f, 32.0f, 34.0f, 36.0f, 38.0f, 40.0f, 42.0f})
+                check(type, drive, bias, 0.5f);
+        if (type == 5 || type == 7 || type == 9)
+            for (float bias : biases)
+                for (float character : {0.0f, 1.0f})
+                    for (float drive : {0.0f, 12.0f, 24.0f, 30.0f, 32.0f, 34.0f, 36.0f, 38.0f, 40.0f, 42.0f, 43.0f})
+                        check(type, drive, bias, character);
+        std::vector<float> x(8192), a(x.size()), b(x.size());
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * 60.0 * static_cast<double>(i) / kSr));
+        for (float drive : {44.0f, 48.0f}) {
+            ParamValues v;
+            setGroup(v, 0, Route::Tok, 0, type, drive);
+            const auto run = [&](float bias, std::vector<float>& y) {
+                v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+                const ParamValues q = v.quantised();
+                rigs.live.configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+                rigs.live.processChain(Route::Tok, x.data(), y.data(), x.size());
+            };
+            run(0.0f, a);
+            run(1.0f, b);
+            INFO(kTypeNames[type] << " +" << drive << " dB, bias 1");
+            CHECK(a == b);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("Bias meets the kick-band gates at every drive: hard, tanh, cubic, sinefold", "[p4-eng-003][graph][sweep]") {
+    biasMeetsTheGates({0, 1, 2, 3});
+}
+
+TEST_CASE("Bias meets the kick-band gates at every drive: overdrive, waveshaper, half-sine, bitcrusher", "[p4-eng-003][graph][sweep]") {
+    biasMeetsTheGates({4, 6, 8, 10});
+}
+
+TEST_CASE("Bias and Character meet the kick-band gates at every drive: diode, inflator, wavefolder", "[p4-eng-003][graph][sweep]") {
+    biasMeetsTheGates({5, 7, 9});
+}
+
+TEST_CASE("two biased shapers in one segment meet the kick-band gates at the layout rule's limit", "[p4-eng-003][graph][sweep]") {
+    // D-646: the layout rule leaves the bias out. Both groups at the largest drive it accepts, without bias.
+    Rigs rigs;
+    const auto bins = kickBandBins();
+    for (int first : {0, 1, 2, 5, 7, 8})
+        for (int second : {0, 1, 2, 5, 7, 8}) {
+            float drive = 12.0f;
+            const auto values = [&](float a, float b) {
+                ParamValues v;
+                setGroup(v, 0, Route::Tok, 0, first, drive);
+                setGroup(v, 1, Route::Tok, 1, second, drive);
+                v.set(pid::shaper(0, pid::ShaperSlot::Bias), a);
+                v.set(pid::shaper(1, pid::ShaperSlot::Bias), b);
+                return v.quantised();
+            };
+            const auto rejected = [&] { return (describeGraph(values(0.0f, 0.0f), CurveSet{}).issues & kIssueLayoutRejected) != 0; };
+            while (drive > 0.0f && rejected()) drive -= 0.5f;
+            if (rejected()) continue;
+            for (const auto& [a, b] : {std::pair{1.0f, -1.0f}, std::pair{0.5f, 1.0f}, std::pair{1.0f, 0.0f}}) {
+                const ParamValues q = values(a, b);
+                INFO(kTypeNames[first] << " into " << kTypeNames[second] << ", both +" << drive << " dB, bias " << a << " and " << b);
+                CHECK(worstAliasing(rigs.live, q, Route::Tok, bins) <= kLiveGate);
+                CHECK(worstAliasing(rigs.ref, q, Route::Tok, bins) <= kReferenceGate);
+            }
+        }
 }
 
 TEST_CASE("gain before a segment raises its level: the live sweep stays under the gate", "[p1-eng-003][graph][sweep][round1]") {

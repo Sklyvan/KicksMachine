@@ -75,6 +75,14 @@ void setCharacter(dsp::ShaperStage<Fn>& stage, const ParamValues& v, std::uint32
     stage.setShaper(fn);
 }
 
+/// Bias of a shaper group (`shpX.bias`, D-646): what is added to the shape's argument, after the drive.
+/// Its range closes from 1 at +30 dB of drive to 0 at +44 dB: beyond, a live overdrive, diode or inflator
+/// would alias over -60 dBFS, and a loud signal hardly feels an offset of 1 on an argument of 60 anyway.
+float groupBias(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME {
+    const float most = std::clamp(1.0f - (v.get(pid::shaper(group, pid::ShaperSlot::Drive)) - 30.0f) / 14.0f, 0.0f, 1.0f);
+    return std::clamp(v.get(pid::shaper(group, pid::ShaperSlot::Bias)), -most, most);
+}
+
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
 /// Linear drive of a shaper group for its drive in dB, with the voice clipper's tie rule at the
@@ -162,6 +170,9 @@ struct Walk {
     bool hq = false, over16 = false, overDrive3dB = false, nonFinite = false;
     int outside = 0, unpairable = 0, corners = 0;
     double maxArg = 0.0;
+    /// Share of `level` the layout rule judges the next shaper of the segment at. Below 1 behind a biased one
+    /// (D-646): the rule leaves the bias out, so turning it up drops no group; the pairs are measured.
+    double layoutShare = 1.0;
 };
 
 void noteArgument(double arg, double& maxArg) noexcept {
@@ -169,14 +180,31 @@ void noteArgument(double arg, double& maxArg) noexcept {
 }
 
 template <typename S>
-void walkShaper(const S& s, Walk& w, bool countIt) noexcept {
+void walkShaper(const S& s, Walk& w, bool countIt, double bias = 0.0) noexcept {
     constexpr double kMax = std::numeric_limits<double>::max();
+    if (bias != 0.0) {
+        // The bias shifts the argument: every rule is judged at an input peak that much higher.
+        const double shift = s.biasAtInput(bias), lv = std::max(1.0, w.level * w.layoutShare);
+        const double peak = s.biasedOutputPeak(w.level, bias), plain = s.outputPeak(w.level), maxArg = w.maxArg;
+        const double composite = w.composite * s.compositeGain(lv + shift) * std::abs(static_cast<double>(s.outputGain()));
+        w.level += shift;
+        w.composite += shift;
+        walkShaper(s, w, countIt);
+        if (countIt) { // the layout rule's argument leaves the bias out: turning it up must not drop a group
+            w.maxArg = maxArg;
+            noteArgument(lv * s.compositeGain(lv + shift), w.maxArg);
+        }
+        w.level = peak;
+        w.layoutShare = peak > 0.0 ? plain / peak : 1.0;
+        w.composite = composite;
+        return;
+    }
     if (countIt) {
         const double drive = std::abs(static_cast<double>(s.nominalDrive()));
         const double arg = w.level * drive;
         if (!(arg <= kMax)) w.nonFinite = true;
         if (!(arg <= dsp::kSixteenXAboveDrive)) w.over16 = true;
-        const double lv = w.level < 1.0 ? 1.0 : w.level;
+        const double held = w.level * w.layoutShare, lv = held < 1.0 ? 1.0 : held;
         const double weighted = lv * s.compositeGain(lv);
         if (!(weighted <= kMax)) w.nonFinite = true;
         noteArgument(weighted, w.maxArg);
@@ -196,6 +224,7 @@ void walkShaper(const S& s, Walk& w, bool countIt) noexcept {
     if (dsp::liveQualityForGain(w.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) w.hq = true;
     if (dsp::liveQualityForGain(w.composite * gc, dsp::kLiveHqGainThreshold) == RenderQuality::LiveHq) w.hq = true;
     w.level = s.outputPeak(w.level);
+    w.layoutShare = 1.0;
     w.composite *= gc * std::abs(static_cast<double>(s.outputGain()));
 }
 
@@ -391,14 +420,16 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
         const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
         const double out = static_cast<double>(dbToGain(highestLevelDb(v, pid::shaper(g, pid::ShaperSlot::OutGain))));
-        const double in = w.level;
+        const double in = w.level, bias = static_cast<double>(groupBias(v, g));
         withShaperType(static_cast<std::size_t>(v.getInt(pid::shaper(g, pid::ShaperSlot::Type))), [&](auto I) {
             StageOf<decltype(I)::value> s;
             s.setDrive(drive);
             setCharacter(s, v, g);
             // Every reprocess pass is a shaper in series (D-254): each counts in the layout rule.
-            for (int p = 0; p < passes; ++p) walkShaper(s, w, true);
+            for (int p = 0; p < passes; ++p) walkShaper(s, w, true, bias);
         });
+        if (w.layoutShare != 1.0 && w.level > 0.0) // only the wet part is judged lower
+            w.layoutShare = (mix * w.level * w.layoutShare + (1.0 - mix) * in) / (mix * w.level + (1.0 - mix) * in);
         w.level = out * (mix * w.level + (1.0 - mix) * in);
         w.composite *= out;
     }
@@ -592,14 +623,16 @@ struct ShaperBank {
 
 /// A shaper group's settings for the current note.
 struct GroupState {
-    std::size_t type = 1;
+    std::uint8_t type = 1;
+    bool moved = false; ///< a lane moves the gain (D-563)
     int passes = 1;
     float mix = 1.0f, gain = 1.0f;
     int halves = 0; ///< ADAA delay of all passes, in half samples at the high rate
-    bool moved = false; ///< a lane moves the gain (D-563)
+    float bias = 0.0f;
+    std::array<dsp::BiasDcBlocker, kMaxPasses> dc{}; ///< one per pass, used with a bias
     float lastFactor = -1.0f; ///< its factor on the previous base-rate sample; below 0: none yet
     std::array<float, 16> dryHist{};
-    std::size_t dryPos = 0;
+    std::uint32_t dryPos = 0;
 };
 
 /// One processing step of a route's chain.
@@ -643,6 +676,7 @@ void clearAlign(const Align& a, std::vector<float>& ring) noexcept {
 struct LayerGraph::Pool {
     bool switches = false; ///< both tiers per segment (Eco and Live); otherwise Main only
     std::array<dsp::QualitySettings, kNumTiers> tierQ{};
+    std::array<double, kNumTiers> dcShare{}; ///< BiasDcBlocker::shareFor() of the tier's rate
     std::array<std::array<ShaperBank, pid::kNumShaperGroups>, kNumTiers> shp{};
     std::array<GroupState, pid::kNumShaperGroups> groups{};
     std::array<dsp::StaticEq, pid::kNumEqBells> bellBase{};
@@ -694,6 +728,7 @@ void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
     for (std::size_t t = 0; t < tiers; ++t) {
         const dsp::QualitySettings& q = P.tierQ[t];
         const double rate = sampleRate_ * q.factor;
+        P.dcShare[t] = dsp::BiasDcBlocker::shareFor(rate);
         for (std::size_t g = 0; g < pid::kNumShaperGroups; ++g) P.shp[t][g].prepare(rate, sub * q.factor, q.order);
         for (std::size_t b = 0; b < pid::kNumEqBells; ++b) P.bellHi[t][b].prepare(rate, sub * q.factor);
         for (std::size_t s = 0; s < kMaxSegments; ++s) P.os[t][s].prepare(sampleRate_, sub, q.factor, q.filter, 0);
@@ -747,9 +782,13 @@ void LayerGraph::reset() noexcept KM_REALTIME {
                         GroupState& G = P.groups[b.index];
                         G.dryHist.fill(0.0f);
                         G.dryPos = 0;
+                        G.dc.fill({});
                         ShaperBank& bank = P.shp[s.tier][b.index];
                         withShaperType(G.type, [&](auto I) {
-                            for (auto& st : bank.template passes<decltype(I)::value>()) st.reset();
+                            for (auto& st : bank.template passes<decltype(I)::value>()) {
+                                if (G.bias != 0.0f) st.resetBiased(static_cast<double>(G.bias));
+                                else st.reset();
+                            }
                         });
                     }
                 }
@@ -873,7 +912,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     if (!runShaper(v, x)) continue;
                     const std::uint32_t g = x.index;
                     GroupState& G = P.groups[g];
-                    G.type = static_cast<std::size_t>(std::clamp(v.getInt(pid::shaper(g, pid::ShaperSlot::Type)), 0,
+                    G.type = static_cast<std::uint8_t>(std::clamp(v.getInt(pid::shaper(g, pid::ShaperSlot::Type)), 0,
                                                                  static_cast<int>(kNumShaperTypes - 1)));
                     G.passes = std::clamp(static_cast<int>(x.passes), 1, static_cast<int>(kMaxPasses));
                     G.mix = std::clamp(v.get(pid::shaper(g, pid::ShaperSlot::Mix)), 0.0f, 1.0f);
@@ -882,6 +921,8 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     G.dryPos = 0;
                     const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
                     ShaperBank& bank = P.shp[S.tier][g];
+                    G.bias = groupBias(v, g);
+                    G.dc.fill({});
                     int gh = 0;
                     withShaperType(G.type, [&](auto I) {
                         auto& arr = bank.template passes<decltype(I)::value>();
@@ -889,7 +930,8 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                             auto& st = arr[static_cast<std::size_t>(p)];
                             st.setDrive(drive);
                             setCharacter(st, v, g);
-                            st.reset();
+                            if (G.bias != 0.0f) st.resetBiased(static_cast<double>(G.bias));
+                            else st.reset();
                             gh += st.delayHalfSamples();
                         }
                     });
@@ -1149,9 +1191,13 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
                         }
                     }
                     ShaperBank& bank = P.shp[S.tier][b.index];
+                    const double bias = static_cast<double>(G.bias), dcShare = P.dcShare[S.tier];
                     withShaperType(G.type, [&](auto I) {
                         auto& arr = bank.template passes<decltype(I)::value>();
-                        for (int p = 0; p < G.passes; ++p) arr[static_cast<std::size_t>(p)].process(h, m);
+                        for (std::size_t p = 0; p < static_cast<std::size_t>(G.passes); ++p) {
+                            if (bias != 0.0) arr[p].processBiased(h, m, bias, G.dc[p], dcShare);
+                            else arr[p].process(h, m);
+                        }
                     });
                     const float g = G.gain;
                     if (wet) {
@@ -1232,7 +1278,8 @@ bool LayerGraph::routeAtRest(std::size_t r) const noexcept KM_REALTIME {
                 bool rest = true;
                 withShaperType(G.type, [&](auto I) {
                     auto& arr = P.shp[S.tier][b.index].template passes<decltype(I)::value>();
-                    for (int p = 0; p < G.passes; ++p) rest = rest && arr[static_cast<std::size_t>(p)].atRest();
+                    for (std::size_t p = 0; p < static_cast<std::size_t>(G.passes); ++p)
+                        rest = rest && (G.bias != 0.0f ? arr[p].atRestBiased(static_cast<double>(G.bias), G.dc[p]) : arr[p].atRest());
                 });
                 if (!rest) return false;
             }

@@ -201,6 +201,22 @@ private:
     double x1_ = 0.0, y1_ = 0.0;
 };
 
+/// The filter of HighRateDcBlocker with one number of state, for the shapers that need one only with a
+/// bias (D-646): y = x - s, s += (1 - r) y. `share` is 1 - r, the same for every pass of a group.
+struct BiasDcBlocker {
+    double s = 0.0;
+    static double shareFor(double sampleRate) noexcept { return -std::expm1(-2.0 * std::numbers::pi * 7.0 / sampleRate); }
+    void process(float* data, std::size_t n, double share) noexcept KM_REALTIME {
+        double state = s;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double y = data[i] - state;
+            state += share * y;
+            data[i] = static_cast<float>(y);
+        }
+        s = state;
+    }
+};
+
 template <typename... Stages>
 class NonlinearStage;
 
@@ -366,6 +382,15 @@ public:
         if constexpr (kAsymmetric) return p * HighRateDcBlocker::peakGain();
         else return p;
     }
+    /// outputPeak() of processBiased(). The blocker's impulse response sums to 0 or more and its negative
+    /// part to -1 at most, so its output stays within the span of its input, here at most
+    /// 2 peak(argument + |bias|), wherever in that span the resting value lies.
+    double biasedOutputPeak(double inputPeak, double bias) const noexcept {
+        return 2.0 * magnitude(gain_) * fn_.peak(inputPeak * magnitude(effectiveDrive<Fn>(drive_)) + magnitude(bias));
+    }
+    /// The bias in units of the input: what it adds to an input peak in the arguments above. A drive of 0
+    /// gives infinity, which the callers judge as not finite.
+    double biasAtInput(double bias) const noexcept { return magnitude(bias) / magnitude(effectiveDrive<Fn>(drive_)); }
     /// Factor this stage puts on the composite small-signal gain for inputs of peak `inputPeak`
     /// (output gain excluded): |effective drive| x the STEEPEST slope the argument can reach
     /// (D-123, D-210). A shape whose steepest point is not the origin declares maxSlopeWithin(a),
@@ -424,6 +449,38 @@ public:
         if (order_ == AdaaOrder::First && !adaa1_.atRest()) return false;
         if constexpr (kAsymmetric) return dc_.atRest();
         else return true;
+    }
+
+    /// The shape around a working point other than 0 (P4-ENG-003, D-646): the output is
+    /// gain x (f(drive x + bias) - f(bias)) through `dc`, so a resting input gives 0 and there is no step at
+    /// the start of a note. An asymmetric shape runs its own blocker and leaves `dc` alone. Begin with
+    /// resetBiased(bias). The drive must not glide. `bias` is an argument of the shape: 1 is where the hard clip
+    /// ends and the folders turn. The stage does not store it, so a stage without bias costs nothing.
+    void resetBiased(double bias) noexcept KM_REALTIME {
+        reset();
+        adaa1_.reset(bias);
+        adaa2_.reset(bias);
+    }
+    [[nodiscard]] bool atRestBiased(double bias, const BiasDcBlocker& dc) const noexcept KM_REALTIME {
+        if (gliding_ || order_ == AdaaOrder::Second) return false;
+        if (order_ == AdaaOrder::First && !adaa1_.atRest(bias)) return false;
+        if constexpr (kAsymmetric) return dc_.atRest();
+        else return dc.s == 0.0;
+    }
+    void processBiased(float* data, std::size_t n, double bias, BiasDcBlocker& dc, double share) noexcept KM_REALTIME {
+        const ScopedNoDenormals noDenormals;
+        const double d = effectiveDrive<Fn>(drive_), rest = fn_.f(bias);
+        const auto run = [&](auto&& tick) {
+            for (std::size_t i = 0; i < n; ++i)
+                data[i] = static_cast<float>((tick(static_cast<double>(data[i]) * d + bias) - rest) * gain_);
+        };
+        switch (order_) {
+        case AdaaOrder::None: run([this](double x) { return fn_.f(x); }); break;
+        case AdaaOrder::First: run([this](double x) { return adaa1_.tick(x); }); break;
+        case AdaaOrder::Second: run([this](double x) { return adaa2_.tick(x); }); break;
+        }
+        if constexpr (kAsymmetric) dc_.process(data, n);
+        else dc.process(data, n, share);
     }
 
     /// Delay in half samples at the rate the stage runs at: ADAA1 adds 1/2, ADAA2 adds 1.

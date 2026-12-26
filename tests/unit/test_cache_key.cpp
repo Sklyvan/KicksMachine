@@ -301,10 +301,8 @@ std::set<std::string> expectedInert() {
         for (const char* n : names)
             s.insert(prefix + n);
     };
-    // Shaper bias of the four groups. Character sounds (D-645): each group is a diode, an inflator or a
-    // wavefolder in one of the bases.
-    for (const char* g : kShaperKeys)
-        add(g, {".bias"});
+    // Shaper bias and Character sound (D-645, D-646): each group is a diode, an inflator or a wavefolder,
+    // the types that read Character, in one of the bases.
     // Phaser spread; reverb size and modulation (both reverbs).
     add("phaser", {".spread"});
     add("revA", {".size", ".mod"});
