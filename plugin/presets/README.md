@@ -103,3 +103,46 @@ of the macro mapping itself). From the cache they cost what every kick costs, 4.
 same tests as the other presets.
 
 The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
+
+## Stereo width (D-606 to D-610)
+All presets here are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
+plus right is still the mono kick.
+
+| Parameter | Does |
+|---|---|
+| `widener.width` | side against mid in the highs: 1 is mono, 1.5 is 0 dB, 2 is +6 dB |
+| `widener.freq` | where the width begins: the side falls 6 dB per octave below it |
+| `widener.lowBypass`, `monoBelow.freq` | the side is gone below the higher of the two |
+
+**A wide preset is quieter.** Left and right stay under -0.1 dBTP because only the side is turned down where a peak
+needs it, never the mono kick. A kick that already stands at the ceiling has no room for a side, so most of the width
+goes until `master.gain` comes down, and the mono sum is quieter by exactly that. Side lost at 4 kHz over the first
+0.5 s in dB, note 33:
+
+| `master.gain` lowered by | 0 | 2 | 4 | 6 dB |
+|---|---|---|---|---|
+| narrow (width 1.48, freq 8400) | 0 to 5.4 | 0 to 2.9 | 0 to 0.5 | none |
+| wide (width 1.65, freq 1400) | 0.4 to 16.5 | 0 to 11.7 | 0 to 5.8 | 0 to 2.1 |
+
+These are the lowest and highest of the eight presets here. `gabber_01` has hardly any highs and needs nothing;
+`raw_01` and `euphoric_01` need the most. Rule: lower `master.gain` by 3 to 4 dB for a narrow kick and by about 6 dB
+for a wide one, then check with `render_cli --stereo`.
+
+**While the side is turned down it gets some bass back.** Turning it down follows the bass period. The mono sum has none
+of it. Side (half of left minus right) against the mid from 20 to 200 Hz in dB, edge 200 Hz, 48 kHz, the worst of the
+notes 24 to 47:
+
+| Preset | narrow | narrow, 6 dB lower | wide | wide, 6 dB lower | width 2, freq 500 | the same, 6 dB lower |
+|---|---|---|---|---|---|---|
+| `euphoric_01` | -56 | under -90 | -35 | -49 | -25 | -31 |
+| `raw_01` | -63 | under -90 | -33 | -58 | -24 | -34 |
+| `zaag_01` | -50 | under -90 | -30 | -57 | -22 | -19 |
+| `zaag_02` | -56 | under -90 | -41 | -56 | -33 | -37 |
+| `zaag_03` | -55 | under -90 | -37 | -54 | -32 | -33 |
+| `gabber_01` | under -90 | under -90 | -36 | -85 | -28 | -45 |
+| `frenchcore_01` | -43 | under -90 | -23 | -53 | -18 | -23 |
+| `uptempo_01` | -58 | under -90 | -34 | -84 | -23 | -34 |
+
+Note 33 alone is often much better: these are single notes. What mostly helps is `master.gain`: 6 dB less brings a wide
+kick to -49 dB or better and a narrow one under -90 dB. **At width 2 with
+`widener.freq` at 500 Hz it does not help reliably:** `zaag_01` gets worse, from -22 to -19 dB. Take less width there.

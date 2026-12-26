@@ -65,14 +65,14 @@ public:
 
     /// KickEngine::processBlock() with the host values that belong to the engine's snapshot. hostValues
     /// may be nullptr only before the first load.
-    void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                       const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
 
     /// processBlock() for a host that renders offline, in place of it: every note plays its reference
     /// render, made here when it is not stored. Not real-time safe: it allocates, frees and may wait for the
     /// background render under way. Only the glue calls it, and only while the host says it is not in real
     /// time (scripts/check_audio_callgraph.py).
-    void processBlockOffline(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void processBlockOffline(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                              const MidiEvent* events, std::size_t numEvents) noexcept;
 
     /// Notes that no complete state was found for (diagnostic, audio thread). Always 0, unless a reset()
@@ -100,7 +100,7 @@ private:
     /// The start and the end of processBlock(), and what is between them: any number of calls.
     void startBlock() noexcept KM_REALTIME;
     void endBlock() noexcept KM_REALTIME;
-    void play(float* mono, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
+    void play(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
               std::size_t numEvents) noexcept KM_REALTIME;
     /// Host values for a load that is not held yet, as from its first block.
     void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;
@@ -108,9 +108,9 @@ private:
     /// Host values of the held state in this block; drops the latches the host has overtaken.
     const float* heldHostValues(const float* hostValues) noexcept KM_REALTIME;
     [[nodiscard]] bool engineHas(const State& state, const HostArray& host) noexcept KM_REALTIME;
-    void processDuringLoad(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void processDuringLoad(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                            const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
-    void startNotes(float* at, const float* hostValues, double bpm, const MidiEvent* events,
+    void startNotes(AudioOut at, const float* hostValues, double bpm, const MidiEvent* events,
                     std::size_t numEvents) noexcept KM_REALTIME;
 
     KickEngine& engine_;

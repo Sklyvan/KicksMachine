@@ -3304,11 +3304,49 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
 - **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
 
-## D-614 The state may hold the recent notes (P4-CCH-010)
-- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
+## D-606 Stereo width is a stage after the cache, with one new parameter (schema v3)
+- **Decision:** the render stays mono. `StereoWidth` in `KickEngine` makes a side signal from the sum of the players, for live and stored kicks alike. Contract `stereo-width.md`; the lead session confirmed the choices under D-606 to D-608 on 25 December.
+- **How:** side = gain x low bypass (first-order high-pass (five allpasses (mid))), left = mid + side, right = mid - side. So the mono sum is the kick of before.
+- **`widener.freq` is new** (500 to 16000 Hz, default 4000), appended, schema v3. Without it the slope of the width over frequency, in which the two groups of reference kicks differ most, could not be set. Fitted on noise, the worst octave is 1.2 and 1.3 dB off for the two groups.
+- **Width at most 1 is off.** It is the default, so every old preset and saved project stays mono, bit for bit. Below 1 there is nothing to narrow in a mono kick.
+- **All presets change by two lines** (version 3 and `widener.freq`), because a test wants the files exactly as the engine saves them. Host parameters: 209 of at most 256.
+- **`KM_DSP_VERSION` stays 8:** no render changes. The schema version is in the render key, so keys differ from those of an older build; the cache lives in memory only.
+
+## D-607 Peaks: only the side is turned down
+- **Decision:** left and right are held by reducing the side, looking ahead by the 39 samples (at every rate) the verification stage already waits. Latency is unchanged. Headroom comes from `master.gain`, so a wide preset is quieter: figures in `plugin/presets/README.md`.
+- **Why not a limiter on left and right:** measured offline, it takes up to 6.6 dB off the first 20 ms, and the mono sum is no longer the kick.
+- **Price: bass in the side.** Turning the side down follows the bass period, so bass comes back below the edge. Worst of notes 24 to 47 against the mid, 48 kHz: -18 dB at width 2 with 500 Hz (`frenchcore_01`, note 46), -23 for a wide kick, -43 for a narrow one, all as saved. At 96 kHz the first one reads -14. As left minus right all are 6 dB higher. **About 6 dB less `master.gain` helps** a wide kick (-49 dB or better) and a narrow one (under -90). **At width 2 with 500 Hz it does not help reliably:** still -19 (`zaag_01`, note 45). The mono sum has none of it. My first figures (-24 at worst) were for note 33 only; the evaluator found the others.
+- **Accepted by the lead session** first on the figures for note 33, then again on those for all notes. The other way, a low cut after the reduction, lets left and right pass the ceiling: where the mid stands at it, the side has to be exactly 0. Filtering and reducing in turns, offline and with a filter that needs a longer lookahead, gave 5 to 11 dB on the second pass and did not reach 60 (evaluator). The 60 dB of P3-DSP-019 hold only while nothing is turned down, so that line is not met and the feature stays open. Capped per preset by a test.
+- **Result:** worst true peak -0.129 dBTP over all presets on notes 24 to 47, width 2, corner 500 Hz, live and stored, 44.1 to 192 kHz, one block size per rate. If the mono kick itself is over the ceiling, left and right go no higher than it does.
+- **It is tested, not proven.** Another input can read more. And it holds on the 4x meter of the project: on a 16x meter the evaluator read up to +0.26 dBTP on one random roll, with the mono kick at -0.15.
+- **Cost of the smooth gain:** it makes products in the side. For `gabber_01`, wide, which has nearly nothing above 6 kHz, they stand at -87 and -99 dBFS per band.
+
+## D-608 Width parameters are not in the render key
+- **Decision:** `widener.*` and `monoBelow.*` leave the key. The stage is after the cache, and a moved knob must not render anything new.
+- The exact list of keyed parameters in `test_cache_key.cpp` loses those five entries. Control: a parameter that is heard in the render still changes the key.
+
+## D-609 One filter state for all notes
+- **Decision:** the stage has one state on the sum of the players and not one per voice. It is linear while its settings stand, so overlapping, stolen and retriggered notes each keep their own side.
+- **Settings count from the next note-on.** From silence they are set at once and the stage starts from zero, so a kick after silence never depends on the past. Over a sounding kick gain and corner move along the fade of the new note, and so does the old kick's tail.
+- **Several starts on one sample:** the last one sets the side, as for the kick. The loader starts a note twice when a preset arrives under it.
+- **Correlation of side and mid** above 1 kHz is -0.11 to 0.16 for the presets. The references are under 0.1. Printed, no cap (lead session).
+
+## D-610 render_cli and kicklab write the stereo result
+- **Decision:** `render_cli --stereo` (also per batch entry) and `Engine.render(..., stereo=True)` run the stage of the plugin. A file with the kick's own length grows until the side has rung out; a given length is kept. Without it the files are mono as before.
+- The loss of the fitter still hears mono. A Width macro and presets with width come later.
+
+## D-611 The Windows and macOS job runs its tests one per core
+- **Why:** the Windows job of #111 hit its limit of 60 min with 1469 of 1486 tests done. They ran one at a time: 46 min, longest test 77 s.
+- **Decision:** `ctest -j` with the number of cores in `ci.yml`, as the Linux jobs do. Same tests, labels, limits per test and job limit.
+- **Tests that judge a clock run alone** (`RUN_SERIAL`): all with `[timing]` and `[perf]` as before, 17 more by name in `tests/CMakeLists.txt`, and `plugin_probe`. Tests that only give up after a long wait run beside others. `tests/scripts/test_serial_tests.py` fails for a renamed case and for a new one that reads a clock and is not in the list.
+- **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
+- **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
 
 ## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
 - **What:** in "drain does not touch an entry after pushing it to the deferred-free queue" the control step writes through an address taken before the pages are locked. Before, it called `samples()` under the guard.
 - **Why:** samples can be shared now, so `samples()` reads a pointer in the header. The control saw that read before its write and failed. `drain` itself touches nothing, as before.
 - **Not weaker:** no check, count or tolerance changed. Four planted faults (`drain` reads or writes the header or a sample after the push) each make the test fail.
 - Allowed by the lead session (2026-12-26) under the condition that the evaluator judges it.
+
+## D-614 The state may hold the recent notes (P4-CCH-010)
+- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.

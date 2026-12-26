@@ -1,6 +1,6 @@
 {
   "format": "kicksmachine.preset",
-  "schema_version": 2,
+  "schema_version": 3,
   "metadata": {
     "name": "Euphoric 01",
     "style": "euphoric",
@@ -633,6 +633,7 @@
     "widener.enabled": false,
     "widener.width": 1,
     "widener.lowBypass": 200,
+    "widener.freq": 4000,
     "monoBelow.enabled": true,
     "monoBelow.freq": 200,
     "busClip.enabled": true,

@@ -390,14 +390,19 @@ void addEffects(Builder& b) {
     b.real(fx(Fx::Transient, 3), "transient.sustain", "Transient Sustain", "fx.transient", U::None, -1.0f, 1.0f, 0.0f,
            0.001f, true);
 
-    b.boolean(fx(Fx::Widener, 0), "widener.enabled", "Widener On", "fx.widener", false);
-    b.real(fx(Fx::Widener, 2), "widener.width", "Width", "fx.widener", U::None, 0.0f, 2.0f, 1.0f, 0.001f, true);
-    b.real(fx(Fx::Widener, 3), "widener.lowBypass", "Width Low Bypass", "fx.widener", U::Hertz, 20.0f, 500.0f, 200.0f,
-           0.01f, true, log);
+    // Width is made after the render cache (D-607): none of these five is in the render key.
+    b.boolean(fx(Fx::Widener, 0), "widener.enabled", "Widener On", "fx.widener", false).keyed = false;
+    b.real(fx(Fx::Widener, pid::kWidenerWidth), "widener.width", "Width", "fx.widener", U::None, 0.0f, 2.0f, 1.0f, 0.001f,
+           true)
+        .keyed = false;
+    b.real(fx(Fx::Widener, pid::kWidenerLowBypass), "widener.lowBypass", "Width Low Bypass", "fx.widener", U::Hertz,
+           20.0f, 500.0f, 200.0f, 0.01f, true, log)
+        .keyed = false;
 
-    b.boolean(fx(Fx::MonoBelow, 0), "monoBelow.enabled", "Mono Below On", "fx.monoBelow", true);
-    b.real(fx(Fx::MonoBelow, 2), "monoBelow.freq", "Mono Below", "fx.monoBelow", U::Hertz, 50.0f, 500.0f, 200.0f,
-           0.01f, true, log);
+    b.boolean(fx(Fx::MonoBelow, 0), "monoBelow.enabled", "Mono Below On", "fx.monoBelow", true).keyed = false;
+    b.real(fx(Fx::MonoBelow, pid::kMonoBelowFreq), "monoBelow.freq", "Mono Below", "fx.monoBelow", U::Hertz, 50.0f,
+           500.0f, 200.0f, 0.01f, true, log)
+        .keyed = false;
 
     b.boolean(fx(Fx::BusClip, 0), "busClip.enabled", "Bus Clip On", "fx.busClip", true);
     b.real(fx(Fx::BusClip, pid::kBusClipDrive), "busClip.drive", "Bus Clip Drive", "fx.busClip", U::Decibels, 0.0f,
@@ -439,6 +444,14 @@ void addEffectPositionsV2(Builder& b) {
     }
 }
 
+// Schema v3 (D-606): where the width sets in.
+void addWidthV3(Builder& b) {
+    ParamSpec& p = b.real(pid::fx(pid::Fx::Widener, pid::kWidenerFreq), "widener.freq", "Width Frequency", "fx.widener",
+                          ParamUnit::Hertz, 500.0f, 16000.0f, 4000.0f, 0.01f, true, ParamScale::Log);
+    p.since = 3;
+    p.keyed = false;
+}
+
 void addRetrigger(Builder& b) {
     using U = ParamUnit;
     using S = pid::RetrigSlot;
@@ -472,6 +485,7 @@ std::vector<ParamSpec> buildSpecs() {
     addRetrigger(b);
     addMacros(b);
     addEffectPositionsV2(b); // appended in schema v2; IDs sort into their sections
+    addWidthV3(b);
     return std::move(b.specs);
 }
 
