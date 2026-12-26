@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace km::engine {
 
@@ -29,6 +30,7 @@ KickEngine::KickEngine(RenderExecutor* executor) : renders_(executor) {
     const auto list = hostParams(); // builds the registry and the list, off the audio thread
     hostCount_ = std::min(list.size(), hostIndex_.size());
     for (std::size_t i = 0; i < hostCount_; ++i) hostIndex_[i] = list[i].index;
+    for (auto& note : recentNotes_) note.store(kNoNote, std::memory_order_relaxed);
 }
 
 KickEngine::~KickEngine() { release(); }
@@ -66,6 +68,7 @@ bool KickEngine::prepare(double sampleRate, int maxBlock, dsp::RenderQuality mod
     endedReductionDb_ = 0.0;
     sampleRate_ = sampleRate;
     pendingParams_ = true;
+    warmFresh_ = true;
     prepared_ = true;
     renders_.start();
     return true;
@@ -123,6 +126,7 @@ void KickEngine::updateValues(const float* hostValues) noexcept KM_REALTIME {
         for (std::size_t i = 0; i < hostCount_; ++i) base_.setAt(hostIndex_[i], hostValues_[i]);
     playedValues(macros_, base_, effective_);
     pendingParams_ = true;
+    valuesTouched_ = true;
 }
 
 void KickEngine::playedValues(const MacroSet& macros, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME {
@@ -338,6 +342,7 @@ void KickEngine::freePlayer(std::size_t p) noexcept KM_REALTIME {
 }
 
 void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
+    remember(note);
     if (state_ == State::Idle) {
         verification_.reset();
         endedReductionDb_ = 0.0;
@@ -513,7 +518,7 @@ void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float*
 void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                            const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     // Before the notes: nothing may be inserted, so nothing evicted, while a note looks for its render.
-    if (renders_.serving()) renders_.beginBlock();
+    if (renders_.usable()) renders_.beginBlock();
     updateValues(hostValues); // before the guard: a denormal host value is sanitised like any other
     const dsp::ScopedNoDenormals noDenormals;
     if (bpm == bpm) bpm_ = clampBpm(bpm); // NaN keeps the last tempo
@@ -535,6 +540,100 @@ void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* ho
     }
     render(out.from(pos), numSamples - pos);
     idle_.store(state_ == State::Idle && width_.isSilent(), std::memory_order_relaxed);
+    playedSamples_ += numSamples;
+}
+
+// ---- Pre-warm ----
+
+void KickEngine::remember(const Note& note) noexcept KM_REALTIME {
+    // Everything in front of its old place moves back by one; a new note pushes the oldest out.
+    std::uint8_t number = note.note, velocity = note.velocity;
+    for (std::size_t i = 0; i < recentNotes_.size(); ++i) {
+        const std::uint8_t old = recentNotes_[i].load(std::memory_order_relaxed);
+        recentNotes_[i].store(number, std::memory_order_relaxed);
+        std::swap(recentVelocities_[i], velocity);
+        if (old == note.note || old == kNoNote) return;
+        number = old;
+    }
+}
+
+RecentNotes KickEngine::recentNotes() const noexcept {
+    RecentNotes out;
+    // While remember() moves them, a note can be seen twice, which append() refuses, or not at all.
+    for (const auto& note : recentNotes_) (void)out.append(note.load(std::memory_order_relaxed));
+    return out;
+}
+
+bool KickEngine::forgetRenders(const RecentNotes& recent) noexcept KM_REALTIME {
+    KM_AUDIO_SCOPE;
+    if (!gate_.enter()) return false;
+    for (std::size_t i = 0; i < recentNotes_.size(); ++i) {
+        recentNotes_[i].store(i < recent.count ? recent.notes[i] : kNoNote, std::memory_order_relaxed);
+        recentVelocities_[i] = 127; // a state does not hold them
+    }
+    renders_.dropAll();
+    gate_.leave();
+    return true;
+}
+
+bool KickEngine::prewarm(bool now) noexcept KM_REALTIME {
+    KM_AUDIO_SCOPE;
+    if (!gate_.enter()) return false;
+    if (prepared_ && renders_.serving()) updateWarming(now);
+    gate_.leave();
+    return true;
+}
+
+namespace {
+/// No difference but in values that are not in the render key, such as the master gain or the width.
+bool sameRender(const ParamValues& a, const ParamValues& b) noexcept KM_REALTIME {
+    if (a == b) return true;
+    const auto& registry = ParamRegistry::instance();
+    for (std::size_t i = 0; i < registry.size(); ++i)
+        if (registry[i].keyed && a.at(i) != b.at(i)) return false;
+    return true;
+}
+} // namespace
+
+void KickEngine::updateWarming(bool now) noexcept KM_REALTIME {
+    bool changed = false;
+    if (valuesTouched_) changed = !sameRender(effective_, seen_); // drawn curves change with a load only: `now`
+    if (bpm_ != seenBpm_) changed = changed || (usesTempo(effective_) && bpmKeyWord(bpm_) != bpmKeyWord(seenBpm_));
+    if (changed) {
+        renders_.giveUpWarming();
+        warmDue_ = false;
+        warmResting_ = true;
+        restSince_ = playedSamples_;
+        seen_ = effective_;
+    }
+    valuesTouched_ = false;
+    seenBpm_ = bpm_;
+    const auto rested = static_cast<double>(playedSamples_ - restSince_);
+    if (now || warmFresh_ || (warmResting_ && rested >= 0.001 * kWarmRestMs * sampleRate_)) {
+        warmDue_ = true;
+        warmFresh_ = warmResting_ = false;
+    }
+    if (!warmDue_ || renders_.dropping()) return;
+    warmDue_ = false;
+    postWarmRequest();
+}
+
+void KickEngine::postWarmRequest() noexcept KM_REALTIME {
+    const auto frames = static_cast<std::size_t>(static_cast<double>(stepValue(pid::kVoiceLengthSec)) * sampleRate_);
+    if (CachedRender::bytesFor(frames, 1) > InstanceRenders::kMaxEntryBytes) return; // such kicks play live
+    WarmRequest& request = renders_.nextWarmRequest();
+    request.effective = effective_;
+    request.curvesHash = curvesHash_;
+    request.bpm = bpm_;
+    request.sampleRate = sampleRate_;
+    request.count = 0;
+    RecentNotes notes = recentNotes();
+    for (std::size_t i = 0; i < notes.count; ++i) request.notes[request.count++] = {notes.notes[i], recentVelocities_[i]};
+    for (std::uint8_t note = 24; note <= 35; ++note)
+        if (notes.append(note)) request.notes[request.count++] = {note, 127};
+    static_assert(RecentNotes::kMax == WarmRequest::kMaxNotes);
+    renders_.warm();
+    ++warmupsPosted_;
 }
 
 } // namespace km::engine

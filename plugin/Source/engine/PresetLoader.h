@@ -56,6 +56,12 @@ public:
     /// write the host parameters and call hostValuesWritten(). Waits for the running block to end;
     /// false, with nothing changed, when that takes over a second, not counting offline blocks.
     bool load(const EngineSnapshot& snapshot, const float* hostValuesNow);
+    /// load() for a saved state (P4-CCH-010): the stored renders are dropped with the first block that has
+    /// it, also when another load comes before that block.
+    bool restore(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes& recent);
+    /// The notes to save: those of a restore no block has played yet, else what the engine played last. Any
+    /// thread but the audio thread.
+    [[nodiscard]] RecentNotes recentNotes();
     /// The host parameters now hold the values of the last load.
     void hostValuesWritten() noexcept;
 
@@ -89,6 +95,8 @@ private:
         ParamValues values;
         MacroSet macros;
         HostArray hostBefore{}; ///< the host values when it was loaded
+        std::uint64_t restores = 0; ///< saved states among the loads up to this one
+        RecentNotes recent;         ///< of the last of them
     };
     /// The engine can hold the newest load or, while that one is on its way, the one before.
     struct Loads {
@@ -96,7 +104,9 @@ private:
     };
 
     /// The first half of load(): the audio thread can read the new state, the engine has no snapshot of it yet.
-    void announce(const EngineSnapshot& snapshot, const float* hostValuesNow);
+    /// recent: of a restored state, else null.
+    void announce(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes* recent = nullptr);
+    bool handOver(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes* recent);
     /// The start and the end of processBlock(), and what is between them: any number of calls.
     void startBlock() noexcept KM_REALTIME;
     void endBlock() noexcept KM_REALTIME;
@@ -105,6 +115,9 @@ private:
     /// Host values for a load that is not held yet, as from its first block.
     void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;
     void hold(const State& state) noexcept KM_REALTIME;
+    /// The engine forgets its renders when a restore came with the held state. playing: a note that has
+    /// started with that state already, or null.
+    void forgetAfterRestore(const MidiEvent* playing) noexcept KM_REALTIME;
     /// Host values of the held state in this block; drops the latches the host has overtaken.
     const float* heldHostValues(const float* hostValues) noexcept KM_REALTIME;
     [[nodiscard]] bool engineHas(const State& state, const HostArray& host) noexcept KM_REALTIME;
@@ -125,14 +138,22 @@ private:
     std::atomic<std::uint64_t> written_{0};  ///< generation whose host values are all written
     TripleBuffer<Loads> loads_;              ///< published before the engine's snapshot
 
+    std::atomic<std::uint64_t> forgotten_{0}; ///< restores after which the engine has forgotten its renders
+
     // Loading side, under mutex_.
     std::mutex mutex_;
     State lastLoad_;
+    // Under a mutex of their own, for load() holds the other one while a block runs.
+    std::mutex recentMutex_;
+    std::uint64_t restores_ = 0; ///< as in lastLoad_
+    RecentNotes restored_;
 
     // Audio thread.
     State held_;                      ///< what the engine plays
     std::array<bool, kMaxAutomatable> latched_{}; ///< the preset's value counts, not the host's
     bool anyLatched_ = false;
+    bool wholeBlock_ = false;         ///< this block met no load
+    bool warmNow_ = false;            ///< a state was held that no pre-warm was asked for yet
     bool begun_ = false;              ///< beginBlock() has run for this block
     std::uint64_t writtenSeen_ = 0;   ///< written_ before this block's host values were read
     HostArray heldHost_{}, tryHost_{};

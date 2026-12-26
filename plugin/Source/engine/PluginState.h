@@ -8,6 +8,8 @@
 // "moved" (after "preset", left out when empty) holds the preset's own value of every host parameter that
 // was moved since it was loaded: {"macro1": 0.5}. With it a preset the release has revised can be told from
 // one whose knobs the user moved (D-543).
+// "recent_notes" (at the end, left out when empty; D-614) holds up to 12 notes that were played last, newest
+// first. Builds before P4-CCH-010 ignore it, so the version stays 2.
 // Every parameter is on its display step, which is what the voice renders.
 //
 // Version 1 (D-461) holds the host parameters only: a JUCE binary XML block, read here without JUCE.
@@ -17,6 +19,7 @@
 
 #include "engine/Preset.h"
 #include "engine/PresetCatalog.h"
+#include "engine/RecentNotes.h"
 
 #include <cstddef>
 #include <optional>
@@ -36,6 +39,7 @@ struct PluginState {
     Preset preset;                       ///< as it is now, host parameters included
     /// The values as the preset was loaded; only those of host parameters can differ. Nothing: no difference.
     std::optional<ParamValues> loaded = std::nullopt;
+    RecentNotes recent{}; ///< "recent_notes" (D-614). Read by loadState(); saveState() leaves it out
 };
 
 struct StateResult {
@@ -46,6 +50,9 @@ struct StateResult {
 };
 
 std::string saveState(const PluginState& state);
+/// A state of saveState() with "recent_notes": [29, 31] as its last field; unchanged when there are none.
+/// Apart from saveState(), because a note that was played is not an edit.
+std::string withRecentNotes(std::string state, const RecentNotes& recent);
 /// Reads every version. A newer one loads as far as this build knows it, with a warning. On failure
 /// (damaged, foreign, too large) `out` is unchanged.
 StateResult loadState(std::string_view bytes, PluginState& out);

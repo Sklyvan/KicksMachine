@@ -55,6 +55,7 @@
 #include "engine/ParamRegistry.h"
 #include "engine/ParamValues.h"
 #include "engine/Preset.h"
+#include "engine/RecentNotes.h"
 #include "engine/RenderKeyMemo.h"
 
 #include <array>
@@ -127,6 +128,21 @@ public:
     /// it is stored, start the note again on its sample. Not real-time safe. prepare() and release() wait
     /// for it as for a callback.
     bool renderMissed() noexcept;
+
+    // Pre-warm (P4-CCH-010): the renders a note will need are asked for before it is played. Audio thread,
+    // between two calls of processBlock(), by PresetLoader: only it knows when the values are complete. An
+    // engine without a loader warms nothing. False: prepare(), release() or a reset() is at work, ask again.
+    /// After a whole block in real time. Asks for up to RecentNotes::kMax notes with the values played now:
+    /// at once when `now` is set or after prepare(), else when changed values have rested for kWarmRestMs.
+    bool prewarm(bool now) noexcept KM_REALTIME;
+    /// A restored state: every stored render goes, what sounds as soon as it ends, and so does a render still
+    /// under way. Until then no job is posted. `recent` replaces the notes played last.
+    bool forgetRenders(const RecentNotes& recent) noexcept KM_REALTIME;
+    static constexpr double kWarmRestMs = 200.0;
+    /// Any thread. While a note starts, one of the list may be missing.
+    [[nodiscard]] RecentNotes recentNotes() const noexcept;
+    /// Requests of prewarm(). Diagnostic, audio thread.
+    [[nodiscard]] std::uint64_t warmupsPosted() const noexcept { return warmupsPosted_; }
 
     /// Any thread, any time, also while prepare() or release() run: the plugin asks while it is bypassed.
     [[nodiscard]] bool isIdle() const noexcept KM_REALTIME { return idle_.load(std::memory_order_relaxed); }
@@ -236,6 +252,10 @@ private:
     /// Fills notes_ with the block's note-ons in offset order; returns how many.
     std::size_t collectNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples) noexcept KM_REALTIME;
     void startNote(const Note& note) noexcept KM_REALTIME;
+    void remember(const Note& note) noexcept KM_REALTIME; ///< as the note played last
+    /// prewarm() behind the gate.
+    void updateWarming(bool now) noexcept KM_REALTIME;
+    void postWarmRequest() noexcept KM_REALTIME;
     /// Renders n samples: players, the stage on the sum, the change to idle and the width.
     void render(AudioOut out, std::size_t n) noexcept KM_REALTIME;
     /// The players' sum before the stage on it, in out.left; returns how many samples were not idle.
@@ -274,6 +294,18 @@ private:
     bool haveHostValues_ = false;
     bool pendingParams_ = true; ///< effective_ has not reached the voice yet
 
+    // Pre-warm. The notes are read on any thread, so each is an atomic of its own.
+    static constexpr std::uint8_t kNoNote = 0xFF;
+    std::array<std::atomic<std::uint8_t>, RecentNotes::kMax> recentNotes_; ///< newest first, then kNoNote
+    std::array<std::uint8_t, RecentNotes::kMax> recentVelocities_{};
+    ParamValues seen_;               ///< the values of the last look for a change
+    double seenBpm_ = 0.0;
+    bool valuesTouched_ = false;     ///< effective_ was worked out again since then
+    bool warmFresh_ = false;         ///< prepare() ran: warm without waiting for rest
+    bool warmDue_ = false;           ///< to be asked for as soon as the old renders are gone
+    bool warmResting_ = false;       ///< values changed at restSince_
+    std::uint64_t playedSamples_ = 0, restSince_ = 0;
+
     std::array<Note, kMaxNoteOnsPerBlock> notes_{};
     double bpm_ = 120.0;
     double sampleRate_ = 48000.0;
@@ -287,7 +319,7 @@ private:
     bool prepared_ = false;
     std::uint64_t setParamsCalls_ = 0;
     std::uint64_t droppedNoteOns_ = 0;
-    std::uint64_t cacheHits_ = 0, cacheMisses_ = 0, jobsPosted_ = 0;
+    std::uint64_t cacheHits_ = 0, cacheMisses_ = 0, jobsPosted_ = 0, warmupsPosted_ = 0;
 };
 
 } // namespace km::engine

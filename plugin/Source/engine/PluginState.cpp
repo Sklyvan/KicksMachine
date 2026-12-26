@@ -248,6 +248,17 @@ StateResult loadV2(std::string_view bytes, PluginState& out) {
     } else if (moved != nullptr) {
         r.warnings.push_back("\"moved\" is not an object; ignored");
     }
+    if (const Value* recent = root.get("recent_notes"); recent != nullptr && recent->isArray()) {
+        std::size_t unusable = 0;
+        for (std::size_t i = 0; i < recent->size(); ++i) {
+            const double note = recent->at(i).isNumber() ? recent->at(i).asNumber() : -1.0;
+            const bool whole = note >= 0.0 && note <= 127.0 && note == std::floor(note);
+            if (!whole || !state.recent.append(static_cast<std::uint8_t>(note))) ++unusable;
+        }
+        if (unusable > 0) r.warnings.push_back(std::to_string(unusable) + " entries of \"recent_notes\" ignored");
+    } else if (recent != nullptr) {
+        r.warnings.push_back("\"recent_notes\" is not an array; ignored");
+    }
     out = std::move(state);
     r.ok = true;
     return r;
@@ -279,6 +290,17 @@ StateResult loadState(std::string_view bytes, PluginState& out) {
     if (bytes.empty()) return refused("the state is empty");
     if (bytes.size() > kMaxStateBytes) return refused("the state is larger than 1 MB");
     return bytes.starts_with(kV1Magic) ? loadV1(bytes, out) : loadV2(bytes, out);
+}
+
+std::string withRecentNotes(std::string state, const RecentNotes& recent) {
+    constexpr std::string_view kEnd = "\n}\n"; // of the canonical text, whose root always has fields
+    if (recent.count == 0 || !state.ends_with(kEnd)) return state;
+    std::string field = ",\n  \"recent_notes\": [";
+    for (std::size_t i = 0; i < recent.count; ++i) {
+        if (i > 0) field += ", ";
+        field += std::to_string(recent.notes[i]);
+    }
+    return state.insert(state.size() - kEnd.size(), field + "]");
 }
 
 } // namespace km::engine
