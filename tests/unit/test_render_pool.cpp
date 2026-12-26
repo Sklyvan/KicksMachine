@@ -102,6 +102,7 @@ using km::engine::RenderReport;
 using km::engine::RetiredList;
 using km::engine::SampleTable;
 using km::engine::SharedSamples;
+using km::test::BareWait;
 using km::test::EngineHost;
 using km::test::firstMismatch;
 using km::test::noteAt;
@@ -788,6 +789,11 @@ struct IdleWindow {
   [[nodiscard]] double rate() const {
     return wallMs() > 0.0 ? static_cast<double>(calls - 1) / wallMs() : 0.0;
   }
+  [[nodiscard]] double wakeUs() const {
+    return calls > 1
+               ? (lastCpu - firstCpu) * 1000.0 / static_cast<double>(calls - 1)
+               : 0.0;
+  }
 };
 
 struct IdlePool {
@@ -860,16 +866,16 @@ IdlePool measureIdle(int instances) {
   return result;
 }
 
-/// A thread that only sleeps as long as the pool's leader does, with the same
-/// readings.
+/// A thread that only waits, as long as the pool's leader does and in the same
+/// way (D-459), with the same readings.
 IdleWindow measureControl() {
   IdleWindow window;
   std::atomic<bool> run{true};
+  BareWait bareWait;
   std::thread thread([&] {
     while (run.load()) {
       window.sample();
-      std::this_thread::sleep_for(
-          std::chrono::milliseconds(RenderPool::kIdleWaitMs));
+      bareWait();
     }
   });
   std::this_thread::sleep_for(2000ms);
@@ -1133,17 +1139,34 @@ TEST_CASE("an instance whose knob never rests does not starve the others",
   std::atomic<std::uint64_t> knobId{kKnob};
   PoolClient *knob = nullptr;
   // A knob that never rests: while one of its renders is made it already asks
-  // for the next state.
+  // for the next state. The pool does not wait for a render when an instance
+  // leaves, so the callback may still run then: it reaches the knob only through
+  // `turning`, which is empty before the members go.
+  struct Turning {
+    std::mutex mutex;
+    PoolClient *knob = nullptr;
+  } turning;
   control.inRender = [&](const RenderJob &job) {
-    if (static_cast<std::uint64_t>(job.key.data[1]) >= kKnob)
-      knob->ask(fakeJob(++knobId));
+    if (static_cast<std::uint64_t>(job.key.data[1]) < kKnob)
+      return;
+    const std::lock_guard lock(turning.mutex);
+    if (turning.knob != nullptr)
+      turning.knob->ask(fakeJob(++knobId));
   };
   auto pool = makePool(&control, 4);
   std::vector<std::unique_ptr<Member>> members;
   for (int i = 0; i <= kOthers; ++i)
     members.push_back(std::make_unique<Member>(pool));
   knob = &members[0]->client;
+  turning.knob = knob;
   const Opener opener{control};
+  struct Rest {
+    Turning &turning;
+    ~Rest() {
+      const std::lock_guard lock(turning.mutex);
+      turning.knob = nullptr;
+    }
+  } const rest{turning};
   // Registered in a random order, the knob somewhere in the middle.
   std::vector<std::size_t> order(kOthers);
   std::iota(order.begin(), order.end(), std::size_t{1});
@@ -2240,7 +2263,7 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
       km::test::envValue("KM_BENCH_REPORT_ONLY").c_str());
   double judged = 1.0; // of its limit, the best attempt
   IdleCost cost;
-  int attempts = 0;
+  int attempts = 0, compared = 0;
   IdlePool one, twenty;
   IdleWindow control;
   while (attempts < kAttempts && !(judged < 1.0)) {
@@ -2253,8 +2276,13 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             ? std::min(1.0, twenty.leader.rate() / control.rate())
             : 1.0;
     cost = idleCost(twenty.leader.share(), control.share() * scale, reportOnly);
-    const double used = cost.used();
-    judged = attempts == 1 || used < judged ? used : judged;
+    // As in P4-CCH-007: a sleeper that woke at another rate says nothing.
+    const bool comparable =
+        std::abs(twenty.leader.rate() - control.rate()) <=
+        0.1 * std::max(twenty.leader.rate(), control.rate());
+    compared += comparable ? 1 : 0;
+    if (comparable && cost.used() < judged)
+      judged = cost.used();
     if (!plainBuild())
       break;
   }
@@ -2267,7 +2295,16 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             << kIdleShare * 100.0 << "\nKM_READING pool_idle_added " << cost.added * 100.0
             << " percent max " << cost.addedLimit * 100.0
             << "\nKM_READING pool_idle_sleeper " << control.share() * 100.0
-            << " percent none" << "\nKM_READING pool_idle_process "
+            << " percent none" << "\nKM_READING pool_idle_wake_1 "
+            << one.leader.wakeUs() << " us none"
+            << "\nKM_READING pool_idle_wake " << twenty.leader.wakeUs()
+            << " us none" << "\nKM_READING pool_idle_sleeper_wake "
+            << control.wakeUs() << " us none" << "\nKM_READING pool_idle_rate "
+            << twenty.leader.rate() * 1000.0 << " per s max "
+            << kMostPollsPerMs * 1000.0 << "\nKM_READING pool_idle_sleeper_rate "
+            << control.rate() * 1000.0 << " per s none"
+            << "\nKM_READING pool_idle_compared " << compared
+            << " attempts min 1" << "\nKM_READING pool_idle_process "
             << twenty.processShare * 100.0 << " percent none"
             << "\nKM_READING pool_idle_attempts " << attempts
             << " attempts max " << kAttempts << std::endl;
@@ -2286,6 +2323,7 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   CHECK(one.leader.rate() <= kMostPollsPerMs);
   CHECK(twenty.leader.rate() <= kMostPollsPerMs);
   if (plainBuild()) {
+    CHECK(compared >= 1);
     CHECK(judged < 1.0);
     CHECK(twenty.processShare - twenty.leader.share() <
           0.01); // nobody else spins

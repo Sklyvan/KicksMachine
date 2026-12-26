@@ -3387,6 +3387,16 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Still open:** the reading on the reference machine (BLOCKERS).
 - **The older idle case of P4-CCH-007 follows the same rule** ("the worker is quiet and low priority"): one function for both (`tests/IdleBudget.h`). It had the same edge, a sleeper just under 0.05 percent (D-459, "Weak spot"); no Windows run has hit it there yet. Without the variable its limits are as before; the limit on the polls is new in both modes. Its two planted costs (20 us at each wake, 1 ms at every 40th) must fail in both modes. With `kWaitMs` itself at 1 ms the sleeper waits as briefly as the worker, so only the limit on the polls sees it, in both modes.
 
+## D-616 The pool's idle check gets the sleeper of D-459 (P4-CCH-008, row 12)
+- **What happened:** the first macOS run (17c241de) read 0.111 percent more for the pool than for the sleeper, against 0.05, in all five attempts. One instance cost almost what twenty did (0.220 and 0.232 percent).
+- **Why, from the same job:** the pool's thread wakes on a critical kqueue timer, 166 times in two seconds, about 28 us per wake. A bare timer of that kind costs 26.4 us, and so does the older render thread. The pool's sleeper was a plain sleep, which macOS ended after 42 ms (median) instead of 10. It woke far less often, so it read too low. That is the mistake D-459 corrected in the older case.
+- **Decision:** both cases use one sleeper, `BareWait` in `tests/IdleBudget.h`: a bare critical timer on macOS, a plain sleep elsewhere. An attempt counts only when pool and sleeper wake equally often, within 10 percent, as in D-459; with none the case fails. Limits, attempts and counts stay. Nothing changes for Windows and Linux but that rule.
+- **Not made cheaper:** by these figures the poll itself costs about 2 us of the 28; the rest is the wake. A timer that repeats instead of one per wait might save a part of it (BLOCKERS). Not tried, no Mac here.
+- **Still over the budget there:** about 0.23 percent of a core on that macOS runner, against 0.05. The case prints it and does not judge it, because the bare timer alone is over the budget too (BLOCKERS).
+- **New readings:** cost per wake of the pool with one and with twenty instances and of the sleeper, wakes per second of both, attempts that could be compared.
+- **Planted:** 12 us more per poll fails in both modes (Linux).
+- **Not shown yet:** a macOS run with the new sleeper.
+
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
 - **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.

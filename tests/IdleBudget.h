@@ -1,6 +1,17 @@
 #pragma once
 // What a waiting render thread may cost (P4-CCH-007 row 6, P4-CCH-008 row 12, D-615).
 
+#include "engine/IdleWait.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <chrono>
+#include <thread>
+#if defined(__APPLE__)
+#include <sys/event.h>
+#include <unistd.h>
+#endif
+
 namespace km::test {
 
 constexpr double kIdleShare = 0.0005; ///< 0.05 percent of a core
@@ -30,5 +41,30 @@ inline IdleCost idleCost(double thread, double sleeper, bool reportOnly) {
     cost.limit = cost.whole ? kIdleShare : cost.addedLimit;
     return cost;
 }
+
+/// The bare sleeper: waits IdleWait::kWaitMs and does nothing else, as cheaply as the system can and as
+/// punctually as it lets the render thread (D-459). macOS ends a plain sleep of a background process up to 100
+/// ms late, but not a critical kqueue timer, and that is what the render thread waits on there. On Windows an
+/// idle thread's waits end at a clock tick, as a plain sleep does.
+class BareWait {
+public:
+#if defined(__APPLE__)
+    BareWait() { REQUIRE(queue_ >= 0); }
+    ~BareWait() { close(queue_); }
+    BareWait(const BareWait&) = delete;
+    BareWait& operator=(const BareWait&) = delete;
+    void operator()() {
+        struct kevent timer, ended;
+        EV_SET(&timer, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, engine::IdleWait::kWaitMs, nullptr);
+        if (kevent(queue_, &timer, 1, &ended, 1, nullptr) == 1 && (ended.flags & EV_ERROR) == 0) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(engine::IdleWait::kWaitMs)); // shows as a late wake
+    }
+
+private:
+    int queue_ = kqueue();
+#else
+    void operator()() { std::this_thread::sleep_for(std::chrono::milliseconds(engine::IdleWait::kWaitMs)); }
+#endif
+};
 
 } // namespace km::test

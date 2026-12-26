@@ -1650,30 +1650,7 @@ struct IdlePair {
     IdleWindow worker, control;
 };
 
-/// Waits kIdleWaitMs and does nothing else, as cheaply as the system can and as punctually as it lets the
-/// worker (D-459): macOS ends a plain sleep of a background process up to 100 ms late, but not a critical
-/// kqueue timer, and that is what the worker waits on there. On Windows an
-/// idle worker's waits end at a clock tick, as a plain sleep does.
-class BareWait {
-public:
-#if defined(__APPLE__)
-    BareWait() { REQUIRE(queue_ >= 0); }
-    ~BareWait() { close(queue_); }
-    BareWait(const BareWait&) = delete;
-    BareWait& operator=(const BareWait&) = delete;
-    void operator()() {
-        struct kevent timer, ended;
-        EV_SET(&timer, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_CRITICAL, InstanceRenderThread::kIdleWaitMs, nullptr);
-        if (kevent(queue_, &timer, 1, &ended, 1, nullptr) == 1 && (ended.flags & EV_ERROR) == 0) return;
-        std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs)); // shows as a late wake
-    }
-
-private:
-    int queue_ = kqueue();
-#else
-    void operator()() { std::this_thread::sleep_for(std::chrono::milliseconds(InstanceRenderThread::kIdleWaitMs)); }
-#endif
-};
+using km::test::BareWait;
 
 /// The readings of one idle thread, taken at each of its wakes. The first wakes of a new thread are not idle
 /// ones and are left out. `extraCpuMs`: CPU time burnt at every `everyNth` wake (0: none).
