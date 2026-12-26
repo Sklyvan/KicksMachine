@@ -59,6 +59,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
     return layout;
 }
 
+/// A mono bus gets the mono kick, a stereo bus left and right.
+km::engine::AudioOut outputOf(juce::AudioBuffer<float>& buffer) KM_REALTIME {
+    return {buffer.getWritePointer(0), buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr};
+}
+
 } // namespace
 
 KicksMachineProcessor::KicksMachineProcessor()
@@ -89,7 +94,7 @@ void KicksMachineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 void KicksMachineProcessor::playLive(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) KM_REALTIME {
     if (buffer.getNumChannels() == 0) return;
     const Input in = readInput(midi);
-    loader_.processBlock(buffer.getWritePointer(0), static_cast<std::size_t>(buffer.getNumSamples()), values_.data(),
+    loader_.processBlock(outputOf(buffer), static_cast<std::size_t>(buffer.getNumSamples()), values_.data(),
                          in.bpm, events_.data(), in.events);
     copyToAllChannels(buffer);
 }
@@ -97,7 +102,7 @@ void KicksMachineProcessor::playLive(juce::AudioBuffer<float>& buffer, const juc
 void KicksMachineProcessor::playOffline(juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi) {
     if (buffer.getNumChannels() == 0) return;
     const Input in = readInput(midi);
-    loader_.processBlockOffline(buffer.getWritePointer(0), static_cast<std::size_t>(buffer.getNumSamples()),
+    loader_.processBlockOffline(outputOf(buffer), static_cast<std::size_t>(buffer.getNumSamples()),
                                 values_.data(), in.bpm, events_.data(), in.events);
     copyToAllChannels(buffer);
 }
@@ -120,7 +125,7 @@ KicksMachineProcessor::Input KicksMachineProcessor::readInput(const juce::MidiBu
 }
 
 void KicksMachineProcessor::copyToAllChannels(juce::AudioBuffer<float>& buffer) KM_REALTIME {
-    for (int channel = 1; channel < buffer.getNumChannels(); ++channel)
+    for (int channel = 2; channel < buffer.getNumChannels(); ++channel)
         buffer.copyFrom(channel, 0, buffer, 0, 0, buffer.getNumSamples());
 }
 

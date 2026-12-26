@@ -27,7 +27,7 @@ namespace km::engine {
 /// Parameter schema version. Bump when parameters are appended; never when reordering (which is
 /// forbidden). Recorded in presets and in the frozen snapshot (P3-PAR-002).
 /// v1: initial freeze (D-063). v2: chain position for every routable effect (D-061 update).
-inline constexpr std::uint16_t kParamSchemaVersion = 2;
+inline constexpr std::uint16_t kParamSchemaVersion = 3;
 inline constexpr std::size_t kMaxParams = 1024;
 inline constexpr std::size_t kMaxAutomatable = 256;
 

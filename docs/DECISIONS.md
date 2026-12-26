@@ -3177,6 +3177,25 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not shown:** other seeds, real kicks, how the results sound, a fit with a lower tail on more than the planted tests.
 - **Revert:** set `ATTACK_WEIGHT` to 0.
 
+## D-589 The fitter prepared for Uptempo: deeper lanes, key tracking of the punch, a DC gate that can be off
+- **Lanes:** a level lane covers the whole 36 dB range of an output gain, 21.6 dB before. It starts without effect at a gain of 0 dB, where it reaches 24 dB down. The gain is free up to 12 dB, which gives the rest.
+- **Why not start at 12 dB:** lane values are stored in steps of 0.001, so no value gives exactly 0 dB, and the start would no longer be the same kick bit for bit.
+- **Key tracking of the punch:** full, 0.75, 0.5, 0.25 and none are tried at every live reading. The punch turns around the fitted note, so the stored render there is the same with all of them and the attack term of D-588 decides. A tie keeps full tracking. A start preset with its own setting keeps it.
+- **DC gate:** `--no-dc-gate` lets the live DC be read and reported, but it decides nothing. The default stays on.
+- **Proof kick `uptempo`:** note 29, 390 ms, saturated sub from start to end, 95 ms of punch, then the band above 1 kHz drops by 38 dB while the sub stays full, and a crunch returns until the end.
+- **Figures** (that kick, seed 1, 200 BPM, one fit each; hollow = level above 1 kHz in the punch minus that in the hollow, 38.2 dB in the target):
+
+| Code | Loss | Attack, mean / worst note | Worst live DC (note) | Punch key tracking | Hollow | Minutes |
+|---|---|---|---|---|---|---|
+| before (339c757), gate on | 6.44 | 0.64 / 1.30 dB | 0.081 % (30) | 1 | 24.1 dB | 45 |
+| now (643b200), gate on | 5.72 | 0.56 / 0.76 dB | 0.062 % (41) | 0.25 | 25.5 dB | 55 |
+| now (643b200), gate off | 4.19 | 0.43 / 0.76 dB | 3.09 % (42) | 0 | 23.3 dB | 21 |
+
+- **Reading:** the gate costs 1.5 of the loss here. With full tracking the two new fits would read 0.88 and 0.62 dB, so the key tracking gives 0.2 to 0.3 dB.
+- **Not reached: the hollow.** No lane uses its depth. In the fit without the gate a deeper lane makes the loss worse (4.2 to 5.2), and the other layers leave the band 28 dB below the punch even with the lane fully down. So the depth of the lanes is not what limits it.
+- **Not shown:** other seeds, real references, how the results sound, a warm start. The construction with two crunches never became a finalist from a cold start. (D-620 changes that and adds the warm start.)
+- **Revert:** `LANE_DEPTH` to -0.6 and no `track_punch` in `run.py`.
+
 ## D-590 Zaag 02 and Zaag 03 are bundled with an exception to the authoring rules
 - **What:** two presets after listening rounds. They break five rules: level lanes, two hard clippers in a row on one layer, clipper arguments far above 24 dB, a ring modulator at mix 0 that only separates the two clippers, and saw layers with a positive flanger into the bus clipper.
 - **Decision (orchestrator):** the exception holds for these two files and is no new general allowance. The price of each rule is measured and stands in `plugin/presets/README.md`; what is bad is named there and in BLOCKERS: aliasing up to -23 and -33 dBFS live, live cost about 1.7 times the budget, live DC over the limit at most sample rates (D-599).
@@ -3304,8 +3323,43 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
 - **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
 
-## D-614 The state may hold the recent notes (P4-CCH-010)
-- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
+## D-606 Stereo width is a stage after the cache, with one new parameter (schema v3)
+- **Decision:** the render stays mono. `StereoWidth` in `KickEngine` makes a side signal from the sum of the players, for live and stored kicks alike. Contract `stereo-width.md`; the lead session confirmed the choices under D-606 to D-608 on 25 December.
+- **How:** side = gain x low bypass (first-order high-pass (five allpasses (mid))), left = mid + side, right = mid - side. So the mono sum is the kick of before.
+- **`widener.freq` is new** (500 to 16000 Hz, default 4000), appended, schema v3. Without it the slope of the width over frequency, in which the two groups of reference kicks differ most, could not be set. Fitted on noise, the worst octave is 1.2 and 1.3 dB off for the two groups.
+- **Width at most 1 is off.** It is the default, so every old preset and saved project stays mono, bit for bit. Below 1 there is nothing to narrow in a mono kick.
+- **All presets change by two lines** (version 3 and `widener.freq`), because a test wants the files exactly as the engine saves them. Host parameters: 209 of at most 256.
+- **`KM_DSP_VERSION` stays 8:** no render changes. The schema version is in the render key, so keys differ from those of an older build; the cache lives in memory only.
+
+## D-607 Peaks: only the side is turned down
+- **Decision:** left and right are held by reducing the side, looking ahead by the 39 samples (at every rate) the verification stage already waits. Latency is unchanged. Headroom comes from `master.gain`, so a wide preset is quieter: figures in `plugin/presets/README.md`.
+- **Why not a limiter on left and right:** measured offline, it takes up to 6.6 dB off the first 20 ms, and the mono sum is no longer the kick.
+- **Price: bass in the side.** Turning the side down follows the bass period, so bass comes back below the edge. Worst of notes 24 to 47 against the mid, 48 kHz: -18 dB at width 2 with 500 Hz (`frenchcore_01`, note 46), -23 for a wide kick, -43 for a narrow one, all as saved. At 96 kHz the first one reads -14. As left minus right all are 6 dB higher. **About 6 dB less `master.gain` helps** a wide kick (-49 dB or better) and a narrow one (under -90). **At width 2 with 500 Hz it does not help reliably:** still -19 (`zaag_01`, note 45). The mono sum has none of it. My first figures (-24 at worst) were for note 33 only; the evaluator found the others.
+- **Accepted by the lead session** first on the figures for note 33, then again on those for all notes. The other way, a low cut after the reduction, lets left and right pass the ceiling: where the mid stands at it, the side has to be exactly 0. Filtering and reducing in turns, offline and with a filter that needs a longer lookahead, gave 5 to 11 dB on the second pass and did not reach 60 (evaluator). The 60 dB of P3-DSP-019 hold only while nothing is turned down, so that line is not met and the feature stays open. Capped per preset by a test.
+- **Result:** worst true peak -0.129 dBTP over all presets on notes 24 to 47, width 2, corner 500 Hz, live and stored, 44.1 to 192 kHz, one block size per rate. If the mono kick itself is over the ceiling, left and right go no higher than it does.
+- **It is tested, not proven.** Another input can read more. And it holds on the 4x meter of the project: on a 16x meter the evaluator read up to +0.26 dBTP on one random roll, with the mono kick at -0.15.
+- **Cost of the smooth gain:** it makes products in the side. For `gabber_01`, wide, which has nearly nothing above 6 kHz, they stand at -87 and -99 dBFS per band.
+
+## D-608 Width parameters are not in the render key
+- **Decision:** `widener.*` and `monoBelow.*` leave the key. The stage is after the cache, and a moved knob must not render anything new.
+- The exact list of keyed parameters in `test_cache_key.cpp` loses those five entries. Control: a parameter that is heard in the render still changes the key.
+
+## D-609 One filter state for all notes
+- **Decision:** the stage has one state on the sum of the players and not one per voice. It is linear while its settings stand, so overlapping, stolen and retriggered notes each keep their own side.
+- **Settings count from the next note-on.** From silence they are set at once and the stage starts from zero, so a kick after silence never depends on the past. Over a sounding kick gain and corner move along the fade of the new note, and so does the old kick's tail.
+- **Several starts on one sample:** the last one sets the side, as for the kick. The loader starts a note twice when a preset arrives under it.
+- **Correlation of side and mid** above 1 kHz is -0.11 to 0.16 for the presets. The references are under 0.1. Printed, no cap (lead session).
+
+## D-610 render_cli and kicklab write the stereo result
+- **Decision:** `render_cli --stereo` (also per batch entry) and `Engine.render(..., stereo=True)` run the stage of the plugin. A file with the kick's own length grows until the side has rung out; a given length is kept. Without it the files are mono as before.
+- The loss of the fitter still hears mono. A Width macro and presets with width come later.
+
+## D-611 The Windows and macOS job runs its tests one per core
+- **Why:** the Windows job of #111 hit its limit of 60 min with 1469 of 1486 tests done. They ran one at a time: 46 min, longest test 77 s.
+- **Decision:** `ctest -j` with the number of cores in `ci.yml`, as the Linux jobs do. Same tests, labels, limits per test and job limit.
+- **Tests that judge a clock run alone** (`RUN_SERIAL`): all with `[timing]` and `[perf]` as before, 17 more by name in `tests/CMakeLists.txt`, and `plugin_probe`. Tests that only give up after a long wait run beside others. `tests/scripts/test_serial_tests.py` fails for a renamed case and for a new one that reads a clock and is not in the list.
+- **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
+- **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
 
 ## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
 - **What:** in "drain does not touch an entry after pushing it to the deferred-free queue" the control step writes through an address taken before the pages are locked. Before, it called `samples()` under the guard.
@@ -3319,3 +3373,31 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **`checkHeadless`** needs live notes. Its A1 lies in the octave that is rendered ahead, and stayed live only because the test was faster than the pool. It plays D2 now.
 - **Planted faults:** a restore that keeps the cache and a later stored kick that differs each fail both checks of the first kind; a hit on D2 fails the headless one, and so does the old A1 on a slow machine.
 - Allowed by the lead session (2026-12-26) under the condition that the evaluator judges them.
+
+## D-614 The state may hold the recent notes (P4-CCH-010)
+- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
+
+## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
+- **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
+- **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.
+- **Tuning:** the preset's own cents, those of the reference and the sum are tried, the closest starts. Adding them always would detune a preset that was fitted to the same sound.
+- **Room below the lanes:** an output gain ends at -24 dB. With all lanes down Zaag 02 and 03 still leave -39 dB above 1 kHz, the proof kick has -54. So the gain of each shaper with a lane starts at 11 dB, and a shelf from 20 Hz up in an unused equaliser takes the same off again. The sound stays (0.06 dB in the loss), the floor falls by 6 to 8 dB. Without this the hollow stopped at 23 and 26 dB.
+- **Finals:** `zaag_two_crunches` always goes there, beside the best other construction and the best other one with lanes. Without that last one the cold start lost its winner (loss 5.7). The construction now has the build of Zaag 02 and 03: a low cut, bells and a shelf behind the first clippers. It uses all 20 equalisers, so it has no room for the shelves above.
+- **Price of the DC gate:** `--compare-dc-gate` fits with and without it and says what it costs. The gate stays on by default, for every start.
+- **Figures** (proof kick `uptempo`, 200 BPM, gate off, commit 280e386; hollow as in D-589, 38.2 dB in the target, goal over 32):
+
+| Start | Seed | Loss | Attack, mean / worst note | Worst live DC (note) | Hollow | Minutes |
+|---|---|---|---|---|---|---|
+| zaag_02 | 1 | 3.15 | 0.64 / 0.99 dB | 12.9 % (38) | 34.4 dB | 20 |
+| zaag_02 | 2 | 4.05 | 0.61 / 0.83 dB | 13.7 % (43) | 32.4 dB | 28 |
+| zaag_03 | 1 | 4.37 | 0.87 / 1.35 dB | 15.1 % (39) | 41.8 dB | 18 |
+| zaag_03 | 2 | 4.16 | 0.89 / 1.32 dB | 10.1 % (45) | 30.5 dB | 24 |
+| cold | 1 | 4.94 | 0.55 / 1.03 dB | 6.3 % (33) | 23.8 dB | 21 |
+| cold | 2 | 4.46 | 0.60 / 1.28 dB | 8.8 % (46) | 20.3 dB | 19 |
+
+- **Reading:** each warm start beats the cold one of its seed, by 0.3 to 1.8. Three of four reach the goal for the hollow. Both cold starts end on `zaag_saw`; `zaag_two_crunches` stays behind it (6.5 and 6.7 after its polish).
+- **Live DC is 100 to 150 times its limit** in the warm fits. They show what the search reaches and are not presets to ship.
+- **The attack term costs loss:** up to 1 dB between the warm search and the end.
+- **Known:** a search starts at 0.02 to 0.98 of a range, so values at an end move a little at first. A probe without this ended no better.
+- **Not shown:** the warm start with the gate on, real references, other proof kicks, how the results sound. Times are from a shared machine.
+- **Revert:** no `add_headroom` in `run.py`; `pinned` off in `zaag_two_crunches`; without `--preset` nothing else applies.

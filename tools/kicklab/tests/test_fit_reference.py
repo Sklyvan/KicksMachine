@@ -200,7 +200,7 @@ def test_note_is_the_lowest_strong_partial(freq: float) -> None:
 
 @pytest.fixture(scope="module")
 def schema() -> dict[str, dict]:
-    raw = json.loads((REPO / "tests" / "golden" / "param_schema_v2.json").read_text(encoding="utf-8"))
+    raw = json.loads((REPO / "tests" / "golden" / "param_schema_v3.json").read_text(encoding="utf-8"))
     return space.index_schema(raw)
 
 
@@ -709,6 +709,281 @@ def test_a_wrong_range_of_notes_is_refused(notes: tuple[str, str], monkeypatch: 
 
     monkeypatch.setattr(run, "fit_file", lambda *a, **k: pytest.fail("nothing to fit"))
     assert main(["fit-reference", "x.wav", "--play-notes", *notes]) == 2
+
+
+# ---- Uptempo preparation (D-589)
+
+
+def test_a_lane_can_fall_by_36_db(schema) -> None:
+    gain = schema["shpA.outGain"]
+    for c in _zaag():
+        laned = constructions.add_lanes(c, schema, 0.4)
+        free = {p.key: p for p in laned.params}
+        for n, shaper in enumerate(c.lane_targets, 1):
+            raised = free[f"{shaper}.outGain"]
+            assert raised.start == 0.0  # as without lanes
+            floor = max(gain["min"], raised.hi + laned.fixed[f"lane{n}.depth"] * (gain["max"] - gain["min"]))
+            assert raised.hi - floor >= 36.0
+
+
+def test_without_the_gate_the_dc_is_read_and_decides_nothing() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    one = [space.Param("e", 0, 1, 0.5, "body")]
+    close = constructions.Construction("close", HIDDEN, one)
+    inside = constructions.Construction("inside", {**HIDDEN, "c": 16.0}, one)
+    live = _dc_of(lambda v: [0.1, 9.0 if v["c"] < 15 else 0.2])
+    assert search.fit(evaluate, [close, inside], budget=DC_BUDGET, live=live).construction == "inside"
+    fit = search.fit(evaluate, [close, inside], budget=DC_BUDGET, live=live, dc_gate=False)
+    assert fit.construction == "close"
+    assert fit.dc["close"] == 9.0
+
+
+def test_without_the_gate_the_search_does_not_move_for_the_dc() -> None:
+    toy = _toy()
+    toy.params.append(space.Param("e", 0, 1, 0.9, "body"))
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    live = _attack_of(lambda v, n: 6 * abs(v["e"] - 0.4), dc=lambda v: 50 * (1 - v["e"]))
+    budget = replace(DC_BUDGET, race=0, repair=1000)
+    assert search.fit(evaluate, [toy], budget=budget, live=live).values["e"] > 0.9
+    fit = search.fit(evaluate, [toy], budget=budget, live=live, dc_gate=False)
+    assert fit.values["e"] == pytest.approx(0.4, abs=0.1)
+    assert fit.dc["toy"] > 1.0
+
+
+def _punched(note: int = 34, **fixed) -> constructions.Construction:
+    c = constructions.Construction(
+        "punched", {**HIDDEN, "punch.enabled": True, **fixed}, [space.Param("e", 0, 1, 0.5, "body")]
+    )
+    return constructions.track_punch(c, note)
+
+
+def test_the_attack_picks_the_key_tracking_of_the_punch_and_a_tie_keeps_it_full() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    budget = replace(DC_BUDGET, race=0, polish=0, repair=0)
+    live = _attack_of(lambda v, n: abs(v["punch.keyTrack"] - 0.25) * abs(n - 10))
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=live)
+    assert (fit.values["punch.keyTrack"], fit.values["punch.fixedNote"]) == (0.25, 34)
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=_attack_of(lambda v, n: 1.0))
+    assert fit.values["punch.keyTrack"] == 1.0
+    fit = search.fit(evaluate, [_punched()], budget=budget)
+    assert fit.values["punch.keyTrack"] == 1.0
+
+
+def test_a_key_tracking_over_the_dc_limit_is_not_picked_unless_the_gate_is_off() -> None:
+    evaluate = _toy_losses(_toy_render(HIDDEN))
+    budget = replace(DC_BUDGET, race=0, polish=0, repair=0)
+    live = _attack_of(
+        lambda v, n: v["punch.keyTrack"], dc=lambda v: 9.0 if v["punch.keyTrack"] < 0.4 else 0.1
+    )
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=live)
+    assert (fit.values["punch.keyTrack"], fit.dc["punched"]) == (0.5, 0.1)
+    fit = search.fit(evaluate, [_punched()], budget=budget, live=live, dc_gate=False)
+    assert (fit.values["punch.keyTrack"], fit.dc["punched"]) == (0.0, 9.0)
+
+
+def test_only_a_punch_that_follows_the_key_in_full_is_opened() -> None:
+    assert _punched().key_tracks[0] == 1.0
+    for fixed in ({"punch.enabled": False}, {"punch.keyTrack": 0.5, "punch.fixedNote": 40}):
+        c = _punched(**fixed)
+        assert c.key_tracks == ()
+        assert c.fixed.get("punch.fixedNote") == fixed.get("punch.fixedNote")
+
+
+@pytest.mark.parametrize(("words", "gate"), [([], True), (["--no-dc-gate"], False)])
+def test_the_switch_of_the_dc_gate_reaches_the_fit(
+    words: list[str], gate: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = {}
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.update(k) or Path("x"))
+    assert main(["fit-reference", "x.wav", *words]) == 0
+    assert seen["dc_gate"] is gate
+
+
+def test_the_uptempo_kick_has_the_measured_build() -> None:
+    x = outside.uptempo()
+    assert 0.375 <= len(x) / SR <= 0.4
+    assert estimate_note(x)[0] == 29
+
+    def level(kind: str, edge: float, start: float, end: float) -> float:
+        band = sosfiltfilt(butter(4, edge, kind, fs=SR, output="sos"), x)
+        return 10 * np.log10(np.mean(band[int(start * SR) : int(end * SR)] ** 2))
+
+    punch, hollow, late = (level("highpass", 1000, *w) for w in ((0, 0.07), (0.12, 0.18), (0.23, 0.37)))
+    assert 20 <= punch - hollow <= 45
+    assert 20 <= late - hollow <= 45
+    subs = [level("lowpass", 100, *w) for w in ((0.046, 0.092), (0.115, 0.184), (0.23, 0.368))]
+    assert max(subs) - min(subs) < 2.0
+
+
+# ---- warm start from a preset (D-620)
+
+PRESETS = sorted((REPO / "plugin" / "presets").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", PRESETS, ids=lambda p: p.stem)
+def test_a_start_preset_frees_its_gains_and_lanes_inside_the_registry(path: Path, schema) -> None:
+    preset = json.loads(path.read_text(encoding="utf-8"))["params"]
+    c = constructions.from_preset({"params": preset}, schema)
+    assert c.warm and c.pinned
+    free = {p.key: p for p in c.params}
+    assert len(free) == len(c.params)
+    expected = {f"{s}.outGain" for s in constructions.SHAPERS if preset[f"{s}.enabled"]}
+    expected |= {f"{x}.level" for x in constructions.LAYERS if preset[f"{x}.enabled"]}
+    for lane in (f"lane{n}" for n in range(1, 9)):
+        if preset[f"{lane}.enabled"]:
+            last = preset[f"{lane}.points"]
+            expected |= {f"{lane}.depth", f"{lane}.lengthMs"}
+            expected |= {f"{lane}.p{k}.value" for k in range(1, last + 1)}
+            expected |= {f"{lane}.p{k}.time" for k in range(2, last)}
+            expected |= {f"{lane}.p{k}.tension" for k in range(1, last)}
+    assert {p.key for p in c.params if p.group == "level"} == expected
+    for p in c.params:
+        spec = schema[p.key]
+        assert spec["min"] <= p.lo <= p.start <= p.hi <= spec["max"], p.key
+    rng = np.random.default_rng(3)
+    moved = c.values({p.key: p.from_unit(rng.random()) for p in c.params})
+    for keys in c.ordered:
+        assert [moved[k] for k in keys] == sorted(moved[k] for k in keys)
+    for key, value in moved.items():
+        space.check_value(schema, key, value)
+
+
+def _lane(target: int, **more) -> dict:
+    return {"tail.enabled": True, "lane1.enabled": True, "lane1.target": target, "lane1.points": 5, **more}
+
+
+def test_a_start_preset_in_beats_frees_its_lengths_in_beats(schema) -> None:
+    beats = {"lane1.syncMode": "beats", "tail.lengthMode": "beats", "tail.ampHoldBeats": 0.75}
+    c = constructions.from_preset({"params": _lane(schema["tail.level"]["id"], **beats)}, schema)
+    free = {p.key: p.start for p in c.params}
+    assert (free["tail.ampHoldBeats"], free["lane1.lengthBeats"]) == (0.75, 1.0)
+    assert not {"tail.ampHold", "lane1.lengthMs"} & set(free)
+
+
+def test_a_lane_that_moves_no_sounding_level_stays_fixed(schema) -> None:
+    for target in (0, schema["punch.level"]["id"], schema["shpA.outGain"]["id"]):  # none of them is on
+        c = constructions.from_preset({"params": _lane(target, **{"punch.enabled": False})}, schema)
+        assert not [p.key for p in c.params if p.key.startswith("lane")]
+        assert c.fixed["lane1.target"] == target
+
+
+def test_lane_times_out_of_order_are_read_as_the_engine_does(schema) -> None:
+    times = {f"lane1.p{k}.time": t for k, t in ((2, 0.6), (3, 0.2), (4, 0.7))}
+    c = constructions.from_preset({"params": _lane(schema["tail.level"]["id"], **times)}, schema)
+    assert [c.values({})[f"lane1.p{k}.time"] for k in (2, 3, 4)] == [0.6, 0.6, 0.7]
+
+
+def test_a_warm_start_moves_levels_then_drives_then_everything_in_small_steps() -> None:
+    names = {"g": "level", "d": "dist", "b": "body"}
+    warm = constructions.Construction(
+        "warm", {}, [space.Param(k, 0, 1, 0.5, group) for k, group in names.items()], warm=True, pinned=True
+    )
+    seen = []
+
+    def evaluate(batch: list[dict], focus: str) -> list[float]:
+        assert focus == "all"
+        seen.extend(dict(v) for v in batch)
+        return [1 + abs(v["g"] - 0.9) + abs(v["d"] - 0.1) + abs(v["b"] - 0.9) for v in batch]
+
+    budget = search.Budget(race=1000, polish=1000, swap=0, finalists=1, warm=200)
+    fit = search.fit(evaluate, [warm], budget=budget)
+    assert fit.construction == "warm"
+    assert fit.loss < 2.2
+    moves = [[k for k in names if len({v[k] for v in seen[a:b]}) > 1] for a, b in ((0, 45), (60, 95))]
+    assert moves[0] == ["g"]
+    assert "b" not in moves[1] and "d" in moves[1]
+    assert len({v["b"] for v in seen[110:]}) > 5
+    assert len(seen) < 260  # neither the race nor the polish of a cold start
+    assert max(abs(v["g"] - 0.5) for v in seen[:9]) < 0.25
+
+
+def test_a_pinned_construction_reaches_the_finals_beside_the_best_other() -> None:
+    def one(name: str, start: float, pinned: bool = False) -> constructions.Construction:
+        return constructions.Construction(
+            name, {"at": start}, [space.Param("e", 0, 1, 0.5, "body")], pinned=pinned
+        )
+
+    built = [one("best", 1.0), one("second", 2.0), one("third", 3.0), one("last", 9.0, pinned=True)]
+    for finalists in (1, 2):
+        budget = replace(SWAP_BUDGET, swap=0, finalists=finalists)
+        fit = search.fit(_rule(lambda v: v["at"]), built, budget=budget)
+        assert set(fit.polished) == {"best", "last"}
+        assert fit.construction == "best"
+    assert [c.name for c in constructions.build_all() if c.pinned] == ["zaag_two_crunches"]
+
+
+def test_the_best_other_construction_with_lanes_is_polished_beside_a_pinned_one() -> None:
+    def one(name: str, start: float, **more) -> constructions.Construction:
+        free = [space.Param("e", 0, 1, 0.5, "body")]
+        return constructions.Construction(name, {"at": start}, free, **more)
+
+    laned = {"lane_targets": ("shpA",)}
+    built = [one("plain", 1.0), one("saw", 2.0, **laned), one("square", 3.0, **laned)]
+    built.append(one("pinned", 9.0, pinned=True, **laned))
+    budget = replace(SWAP_BUDGET, swap=0)
+    fit = search.fit(_rule(lambda v: v["at"]), built, budget=budget, add_lanes=lambda c: c)
+    assert set(fit.polished) == {"plain", "saw", "pinned"}
+
+
+def test_headroom_takes_free_equalisers_and_only_for_lanes(schema) -> None:
+    for path in PRESETS:
+        c = constructions.from_preset(json.loads(path.read_text(encoding="utf-8")), schema)
+        more = constructions.add_headroom(c, schema)
+        before, after = c.values({}), more.values({})
+        added = [k for k in schema if k.endswith(".enabled") and after[k] and not before[k]]
+        lanes = sum(p.key.endswith(".depth") and p.key.startswith("lane") for p in c.params)
+        assert len(added) == lanes, path.stem
+        if not lanes:
+            assert before == after
+        for key, value in after.items():
+            space.check_value(schema, key, value)
+        shelves = sum(after[k.replace("enabled", "gain")] for k in added)
+        raised = sum(after[f"{s}.outGain"] - before[f"{s}.outGain"] for s in constructions.SHAPERS)
+        assert raised == pytest.approx(-shelves)
+        assert (raised > 0) == (lanes > 0)
+
+
+def test_the_price_of_the_dc_gate_is_said_when_both_are_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = []
+
+    def fit_file(*_: object, dc_gate: bool, only: list[str] | None, **__: object) -> Path:
+        seen.append((dc_gate, only))
+        folder = tmp_path / f"fit_{len(seen)}"
+        folder.mkdir()
+        dc = {"worst_percent": 0.06 if dc_gate else 3.09, "limit_percent": 0.1}
+        attack = {"mean_db": 0.56 if dc_gate else 0.43}
+        report = {"loss": 5.72 if dc_gate else 4.19, "live_dc": dc, "attack": attack}
+        (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+        return folder
+
+    monkeypatch.setattr(run, "fit_file", fit_file)
+    with caplog.at_level(logging.INFO):
+        assert main(["fit-reference", "x.wav", "--compare-dc-gate"]) == 0
+    assert seen == [(True, None), (False, None)]
+    assert "the DC gate costs +1.53 dB of loss" in caplog.text
+    assert "attack 0.56 and 0.43 dB off" in caplog.text
+    seen.clear()
+    assert main(["fit-reference", "x.wav", "--preset-only"]) == 2
+    assert seen == []
+
+
+def test_preset_only_starts_from_the_preset_and_nothing_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    seen = []
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.append(k) or Path("x"))
+    for words, only in (([], None), (["--preset-only"], ["start_preset"])):
+        assert main(["fit-reference", "x.wav", "--preset", str(PRESETS[0]), *words]) == 0
+        assert (seen[-1]["only"], seen[-1]["start_preset"]["format"]) == (only, "kicksmachine.preset")
 
 
 # ---- kicks made outside the engine

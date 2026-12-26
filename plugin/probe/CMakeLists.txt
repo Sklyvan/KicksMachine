@@ -26,7 +26,8 @@ if(KM_BUILD_TESTS)
             "-DPRESET_DIR=${PROJECT_SOURCE_DIR}/plugin/presets"
             "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/out"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/RunProbe.cmake")
-    set_tests_properties(plugin_probe PROPERTIES LABELS "fast" TIMEOUT 300)
+    # RUN_SERIAL: it judges how long a restore takes (D-611).
+    set_tests_properties(plugin_probe PROPERTIES LABELS "fast" TIMEOUT 300 RUN_SERIAL TRUE)
 
     # The real-time rules in the real processor (P5-PLG-009, D-478): clean with MIDI, dead when they are broken.
     if(KM_SANITIZE STREQUAL "rtsan")

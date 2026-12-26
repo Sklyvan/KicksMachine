@@ -232,12 +232,17 @@ jobs:
           KM_BENCH_REPORT_ONLY: "1"
         # ctest cuts the output of a passing test to 1024 bytes, which would drop readings (next step).
         # bash stops at the first failing command (pwsh, the Windows default, goes on). The second
-        # ctest only lists the tests, so that a missing or disabled freeze case fails (P5-PAR-005).
+        # ctest only lists the tests, so that a missing or disabled freeze case fails (P5-PAR-005) and
+        # so does a listed test that did not run. Tests run one per core; those that judge a clock
+        # carry RUN_SERIAL (D-611).
         shell: bash
         run: |
-          ctest --test-dir build --output-on-failure --timeout 600 --output-junit ctest-results.xml --test-output-size-passed 1048576
+          jobs=$(python -c 'import os; print(os.cpu_count() or 1, end="")')
+          echo "ctest jobs: $jobs"
+          ctest --test-dir build -j "$jobs" --output-on-failure --timeout 600 --output-junit ctest-results.xml --test-output-size-passed 1048576
           ctest --test-dir build -N > freeze-tests.txt
           python scripts/check_frozen_files.py --test-list freeze-tests.txt
+          python scripts/check_ctest_complete.py --test-list freeze-tests.txt --results build/ctest-results.xml ctest-results.xml
       - name: Measured readings (KM_READING lines of the tests)
         if: always()
         continue-on-error: true

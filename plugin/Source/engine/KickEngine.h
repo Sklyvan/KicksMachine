@@ -47,6 +47,7 @@
 // Everything else that happens between two samples (a note enters, a fade ends) is counted in samples.
 
 #include "dsp/Realtime.h"
+#include "dsp/StereoWidth.h"
 #include "dsp/TruePeak.h"
 #include "engine/CallbackGate.h"
 #include "engine/InstanceRenders.h"
@@ -69,6 +70,17 @@ namespace km::engine {
 struct MidiEvent {
     std::int32_t offset = 0;
     std::uint8_t status = 0, data1 = 0, data2 = 0;
+};
+
+/// Where a block goes: left and right, or one channel alone, which never gets a side signal.
+struct AudioOut {
+    float* left = nullptr;
+    float* right = nullptr;
+    AudioOut(float* mono) noexcept KM_REALTIME : left(mono) {} // NOLINT(google-explicit-constructor): one channel is an output
+    AudioOut(float* l, float* r) noexcept KM_REALTIME : left(l), right(r) {}
+    [[nodiscard]] AudioOut from(std::size_t sample) const noexcept KM_REALTIME {
+        return {left + sample, right != nullptr ? right + sample : nullptr};
+    }
 };
 
 class KickEngine {
@@ -102,9 +114,9 @@ public:
     /// state. The macros applied, and out.normalise off (D-537).
     static void playedValues(const MacroSet& macros, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME;
 
-    /// Writes numSamples samples to mono. hostValues: hostParams().size() plain values in that order.
+    /// Writes numSamples samples to out. hostValues: hostParams().size() plain values in that order.
     /// bpm: the host tempo, NaN when the host gives none (the last one stays, 120 before any).
-    void processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                       const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
     /// Silence at once, no fade. Values and tempo stay. From any thread: during a block on another
     /// thread, that block ends as it would have and the next one starts silent.
@@ -213,7 +225,7 @@ private:
     }
     void setState(State s) noexcept KM_REALTIME {
         state_ = s;
-        idle_.store(s == State::Idle, std::memory_order_relaxed);
+        idle_.store(s == State::Idle && width_.isOff(), std::memory_order_relaxed);
     }
     [[nodiscard]] bool anySourceActive() const noexcept KM_REALTIME;
     void readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME;
@@ -234,7 +246,7 @@ private:
     std::size_t mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
 
     /// processBlock() behind the gate, prepared.
-    void playBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+    void playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                    const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
     void updateValues(const float* hostValues) noexcept KM_REALTIME;
     /// Fills notes_ with the block's note-ons in offset order; returns how many.
@@ -244,13 +256,24 @@ private:
     /// prewarm() behind the gate.
     void updateWarming(bool now) noexcept KM_REALTIME;
     void postWarmRequest() noexcept KM_REALTIME;
-    /// Renders n samples: players, the stage on the sum and the change to idle.
-    void render(float* out, std::size_t n) noexcept KM_REALTIME;
+    /// Renders n samples: players, the stage on the sum, the change to idle and the width.
+    void render(AudioOut out, std::size_t n) noexcept KM_REALTIME;
+    /// The players' sum before the stage on it, in out.left; returns how many samples were not idle.
+    std::size_t renderSum(float* out, std::size_t n) noexcept KM_REALTIME;
 
     KickVoice voice_;
     std::array<Player, kNumPlayers> players_;
     PlayerStates playerStates_{};
     dsp::TruePeakLimiter verification_; ///< stage 2 only, on the sum
+    dsp::StereoWidth width_;    ///< left and right from the sum; fed ahead of the stage on it, whose delay is its lookahead
+    std::array<float, kChunk> early_{};
+    bool stereo_ = false;       ///< this block has two channels
+    /// What the notes since the last sample ask of the width stage. It is told at the next sample, so of
+    /// several starts on one sample the last one counts, as it does for the kick.
+    enum class WidthDue : std::uint8_t { Nothing, Begin, Schedule };
+    WidthDue widthDue_ = WidthDue::Nothing;
+    dsp::StereoWidth::Settings widthNext_{};
+    std::size_t widthFade_ = 1;
     std::array<float, kChunk> chunk_{}; ///< one player's samples
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
@@ -287,7 +310,7 @@ private:
     double bpm_ = 120.0;
     double sampleRate_ = 48000.0;
     State state_ = State::Idle; ///< set through setState()
-    std::atomic<bool> idle_{true}; ///< state_ == Idle, for isIdle() on any thread
+    std::atomic<bool> idle_{true}; ///< state_ == Idle and no side left, for isIdle() on any thread
     static_assert(std::atomic<bool>::is_always_lock_free);
     std::size_t gridPos_ = 0;  ///< samples since the last note-on, modulo KickVoice::kSubBlock
     std::size_t flushLeft_ = 0; ///< Flushing: samples until both stages hold only zeros

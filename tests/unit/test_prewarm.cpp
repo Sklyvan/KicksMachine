@@ -645,6 +645,31 @@ TEST_CASE(
 }
 
 // What a host does with a saved set: the state arrives before prepareToPlay.
+TEST_CASE("a knob that is not in the stored kick does not stop the warming", "[p4-cch-010][threads]") {
+  const auto &reg = ParamRegistry::instance();
+  Rig r(makePool());
+  r.load(tone(0.25f));
+  REQUIRE(arriveAll(r, heard(tone(0.25f)), kOctave));
+  settle(r);
+  std::size_t tried = 0;
+  for (std::size_t p = 0; p < reg.size(); ++p) {
+    // The others change with a load only, and a load warms. The macros move parameters that are looked at.
+    if (reg[p].keyed || !reg[p].automatable || reg[p].key.starts_with("macro"))
+      continue;
+    INFO(reg[p].key);
+    const auto warmups = r.warmups();
+    r.host.set(reg[p].key, reg[p].def == reg[p].max ? reg[p].min : reg[p].max);
+    run(r, 0.3);
+    CHECK(r.warmups() == warmups);
+    ++tried;
+  }
+  CHECK(tried >= 5u); // the width at least
+  const auto warmups = r.warmups();
+  r.host.set("tail.level", -20.0f); // the control
+  run(r, 0.3);
+  CHECK(r.warmups() == warmups + 1);
+}
+
 TEST_CASE("a state restored before prepare() is warmed after it",
           "[p4-cch-010][threads]") {
   const Preset b = tone(0.25f, -18.0f);

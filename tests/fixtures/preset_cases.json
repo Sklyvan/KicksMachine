@@ -9,7 +9,7 @@
    "why": "format, version, metadata, empty params",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -26,7 +26,7 @@
    "why": "verified is a boolean either way",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -43,7 +43,7 @@
    "why": "float, int, bool, choice by name",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -65,7 +65,7 @@
    "why": "a JSON integer is a number",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -84,7 +84,7 @@
    "why": "missing params take defaults",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -101,7 +101,7 @@
    "why": "every float parameter at the end of its range",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -450,6 +450,7 @@
      "transient.sustain": -1.0,
      "widener.width": 0.0,
      "widener.lowBypass": 20.0,
+     "widener.freq": 500.0,
      "monoBelow.freq": 50.0,
      "busClip.drive": 0.0,
      "busClip.ceiling": -24.0,
@@ -468,7 +469,7 @@
    "why": "every float parameter at the end of its range",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -817,6 +818,7 @@
      "transient.sustain": 1.0,
      "widener.width": 2.0,
      "widener.lowBypass": 500.0,
+     "widener.freq": 16000.0,
      "monoBelow.freq": 500.0,
      "busClip.drive": 36.0,
      "busClip.ceiling": 0.0,
@@ -835,7 +837,7 @@
    "why": "the macro and target maxima",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -1278,7 +1280,7 @@
    "why": "curve 1.0 is inside [-1, 1]",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -1308,7 +1310,7 @@
    "why": "the curve maxima",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2615,7 +2617,7 @@
    "why": "the curve minimum",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2646,7 +2648,7 @@
    "why": "x, y and tension at the engine limits",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2677,7 +2679,7 @@
    "why": "non ASCII text without a separator",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "K\u00e4se kick \u00fc",
      "style": "zaag",
@@ -2694,7 +2696,7 @@
    "why": "author 64, description 280, 16 tags",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2731,7 +2733,7 @@
    "why": "the name maximum",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
      "style": "zaag",
@@ -2748,7 +2750,7 @@
    "why": "one short of the base64 run limit",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2766,7 +2768,7 @@
    "why": "a colon is not a drive",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2803,7 +2805,7 @@
    "why": "an explicit empty mapping",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2821,7 +2823,7 @@
    "why": "the style template is used, silently",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -2838,7 +2840,7 @@
    "why": "every parameter at its default, 8 macros of 8 targets, 4 curves of 64 points",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "K\u00e4se kick \u00fc",
      "style": "zaag",
@@ -3413,6 +3415,7 @@
      "widener.enabled": false,
      "widener.width": 1.0,
      "widener.lowBypass": 200.0,
+     "widener.freq": 4000.0,
      "monoBelow.enabled": true,
      "monoBelow.freq": 200.0,
      "busClip.enabled": true,
@@ -5152,7 +5155,7 @@
    "why": "a style with its own family",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "euphoric",
@@ -5169,7 +5172,7 @@
    "why": "a style with its own family",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "reversebass",
@@ -5186,7 +5189,7 @@
    "why": "a style with its own family",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "midintro",
@@ -5203,7 +5206,7 @@
    "why": "verified is required",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5219,7 +5222,7 @@
    "why": "family is required",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5235,7 +5238,7 @@
    "why": "style is required",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "verified": false
@@ -5250,7 +5253,7 @@
    "why": "the family of another style",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5267,7 +5270,7 @@
    "why": "the name maximum plus one",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
      "style": "zaag",
@@ -5284,7 +5287,7 @@
    "why": "the description maximum plus one",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5302,7 +5305,7 @@
    "why": "tags are [a-z0-9 _+.-]",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5322,7 +5325,7 @@
    "why": "the tag maximum plus one",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5342,7 +5345,7 @@
    "why": "the tags maximum plus one",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5378,7 +5381,7 @@
    "why": "outside the tag alphabet",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5398,7 +5401,7 @@
    "why": "the author maximum plus one",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5416,7 +5419,7 @@
    "why": "the validator limit is 48, the loader's 200",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5434,7 +5437,7 @@
    "why": "a 152 character base64 string: under the loader's 200",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Zm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9vZm9v",
      "style": "zaag",
@@ -5451,7 +5454,7 @@
    "why": "the loader only sees a letter next to the slash",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "a / b",
      "style": "zaag",
@@ -5468,7 +5471,7 @@
    "why": "NFKC makes it a slash",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "a\uff0fb",
      "style": "zaag",
@@ -5485,7 +5488,7 @@
    "why": "an audio extension word without a dot",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "my wav kick",
      "style": "zaag",
@@ -5502,7 +5505,7 @@
    "why": "no control characters",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "a\u0007b",
      "style": "zaag",
@@ -5519,7 +5522,7 @@
    "why": "the loader takes numbers for booleans",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5538,7 +5541,7 @@
    "why": "the loader takes numbers for choices",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5557,7 +5560,7 @@
    "why": "the loader rounds",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5595,7 +5598,7 @@
    "why": "over the macro name maximum",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5625,7 +5628,7 @@
    "why": "kMacroNameLength plus one: the loader cuts it to 24 without a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5655,7 +5658,7 @@
    "why": "the macro name maximum, kMacroNameLength",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5685,7 +5688,7 @@
    "why": "outside the tag alphabet",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5705,7 +5708,7 @@
    "why": "additionalProperties is false",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5723,7 +5726,7 @@
    "why": "the key is not in the snapshot",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5742,7 +5745,7 @@
    "why": "keys are exact",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5761,7 +5764,7 @@
    "why": "metadata is closed",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5778,7 +5781,7 @@
    "loader": "warns",
    "why": "format is required",
    "document": {
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5862,7 +5865,7 @@
    "why": "the loader clamps and warns",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5881,7 +5884,7 @@
    "why": "the loader clamps and warns",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5900,7 +5903,7 @@
    "why": "the loader uses the default and warns",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5919,7 +5922,7 @@
    "why": "wrong type, default used",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5938,7 +5941,7 @@
    "why": "not in styles()",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "nosuchstyle",
@@ -5955,7 +5958,7 @@
    "why": "verified must be a boolean",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -5972,7 +5975,7 @@
    "why": "not a string",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": 5,
      "style": "zaag",
@@ -5989,7 +5992,7 @@
    "why": "not an array",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6007,7 +6010,7 @@
    "why": "the loader ignores it",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": [],
     "params": {}
    }
@@ -6019,7 +6022,7 @@
    "why": "the loader uses the style template",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6039,7 +6042,7 @@
    "why": "the loader ignores the ninth",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6157,7 +6160,7 @@
    "why": "the loader drops the ninth",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6235,7 +6238,7 @@
    "why": "skipped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6265,7 +6268,7 @@
    "why": "skipped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6295,7 +6298,7 @@
    "why": "macro to macro is skipped",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6325,7 +6328,7 @@
    "why": "clamped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6355,7 +6358,7 @@
    "why": "clamped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6385,7 +6388,7 @@
    "why": "clamped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6415,7 +6418,7 @@
    "why": "the loader ignores it",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6456,7 +6459,7 @@
    "why": "ignored with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6497,7 +6500,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6523,7 +6526,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6869,7 +6872,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6910,7 +6913,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6951,7 +6954,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -6992,7 +6995,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7033,7 +7036,7 @@
    "why": "dropped with a warning",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7094,7 +7097,7 @@
    "why": "not a KicksMachine preset",
    "document": {
     "format": "kicksmachine.other",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7111,7 +7114,7 @@
    "why": "\"params\" must be an object",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7128,7 +7131,7 @@
    "why": "path like text",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "a/b",
      "style": "zaag",
@@ -7145,7 +7148,7 @@
    "why": "path like text",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7163,7 +7166,7 @@
    "why": "path like text",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7181,7 +7184,7 @@
    "why": "starts like a path",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "~/x",
      "style": "zaag",
@@ -7198,7 +7201,7 @@
    "why": "a URL",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7216,7 +7219,7 @@
    "why": "an audio file name",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7234,7 +7237,7 @@
    "why": "a long opaque blob",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
      "style": "zaag",
@@ -7251,7 +7254,7 @@
    "why": "path like text in a tag",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7271,7 +7274,7 @@
    "why": "path like text in a macro name",
    "document": {
     "format": "kicksmachine.preset",
-    "schema_version": 2,
+    "schema_version": 3,
     "metadata": {
      "name": "Test kick",
      "style": "zaag",
@@ -7299,14 +7302,14 @@
    "validator": "invalid",
    "loader": "rejects",
    "why": "not JSON",
-   "text": "{\"format\": \"kicksmachine.preset\", \"schema_version\": 2, \"metadata\": {\"name\": \"Test kick\", \"style\": \"zaag\", \"family\": \"rawstyle\", \"verified\": false}, \"params\": {},}"
+   "text": "{\"format\": \"kicksmachine.preset\", \"schema_version\": 3, \"metadata\": {\"name\": \"Test kick\", \"style\": \"zaag\", \"family\": \"rawstyle\", \"verified\": false}, \"params\": {},}"
   },
   {
    "id": "text_after_the_value",
    "validator": "invalid",
    "loader": "rejects",
    "why": "not JSON",
-   "text": "{\"format\": \"kicksmachine.preset\", \"schema_version\": 2, \"metadata\": {\"name\": \"Test kick\", \"style\": \"zaag\", \"family\": \"rawstyle\", \"verified\": false}, \"params\": {}} x"
+   "text": "{\"format\": \"kicksmachine.preset\", \"schema_version\": 3, \"metadata\": {\"name\": \"Test kick\", \"style\": \"zaag\", \"family\": \"rawstyle\", \"verified\": false}, \"params\": {}} x"
   }
  ]
 }

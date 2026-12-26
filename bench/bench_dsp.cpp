@@ -20,6 +20,7 @@
 #include "dsp/Repitch.h"
 #include "dsp/Reprocess.h"
 #include "dsp/Shapers.h"
+#include "dsp/StereoWidth.h"
 #include "dsp/TruePeak.h"
 #include "dsp/WindowedDc.h"
 #include "dsp/ZeroPhaseSubsonic.h"
@@ -689,16 +690,30 @@ struct CachedRig {
     StepExecutor executor;
     km::engine::KickEngine engine;
     std::array<float, km::engine::kMaxAutomatable> values{};
-    std::array<float, 128> buf{};
+    std::array<float, 128> buf{}, right{};
+    bool stereo = false;
     explicit CachedRig(bool cached = true) : engine(cached ? &executor : nullptr) {
         const auto& reg = km::engine::ParamRegistry::instance();
         const auto list = km::engine::hostParams();
         for (std::size_t i = 0; i < list.size(); ++i) values[i] = reg[list[i].index].def;
         engine.prepare(48000.0, 128);
     }
+    /// Two channels from here on, with the widest side.
+    void widen() {
+        const auto& reg = km::engine::ParamRegistry::instance();
+        km::engine::EngineSnapshot s;
+        s.values.setAt(*reg.indexOf("widener.enabled"), 1.0f);
+        s.values.setAt(*reg.indexOf("widener.width"), 2.0f);
+        s.values.setAt(*reg.indexOf("widener.freq"), 900.0f);
+        engine.publish(s);
+        const auto list = km::engine::hostParams();
+        for (std::size_t i = 0; i < list.size(); ++i) values[i] = s.values.at(list[i].index);
+        stereo = true;
+    }
     void block(int note = -1) {
         const km::engine::MidiEvent on{0, 0x90, static_cast<std::uint8_t>(note), 100};
-        engine.processBlock(buf.data(), buf.size(), values.data(), 150.0, &on, note >= 0 ? 1 : 0);
+        const auto out = stereo ? km::engine::AudioOut(buf.data(), right.data()) : km::engine::AudioOut(buf.data());
+        engine.processBlock(out, buf.size(), values.data(), 150.0, &on, note >= 0 ? 1 : 0);
         benchmark::DoNotOptimize(buf.data());
     }
 };
@@ -710,14 +725,16 @@ void reportP99(benchmark::State& state, std::vector<double>& times) {
 }
 } // namespace
 
-// One 128-sample block in the first 150 ms of a hit; with argument 1 the block that starts it.
+// One 128-sample block in the first 150 ms of a hit; with argument 1 the block that starts it. 2 and 3: the
+// same with two channels and the widest side.
 static void BM_EngineCachedBlock(benchmark::State& state) {
     const auto rig = std::make_unique<CachedRig>();
+    if (state.range(0) >= 2) rig->widen();
     rig->block(29);
     rig->executor.serve();
     std::vector<double> times;
     times.reserve(std::size_t{1} << 20);
-    const bool noteOn = state.range(0) == 1;
+    const bool noteOn = state.range(0) % 2 == 1;
     int i = 0;
     for (auto _ : state) {
         if (noteOn || i++ % 56 == 0) {
@@ -730,10 +747,11 @@ static void BM_EngineCachedBlock(benchmark::State& state) {
         state.SetIterationTime(seconds);
         if (times.size() < times.capacity()) times.push_back(seconds);
     }
+    if (rig->stereo && rig->buf == rig->right) state.SkipWithError("no side");
     if (rig->engine.cacheHits() == 0 || rig->engine.cacheMisses() != 1) state.SkipWithError("not a hit");
     reportP99(state, times);
 }
-BENCHMARK(BM_EngineCachedBlock)->Arg(0)->Arg(1)->UseManualTime()->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_EngineCachedBlock)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->UseManualTime()->Unit(benchmark::kMicrosecond);
 
 // The block of a note that misses, another note each time; without a worker (0) and with one that never
 // answers (1): the difference is key, lookup and job.
@@ -2769,6 +2787,45 @@ static void BM_TruePeakLimiterStage2Active(benchmark::State& state) {
     state.counters["gr_db"] = lim.maxGainReductionDb();
 }
 BENCHMARK(BM_TruePeakLimiterStage2Active)->Iterations(3);
+
+// The width stage behind the mono limiter, blocks of 128 of the loud kick, 48 kHz, per block. Arg: width in
+// percent; 100 is off and only copies; 201 is 200 with a new edge, corner and width every 375 ms, which move
+// over 5 ms. Budget with the width on: 4 us p99 on the reference machine (contract stereo-width).
+static void BM_StereoWidth(benchmark::State& state) {
+    constexpr std::size_t kBlock = 128, kLookahead = 39;
+    const bool moving = state.range(0) == 201;
+    const float amount = static_cast<float>(state.range(0) / 100 * 100) / 100.0f;
+    km::dsp::StereoWidth width;
+    width.prepare(48000.0, static_cast<int>(kLookahead), 0.98855f);
+    width.begin({amount, 900.0f, 100.0f});
+    const auto in = limiterBenchInput(24000, 48000.0, 0.0);
+    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<double> times;
+    times.reserve(std::size_t{1} << 20);
+    std::size_t pos = 0, blocks = 0;
+    for (auto _ : state) {
+        if (moving && ++blocks % 140 == 0) {
+            const bool odd = blocks / 140 % 2 == 1;
+            width.schedule({odd ? 1.6f : 2.0f, odd ? 3000.0f : 900.0f, odd ? 200.0f : 100.0f}, 75, 240);
+        }
+        const double t0 = threadTimeNs();
+        width.process(in.data() + pos + kLookahead, in.data() + pos, l.data(), r.data(), kBlock);
+        const double ns = threadTimeNs() - t0;
+        state.SetIterationTime(1e-9 * ns);
+        if (times.size() < times.capacity()) times.push_back(1e-9 * ns);
+        benchmark::DoNotOptimize(l.data());
+        benchmark::DoNotOptimize(r.data());
+        benchmark::ClobberMemory();
+        pos = pos + 2 * kBlock + kLookahead > in.size() ? 0 : pos + kBlock;
+    }
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(kBlock));
+    if (times.empty()) return;
+    std::sort(times.begin(), times.end());
+    state.counters["p50_us"] = 1e6 * times[times.size() / 2];
+    state.counters["p99_us"] = 1e6 * times[times.size() * 99 / 100];
+    state.counters["budget_us"] = 4.0;
+}
+BENCHMARK(BM_StereoWidth)->Arg(100)->Arg(200)->Arg(201)->UseManualTime();
 
 // The 4x true-peak meter alone (what other features' tests and the UI meter use), mono, blocks of 128.
 static void BM_TruePeakMeter(benchmark::State& state) {

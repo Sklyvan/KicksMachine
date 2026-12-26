@@ -12,6 +12,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -159,6 +160,7 @@ def fit_signal(
     budget: search.Budget | None = None,
     only: list[str] | None = None,
     start_preset: dict | None = None,
+    dc_gate: bool = True,
     workers: int | None = None,
     seed: int = 1,
 ) -> tuple[search.Fit, dict, np.ndarray, dict[str, dict]]:
@@ -167,6 +169,7 @@ def fit_signal(
     ``note`` is the note the tail sounds at (default: estimated). With ``tail_octave`` -1 the kick is played
     an octave above it. ``play_notes`` are the notes the preset is made for; by default those that put the
     tail on ``PLAY_NOTES``: on much lower ones a short kick reads as DC. A start preset keeps its own octaves.
+    Without ``dc_gate`` the live DC is only read (D-589).
     """
     started = time.monotonic()
     schema = space.index_schema(read_schema())
@@ -183,7 +186,10 @@ def fit_signal(
             space.Param(p.key, p.lo, p.hi, cents, p.group) if p.key == "tune.cents" else p for p in c.params
         ]
     if start_preset is not None:
-        built.append(constructions.from_preset(start_preset, schema))
+        warm = constructions.from_preset(start_preset, schema)
+        warm = constructions.add_headroom(warm, schema)
+        built.append(_in_tune(warm, cents, loss, note, bpm))
+    built = [constructions.track_punch(c, note) for c in built]
     if only:
         built = [c for c in built if c.name in only]
         if not built:
@@ -199,7 +205,9 @@ def fit_signal(
 
     with Pool(reference, note, bpm, workers or os.cpu_count() or 1, tone, play_notes) as pool:
         starts = dict(zip([c.name for c in built], pool([c.values({}) for c in built]), strict=True))
-        fit = search.fit(pool, built, seed=seed, budget=budget, add_lanes=add_lanes, live=pool.live)
+        fit = search.fit(
+            pool, built, seed=seed, budget=budget, add_lanes=add_lanes, live=pool.live, dc_gate=dc_gate
+        )
     # What is reported is what the written preset gives, after rounding.
     values = result.preset_document(fit.values, schema, "Fit", "raw")["params"]
     with Engine(note, bpm) as engine:
@@ -221,7 +229,9 @@ def fit_signal(
         "race": fit.race,
         "polished": fit.polished,
         "lanes": fit.lanes,
+        "punch_key_track": fit.values.get("punch.keyTrack") if fit.values.get("punch.enabled") else None,
         "live_dc": {
+            "gate": dc_gate,
             "inside": shares[worst] <= 1.0,
             "worst_percent": round(100 * DC_LIMIT * shares[worst], 4),
             "worst_note": play_notes[worst],
@@ -246,6 +256,32 @@ def fit_signal(
     }
     fit.values = values
     return fit, report, render, schema
+
+
+def _in_tune(
+    warm: constructions.Construction, cents: float, loss: ReferenceLoss, note: int, bpm: float
+) -> constructions.Construction:
+    """The start preset with its own tuning, or with ``cents`` of the reference where that is closer.
+
+    A preset fitted to this reference has the cents already, one made on the note does not.
+    """
+    tune = next(p for p in warm.params if p.key == "tune.cents")
+    tried = [tune.start, *(min(tune.hi, max(tune.lo, c)) for c in (cents, tune.start + cents))]
+    with Engine(note, bpm) as engine:
+        found = [loss(x) for x in engine.render([warm.values({"tune.cents": c}) for c in tried])]
+    best = replace(tune, start=tried[int(np.argmin(found))])
+    return replace(warm, params=[best if p.key == tune.key else p for p in warm.params])
+
+
+def gate_cost(gated: dict, free: dict) -> str:
+    """One line on what the DC gate cost, from the reports of a fit with it and one without."""
+    return (
+        f"the DC gate costs {gated['loss'] - free['loss']:+.2f} dB of loss: "
+        f"{gated['loss']:.2f} with it (live DC {gated['live_dc']['worst_percent']:.2f} percent), "
+        f"{free['loss']:.2f} without ({free['live_dc']['worst_percent']:.2f} percent, "
+        f"limit {free['live_dc']['limit_percent']:.1f}); "
+        f"attack {gated['attack']['mean_db']:.2f} and {free['attack']['mean_db']:.2f} dB off"
+    )
 
 
 def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", **options: object) -> Path:

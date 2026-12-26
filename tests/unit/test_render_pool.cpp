@@ -2187,14 +2187,14 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             << " attempts max " << kAttempts << std::endl;
   REQUIRE(one.calls >= 40u);
   REQUIRE(twenty.calls >= 40u);
-  const auto near = [](std::uint64_t a, std::uint64_t b) {
+  const auto alike = [](std::uint64_t a, std::uint64_t b) {
     const auto x = static_cast<double>(a), y = static_cast<double>(b);
     return std::abs(x - y) <= 0.1 * std::max(x, y);
   };
-  CHECK(near(one.calls, twenty.calls));
-  CHECK(near(one.polls, twenty.polls));
-  CHECK(near(twenty.polls, twenty.calls)); // one pass asks every client once
-  CHECK(near(twenty.fewest, twenty.calls));
+  CHECK(alike(one.calls, twenty.calls));
+  CHECK(alike(one.polls, twenty.polls));
+  CHECK(alike(twenty.polls, twenty.calls)); // one pass asks every client once
+  CHECK(alike(twenty.fewest, twenty.calls));
   CHECK(one.otherCalls == 0u); // one thread polls, the other three sleep
   CHECK(twenty.otherCalls == 0u);
   if (plainBuild()) {
