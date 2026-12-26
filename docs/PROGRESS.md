@@ -1,6 +1,10 @@
 # Progress
 
 ## Now
+- **Three small plugin items (D-627 to D-629, branch feat/plugin-small-items), on Linux; `passes` untouched:**
+  - Load plus restore to the first note (P5-PRF-001): worst 15 ms on a cloud VM, limit 200. Nothing had to be made faster; ctest `plugin_startup` guards it. Windows and macOS not measured.
+  - No editor, no window (P5-PLG-006): the processor no longer includes the editor's header, and plays every preset with no message thread in the process. Planted window calls fail in the static check and at run time.
+  - pluginval (P5-PLG-010): both acceptance sentences are met on Windows and macOS. Missing against D-489: fixed seed, 192 kHz, blocks of 32 and 2048, and a run that must fail.
 - **Stereo width (part of P3-DSP-019, D-606 to D-610, contract `stereo-width.md`, branch feat/stereo-width); `passes` untouched, the transient shaper of that feature is open:** a side signal made after the cache; the mono sum is the kick of before. Off in every preset, and off is bit-identical.
   - New parameter `widener.freq`, schema v3, 209 host parameters. Old presets and projects load as before.
   - Left and right stay under -0.1 dBTP by turning down the side only, so a wide preset has to be quieter, about 3 to 4 dB for a narrow and 6 dB for a wide kick.

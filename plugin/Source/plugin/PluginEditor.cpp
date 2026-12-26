@@ -258,3 +258,6 @@ void KicksMachineEditor::resized() {
         y += kRowHeight;
     }
 }
+
+// Here and not in PluginProcessor.cpp, which knows no window class (P5-PLG-006).
+juce::AudioProcessorEditor* KicksMachineProcessor::createEditor() { return new KicksMachineEditor(*this); }

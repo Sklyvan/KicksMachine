@@ -29,6 +29,30 @@ if(KM_BUILD_TESTS)
     # RUN_SERIAL: it judges how long a restore takes (D-611).
     set_tests_properties(plugin_probe PROPERTIES LABELS "fast" TIMEOUT 300 RUN_SERIAL TRUE)
 
+    # From nothing to the first note (P5-PRF-001, D-627). RUN_SERIAL: it judges times.
+    add_test(NAME plugin_startup
+        COMMAND "${KM_PYTHON}" "${PROJECT_SOURCE_DIR}/scripts/check_plugin_startup.py"
+            --probe "$<TARGET_FILE:km_plugin_probe>" --out "${CMAKE_CURRENT_BINARY_DIR}/startup")
+    set_tests_properties(plugin_startup PROPERTIES LABELS "fast" TIMEOUT 300 RUN_SERIAL TRUE)
+
+    # No window, no message loop (P5-PLG-006, D-628), and dead when the host brings one into the block.
+    # RealtimeSanitizer stops a plant before the probe sees it, so there only the clean run is a test.
+    add_test(NAME plugin_no_editor COMMAND km_plugin_probe --no-editor)
+    set_tests_properties(plugin_no_editor PROPERTIES LABELS "fast" TIMEOUT 300)
+    if(NOT KM_SANITIZE STREQUAL "rtsan")
+        foreach(_km_plant IN ITEMS window message)
+            set(_km_message "makes window resources")
+            if(_km_plant STREQUAL "message")
+                set(_km_message "starts the message thread")
+            endif()
+            add_test(NAME plugin_no_editor.plant.${_km_plant}
+                COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:km_plugin_probe>"
+                    "-DARGS=--no-editor --plant ${_km_plant}" "-DMESSAGE=${_km_message}"
+                    -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
+            set_tests_properties(plugin_no_editor.plant.${_km_plant} PROPERTIES LABELS "fast" TIMEOUT 300)
+        endforeach()
+    endif()
+
     # The real-time rules in the real processor (P5-PLG-009, D-478): clean with MIDI, dead when they are broken.
     if(KM_SANITIZE STREQUAL "rtsan")
         foreach(_km_plant IN ITEMS "" alloc lock log)
