@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <memory>
 #include <numbers>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -359,93 +360,85 @@ TEST_CASE("biased and re-characterised shapers render the same bits for every ho
     }
 }
 
-TEST_CASE("turning Bias up does not drop a shaper from a chain that runs without it", "[p4-eng-003][fast][wiring]") {
-    // Every ordered pair of types at unequal drives, in one segment, over two segments of a route and from a layer
-    // into the bus: the layout is the one without bias, whatever it is. One exception: a hard clip at +0 dB,
-    // which does nothing without bias, may lose its pass when a bias would make it one shaper too many.
-    const auto layout = [](const ParamValues& v) {
-        const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
-        std::vector<int> active{static_cast<int>(d.issues)};
-        for (std::size_t r = 0; r < d.blocks.size(); ++r)
-            for (std::size_t i = 0; i < d.count[r]; ++i) active.push_back(d.blocks[r][i].active ? d.blocks[r][i].passes : 0);
-        return active;
-    };
-    std::size_t accepted = 0, idleClippersOff = 0;
+TEST_CASE("turning Bias up changes no chain, whatever the shapers, drives and gains", "[p4-eng-003][fast][wiring]") {
+    // Every ordered pair of types at unequal drives and output gains, in one segment, over two segments of a route
+    // and from a layer into the bus: every block, its passes and its place are those without bias.
+    std::size_t accepted = 0, refused = 0;
     for (int first = 0; first < 11; ++first)
         for (int second = 0; second < 11; ++second)
-            for (const auto& [a, b] : {std::pair{0.0f, 0.0f}, std::pair{12.0f, 0.0f}, std::pair{0.0f, 12.0f}, std::pair{6.0f, 3.0f}, std::pair{30.0f, 0.0f}})
-                for (const int shape : {0, 1, 2}) {
+            for (const auto& [a, b, out] : {std::tuple{0.0f, 0.0f, 0.0f}, std::tuple{12.0f, 0.0f, 0.0f}, std::tuple{0.0f, 12.0f, 0.0f},
+                                            std::tuple{6.0f, 3.0f, 0.0f}, std::tuple{30.0f, 0.0f, 0.0f}, std::tuple{12.0f, 12.0f, -12.0f},
+                                            std::tuple{12.0f, 24.0f, -24.0f}, std::tuple{12.0f, 6.0f, -12.0f}})
+                for (const int shape : {0, 1, 2, 3}) {
                     ParamValues v;
                     group(v, 0, Route::Tail, 0, first, a);
+                    v.set(pid::shaper(0, pid::ShaperSlot::OutGain), out);
                     group(v, 1, shape == 2 ? Route::Bus : Route::Tail, 2, second, b);
-                    group(v, 2, shape == 2 ? Route::Bus : Route::Tail, 3, 1, 3.0f);
+                    if (shape != 3) group(v, 2, shape == 2 ? Route::Bus : Route::Tail, 3, 1, 3.0f);
+                    if (shape == 3) v.set(pid::shaper(1, pid::ShaperSlot::Passes), 3.0f);
                     if (shape == 1) { // the flanger ends the first segment
                         v.set(pid::fx(pid::Fx::Flanger, pid::kFxEnabled), 1.0f);
                         v.set(pid::fx(pid::Fx::Flanger, pid::kFxRoute), static_cast<float>(Route::Tail));
                         v.set(pid::fx(pid::Fx::Flanger, pid::kFxPosition), 1.0f);
                     }
-                    const auto before = layout(v);
-                    const GraphDesc without = describeGraph(v.quantised(), CurveSet{});
-                    accepted += (before[0] & static_cast<int>(kIssueLayoutRejected)) == 0 ? 1u : 0u;
+                    const GraphDesc plain = describeGraph(v.quantised(), CurveSet{});
+                    accepted += plain.issues == 0u ? 1u : 0u;
                     for (const float bias : {-1.0f, 0.001f, 1.0f}) {
                         for (std::uint32_t g = 0; g < 3; ++g) v.set(pid::shaper(g, pid::ShaperSlot::Bias), bias);
-                        INFO("types " << first << " +" << a << " dB, " << second << " +" << b << " dB, shape " << shape << ", bias " << bias);
-                        if (first != 0 && second != 0) {
-                            CHECK(layout(v) == before);
-                            continue;
-                        }
+                        INFO("types " << first << " +" << a << " dB, output " << out << " dB, " << second << " +" << b << " dB, shape " << shape
+                                      << ", bias " << bias);
                         const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
-                        for (std::size_t r = 0; r < d.blocks.size(); ++r)
-                            for (std::size_t i = 0; i < d.count[r]; ++i) {
-                                const auto &x = d.blocks[r][i], &y = without.blocks[r][i];
-                                CHECK(x.active == y.active);
-                                if (x.passes == y.passes) continue;
-                                ++idleClippersOff;
-                                CHECK(x.kind == BlockKind::ShaperGroup);
-                                CHECK(x.passes == 0);
-                                CHECK(v.getInt(pid::shaper(x.index, pid::ShaperSlot::Type)) == 0);
-                                CHECK(v.get(pid::shaper(x.index, pid::ShaperSlot::Drive)) == 0.0f);
-                                CHECK((d.issues & kIssueLayoutRejected) != 0);
-                            }
+                        CHECK(d.blocks == plain.blocks);
+                        CHECK(d.count == plain.count);
+                        CHECK((d.issues & ~static_cast<std::uint32_t>(kIssueBiasRejected)) == plain.issues);
+                        if ((d.issues & kIssueBiasRejected) == 0u) continue;
+                        ++refused; // only a hard clip has a range in which it does nothing
+                        CHECK((first == 0 || second == 0));
                     }
                 }
     CHECK(accepted > 200);
-    CHECK(idleClippersOff > 0);
+    CHECK(refused > 0);
 }
 
-TEST_CASE("a clipper that a bias would wake keeps its output gain, its mix and the level bound", "[p4-eng-003][fast][wiring]") {
-    std::vector<float> x(9600);
-    for (std::size_t i = 0; i < x.size(); ++i)
-        x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * 55.0 * static_cast<double>(i) / 48000.0));
-    const auto peakOf = [](const std::vector<float>& y) {
-        float p = 0.0f;
-        for (float s : y) p = std::max(p, std::abs(s));
-        return static_cast<double>(p);
+TEST_CASE("a kick whose bias the layout rule refuses is the kick without bias, bit for bit", "[p4-eng-003][fast][wiring]") {
+    // The clipper does nothing, or is only a gain, until a bias makes it clip (DSP review of D-646, rounds 1 to 3).
+    struct Case {
+        float drive, out, clipDrive, clipOut, mix;
+        int passes;
     };
-    for (const float gainDb : {-12.0f, 0.0f, 6.0f})
-        for (const float mix : {1.0f, 0.5f})
-            for (const bool clipLast : {true, false}) {
-                INFO("output " << gainDb << " dB, mix " << mix << ", clipper " << (clipLast ? "last" : "first"));
-                ParamValues v;
-                const std::uint32_t clip = clipLast ? 1u : 0u;
-                group(v, 1u - clip, Route::Tail, clipLast ? 0 : 1, 1, 12.0f);
-                group(v, clip, Route::Tail, clipLast ? 1 : 0, 0, 0.0f);
-                v.set(pid::shaper(clip, pid::ShaperSlot::OutGain), gainDb);
-                v.set(pid::shaper(clip, pid::ShaperSlot::Mix), mix);
-                const double plain = peakOf(chain(v, Route::Tail, x, 48000.0, RenderQuality::Live));
-                for (const float bias : {0.001f, 0.3f}) {
-                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
-                    const ParamValues q = v.quantised();
-                    LayerGraph g;
-                    g.prepare(48000.0, 512, RenderQuality::Live);
-                    g.configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
-                    const double biased = peakOf(chain(v, Route::Tail, x, 48000.0, RenderQuality::Live));
-                    INFO("bias " << bias << ": peak " << biased << ", without " << plain << ", bound " << g.outputBound());
-                    CHECK(biased <= 1.02 * g.outputBound());
-                    CHECK(biased < 1.5 * plain); // the lows tilt (D-646), the level does not jump by the gain
-                    CHECK(biased > 0.7 * plain);
-                }
+    for (const Case& c : {Case{12, 0, 0, 0, 1, 1}, Case{12, 0, 0, -12, 1, 1}, Case{12, 0, 0, 6, 0.5f, 1}, Case{12, -12, 12, 0, 1, 1},
+                          Case{12, -24, 24, 0, 1, 1}, Case{12, -12, 6, 0, 1, 1}, Case{12, 0, 0, 0, 1, 3}})
+        for (const bool clipLast : {true, false}) {
+            if (!clipLast && c.out != 0.0f) continue; // the level is turned down in front of the clipper
+            ParamValues v;
+            const std::uint32_t clip = clipLast ? 1u : 0u, other = 1u - clip;
+            group(v, other, Route::Tail, static_cast<int>(other), 1, c.drive);
+            v.set(pid::shaper(other, pid::ShaperSlot::OutGain), c.out);
+            group(v, clip, Route::Tail, static_cast<int>(clip), 0, c.clipDrive);
+            v.set(pid::shaper(clip, pid::ShaperSlot::OutGain), c.clipOut);
+            v.set(pid::shaper(clip, pid::ShaperSlot::Mix), c.mix);
+            v.set(pid::shaper(clip, pid::ShaperSlot::Passes), static_cast<float>(c.passes));
+            REQUIRE(describeGraph(v.quantised(), CurveSet{}).issues == 0u);
+            const auto live = liveInBlocks(v, 48000.0, 512);
+            const auto stored = renderReference(v, 33, 127, 150.0, 48000.0, false);
+            for (const float bias : {0.001f, 1.0f}) {
+                ParamValues b = v;
+                b.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+                INFO("tanh +" << c.drive << " dB, output " << c.out << ", clipper +" << c.clipDrive << " dB, output " << c.clipOut << ", mix "
+                              << c.mix << ", " << c.passes << " passes, " << (clipLast ? "last" : "first") << ", bias " << bias);
+                REQUIRE((describeGraph(b.quantised(), CurveSet{}).issues & kIssueBiasRejected) != 0u);
+                CHECK(sameBytes(live, liveInBlocks(b, 48000.0, 512)));
+                CHECK(sameBytes(stored.x, renderReference(b, 33, 127, 150.0, 48000.0, false).x));
             }
+        }
+    // The next note is judged anew, and a layer that is off takes no bias from the others.
+    ParamValues v;
+    group(v, 0, Route::Tail, 0, 1, 12.0f);
+    group(v, 1, Route::Tail, 1, 0, 0.0f);
+    v.set(pid::shaper(0, pid::ShaperSlot::Bias), 0.3f);
+    CHECK((describeGraph(v.quantised(), CurveSet{}).issues & kIssueBiasRejected) != 0u);
+    v.set(pid::layer(pid::Layer::Tail, pid::LayerSlot::Enabled), 0.0f);
+    CHECK((describeGraph(v.quantised(), CurveSet{}).issues & kIssueBiasRejected) == 0u);
 }
 
 TEST_CASE("a biased layer sleeps soon after its signal ends", "[p4-eng-003][fast][wiring]") {

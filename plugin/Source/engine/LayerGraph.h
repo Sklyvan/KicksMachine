@@ -70,7 +70,6 @@ struct GraphBlock {
     bool active = true;
     /// Shaper group: the reprocess passes that run. Every pass counts as a shaper in the layout rule
     /// (D-254); passes the rule rejects are dropped from the end (kIssueLayoutRejected). 1 otherwise.
-    /// 0: only a bias would make this clipper clip, and the rule does not take that (D-646): mix and gain alone.
     std::uint8_t passes = 1;
     /// Peak bound of the block for ANY input bounded by 1 (D-254 round 2): the L1 norm of its
     /// impulse response, or an upper envelope of it. Gain-only group: its output gain, with
@@ -93,6 +92,9 @@ enum GraphIssue : std::uint32_t {
     kIssueChainTooLong = 1u << 0,        ///< a route had more than kMaxChainBlocks enabled blocks; the last were dropped
     kIssueLayoutRejected = 1u << 1,      ///< a run of shaper groups failed the layout rule; the last groups of it are inactive
     kIssueReservedBlock = 1u << 2,       ///< an enabled reserved block is passed through
+    /// A bias would make a clipper clip that does not without it, and the layout rule would not take that one
+    /// more shaper (D-646): the whole kick plays as at Bias 0. Every block keeps its place.
+    kIssueBiasRejected = 1u << 3,
 };
 
 /// Bit set in GraphDesc::warnings: notes on how a render runs the chain. Unlike an issue, a warning

@@ -293,11 +293,13 @@ TEST_CASE("a clipper that only a bias makes clip meets the kick-band gates", "[p
             for (float drive : {0.0f, 6.0f, 12.0f, 18.0f, 24.0f, 30.0f, 34.0f, 38.0f, 42.0f})
                 for (float bias : {0.3f, 1.0f}) {
                     ParamValues v;
+                    v.set(pid::layer(pid::Layer::Tok, pid::LayerSlot::Enabled), 1.0f); // a layer that is off is not judged
                     setGroup(v, 0, Route::Tok, 0, clipLast ? other : 0, clipLast ? drive : 0.0f);
                     setGroup(v, 1, Route::Tok, 1, clipLast ? 0 : other, clipLast ? 0.0f : drive);
                     v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
                     const ParamValues q = v.quantised();
-                    if ((describeGraph(q, CurveSet{}).issues & kIssueLayoutRejected) != 0) continue;
+                    // Refused: the kick without bias, bit for bit (test_engine_wiring.cpp), so not measured again.
+                    if ((describeGraph(q, CurveSet{}).issues & kIssueBiasRejected) != 0) continue;
                     INFO(kTypeNames[other] << " +" << drive << " dB, " << (clipLast ? "then" : "after") << " the hard clip, bias " << bias);
                     CHECK(worstAliasing(rigs.live, q, Route::Tok, bins) <= kLiveGate);
                     CHECK(worstAliasing(rigs.ref, q, Route::Tok, bins) <= kReferenceGate);
@@ -308,12 +310,13 @@ TEST_CASE("later passes of a clipper that only a bias makes clip meet the kick-b
     // A hard clip at +0 dB fed over full scale: its first pass clips, the others only with a bias.
     Rigs rigs;
     const auto bins = kickBandBins();
-    std::size_t cut = 0;
+    std::size_t refused = 0;
     for (int passes = 1; passes <= 5; ++passes)
         for (const float levelDb : {6.0f, 12.0f})
             for (const bool lifted : {false, true})
                 for (const float bias : {-0.5f, 0.2f, 0.3f, 0.7f, 1.0f}) {
                     ParamValues v;
+                    v.set(pid::layer(pid::Layer::Tok, pid::LayerSlot::Enabled), 1.0f); // a layer that is off is not judged
                     v.set(pid::layer(pid::Layer::Tok, pid::LayerSlot::Level), levelDb);
                     setGroup(v, 0, Route::Tok, 1, 0, 0.0f, passes);
                     if (lifted) { // a group that is only a gain
@@ -325,13 +328,13 @@ TEST_CASE("later passes of a clipper that only a bias makes clip meet the kick-b
                     CHECK(plain.issues == 0u);
                     v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
                     const ParamValues q = v.quantised();
-                    cut += (describeGraph(q, CurveSet{}).issues & kIssueLayoutRejected) != 0 ? 1u : 0u;
+                    refused += (describeGraph(q, CurveSet{}).issues & kIssueBiasRejected) != 0 ? 1u : 0u;
                     const double amp = std::pow(10.0, static_cast<double>(levelDb) / 20.0);
                     INFO(passes << " passes, layer +" << levelDb << " dB, " << (lifted ? "+12 dB more, " : "") << "bias " << bias);
                     CHECK(worstAliasing(rigs.live, q, Route::Tok, bins, amp) <= kLiveGate);
                     CHECK(worstAliasing(rigs.ref, q, Route::Tok, bins, amp) <= kReferenceGate);
                 }
-    CHECK(cut > 0);
+    CHECK(refused > 0);
 }
 
 TEST_CASE("gain before a segment raises its level: the live sweep stays under the gate", "[p1-eng-003][graph][sweep][round1]") {

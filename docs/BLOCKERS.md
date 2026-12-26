@@ -319,7 +319,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **For the user guide** (none exists yet):
   - "Bias makes a shaper push harder on one side of the wave and adds even overtones. Even a very small Bias changes the shape of the lows a little. It works best at low and medium drive: above +30 dB it does less and less, and from +44 dB nothing."
   - "High Bias shifts the wave off its centre while you play live, by up to about 13 percent of full scale in our tests. The stored version of the kick, which takes over once it has been rendered in the background, does not have that shift."
-  - "A hard clip at 0 dB drive next to another shaper may stay without effect when Bias would make it clip. Its output gain still works."
+  - "Bias may have no effect in a kick with a hard clip that is not clipping, next to another shaper: Bias would make it clip, and the two together would add false tones. Switch that hard clip off, or give it more drive or less, and try again."
   - "Character of the diode: above +36 dB of drive the upper half of the knob does less, and from +44 dB everything above the middle sounds like the middle."
 - **Tried 2026-12-25 and dropped (D-601):** the mean of the last cycle subtracted after the clipper, and the same mean as a bias in front of it. Figures and what is left to try: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - The rest of this entry is the history before the implementation.
@@ -582,5 +582,10 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 ## OPEN Level bound of a group the layout rule dropped (found in the review of D-646, as on main)
 - **What:** a group that the layout rule drops plays nothing, but the level walk still multiplies by its output gain. Example without any bias: tanh +12 dB into tanh +12 dB with output -12 dB. The second group is dropped, the chain peaks at 0.9993 and its bound says 0.2510.
 - **Effect:** the bound chooses the oversampling of what follows, the bus clipper included, so that can run at a lower rate than its level asks for. No bundled preset or fixture was seen to do it.
-- **Not fixed in slice 1:** a fix can change kicks that sound today, and the slice promises that nothing else moves. A bias cannot reach it: such a pass leaves its group in place (D-646).
+- **Not fixed in slice 1:** a fix can change kicks that sound today, and the slice promises that nothing else moves. A bias drops no group (D-646), but it can raise the level under such a bound: in the review, 72 of 34560 chains were inside the bound at bias 0 and up to 4 percent over it with a bias.
 - **Bench:** the worst legal graph at full Bias is variant 2 of `BM_KickVoiceWorstGraph2s` and Arg 4 of `BM_ReferenceRenderer2s`. Both belong in the next run on the reference machine, next to the known live overrun of variant 1.
+
+## OPEN Bias has no effect in a chain with an idle hard clip (P4-ENG-003, D-646)
+- **What:** if a bias would make a hard clip clip that does not without it, and the layout rule would not take one more shaper, the whole kick plays at Bias 0 (`kIssueBiasRejected`). Example: tanh +12 dB into hard clip +0 dB.
+- **Why:** conservative fallback after three review rounds (what each earlier version lost: D-646). Sound and limits are safe, the control is silent there.
+- **Where to reopen:** the editor work (show it, D-649), or a rule per group with an aliasing measurement of its own.

@@ -405,7 +405,7 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         if (!runShaper(v, b)) continue;
         const std::uint32_t g = b.index;
         const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
-        const int passes = std::clamp(static_cast<int>(b.passes), 0, static_cast<int>(kMaxPasses));
+        const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
         const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
         const double out = static_cast<double>(dbToGain(highestLevelDb(v, pid::shaper(g, pid::ShaperSlot::OutGain))));
         const double in = w.level, bias = withBias ? static_cast<double>(groupBias(v, g)) : 0.0;
@@ -434,17 +434,15 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
 /// through every block (gain groups, bells, effects, the output bound of each segment). With
 /// `issues`, applies the layout rule to each segment at the level that reaches it: a rejected
 /// segment loses the last pass of its last running group, then the group (kIssueLayoutRejected).
-/// The rule leaves every Bias out (D-646), here and in the level it hands on, so turning Bias up drops no group
-/// that does anything without it. A pass of a clipper that starts to clip only because of a bias is the exception:
-/// if the rule would not take it as one more shaper, it does not run, which is the chain as it was without the
-/// bias. A group left with 0 passes keeps its place, its mix and its output gain.
-/// For that the levels with bias go along in `biased` (in and out, `issues` only). Without `issues` the walk is
-/// the one of the sound, bias included.
+/// The rule leaves every Bias out (D-646), here and in the level it hands on, so turning Bias up changes no
+/// chain. A clipper that starts to clip only because of a bias can still be one shaper too many: then the
+/// kick plays without bias (kIssueBiasRejected). For that the level with bias goes along in `biased` (in and
+/// out, null: not judged). With `issues` the walk is the one without bias, else `withBias` decides.
 /// `segWalk` receives each segment's walk from its judged input level (at least 1). Returns the
 /// chain's output bound.
 double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, double inLevel, std::uint32_t* issues,
-                 double* biased,
-                 std::array<Walk, kMaxSegments>* segWalk, std::uint32_t* warnings = nullptr) noexcept {
+                 double* biased, bool withBias, std::array<Walk, kMaxSegments>* segWalk,
+                 std::uint32_t* warnings = nullptr) noexcept {
     double level = std::abs(inLevel), levelBiased = biased ? *biased : 0.0;
     std::size_t seg = 0, i = 0;
     while (i < count) {
@@ -460,7 +458,7 @@ double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, do
             ++k;
         }
         const double judged = std::max(1.0, level);
-        const Walk w = walkSegment(v, blocks, i, last, judged, issues == nullptr);
+        const Walk w = walkSegment(v, blocks, i, last, judged, withBias && issues == nullptr);
         if (issues && !dsp::groupLayoutSupported(w.maxArg, w.outside, w.nonFinite, w.unpairable).supported()) {
             GraphBlock& L = blocks[last];
             if (L.passes > 1) --L.passes;
@@ -470,16 +468,9 @@ double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, do
         }
         if (issues && biased) {
             const Walk b = walkSegment(v, blocks, i, last, std::max(1.0, levelBiased), true);
-            const auto woken = [&](const GraphBlock& x) {
-                return runShaper(v, x) && b.outsideOf[x.index] > w.outsideOf[x.index];
-            };
-            std::size_t at = last + 1;
-            while (at > i && !woken(blocks[at - 1])) --at;
-            if (at > i && !dsp::groupLayoutSupported(w.maxArg, b.outside, b.nonFinite, b.unpairable).supported()) {
-                --blocks[at - 1].passes;
-                *issues |= kIssueLayoutRejected;
-                continue;
-            }
+            const bool woken = b.outsideOf != w.outsideOf; // more passes leave their linear range than without bias
+            if (woken && !dsp::groupLayoutSupported(w.maxArg, b.outside, b.nonFinite, b.unpairable).supported())
+                *issues |= kIssueBiasRejected;
             if (warnings && b.over16) *warnings |= kWarnLiveQualityReduced;
             levelBiased = b.level;
         }
@@ -577,9 +568,11 @@ GraphDesc describeWith(const ParamValues& v, BellBoundCache* cache) noexcept KM_
     for (std::size_t r = 0; r < kNumRoutes; ++r) {
         const bool bus = r == static_cast<std::size_t>(Route::Bus);
         const double in = bus ? busIn : src[r];
-        double biased = bus ? busInBiased : in;
-        const double out = walkRoute(v, d.blocks[r].data(), d.count[r], in, &d.issues, anyBias ? &biased : nullptr, nullptr, &d.warnings);
-        if (r < kNumSources && v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled))) {
+        const bool heard = bus || v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled));
+        double biased = bus ? busInBiased : in; // a layer that is off must not take the bias from the others
+        const double out = walkRoute(v, d.blocks[r].data(), d.count[r], in, &d.issues, anyBias && heard ? &biased : nullptr, true,
+                                     nullptr, &d.warnings);
+        if (!bus && heard) {
             busIn += out;
             busInBiased += biased;
         }
@@ -865,6 +858,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
 
     // The walk of each segment at the level that reaches it (D-254): the same as describeGraph, from the
     // layer source gains; the bus from the summed output bounds of the layer chains.
+    const bool biasOn = (desc_.issues & kIssueBiasRejected) == 0u; // D-646
     std::array<std::array<Walk, kMaxSegments>, kNumRoutes> segWalk{};
     {
         const auto src = sourceLevels(v);
@@ -872,7 +866,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
         for (std::size_t r = 0; r < kNumRoutes; ++r) {
             if (r < kNumSources) P.layerOn[r] = v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled));
             const double in = r == static_cast<std::size_t>(Route::Bus) ? busIn : src[r];
-            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, nullptr, &segWalk[r]);
+            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, nullptr, biasOn, &segWalk[r]);
             if (r < kNumSources && P.layerOn[r]) busIn += out;
             if (r == static_cast<std::size_t>(Route::Bus)) P.outBound = out;
         }
@@ -933,14 +927,14 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     GroupState& G = P.groups[g];
                     G.type = static_cast<std::uint8_t>(std::clamp(v.getInt(pid::shaper(g, pid::ShaperSlot::Type)), 0,
                                                                  static_cast<int>(kNumShaperTypes - 1)));
-                    G.passes = std::clamp(static_cast<int>(x.passes), 0, static_cast<int>(kMaxPasses));
+                    G.passes = std::clamp(static_cast<int>(x.passes), 1, static_cast<int>(kMaxPasses));
                     G.mix = std::clamp(v.get(pid::shaper(g, pid::ShaperSlot::Mix)), 0.0f, 1.0f);
                     G.gain = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain)));
                     G.dryHist.fill(0.0f);
                     G.dryPos = 0;
                     const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
                     ShaperBank& bank = P.shp[S.tier][g];
-                    G.bias = groupBias(v, g);
+                    G.bias = biasOn ? groupBias(v, g) : 0.0f;
                     G.dc.fill({});
                     int gh = 0;
                     withShaperType(G.type, [&](auto I) {
