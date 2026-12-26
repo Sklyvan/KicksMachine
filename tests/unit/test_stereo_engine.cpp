@@ -292,6 +292,7 @@ double bassInSide(const Preset& saved, const Kind& kind, float lower, int note) 
 // The side starts above 200 Hz. Turning it down for the peaks follows the bass period and so puts some bass back; the mono sum
 // has none of it. Accepted by the lead session (D-607, BLOCKERS "Stereo width"). Caps: the readings of 2026-12-26 at 48 kHz
 // plus 1 dB, at least -90; narrow, wide, most, each as saved and 6 dB lower.
+// Three caps of zaag_02 and zaag_03 (wide, 6 dB lower) are newer: every run of shapers is band-limited (P3-DSP-026B).
 struct BassCaps {
     std::string_view id;
     std::array<double, 6> note33, worst; // worst: notes 24 to 47
@@ -301,8 +302,8 @@ constexpr BassCaps kBassCaps[] = {
     {"euphoric_01", {-64.3, -90.0, -43.3, -58.6, -30.0, -37.2}, {-55.0, -90.0, -33.9, -48.4, -23.9, -30.1}},
     {"raw_01", {-64.4, -90.0, -42.0, -56.9, -29.7, -36.1}, {-61.7, -90.0, -31.8, -56.9, -23.0, -32.6}},
     {"zaag_01", {-58.5, -90.0, -31.8, -90.0, -23.1, -41.0}, {-48.9, -90.0, -29.3, -56.1, -20.9, -17.6}},
-    {"zaag_02", {-55.8, -90.0, -41.6, -62.9, -39.6, -37.8}, {-55.5, -90.0, -40.3, -54.7, -31.7, -35.7}},
-    {"zaag_03", {-54.8, -90.0, -48.6, -70.4, -45.2, -44.1}, {-53.6, -90.0, -36.0, -53.3, -31.5, -32.3}},
+    {"zaag_02", {-55.8, -90.0, -41.6, -56.2, -39.6, -37.8}, {-55.5, -90.0, -40.3, -50.2, -31.7, -35.7}},
+    {"zaag_03", {-54.8, -90.0, -48.6, -67.3, -45.2, -44.1}, {-53.6, -90.0, -36.0, -53.3, -31.5, -32.3}},
     {"gabber_01", {-90.0, -90.0, -42.7, -90.0, -34.6, -44.2}, {-90.0, -90.0, -35.2, -83.8, -26.6, -44.2}},
     {"frenchcore_01", {-53.0, -90.0, -32.3, -57.5, -27.0, -31.4}, {-41.7, -90.0, -22.1, -52.2, -16.6, -22.4}},
     {"uptempo_01", {-60.8, -90.0, -37.6, -87.8, -28.4, -37.6}, {-56.5, -90.0, -33.4, -83.0, -21.8, -32.6}},
