@@ -116,6 +116,12 @@ if(KM_BUILD_TESTS)
                 "-DARGS=$<TARGET_FILE:KicksMachine_VST3> --offline" "-DMESSAGE="
                 -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
         set_tests_properties(plugin_offline PROPERTIES LABELS "fast" TIMEOUT 300)
+        # Every note plays the automation value of its own sample (P5-PAR-002).
+        add_test(NAME plugin_points
+            COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:km_automation_host>"
+                "-DARGS=$<TARGET_FILE:KicksMachine_VST3> --points" "-DMESSAGE="
+                -P "${PROJECT_SOURCE_DIR}/tests/rtsafety/RunRtProbe.cmake")
+        set_tests_properties(plugin_points PROPERTIES LABELS "fast" TIMEOUT 300)
     endif()
 
     # No binary of the build reaches the network (P5-PRV-001, D-523). MSVC: dumpbin or a failure.

@@ -5,6 +5,7 @@
 //
 //   km_automation_host PLUGIN.so [BLOCKS]
 //   km_automation_host PLUGIN.so --offline
+//   km_automation_host PLUGIN.so --points
 //
 // Per case and parameter change: no allocation, no write to a descriptor, no lock another thread holds, and
 // no more locks than JUCE's own three: one per process(), two per change. Exit 1 with a line on stderr
@@ -24,15 +25,18 @@
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <random>
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace Steinberg {
@@ -117,7 +121,7 @@ struct HostApp final : Vst::IHostApplication, Vst::IComponentHandler {
     tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
 };
 
-/// One automation point of one parameter.
+/// The automation of one parameter in one block: by default one point at sample 0.
 struct Point final : Vst::IParamValueQueue {
     uint32 PLUGIN_API addRef() override { return 1; }
     uint32 PLUGIN_API release() override { return 1; }
@@ -126,15 +130,17 @@ struct Point final : Vst::IParamValueQueue {
         return kNoInterface;
     }
     Vst::ParamID PLUGIN_API getParameterId() override { return id; }
-    int32 PLUGIN_API getPointCount() override { return 1; }
-    tresult PLUGIN_API getPoint(int32, int32& offset, Vst::ParamValue& out) override {
-        offset = 0;
-        out = value;
+    int32 PLUGIN_API getPointCount() override { return more.empty() ? 1 : static_cast<int32>(more.size()); }
+    tresult PLUGIN_API getPoint(int32 i, int32& offset, Vst::ParamValue& out) override {
+        if (i < 0 || i >= getPointCount()) return kResultFalse;
+        offset = more.empty() ? 0 : more[static_cast<std::size_t>(i)].first;
+        out = more.empty() ? value : more[static_cast<std::size_t>(i)].second;
         return kResultTrue;
     }
     tresult PLUGIN_API addPoint(int32, Vst::ParamValue, int32&) override { return kResultFalse; }
     Vst::ParamID id = 0;
     double value = 0.0;
+    std::vector<std::pair<int32, double>> more; ///< in place of the one point: offset and value
 };
 
 struct Changes final : Vst::IParameterChanges {
@@ -308,12 +314,164 @@ int offline(Vst::IComponent& component, Vst::IAudioProcessor& processor) {
     return failed == 0 ? 0 : 1;
 }
 
+/// A song for one parameter: its curve as points on the time line, and notes. Played in blocks of any size; the
+/// curve is cut at the blocks as the VST3 header describes it.
+struct Song {
+    Vst::ParamID id = 0;
+    double before = 0.0;                             ///< the value up to the first point
+    std::vector<std::pair<int, double>> points;      ///< sample and value, in order; straight lines between
+    std::vector<int> notes;                          ///< samples, in order
+    int length = 0;
+
+    [[nodiscard]] double at(int sample) const {
+        double value = before;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if (points[i].first <= sample) {
+                value = points[i].second;
+                continue;
+            }
+            if (i == 0) return before;
+            const auto [x1, y1] = points[i - 1];
+            const auto [x2, y2] = points[i];
+            return y1 + (y2 - y1) * (sample - x1) / (x2 - x1);
+        }
+        return value;
+    }
+};
+
+std::vector<float> playSong(Vst::IAudioProcessor& processor, const Song& song, int block) {
+    std::vector<float> left(static_cast<std::size_t>(block)), right(left.size()), heard;
+    float* channels[] = {left.data(), right.data()};
+    Vst::AudioBusBuffers out;
+    out.numChannels = 2;
+    out.channelBuffers32 = channels;
+    Vst::ProcessContext context{};
+    context.sampleRate = 48000.0;
+    context.tempo = 150.0;
+    context.state = Vst::ProcessContext::kTempoValid | Vst::ProcessContext::kPlaying;
+    Changes automation;
+    automation.points.resize(1);
+    automation.points[0].id = song.id;
+    Notes notes;
+    notes.event.type = Vst::Event::kNoteOnEvent;
+    notes.event.noteOn.pitch = 33;
+    notes.event.noteOn.velocity = 1.0f;
+    notes.event.noteOn.noteId = -1;
+    Vst::ProcessData data{};
+    data.processMode = Vst::kOffline; // every kick is the stored one, so runs can be compared
+    data.symbolicSampleSize = Vst::kSample32;
+    data.numOutputs = 1;
+    data.outputs = &out;
+    data.processContext = &context;
+    data.inputParameterChanges = &automation;
+    data.inputEvents = &notes;
+    const auto process = [&](int n) {
+        data.numSamples = n;
+        if (processor.process(data) != kResultOk) give("a block is refused");
+    };
+    // The first value, and time for the last song to end.
+    automation.used = 1;
+    automation.points[0].more = {{0, song.before}};
+    for (int i = 0; i < 4 * 48000 / block; ++i) {
+        process(block);
+        automation.used = 0;
+    }
+    for (int pos = 0; pos < song.length; pos += block) {
+        const int n = std::min(block, song.length - pos), end = pos + n;
+        auto& queue = automation.points[0].more;
+        queue.clear();
+        for (const auto& [sample, value] : song.points)
+            if (sample >= pos && sample < end) queue.emplace_back(sample - pos, value);
+        // A line that goes on after the block: its value at the last sample.
+        if (song.at(end) != song.at(end - 1) && (queue.empty() || queue.back().first != n - 1))
+            queue.emplace_back(n - 1, song.at(end - 1));
+        automation.used = queue.empty() ? 0 : 1;
+        notes.used = 0;
+        for (const int note : song.notes) {
+            if (note < pos || note >= end) continue;
+            if (notes.used == 1) give("one note per block, please");
+            notes.used = 1;
+            notes.event.sampleOffset = note - pos;
+        }
+        process(n);
+        heard.insert(heard.end(), left.begin(), left.begin() + n);
+    }
+    return heard;
+}
+
+/// Every note plays the values of its own sample, whatever the block size (P5-PAR-002).
+int points(Vst::IAudioProcessor& processor, Vst::IEditController& controller) {
+    int failed = 0;
+    const auto check = [&](bool right, const std::string& what) {
+        std::printf("%s: %s\n", right ? "ok" : "FAILED", what.c_str());
+        if (!right) std::fprintf(stderr, "a note does not play the value of its own sample: %s\n", what.c_str());
+        failed += right ? 0 : 1;
+    };
+    // One that shapes the kick. Not the gain: that one belongs to the running output.
+    Song song;
+    bool found = false;
+    for (int32 i = 0; i < controller.getParameterCount() && !found; ++i) {
+        Vst::ParameterInfo info;
+        if (controller.getParameterInfo(i, info) != kResultOk) continue;
+        std::string title;
+        for (int k = 0; k < 127 && info.title[k] != 0; ++k) title += static_cast<char>(info.title[k]);
+        found = title == "Fine Tune";
+        song.id = info.id;
+    }
+    if (!found) give("no parameter Fine Tune");
+    constexpr double kOld = 0.25, kNew = 0.75;
+
+    // The jump at sample 77 of a block of 128, a note on every side of it.
+    constexpr int kJump = 128 * 8 + 77;
+    song.length = 24000;
+    const auto kickOf = [&](double value, int note) {
+        Song still = song;
+        still.points.clear();
+        still.before = value;
+        still.notes = {note};
+        return playSong(processor, still, 128);
+    };
+    song.before = kOld;
+    song.points = {{kJump - 1, kOld}, {kJump, kNew}};
+    check(kickOf(kOld, kJump) != kickOf(kNew, kJump), "the two values can be told apart");
+    for (const int offset : {0, 1, 40, 75, 76, 77, 78, 100, 127}) {
+        song.notes = {128 * 8 + offset};
+        const bool right = playSong(processor, song, 128) == kickOf(offset < 77 ? kOld : kNew, song.notes[0]);
+        check(right, "jump at 77 of 128, note at " + std::to_string(offset) + (offset < 77 ? ", old value" : ", new value"));
+    }
+
+    // Jumps and notes at random samples: the same song in every block size.
+    std::minstd_rand random(20261226);
+    const auto between = [&](int low, int high) { return low + static_cast<int>(random() % static_cast<unsigned>(high - low)); };
+    song.points.clear();
+    song.notes.clear();
+    song.length = 96000;
+    song.before = 0.5;
+    double value = song.before;
+    const auto jump = [&](int sample) {
+        song.points.emplace_back(sample - 1, value);
+        value = value < 0.5 ? 0.05 * between(11, 21) : 0.05 * between(0, 10);
+        song.points.emplace_back(sample, value);
+    };
+    for (int note = 200; note < song.length - 3000; note += between(1100, 4000)) {
+        song.notes.push_back(note);
+        jump(note + between(2, 14));     // shares even a small block with the note
+        jump(note + between(100, 1000)); // anywhere
+    }
+    const auto want = playSong(processor, song, 1);
+    for (const int block : {16, 64, 128, 1024})
+        check(playSong(processor, song, block) == want, "random jumps and notes, blocks of " + std::to_string(block) + " as blocks of 1");
+    std::fflush(nullptr);
+    return failed == 0 ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) give("usage: km_automation_host PLUGIN.so [BLOCKS | --offline]");
+    if (argc < 2) give("usage: km_automation_host PLUGIN.so [BLOCKS | --offline | --points]");
     const bool rendersOffline = argc > 2 && std::strcmp(argv[2], "--offline") == 0;
-    const int blocks = argc > 2 && !rendersOffline ? std::atoi(argv[2]) : 400;
+    const bool playsPoints = argc > 2 && std::strcmp(argv[2], "--points") == 0;
+    const int blocks = argc > 2 && !rendersOffline && !playsPoints ? std::atoi(argv[2]) : 400;
     if (blocks < 1) give("no blocks to play");
     void* library = dlopen(argv[1], RTLD_NOW);
     if (library == nullptr) give(dlerror());
@@ -343,13 +501,14 @@ int main(int argc, char** argv) {
     one->connect(other);
     other->connect(one);
     auto* const processor = as<Vst::IAudioProcessor>(component);
-    Vst::ProcessSetup setup{Vst::kRealtime, Vst::kSample32, kBlock, 48000.0};
+    Vst::ProcessSetup setup{Vst::kRealtime, Vst::kSample32, playsPoints ? 1024 : kBlock, 48000.0};
     if (processor == nullptr || processor->setupProcessing(setup) != kResultOk) give("no audio processor");
     component->activateBus(Vst::kAudio, Vst::kOutput, 0, true);
     component->activateBus(Vst::kEvent, Vst::kInput, 0, true);
     component->setActive(true);
     processor->setProcessing(true);
     if (rendersOffline) _exit(offline(*component, *processor));
+    if (playsPoints) _exit(points(*processor, *controller));
     std::vector<Vst::ParamID> ids;
     for (int32 i = 0; i < controller->getParameterCount(); ++i) {
         Vst::ParameterInfo info;
