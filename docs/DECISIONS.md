@@ -3304,7 +3304,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
 - **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
 
-## D-611 The state may hold the recent notes (P4-CCH-010)
+## D-614 The state may hold the recent notes (P4-CCH-010)
 - Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
 
 ## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
