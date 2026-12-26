@@ -3364,14 +3364,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
 - **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
-- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The stored render is kept out of this path by a control that puts it in: its first block takes 23 ms at 48 kHz and 92 at 192.
+- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it.
+- **Open:** no pre-warm exists yet (P4-CCH-010). The test shows the background render of today; the second acceptance sentence is judged again with the pre-warm.
 - **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on.
 - **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Not measured: Windows, macOS, the reference machine; there the test only judges.
 - **Revert:** remove the test.
 
 ## D-628 The processor does not know its window (P5-PLG-006)
 - **Problem:** `PluginProcessor.cpp` included the editor's header, for `createEditor()` alone.
-- **Decision:** `createEditor()` is in `PluginEditor.cpp`. `check_plugin_glue.py` refuses window headers, window classes and waiting for the message thread in every glue file but those it lists (`WINDOW_FILES`); a new window file is added there on purpose. Posting a message without waiting stays allowed.
+- **Decision:** `createEditor()` is in `PluginEditor.cpp`. `check_plugin_glue.py` refuses window headers and a list of names (window classes, starting the message thread, waiting for it) in every glue file but those it lists (`WINDOW_FILES`); a new window file is added there on purpose. Posting a message without waiting stays allowed.
 - **Runtime proof:** `km_plugin_probe --no-editor`, without any JUCE runtime and with a stuck message thread. It sees a window by `juce::Desktop`, which every stock widget makes.
 - **Known:** JUCE's parameter tree has a 10 Hz timer of its own. It starts no thread without a message loop, and the sound does not need it.
 - **Revert:** move the function back.

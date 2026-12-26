@@ -36,14 +36,16 @@ if(KM_BUILD_TESTS)
     set_tests_properties(plugin_startup PROPERTIES LABELS "fast" TIMEOUT 300 RUN_SERIAL TRUE)
 
     # No window, no message loop (P5-PLG-006, D-628), and dead when the host brings one into the block.
-    # RealtimeSanitizer stops a plant before the probe sees it, so there only the clean run is a test.
+    # RealtimeSanitizer would stop a plant before the probe sees it, so an rtsan build has only the clean run.
     add_test(NAME plugin_no_editor COMMAND km_plugin_probe --no-editor)
     set_tests_properties(plugin_no_editor PROPERTIES LABELS "fast" TIMEOUT 300)
     if(NOT KM_SANITIZE STREQUAL "rtsan")
-        foreach(_km_plant IN ITEMS window message)
+        foreach(_km_plant IN ITEMS window message wait)
             set(_km_message "makes window resources")
             if(_km_plant STREQUAL "message")
                 set(_km_message "starts the message thread")
+            elseif(_km_plant STREQUAL "wait")
+                set(_km_message "waits for the message thread")
             endif()
             add_test(NAME plugin_no_editor.plant.${_km_plant}
                 COMMAND ${CMAKE_COMMAND} "-DPROBE=$<TARGET_FILE:km_plugin_probe>"

@@ -23,7 +23,13 @@ STATES = {"init", "heavy"}
 
 def run(state: str, cold: bool, play: float = 0.3) -> dict:
     parts = {"constructMs": 5.0, "restoreMs": 1.0, "prepareMs": 4.0, "playMs": play}
-    return {"state": state, "cold": cold, **parts, "totalMs": sum(parts.values())}
+    return {
+        "state": state,
+        "cold": cold,
+        **parts,
+        "totalMs": sum(parts.values()),
+        "blocks": 1,
+    }
 
 
 def reports() -> list[dict]:
@@ -61,31 +67,45 @@ def test_one_slow_run_fails(key: str, cold: bool) -> None:
     assert len(found) == 1 and "the limit is 200" in found[0], found
 
 
-def test_a_render_in_the_path_fails_under_the_limit_too() -> None:
+@pytest.mark.parametrize("key", startup.PARTS)
+@pytest.mark.parametrize("cold", [0, 1])
+def test_a_render_in_the_path_fails_under_the_limit_too(key: str, cold: int) -> None:
+    # 40 ms: the cheapest preset, while the control's longest is 90.
     data = reports()
     for report in data:
         if not report["planted"] and report["sampleRate"] == 192000:
-            for entry in report["runs"]:
-                set_time(entry, "prepareMs", 90.0)
+            entry = report["runs"][cold]
+            set_time(entry, key, entry[key] + 40.0)
     found = startup.check(data, STATES)
-    assert len(found) == 4 and all("a render in this path" in v for v in found), found
+    assert len(found) == 2 and all("a render in this path" in v for v in found), found
 
 
-def test_a_slow_constructor_is_not_taken_for_a_render() -> None:
+def test_one_stall_of_the_machine_passes() -> None:
     data = reports()
-    for report in data:
-        for entry in report["runs"]:
-            set_time(entry, "constructMs", 60.0)
+    set_time(
+        next(r for r in data if r["sampleRate"] == 192000)["runs"][0], "prepareMs", 90.0
+    )
     assert startup.check(data, STATES) == []
+
+
+def test_silence_before_the_note_fails() -> None:
+    data = reports()
+    data[0]["runs"][1]["blocks"] = 2
+    found = startup.check(data, STATES)
+    assert len(found) == 1 and "silent for 1 blocks" in found[0], found
+
+
+def test_no_control_fails() -> None:
+    data = [r for r in reports() if not r["planted"]]
+    assert startup.check(data, STATES) == ["no control"]
 
 
 def test_a_missing_measurement_fails() -> None:
     for at in range(len(reports())):
         data = reports()
         gone = data.pop(at)
-        # The control at 48 kHz is only printed.
-        needed = not gone["planted"] or gone["sampleRate"] == 192000
-        assert bool(startup.check(data, STATES)) == needed, gone
+        # One control is enough: the longest counts.
+        assert bool(startup.check(data, STATES)) == (not gone["planted"]), gone
     assert startup.check(reports(), STATES | {"zaag_01"})
     data = reports()
     del data[0]["runs"][1]

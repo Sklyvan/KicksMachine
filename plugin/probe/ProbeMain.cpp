@@ -19,7 +19,7 @@
 //                       word says what the host does first. The plant renders the kick in that path
 //   --no-editor         every state played with no message loop and no window class in the process, then on
 //                       a thread of its own while the message thread is stuck (P5-PLG-006). With --plant
-//                       window or message the host breaks that inside processBlock(): proof of the check
+//                       window, message or wait the host breaks that inside processBlock(): proof of the check
 //   --screenshot FILE   a PNG of the editor for people; alone or after --editor
 // scripts/check_plugin_probe.py compares the output with the parameter schema and the preset files. Exit
 // code 1 when the glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
@@ -43,7 +43,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -1972,6 +1974,13 @@ int runStartup(double rate, bool restoreFirst, bool renderInPath, const juce::St
         const auto heard = Clock::now();
         if (!(peak > 0.0f) || !std::isfinite(peak)) throw std::runtime_error("the first note is not heard");
         if (stateOf(*processor) != state) throw std::runtime_error("the state was not restored");
+        // The stored render comes from the background: some later note is a hit.
+        for (int i = 0; processor->engine().cacheHits() == 0; ++i) {
+            if (i == 4000) throw std::runtime_error("no stored render comes from the background");
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            processor->reset();
+            processor->processBlock(buffer, note);
+        }
         const double first = ms(made, half), second = ms(half, ready);
         list.add(object({{"state", file.getFileNameWithoutExtension()},
                          {"cold", list.isEmpty()},
@@ -1980,6 +1989,7 @@ int runStartup(double rate, bool restoreFirst, bool renderInPath, const juce::St
                          {"prepareMs", restoreFirst ? second : first},
                          {"playMs", ms(ready, heard)},
                          {"totalMs", ms(start, heard)},
+                         {"storedMs", ms(heard, Clock::now())},
                          {"blocks", blocks}}));
     }
     std::cout << juce::JSON::toString(object({{"mode", "startup"},
@@ -1996,6 +2006,7 @@ struct UiPlantingHead final : juce::AudioPlayHead {
     juce::Optional<PositionInfo> getPosition() const override {
         if (plant == "window") const juce::Label label;
         if (plant == "message") juce::MessageManager::getInstance();
+        if (plant == "wait") const juce::MessageManagerLock lock;
         return {};
     }
     juce::String plant;
@@ -2025,19 +2036,26 @@ int runNoEditor(const juce::String& plant) {
     noMessages();
     noWindow();
     const auto sets = headlessSets();
-    play(sets, plant.isEmpty() ? nullptr : &head);
+    const bool waits = plant == "wait"; // only where a message thread is
+    play(sets, plant.isEmpty() || waits ? nullptr : &head);
     noMessages();
 
-    // A message thread that exists and never answers: whoever waits for it hangs here.
+    // A message thread that exists and never answers: whoever waits for it hangs.
     const juce::ScopedJuceInitialiser_GUI juceRuntime;
     std::string wrong;
+    std::promise<void> finished;
     std::thread other([&] {
         try {
-            play(sets, nullptr);
+            play(sets, waits ? &head : nullptr);
         } catch (const std::exception& e) {
             wrong = e.what();
         }
+        finished.set_value();
     });
+    if (finished.get_future().wait_for(std::chrono::seconds(waits ? 5 : 120)) != std::future_status::ready) {
+        std::cerr << "km_plugin_probe: an instance without an editor waits for the message thread" << std::endl;
+        std::_Exit(1); // the thread cannot be joined
+    }
     other.join();
     if (!wrong.empty()) throw std::runtime_error("with a stuck message thread: " + wrong);
     std::cout << juce::JSON::toString(object({{"mode", "no-editor"}, {"states", static_cast<int>(sets.size())}})) << "\n";
@@ -2064,7 +2082,7 @@ int main(int argc, char** argv) {
     try { // the one mode that must not find a JUCE runtime
         if (args == juce::StringArray{"--no-editor"}) return runNoEditor({});
         if (args.size() == 3 && args[0] == "--no-editor" && args[1] == "--plant" &&
-            juce::StringArray{"window", "message"}.contains(args[2]))
+            juce::StringArray{"window", "message", "wait"}.contains(args[2]))
             return runNoEditor(args[2]);
     } catch (const std::exception& e) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
@@ -2104,6 +2122,6 @@ int main(int argc, char** argv) {
         std::cerr << "km_plugin_probe: " << e.what() << "\n";
         return 1;
     }
-    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | --controls | --startup-states DIR | --startup RATE restore|prepare [--plant render] FILE... | --no-editor [--plant window|message] | [--editor] [--screenshot FILE.png]\n";
+    std::cerr << "usage: km_plugin_probe --params | --state-roundtrip | --presets | --cache | --latency | --rt-midi [--plant alloc|lock|log] | --controls | --startup-states DIR | --startup RATE restore|prepare [--plant render] FILE... | --no-editor [--plant window|message|wait] | [--editor] [--screenshot FILE.png]\n";
     return 2;
 }
