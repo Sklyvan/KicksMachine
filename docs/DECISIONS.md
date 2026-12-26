@@ -3398,6 +3398,19 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **To watch on macOS:** pool and sleeper have to wake equally often within 10 percent. Two readings of the pool in that job were 157 and 166 polls, so there is not much room; `pool_idle_compared` shows it.
 - **Not shown yet:** a macOS run with the new sleeper.
 
+## D-650 The host's automation points come through a changed copy of JUCE's VST3 wrapper (P5-PAR-002)
+- **What was wrong:** a note played the last value its parameters get in the block. In a block of 128 with a change at sample 77, a note at sample 0 had the new value already; in blocks of 64 it had the old one. JUCE passes on the last point of each queue only and drops its sample.
+- **Decision:** every note plays the values of its own sample. The build makes a copy of `juce_audio_plugin_client_VST3.cpp` with one include and one object more, as D-522 does for the network code; configure fails when JUCE moves the place. `engine/HostPoints` works out the values, `PresetLoader` makes one engine call per sample with a note. `KickEngine` and `KickVoice` are unchanged.
+- **Between points:** straight lines, as the VST3 header says. Parameters with steps hold until the point.
+- **Not taken:** the layer through `VST3ClientExtensions::queryIAudioProcessor`. It works, but JUCE asserts on every load in Debug.
+- **Cost (Linux VM, engine alone, block of 128):** one note with one moving parameter 97 us against 91 without, all 209 moving 101. 19 notes in one block, which is no music: 274 us without points, 400 with one parameter, 564 with 209 parameters of four points each; the block lasts 2667 us. All 209 moving without a note: 4 us.
+- **Revert:** remove `km_juce_with_host_points()` from `cmake/Dependencies.cmake`; every block then has one value again.
+
+## D-651 "Within 1 sample" for a kick that already sounds (P5-PAR-002)
+- **Decision:** the change begins at its sample, within 1 sample, and is complete after a ramp of 4/3 ms (64 samples at 48 kHz). Only points of the host do this, and only `master.gain`, the widener's three values and `monoBelow.freq`.
+- **Why:** complete after one sample and "max sample step below 0.02 at -6 dBFS" (P5-PAR-003) exclude each other for any jump over 0.35 dB.
+- **State:** decided, not built yet.
+
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
 - **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.
