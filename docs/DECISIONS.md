@@ -3407,3 +3407,40 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **What:** with `--preset` the live DC is read and reported only. `--dc-gate` turns the limit back on. A cold start keeps the gate. If a start preset and cold constructions run together, the gate is off for all of them.
 - **Warning:** a fit over the limit says the percentage, the note and how many times the limit that is, and without the hard gate that the preset must not ship without a decision.
 - **Revert:** `gated` in `cli.py`.
+
+## D-625 The width stage is cheaper with the same bits
+- **Where the time went** (median block of a loud kick, 7,200 cycles): the nine filter sections 55 percent, the 4x peak detection 33.
+- **Filters:** on AVX2 the sections run side by side, each lane on a neighbouring sample (`StereoWidthAvx2.cpp`). Every sample still sees the same operations in the same order. A moving edge is computed the same way, four at once. Pieces under 5 samples, and a piece in which the count of 20 ms of silence may run out, take the scalar loop.
+- **Detection:** `phaseAvx2` keeps its sums in registers instead of writing them back after each of the 20 taps. The peak limiter uses it too and gains about 10 percent. Where no point between samples can reach the ceiling the search is left out.
+- **Bits:** a test compares the filters with the sections in turn, on doubles, outputs and states. Another compares both paths through the stage, a third the peak search with an independent calculation. Against the old code the reviewer found no difference in 3,000 random runs at 44.1 to 192 kHz.
+- **Not covered:** a side that is NaN, where the old code turned the side off around it. That needs filters that blow up, which was seen at 8 to 11 kHz only.
+- Without AVX2 (arm64, old CPUs) only the last point helps.
+- **Before and after,** us per 128 samples at 48 kHz, one cloud VM, interleaved runs, median of five:
+
+| | mean | p99 |
+|---|---|---|
+| stage alone, width 2 | 4.6, now 3.1 | 8.3, now 4.8 |
+| the same, settings moving | 5.0, now 3.0 | 10.2, now 5.5 |
+| stored kick, width 2 | 7.2, now 4.3 | 16.3, now 7.3 |
+
+- **The p99 there is mostly the VM.** With the best of 400 passes for each block, the p99 over the blocks is 4.1, now 2.9 us; with one change of settings its worst block 6.3, now 3.4. Under the budget of 4, but the reference machine has the last word.
+
+## D-626 Proposal: Punch and Length of Zaag 02 and 03 that do something
+**A proposal, not adopted.** The presets in the repo are unchanged. Joan decides after listening. The saved sound would stay bit-identical (20 renders per preset).
+- **Punch** gets other targets. `zaag_02`: drive of the second shaper, attack times of tail and rumble, noise level, one EQ gain; saved at 0.5. `zaag_03`: attack times of rumble and tail; saved at 0.4.
+- **Length** goes from a kick that is 10 dB down at about 280 ms to the full 400 ms: all holds and the flanger mix. The flanger works as an echo of 356 ms on F1, so on a short kick it is a second hit and has to fall too. The saved position is the top.
+- **Three layer decays and tensions change** in each file. They lie after the end of the saved kick, so they are heard only below the top of Length.
+
+| note 29, distance to the saved kick | whole | 0 to 60 ms | first 10 ms, body and mids | today: whole, 0 to 60 ms |
+|---|---|---|---|---|
+| 02 Punch 0 | 0.72 | 2.30 | -1.6, -4.3 dB | 0.71, 2.43 |
+| 02 Punch 1 | 0.97 | 3.72 | +1.4, +3.1 dB | 0.22, 0.80 |
+| 03 Punch 0 | 0.74 | 2.69 | -2.3, -4.9 dB | 0, 0 (saved there) |
+| 03 Punch 1 | 0.85 | 4.73 | +0.6, +0.2 dB | 1.04, 4.22 |
+| 02 Length 0 | 10.62 | | level -4.0 dB | 1.19 |
+| 03 Length 0 | 10.04 | | level -3.8 dB | 1.02 |
+
+- **What Punch can not do:** on `zaag_03` upwards the bus clipper is already full, so more punch is mostly less bass and body in the first 60 ms (-5 and -10 dB, mids +3) and hardly a louder click.
+- **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
+- **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
+- **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
