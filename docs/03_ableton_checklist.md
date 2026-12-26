@@ -65,6 +65,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   Expected: by ear, both files match playback and each other, with kicks on the same grid lines. They are not identical sample by sample, and single hits may differ by up to about 0.5 dB (see "Live and stored hits" below).
   If not, note: both buffer sizes and what differs.
   Extra, to find out whether Live tells the plugin about the export: make a clip with only two hits, same note and velocity, two bars apart. Save the set, close and reopen it, and export without playing first. Lay the first hit of the file exactly over the second and invert the phase of one of them (Utility device). Silence, or nearly, means Live does tell it. Please note the result either way.
+  Extra 2, volume jumps between kicks: one kick per beat for four bars at 150 BPM, all the same note. Click Configure on the device, move Master Gain in the plugin window so Live lists it, click Configure. In Arrangement view draw steps for it between 0 dB and -12 dB, each about 25 ms after a kick starts: after kick 1 down, after kick 2 up, and so on. Export with a buffer of 64 samples, then with 2048 (or the largest you have). Expected in both files: kick 1 begins loud, kick 2 quiet, kick 3 loud, and so on to the end. If not, note the buffer size and which kicks begin at the wrong level.
 - [ ] **7. Save and reload the set.**
   Available from: the milestone.
   1. Choose another preset from the preset drop-down at the top of the plugin window, move two macro knobs (one knob that moves several settings) and listen.

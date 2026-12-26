@@ -26,7 +26,8 @@ target_include_directories(KicksMachine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Sour
 target_sources(KicksMachine PRIVATE
     Source/plugin/PluginProcessor.cpp
     Source/plugin/PluginEditor.cpp
-    Source/plugin/ParameterBinding.cpp)
+    Source/plugin/ParameterBinding.cpp
+    Source/plugin/HostPointReader.cpp)
 
 target_compile_definitions(KicksMachine PUBLIC
     JUCE_WEB_BROWSER=0
