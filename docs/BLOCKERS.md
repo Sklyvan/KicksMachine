@@ -6,6 +6,9 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 - `plugin_points` runs on Linux only, so nobody has checked the samples with points through the wrapper on Windows or macOS. There the changed copy of JUCE's wrapper (D-650) is compiled, the unit tests of `HostPoints` run and pluginval loads the plugin.
 - **Would unblock it:** a port of the host in `plugin/probe/AutomationHost.cpp`. Not now (lead session). "Extra 2" of item 6 in `docs/03_ableton_checklist.md` checks it by ear in Live on Windows.
 
+## NOTE P4-CCH-010 `prepare()` can wait a few ms for a pool thread (Linux, under load)
+- `RenderPool::add()` and `remove()` notify the pool's threads, and glibc 2.39 then sometimes waits for a thread it woke before that has not had a core since. Seen with 4 busy loops on 4 cores: 3 of 656 calls, up to 8 ms; the futex waits were read with strace, that they are glibc's own is an inference. Never on the audio thread, never seen on a quiet machine. No change to the pool (lead session).
+
 ## OPEN Stereo width (part of P3-DSP-019, D-606 to D-610)
 Only with `widener.enabled` on. No preset has it on.
 - **Bass in the side:** below the edge the side is only 60 dB down while nothing turns it down. Otherwise, on the worst note, up to -23 dB of the mid for a wide kick and -18 at width 2 with 500 Hz (6 dB higher as left minus right; -14 at 96 kHz), table in `plugin/presets/README.md`. 6 dB less `master.gain` helps a narrow and a wide kick (-49 dB or better), but not reliably at width 2 with 500 Hz (-18 to -19). Would unblock it: a reduction that makes no bass and still lets the side be 0 where the mid stands at the ceiling. Filtering and reducing in turns lowers it but needs a longer lookahead, so more latency (D-607).
