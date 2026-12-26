@@ -160,14 +160,20 @@ std::size_t PresetLoader::sortNotes(const MidiEvent* events, std::size_t numEven
                                     std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock>& notes) noexcept KM_REALTIME {
     const std::int64_t last = numSamples > 0 ? static_cast<std::int64_t>(numSamples) - 1 : 0;
     std::size_t count = 0;
-    for (std::size_t i = 0; i < numEvents && count < notes.size(); ++i) {
+    std::uint64_t dropped = 0;
+    for (std::size_t i = 0; i < numEvents; ++i) {
         MidiEvent e = events[i];
-        if (!isNoteOn(e)) continue;
+        if (!isNoteOn(e)) continue; // takes no room: nothing but a note-on does anything (D-423)
+        if (count == notes.size()) {
+            ++dropped;
+            continue;
+        }
         e.offset = static_cast<std::int32_t>(std::clamp<std::int64_t>(e.offset, 0, last));
         std::size_t at = count++;
         for (; at > 0 && notes[at - 1].offset > e.offset; --at) notes[at] = notes[at - 1];
         notes[at] = e;
     }
+    if (dropped > 0) engine_.countDroppedNoteOns(dropped);
     return count;
 }
 

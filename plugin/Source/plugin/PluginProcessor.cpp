@@ -120,8 +120,13 @@ KicksMachineProcessor::Input KicksMachineProcessor::readInput(const juce::MidiBu
     points_.setLast(values_.data());
 
     for (const auto meta : midi) {
-        const bool noteOn = meta.numBytes == 3 && (meta.data[0] & 0xF0) == 0x90;
-        if (!noteOn || in.events == events_.size()) continue;
+        // Velocity 0 is a note-off, which does nothing here (D-423) and must not take a note's room.
+        const bool noteOn = meta.numBytes == 3 && (meta.data[0] & 0xF0) == 0x90 && meta.data[2] > 0;
+        if (!noteOn) continue;
+        if (in.events == events_.size()) {
+            engine_.countDroppedNoteOns(1);
+            continue;
+        }
         events_[in.events++] = {meta.samplePosition, meta.data[0], meta.data[1], meta.data[2]};
     }
     return in;

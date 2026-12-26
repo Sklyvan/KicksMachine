@@ -277,6 +277,81 @@ TEST_CASE("host points: notes on one sample, and a block without notes", "[p5-pa
     CHECK(quiet.values[slot] == hostFromNormalised(hostParams()[slot], 0.8f));
 }
 
+TEST_CASE("host points: notes over the cap are counted and nothing else takes their room", "[p5-par-002][hostpoints][engine]") {
+    const auto slot = hostSlot("tail.level");
+    constexpr int kNotes = 300;
+    static_assert(kNotes > static_cast<int>(KickEngine::kMaxNoteOnsPerBlock));
+    // Between the notes everything that is no note-on: note-off, velocity 0, all notes off, all sound off.
+    std::vector<MidiEvent> events, notesOnly;
+    for (int i = 0; i < kNotes; ++i) {
+        for (const auto& e : {midiAt(i, 0x80, 29, 64), midiAt(i, 0x90, 29, 0), midiAt(i, 0xB0, 123, 0), midiAt(i, 0xB0, 120, 0)}) events.push_back(e);
+        events.push_back(noteAt(i, 24 + i % 20));
+        notesOnly.push_back(events.back());
+    }
+    const auto run = [&](const std::vector<MidiEvent>& sent, bool withPoints, bool loading) {
+        Player player;
+        const EngineSnapshot snapshot;
+        if (loading) HalfLoad::begin(*player.loader, snapshot, player.values.data());
+        Points q{{10, 0.5}, {400, 0.5}}; // a curve that stays where it is
+        player.values[slot] = hostFromNormalised(hostParams()[slot], 0.5f);
+        std::vector<float> out(512);
+        {
+            const AudioThreadScope audio;
+            player.points->clear();
+            if (withPoints) player.points->addQueue(slot, 0.5f, queueOf(q));
+            player.loader->beginBlock();
+            player.points->setLast(player.values.data());
+            player.loader->processBlock(out.data(), out.size(), player.values.data(), 150.0, sent.data(), sent.size(), player.points.get());
+        }
+        CHECK(player.engine->droppedNoteOns() == kNotes - KickEngine::kMaxNoteOnsPerBlock);
+        if (loading) HalfLoad::finish(*player.loader, snapshot);
+        return out;
+    };
+    const auto want = run(notesOnly, false, false); // the engine's own cap
+    for (const bool loading : {false, true}) {
+        INFO("next to a load " << loading);
+        CHECK(firstMismatch(run(notesOnly, true, loading), want) == -1);
+        CHECK(firstMismatch(run(events, true, loading), want) == -1);
+    }
+}
+
+TEST_CASE("host points: a host that sends none gets the block as before", "[p5-par-002][hostpoints][engine]") {
+    const std::vector<int> notes{100, 5000, 5300, 11000};
+    const PresetCatalog catalogue(bundledPresets());
+    for (const char* id : {"zaag_01", "uptempo_01"}) {
+        const auto* entry = catalogue.find(id);
+        REQUIRE(entry != nullptr);
+        const EngineSnapshot snapshot{entry->preset.values, entry->preset.macros, entry->preset.curves};
+        std::vector<std::vector<float>> heard;
+        for (const int way : {0, 1, 2}) { // no HostPoints at all, one without queues, one with an empty queue
+            Player player;
+            REQUIRE(player.loader->load(snapshot, player.values.data()));
+            std::vector<float> all;
+            for (int pos = 0; pos < 24000; pos += 480) {
+                // The knob values change between blocks, as a host without points does it.
+                player.values[hostSlot("tail.level")] = -static_cast<float>(pos / 4800);
+                player.values[hostSlot("master.gain")] = -static_cast<float>(pos / 2400);
+                std::vector<MidiEvent> events;
+                for (const int note : notes)
+                    if (note >= pos && note < pos + 480) events.push_back(noteAt(note - pos));
+                std::vector<float> out(480);
+                Points none;
+                player.points->clear();
+                if (way == 2) player.points->addQueue(hostSlot("tail.level"), 0.3f, queueOf(none));
+                player.loader->beginBlock();
+                player.points->setLast(player.values.data());
+                player.loader->processBlock(out.data(), out.size(), player.values.data(), 150.0, events.data(), events.size(),
+                                            way == 0 ? nullptr : player.points.get());
+                all.insert(all.end(), out.begin(), out.end());
+            }
+            heard.push_back(std::move(all));
+        }
+        INFO(id);
+        CHECK(firstMismatch(heard[1], heard[0]) == -1);
+        CHECK(firstMismatch(heard[2], heard[0]) == -1);
+    }
+}
+
 TEST_CASE("host points: a note next to a preset load plays one complete state", "[p5-par-002][hostpoints][engine]") {
     const PresetCatalog catalogue(bundledPresets());
     const auto* entry = catalogue.find("zaag_01");

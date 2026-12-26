@@ -21,7 +21,7 @@
 //    starts per note.
 //
 // Limits (D-524): in a block next to a load or with points, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out
-// without being counted. An undo that lands together with hostValuesWritten() between beginBlock() and the
+// and counted, as in the engine. An undo that lands together with hostValuesWritten() between beginBlock() and the
 // read of the host values is heard one block later.
 //
 // Offline (P4-CCH-009): processBlockOffline() cuts the block at its notes and renders what a note does not
@@ -124,8 +124,9 @@ private:
     /// playPart() for every sample with notes, with the values of that sample.
     void playPoints(AudioOut out, std::size_t numSamples, double bpm, const MidiEvent* events, std::size_t numEvents,
                     HostPoints& points) noexcept KM_REALTIME;
-    /// The block's note-ons in offset order, as KickEngine sorts them. Returns how many.
-    static std::size_t sortNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples,
+    /// The block's note-ons in offset order, as KickEngine sorts them. Returns how many; those there is
+    /// no room for are the last to arrive, and the engine counts them.
+    std::size_t sortNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples,
                                  std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock>& notes) noexcept KM_REALTIME;
     /// Host values for a load that is not held yet, as from its first block.
     void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;

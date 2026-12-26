@@ -2572,6 +2572,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
   - On ARM the order of the block counter and the relaxed reads of the parameters is not guaranteed by the letter of the C++ memory model. The window is nanoseconds, against microseconds between the last write of a load and the next load.
 - **Keep:** no early return between `beginBlock()` and `processBlock()` in the glue. The counter would stay odd and every later load be refused after a second.
 - **Also fixed before the review:** a note could mix two presets when a load finished between two blocks and the preset before it was being loaded again. The loader records the last load the engine was handed completely (test "a note never mixes two presets while another thread loads them").
+- **Update (P5-PAR-002):** note-ons that find no room next to a load are counted now, in `droppedNoteOns()`; so are those in a block with automation points and those over the 512 the glue passes on.
 
 ## D-525 Restoring a state keeps the loaded preset (P5-PRE-001)
 - **Decision:** `setStateInformation()` sets the host parameters only, as before. The preset that is loaded stays, with its internal parameters and macros.

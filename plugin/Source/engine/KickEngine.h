@@ -153,6 +153,8 @@ public:
     [[nodiscard]] std::uint64_t subBlocksRendered() const noexcept { return voice_.subBlocksRendered(); }
     [[nodiscard]] std::uint64_t setParamsCalls() const noexcept { return setParamsCalls_; }
     [[nodiscard]] std::uint64_t droppedNoteOns() const noexcept { return droppedNoteOns_; }
+    /// Adds note-ons the PresetLoader had to leave out before they reached the engine. Audio thread.
+    void countDroppedNoteOns(std::uint64_t notes) noexcept KM_REALTIME { droppedNoteOns_ += notes; }
     /// While the executor serves this engine: note-ons that played a stored render, note-ons that played
     /// live, and render jobs posted.
     [[nodiscard]] std::uint64_t cacheHits() const noexcept { return cacheHits_; }
