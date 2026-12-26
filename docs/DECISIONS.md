@@ -3613,3 +3613,12 @@ Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono 
 - **Tail on the note** (P5-PLG-002, 5 cents): 02 at note 33 reads 6.8, 05 at 29 5.1 to 5.8 and at 33 19.1, 06 at 36 9.9 cents. The sub alone is on the key; the saw slides in pitch for 0.9 to 1.2 s and turns the phase of the sum.
 - **A lane against the constant levels on its way** (D-585): 07 at note 24, 4.377 against 4.288 dB. The other 167 readings pass.
 - **Live against stored per note** (row 7): 1.9 to 6.0 dB, over the cap on every note, as with Zaag 02 and 03 (D-591). The figures are already in `kOwnLanes`, prepared and open like the rest.
+
+## D-662 Long tests over all presets run in parts
+Seven more kicks make 14 fast cases long: "judged as saved" takes 397 s in Debug instead of 63, eleven others 60 to 208 s.
+- **Parts:** each case becomes several that ctest can run side by side. "Judged as saved" and the macro corners have one case per preset, the live DC at the other rates five parts, the host simulator modes, the block sizes and the stored sample rate case three, the others two. No note, rate, figure or limit changes, and the assertions are the same but for a count per part.
+- **A part reads what it covers from its own name** (`tests/CaseParts.h`), so name and content can not differ. A guard case per test program reads the registered names and fails when a preset is in no part or in two, or when a split test has no guard.
+- **The onset case** counted 153 fixtures that match bit for bit. It now asks for 72 in one part and 81 in the other, which is what they have.
+- **Finite and bounded** reuses one voice over its entries to show a state left behind. It now does so over half the entries at a time, the slow case at 44.1 and 96 kHz still over all.
+- **The count of two in the corner case** ("a third preset needs its own slow cases") is now a case of its own that asks for the slow cases of every preset with lanes. It is red for the seven until those exist.
+- P5-PAR-004, P5-PLG-003 and P4-ENG-001 quote names without the part.

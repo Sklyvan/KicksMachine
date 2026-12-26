@@ -1,6 +1,7 @@
 // P5-PLG-002: note events, velocity and tempo through the facade (docs/contracts/P5-PLG-002.md,
 // D-423). Notes use C4 = 60: F1 = 29, A1 = 33, C2 = 36.
 
+#include "CaseParts.h"
 #include "EngineHost.h"
 #include "PresetCorpus.h"
 
@@ -164,12 +165,16 @@ TEST_CASE("the pitch reader reads the test frequencies and sees an offset", "[p5
     }
 }
 
-TEST_CASE("the tail sits on the played note", "[p5-plg-002][pitch]") {
+namespace {
+
+void checkTailOnNote(const Part& part) {
     const std::pair<int, double> notes[] = {{29, 43.654}, {33, 55.000}, {36, 65.406}};
     int presets = 0;
+    std::size_t index = 0;
     for (std::size_t p = 0; p <= corpus().size(); ++p) {
         const CorpusEntry* entry = p == 0 ? nullptr : &corpus()[p - 1];
         if (entry && (entry->fixture || !tailTracksTheKey(entry->effective))) continue;
+        if (!part.has(index++)) continue; // the default snapshot is entry 0
         presets += entry ? 1 : 0;
         const ParamValues effective = entry ? entry->effective : ParamValues{};
         for (const double sr : {44100.0, 48000.0, 96000.0}) {
@@ -189,6 +194,11 @@ TEST_CASE("the tail sits on the played note", "[p5-plg-002][pitch]") {
     }
     CHECK(presets >= 5);
 }
+
+} // namespace
+
+TEST_CASE("the tail sits on the played note, part 1 of 2", "[p5-plg-002][pitch]") { checkTailOnNote(thisPart()); }
+TEST_CASE("the tail sits on the played note, part 2 of 2", "[p5-plg-002][pitch]") { checkTailOnNote(thisPart()); }
 
 TEST_CASE("key tracking over the keyboard, and a control that can fail", "[p5-plg-002][pitch]") {
     ParamValues tail;
@@ -541,4 +551,15 @@ TEST_CASE("a note in an empty block starts on the next sample", "[p5-plg-002][en
     EngineHost host;
     CHECK(host.block(0, {noteAt(0)}).empty());
     CHECK(firstMismatch(host.block(512), want) == -1);
+}
+
+TEST_CASE("split cases: the parts in km_facade_tests cover every preset once", "[parts]") {
+    std::size_t tracking = 1; // the default snapshot
+    for (const CorpusEntry& e : corpus()) tracking += !e.fixture && tailTracksTheKey(e.effective) ? 1 : 0;
+    const std::string tail = "the tail sits on the played note", onset = "the onset is at note-on plus the reported latency";
+    const auto cases = registeredCases();
+    const std::vector<std::string> none;
+    CHECK(partProblems(cases, tail, tracking) == none);
+    CHECK(partProblems(cases, onset, corpus().size()) == none);
+    CHECK(unguardedGroups(cases, {tail, onset}) == none);
 }

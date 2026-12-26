@@ -10,6 +10,7 @@
 #include "AllocCounter.h"
 #include "BundledDcExceptions.h"
 #include "CacheHost.h"
+#include "CaseParts.h"
 #include "EngineHost.h"
 #include "Equivalence.h"
 #include "PresetCorpus.h"
@@ -1475,13 +1476,20 @@ TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixtur
     checkRow7Rule(true, 44, 47);
 }
 
-TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[p4-eng-003][lanes][equivalence]") {
+namespace {
+
+std::vector<std::string> ownLanesNames() {
+    std::vector<std::string> names;
+    for (const OwnLanes& o : kOwnLanes) names.push_back(o.name);
+    return names;
+}
+
+void checkAsSaved(const std::string& preset) {
     std::size_t found = 0;
     for (const CorpusEntry& e : corpus()) {
         const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
         INFO(e.name);
-        CHECK(hasOwnLanes(e) == (own != kOwnLanes.end())); // a preset with lanes has to be named here
-        if (own == kOwnLanes.end()) continue;
+        if (own == kOwnLanes.end() || e.name != preset) continue;
         ++found;
         for (int note = 24; note <= 47; ++note) {
             const Readings r = readings(e.effective, note);
@@ -1504,8 +1512,31 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
             if (near) CHECK(r[kDistance] <= worstOnTheWay(e.effective, note, kDistance, r[kDistance]));
         }
     }
+    CHECK(found == 1);
+}
+
+} // namespace
+
+TEST_CASE("row 7: every bundled preset with lanes of its own is listed", "[p4-eng-003][lanes]") {
+    std::size_t found = 0;
+    for (const CorpusEntry& e : corpus()) {
+        const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
+        INFO(e.name);
+        CHECK(hasOwnLanes(e) == (own != kOwnLanes.end())); // a preset with lanes has to be named there
+        found += own != kOwnLanes.end() ? 1 : 0;
+    }
     CHECK(found == kOwnLanes.size());
 }
+
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, zaag_02", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, zaag_03", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_02", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_03", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_04", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_05", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_06", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_07", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_08", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
 
 TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003][lanes]") {
     CorpusEntry e = corpusEntry("zaag_01");
@@ -1520,10 +1551,13 @@ TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003]
     CHECK_FALSE(hasOwnLanes(e));
 }
 
-TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "[p4-eng-001][lanes][live-dc]") {
-    std::size_t found = 0;
+namespace {
+
+void checkLiveDcAtRates(const Part& part) {
+    std::size_t found = 0, listedHere = 0, index = 0;
     for (const CorpusEntry& e : corpus()) {
-        if (e.fixture) continue;
+        if (e.fixture || !part.has(index++)) continue;
+        for (const OverAtRate& o : kOverAtRate) listedHere += e.name == o.name ? 1 : 0;
         for (const double sr : {44100.0, 88200.0, 96000.0}) {
             for (int note = 24; note <= 47; ++note) {
                 const double r = liveDcOfLimit(e.effective, note, sr);
@@ -1545,8 +1579,16 @@ TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "
             }
         }
     }
-    CHECK(found == kOverAtRate.size());
+    CHECK(found == listedHere);
 }
+
+} // namespace
+
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 1 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 2 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 3 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 4 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 5 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
 
 namespace {
 
@@ -1646,15 +1688,48 @@ void checkMacroPositions(const char* name, double sr) {
 
 } // namespace
 
-TEST_CASE("live DC under the macros of Zaag 02 and 03 stays under its cap at the corners", "[p4-eng-001][lanes][live-dc][macros]") {
-    CHECK(kOwnLanes.size() == 2); // a third preset needs its own slow cases below
-    for (const OwnLanes& own : kOwnLanes) {
-        const CorpusEntry& e = fourKnobPreset(own.name);
-        MacroDcWorst worst;
-        checkMacroCorners(e, kSr, {24, 27, 30, 33, 36, 39, 42, 45}, worst);
-        CHECK(worst.value > 1.0); // the reading is not of a dead meter
-        printMacroDc(e, kSr, worst);
-    }
+namespace {
+
+void checkCornersOf(const std::string& preset) {
+    const CorpusEntry& e = fourKnobPreset(preset.c_str());
+    MacroDcWorst worst;
+    checkMacroCorners(e, kSr, {24, 27, 30, 33, 36, 39, 42, 45}, worst);
+    CHECK(worst.value > 1.0); // the reading is not of a dead meter
+    printMacroDc(e, kSr, worst);
+}
+
+} // namespace
+
+TEST_CASE("live DC under the macros stays under its cap at the corners, zaag_02", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, zaag_03", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_02", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_03", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_04", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_05", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_06", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_07", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_08", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+
+TEST_CASE("a preset with lanes of its own has slow cases over the macro positions", "[p4-eng-001][lanes][macros]") {
+    const auto cases = registeredCases();
+    for (const std::string& name : ownLanesNames())
+        for (const char* rate : {"48 kHz", "96 kHz"}) {
+            INFO(name << ", " << rate);
+            CHECK(std::count(cases.begin(), cases.end(), "live DC over the macro positions, " + name + ", " + rate) == 1);
+        }
+}
+
+TEST_CASE("split cases: km_level_lanes_tests covers every preset once", "[parts]") {
+    std::size_t bundled = 0;
+    for (const CorpusEntry& e : corpus()) bundled += e.fixture ? 0 : 1;
+    const std::string rates = "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved";
+    const auto cases = registeredCases();
+    const std::vector<std::string> none;
+    CHECK(partProblems(cases, rates, bundled) == none);
+    CHECK(unguardedGroups(cases, {rates}) == none);
+    for (const OverAtRate& o : kOverAtRate) CHECK(findEntry(o.name) != nullptr); // an entry of no preset is in no part
+    CHECK(suffixProblems(cases, "row 7: a bundled preset with lanes of its own is judged as saved", ownLanesNames()) == none);
+    CHECK(suffixProblems(cases, "live DC under the macros stays under its cap at the corners", ownLanesNames()) == none);
 }
 
 TEST_CASE("control for the macro cap: a Length that stops the kick early is over it", "[p4-eng-001][lanes][live-dc][macros]") {

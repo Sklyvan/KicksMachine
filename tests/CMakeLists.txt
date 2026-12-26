@@ -81,6 +81,8 @@ add_executable(km_tests
     unit/test_reference_dc_passes.cpp
     unit/test_windowed_dc.cpp
     unit/test_live_voice_dc_p4.cpp
+    # Guard of the cases that are split into parts (D-662)
+    unit/test_case_parts.cpp
     # P4-ENG-001 live renderer (docs/contracts/P4-ENG-001.md)
     unit/test_live_renderer.cpp
     # Needs the P4-ENG-001 interfaces (listed in its header): km_tests does not build without them.

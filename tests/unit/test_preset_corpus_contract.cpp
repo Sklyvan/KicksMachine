@@ -10,6 +10,7 @@
 // Contract zaag-bundled (D-592): a bundled Zaag preset keeps its attack over the play range.
 // P5-PAR-004 (D-526): every named macro of a shipped preset is heard, and its whole range is usable.
 
+#include "CaseParts.h"
 #include "PresetCorpus.h"
 #include "RenderHelpers.h"
 #include "RenderInvariants.h"
@@ -249,9 +250,12 @@ TEST_CASE("the audibility meter can fail (controls)", "[p5-par-004][macros][corp
     CHECK_FALSE(audibleChangeDb(broken, broken) >= 0.4);
 }
 
-TEST_CASE("a shipped preset's macros are usable over their whole range", "[p5-par-004][macros][corpus]") {
+namespace {
+
+void checkMacroRange(const km::test::Part& part) {
+    std::size_t index = 0;
     for (const auto& e : km::test::corpus()) {
-        if (e.fixture) continue;
+        if (e.fixture || !part.has(index++)) continue;
         for (std::size_t m = 0; m < e.preset.macros.count; ++m)
             for (const float knob : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
                 const auto x = renderKnob(e.preset, m, knob);
@@ -266,6 +270,11 @@ TEST_CASE("a shipped preset's macros are usable over their whole range", "[p5-pa
             }
     }
 }
+
+} // namespace
+
+TEST_CASE("a shipped preset's macros are usable over their whole range, part 1 of 2", "[p5-par-004][macros][corpus]") { checkMacroRange(km::test::thisPart()); }
+TEST_CASE("a shipped preset's macros are usable over their whole range, part 2 of 2", "[p5-par-004][macros][corpus]") { checkMacroRange(km::test::thisPart()); }
 
 TEST_CASE("a shipped preset's macros stand where its parameters are", "[p5-par-004][macros][corpus]") {
     // The file holds both the knob and the parameter it sets. They must say the same, or the preset

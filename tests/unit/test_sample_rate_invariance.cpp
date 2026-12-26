@@ -8,6 +8,7 @@
 // NOT covered, because it does not hold (D-631): the treble above 4 kHz, the overall level of a stored
 // kick above 48 kHz beyond a ratchet, a noise layer on its own, and the spectral distance of the contract.
 // A pass here is therefore not the acceptance of P1-ENG-007.
+#include "CaseParts.h"
 #include "PresetCorpus.h"
 #include "TestUtils.h"
 #include "engine/KickVoice.h"
@@ -268,11 +269,13 @@ std::vector<const test::CorpusEntry*> bundled() {
     return v;
 }
 
-/// Every bundled preset at the notes given by step, `sound` at each rate against 48 kHz.
-void checkBundled(bool reference, int step) {
+/// The bundled presets of a part at the notes given by step, `sound` at each rate against 48 kHz.
+void checkBundled(bool reference, int step, const test::Part& part = {}) {
     const auto presets = bundled();
     REQUIRE(presets.size() == kUses.size());
+    std::size_t index = 0;
     for (const auto* e : presets) {
+        if (!part.has(index++)) continue;
         INFO(e->name << (reference ? ", stored" : ", live voice"));
         REQUIRE(e->load.ok);
         const Use* use = useOf(e->name);
@@ -345,13 +348,12 @@ void checkBlocks(const std::vector<const test::CorpusEntry*>& presets) {
 
 } // namespace
 
-TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets", "[p1-eng-007][fast]") {
-    checkBundled(false, 7);
-}
+TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets, part 1 of 2", "[p1-eng-007][fast]") { checkBundled(false, 7, test::thisPart()); }
+TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets, part 2 of 2", "[p1-eng-007][fast]") { checkBundled(false, 7, test::thisPart()); }
 
-TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak", "[p1-eng-007][fast]") {
-    checkBundled(true, 7);
-}
+TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak, part 1 of 3", "[p1-eng-007][fast]") { checkBundled(true, 7, test::thisPart()); }
+TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak, part 2 of 3", "[p1-eng-007][fast]") { checkBundled(true, 7, test::thisPart()); }
+TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak, part 3 of 3", "[p1-eng-007][fast]") { checkBundled(true, 7, test::thisPart()); }
 
 TEST_CASE("sample rate: every note the bundled presets are made for, live voice", "[p1-eng-007][slow]") {
     checkBundled(false, 1);

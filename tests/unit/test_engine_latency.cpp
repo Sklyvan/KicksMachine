@@ -3,6 +3,7 @@
 // or stored.
 
 #include "CacheHost.h"
+#include "CaseParts.h"
 #include "EngineHost.h"
 #include "PresetCorpus.h"
 
@@ -139,13 +140,19 @@ TEST_CASE("the facade refuses the reference quality", "[p5-plg-003][engine]") {
     CHECK(isSilent(host.block(64, {noteAt(0)})));
 }
 
-TEST_CASE("the onset is at note-on plus the reported latency", "[p5-plg-003][engine]") {
+namespace {
+
+void checkOnset(const Part& part) {
     constexpr std::array<std::int64_t, 7> positions{0, 1, 31, 32, 33, 127, 1000};
     constexpr std::array<int, 5> blocks{1, 64, 128, 333, 2048};
     int exact = 0, limited = 0, silent = 0, fixtures = 0, combination = 0;
     for (const double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
         for (const RenderQuality mode : kModes) {
+            std::size_t index = 0;
             for (const CorpusEntry& entry : corpus()) {
+                // Counted for the other part as well, so that an entry keeps its position and block.
+                const int turn = combination++;
+                if (!part.has(index++)) continue;
                 const Preset p = withMaster(entry.preset, -12.0f);
                 std::vector<float> v = voiceAlone(p, mode, sr);
                 // The whole kick at 48 kHz, its first 100 ms at the other rates.
@@ -153,9 +160,8 @@ TEST_CASE("the onset is at note-on plus the reported latency", "[p5-plg-003][eng
                 const auto length = sr == 48000.0 ? whole : std::min(whole, static_cast<std::int64_t>(0.1 * sr));
                 v.resize(static_cast<std::size_t>(length));
                 // Every position with every block size once, spread over the entries.
-                const std::int64_t n0 = positions[static_cast<std::size_t>(combination) % positions.size()];
-                const int block = blocks[static_cast<std::size_t>(combination) % blocks.size()];
-                ++combination;
+                const std::int64_t n0 = positions[static_cast<std::size_t>(turn) % positions.size()];
+                const int block = blocks[static_cast<std::size_t>(turn) % blocks.size()];
                 const Hit h = facade(p, mode, sr, n0, block, length);
                 bool same = false;
                 INFO(entry.name << " at " << sr << " Hz, mode " << static_cast<int>(mode) << ", note at " << n0 << ", blocks of " << block);
@@ -168,8 +174,16 @@ TEST_CASE("the onset is at note-on plus the reported latency", "[p5-plg-003][eng
     }
     INFO(exact << " compared bit for bit, " << limited << " by their first sample, " << silent << " silent; " << fixtures << " exact ones are fixtures");
     CHECK(combination >= 35 * 4);
-    CHECK(fixtures >= 153); // as measured; the bundled presets may change, the fixtures do not
+    // As measured, 153 in all; the bundled presets may change, the fixtures do not and stay in their part.
+    constexpr std::array<int, 2> kExactFixtures{72, 81};
+    REQUIRE(part.count == kExactFixtures.size());
+    CHECK(fixtures >= kExactFixtures[part.index]);
 }
+
+} // namespace
+
+TEST_CASE("the onset is at note-on plus the reported latency, part 1 of 2", "[p5-plg-003][engine]") { checkOnset(thisPart()); }
+TEST_CASE("the onset is at note-on plus the reported latency, part 2 of 2", "[p5-plg-003][engine]") { checkOnset(thisPart()); }
 
 TEST_CASE("the tail phase does not depend on the mode or the drive", "[p5-plg-003][engine]") {
     const auto entry = std::find_if(corpus().begin(), corpus().end(), [](const auto& e) { return e.name == "layer_tail_sine_beats"; });

@@ -10,6 +10,7 @@
 // Never call Catch2 macros on a worker thread: workers return their bytes, the main thread checks.
 
 #include "AllocCounter.h"
+#include "CaseParts.h"
 #include "PresetCorpus.h"
 #include "ProcessRunner.h"
 #include "RenderHelpers.h"
@@ -276,11 +277,15 @@ void forceFp(Fp mode) {
 
 } // namespace
 
-TEST_CASE("every corpus entry renders identically on four threads under both FP states", "[p1-eng-005][fast][threads]") {
+namespace {
+
+void checkFourThreads(const Part& part) {
     const std::array<Combo, 3> combos{{{48000.0, kF1}, {48000.0, kG2}, {44100.0, kC2}}};
     const std::array<RenderQuality, 4> qualities{RenderQuality::Reference, RenderQuality::Eco, RenderQuality::Live,
                                                  RenderQuality::LiveHq};
+    std::size_t index = 0;
     for (const auto& e : corpus()) {
+        if (!part.has(index++)) continue;
         for (const auto& c : combos) {
             for (const auto q : qualities) {
                 INFO("entry " << e.name << " quality " << qualityName(q) << " note " << c.note << " rate " << c.sr);
@@ -316,6 +321,7 @@ TEST_CASE("every corpus entry renders identically on four threads under both FP 
         }
     }
 
+    if (part.index != 0) return;
     // Control: the equality can fail. Another seed gives another kick through the same path.
     const CorpusEntry& noise = entryNamed("layer_noise_seeded");
     const ParamValues other = withNoiseSeed(noise.effective, 65534);
@@ -323,6 +329,11 @@ TEST_CASE("every corpus entry renders identically on four threads under both FP 
     CHECK(!sameBytes(renderOne(noise.effective, RenderQuality::Reference, combos[0]),
                      renderOne(other, RenderQuality::Reference, combos[0])));
 }
+
+} // namespace
+
+TEST_CASE("every corpus entry renders identically on four threads under both FP states, part 1 of 2", "[p1-eng-005][fast][threads]") { checkFourThreads(thisPart()); }
+TEST_CASE("every corpus entry renders identically on four threads under both FP states, part 2 of 2", "[p1-eng-005][fast][threads]") { checkFourThreads(thisPart()); }
 
 // ------------------------------------------------------------------------------------------------ poison
 
@@ -349,10 +360,14 @@ struct HeapFill {
 
 } // namespace
 
-TEST_CASE("uninitialised heap and stack memory cannot reach the sound", "[p1-eng-005][fast][poison]") {
+namespace {
+
+void checkPoison(const Part& part) {
     if (!heapFillActive()) WARN("heap fill is compiled out in this build (sanitizer replaces operator new): the heap legs are off, the stack leg runs");
     const Combo c{48000.0, kF1};
+    std::size_t index = 0;
     for (const auto& e : corpus()) {
+        if (!part.has(index++)) continue;
         for (const auto q : {RenderQuality::Reference, RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq}) {
             INFO("entry " << e.name << " quality " << qualityName(q));
             const std::vector<float> clean = renderOne(e.effective, q, c);
@@ -376,6 +391,11 @@ TEST_CASE("uninitialised heap and stack memory cannot reach the sound", "[p1-eng
         }
     }
 }
+
+} // namespace
+
+TEST_CASE("uninitialised heap and stack memory cannot reach the sound, part 1 of 2", "[p1-eng-005][fast][poison]") { checkPoison(thisPart()); }
+TEST_CASE("uninitialised heap and stack memory cannot reach the sound, part 2 of 2", "[p1-eng-005][fast][poison]") { checkPoison(thisPart()); }
 
 TEST_CASE("the poison hook fills new blocks and can be turned off", "[p1-eng-005][fast][poison]") {
     if (!heapFillActive()) {
