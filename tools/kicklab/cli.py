@@ -97,7 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gate = one.add_mutually_exclusive_group()
     gate.add_argument(
-        "--no-dc-gate", action="store_true", help="only report the live DC, do not keep it inside its limit"
+        "--dc-gate",
+        action="store_true",
+        help="keep the live DC inside its limit; the default, except with --preset",
+    )
+    gate.add_argument(
+        "--no-dc-gate", action="store_true", help="only report the live DC; the default with --preset"
     )
     gate.add_argument(
         "--soft-dc-gate",
@@ -335,7 +340,9 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     # A path with spaces and no quotes arrives in pieces.
     name = sys.stdin.readline().rstrip("\r\n") if args.reference == ["-"] else " ".join(args.reference)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the temporary folders go away
-    gates = (True, False) if args.compare_dc_gate else (not args.no_dc_gate,)
+    # From a preset the gate costs more sound than it is worth, so there it is off unless asked for (D-623).
+    gated = args.dc_gate or not (start or args.no_dc_gate or args.soft_dc_gate)
+    gates = (True, False) if args.compare_dc_gate else (gated,)
     folders = []
     try:
         for gate in gates:

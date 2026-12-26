@@ -840,6 +840,46 @@ def test_the_switch_of_the_dc_gate_reaches_the_fit(
     assert seen["dc_soft"] is True
 
 
+@pytest.mark.parametrize(
+    ("words", "gate", "soft"),
+    [([], False, False), (["--dc-gate"], True, False), (["--soft-dc-gate"], False, True)],
+)
+def test_from_a_preset_the_dc_gate_is_off_unless_asked_for(
+    words: list[str], gate: bool, soft: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kicklab.cli import main
+    from kicklab.fit import run
+
+    preset = tmp_path / "start.json"
+    preset.write_text(json.dumps({"params": {}}), encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(run, "fit_file", lambda *a, **k: seen.update(k) or Path("x"))
+    assert main(["fit-reference", "x.wav", "--preset", str(preset), *words]) == 0
+    assert (seen["dc_gate"], seen["dc_soft"]) == (gate, soft)
+
+
+@pytest.mark.parametrize("gate", [False, True])
+def test_a_fit_over_the_dc_limit_warns_with_the_figure(
+    gate: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from types import SimpleNamespace
+
+    from kicklab.fit import result, run
+
+    dc = {"gate": gate, "inside": False, "worst_percent": 12.91, "worst_note": 38, "limit_percent": 0.1}
+    attack = {"mean_db": 0.6, "worst_db": 1.0, "worst_note": 24}
+    report = {"loss": 3.15, "bundled": {"a": 9.0}, "attack": attack, "live_dc": dc, "seed": 1}
+    fit = SimpleNamespace(construction="start_preset", values={})
+    monkeypatch.setattr(result, "ensure_private", lambda root: root)
+    monkeypatch.setattr(result, "write", lambda folder, **_: folder)
+    monkeypatch.setattr(run, "read_reference", lambda _: np.zeros(4800))
+    monkeypatch.setattr(run, "fit_signal", lambda *a, **k: (fit, report, np.zeros(1), {}))
+    with caplog.at_level(logging.WARNING):
+        run.fit_file(tmp_path / "x.wav", out_root=tmp_path)
+    assert "12.91 percent at note 38, 129 times the limit of 0.1 percent" in caplog.text
+    assert ("do not ship" in caplog.text) is not gate
+
+
 def test_the_uptempo_kick_has_the_measured_build() -> None:
     x = outside.uptempo()
     assert 0.375 <= len(x) / SR <= 0.4

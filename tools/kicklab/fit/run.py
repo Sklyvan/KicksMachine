@@ -239,7 +239,7 @@ def fit_signal(
         "lanes": fit.lanes,
         "punch_key_track": fit.values.get("punch.keyTrack") if fit.values.get("punch.enabled") else None,
         "live_dc": {
-            "gate": dc_gate,
+            "gate": dc_gate and not dc_soft,
             "soft": dc_soft,
             "inside": shares[worst] <= 1.0,
             "worst_percent": round(100 * DC_LIMIT * shares[worst], 4),
@@ -314,10 +314,12 @@ def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", 
     dc = report["live_dc"]
     if not dc["inside"]:
         LOG.warning(
-            "live DC is over its limit: %.2f percent at note %d, limit %.1f percent",
+            "live DC is over its limit: %.2f percent at note %d, %.0f times the limit of %.1f percent%s",
             dc["worst_percent"],
             dc["worst_note"],
+            dc["worst_percent"] / dc["limit_percent"],
             dc["limit_percent"],
+            "" if dc["gate"] else ". The gate was off: do not ship this preset without a decision on it",
         )
     return result.write(
         root / f"fit_{ident}_s{report['seed']}",

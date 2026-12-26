@@ -3343,7 +3343,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Tuning:** the preset's own cents, those of the reference and the sum are tried, the closest starts. Adding them always would detune a preset that was fitted to the same sound.
 - **Room below the lanes:** an output gain ends at -24 dB. With all lanes down Zaag 02 and 03 still leave -39 dB above 1 kHz, the proof kick has -54. So the gain of each shaper with a lane starts at 11 dB, and a shelf from 20 Hz up in an unused equaliser takes the same off again. The sound stays (0.06 dB in the loss), the floor falls by 6 to 8 dB. Without this the hollow stopped at 23 and 26 dB.
 - **Finals:** `zaag_two_crunches` always goes there, beside the best other construction and the best other one with lanes. Without that last one the cold start lost its winner (loss 5.7). The construction now has the build of Zaag 02 and 03: a low cut, bells and a shelf behind the first clippers. It uses all 20 equalisers, so it has no room for the shelves above.
-- **Price of the DC gate:** `--compare-dc-gate` fits with and without it and says what it costs. The gate stays on by default, for every start.
+- **Price of the DC gate:** `--compare-dc-gate` fits with and without it and says what it costs. The gate stays on by default, for every start. (D-623 turns it off for a start from a preset.)
 - **Figures** (proof kick `uptempo`, 200 BPM, gate off, commit 280e386; hollow as in D-589, 38.2 dB in the target, goal over 32):
 
 | Start | Seed | Loss | Attack, mean / worst note | Worst live DC (note) | Hollow | Minutes |
@@ -3361,3 +3361,47 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Known:** a search starts at 0.02 to 0.98 of a range, so values at an end move a little at first. A probe without this ended no better.
 - **Not shown:** the warm start with the gate on, real references, other proof kicks, how the results sound. Times are from a shared machine.
 - **Revert:** no `add_headroom` in `run.py`; `pinned` off in `zaag_two_crunches`; without `--preset` nothing else applies.
+
+## D-621 A soft DC gate: live DC over 1 percent costs loss, 0.5 per percent. It misses the goal
+- **What:** `--soft-dc-gate`. A start preset hears that cost already while everything moves, at a few notes. Off by default.
+- **Goal, by the lead session:** under 2 percent of live DC for at most about 0.3 more loss.
+- **Figures** (proof kick `uptempo`, from Zaag 02, 200 BPM; "off" is the fit of D-620):
+
+| Seed | Gate | Loss | Attack, mean | Worst live DC (note) | Hollow | Renders |
+|---|---|---|---|---|---|---|
+| 1 | off | 3.15 | 0.64 dB | 12.9 % (38) | 34.4 dB | 130939 |
+| 1 | soft | 6.21 | 0.79 dB | 1.3 % (26) | 31.5 dB | 202680 |
+| 2 | off | 4.05 | 0.61 dB | 13.7 % (43) | 32.4 dB | 118232 |
+| 2 | soft | 5.65 | 0.51 dB | 0.4 % (47) | 29.2 dB | 160984 |
+
+- **Reading:** the DC goal is reached, the price is 3.1 and 1.6 of loss, five to ten times what was allowed. Per percent of DC that is 0.26 and 0.12, less than the 0.5 charged, so the search takes the trade. A lower weight would land in between; it was not tried (one round of fits).
+- **Not shown:** other weights, starts, kicks, and how the fits sound.
+- **Revert:** drop the option and `_soft` in `search.py`.
+
+## D-622 Where the live DC of the fits comes from, and why a fixed bias does not remove it
+- **It arises in the live bus clipper.** Without the clipper the six fits of D-620 read at most 0.08 percent at the notes looked at (29 and the worst of each).
+- **It takes two layers:** the sub and the second crunch in the fits from a preset, the sub and the tail in the cold ones. Alone, the sub reads 0.00 percent and the other layer at most 3.6. Without the sub 0.3 to 3.6 percent are left. Tok, punch and noise do not matter, nor does the layer named tail in the fits from a preset.
+- **Course:** in the fits from a preset mostly small up to 160 ms. Then the second crunch comes back out of the hollow, the offset jumps to its value and mostly stays to the end.
+- **Sign and size follow the note:** from Zaag 02 slowly (seed 1: -3.5 percent at 24, -12.9 at 38, -4.6 at 47), from Zaag 03 with seed 1 from note to note, between -12.6 and +15.1.
+- **Likely cause, not proven:** the clipper squashes the sum of sub and crunch. How the crunch sits on the wave of the sub decides which side is pressed more, and that relation moves with the note.
+- **Start phase of that layer,** in eighths of a cycle: the worst note stays at 5.3 percent or more in the fits from a preset. In a cold fit 1.8 is possible, for 2.0 more loss.
+- **Shaper bias is not there:** the parameter exists, the engine does not play it. With 0.5 on every shaper in turn all renders are identical. A bias in a preset needs an engine change after all.
+- **A fixed offset in front of the bus clipper,** on a copy of it that agrees with the engine to 0.3 to 1.6 percentage points of DC, notes 24 to 47:
+
+| Fit | Worst DC without | with the best fixed offset | with one per note | Loss at note 29 |
+|---|---|---|---|---|
+| Zaag 02, seed 1 | 14.5 % | 6.3 % | 0.4 % | 3.26 to 3.53 |
+| Zaag 02, seed 2 | 14.3 % | 7.8 % | 0.3 % | 4.18 to 4.95 |
+| Zaag 03, seed 1 | 15.9 % | 14.9 % | 0.4 % | 4.43 to 4.41 |
+| Zaag 03, seed 2 | 11.0 % | 7.0 % | 0.3 % | 4.15 to 4.06 |
+| cold, seed 1 | 6.6 % | 3.6 % | 0.2 % | 5.07 to 5.07 |
+| cold, seed 2 | 9.4 % | 8.7 % | 0.3 % | 4.57 to 4.56 |
+
+- **So:** a fixed value cannot do it, one per note could. The loss column is that of the fixed offset. For one per note neither the sound, nor macros, tempo and velocity were looked at. It would be engine work and a new parameter, not started.
+- **Not explained:** why fits of private references end lower with a similar construction.
+
+## D-623 From a preset the DC gate is off by default, with a warning
+- **Why:** D-621 missed its goal, and the lead session set this for that case.
+- **What:** with `--preset` the live DC is read and reported only. `--dc-gate` turns the limit back on. A cold start keeps the gate. If a start preset and cold constructions run together, the gate is off for all of them.
+- **Warning:** a fit over the limit says the percentage, the note and how many times the limit that is, and with the gate off that the preset must not ship without a decision.
+- **Revert:** `gated` in `cli.py`.
