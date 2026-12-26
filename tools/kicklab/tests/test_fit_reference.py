@@ -770,6 +770,45 @@ def test_under_the_soft_gate_a_much_closer_kick_may_stay_over_the_limit() -> Non
         assert fit.dc["close"] == pytest.approx(share, abs=1e-3)
 
 
+REPAIR_ONLY = search.Budget(race=0, polish=0, swap=0, finalists=2, repair=300)
+
+
+def _with_dc(name: str, start: float) -> constructions.Construction:
+    return constructions.Construction(name, {"who": name}, [space.Param("e", 0, 1, start, "body")])
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_the_soft_gate_brings_the_dc_down_also_beside_a_rival_that_ranks_worse(beside: bool) -> None:
+    # The rival is close enough in loss alone, but its DC of 10 percent puts it far behind.
+    live = _attack_of(lambda v, n: 0.0, dc=lambda v: 60 * v["e"] if v["who"] == "good" else 100.0)
+    both = [_with_dc("good", 0.5), *([_with_dc("rival", 0.5)] if beside else [])]
+    evaluate = _rule(lambda v: 3.2 if v["who"] == "good" else 3.0)
+    fit = search.fit(evaluate, both, budget=REPAIR_ONLY, live=live, dc_soft=True)
+    assert fit.construction == "good"
+    assert fit.dc["good"] <= search.SOFT_GOAL
+
+
+def test_the_soft_gate_leaves_dc_under_its_goal_alone() -> None:
+    live = _attack_of(lambda v, n: 0.0, dc=lambda v: 60 * v["e"])
+    fit = search.fit(
+        _rule(lambda v: 1.0), [_with_dc("good", 0.25)], budget=REPAIR_ONLY, live=live, dc_soft=True
+    )
+    assert fit.dc["good"] == pytest.approx(15.0)
+
+
+def test_the_soft_gate_hears_the_note_with_the_most_dc() -> None:
+    odd = next(n for n in range(24) if n not in search._spread(24))
+
+    def live(batch: list[dict], places: tuple[int, ...] | None) -> list[list[tuple[float, float]]]:
+        notes = range(24) if places is None else places
+        return [[(60 * v["e"] if n == odd else 0.1, 0.0) for n in notes] for v in batch]
+
+    fit = search.fit(
+        _rule(lambda v: 1.0), [_with_dc("good", 0.9)], budget=REPAIR_ONLY, live=live, dc_soft=True
+    )
+    assert fit.dc["good"] <= search.SOFT_GOAL
+
+
 def test_a_warm_start_hears_the_dc_while_everything_moves_only_under_the_soft_gate() -> None:
     warm = constructions.Construction(
         "warm", {}, [space.Param(k, 0, 1, 0.5, "body") for k in ("a", "b")], warm=True, pinned=True
@@ -783,6 +822,26 @@ def test_a_warm_start_hears_the_dc_while_everything_moves_only_under_the_soft_ga
     assert soft.values["a"] == pytest.approx(0.6, abs=0.05)
     off = search.fit(_rule(lambda v: 1 + abs(v["a"] - 0.6)), [warm], dc_gate=False, **options)
     assert off.dc["warm"] > 20
+
+
+def test_the_last_warm_stage_is_shorter_when_it_also_plays_live_notes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warm = replace(_with_dc("warm", 0.1), warm=True, pinned=True)
+    steps = []
+    minimise = search._Search.minimise
+
+    def record(self, state, params, focus, sigma, renders, *rest) -> None:
+        steps.append(renders)
+        minimise(self, state, params, focus, sigma, renders, *rest)
+
+    monkeypatch.setattr(search._Search, "minimise", record)
+    budget = search.Budget(swap=0, repair=0, warm=1000)
+    for soft, last in ((False, 500), (True, 200)):
+        steps.clear()
+        live = _attack_of(lambda v, n: 0.0)
+        search.fit(_rule(lambda v: 1.0), [warm], budget=budget, live=live, dc_gate=False, dc_soft=soft)
+        assert steps[-1] == last
 
 
 def _punched(note: int = 34, **fixed) -> constructions.Construction:
@@ -837,7 +896,7 @@ def test_the_switch_of_the_dc_gate_reaches_the_fit(
     assert seen["dc_gate"] is gate
     assert seen["dc_soft"] is False
     assert main(["fit-reference", "x.wav", "--soft-dc-gate"]) == 0
-    assert seen["dc_soft"] is True
+    assert (seen["dc_gate"], seen["dc_soft"]) == (False, True)
 
 
 @pytest.mark.parametrize(
@@ -876,7 +935,7 @@ def test_a_fit_over_the_dc_limit_warns_with_the_figure(
     monkeypatch.setattr(run, "fit_signal", lambda *a, **k: (fit, report, np.zeros(1), {}))
     with caplog.at_level(logging.WARNING):
         run.fit_file(tmp_path / "x.wav", out_root=tmp_path)
-    assert "12.91 percent at note 38, 129 times the limit of 0.1 percent" in caplog.text
+    assert "12.91 percent at note 38, 129.1 times the limit of 0.1 percent" in caplog.text
     assert ("do not ship" in caplog.text) is not gate
 
 

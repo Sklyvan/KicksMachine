@@ -3374,13 +3374,14 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 | 2 | off | 4.05 | 0.61 dB | 13.7 % (43) | 32.4 dB | 118232 |
 | 2 | soft | 5.65 | 0.51 dB | 0.4 % (47) | 29.2 dB | 160984 |
 
-- **Reading:** the DC goal is reached, the price is 3.1 and 1.6 of loss, five to ten times what was allowed. Per percent of DC that is 0.26 and 0.12, less than the 0.5 charged, so the search takes the trade. A lower weight would land in between; it was not tried (one round of fits).
-- **Not shown:** other weights, starts, kicks, and how the fits sound.
+- **Reading:** the DC goal is reached, the price is 3.1 and 1.6 of loss, five to ten times what was allowed. Per percent of DC that is 0.26 and 0.12, less than the 0.5 charged, so the trade pays for the search.
+- **Not only the weight:** in the last warm stage, where the gap arises, the soft fit differs from the other in two more ways. It also hears the attack, and it gets 40 percent of the steps (12000 against 30000), since each also plays the live notes. How much of the price each part has is not separated. A control with a weight of 0 would show it.
+- **Not shown:** that control, other weights, starts, kicks, and how the fits sound.
 - **Revert:** drop the option and `_soft` in `search.py`.
 
 ## D-622 Where the live DC of the fits comes from, and why a fixed bias does not remove it
 - **It arises in the live bus clipper.** Without the clipper the six fits of D-620 read at most 0.08 percent at the notes looked at (29 and the worst of each).
-- **It takes two layers:** the sub and the second crunch in the fits from a preset, the sub and the tail in the cold ones. Alone, the sub reads 0.00 percent and the other layer at most 3.6. Without the sub 0.3 to 3.6 percent are left. Tok, punch and noise do not matter, nor does the layer named tail in the fits from a preset.
+- **It takes two layers:** the sub and the second crunch in the fits from a preset, the sub and the tail in the cold ones. Alone, the sub reads 0.00 percent and the other layer at most 3.6. Without the sub 0.3 to 3.6 percent are left. The other layers do not matter. (In the fits from a preset the second crunch is the layer named tok, and the layer named tail has no part in it. In the cold fits it is the other way round.)
 - **Course:** in the fits from a preset mostly small up to 160 ms. Then the second crunch comes back out of the hollow, the offset jumps to its value and mostly stays to the end.
 - **Sign and size follow the note:** from Zaag 02 slowly (seed 1: -3.5 percent at 24, -12.9 at 38, -4.6 at 47), from Zaag 03 with seed 1 from note to note, between -12.6 and +15.1.
 - **Likely cause, not proven:** the clipper squashes the sum of sub and crunch. How the crunch sits on the wave of the sub decides which side is pressed more, and that relation moves with the note.
@@ -3397,11 +3398,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 | cold, seed 1 | 6.6 % | 3.6 % | 0.2 % | 5.07 to 5.07 |
 | cold, seed 2 | 9.4 % | 8.7 % | 0.3 % | 4.57 to 4.56 |
 
+- **Method:** the offset is added before the clipper and not taken off behind it, so the output rests off zero (18 to 38 percent of full scale at the larger fixed values). With that taken off, the best fixed offset leaves 4.7 to 15.2 percent, and one per note still reaches zero on all notes (found in the review).
 - **So:** a fixed value cannot do it, one per note could. The loss column is that of the fixed offset. For one per note neither the sound, nor macros, tempo and velocity were looked at. It would be engine work and a new parameter, not started.
 - **Not explained:** why fits of private references end lower with a similar construction.
 
 ## D-623 From a preset the DC gate is off by default, with a warning
-- **Why:** D-621 missed its goal, and the lead session set this for that case.
+- **Why:** D-621 missed its goal (with the open point named there), and the lead session set this for that case.
 - **What:** with `--preset` the live DC is read and reported only. `--dc-gate` turns the limit back on. A cold start keeps the gate. If a start preset and cold constructions run together, the gate is off for all of them.
-- **Warning:** a fit over the limit says the percentage, the note and how many times the limit that is, and with the gate off that the preset must not ship without a decision.
+- **Warning:** a fit over the limit says the percentage, the note and how many times the limit that is, and without the hard gate that the preset must not ship without a decision.
 - **Revert:** `gated` in `cli.py`.

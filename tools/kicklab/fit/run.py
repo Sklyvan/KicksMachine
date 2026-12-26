@@ -314,12 +314,12 @@ def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", 
     dc = report["live_dc"]
     if not dc["inside"]:
         LOG.warning(
-            "live DC is over its limit: %.2f percent at note %d, %.0f times the limit of %.1f percent%s",
+            "live DC is over its limit: %.2f percent at note %d, %.1f times the limit of %.1f percent%s",
             dc["worst_percent"],
             dc["worst_note"],
             dc["worst_percent"] / dc["limit_percent"],
             dc["limit_percent"],
-            "" if dc["gate"] else ". The gate was off: do not ship this preset without a decision on it",
+            "" if dc["gate"] else ". No hard gate was on: do not ship this preset without a decision on it",
         )
     return result.write(
         root / f"fit_{ident}_s{report['seed']}",

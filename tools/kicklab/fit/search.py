@@ -335,7 +335,7 @@ def fit(
 
     def settle(state: _State, rivals: list[_State], first_round: bool = False) -> None:
         if live:
-            beat = min((s.loss + s.attack for s in rivals if not s.over), default=np.inf)
+            beat = min((_rank(s)[1] for s in rivals if not s.over), default=np.inf)
             _settle(search, state, live, budget.repair, beat, first_round)
 
     def listening(state: _State) -> Listening | None:
@@ -348,7 +348,9 @@ def fit(
                 params = [p for p in state.construction.params if not groups or p.group in groups]
                 renders, hears = int(share * budget.warm), None
                 if live and gate == "soft" and not groups:
-                    state.heard = tuple(_spread(len(live([state.values()], None)[0])))
+                    notes = len(live([state.values()], None)[0])
+                    search.renders += notes
+                    state.heard = tuple(_spread(notes))
                     renders, hears = int(SOFT_WARM * renders), listening(state)
                 search.minimise(state, params, "all", sigma, renders, hears)
         else:

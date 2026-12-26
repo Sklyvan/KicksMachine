@@ -341,7 +341,7 @@ def run_fit_reference(args: argparse.Namespace) -> int:
     name = sys.stdin.readline().rstrip("\r\n") if args.reference == ["-"] else " ".join(args.reference)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the temporary folders go away
     # From a preset the gate costs more sound than it is worth, so there it is off unless asked for (D-623).
-    gated = args.dc_gate or not (start or args.no_dc_gate or args.soft_dc_gate)
+    gated = args.dc_gate or not (start is not None or args.no_dc_gate or args.soft_dc_gate)
     gates = (True, False) if args.compare_dc_gate else (gated,)
     folders = []
     try:
