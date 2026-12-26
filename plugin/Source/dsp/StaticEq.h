@@ -1,13 +1,13 @@
 #pragma once
 // StaticEq: RBJ biquad static EQ, up to 8 bands in series (peak, low shelf, high shelf, low cut,
-// high cut). BRIEF 6.1; feature P1-DSP-009, contract docs/contracts/P1-DSP-009.md, DECISIONS D-245.
+// high cut, notch, band-pass). BRIEF 6.1; feature P1-DSP-009, contract docs/contracts/P1-DSP-009.md, DECISIONS D-245.
 // Used by: every style (tone shaping of layers and the master chain).
 //
 // - Coefficients come from rbjCoefs() and are computed on the control side only: in setBand() when an
 //   enabled band's effective (clamped) values change, and in prepare() for the new rate. Never in
 //   process(). coefficientUpdates() counts the computations.
 // - Ranges, clamped: 10 Hz to 0.49 fs, Q 0.1 to 40, gain -36 to +36 dB. A non-finite field keeps that
-//   field's previous value (D-058). Cuts ignore the gain.
+//   field's previous value (D-058). Cuts, notch and band-pass ignore the gain.
 // - A disabled band is skipped (all disabled: the input comes back bit for bit). Enabling a band starts
 //   it from a zero state.
 // - process(): transposed direct form II, coefficients and states in double, and the chain stays in

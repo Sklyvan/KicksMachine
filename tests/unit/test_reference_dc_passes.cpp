@@ -219,7 +219,9 @@ TEST_CASE("reference DC passes: the gate at 2.5e-4 is pinned by a kick that read
           "[p1-eng-008][fast]") {
     // asym_diode_dc at F1 and -0.1 dBTP: between the gate and the 1e-3 rule after the first limiter,
     // so exactly one pass runs and removes the reading (a gate moved toward 1e-3 skips it).
-    const ParamValues& v = fixture("asym_diode_dc");
+    // At Bias 0: the kick the case was made for. The fixture stores 0.7, which sounds since D-646.
+    ParamValues v = fixture("asym_diode_dc");
+    v.set(km::engine::pid::shaper(0, km::engine::pid::ShaperSlot::Bias), 0.0f);
     bool sawBand = false;
     for (const bool playback : {false, true}) {
         INFO("playback gain " << playback);

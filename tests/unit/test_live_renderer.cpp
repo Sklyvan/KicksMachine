@@ -626,11 +626,11 @@ double doubleBellBound(const ParamValues& v, std::uint32_t b) {
     using km::dsp::RbjType;
     constexpr std::array<double, 11> kRates{32000.0,  44100.0,  48000.0,  88200.0,  96000.0,  176400.0,
                                             192000.0, 352800.0, 384000.0, 768000.0, 1536000.0};
-    constexpr std::array<RbjType, 5> kTypes{RbjType::Peak, RbjType::LowCut, RbjType::HighCut, RbjType::LowShelf, RbjType::HighShelf};
+    constexpr std::array<RbjType, 7> kTypes{RbjType::Peak,      RbjType::LowCut, RbjType::HighCut, RbjType::LowShelf,
+                                            RbjType::HighShelf, RbjType::Notch,  RbjType::BandPass};
     const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
-    if (type >= 5) return 1.0; // notch and band-pass are reserved: passed through
     const RbjType t = kTypes[static_cast<std::size_t>(type)];
-    const bool cut = t == RbjType::LowCut || t == RbjType::HighCut;
+    const bool cut = t == RbjType::LowCut || t == RbjType::HighCut || t == RbjType::Notch || t == RbjType::BandPass;
     const double q = std::clamp(static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Q))), 0.1, 40.0);
     const double gain = cut ? 0.0 : std::clamp(static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Gain))), -36.0, 36.0);
     const double hz = static_cast<double>(v.get(pid::bell(b, pid::BellSlot::Freq)));
@@ -659,7 +659,7 @@ TEST_CASE("the stored bell bound is never below the double bound", "[p4-eng-001]
         for (std::uint32_t b = 0; b < pid::kNumEqBells; ++b) {
             v.set(pid::bell(b, pid::BellSlot::Enabled), 1.0f);
             v.set(pid::bell(b, pid::BellSlot::Route), static_cast<float>(b % 2 == 0 ? Route::Tail : Route::Bus));
-            v.set(pid::bell(b, pid::BellSlot::Type), static_cast<float>(rng() % 5u));
+            v.set(pid::bell(b, pid::BellSlot::Type), static_cast<float>(rng() % 7u));
             for (const auto s : {pid::BellSlot::Freq, pid::BellSlot::Gain, pid::BellSlot::Q}) v.set(pid::bell(b, s), draw(pid::bell(b, s)));
         }
         const ParamValues q = v.quantised();

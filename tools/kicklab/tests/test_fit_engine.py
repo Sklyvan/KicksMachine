@@ -129,6 +129,8 @@ def test_live_dc_reads_the_same_as_in_the_engines_own_tests(name: str, note: int
     """The figures of ``kLeftOut`` in tests/unit/test_level_lanes.cpp."""
     preset = REPO_ROOT / "tests" / "fixtures" / "presets" / f"{name}.json"
     values = json.loads(preset.read_text(encoding="utf-8"))["params"]
+    if name == "asym_diode_dc":  # its figure is from before Bias sounded (D-646): the same kick as then
+        values["shpA.bias"] = 0.0
     with engine.Engine(note=60) as eng:
         assert eng.live_dc(values, (note,))[0] * engine.DC_LIMIT == pytest.approx(dc, rel=0.01)
         assert len(eng.live_dc(values)) == len(engine.PLAY_NOTES)

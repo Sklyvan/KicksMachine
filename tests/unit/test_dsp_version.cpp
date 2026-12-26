@@ -321,8 +321,7 @@ std::string allBlocksPreset(std::size_t variant = 0) {
                            str("flanger.polarity", "negative"), str("resonator.scale", "chromatic")});
     static const char* const kScaleOf[kKicks] = {nullptr, nullptr, "major", "minor", "harmonicMinor", "pentatonic", nullptr};
     if (variant < kKicks && kScaleOf[variant]) p.push_back(str("resonator.scale", kScaleOf[variant]));
-    // The twenty EQ bells, every bell type the graph runs (notch and bandPass are reserved, see the
-    // coverage case below), spread over every route.
+    // The twenty EQ bells, every bell type, spread over every route.
     static const char* const kRoutes[] = {"tok", "tick", "punch", "tail", "rumble", "noise", "bus"};
     struct Type {
         const char* name;
@@ -332,12 +331,14 @@ std::string allBlocksPreset(std::size_t variant = 0) {
                                   {"lowCut", 28.0, 0.0, 0.707},
                                   {"highCut", 15000.0, 0.0, 0.707},
                                   {"lowShelf", 110.0, 3.0, 0.707},
-                                  {"highShelf", 5000.0, -3.0, 0.707}};
+                                  {"highShelf", 5000.0, -3.0, 0.707},
+                                  {"notch", 400.0, 0.0, 2.0},
+                                  {"bandPass", 150.0, 0.0, 0.3}};
     for (int i = 0; i < 20; ++i) {
         char key[8];
         std::snprintf(key, sizeof key, "eq%02d", i + 1);
         const std::string k = key;
-        const Type& t = kTypes[i % 5];
+        const Type& t = kTypes[i % 7];
         p.insert(p.end(), {flag(k + ".enabled", true), str(k + ".type", t.name), str(k + ".route", kRoutes[(i + i / 7) % 7]),
                            num(k + ".position", 4), num(k + ".freq", t.freq * (1.0 + 0.01 * i)), num(k + ".gain", t.gain),
                            num(k + ".q", t.q)});
@@ -834,19 +835,6 @@ TEST_CASE("the all-blocks kick of the DSP fingerprint runs every block", "[p1-en
         }
     }
     CHECK(blocks >= 37); // 6 sources, retrigger, 4 shapers, 20 bells, 7 effects, bus clipper (at least)
-    // Bell types the graph does not run yet: an enabled one is a bell that is off. When this fails the
-    // type has landed: add it to kTypes in allBlocksPreset().
-    const auto eq01 = [&](pid::BellSlot slot) { return pid::bell(0, slot); };
-    ParamValues off = k.effective;
-    off.set(eq01(pid::BellSlot::Enabled), 0.0f);
-    const auto without = renderLive(off, 48000.0);
-    for (const float type : {5.0f, 6.0f}) { // notch, bandPass
-        INFO("bell type " << type);
-        ParamValues reserved = k.effective;
-        reserved.set(eq01(pid::BellSlot::Type), type);
-        reserved.set(eq01(pid::BellSlot::Gain), 9.0f);
-        CHECK(renderLive(reserved, 48000.0) == without);
-    }
 }
 
 // Review F1: a block switch moving the render does not show that every value of a choice moves it.
@@ -903,7 +891,7 @@ TEST_CASE("the fingerprint cases render every shaper type and waveform and quali
     // Every choice value of every rendered block is selected by at least one kick variant, except the
     // reserved values the voice does not render yet (asserted equal to their fallback below). Choice
     // lists are told apart by their values, so a list shared by many parameters (routes) counts once.
-    const std::set<std::string> reserved{"wavetable", "slice", "notch", "bandPass"};
+    const std::set<std::string> reserved{"wavetable", "slice"};
     std::map<std::vector<std::string>, std::pair<std::string, std::set<long>>> used;
     for (std::size_t i = 0; i < reg.size(); ++i) {
         const ParamSpec& spec = reg[i];
@@ -990,32 +978,25 @@ TEST_CASE("the fingerprint cases render every shaper type and waveform and quali
         CHECK(maxDiff(renderLive(off, kRate, RenderQuality::LiveHq), renderLive(lin, kRate, RenderQuality::LiveHq)) > kNonlinear);
     }
 
-    // Character and bias are not read by the graph yet (LayerGraph.cpp reads type, drive, passes,
-    // mix and output gain), so every shaper runs its default parameters: the diode at asymmetry 0.5,
-    // the waveshaper's tanh curve, the inflator at curve 0 and full effect, the wavefolder at softness
-    // 0.5, the bitcrusher at 8 bits. The kick variants already hold Character 0.25 and Bias 0.2, away
-    // from the defaults, so a landing moves the fingerprint itself; this check runs every shaper type
-    // (the three kShaperSets variants) at a third value and names the slot. When it fails they have
-    // landed: add mutants of the parameter mapping (docs/DSP_VERSION.md).
+    // Character reaches the diode, the inflator and the wavefolder (D-645) and no other type; Bias reaches
+    // every type (D-646). The kick variants hold Character 0.25 and Bias 0.2, away from the defaults, so a
+    // change of either mapping moves the fingerprint itself. This check runs every shaper type (the three
+    // kShaperSets variants) at a third value and names the slot: when it fails for a type that does not read
+    // Character, that one has landed: add mutants of the parameter mapping (docs/DSP_VERSION.md).
+    const std::set<std::string> readsCharacter{"diode", "inflator", "wavefolder"};
     for (std::size_t k = 0; k < kShaperSets.size(); ++k) {
-        INFO("kick variant " << kKickNames[k] << ", shaper types " << kShaperSets[k][0] << ", " << kShaperSets[k][1] << ", "
-                             << kShaperSets[k][2] << ", " << kShaperSets[k][3]);
         const ParamValues& base = all[k].effective;
-        ParamValues shape = base, bias = base;
-        for (const char* g : kGroups) {
-            const std::size_t s = paramIndex(std::string(g) + ".shape"), b = paramIndex(std::string(g) + ".bias");
+        for (std::size_t n = 0; n < std::size(kGroups); ++n) {
+            const std::string g = kGroups[n], type = kShaperSets[k][n];
+            const std::size_t s = paramIndex(g + ".shape"), b = paramIndex(g + ".bias");
             REQUIRE(base.at(s) == 0.25f); // the preset value, away from the 0.5 default
             REQUIRE(std::abs(base.at(b) - 0.2f) < 1e-6f);
+            ParamValues shape = base, bias = base;
             shape.setAt(s, 0.95f);
             bias.setAt(b, -0.7f);
-        }
-        {
-            INFO("Character 0.95 on every group");
-            CHECK(renderLive(shape, kRate) == live[k]);
-        }
-        {
-            INFO("Bias -0.7 on every group");
-            CHECK(renderLive(bias, kRate) == live[k]);
+            INFO("kick variant " << kKickNames[k] << ", " << g << " (" << type << ")");
+            CHECK((renderLive(shape, kRate) == live[k]) == (readsCharacter.count(type) == 0));
+            CHECK_FALSE(renderLive(bias, kRate) == live[k]);
         }
     }
 }

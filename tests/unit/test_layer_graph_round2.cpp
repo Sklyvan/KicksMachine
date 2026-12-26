@@ -102,12 +102,12 @@ TEST_CASE("every block's bound holds for any input: impulse response L1, swept s
         double seconds;
     };
     std::vector<Case> cases;
-    const char* bellNames[5] = {"peak", "low cut", "high cut", "low shelf", "high shelf"};
-    for (int type = 0; type < 5; ++type)
+    const char* bellNames[7] = {"peak", "low cut", "high cut", "low shelf", "high shelf", "notch", "band-pass"};
+    for (int type = 0; type < 7; ++type)
         for (float hz : {20.0f, 1000.0f, 18000.0f})
             for (float q : {0.1f, 0.707f, 4.0f, 40.0f})
                 for (float gain : {-30.0f, 12.0f, 30.0f}) {
-                    if ((type == 1 || type == 2) && gain != 12.0f) continue; // cuts have no gain
+                    if ((type == 1 || type == 2 || type >= 5) && gain != 12.0f) continue; // these have no gain
                     cases.push_back({std::string("bell ") + bellNames[type] + " " + std::to_string(hz) + " Hz Q " + std::to_string(q) +
                                          " gain " + std::to_string(gain),
                                      [=](ParamValues& v) { bellOn(v, type, hz, gain, q); }, hz < 100.0f && q > 1.0f ? 3.0 : 0.5});

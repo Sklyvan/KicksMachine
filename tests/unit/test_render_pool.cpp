@@ -884,6 +884,20 @@ IdleWindow measureControl() {
   return window;
 }
 
+/// The added cost per wake with the sleeper beside the pool, in the same two
+/// seconds: what the machine does meanwhile reaches both. Reported only.
+struct IdleBeside {
+  double addedUs = 0.0, addedPercent = 0.0;
+};
+IdleBeside measureBeside(int instances) {
+  IdleWindow control;
+  std::thread sleeper([&control] { control = measureControl(); });
+  const IdlePool pool = measureIdle(instances);
+  sleeper.join();
+  return {pool.leader.wakeUs() - control.wakeUs(),
+          (pool.leader.share() - control.share()) * 100.0};
+}
+
 } // namespace
 
 // ---- row 1: one render
@@ -2308,6 +2322,16 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             << twenty.processShare * 100.0 << " percent none"
             << "\nKM_READING pool_idle_attempts " << attempts
             << " attempts max " << kAttempts << std::endl;
+  if (plainBuild()) { // not judged: whether this scatters less is to be seen in CI
+    for (int i = 1; i <= 3; ++i) {
+      const IdleBeside single = measureBeside(1), all = measureBeside(20);
+      std::cout << "KM_READING pool_idle_beside_1_" << i << " " << single.addedUs
+                << " us none" << "\nKM_READING pool_idle_beside_20_" << i << " "
+                << all.addedUs << " us none"
+                << "\nKM_READING pool_idle_beside_percent_" << i << " "
+                << all.addedPercent << " percent none" << std::endl;
+    }
+  }
   REQUIRE(one.calls >= 40u);
   REQUIRE(twenty.calls >= 40u);
   const auto alike = [](std::uint64_t a, std::uint64_t b) {

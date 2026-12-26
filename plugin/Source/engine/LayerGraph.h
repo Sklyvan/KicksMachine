@@ -92,6 +92,9 @@ enum GraphIssue : std::uint32_t {
     kIssueChainTooLong = 1u << 0,        ///< a route had more than kMaxChainBlocks enabled blocks; the last were dropped
     kIssueLayoutRejected = 1u << 1,      ///< a run of shaper groups failed the layout rule; the last groups of it are inactive
     kIssueReservedBlock = 1u << 2,       ///< an enabled reserved block is passed through
+    /// A bias would make a clipper clip that does not without it, and the layout rule would not take that one
+    /// more shaper (D-646): the whole kick plays as at Bias 0. Every block keeps its place.
+    kIssueBiasRejected = 1u << 3,
 };
 
 /// Bit set in GraphDesc::warnings: notes on how a render runs the chain. Unlike an issue, a warning
@@ -101,6 +104,8 @@ enum GraphWarning : std::uint32_t {
     /// A segment's shaper argument is above 16, where D-019 asks for 16x. 16x is offline only
     /// (BRIEF 6.2): a Live render runs the segment at IIR 8x and its aliasing may exceed the Live
     /// gate (D-254 round 2). Reference renders are unaffected.
+    /// Judged with Bias too, also when the Bias is refused (kIssueBiasRejected): then it can be set although the
+    /// kick that plays, the one without Bias, stays under 16.
     kWarnLiveQualityReduced = 1u << 0,
     /// An enabled disperser asks for more than dsp::AllpassDisperser::kMaxLiveStages (32) stages: a
     /// live render (Eco, Live, LiveHq) runs 32, a Reference render all of them (BRIEF 6.1, D-415).
