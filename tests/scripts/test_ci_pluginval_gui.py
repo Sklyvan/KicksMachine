@@ -26,9 +26,17 @@ ARGUMENTS = [
     "--validate-in-process",
     "--timeout-ms",
     "600000",
+    "--random-seed",
+    "1",
+    "--sample-rates",
+    "44100,48000,96000,192000",
+    "--block-sizes",
+    "32,64,128,256,512,1024,2048",
     "--validate",
     BUNDLE,
 ]
+# What pluginval 1.0.4 does on a path that holds no plugin.
+REFUSAL = 'echo "!!! Test 1 failed: FAILURE"; echo "*** FAILED"; exit 1'
 
 
 def build_job(workflow: str) -> dict:
@@ -49,12 +57,20 @@ def script(path: Path, body: str) -> None:
 
 
 def run_step(
-    tmp_path: Path, workflow: str, system: str, pluginval: str
+    tmp_path: Path, workflow: str, system: str, pluginval: str, control: str = REFUSAL
 ) -> subprocess.CompletedProcess[str]:
-    """The step of ``workflow`` as the runner runs it; ``pluginval`` is the stand-in's body."""
+    """The step of ``workflow`` as the runner runs it.
+
+    ``pluginval`` is the stand-in's body for the real bundle, ``control`` for any other path.
+    """
     for tool in ("curl", "7z", "unzip"):
         script(tmp_path / "bin" / tool, "exit 0")
-    script(tmp_path / BINARIES[system], pluginval)
+    body = f"""for last; do :; done
+if [ "$last" != '{BUNDLE}' ]; then
+{control}
+fi
+{pluginval}"""
+    script(tmp_path / BINARIES[system], body)
     text = the_step(workflow)["run"]
     text = text.replace("${{ runner.os }}", system)
     text = text.replace("${{ steps.vst3.outputs.path }}", BUNDLE)
@@ -134,6 +150,54 @@ def test_a_failure_is_not_retried(tmp_path: Path, workflow: str, system: str) ->
     done = run_step(tmp_path, workflow, system, body)
     assert done.returncode != 0
     assert (tmp_path / "calls").read_text(encoding="utf-8") == "run\n"
+
+
+# P5-PLG-003 row 10: the same binary and options must refuse a path without a plugin.
+@posix
+@both
+@systems
+def test_the_control_runs_with_the_same_options_on_a_path_without_a_plugin(
+    tmp_path: Path, workflow: str, system: str
+) -> None:
+    control = f'printf "%s\\n" "$@" > control-args; {REFUSAL}'
+    done = run_step(tmp_path, workflow, system, 'echo "SUCCESS"', control)
+    assert done.returncode == 0, done.stderr
+    args = (tmp_path / "control-args").read_text(encoding="utf-8").splitlines()
+    assert args[:-1] == ARGUMENTS[:-1]
+    assert not (tmp_path / args[-1]).exists()
+    if workflow == "ci.yml":
+        log = (tmp_path / "plugin-checks" / "pluginval.log").read_text(encoding="utf-8")
+        assert log == "SUCCESS\n"
+
+
+@posix
+@both
+@systems
+@pytest.mark.parametrize(
+    ("pluginval", "control"),
+    [
+        ("exit 0", "echo SUCCESS; exit 0"),
+        ("exit 0", 'echo "*** FAILED"; exit 0'),
+        ("exit 0", "exit 1"),
+        ("exit 0", "echo Segmentation fault >&2; exit 139"),
+        ('rm "$0"', REFUSAL),  # gone before the control: 127
+        ('chmod -x "$0"', REFUSAL),  # does not start: 126
+    ],
+    ids=[
+        "accepts",
+        "accepts-with-text",
+        "silent",
+        "crash",
+        "missing",
+        "not-executable",
+    ],
+)
+def test_the_step_fails_unless_the_control_is_refused(
+    tmp_path: Path, workflow: str, system: str, pluginval: str, control: str
+) -> None:
+    done = run_step(tmp_path, workflow, system, pluginval, control)
+    assert done.returncode != 0, done.stdout
+    assert "did not refuse" in done.stderr
 
 
 # P5-PLG-010: the log is in the job summary, whatever the result. 149 lines on both systems so far.

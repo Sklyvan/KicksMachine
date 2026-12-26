@@ -3401,7 +3401,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
 - **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
-- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it.
+- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it. Planted once each: 40 ms in the constructor, in the restore and in prepareToPlay fail all 20 cases.
 - **Open:** no pre-warm exists yet (P4-CCH-010). The test shows the background render of today; the second acceptance sentence is judged again with the pre-warm.
 - **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on.
 - **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Not measured: Windows, macOS, the reference machine; there the test only judges.
@@ -3414,6 +3414,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Known:** JUCE's parameter tree has a 10 Hz timer of its own. It starts no thread without a message loop, and the sound does not need it.
 - **Revert:** move the function back.
 
-## D-629 pluginval: the acceptance is met, D-489 is not (P5-PLG-010)
-- **Found:** the CI step has no fixed seed, stops at 96 kHz and uses blocks of 64 to 1024, and nothing proves that the gate can fail. Evidence and the list are in `docs/contracts/P5-PLG-010.md`.
-- **Decision:** nothing is changed in the workflows here. With all options of D-489 pluginval passes on Linux in 14 s, so adding them is expected to be cheap; that is for the ci-release-engineer.
+## D-629 pluginval runs with the settings of D-489 (P5-PLG-010)
+- **Found:** the CI step had no fixed seed, stopped at 96 kHz and used blocks of 64 to 1024, and nothing proved that the gate can fail.
+- **Decision** (lead session): `ci.yml` and `release.yml` pass seed 1, 44.1 to 192 kHz and blocks of 32 to 2048. A second run on a path without a plugin has to be refused, with pluginval's own FAILURE line, or the step fails. Strictness 10 and all time limits stay.
+- **Price:** a fixed seed fuzzes the same values in every run. A failure can be repeated, but new values are no longer tried.
+- **Not shown:** Windows and macOS, until the first run there.
+- **Revert:** take the options out of both workflows and out of `ARGUMENTS` in `test_ci_pluginval_gui.py`.
