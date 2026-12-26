@@ -203,7 +203,10 @@ private:
 
 /// The filter of HighRateDcBlocker with one number of state, for the shapers that need one only with a
 /// bias (D-646): y = x - s, s += (1 - r) y. `share` is 1 - r, the same for every pass of a group.
+/// On an input of exactly 0 a state under kSilent becomes 0, so the layer sleeps about half a second after its
+/// signal; the last step is under -200 dBFS. Without this the state stops at the smallest normal numbers.
 struct BiasDcBlocker {
+    static constexpr double kSilent = 1e-10;
     double s = 0.0;
     static double shareFor(double sampleRate) noexcept { return -std::expm1(-2.0 * std::numbers::pi * 7.0 / sampleRate); }
     void process(float* data, std::size_t n, double share) noexcept KM_REALTIME {
@@ -211,6 +214,7 @@ struct BiasDcBlocker {
         for (std::size_t i = 0; i < n; ++i) {
             const double y = data[i] - state;
             state += share * y;
+            if (data[i] == 0.0f && std::abs(state) < kSilent) [[unlikely]] state = 0.0; // per sample: any block size
             data[i] = static_cast<float>(y);
         }
         s = state;
@@ -469,15 +473,12 @@ public:
     }
     void processBiased(float* data, std::size_t n, double bias, BiasDcBlocker& dc, double share) noexcept KM_REALTIME {
         const ScopedNoDenormals noDenormals;
-        const double d = effectiveDrive<Fn>(drive_), rest = fn_.f(bias);
-        const auto run = [&](auto&& tick) {
-            for (std::size_t i = 0; i < n; ++i)
-                data[i] = static_cast<float>((tick(static_cast<double>(data[i]) * d + bias) - rest) * gain_);
-        };
+        assert(!gliding_); // the bias closes with the drive (D-646): a gliding drive would need a gliding bias
+        const AtBias around{bias, fn_.f(bias)};
         switch (order_) {
-        case AdaaOrder::None: run([this](double x) { return fn_.f(x); }); break;
-        case AdaaOrder::First: run([this](double x) { return adaa1_.tick(x); }); break;
-        case AdaaOrder::Second: run([this](double x) { return adaa2_.tick(x); }); break;
+        case AdaaOrder::None: processNaiveWith(fn_, data, n, drive_, gain_, around); break;
+        case AdaaOrder::First: adaa1_.process(data, n, drive_, gain_, around); break;
+        case AdaaOrder::Second: adaa2_.process(data, n, drive_, gain_, around); break;
         }
         if constexpr (kAsymmetric) dc_.process(data, n);
         else dc.process(data, n, share);

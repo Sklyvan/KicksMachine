@@ -169,10 +169,8 @@ struct Walk {
     double level = 1.0, composite = 1.0;
     bool hq = false, over16 = false, overDrive3dB = false, nonFinite = false;
     int outside = 0, unpairable = 0, corners = 0;
+    std::uint32_t outsideGroups = 0; ///< bit g: group g leaves its shape's linear range (walkSegment)
     double maxArg = 0.0;
-    /// Share of `level` the layout rule judges the next shaper of the segment at. Below 1 behind a biased one
-    /// (D-646): the rule leaves the bias out, so turning it up drops no group; the pairs are measured.
-    double layoutShare = 1.0;
 };
 
 void noteArgument(double arg, double& maxArg) noexcept {
@@ -182,21 +180,12 @@ void noteArgument(double arg, double& maxArg) noexcept {
 template <typename S>
 void walkShaper(const S& s, Walk& w, bool countIt, double bias = 0.0) noexcept {
     constexpr double kMax = std::numeric_limits<double>::max();
-    if (bias != 0.0) {
-        // The bias shifts the argument: every rule is judged at an input peak that much higher.
-        const double shift = s.biasAtInput(bias), lv = std::max(1.0, w.level * w.layoutShare);
-        const double peak = s.biasedOutputPeak(w.level, bias), plain = s.outputPeak(w.level), maxArg = w.maxArg;
-        const double composite = w.composite * s.compositeGain(lv + shift) * std::abs(static_cast<double>(s.outputGain()));
+    if (bias != 0.0) { // The bias shifts the argument: every rule is judged at an input peak that much higher.
+        const double shift = s.biasAtInput(bias), peak = s.biasedOutputPeak(w.level, bias);
         w.level += shift;
         w.composite += shift;
         walkShaper(s, w, countIt);
-        if (countIt) { // the layout rule's argument leaves the bias out: turning it up must not drop a group
-            w.maxArg = maxArg;
-            noteArgument(lv * s.compositeGain(lv + shift), w.maxArg);
-        }
         w.level = peak;
-        w.layoutShare = peak > 0.0 ? plain / peak : 1.0;
-        w.composite = composite;
         return;
     }
     if (countIt) {
@@ -204,7 +193,7 @@ void walkShaper(const S& s, Walk& w, bool countIt, double bias = 0.0) noexcept {
         const double arg = w.level * drive;
         if (!(arg <= kMax)) w.nonFinite = true;
         if (!(arg <= dsp::kSixteenXAboveDrive)) w.over16 = true;
-        const double held = w.level * w.layoutShare, lv = held < 1.0 ? 1.0 : held;
+        const double lv = w.level < 1.0 ? 1.0 : w.level;
         const double weighted = lv * s.compositeGain(lv);
         if (!(weighted <= kMax)) w.nonFinite = true;
         noteArgument(weighted, w.maxArg);
@@ -224,7 +213,6 @@ void walkShaper(const S& s, Walk& w, bool countIt, double bias = 0.0) noexcept {
     if (dsp::liveQualityForGain(w.level * g, s.liveHqSwitchLevel()) == RenderQuality::LiveHq) w.hq = true;
     if (dsp::liveQualityForGain(w.composite * gc, dsp::kLiveHqGainThreshold) == RenderQuality::LiveHq) w.hq = true;
     w.level = s.outputPeak(w.level);
-    w.layoutShare = 1.0;
     w.composite *= gc * std::abs(static_cast<double>(s.outputGain()));
 }
 
@@ -402,7 +390,7 @@ double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
 /// Walks one segment of a chain from `inputLevel`. `stageFor(g, I)` is not needed: the walk builds
 /// a stage of the group's type with the group's drive (control side and note-on, no allocation).
 Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t first, std::size_t last,
-                 double inputLevel) noexcept {
+                 double inputLevel, bool withBias) noexcept {
     Walk w;
     w.level = w.composite = std::abs(inputLevel);
     for (std::size_t i = first; i <= last; ++i) {
@@ -420,16 +408,16 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
         const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
         const double out = static_cast<double>(dbToGain(highestLevelDb(v, pid::shaper(g, pid::ShaperSlot::OutGain))));
-        const double in = w.level, bias = static_cast<double>(groupBias(v, g));
+        const double in = w.level, bias = withBias ? static_cast<double>(groupBias(v, g)) : 0.0;
         withShaperType(static_cast<std::size_t>(v.getInt(pid::shaper(g, pid::ShaperSlot::Type))), [&](auto I) {
             StageOf<decltype(I)::value> s;
             s.setDrive(drive);
             setCharacter(s, v, g);
             // Every reprocess pass is a shaper in series (D-254): each counts in the layout rule.
+            const int outside = w.outside;
             for (int p = 0; p < passes; ++p) walkShaper(s, w, true, bias);
+            if (w.outside != outside) w.outsideGroups |= 1u << g;
         });
-        if (w.layoutShare != 1.0 && w.level > 0.0) // only the wet part is judged lower
-            w.layoutShare = (mix * w.level * w.layoutShare + (1.0 - mix) * in) / (mix * w.level + (1.0 - mix) * in);
         w.level = out * (mix * w.level + (1.0 - mix) * in);
         w.composite *= out;
     }
@@ -446,15 +434,22 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
 /// through every block (gain groups, bells, effects, the output bound of each segment). With
 /// `issues`, applies the layout rule to each segment at the level that reaches it: a rejected
 /// segment loses the last pass of its last running group, then the group (kIssueLayoutRejected).
+/// The rule leaves every Bias out (D-646), here and in the level it hands on, so turning Bias up drops no group
+/// that does anything without it. A clipper that starts to clip only because of a bias is the exception: if the
+/// rule would not take it as one more shaper, it is switched off, which is the chain as it was without the bias.
+/// For that the levels with bias go along in `biased` (in and out, `issues` only). Without `issues` the walk is
+/// the one of the sound, bias included.
 /// `segWalk` receives each segment's walk from its judged input level (at least 1). Returns the
 /// chain's output bound.
 double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, double inLevel, std::uint32_t* issues,
+                 double* biased,
                  std::array<Walk, kMaxSegments>* segWalk, std::uint32_t* warnings = nullptr) noexcept {
-    double level = std::abs(inLevel);
+    double level = std::abs(inLevel), levelBiased = biased ? *biased : 0.0;
     std::size_t seg = 0, i = 0;
     while (i < count) {
         if (!runShaper(v, blocks[i])) {
             level *= std::abs(static_cast<double>(blocks[i].bound));
+            levelBiased *= std::abs(static_cast<double>(blocks[i].bound));
             ++i;
             continue;
         }
@@ -464,7 +459,7 @@ double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, do
             ++k;
         }
         const double judged = std::max(1.0, level);
-        const Walk w = walkSegment(v, blocks, i, last, judged);
+        const Walk w = walkSegment(v, blocks, i, last, judged, issues == nullptr);
         if (issues && !dsp::groupLayoutSupported(w.maxArg, w.outside, w.nonFinite, w.unpairable).supported()) {
             GraphBlock& L = blocks[last];
             if (L.passes > 1) --L.passes;
@@ -472,12 +467,25 @@ double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, do
             *issues |= kIssueLayoutRejected;
             continue; // walk the shortened segment again
         }
+        if (issues && biased) {
+            const Walk b = walkSegment(v, blocks, i, last, std::max(1.0, levelBiased), true);
+            const std::uint32_t woken = b.outsideGroups & ~w.outsideGroups;
+            if (woken != 0u && !dsp::groupLayoutSupported(w.maxArg, b.outside, b.nonFinite, b.unpairable).supported()) {
+                std::size_t at = last;
+                while (!runShaper(v, blocks[at]) || (woken >> blocks[at].index & 1u) == 0u) --at;
+                blocks[at].active = false;
+                *issues |= kIssueLayoutRejected;
+                continue;
+            }
+            levelBiased = b.level;
+        }
         if (warnings && w.over16) *warnings |= kWarnLiveQualityReduced;
         if (segWalk && seg < kMaxSegments) (*segWalk)[seg] = w;
         ++seg;
         level = w.level;
         i = last + 1;
     }
+    if (biased) *biased = levelBiased;
     return level;
 }
 
@@ -559,11 +567,18 @@ GraphDesc describeWith(const ParamValues& v, BellBoundCache* cache) noexcept KM_
     // Layout rule (D-233, D-254) at the level that reaches each segment: layers from their source
     // gains, the bus from the summed output bounds of the layer chains.
     const auto src = sourceLevels(v);
-    double busIn = 0.0;
+    double busIn = 0.0, busInBiased = 0.0;
+    bool anyBias = false;
+    for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) anyBias = anyBias || groupBias(v, g) != 0.0f;
     for (std::size_t r = 0; r < kNumRoutes; ++r) {
-        const double in = r == static_cast<std::size_t>(Route::Bus) ? busIn : src[r];
-        const double out = walkRoute(v, d.blocks[r].data(), d.count[r], in, &d.issues, nullptr, &d.warnings);
-        if (r < kNumSources && v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled))) busIn += out;
+        const bool bus = r == static_cast<std::size_t>(Route::Bus);
+        const double in = bus ? busIn : src[r];
+        double biased = bus ? busInBiased : in;
+        const double out = walkRoute(v, d.blocks[r].data(), d.count[r], in, &d.issues, anyBias ? &biased : nullptr, nullptr, &d.warnings);
+        if (r < kNumSources && v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled))) {
+            busIn += out;
+            busInBiased += biased;
+        }
     }
     return d;
 }
@@ -853,7 +868,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
         for (std::size_t r = 0; r < kNumRoutes; ++r) {
             if (r < kNumSources) P.layerOn[r] = v.getBool(pid::layer(static_cast<pid::Layer>(r), pid::LayerSlot::Enabled));
             const double in = r == static_cast<std::size_t>(Route::Bus) ? busIn : src[r];
-            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, &segWalk[r]);
+            const double out = walkRoute(v, desc_.blocks[r].data(), desc_.count[r], in, nullptr, nullptr, &segWalk[r]);
             if (r < kNumSources && P.layerOn[r]) busIn += out;
             if (r == static_cast<std::size_t>(Route::Bus)) P.outBound = out;
         }

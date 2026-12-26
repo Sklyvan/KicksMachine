@@ -452,6 +452,18 @@ inline bool adaaIllConditioned(double a, double b) noexcept {
     return !(std::abs(a - b) > kAdaaRelEps * std::max(1.0, std::max(std::abs(a), std::abs(b))));
 }
 
+/// What the block kernels do around the shape: nothing, or work at a bias (D-646): the argument is
+/// x drive + bias, and the resting value f(bias) comes off the output, so a resting input gives exactly 0.
+struct NoBias {
+    static double in(double x) noexcept { return x; }
+    static double out(double y) noexcept { return y; }
+};
+struct AtBias {
+    double bias, rest;
+    double in(double x) const noexcept { return x + bias; }
+    double out(double y) const noexcept { return y - rest; }
+};
+
 template <typename Fn>
 class Adaa1 {
 public:
@@ -498,11 +510,12 @@ public:
     /// path that processes blocks (Adaa1, Adaa2, processNaiveWith and ShaperStage, which forwards
     /// the nominal drive) applies the same effective drive. tick() takes the already-driven input
     /// and maps nothing.
-    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
+    template <typename Around = NoBias>
+    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f, Around around = {}) noexcept KM_REALTIME {
         const float g = drive_(drive);
         const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
         for (std::size_t i = 0; i < n; ++i) {
-            data[i] = static_cast<float>(tick(static_cast<double>(data[i]) * g) * outGain);
+            data[i] = static_cast<float>(around.out(tick(around.in(static_cast<double>(data[i]) * g))) * outGain);
         }
     }
 
@@ -601,12 +614,13 @@ public:
     /// only inputs, so they are known in advance), with no dependency between samples, so the
     /// evaluations overlap in the CPU; the second runs the recursion. With the near region (D-120)
     /// the first pass also computes the output of every near sample, which reads only inputs.
-    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
+    template <typename Around = NoBias>
+    void process(float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f, Around around = {}) noexcept KM_REALTIME {
         const float g = drive_(drive);
         const ScopedNoDenormals noDenormals; // D-154: every block process() holds the guard
         if constexpr (kMayNear) {
             if (near_) {
-                processNear(data, n, g, outGain);
+                processNear(data, n, g, outGain, around);
                 return;
             }
         }
@@ -616,7 +630,7 @@ public:
             const std::size_t m = std::min(kChunk, n - i0);
             double p1 = x1_, p2 = x2_;
             for (std::size_t j = 0; j < m; ++j) {
-                const double x = static_cast<double>(data[i0 + j]) * g;
+                const double x = around.in(static_cast<double>(data[i0 + j]) * g);
                 xs[j] = x;
                 flat[j] = isFlat(x, p1, p2);
                 if (!flat[j]) F2s[j] = fn_.F2(x);
@@ -625,7 +639,7 @@ public:
             }
             for (std::size_t j = 0; j < m; ++j) {
                 const double y = flat[j] ? flatTick(xs[j]) : regularTick(xs[j], F2s[j]);
-                data[i0 + j] = static_cast<float>(y * outGain);
+                data[i0 + j] = static_cast<float>(around.out(y) * outGain);
             }
         }
     }
@@ -665,14 +679,15 @@ private:
     /// process() with the near region on: pass 1 classifies every sample and evaluates either its
     /// near output or its F2 (both read only inputs, no dependency between samples); pass 2 runs the
     /// recursion for the others. In the near region the choice is predictable over long stretches.
-    void processNear(float* data, std::size_t n, float g, float outGain) noexcept KM_REALTIME {
+    template <typename Around>
+    void processNear(float* data, std::size_t n, float g, float outGain, Around around) noexcept KM_REALTIME {
         double xs[kChunk], vs[kChunk];
         bool nr[kChunk];
         for (std::size_t i0 = 0; i0 < n; i0 += kChunk) {
             const std::size_t m = std::min(kChunk, n - i0);
             double p1 = x1_, p2 = x2_;
             for (std::size_t j = 0; j < m; ++j) {
-                const double x = static_cast<double>(data[i0 + j]) * g;
+                const double x = around.in(static_cast<double>(data[i0 + j]) * g);
                 xs[j] = x;
                 nr[j] = isNear(x, p1, p2);
                 vs[j] = nr[j] ? nearValue(x, p1, p2) : fn_.F2(x);
@@ -681,7 +696,7 @@ private:
             }
             for (std::size_t j = 0; j < m; ++j) {
                 const double y = nr[j] ? nearCommit(xs[j], vs[j]) : regularTick(xs[j], vs[j]);
-                data[i0 + j] = static_cast<float>(y * outGain);
+                data[i0 + j] = static_cast<float>(around.out(y) * outGain);
             }
         }
     }
@@ -743,11 +758,12 @@ private:
 /// Naive (non anti-aliased) shaper, used as a reference in tests and inside oversampled feedback paths.
 /// `drive` is the nominal drive, mapped like Adaa1::process (D-019; stateless, so a folding shaper
 /// above +12 dB pays the mapping once per call).
-template <typename Fn>
-inline void processNaiveWith(const Fn& fn, float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f) noexcept KM_REALTIME {
+template <typename Fn, typename Around = NoBias>
+inline void processNaiveWith(const Fn& fn, float* data, std::size_t n, float drive = 1.0f, float outGain = 1.0f,
+                             Around around = {}) noexcept KM_REALTIME {
     const auto g = static_cast<float>(effectiveDrive<Fn>(drive));
     for (std::size_t i = 0; i < n; ++i) {
-        data[i] = static_cast<float>(fn.f(static_cast<double>(data[i]) * g) * outGain);
+        data[i] = static_cast<float>(around.out(fn.f(around.in(static_cast<double>(data[i]) * g))) * outGain);
     }
 }
 

@@ -3077,7 +3077,8 @@ BENCHMARK(BM_DescribeGraphFull)->ArgsProduct({{0, 1, 2, 3}, {0, 1}})->Unit(bench
 /// requested patch, four groups (tanh and diode at +24 dB) with five passes each, which the rule cuts
 /// to one pass per group. Variant 1: the heaviest legal patch found, four groups (diode, tanh,
 /// overdrive, hard clip) at +30 dB on tok, punch, tail and the bus, so every segment runs the top
-/// Live tier, IIR 8x (16x is offline only, D-254 round 2; FIR 8x in Reference). Both keep the heavy
+/// Live tier, IIR 8x (16x is offline only, D-254 round 2; FIR 8x in Reference). Variant 2: variant 1
+/// with every group at bias 1 (D-646), which is still fully open at that drive. All keep the heavy
 /// effects of heavyGraphValues().
 ParamValues worstGraphValues(int variant) {
     ParamValues v = heavyGraphValues();
@@ -3088,6 +3089,7 @@ ParamValues worstGraphValues(int variant) {
         v.set(pid::shaper(g, pid::ShaperSlot::Type), static_cast<float>(types[g]));
         v.set(pid::shaper(g, pid::ShaperSlot::Drive), variant == 0 ? 24.0f : 30.0f);
         v.set(pid::shaper(g, pid::ShaperSlot::Passes), variant == 0 ? 5.0f : 1.0f);
+        v.set(pid::shaper(g, pid::ShaperSlot::Bias), variant == 2 ? 1.0f : 0.0f); // D-646: the same graph at full bias
     }
     return v.quantised();
 }
@@ -3128,12 +3130,13 @@ void BM_KickVoiceWorstGraph2s(benchmark::State& state) {
 BENCHMARK(BM_KickVoiceWorstGraph2s)
     ->Args({0, 0, 48000})->Args({0, 1, 48000})->Args({1, 0, 48000})->Args({1, 1, 48000})
     ->Args({1, 0, 192000})->Args({1, 1, 192000})
+    ->Args({2, 0, 48000})->Args({2, 1, 48000})->Args({2, 0, 192000})
     ->Unit(benchmark::kMillisecond)->Iterations(3);
 
 /// P1-ENG-004: the reference renderer, a whole 2 s kick at 48 kHz (voice at Reference quality,
 /// normaliser, limiter, trim), against the BRIEF 9b background budget of 150 ms. Arg: 0 default
 /// preset, 1 heavy graph, 2 heavy graph normalised to -8 LUFS (the limiter takes the boost back),
-/// 3 the worst legal graph (variant 1). bestMs is the minimum over the iterations (the gate's
+/// 3 the worst legal graph (variant 1), 4 the same at full shaper bias (variant 2). bestMs is the minimum over the iterations (the gate's
 /// statistic, robust on a shared machine); the default time column is the mean.
 void BM_ReferenceRenderer2s(benchmark::State& state) {
     using km::engine::ReferenceRenderer;
@@ -3142,7 +3145,7 @@ void BM_ReferenceRenderer2s(benchmark::State& state) {
     const int which = static_cast<int>(state.range(0));
     ParamValues v;
     if (which == 1 || which == 2) v = heavyGraphValues();
-    if (which == 3) v = worstGraphValues(1);
+    if (which >= 3) v = worstGraphValues(which - 2);
     if (which == 2) {
         v.set(pid::fx(pid::Fx::Output, pid::kFxEnabled), 1.0f);
         v.set(pid::fx(pid::Fx::Output, 2), -8.0f); // out.targetLufs
@@ -3166,7 +3169,7 @@ void BM_ReferenceRenderer2s(benchmark::State& state) {
     state.counters["reductionDb"] = rep.maxGainReductionDb;
     state.counters["normGainDb"] = rep.normaliserGainDb;
 }
-BENCHMARK(BM_ReferenceRenderer2s)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->Unit(benchmark::kMillisecond)->Iterations(7);
+BENCHMARK(BM_ReferenceRenderer2s)->Arg(0)->Arg(1)->Arg(2)->Arg(3)->Arg(4)->Unit(benchmark::kMillisecond)->Iterations(7);
 
 /// P1-ENG-004: the renderer's output chain alone, the true-peak limiter over 2 s of a hot kick at
 /// 48 kHz in 512-sample blocks, against the contract's 6 ms gate. bestMs as above.

@@ -283,6 +283,26 @@ TEST_CASE("two biased shapers in one segment meet the kick-band gates at the lay
         }
 }
 
+TEST_CASE("a clipper that only a bias makes clip meets the kick-band gates", "[p4-eng-003][graph][sweep]") {
+    // Without bias this hard clip never clips, so the layout rule accepts it next to a shaper at any drive (D-124).
+    Rigs rigs;
+    const auto bins = kickBandBins();
+    for (int other = 0; other < 11; ++other)
+        for (const bool clipLast : {true, false})
+            for (float drive : {0.0f, 6.0f, 12.0f, 18.0f, 24.0f, 30.0f, 34.0f, 38.0f, 42.0f})
+                for (float bias : {0.3f, 1.0f}) {
+                    ParamValues v;
+                    setGroup(v, 0, Route::Tok, 0, clipLast ? other : 0, clipLast ? drive : 0.0f);
+                    setGroup(v, 1, Route::Tok, 1, clipLast ? 0 : other, clipLast ? 0.0f : drive);
+                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+                    const ParamValues q = v.quantised();
+                    if ((describeGraph(q, CurveSet{}).issues & kIssueLayoutRejected) != 0) continue;
+                    INFO(kTypeNames[other] << " +" << drive << " dB, " << (clipLast ? "then" : "after") << " the hard clip, bias " << bias);
+                    CHECK(worstAliasing(rigs.live, q, Route::Tok, bins) <= kLiveGate);
+                    CHECK(worstAliasing(rigs.ref, q, Route::Tok, bins) <= kReferenceGate);
+                }
+}
+
 TEST_CASE("gain before a segment raises its level: the live sweep stays under the gate", "[p1-eng-003][graph][sweep][round1]") {
     // Fix 2: a gain-only group (+12 dB) or a base-rate low shelf (+12 dB) before tanh +2 dB.
     Rigs rigs;

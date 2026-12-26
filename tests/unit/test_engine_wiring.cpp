@@ -214,14 +214,16 @@ TEST_CASE("Character changes nothing in the shapers that do not read it, and a u
     }
 }
 
-TEST_CASE("moving Character, drive or a bell type under a sounding note changes no sample of it", "[p4-eng-003][fast][wiring]") {
+TEST_CASE("moving Character, Bias, drive or a bell type under a sounding note changes no sample of it", "[p4-eng-003][fast][wiring]") {
     ParamValues v;
     group(v, 0, Route::Tail, 0, 5, 40.0f);
     v.set(pid::shaper(0, pid::ShaperSlot::Shape), 0.6f);
+    v.set(pid::shaper(0, pid::ShaperSlot::Bias), 0.1f);
     bell(v, 0, Route::Tail, 1, kNotch, 300.0f, 0.0f, 2.0f);
     ParamValues moved = v;
     moved.set(pid::shaper(0, pid::ShaperSlot::Shape), 0.95f);
     moved.set(pid::shaper(0, pid::ShaperSlot::Drive), 37.0f);
+    moved.set(pid::shaper(0, pid::ShaperSlot::Bias), -0.3f);
     moved.set(pid::bell(0, pid::BellSlot::Type), static_cast<float>(kBandPass));
     const auto still = liveInBlocks(v, 48000.0, 512), after = liveInBlocks(moved, 48000.0, 512);
     CHECK_FALSE(sameBytes(still, after));
@@ -358,28 +360,98 @@ TEST_CASE("biased and re-characterised shapers render the same bits for every ho
 }
 
 TEST_CASE("turning Bias up does not drop a shaper from a chain that runs without it", "[p4-eng-003][fast][wiring]") {
-    // The layout rule (D-190) at its limit for each pair, found without bias; then every bias.
-    for (const int first : {0, 1, 2, 5, 6, 7, 8})
-        for (const int second : {1, 2, 5, 6, 7, 8}) {
-            ParamValues v;
-            float drive = 12.0f;
-            const auto rejected = [&] {
-                group(v, 0, Route::Tail, 0, first, drive);
-                group(v, 1, Route::Tail, 1, second, drive);
-                return (describeGraph(v.quantised(), CurveSet{}).issues & kIssueLayoutRejected) != 0;
-            };
-            while (drive > 0.0f && rejected()) drive -= 0.5f;
-            if (rejected()) continue; // never accepted together
-            for (const float a : {-1.0f, 0.0f, 0.001f, 1.0f})
-                for (const float b : {-1.0f, 0.0f, 0.001f, 1.0f}) {
-                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), a);
-                    v.set(pid::shaper(1, pid::ShaperSlot::Bias), b);
-                    INFO("types " << first << ", " << second << " at +" << drive << " dB, bias " << a << ", " << b);
-                    CHECK_FALSE(rejected());
+    // Every ordered pair of types at unequal drives, in one segment, over two segments of a route and from a layer
+    // into the bus: the layout is the one without bias, whatever it is. One exception: a hard clip at +0 dB,
+    // which does nothing without bias, may be switched off when a bias would make it one shaper too many.
+    const auto layout = [](const ParamValues& v) {
+        const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
+        std::vector<int> active{static_cast<int>(d.issues)};
+        for (std::size_t r = 0; r < d.blocks.size(); ++r)
+            for (std::size_t i = 0; i < d.count[r]; ++i) active.push_back(d.blocks[r][i].active ? d.blocks[r][i].passes : 0);
+        return active;
+    };
+    std::size_t accepted = 0, idleClippersOff = 0;
+    for (int first = 0; first < 11; ++first)
+        for (int second = 0; second < 11; ++second)
+            for (const auto& [a, b] : {std::pair{0.0f, 0.0f}, std::pair{12.0f, 0.0f}, std::pair{0.0f, 12.0f}, std::pair{6.0f, 3.0f}, std::pair{30.0f, 0.0f}})
+                for (const int shape : {0, 1, 2}) {
+                    ParamValues v;
+                    group(v, 0, Route::Tail, 0, first, a);
+                    group(v, 1, shape == 2 ? Route::Bus : Route::Tail, 2, second, b);
+                    group(v, 2, shape == 2 ? Route::Bus : Route::Tail, 3, 1, 3.0f);
+                    if (shape == 1) { // the flanger ends the first segment
+                        v.set(pid::fx(pid::Fx::Flanger, pid::kFxEnabled), 1.0f);
+                        v.set(pid::fx(pid::Fx::Flanger, pid::kFxRoute), static_cast<float>(Route::Tail));
+                        v.set(pid::fx(pid::Fx::Flanger, pid::kFxPosition), 1.0f);
+                    }
+                    const auto before = layout(v);
+                    const GraphDesc without = describeGraph(v.quantised(), CurveSet{});
+                    accepted += (before[0] & static_cast<int>(kIssueLayoutRejected)) == 0 ? 1u : 0u;
+                    for (const float bias : {-1.0f, 0.001f, 1.0f}) {
+                        for (std::uint32_t g = 0; g < 3; ++g) v.set(pid::shaper(g, pid::ShaperSlot::Bias), bias);
+                        INFO("types " << first << " +" << a << " dB, " << second << " +" << b << " dB, shape " << shape << ", bias " << bias);
+                        if (first != 0 && second != 0) {
+                            CHECK(layout(v) == before);
+                            continue;
+                        }
+                        const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
+                        for (std::size_t r = 0; r < d.blocks.size(); ++r)
+                            for (std::size_t i = 0; i < d.count[r]; ++i) {
+                                const auto &x = d.blocks[r][i], &y = without.blocks[r][i];
+                                if (x.active == y.active && x.passes == y.passes) continue;
+                                ++idleClippersOff;
+                                CHECK(x.kind == BlockKind::ShaperGroup);
+                                CHECK(v.getInt(pid::shaper(x.index, pid::ShaperSlot::Type)) == 0);
+                                CHECK(v.get(pid::shaper(x.index, pid::ShaperSlot::Drive)) == 0.0f);
+                                CHECK((d.issues & kIssueLayoutRejected) != 0);
+                            }
+                    }
                 }
-            v.set(pid::shaper(0, pid::ShaperSlot::Bias), 0.0f);
-            v.set(pid::shaper(1, pid::ShaperSlot::Bias), 0.0f);
-        }
+    CHECK(accepted > 200);
+    CHECK(idleClippersOff > 0);
+}
+
+TEST_CASE("a biased layer sleeps soon after its signal ends", "[p4-eng-003][fast][wiring]") {
+    // The blocker behind the bias falls with 23 ms per factor e and then becomes exactly 0. The diode is left out:
+    // its own blocker, as on main, needs 16 s with or without a bias.
+    constexpr std::size_t kBlock = 64, kSignal = 4800, kSecond = 48000;
+    for (const int type : {0, 1, 3, 4, 7, 10}) {
+        ParamValues v;
+        group(v, 0, Route::Tail, 0, type, 6.0f);
+        v.set(pid::shaper(0, pid::ShaperSlot::Bias), 0.4f);
+        const ParamValues q = v.quantised();
+        auto g = std::make_unique<LayerGraph>();
+        g->prepare(48000.0, 512, RenderQuality::Live);
+        g->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+        std::vector<float> x(kSecond + kSignal), y(x.size());
+        for (std::size_t i = 0; i < kSignal; ++i)
+            x[i] = 0.8f * static_cast<float>(std::sin(2.0 * std::numbers::pi * 60.0 * static_cast<double>(i) / 48000.0));
+        // Through process(), which is where a layer sleeps; the other layers have no chain.
+        const std::vector<float> zeros(x.size(), 0.0f);
+        const auto run = [&](LayerGraph& graph, std::vector<float>& to, auto&& next, std::uint64_t* late) {
+            for (std::size_t i = 0; i < x.size();) {
+                const std::size_t n = std::min<std::size_t>(next(i), x.size() - i);
+                std::array<const float*, 6> from{};
+                from.fill(zeros.data());
+                from[static_cast<std::size_t>(Route::Tail)] = x.data() + i;
+                if (late && i <= kSignal + kSecond * 7 / 10) *late = graph.restSkippedSamples();
+                graph.process(from, to.data() + i, n);
+                i += n;
+            }
+        };
+        std::uint64_t before = 0;
+        run(*g, y, [](std::size_t) { return kBlock; }, &before);
+        INFO("type " << type);
+        CHECK(g->restSkippedSamples() > before + kSecond / 5);
+        CHECK(y.back() == 0.0f);
+        // Sleeping changes no bit: the same through odd blocks.
+        auto h = std::make_unique<LayerGraph>();
+        h->prepare(48000.0, 512, RenderQuality::Live);
+        h->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+        std::vector<float> z(x.size());
+        run(*h, z, [](std::size_t i) { return i % 2 == 0 ? 37 : 512; }, nullptr);
+        CHECK(z == y);
+    }
 }
 
 TEST_CASE("a stored kick of a bundled preset keeps the DC limit with Bias at both ends", "[p4-eng-003][fast][wiring]") {
