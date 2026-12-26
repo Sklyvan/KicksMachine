@@ -290,6 +290,7 @@ add_executable(km_facade_tests
     unit/test_kick_engine.cpp
     unit/test_engine_latency.cpp
     unit/test_host_params.cpp
+    unit/test_host_points.cpp
     unit/test_engine_midi.cpp
     unit/test_engine_break_it.cpp
     unit/test_preset_catalog.cpp

@@ -20,18 +20,23 @@
 //    on one sample be heard, and the kicks that sound do not notice (P5-PLG-002 row 3). At most five
 //    starts per note.
 //
-// Limits (D-524): in a block next to a load, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out
-// without being counted. An undo that lands together with hostValuesWritten() between beginBlock() and the
+// Limits (D-524): in a block next to a load or with points, note-ons past KickEngine::kMaxNoteOnsPerBlock are left out
+// and counted, as in the engine. An undo that lands together with hostValuesWritten() between beginBlock() and the
 // read of the host values is heard one block later.
 //
 // Offline (P4-CCH-009): processBlockOffline() cuts the block at its notes and renders what a note does not
 // find stored before it is heard. The block can take seconds, and load() waits for all of it.
+//
+// Automation inside a block (P5-PAR-002): with points, the block is played in one engine call per sample that
+// has a note, each with the host values of that sample. Between notes nothing hears these values, so nothing
+// is cut there. Without points a block is passed on whole.
 //
 // Threads: load(), the host writes and hostValuesWritten() off the audio thread, one such sequence at a
 // time (load() takes a mutex the audio thread never takes). beginBlock() and processBlock() on the audio
 // thread: no allocation, lock or I/O. KickEngine::publish() must not be called next to a PresetLoader.
 
 #include "dsp/Realtime.h"
+#include "engine/HostPoints.h"
 #include "engine/KickEngine.h"
 #include "engine/Macros.h"
 #include "engine/ParamValues.h"
@@ -70,16 +75,17 @@ public:
     void beginBlock() noexcept KM_REALTIME;
 
     /// KickEngine::processBlock() with the host values that belong to the engine's snapshot. hostValues
-    /// may be nullptr only before the first load.
+    /// may be nullptr only before the first load. points: the host's automation in this block, given the
+    /// same hostValues, or null.
     void processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                      const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
+                      const MidiEvent* events, std::size_t numEvents, HostPoints* points = nullptr) noexcept KM_REALTIME;
 
     /// processBlock() for a host that renders offline, in place of it: every note plays its reference
     /// render, made here when it is not stored. Not real-time safe: it allocates, frees and may wait for the
     /// background render under way. Only the glue calls it, and only while the host says it is not in real
     /// time (scripts/check_audio_callgraph.py).
     void processBlockOffline(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                             const MidiEvent* events, std::size_t numEvents) noexcept;
+                             const MidiEvent* events, std::size_t numEvents, HostPoints* points = nullptr) noexcept;
 
     /// Notes that no complete state was found for (diagnostic, audio thread). Always 0, unless a reset()
     /// on another thread turned the engine's call away during a load: that note is lost, never mixed.
@@ -111,7 +117,17 @@ private:
     void startBlock() noexcept KM_REALTIME;
     void endBlock() noexcept KM_REALTIME;
     void play(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
-              std::size_t numEvents) noexcept KM_REALTIME;
+              std::size_t numEvents, HostPoints* points = nullptr) noexcept KM_REALTIME;
+    /// play() with one set of host values.
+    void playPart(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
+                  std::size_t numEvents) noexcept KM_REALTIME;
+    /// playPart() for every sample with notes, with the values of that sample.
+    void playPoints(AudioOut out, std::size_t numSamples, double bpm, const MidiEvent* events, std::size_t numEvents,
+                    HostPoints& points) noexcept KM_REALTIME;
+    /// The block's note-ons in offset order, as KickEngine sorts them. Returns how many; those there is
+    /// no room for are the last to arrive, and the engine counts them.
+    std::size_t sortNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples,
+                                 std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock>& notes) noexcept KM_REALTIME;
     /// Host values for a load that is not held yet, as from its first block.
     void firstHostValues(const State& state, const float* hostValues, HostArray& out) const noexcept KM_REALTIME;
     void hold(const State& state) noexcept KM_REALTIME;
@@ -158,7 +174,7 @@ private:
     std::uint64_t writtenSeen_ = 0;   ///< written_ before this block's host values were read
     HostArray heldHost_{}, tryHost_{};
     ParamValues base_, expected_;     ///< scratch of engineHas()
-    std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock> notes_{};
+    std::array<MidiEvent, KickEngine::kMaxNoteOnsPerBlock> notes_{}, pointNotes_{};
     std::uint64_t unresolved_ = 0;
 };
 
