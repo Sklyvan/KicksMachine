@@ -3401,7 +3401,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-650 The host's automation points come through a changed copy of JUCE's VST3 wrapper (P5-PAR-002)
 - **What was wrong:** a note played the last value its parameters get in the block. In a block of 128 with a change at sample 77, a note at sample 0 had the new value already; in blocks of 64 it had the old one. JUCE passes on the last point of each queue only and drops its sample.
-- **Decision:** every note plays the values of its own sample. The build makes a copy of `juce_audio_plugin_client_VST3.cpp` with one include and one object more, as D-522 does for the network code; configure fails when JUCE moves the place. `engine/HostPoints` works out the values, `PresetLoader` makes one engine call per sample with a note. `KickEngine` and `KickVoice` are unchanged.
+- **Decision:** every note plays the values of its own sample. The build makes a copy of `juce_audio_plugin_client_VST3.cpp` with one include and one object more, as D-522 does for the network code; configure fails when JUCE moves the place. `engine/HostPoints` works out the values, `PresetLoader` makes one engine call per sample with a note. `KickEngine` and `KickVoice` are unchanged by it; a kick that already sounds is D-651.
 - **Between points:** straight lines, as the VST3 header says. Parameters with steps hold until the point.
 - **Not taken:** the layer through `VST3ClientExtensions::queryIAudioProcessor`. It works, but JUCE asserts on every load in Debug.
 - **Cost (Linux VM, engine alone, block of 128):** one note with one moving parameter 97 us against 91 without, all 209 moving 101. 19 notes in one block, which is no music: 274 us without points, 400 with one parameter, 564 with 209 parameters of four points each; the block lasts 2667 us. All 209 moving without a note: 4 us.
@@ -3418,7 +3418,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **What stays:** a knob in the window does not reach a sounding kick, as long as the host does not send it back as a point. Whether hosts do so is not known (P5-PAR-003 decides on the knobs). While a preset load is under way its values stand, and points of that block are left out for the kick that sounds.
 - **Cost (Linux VM, block of 128, live `zaag_01` in stereo):** 67 us without points, 78 with the gain moving, 119 with all five, 132 with all 209 parameters moving.
 - **Stored kicks pay the same on top** (reviewer's probe, same block, stored `zaag_01` in stereo): 3.4 us without points, 13.1 with the gain moving, 12.8 with the width, 58 with all five (2.2 percent of the block). So the row of BRIEF 9b for stored playback, under 0.3 percent, holds without points and not while one of the five moves. Every engine call reads the host's queues from their first point, so notes and points in one block multiply: 16 notes, 16 points and five lanes cost 190 us.
-- **Behind the last kick** the points stop leading at the sample where the engine goes idle, so a line that goes on costs nothing and the next kick starts from silence.
+- **Behind the last kick** the points stop leading at the sample where the engine goes idle, so the engine rests while a line goes on. What is left is reading the points, 1 to 2 us per block of 128. Once the width stage has run out, the next kick starts from silence.
 - **Revert:** pass no `HostMoves` in `PresetLoader::playPart()`.
 
 ## D-652 Three copies of a render key less, for the memory of D-651 (P5-PAR-002)
