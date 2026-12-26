@@ -57,8 +57,8 @@ constexpr std::array<Use, 8> kUses{{{"euphoric_01", {29, 36}, 150.0}, {"raw_01",
                                     {"zaag_03", {29, 36}, 150.0}, {"gabber_01", {29, 36}, 175.0},
                                     {"frenchcore_01", {29, 36}, 200.0}, {"uptempo_01", {38, 46}, 200.0}}};
 const Use* useOf(const std::string& name) {
-    const auto* it = std::find_if(kUses.begin(), kUses.end(), [&](const Use& u) { return u.prefix == name; });
-    return it != kUses.end() ? it : nullptr;
+    const auto it = std::find_if(kUses.begin(), kUses.end(), [&](const Use& u) { return u.prefix == name; });
+    return it != kUses.end() ? &*it : nullptr;
 }
 
 struct Reading {
