@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798278830356,
+  "lastUpdate": 1798288306328,
   "repoUrl": "https://github.com/Sklyvan/KicksMachine",
   "entries": {
     "Benchmark": [
@@ -266286,6 +266286,6834 @@ window.BENCHMARK_DATA = {
             "value": 115.13042036366724,
             "unit": "ms/iter",
             "extra": "iterations: 11\ncpu: 115.12254781816658 ms\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "37016233+Sklyvan@users.noreply.github.com",
+            "name": "Sklyvan",
+            "username": "Sklyvan"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "126d4b96845451a632019718ecfc4e57fad1b309f233601070a632359e71f789",
+          "message": "feat(plugin): every note plays the automation at its own sample (P5-PAR-002, first half) (#119)\n\nEach note uses the values of its own sample, live, stored and offline, whatever the block size.\nThe host points come from a changed copy of one JUCE file (D-650). First half of P5-PAR-002: a\nchange inside a kick that already sounds is not in it.",
+          "timestamp": "2026-12-26T12:40:42+01:00",
+          "tree_id": "abee3b98af198449c43293e67e7cd9fccf2b67c49e75156f655df99ae9325751",
+          "url": "https://github.com/Sklyvan/KicksMachine/commit/126d4b96845451a632019718ecfc4e57fad1b309f233601070a632359e71f789"
+        },
+        "date": 1798288305652,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "BM_WorstCaseKick2s/0/0/0/1/iterations:11/repeats:1",
+            "value": 165.3270955454554,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.31344954545455 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/1/1/iterations:11/repeats:1",
+            "value": 168.48154818182013,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.44350181818183 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/2/1/iterations:11/repeats:1",
+            "value": 196.3439164545455,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.31456472727277 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/3/1/iterations:11/repeats:1",
+            "value": 159.66636381818168,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.65617090909095 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/4/1/iterations:11/repeats:1",
+            "value": 161.2451466363635,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.23421081818182 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/5/1/iterations:11/repeats:1",
+            "value": 183.82369454545514,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.81541700000008 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/6/1/iterations:11/repeats:1",
+            "value": 202.0000783636352,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.9913519090909 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/7/1/iterations:11/repeats:1",
+            "value": 203.879925272725,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.85997618181827 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/8/1/iterations:11/repeats:1",
+            "value": 166.55748845454355,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.54727563636354 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/9/1/iterations:11/repeats:1",
+            "value": 194.42008845454563,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 194.40795399999996 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/10/1/iterations:11/repeats:1",
+            "value": 205.66565318181966,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.65410918181826 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/11/1/iterations:11/repeats:1",
+            "value": 204.8724953636348,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.8596777272726 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/0/12/1/iterations:11/repeats:1",
+            "value": 199.52189954545668,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.51015554545458 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/0/1/iterations:11/repeats:1",
+            "value": 163.94088063636175,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.93291145454535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/1/1/iterations:11/repeats:1",
+            "value": 166.0228909090904,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.01265600000013 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/2/1/iterations:11/repeats:1",
+            "value": 195.98369690909192,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.97384745454508 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/3/1/iterations:11/repeats:1",
+            "value": 159.73274500000073,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.72042945454552 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/4/1/iterations:11/repeats:1",
+            "value": 160.81825209091056,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.80885790909088 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/5/1/iterations:11/repeats:1",
+            "value": 183.3552850909102,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.34275336363635 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/6/1/iterations:11/repeats:1",
+            "value": 204.1296851818195,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.11725490909112 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/7/1/iterations:11/repeats:1",
+            "value": 205.48721572727274,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.47508154545437 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/8/1/iterations:11/repeats:1",
+            "value": 167.4758084545467,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.47022718181822 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/9/1/iterations:11/repeats:1",
+            "value": 196.06256772727255,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.0502580909091 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/10/1/iterations:11/repeats:1",
+            "value": 207.2201061818181,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 207.21151936363603 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/11/1/iterations:11/repeats:1",
+            "value": 204.07152572727227,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.06179881818207 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/0/1/12/1/iterations:11/repeats:1",
+            "value": 199.96314145454488,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.95084263636318 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/0/1/iterations:11/repeats:1",
+            "value": 160.29380963636248,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.2858228181816 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/1/1/iterations:11/repeats:1",
+            "value": 158.51514836363765,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 158.50869818181806 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/2/1/iterations:11/repeats:1",
+            "value": 148.24636209090934,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 148.23810572727325 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/3/1/iterations:11/repeats:1",
+            "value": 161.55767327272613,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.5479452727274 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/4/1/iterations:11/repeats:1",
+            "value": 163.07489400000205,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.06441081818173 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/5/1/iterations:11/repeats:1",
+            "value": 163.89110909090928,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.88503654545482 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/6/1/iterations:11/repeats:1",
+            "value": 164.4949190909079,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.48139963636393 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/7/1/iterations:11/repeats:1",
+            "value": 165.19935063636447,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.18981690909 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/8/1/iterations:11/repeats:1",
+            "value": 163.1070950909103,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.098354181819 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/9/1/iterations:11/repeats:1",
+            "value": 163.32648872727097,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.3161182727269 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/10/1/iterations:11/repeats:1",
+            "value": 164.0571471818181,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.04744718181777 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/11/1/iterations:11/repeats:1",
+            "value": 164.74639463636333,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.73625945454532 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/12/1/iterations:11/repeats:1",
+            "value": 165.28934136363722,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.28039609090942 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/0/1/iterations:11/repeats:1",
+            "value": 120.32078227272791,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 120.31553700000008 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/1/1/iterations:11/repeats:1",
+            "value": 127.18532145454343,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 127.17946199999956 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/2/1/iterations:11/repeats:1",
+            "value": 126.63041199999984,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 126.62514727272816 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/3/1/iterations:11/repeats:1",
+            "value": 120.20814590909171,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 120.20165618181846 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/4/1/iterations:11/repeats:1",
+            "value": 124.46996772727267,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 124.46285500000054 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/5/1/iterations:11/repeats:1",
+            "value": 125.68245436363864,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 125.67793145454557 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/6/1/iterations:11/repeats:1",
+            "value": 125.82606418181605,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 125.8207700909098 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/7/1/iterations:11/repeats:1",
+            "value": 130.81986009091068,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 130.81253736363604 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/8/1/iterations:11/repeats:1",
+            "value": 163.2046180000011,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.19453209090992 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/9/1/iterations:11/repeats:1",
+            "value": 163.65024954545376,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.6443169090905 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/10/1/iterations:11/repeats:1",
+            "value": 164.86568654545408,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.85659236363662 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/11/1/iterations:11/repeats:1",
+            "value": 165.11679227272938,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.10726818181868 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/1/12/1/iterations:11/repeats:1",
+            "value": 162.67827527272775,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 162.6723294545449 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/0/1/iterations:11/repeats:1",
+            "value": 163.97446836363758,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.96581872727336 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/1/1/iterations:11/repeats:1",
+            "value": 168.43597454545613,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.42920863636448 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/2/1/iterations:11/repeats:1",
+            "value": 196.39221345454416,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.38182409090894 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/3/1/iterations:11/repeats:1",
+            "value": 160.50129009090597,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.48907718181806 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/4/1/iterations:11/repeats:1",
+            "value": 161.59167400000095,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.57294718181768 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/5/1/iterations:11/repeats:1",
+            "value": 186.0143037272699,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.99659009090885 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/6/1/iterations:11/repeats:1",
+            "value": 204.62030572727744,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.603099181819 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/7/1/iterations:11/repeats:1",
+            "value": 206.1546294545451,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.13730518181745 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/8/1/iterations:11/repeats:1",
+            "value": 166.7535089999991,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.73349618181857 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/9/1/iterations:11/repeats:1",
+            "value": 196.78191036363367,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.75796763636362 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/10/1/iterations:11/repeats:1",
+            "value": 206.68731127273077,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.6645984545452 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/11/1/iterations:11/repeats:1",
+            "value": 202.66273899999925,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 202.6462580000002 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/0/12/1/iterations:11/repeats:1",
+            "value": 197.55793045454664,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 197.53802036363638 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/0/1/iterations:11/repeats:1",
+            "value": 162.7833726363664,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 162.76787872727348 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/1/1/iterations:11/repeats:1",
+            "value": 165.8675248181835,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.84585327272677 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/2/1/iterations:11/repeats:1",
+            "value": 195.85002845454628,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.83477854545416 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/3/1/iterations:11/repeats:1",
+            "value": 160.2597071818185,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.24626245454567 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/4/1/iterations:11/repeats:1",
+            "value": 160.52358854545383,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.51057700000177 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/5/1/iterations:11/repeats:1",
+            "value": 185.57672000000284,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.55838254545424 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/6/1/iterations:11/repeats:1",
+            "value": 204.85864863636297,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.83463172727122 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/7/1/iterations:11/repeats:1",
+            "value": 205.76706099999663,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.7460308181812 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/8/1/iterations:11/repeats:1",
+            "value": 167.9302287272745,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.91749636363627 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/9/1/iterations:11/repeats:1",
+            "value": 195.73309972726994,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.7157825454565 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/10/1/iterations:11/repeats:1",
+            "value": 207.0023673636363,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.981378363635 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/11/1/iterations:11/repeats:1",
+            "value": 204.00063463636218,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.98564181818364 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/2/1/12/1/iterations:11/repeats:1",
+            "value": 199.23783581818228,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.21819299999945 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/0/1/iterations:11/repeats:1",
+            "value": 261.4257400000032,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 261.40287481818154 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/1/1/iterations:11/repeats:1",
+            "value": 256.2085069090885,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 256.1841523636355 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/2/1/iterations:11/repeats:1",
+            "value": 255.92055463636143,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 255.90046872727098 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/3/1/iterations:11/repeats:1",
+            "value": 227.29622336363903,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.2744919090893 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/4/1/iterations:11/repeats:1",
+            "value": 227.32080745454266,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.30207900000013 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/5/1/iterations:11/repeats:1",
+            "value": 282.36477972727283,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 282.3411439090907 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/6/1/iterations:11/repeats:1",
+            "value": 285.6998423636335,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 285.6720913636366 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/7/1/iterations:11/repeats:1",
+            "value": 272.9706598181772,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 272.9478139090909 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/8/1/iterations:11/repeats:1",
+            "value": 228.61653672726914,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.59296136363645 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/9/1/iterations:11/repeats:1",
+            "value": 266.9953778181841,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 266.9730391818193 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/10/1/iterations:11/repeats:1",
+            "value": 263.33464245454314,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 263.31036463636536 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/11/1/iterations:11/repeats:1",
+            "value": 255.42476145454367,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 255.40612545454553 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/0/12/1/iterations:11/repeats:1",
+            "value": 250.8452687272738,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.82364881818236 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/0/1/iterations:11/repeats:1",
+            "value": 262.8291266363631,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 262.81001936363486 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/1/1/iterations:11/repeats:1",
+            "value": 257.19422909091094,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 257.1742820909099 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/2/1/iterations:11/repeats:1",
+            "value": 254.92363227272625,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.89498545454387 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/3/1/iterations:11/repeats:1",
+            "value": 226.0865722727255,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.06556081818368 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/4/1/iterations:11/repeats:1",
+            "value": 228.11134018181954,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.08967099999998 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/5/1/iterations:11/repeats:1",
+            "value": 281.33568618181926,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 281.31207599999834 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/6/1/iterations:11/repeats:1",
+            "value": 282.72521618181787,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 282.7030120909083 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/7/1/iterations:11/repeats:1",
+            "value": 272.68810481818014,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 272.66590463636413 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/8/1/iterations:11/repeats:1",
+            "value": 248.14086972727202,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.11656345454477 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/9/1/iterations:11/repeats:1",
+            "value": 289.9818751818192,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 289.9562960909092 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/10/1/iterations:11/repeats:1",
+            "value": 280.122909999999,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 280.0977511818184 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/11/1/iterations:11/repeats:1",
+            "value": 269.99146181818065,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 269.9673986363626 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/3/1/12/1/iterations:11/repeats:1",
+            "value": 262.58415118182006,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 262.56360190908947 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/0/1/iterations:11/repeats:1",
+            "value": 164.52367218181507,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.50682018181985 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/1/1/iterations:11/repeats:1",
+            "value": 165.33227527272422,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.31974000000105 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/2/1/iterations:11/repeats:1",
+            "value": 158.120283545455,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 158.1034353636374 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/3/1/iterations:11/repeats:1",
+            "value": 171.42784454545728,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.41474236363635 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/4/1/iterations:11/repeats:1",
+            "value": 172.7069809090887,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.69124136363828 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/5/1/iterations:11/repeats:1",
+            "value": 173.33277409090897,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.3165079090911 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/6/1/iterations:11/repeats:1",
+            "value": 173.47199681818313,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.45880454545244 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/7/1/iterations:11/repeats:1",
+            "value": 174.61717554545493,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.60190499999777 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/8/1/iterations:11/repeats:1",
+            "value": 172.76188300000038,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.74890945454433 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/9/1/iterations:11/repeats:1",
+            "value": 173.119771636364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.1032193636343 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/10/1/iterations:11/repeats:1",
+            "value": 174.05599254545803,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.0160930000007 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/11/1/iterations:11/repeats:1",
+            "value": 174.87695018181947,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.86035018181795 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/12/1/iterations:11/repeats:1",
+            "value": 175.64674345454603,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.63387754545477 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/0/1/iterations:11/repeats:1",
+            "value": 133.02052663636294,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 133.00810000000172 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/1/1/iterations:11/repeats:1",
+            "value": 135.8332060000035,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 135.81427863636267 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/2/1/iterations:11/repeats:1",
+            "value": 146.9656949090925,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 146.9475279090902 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/3/1/iterations:11/repeats:1",
+            "value": 150.48573636363471,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 150.4699065454531 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/4/1/iterations:11/repeats:1",
+            "value": 152.7714273636372,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 152.75925418181785 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/5/1/iterations:11/repeats:1",
+            "value": 154.53480618181587,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 154.5222418181838 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/6/1/iterations:11/repeats:1",
+            "value": 153.41585545454254,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 153.40153363636298 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/7/1/iterations:11/repeats:1",
+            "value": 160.5902674545415,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.57667445454626 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/8/1/iterations:11/repeats:1",
+            "value": 173.06134536364033,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.04610572727535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/9/1/iterations:11/repeats:1",
+            "value": 173.01519290909212,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.99789290909345 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/10/1/iterations:11/repeats:1",
+            "value": 173.76090654545868,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.74660145454547 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/11/1/iterations:11/repeats:1",
+            "value": 174.57242809091028,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.5586203636394 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/1/12/1/iterations:11/repeats:1",
+            "value": 174.1817454545443,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.16636918181894 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/0/1/iterations:11/repeats:1",
+            "value": 150.22492363636337,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 150.2095860909094 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/1/1/iterations:11/repeats:1",
+            "value": 153.0187616363657,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 153.00321227272724 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/2/1/iterations:11/repeats:1",
+            "value": 159.75266045454234,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.7390720909082 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/3/1/iterations:11/repeats:1",
+            "value": 171.71003154545485,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.69328909090547 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/4/1/iterations:11/repeats:1",
+            "value": 172.96241181818252,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.94665872727094 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/5/1/iterations:11/repeats:1",
+            "value": 173.40149290908937,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.38272527272446 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/6/1/iterations:11/repeats:1",
+            "value": 174.8229046363628,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.80864645454568 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/7/1/iterations:11/repeats:1",
+            "value": 175.22540009090645,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.20702772727438 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/8/1/iterations:11/repeats:1",
+            "value": 172.93331372727297,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.9198444545442 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/9/1/iterations:11/repeats:1",
+            "value": 173.27241727272477,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.25591009090533 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/10/1/iterations:11/repeats:1",
+            "value": 174.11356099999736,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.09855418181698 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/11/1/iterations:11/repeats:1",
+            "value": 174.58660390908872,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.5700847272722 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/0/12/1/iterations:11/repeats:1",
+            "value": 175.31682545454302,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.30039418181786 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/0/1/iterations:11/repeats:1",
+            "value": 144.50693618181793,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 144.4955431818161 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/1/1/iterations:11/repeats:1",
+            "value": 144.25792381818135,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 144.24481018181723 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/2/1/iterations:11/repeats:1",
+            "value": 148.14510263636294,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 148.1323820000026 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/3/1/iterations:11/repeats:1",
+            "value": 150.84537772727137,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 150.82866390909285 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/4/1/iterations:11/repeats:1",
+            "value": 152.68285581818088,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 152.67107718181643 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/5/1/iterations:11/repeats:1",
+            "value": 154.32575854545533,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 154.3094178181832 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/6/1/iterations:11/repeats:1",
+            "value": 153.2767189090898,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 153.26224809090988 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/7/1/iterations:11/repeats:1",
+            "value": 154.58270009090504,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 154.56912127272787 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/8/1/iterations:11/repeats:1",
+            "value": 173.00824863636163,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.99192981818123 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/9/1/iterations:11/repeats:1",
+            "value": 173.70499054545587,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.68980454545573 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/10/1/iterations:11/repeats:1",
+            "value": 173.74088181817754,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.72185372727245 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/11/1/iterations:11/repeats:1",
+            "value": 174.5237418181773,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.50643945454658 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/5/1/12/1/iterations:11/repeats:1",
+            "value": 173.98520654545666,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.9710827272709 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/0/1/iterations:11/repeats:1",
+            "value": 164.41795481818582,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.40559481818374 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/1/1/iterations:11/repeats:1",
+            "value": 175.03818881818296,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.024034272729 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/2/1/iterations:11/repeats:1",
+            "value": 196.97166372726954,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.95798154545358 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/3/1/iterations:11/repeats:1",
+            "value": 159.6099845454546,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.5966990909119 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/4/1/iterations:11/repeats:1",
+            "value": 161.8364555454522,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.8262346363663 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/5/1/iterations:11/repeats:1",
+            "value": 185.11153145454335,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.10111545454967 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/6/1/iterations:11/repeats:1",
+            "value": 202.42666054545307,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 202.4176134545428 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/7/1/iterations:11/repeats:1",
+            "value": 204.7446018181786,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.73553218181968 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/8/1/iterations:11/repeats:1",
+            "value": 166.78138390909163,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.77331690909176 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/9/1/iterations:11/repeats:1",
+            "value": 194.8475989090949,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 194.83817581818192 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/10/1/iterations:11/repeats:1",
+            "value": 205.23472299999992,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.2223842727275 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/11/1/iterations:11/repeats:1",
+            "value": 205.68918145454518,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.67735409091173 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/0/12/1/iterations:11/repeats:1",
+            "value": 201.64196409090934,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.63074254545356 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/0/1/iterations:11/repeats:1",
+            "value": 162.49653690908872,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 162.48563609090897 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/1/1/iterations:11/repeats:1",
+            "value": 167.3508298181797,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.34172236363582 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/2/1/iterations:11/repeats:1",
+            "value": 196.2618044545469,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.24797781818353 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/3/1/iterations:11/repeats:1",
+            "value": 161.51992963636468,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.5112921818164 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/4/1/iterations:11/repeats:1",
+            "value": 160.87055900000408,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.86024045454326 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/5/1/iterations:11/repeats:1",
+            "value": 185.9547680909166,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.94192963636468 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/6/1/iterations:11/repeats:1",
+            "value": 201.9036968181767,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.8896909090906 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/7/1/iterations:11/repeats:1",
+            "value": 204.13281154546067,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.1118879090918 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/8/1/iterations:11/repeats:1",
+            "value": 168.22047999999705,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.20842736363645 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/9/1/iterations:11/repeats:1",
+            "value": 195.04592900000262,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.02839190909071 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/10/1/iterations:11/repeats:1",
+            "value": 206.29728200000582,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.2784754545429 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/11/1/iterations:11/repeats:1",
+            "value": 203.5603999999942,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.54032372727136 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/6/1/12/1/iterations:11/repeats:1",
+            "value": 199.13091145454845,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.11282436363433 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/0/1/iterations:11/repeats:1",
+            "value": 167.73013845454443,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.71583518181967 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/1/1/iterations:11/repeats:1",
+            "value": 174.1737492727266,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.1558047272685 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/2/1/iterations:11/repeats:1",
+            "value": 200.83022145454586,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 200.80858772726887 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/3/1/iterations:11/repeats:1",
+            "value": 163.8988587272727,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.8843017272765 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/4/1/iterations:11/repeats:1",
+            "value": 164.62828763636398,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.61304045454673 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/5/1/iterations:11/repeats:1",
+            "value": 193.03901936363715,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.02225436363912 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/6/1/iterations:11/repeats:1",
+            "value": 208.61818118181543,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.5953874545484 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/7/1/iterations:11/repeats:1",
+            "value": 209.36378681818206,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.34360709090717 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/8/1/iterations:11/repeats:1",
+            "value": 175.05019409090684,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.0413582727271 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/9/1/iterations:11/repeats:1",
+            "value": 206.21860990909434,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.20935881818139 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/10/1/iterations:11/repeats:1",
+            "value": 213.22982472727082,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.21648727272512 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/11/1/iterations:11/repeats:1",
+            "value": 210.13319527271918,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.12005272727535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/0/12/1/iterations:11/repeats:1",
+            "value": 205.95259690909725,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.94443672727246 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/0/1/iterations:11/repeats:1",
+            "value": 168.15803081818683,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.1476395454576 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/1/1/iterations:11/repeats:1",
+            "value": 170.55029481818192,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 170.53855499999702 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/2/1/iterations:11/repeats:1",
+            "value": 200.46920009091,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 200.45222390908955 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/3/1/iterations:11/repeats:1",
+            "value": 164.69771763636552,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.68104290909093 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/4/1/iterations:11/repeats:1",
+            "value": 166.44490309090543,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.43123054545455 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/5/1/iterations:11/repeats:1",
+            "value": 193.21720709091426,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.18794936363432 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/6/1/iterations:11/repeats:1",
+            "value": 210.23532254545526,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.21680563636252 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/7/1/iterations:11/repeats:1",
+            "value": 211.0760134545444,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.05397218181824 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/8/1/iterations:11/repeats:1",
+            "value": 175.29373881818216,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.276351454546 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/9/1/iterations:11/repeats:1",
+            "value": 204.49478200000405,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.4778824545481 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/10/1/iterations:11/repeats:1",
+            "value": 210.91866481818172,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.89938609090743 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/11/1/iterations:11/repeats:1",
+            "value": 208.06638527273498,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.04958218181727 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/7/1/12/1/iterations:11/repeats:1",
+            "value": 204.67891900000268,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.65996454545245 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/0/1/iterations:11/repeats:1",
+            "value": 228.89350336363762,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.87399636363688 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/1/1/iterations:11/repeats:1",
+            "value": 225.90069390908369,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.88250454545417 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/2/1/iterations:11/repeats:1",
+            "value": 219.67149627272937,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.65007045454595 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/3/1/iterations:11/repeats:1",
+            "value": 179.4471525454562,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 179.4291010000031 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/4/1/iterations:11/repeats:1",
+            "value": 178.0172884545395,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.00306318181666 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/5/1/iterations:11/repeats:1",
+            "value": 236.63564927272256,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.61244890909282 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/6/1/iterations:11/repeats:1",
+            "value": 241.9391786363576,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.91488536363502 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/7/1/iterations:11/repeats:1",
+            "value": 233.86838781818204,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.84243427273077 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/8/1/iterations:11/repeats:1",
+            "value": 191.76706781817384,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.74737636364046 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/9/1/iterations:11/repeats:1",
+            "value": 237.47978745454517,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.4592788181799 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/10/1/iterations:11/repeats:1",
+            "value": 233.53904618181787,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.51362327273054 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/11/1/iterations:11/repeats:1",
+            "value": 228.71085627272433,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.69264727272696 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/0/12/1/iterations:11/repeats:1",
+            "value": 222.24858163635665,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.22814209090882 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/0/1/iterations:11/repeats:1",
+            "value": 228.35226900000097,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.33115145454548 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/1/1/iterations:11/repeats:1",
+            "value": 225.76665299999894,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.74630536363637 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/2/1/iterations:11/repeats:1",
+            "value": 222.33578981818235,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.31757527272705 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/3/1/iterations:11/repeats:1",
+            "value": 175.4936402727274,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.48007081818056 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/4/1/iterations:11/repeats:1",
+            "value": 178.28100145455167,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.2654324545454 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/5/1/iterations:11/repeats:1",
+            "value": 228.1952448181838,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.17510927272494 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/6/1/iterations:11/repeats:1",
+            "value": 234.24867254545296,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.2297444545445 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/7/1/iterations:11/repeats:1",
+            "value": 229.8848829999956,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.86138490908945 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/8/1/iterations:11/repeats:1",
+            "value": 191.40415409090522,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.38497936363694 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/9/1/iterations:11/repeats:1",
+            "value": 234.6890842727279,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.66740063636072 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/10/1/iterations:11/repeats:1",
+            "value": 232.413307272726,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.38928281817937 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/11/1/iterations:11/repeats:1",
+            "value": 226.7177953636354,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.6981450909084 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/8/1/12/1/iterations:11/repeats:1",
+            "value": 220.48421463636134,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 220.46698181818348 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/0/1/iterations:11/repeats:1",
+            "value": 173.6707301818218,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.65439645454796 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/1/1/iterations:11/repeats:1",
+            "value": 177.9075004545389,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.8926432727262 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/2/1/iterations:11/repeats:1",
+            "value": 194.64984281818363,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 194.63088290909397 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/3/1/iterations:11/repeats:1",
+            "value": 172.49453590909525,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 172.47890663636346 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/4/1/iterations:11/repeats:1",
+            "value": 173.30366590908852,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.2862833636349 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/5/1/iterations:11/repeats:1",
+            "value": 191.9700820000013,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.9536496363631 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/6/1/iterations:11/repeats:1",
+            "value": 205.57223745454806,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.55499799999924 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/7/1/iterations:11/repeats:1",
+            "value": 203.2678882727313,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.24660963636504 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/8/1/iterations:11/repeats:1",
+            "value": 177.50215099999878,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.4845119090907 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/9/1/iterations:11/repeats:1",
+            "value": 200.06314681817955,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 200.0445201818221 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/10/1/iterations:11/repeats:1",
+            "value": 206.41811018181627,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.39088254545288 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/11/1/iterations:11/repeats:1",
+            "value": 201.49992836363916,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.4811805454635 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/0/12/1/iterations:11/repeats:1",
+            "value": 196.86582809090808,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.8480633636318 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/0/1/iterations:11/repeats:1",
+            "value": 173.52325963636096,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.5034318181864 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/1/1/iterations:11/repeats:1",
+            "value": 174.70920863636573,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.69104318181715 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/2/1/iterations:11/repeats:1",
+            "value": 191.32187109091154,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.30081654544608 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/3/1/iterations:11/repeats:1",
+            "value": 170.25279927272342,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 170.2320958181748 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/4/1/iterations:11/repeats:1",
+            "value": 171.38575445454245,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.36514336363524 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/5/1/iterations:11/repeats:1",
+            "value": 191.90685345454932,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.88628109090834 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/6/1/iterations:11/repeats:1",
+            "value": 204.02040718181524,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.00365818181854 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/7/1/iterations:11/repeats:1",
+            "value": 202.04548636363805,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 202.03019772726418 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/8/1/iterations:11/repeats:1",
+            "value": 177.41657127272572,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.40032545453812 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/9/1/iterations:11/repeats:1",
+            "value": 199.32458799999867,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.3072465454485 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/10/1/iterations:11/repeats:1",
+            "value": 206.34716009091005,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.32845599999945 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/11/1/iterations:11/repeats:1",
+            "value": 199.9196222727216,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.90458863636914 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/9/1/12/1/iterations:11/repeats:1",
+            "value": 196.01917963635432,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.98800690908485 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/0/1/iterations:11/repeats:1",
+            "value": 161.89449345453838,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.8816922727278 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/1/1/iterations:11/repeats:1",
+            "value": 161.33274827273618,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.31757681818146 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/2/1/iterations:11/repeats:1",
+            "value": 151.19854254545442,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 151.18564781817605 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/3/1/iterations:11/repeats:1",
+            "value": 162.94437599999995,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 162.92678899999785 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/4/1/iterations:11/repeats:1",
+            "value": 165.0593938181828,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.04503036363033 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/5/1/iterations:11/repeats:1",
+            "value": 167.37900018181955,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.36343872727585 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/6/1/iterations:11/repeats:1",
+            "value": 168.3869334545472,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.3703309999952 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/7/1/iterations:11/repeats:1",
+            "value": 169.12812554545036,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 169.11031109091047 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/8/1/iterations:11/repeats:1",
+            "value": 166.19903190909017,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.18480636363776 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/9/1/iterations:11/repeats:1",
+            "value": 167.82060309091403,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.80542145454547 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/10/1/iterations:11/repeats:1",
+            "value": 168.78894118181879,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.7722560909089 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/11/1/iterations:11/repeats:1",
+            "value": 169.01026536364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.99055954545682 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/0/12/1/iterations:11/repeats:1",
+            "value": 168.08304645454345,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.06792690908878 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/0/1/iterations:11/repeats:1",
+            "value": 118.10792545454454,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 118.10057045454414 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/1/1/iterations:11/repeats:1",
+            "value": 126.16277645454169,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 126.14906790909944 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/2/1/iterations:11/repeats:1",
+            "value": 125.2222753636364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 125.21224109091442 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/3/1/iterations:11/repeats:1",
+            "value": 117.6001002727286,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 117.58888009091028 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/4/1/iterations:11/repeats:1",
+            "value": 123.21916027272809,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 123.2046680909 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/5/1/iterations:11/repeats:1",
+            "value": 126.26374327272639,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 126.25119554545769 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/6/1/iterations:11/repeats:1",
+            "value": 124.19957145454481,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 124.18891154545071 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/7/1/iterations:11/repeats:1",
+            "value": 126.22925763636513,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 126.21828118181548 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/8/1/iterations:11/repeats:1",
+            "value": 165.71623409090947,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.70012472728152 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/9/1/iterations:11/repeats:1",
+            "value": 167.34620763636278,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.3335427272646 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/10/1/iterations:11/repeats:1",
+            "value": 168.17766327272403,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.16290209090891 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/11/1/iterations:11/repeats:1",
+            "value": 170.2185752727287,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 170.20334000000565 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/10/1/12/1/iterations:11/repeats:1",
+            "value": 164.77757736363813,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.76267281818352 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/0/1/iterations:11/repeats:1",
+            "value": 217.14827245454092,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.1290650909131 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/1/1/iterations:11/repeats:1",
+            "value": 217.71354600000657,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.69460972727344 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/2/1/iterations:11/repeats:1",
+            "value": 217.20760818181424,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.1860263636373 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/3/1/iterations:11/repeats:1",
+            "value": 212.11392363636605,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.09107236364326 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/4/1/iterations:11/repeats:1",
+            "value": 213.18565290908447,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.16090927272896 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/5/1/iterations:11/repeats:1",
+            "value": 247.04152418181283,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.0173593636363 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/6/1/iterations:11/repeats:1",
+            "value": 244.40345872728193,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.37935963636517 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/7/1/iterations:11/repeats:1",
+            "value": 235.68727263636902,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.66171927272578 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/8/1/iterations:11/repeats:1",
+            "value": 237.63025336363214,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.60929463636867 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/9/1/iterations:11/repeats:1",
+            "value": 252.9648971818171,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 252.94172518182347 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/10/1/iterations:11/repeats:1",
+            "value": 241.58973454545546,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.56086536363958 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/11/1/iterations:11/repeats:1",
+            "value": 231.89474745454802,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.87446472726688 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/0/12/1/iterations:11/repeats:1",
+            "value": 223.2683709090886,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.24613872726994 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/0/1/iterations:11/repeats:1",
+            "value": 216.1136865454513,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.09431018181238 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/1/1/iterations:11/repeats:1",
+            "value": 216.10795090909753,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.08846145454663 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/2/1/iterations:11/repeats:1",
+            "value": 216.86184936364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.8462829090872 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/3/1/iterations:11/repeats:1",
+            "value": 212.36878890909918,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.35262100000537 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/4/1/iterations:11/repeats:1",
+            "value": 213.65788300000656,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.64367945453853 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/5/1/iterations:11/repeats:1",
+            "value": 247.22196427272922,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.20257909090876 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/6/1/iterations:11/repeats:1",
+            "value": 243.6618171818116,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.6436698181875 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/7/1/iterations:11/repeats:1",
+            "value": 235.15715245454513,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.1419714545438 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/8/1/iterations:11/repeats:1",
+            "value": 237.3808612727337,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.36290518180877 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/9/1/iterations:11/repeats:1",
+            "value": 254.2401640000042,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.0682537272687 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/10/1/iterations:11/repeats:1",
+            "value": 243.35301609091238,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.32392963637258 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/11/1/iterations:11/repeats:1",
+            "value": 234.29273054545195,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.26936045453576 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/11/1/12/1/iterations:11/repeats:1",
+            "value": 224.10032190908748,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 224.07491272727756 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/0/1/iterations:11/repeats:1",
+            "value": 193.03573863636427,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.01210681818372 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/1/1/iterations:11/repeats:1",
+            "value": 200.61547836363306,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 200.59310145455294 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/2/1/iterations:11/repeats:1",
+            "value": 217.49563827273215,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.46906209090287 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/3/1/iterations:11/repeats:1",
+            "value": 180.97603563636642,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.95645309090906 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/4/1/iterations:11/repeats:1",
+            "value": 182.3481392727279,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.32727427272783 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/5/1/iterations:11/repeats:1",
+            "value": 228.56293736363526,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.5394208181825 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/6/1/iterations:11/repeats:1",
+            "value": 238.17859172726747,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 238.15349572727098 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/7/1/iterations:11/repeats:1",
+            "value": 232.15375881818545,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.13183236364122 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/8/1/iterations:11/repeats:1",
+            "value": 198.29193400000185,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.27010272727173 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/9/1/iterations:11/repeats:1",
+            "value": 236.04616872727422,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.0231532727229 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/10/1/iterations:11/repeats:1",
+            "value": 235.00668463635645,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.9806919090931 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/11/1/iterations:11/repeats:1",
+            "value": 228.19778236363288,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.17702545454597 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/0/12/1/iterations:11/repeats:1",
+            "value": 222.12409790908666,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.09935209091535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/0/1/iterations:11/repeats:1",
+            "value": 187.46738954544898,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 187.4464012727334 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/1/1/iterations:11/repeats:1",
+            "value": 195.69821454545243,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.6833063636416 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/2/1/iterations:11/repeats:1",
+            "value": 216.12660936364136,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.10749854545992 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/3/1/iterations:11/repeats:1",
+            "value": 180.3248286363648,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.30459272726645 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/4/1/iterations:11/repeats:1",
+            "value": 181.88246190908848,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 181.86532936363164 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/5/1/iterations:11/repeats:1",
+            "value": 228.2471165454519,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.23387954544862 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/6/1/iterations:11/repeats:1",
+            "value": 236.20166809090196,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.18946754545917 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/7/1/iterations:11/repeats:1",
+            "value": 230.80938763636865,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.79686054545206 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/8/1/iterations:11/repeats:1",
+            "value": 197.6202650909148,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 197.60632618182296 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/9/1/iterations:11/repeats:1",
+            "value": 235.73299863637038,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.71794118181927 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/10/1/iterations:11/repeats:1",
+            "value": 235.34044045455133,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.32736090909236 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/11/1/iterations:11/repeats:1",
+            "value": 229.32125136364076,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.30978063636138 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/12/1/12/1/iterations:11/repeats:1",
+            "value": 222.3157050000075,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.3042259999953 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/0/1/iterations:11/repeats:1",
+            "value": 159.27739427272834,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.2659696363667 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/1/1/iterations:11/repeats:1",
+            "value": 159.32543718182305,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.31562018181467 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/2/1/iterations:11/repeats:1",
+            "value": 167.2302834545421,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.21969709091024 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/3/1/iterations:11/repeats:1",
+            "value": 160.18420636363442,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.17642172727682 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/4/1/iterations:11/repeats:1",
+            "value": 160.97727972727296,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.9679460909051 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/5/1/iterations:11/repeats:1",
+            "value": 180.13562000000795,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.1251402727282 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/6/1/iterations:11/repeats:1",
+            "value": 183.5747890000076,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.5652151818191 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/7/1/iterations:11/repeats:1",
+            "value": 176.66975209090197,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 176.66144136363857 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/8/1/iterations:11/repeats:1",
+            "value": 167.17291963636234,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.1598151818175 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/9/1/iterations:11/repeats:1",
+            "value": 183.38116036363772,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.36869509091065 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/10/1/iterations:11/repeats:1",
+            "value": 181.56818500000844,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 181.55244145454864 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/11/1/iterations:11/repeats:1",
+            "value": 174.32491563636177,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.31384299999826 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/0/12/1/iterations:11/repeats:1",
+            "value": 167.28706854545098,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.26616036363464 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/0/1/iterations:11/repeats:1",
+            "value": 161.90115172727556,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.88733009090066 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/1/1/iterations:11/repeats:1",
+            "value": 160.67310854544883,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.65534290909125 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/2/1/iterations:11/repeats:1",
+            "value": 165.57208581818114,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.54991700000053 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/3/1/iterations:11/repeats:1",
+            "value": 161.36959727273072,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.3489733636429 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/4/1/iterations:11/repeats:1",
+            "value": 161.93991972727417,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.92463081817593 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/5/1/iterations:11/repeats:1",
+            "value": 180.99597763636086,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.97761227272713 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/6/1/iterations:11/repeats:1",
+            "value": 184.03925954545355,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.02948154545646 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/7/1/iterations:11/repeats:1",
+            "value": 177.32878145454833,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.31750709090605 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/8/1/iterations:11/repeats:1",
+            "value": 168.45278881818228,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.4433114545527 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/9/1/iterations:11/repeats:1",
+            "value": 184.37100100000364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.3599823636375 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/10/1/iterations:11/repeats:1",
+            "value": 182.25248745454792,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.23693454545108 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/11/1/iterations:11/repeats:1",
+            "value": 178.0160970000059,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.99710936363184 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/13/1/12/1/iterations:11/repeats:1",
+            "value": 167.59753600000624,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.57921972726888 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/0/1/iterations:11/repeats:1",
+            "value": 161.56799227272504,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.55086172727806 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/1/1/iterations:11/repeats:1",
+            "value": 159.89566427272578,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.88683290909606 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/2/1/iterations:11/repeats:1",
+            "value": 164.3010850000027,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.28988836363797 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/3/1/iterations:11/repeats:1",
+            "value": 160.03286972727437,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 160.0249963636419 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/4/1/iterations:11/repeats:1",
+            "value": 161.17839145455162,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 161.17144690908637 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/5/1/iterations:11/repeats:1",
+            "value": 178.87036099999807,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.85485545454313 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/6/1/iterations:11/repeats:1",
+            "value": 182.9380545454507,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.9216339090904 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/7/1/iterations:11/repeats:1",
+            "value": 175.82854736363888,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.8188700909138 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/8/1/iterations:11/repeats:1",
+            "value": 165.98897554545354,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.98054500000424 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/9/1/iterations:11/repeats:1",
+            "value": 181.58098009091233,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 181.56954600000188 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/10/1/iterations:11/repeats:1",
+            "value": 184.86834963636574,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.85114836363954 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/11/1/iterations:11/repeats:1",
+            "value": 173.30345581817917,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.28880536363366 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/0/12/1/iterations:11/repeats:1",
+            "value": 167.33932918182083,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.33132299999522 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/0/1/iterations:11/repeats:1",
+            "value": 158.21520781818518,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 158.20382300000801 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/1/1/iterations:11/repeats:1",
+            "value": 157.96076090909784,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 157.9514744545453 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/2/1/iterations:11/repeats:1",
+            "value": 163.28434463636395,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 163.27083481819088 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/3/1/iterations:11/repeats:1",
+            "value": 158.47344363636364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 158.46393627272062 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/4/1/iterations:11/repeats:1",
+            "value": 159.11768009090628,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 159.11083572727463 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/5/1/iterations:11/repeats:1",
+            "value": 179.62079890908583,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 179.6104297272698 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/6/1/iterations:11/repeats:1",
+            "value": 182.0823632727256,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.07272518181773 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/7/1/iterations:11/repeats:1",
+            "value": 179.05091318181638,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 179.03929081818535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/8/1/iterations:11/repeats:1",
+            "value": 165.3647103636331,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.35701381818316 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/9/1/iterations:11/repeats:1",
+            "value": 181.74043718181565,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 181.72551718181364 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/10/1/iterations:11/repeats:1",
+            "value": 181.3331875454506,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 181.32622409090843 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/11/1/iterations:11/repeats:1",
+            "value": 173.24307027273665,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.23266581818396 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/14/1/12/1/iterations:11/repeats:1",
+            "value": 167.59699163635972,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.58740690909235 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/0/1/iterations:11/repeats:1",
+            "value": 203.90065881818745,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.88913527272672 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/1/1/iterations:11/repeats:1",
+            "value": 208.0726951818199,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.06147963635752 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/2/1/iterations:11/repeats:1",
+            "value": 205.37913672726725,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.36856645455 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/3/1/iterations:11/repeats:1",
+            "value": 170.94461436363417,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 170.9321240909131 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/4/1/iterations:11/repeats:1",
+            "value": 170.88826927272294,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 170.87875736364242 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/5/1/iterations:11/repeats:1",
+            "value": 198.03680145454646,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.022101272727 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/6/1/iterations:11/repeats:1",
+            "value": 214.65442299999765,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 214.6439399090861 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/7/1/iterations:11/repeats:1",
+            "value": 213.42195999999478,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.40562636363427 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/8/1/iterations:11/repeats:1",
+            "value": 178.74565863636153,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.7300167272757 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/9/1/iterations:11/repeats:1",
+            "value": 206.69040672727203,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.6707826363654 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/10/1/iterations:11/repeats:1",
+            "value": 215.5694652727272,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 215.55047263636467 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/11/1/iterations:11/repeats:1",
+            "value": 212.12301381818963,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.10500481817525 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/0/12/1/iterations:11/repeats:1",
+            "value": 208.00126036364088,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 207.97552381818397 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/0/1/iterations:11/repeats:1",
+            "value": 205.06921700000063,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.05303781817474 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/1/1/iterations:11/repeats:1",
+            "value": 204.56838690908668,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.55148363636124 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/2/1/iterations:11/repeats:1",
+            "value": 203.0284080000022,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.01147318181475 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/3/1/iterations:11/repeats:1",
+            "value": 169.25488163636518,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 169.2382836363632 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/4/1/iterations:11/repeats:1",
+            "value": 171.24635209090272,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.22935963636172 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/5/1/iterations:11/repeats:1",
+            "value": 197.12626872726767,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 197.1095452727344 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/6/1/iterations:11/repeats:1",
+            "value": 212.97497909091072,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.9528579999942 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/7/1/iterations:11/repeats:1",
+            "value": 213.7084076363697,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.69227454545126 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/8/1/iterations:11/repeats:1",
+            "value": 178.4491419999974,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.43174672727648 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/9/1/iterations:11/repeats:1",
+            "value": 207.16027118181626,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 207.14366336363292 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/10/1/iterations:11/repeats:1",
+            "value": 215.39370281819131,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 215.37313554544696 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/11/1/iterations:11/repeats:1",
+            "value": 214.31058381817408,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 214.28638063636382 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/15/1/12/1/iterations:11/repeats:1",
+            "value": 209.04987281817904,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.0374749999972 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/0/1/iterations:11/repeats:1",
+            "value": 355.0399386363717,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 355.0138508181817 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/1/1/iterations:11/repeats:1",
+            "value": 349.5581071818337,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 349.53139190908837 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/2/1/iterations:11/repeats:1",
+            "value": 336.97642018182705,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 336.9494426363686 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/3/1/iterations:11/repeats:1",
+            "value": 353.4903280909186,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 353.46503136363276 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/4/1/iterations:11/repeats:1",
+            "value": 356.4322019999922,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.4082860909097 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/5/1/iterations:11/repeats:1",
+            "value": 356.5039042727304,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.4771156363597 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/6/1/iterations:11/repeats:1",
+            "value": 356.8955933636434,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.87314354545794 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/7/1/iterations:11/repeats:1",
+            "value": 356.80856327272437,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.7908250909113 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/8/1/iterations:11/repeats:1",
+            "value": 356.0209711818268,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.0014438181828 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/9/1/iterations:11/repeats:1",
+            "value": 357.02178309090664,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 357.0016460909177 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/10/1/iterations:11/repeats:1",
+            "value": 356.2793400909124,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.2586670909075 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/11/1/iterations:11/repeats:1",
+            "value": 357.5379154545482,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 357.51683236364073 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/0/12/1/iterations:11/repeats:1",
+            "value": 361.57989745453796,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 361.55830863637306 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/0/1/iterations:11/repeats:1",
+            "value": 311.8084580000041,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 311.78986145454763 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/1/1/iterations:11/repeats:1",
+            "value": 316.21880627273475,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 316.19632890908633 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/2/1/iterations:11/repeats:1",
+            "value": 309.38798681817883,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 309.3674642727303 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/3/1/iterations:11/repeats:1",
+            "value": 309.941984000013,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 309.91830454545584 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/4/1/iterations:11/repeats:1",
+            "value": 312.00340400001056,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 311.98112454544776 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/5/1/iterations:11/repeats:1",
+            "value": 315.7705977272681,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 315.7446337272735 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/6/1/iterations:11/repeats:1",
+            "value": 315.9191612727351,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 315.89972309090666 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/7/1/iterations:11/repeats:1",
+            "value": 315.0110322727125,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 314.98530518181474 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/8/1/iterations:11/repeats:1",
+            "value": 356.0055970000039,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 355.9787202727255 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/9/1/iterations:11/repeats:1",
+            "value": 357.3385691818203,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 357.30951199999794 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/10/1/iterations:11/repeats:1",
+            "value": 356.68456954545036,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.6596210909087 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/11/1/iterations:11/repeats:1",
+            "value": 356.92440381818744,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.9041329999953 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/1/12/1/iterations:11/repeats:1",
+            "value": 356.9895134545401,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.968475272724 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/0/1/iterations:11/repeats:1",
+            "value": 207.75817272725692,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 207.74694763635827 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/1/1/iterations:11/repeats:1",
+            "value": 199.66785554546814,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.65378727273344 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/2/1/iterations:11/repeats:1",
+            "value": 198.67633218181751,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.66384009090282 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/3/1/iterations:11/repeats:1",
+            "value": 209.7971685454509,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.78588318182162 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/4/1/iterations:11/repeats:1",
+            "value": 211.40769199998678,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.3959403636417 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/5/1/iterations:11/repeats:1",
+            "value": 213.750472818178,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.73380745454926 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/6/1/iterations:11/repeats:1",
+            "value": 212.0890188181916,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.0764515454477 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/7/1/iterations:11/repeats:1",
+            "value": 213.52695790909075,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.5127254545482 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/8/1/iterations:11/repeats:1",
+            "value": 201.45365045453383,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.4413715454566 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/9/1/iterations:11/repeats:1",
+            "value": 203.251119454535,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.2389022727185 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/10/1/iterations:11/repeats:1",
+            "value": 204.31251009089962,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.301260727272 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/11/1/iterations:11/repeats:1",
+            "value": 209.36029399998998,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.34514427272626 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/2/12/1/iterations:11/repeats:1",
+            "value": 208.80955536362805,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.79649927272484 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/0/1/iterations:11/repeats:1",
+            "value": 350.6369334545525,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 350.6185843636393 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/1/1/iterations:11/repeats:1",
+            "value": 338.16164890909437,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 338.1229924545385 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/2/1/iterations:11/repeats:1",
+            "value": 338.40187999999216,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 338.37904709090793 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/3/1/iterations:11/repeats:1",
+            "value": 355.258578181809,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 355.23277727273495 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/4/1/iterations:11/repeats:1",
+            "value": 354.02438581817563,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 353.9937001818213 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/5/1/iterations:11/repeats:1",
+            "value": 356.39883936362986,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 356.3731948181819 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/6/1/iterations:11/repeats:1",
+            "value": 358.7126480909071,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 358.6862384545384 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/7/1/iterations:11/repeats:1",
+            "value": 357.4129570909215,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 357.3864499090963 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/8/1/iterations:11/repeats:1",
+            "value": 329.9639897272755,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 329.93555518181563 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/9/1/iterations:11/repeats:1",
+            "value": 332.3735420000172,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 332.3489700909167 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/10/1/iterations:11/repeats:1",
+            "value": 334.8750829090932,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 334.84837009090865 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/11/1/iterations:11/repeats:1",
+            "value": 343.3102204545445,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 343.2821961818139 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/3/12/1/iterations:11/repeats:1",
+            "value": 341.5150380909092,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 341.4909180909159 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/0/1/iterations:11/repeats:1",
+            "value": 200.7266026363678,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 200.71136436364543 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/1/1/iterations:11/repeats:1",
+            "value": 191.49321081818016,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.47961900001644 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/2/1/iterations:11/repeats:1",
+            "value": 196.50972554547315,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.49242927272843 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/3/1/iterations:11/repeats:1",
+            "value": 209.05498527273184,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.03936781817058 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/4/1/iterations:11/repeats:1",
+            "value": 210.3601500000009,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.34229127272656 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/5/1/iterations:11/repeats:1",
+            "value": 211.42736700000404,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.40988509091585 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/6/1/iterations:11/repeats:1",
+            "value": 211.63879699999845,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.62116190909975 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/7/1/iterations:11/repeats:1",
+            "value": 213.8390158181871,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.8195070909164 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/8/1/iterations:11/repeats:1",
+            "value": 189.50490918181956,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 189.48906709091386 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/9/1/iterations:11/repeats:1",
+            "value": 193.75506763636125,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.73830263634773 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/10/1/iterations:11/repeats:1",
+            "value": 198.96112918180816,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.94699199998783 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/11/1/iterations:11/repeats:1",
+            "value": 201.94951445455445,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.934989999989 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/16/4/12/1/iterations:11/repeats:1",
+            "value": 199.24384790909824,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.2266324545488 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/0/1/iterations:11/repeats:1",
+            "value": 176.35892472726894,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 176.3459255454646 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/1/1/iterations:11/repeats:1",
+            "value": 179.28122599999534,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 179.26634499998397 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/2/1/iterations:11/repeats:1",
+            "value": 166.67463990909874,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.66200409091206 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/3/1/iterations:11/repeats:1",
+            "value": 177.52332600000707,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.51018945455144 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/4/1/iterations:11/repeats:1",
+            "value": 179.13976009090632,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 179.12195599999657 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/5/1/iterations:11/repeats:1",
+            "value": 184.24583509090553,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.2333966363557 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/6/1/iterations:11/repeats:1",
+            "value": 180.31079981818203,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.29800318181927 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/7/1/iterations:11/repeats:1",
+            "value": 182.15652081818752,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.14318100000457 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/8/1/iterations:11/repeats:1",
+            "value": 184.32507772728388,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.30832145455415 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/9/1/iterations:11/repeats:1",
+            "value": 182.86785690909048,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.85152800000435 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/10/1/iterations:11/repeats:1",
+            "value": 183.88440590909093,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.87023372726864 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/11/1/iterations:11/repeats:1",
+            "value": 192.6738840909159,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 192.65923454544134 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/0/12/1/iterations:11/repeats:1",
+            "value": 210.3609369091001,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.34017609091197 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/0/1/iterations:11/repeats:1",
+            "value": 134.08594663637402,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 134.07677127272356 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/1/1/iterations:11/repeats:1",
+            "value": 145.30912972726253,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 145.29578727272317 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/2/1/iterations:11/repeats:1",
+            "value": 141.90351909091575,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 141.89215981818134 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/3/1/iterations:11/repeats:1",
+            "value": 134.0535153636376,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 134.04128481819168 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/4/1/iterations:11/repeats:1",
+            "value": 138.87316563636887,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 138.86422409090798 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/5/1/iterations:11/repeats:1",
+            "value": 141.31518954544927,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 141.30289636362002 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/6/1/iterations:11/repeats:1",
+            "value": 139.87504154546184,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 139.86682345454358 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/7/1/iterations:11/repeats:1",
+            "value": 141.94874154546514,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 141.9344528181806 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/8/1/iterations:11/repeats:1",
+            "value": 180.94917109091182,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.93469763636512 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/9/1/iterations:11/repeats:1",
+            "value": 183.37577636363923,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.3631437272784 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/10/1/iterations:11/repeats:1",
+            "value": 185.20785990908323,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.19453681818214 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/11/1/iterations:11/repeats:1",
+            "value": 192.0272919090952,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 192.01132809090186 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/17/1/12/1/iterations:11/repeats:1",
+            "value": 187.47006690909984,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 187.4535727272773 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/0/1/iterations:11/repeats:1",
+            "value": 164.75359927273365,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.74173290907856 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/1/1/iterations:11/repeats:1",
+            "value": 168.95842854544506,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.94677400000546 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/2/1/iterations:11/repeats:1",
+            "value": 174.36902818181724,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.3523365454497 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/3/1/iterations:11/repeats:1",
+            "value": 165.13656800000055,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 165.1260518181888 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/4/1/iterations:11/repeats:1",
+            "value": 176.50339400000286,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 176.48961272727155 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/5/1/iterations:11/repeats:1",
+            "value": 183.68889345455582,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.673948363631 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/6/1/iterations:11/repeats:1",
+            "value": 175.98588036364825,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.96989372726637 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/7/1/iterations:11/repeats:1",
+            "value": 171.8948438181914,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.88102300001034 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/8/1/iterations:11/repeats:1",
+            "value": 184.3325549090919,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.31821436363614 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/9/1/iterations:11/repeats:1",
+            "value": 183.3420303636227,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.32631572725816 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/10/1/iterations:11/repeats:1",
+            "value": 192.10263263636824,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 192.08442300001397 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/11/1/iterations:11/repeats:1",
+            "value": 192.5677651818205,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 192.55027363636725 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/0/12/1/iterations:11/repeats:1",
+            "value": 185.9685682727352,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.95434827274073 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/0/1/iterations:11/repeats:1",
+            "value": 162.17297736364924,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 162.16337363636575 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/1/1/iterations:11/repeats:1",
+            "value": 164.79671854544492,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 164.7815712727317 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/2/1/iterations:11/repeats:1",
+            "value": 171.46191790908978,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.44834663637002 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/3/1/iterations:11/repeats:1",
+            "value": 168.52738354544852,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.51359627271862 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/4/1/iterations:11/repeats:1",
+            "value": 179.51972690909977,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 179.507725454538 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/5/1/iterations:11/repeats:1",
+            "value": 184.93133845454807,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.91427799999244 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/6/1/iterations:11/repeats:1",
+            "value": 175.95106209089616,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.93907372727037 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/7/1/iterations:11/repeats:1",
+            "value": 169.8175489999895,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 169.80838418182677 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/8/1/iterations:11/repeats:1",
+            "value": 184.5510460909116,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.54155100000042 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/9/1/iterations:11/repeats:1",
+            "value": 182.40191509089115,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.39389881817013 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/10/1/iterations:11/repeats:1",
+            "value": 180.72953809089333,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.7195481818243 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/11/1/iterations:11/repeats:1",
+            "value": 190.25893781816774,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 190.24991872728688 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/18/1/12/1/iterations:11/repeats:1",
+            "value": 188.2958026363791,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 188.2865326363737 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/0/1/iterations:11/repeats:1",
+            "value": 430.65371572726525,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 430.6338495454673 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/1/1/iterations:11/repeats:1",
+            "value": 423.28158281818355,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 423.15171490909876 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/2/1/iterations:11/repeats:1",
+            "value": 408.4612608181818,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 408.4316662727319 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/3/1/iterations:11/repeats:1",
+            "value": 427.09267018180566,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 427.05853972727874 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/4/1/iterations:11/repeats:1",
+            "value": 426.89028399999273,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 426.863032181824 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/5/1/iterations:11/repeats:1",
+            "value": 429.35147245454823,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 429.32813600001197 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/6/1/iterations:11/repeats:1",
+            "value": 429.0975764545444,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 429.0772586363635 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/7/1/iterations:11/repeats:1",
+            "value": 428.991439999994,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 428.9711505454389 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/8/1/iterations:11/repeats:1",
+            "value": 424.7202307272718,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 424.6958843636383 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/9/1/iterations:11/repeats:1",
+            "value": 424.96621163635695,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 424.94026527273576 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/10/1/iterations:11/repeats:1",
+            "value": 424.7673353636401,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 424.74546109089965 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/11/1/iterations:11/repeats:1",
+            "value": 425.75138172725764,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 425.72807090908265 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/0/12/1/iterations:11/repeats:1",
+            "value": 427.40527236364045,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 427.3798622727182 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/0/1/iterations:11/repeats:1",
+            "value": 385.4756979090904,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 385.453959181818 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/1/1/iterations:11/repeats:1",
+            "value": 387.82035099999035,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 387.79546672727025 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/2/1/iterations:11/repeats:1",
+            "value": 382.84457227272964,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 382.8203623636455 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/3/1/iterations:11/repeats:1",
+            "value": 386.49046754546197,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 386.44793472727457 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/4/1/iterations:11/repeats:1",
+            "value": 385.10267299999543,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 385.0709071818363 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/5/1/iterations:11/repeats:1",
+            "value": 389.2379308181675,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 389.2068276363509 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/6/1/iterations:11/repeats:1",
+            "value": 389.1899849090805,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 389.1541361818285 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/7/1/iterations:11/repeats:1",
+            "value": 388.20549872728157,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 388.1755703636455 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/8/1/iterations:11/repeats:1",
+            "value": 425.18807536362146,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 425.15143763636263 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/9/1/iterations:11/repeats:1",
+            "value": 427.6970580908917,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 427.66218363637813 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/10/1/iterations:11/repeats:1",
+            "value": 429.53178854546337,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 429.5026127272815 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/11/1/iterations:11/repeats:1",
+            "value": 428.5059159090824,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 428.4696817272685 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/1/12/1/iterations:11/repeats:1",
+            "value": 428.6756070909054,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 428.6410123636415 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/0/1/iterations:11/repeats:1",
+            "value": 242.4173559090832,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.39804563636756 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/1/1/iterations:11/repeats:1",
+            "value": 227.52784272725793,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.50722172728192 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/2/1/iterations:11/repeats:1",
+            "value": 228.31655881817494,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.29709181816972 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/3/1/iterations:11/repeats:1",
+            "value": 245.89776254546533,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.875623363645 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/4/1/iterations:11/repeats:1",
+            "value": 248.385805181835,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.366889090903 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/5/1/iterations:11/repeats:1",
+            "value": 248.97339463636442,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.95026345453434 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/6/1/iterations:11/repeats:1",
+            "value": 248.41768472726307,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.39761372727892 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/7/1/iterations:11/repeats:1",
+            "value": 249.40337336364462,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.37924618180577 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/8/1/iterations:11/repeats:1",
+            "value": 234.39861590910286,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.38117090908733 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/9/1/iterations:11/repeats:1",
+            "value": 236.22052590909252,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.20425800000206 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/10/1/iterations:11/repeats:1",
+            "value": 236.51123418182414,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.4942446363743 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/11/1/iterations:11/repeats:1",
+            "value": 239.18035963635538,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.16579900000298 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/2/12/1/iterations:11/repeats:1",
+            "value": 243.52884018181115,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.51355009089687 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/0/1/iterations:11/repeats:1",
+            "value": 420.2469414545414,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 420.2178873636471 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/1/1/iterations:11/repeats:1",
+            "value": 395.11605845454636,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 395.0884848181886 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/2/1/iterations:11/repeats:1",
+            "value": 404.7367738181823,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 404.7134883636235 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/3/1/iterations:11/repeats:1",
+            "value": 423.4840415454693,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 423.4575927272834 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/4/1/iterations:11/repeats:1",
+            "value": 422.5487028181967,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 422.51984336363336 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/5/1/iterations:11/repeats:1",
+            "value": 425.6245922727389,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 425.59422054546303 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/6/1/iterations:11/repeats:1",
+            "value": 425.4629307272766,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 425.43041818182496 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/7/1/iterations:11/repeats:1",
+            "value": 425.27771236363645,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 425.24519490908375 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/8/1/iterations:11/repeats:1",
+            "value": 396.58154572727904,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 396.5565952727378 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/9/1/iterations:11/repeats:1",
+            "value": 398.84306909090645,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 398.82521599999814 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/10/1/iterations:11/repeats:1",
+            "value": 400.29301236363193,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 400.2731345454487 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/11/1/iterations:11/repeats:1",
+            "value": 404.61281672725653,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 404.5951575454555 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/3/12/1/iterations:11/repeats:1",
+            "value": 405.2926177272721,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 405.27235099999746 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/0/1/iterations:11/repeats:1",
+            "value": 234.3569200909108,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.34544290909218 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/1/1/iterations:11/repeats:1",
+            "value": 209.16409790908637,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.15318854545976 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/2/1/iterations:11/repeats:1",
+            "value": 223.5487421818024,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.53635499999572 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/3/1/iterations:11/repeats:1",
+            "value": 244.55374063636143,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.5404959090948 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/4/1/iterations:11/repeats:1",
+            "value": 248.80433027270885,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.7927362727243 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/5/1/iterations:11/repeats:1",
+            "value": 249.9011675454519,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.88794809091402 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/6/1/iterations:11/repeats:1",
+            "value": 247.60196636363864,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.58760754546282 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/7/1/iterations:11/repeats:1",
+            "value": 249.99111036363914,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.98235881817394 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/8/1/iterations:11/repeats:1",
+            "value": 210.02458045454247,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.01502936364474 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/9/1/iterations:11/repeats:1",
+            "value": 214.03190127274354,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 214.02129927272736 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/10/1/iterations:11/repeats:1",
+            "value": 216.38149081817656,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.36803518181708 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/11/1/iterations:11/repeats:1",
+            "value": 219.06292209091177,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.0496832727149 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/19/4/12/1/iterations:11/repeats:1",
+            "value": 221.29495163637165,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 221.28363572726977 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/0/1/iterations:11/repeats:1",
+            "value": 420.4155799999915,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 420.3946337272762 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/1/1/iterations:11/repeats:1",
+            "value": 426.6874502727453,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 426.48593845454093 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/2/1/iterations:11/repeats:1",
+            "value": 414.50305281819055,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 414.4803493636366 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/3/1/iterations:11/repeats:1",
+            "value": 429.9391906363739,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 429.92019199999214 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/4/1/iterations:11/repeats:1",
+            "value": 430.37615399998685,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 430.3542726363503 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/5/1/iterations:11/repeats:1",
+            "value": 434.8424632727198,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 434.82186218183085 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/6/1/iterations:11/repeats:1",
+            "value": 435.6337930000171,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 435.61051418181376 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/7/1/iterations:11/repeats:1",
+            "value": 433.80843363636563,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 433.7833350000024 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/8/1/iterations:11/repeats:1",
+            "value": 432.6934805454502,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 432.6727878181745 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/9/1/iterations:11/repeats:1",
+            "value": 435.90773354544996,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 435.8839613636395 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/10/1/iterations:11/repeats:1",
+            "value": 435.0216278181837,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 435.00138127272044 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/11/1/iterations:11/repeats:1",
+            "value": 436.9615415454601,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 436.93969790909 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/0/12/1/iterations:11/repeats:1",
+            "value": 437.6612868181837,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 437.64023854545155 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/0/1/iterations:11/repeats:1",
+            "value": 274.7662951818174,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 274.7513620000022 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/1/1/iterations:11/repeats:1",
+            "value": 277.41017981818254,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 277.3837115454502 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/2/1/iterations:11/repeats:1",
+            "value": 310.44915990909516,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 310.1924240909077 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/3/1/iterations:11/repeats:1",
+            "value": 308.3876951818225,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 308.37063000000273 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/4/1/iterations:11/repeats:1",
+            "value": 308.7451606363629,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 308.7319259090939 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/5/1/iterations:11/repeats:1",
+            "value": 314.1950349091034,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 314.1813197272644 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/6/1/iterations:11/repeats:1",
+            "value": 313.2069295454585,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 313.1912250909078 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/7/1/iterations:11/repeats:1",
+            "value": 311.4674368181857,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 311.4500805454554 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/8/1/iterations:11/repeats:1",
+            "value": 350.85051909089253,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 350.83599436364403 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/9/1/iterations:11/repeats:1",
+            "value": 352.74083936364644,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 352.7229246363649 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/10/1/iterations:11/repeats:1",
+            "value": 352.91785036363103,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 352.9000359090911 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/11/1/iterations:11/repeats:1",
+            "value": 353.56914800000925,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 353.5482511818125 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/1/12/1/iterations:11/repeats:1",
+            "value": 354.03106672726443,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 354.0109701818272 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/0/1/iterations:11/repeats:1",
+            "value": 444.45623281816637,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 444.43507154545097 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/1/1/iterations:11/repeats:1",
+            "value": 429.16099709089974,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 429.1324930909055 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/2/1/iterations:11/repeats:1",
+            "value": 421.4956073636503,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 421.47334954546005 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/3/1/iterations:11/repeats:1",
+            "value": 442.13993045456266,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 442.11567872728415 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/4/1/iterations:11/repeats:1",
+            "value": 444.37557409091,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 444.27355781817823 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/5/1/iterations:11/repeats:1",
+            "value": 447.2664598181795,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 447.23635509091184 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/6/1/iterations:11/repeats:1",
+            "value": 446.38358254546387,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 446.3480681818262 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/7/1/iterations:11/repeats:1",
+            "value": 444.9663890000011,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 444.9329226363468 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/8/1/iterations:11/repeats:1",
+            "value": 421.1379385454538,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 421.1058375454658 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/9/1/iterations:11/repeats:1",
+            "value": 426.34215354546126,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 426.30639154545366 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/10/1/iterations:11/repeats:1",
+            "value": 427.8032100000101,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 427.7714785454546 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/11/1/iterations:11/repeats:1",
+            "value": 429.28311990908696,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 429.2461962727223 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/2/12/1/iterations:11/repeats:1",
+            "value": 431.6069165454544,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 431.5779512727328 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/0/1/iterations:11/repeats:1",
+            "value": 446.6205792727206,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 446.5867034545516 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/1/1/iterations:11/repeats:1",
+            "value": 432.5763909090793,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 432.5463947272758 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/2/1/iterations:11/repeats:1",
+            "value": 420.95995463637337,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 420.9246197272643 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/3/1/iterations:11/repeats:1",
+            "value": 443.9763997272621,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 443.944123363632 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/4/1/iterations:11/repeats:1",
+            "value": 445.84704763637586,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 445.8076299091028 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/5/1/iterations:11/repeats:1",
+            "value": 445.6723843636403,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 445.6383965454568 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/6/1/iterations:11/repeats:1",
+            "value": 445.91058799999865,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 445.87103772726715 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/7/1/iterations:11/repeats:1",
+            "value": 444.3293919090882,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 444.29637527272547 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/8/1/iterations:11/repeats:1",
+            "value": 421.02230536362515,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 420.98795190907947 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/9/1/iterations:11/repeats:1",
+            "value": 425.1023970000047,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 425.0626166363583 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/10/1/iterations:11/repeats:1",
+            "value": 426.97134127272625,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 426.9383768181673 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/11/1/iterations:11/repeats:1",
+            "value": 428.32649345454723,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 428.29182218181154 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/3/12/1/iterations:11/repeats:1",
+            "value": 431.91757009092476,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 431.8816294545617 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/0/1/iterations:11/repeats:1",
+            "value": 431.3095003636301,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 431.2761662727305 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/1/1/iterations:11/repeats:1",
+            "value": 394.7172902727206,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 394.69337981817756 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/2/1/iterations:11/repeats:1",
+            "value": 418.0924993636381,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 418.0317201818194 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/3/1/iterations:11/repeats:1",
+            "value": 440.01020672728623,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 439.97780900000095 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/4/1/iterations:11/repeats:1",
+            "value": 445.10605609091476,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 445.0723689999863 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/5/1/iterations:11/repeats:1",
+            "value": 443.41752827273757,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 443.38219672727064 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/6/1/iterations:11/repeats:1",
+            "value": 443.982667545449,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 443.9432256363654 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/7/1/iterations:11/repeats:1",
+            "value": 465.3247532727288,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 465.2874874545474 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/8/1/iterations:11/repeats:1",
+            "value": 375.2767030909209,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 375.24222681819 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/9/1/iterations:11/repeats:1",
+            "value": 377.11782045454873,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 377.0878283636524 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/10/1/iterations:11/repeats:1",
+            "value": 383.3462154545321,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 383.31381736363505 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/11/1/iterations:11/repeats:1",
+            "value": 386.35794572728213,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 386.3264103636497 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/20/4/12/1/iterations:11/repeats:1",
+            "value": 389.01476627273206,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 388.98403663636765 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/0/1/iterations:11/repeats:1",
+            "value": 408.7891688181819,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 408.7500420909113 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/1/1/iterations:11/repeats:1",
+            "value": 404.8312190909035,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 404.80091709090715 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/2/1/iterations:11/repeats:1",
+            "value": 390.04921845453697,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 390.0135901818141 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/3/1/iterations:11/repeats:1",
+            "value": 410.62385818182435,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 410.5924882727446 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/4/1/iterations:11/repeats:1",
+            "value": 409.32054700000333,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 409.28757581818076 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/5/1/iterations:11/repeats:1",
+            "value": 410.00944563635045,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 409.9835932727274 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/6/1/iterations:11/repeats:1",
+            "value": 410.4673246363704,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 410.43961718181976 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/7/1/iterations:11/repeats:1",
+            "value": 411.8380939090994,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 411.8079587272777 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/8/1/iterations:11/repeats:1",
+            "value": 407.33860090908405,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 407.31513836362865 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/9/1/iterations:11/repeats:1",
+            "value": 407.6938622727291,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 407.6671369090987 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/10/1/iterations:11/repeats:1",
+            "value": 406.34510154545336,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 406.31983699999677 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/11/1/iterations:11/repeats:1",
+            "value": 406.87711290909397,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 406.8452444545404 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/0/12/1/iterations:11/repeats:1",
+            "value": 411.9220899999825,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 411.89860472726735 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/0/1/iterations:11/repeats:1",
+            "value": 224.00179572727293,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.98699590908936 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/1/1/iterations:11/repeats:1",
+            "value": 239.62553463636803,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.60933209090481 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/2/1/iterations:11/repeats:1",
+            "value": 241.1723405454557,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.1536103636329 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/3/1/iterations:11/repeats:1",
+            "value": 221.96896572729037,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 221.9489675454621 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/4/1/iterations:11/repeats:1",
+            "value": 222.48317354544932,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.466809454545 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/5/1/iterations:11/repeats:1",
+            "value": 229.618597636359,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.59651299999513 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/6/1/iterations:11/repeats:1",
+            "value": 231.44730663637927,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.4337963636345 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/7/1/iterations:11/repeats:1",
+            "value": 229.34489399999208,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.32257200000095 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/8/1/iterations:11/repeats:1",
+            "value": 309.8204978181953,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 309.7960043636373 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/9/1/iterations:11/repeats:1",
+            "value": 312.01706627271875,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 311.9947975454703 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/10/1/iterations:11/repeats:1",
+            "value": 312.48808754544785,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 312.4698586363634 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/11/1/iterations:11/repeats:1",
+            "value": 314.72196745455057,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 314.70400018181203 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/1/12/1/iterations:11/repeats:1",
+            "value": 312.48345218180225,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 312.46783899998513 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/0/1/iterations:11/repeats:1",
+            "value": 234.29612227271883,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.28486936363285 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/1/1/iterations:11/repeats:1",
+            "value": 226.99981581817238,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.9867811818048 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/2/1/iterations:11/repeats:1",
+            "value": 219.72206654545928,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.70346872727862 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/3/1/iterations:11/repeats:1",
+            "value": 234.767438272725,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.75034999999232 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/4/1/iterations:11/repeats:1",
+            "value": 236.3087469090963,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.29177799999854 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/5/1/iterations:11/repeats:1",
+            "value": 239.72758445455094,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.71234545454288 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/6/1/iterations:11/repeats:1",
+            "value": 237.54388372729161,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.52066199999305 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/7/1/iterations:11/repeats:1",
+            "value": 239.66788054545677,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.6491269999966 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/8/1/iterations:11/repeats:1",
+            "value": 236.04257536362638,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.0248440000057 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/9/1/iterations:11/repeats:1",
+            "value": 239.22063890908746,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.19982072727015 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/10/1/iterations:11/repeats:1",
+            "value": 238.5456669090796,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 238.52745727272534 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/11/1/iterations:11/repeats:1",
+            "value": 240.6842746363509,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.66473963636201 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/2/12/1/iterations:11/repeats:1",
+            "value": 242.65079236362328,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.6352166363689 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/0/1/iterations:11/repeats:1",
+            "value": 402.0164642727402,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 401.98939327272205 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/1/1/iterations:11/repeats:1",
+            "value": 392.758742636364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 392.2744559090874 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/2/1/iterations:11/repeats:1",
+            "value": 382.34717545455254,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 382.3183942727362 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/3/1/iterations:11/repeats:1",
+            "value": 401.31417572727264,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 401.2855619090797 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/4/1/iterations:11/repeats:1",
+            "value": 400.25242836364583,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 400.2201753636324 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/5/1/iterations:11/repeats:1",
+            "value": 404.60266090909414,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 404.56401363636274 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/6/1/iterations:11/repeats:1",
+            "value": 404.29241981818944,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 404.2642735454468 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/7/1/iterations:11/repeats:1",
+            "value": 403.976263636361,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 403.94046663635146 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/8/1/iterations:11/repeats:1",
+            "value": 398.4797168181806,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 398.4538229090876 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/9/1/iterations:11/repeats:1",
+            "value": 402.1934134545559,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 402.151070454548 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/10/1/iterations:11/repeats:1",
+            "value": 402.8570035454364,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 402.8300731818242 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/11/1/iterations:11/repeats:1",
+            "value": 404.0111997272685,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 403.9743319090948 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/3/12/1/iterations:11/repeats:1",
+            "value": 408.859905454516,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 408.82950309091115 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/0/1/iterations:11/repeats:1",
+            "value": 228.3669342727163,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.34886627271607 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/1/1/iterations:11/repeats:1",
+            "value": 210.1869919090611,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.1714613636225 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/2/1/iterations:11/repeats:1",
+            "value": 216.3806174545574,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.3647135454622 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/3/1/iterations:11/repeats:1",
+            "value": 233.52600027270785,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.50869745455714 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/4/1/iterations:11/repeats:1",
+            "value": 235.10793081818932,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.09335854545168 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/5/1/iterations:11/repeats:1",
+            "value": 237.19496272728563,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.17597409092213 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/6/1/iterations:11/repeats:1",
+            "value": 238.7241532727041,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 238.70778399999506 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/7/1/iterations:11/repeats:1",
+            "value": 239.87057699998167,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.8505833636219 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/8/1/iterations:11/repeats:1",
+            "value": 198.14133645455843,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.123303363652 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/9/1/iterations:11/repeats:1",
+            "value": 206.59025881815813,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.57163072726027 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/10/1/iterations:11/repeats:1",
+            "value": 208.39827836363673,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.38219081819759 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/11/1/iterations:11/repeats:1",
+            "value": 211.3187813636366,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.30524236363354 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/21/4/12/1/iterations:11/repeats:1",
+            "value": 213.16976781818911,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.1513395454683 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/0/1/iterations:11/repeats:1",
+            "value": 189.61844890906252,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 189.6035939091069 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/1/1/iterations:11/repeats:1",
+            "value": 187.36004263634888,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 187.34371263634455 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/2/1/iterations:11/repeats:1",
+            "value": 184.89810300000252,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.88104554545646 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/3/1/iterations:11/repeats:1",
+            "value": 173.19917554546421,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 173.18669154544543 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/4/1/iterations:11/repeats:1",
+            "value": 174.5228822727437,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.5099182727162 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/5/1/iterations:11/repeats:1",
+            "value": 198.4356670909206,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.42068254545418 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/6/1/iterations:11/repeats:1",
+            "value": 210.85201927272382,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.83843281818108 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/7/1/iterations:11/repeats:1",
+            "value": 208.8556115454594,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.8369926363653 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/8/1/iterations:11/repeats:1",
+            "value": 180.5535732727218,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.54057972726284 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/9/1/iterations:11/repeats:1",
+            "value": 205.28011227270326,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.26409881817514 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/10/1/iterations:11/repeats:1",
+            "value": 209.87923281820093,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.8617816363499 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/11/1/iterations:11/repeats:1",
+            "value": 203.2341781818187,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.21984445453464 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/12/1/iterations:11/repeats:1",
+            "value": 198.98073390909715,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.95926263635292 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/0/1/iterations:11/repeats:1",
+            "value": 177.64056445457754,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 177.62967145453828 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/1/1/iterations:11/repeats:1",
+            "value": 183.42352954546598,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.40303200001142 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/2/1/iterations:11/repeats:1",
+            "value": 175.8536649999769,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 175.84049209091808 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/3/1/iterations:11/repeats:1",
+            "value": 157.72567909090702,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 157.71593818182984 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/4/1/iterations:11/repeats:1",
+            "value": 158.91345727273304,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 158.9016608181737 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/5/1/iterations:11/repeats:1",
+            "value": 182.29367536365646,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.2799710908963 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/6/1/iterations:11/repeats:1",
+            "value": 193.7555180000097,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.73806490908794 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/7/1/iterations:11/repeats:1",
+            "value": 188.9547722727333,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 188.94105681816984 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/8/1/iterations:11/repeats:1",
+            "value": 180.06809809094193,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.05391454543812 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/9/1/iterations:11/repeats:1",
+            "value": 204.2784419999903,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.26219663636402 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/10/1/iterations:11/repeats:1",
+            "value": 209.08885609089174,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.07021390908912 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/11/1/iterations:11/repeats:1",
+            "value": 202.56307063635342,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 202.54295654546115 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/1/12/1/iterations:11/repeats:1",
+            "value": 196.07782881819895,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.06384345454651 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/0/1/iterations:11/repeats:1",
+            "value": 167.51876254544516,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.50267954545382 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/1/1/iterations:11/repeats:1",
+            "value": 171.09022045451638,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.07575263635638 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/2/1/iterations:11/repeats:1",
+            "value": 178.4717952727161,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.45681072727032 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/3/1/iterations:11/repeats:1",
+            "value": 167.24922190906,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.23615299999685 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/4/1/iterations:11/repeats:1",
+            "value": 180.24777527270172,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.23086490910083 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/5/1/iterations:11/repeats:1",
+            "value": 186.09550800002498,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 186.07898209089316 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/6/1/iterations:11/repeats:1",
+            "value": 191.2248443636186,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.20765672726685 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/7/1/iterations:11/repeats:1",
+            "value": 198.52663745454763,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 198.51047027273952 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/8/1/iterations:11/repeats:1",
+            "value": 186.93912409092016,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 186.92273272726695 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/9/1/iterations:11/repeats:1",
+            "value": 211.2917046363443,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.27756718182025 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/10/1/iterations:11/repeats:1",
+            "value": 205.70314354542708,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.6834265454613 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/11/1/iterations:11/repeats:1",
+            "value": 190.68977990909016,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 190.6747535454501 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/2/12/1/iterations:11/repeats:1",
+            "value": 182.92378500001922,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 182.9061509999974 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/0/1/iterations:11/repeats:1",
+            "value": 264.5392898181688,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 264.51333700000845 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/1/1/iterations:11/repeats:1",
+            "value": 271.62436781819366,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 271.6039547272596 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/2/1/iterations:11/repeats:1",
+            "value": 285.50699027271713,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 285.4823463636339 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/3/1/iterations:11/repeats:1",
+            "value": 268.4804347272389,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 268.45817518181485 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/4/1/iterations:11/repeats:1",
+            "value": 263.7653697272733,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 263.74019154544925 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/5/1/iterations:11/repeats:1",
+            "value": 289.241999727272,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 289.2235970909124 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/6/1/iterations:11/repeats:1",
+            "value": 288.3756619999903,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 288.3347789090956 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/7/1/iterations:11/repeats:1",
+            "value": 302.9375953636356,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 302.91351509090833 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/8/1/iterations:11/repeats:1",
+            "value": 261.6636827272652,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 261.64013536363615 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/9/1/iterations:11/repeats:1",
+            "value": 312.61495436365294,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 312.5856263636499 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/10/1/iterations:11/repeats:1",
+            "value": 324.505684454545,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 324.47732409090435 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/11/1/iterations:11/repeats:1",
+            "value": 314.9585333636341,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 314.933734181812 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/3/12/1/iterations:11/repeats:1",
+            "value": 301.2909953636567,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 301.2696280909288 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/0/1/iterations:11/repeats:1",
+            "value": 168.56939309090276,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 168.55478509089815 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/1/1/iterations:11/repeats:1",
+            "value": 174.8702287272863,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 174.8566488181909 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/2/1/iterations:11/repeats:1",
+            "value": 178.6056825454497,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.59345981820627 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/3/1/iterations:11/repeats:1",
+            "value": 167.03813418181116,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.0266884545361 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/4/1/iterations:11/repeats:1",
+            "value": 180.22752027272045,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.2149088181812 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/5/1/iterations:11/repeats:1",
+            "value": 193.76041418184866,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.74856209089393 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/6/1/iterations:11/repeats:1",
+            "value": 203.4411362727207,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.42519490908342 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/7/1/iterations:11/repeats:1",
+            "value": 196.36484436362232,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.3546386363801 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/8/1/iterations:11/repeats:1",
+            "value": 162.51528609092765,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 162.50260290908872 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/9/1/iterations:11/repeats:1",
+            "value": 201.72547336365326,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 201.711921363643 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/10/1/iterations:11/repeats:1",
+            "value": 207.96379609088365,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 207.94778372725307 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/11/1/iterations:11/repeats:1",
+            "value": 195.93186245455482,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.9188675454739 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/23/4/12/1/iterations:11/repeats:1",
+            "value": 184.57628836366976,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.56429981816572 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/0/1/iterations:11/repeats:1",
+            "value": 167.4800414545478,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 167.46716881818264 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/1/1/iterations:11/repeats:1",
+            "value": 170.48786627273412,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 170.47461427273447 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/2/1/iterations:11/repeats:1",
+            "value": 178.5115677272932,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.4995153636208 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/3/1/iterations:11/repeats:1",
+            "value": 169.1376472727329,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 169.0623433636657 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/4/1/iterations:11/repeats:1",
+            "value": 180.0896373636285,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.07594799998762 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/5/1/iterations:11/repeats:1",
+            "value": 186.18465318182973,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 186.1669180000056 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/6/1/iterations:11/repeats:1",
+            "value": 192.73975772731237,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 192.72528627272385 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/7/1/iterations:11/repeats:1",
+            "value": 196.77622045454964,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.7577665454469 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/8/1/iterations:11/repeats:1",
+            "value": 187.64478672727074,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 187.62710599999494 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/9/1/iterations:11/repeats:1",
+            "value": 211.12587418180985,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.1036929999996 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/10/1/iterations:11/repeats:1",
+            "value": 206.32011545454918,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.30163636364657 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/11/1/iterations:11/repeats:1",
+            "value": 190.83325754544686,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 190.81782118184327 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/2/12/1/iterations:11/repeats:1",
+            "value": 183.2820224545189,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 183.26489536362217 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/0/1/iterations:11/repeats:1",
+            "value": 263.6265650908999,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 263.6071748181828 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/1/1/iterations:11/repeats:1",
+            "value": 270.4478416363517,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 270.42455881817 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/2/1/iterations:11/repeats:1",
+            "value": 285.30992663639734,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 285.28620309093225 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/3/1/iterations:11/repeats:1",
+            "value": 266.1717977272763,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 266.1466169999833 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/4/1/iterations:11/repeats:1",
+            "value": 264.0955589999976,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 264.0761098181511 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/5/1/iterations:11/repeats:1",
+            "value": 288.83217036363106,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 288.80909163639114 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/6/1/iterations:11/repeats:1",
+            "value": 284.71875518181895,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 284.6946761818055 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/7/1/iterations:11/repeats:1",
+            "value": 302.9922328181452,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 302.9665949999815 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/8/1/iterations:11/repeats:1",
+            "value": 261.9399573636243,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 261.92360927275746 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/9/1/iterations:11/repeats:1",
+            "value": 312.8663594545535,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 312.8449624545779 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/10/1/iterations:11/repeats:1",
+            "value": 324.93808154545565,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 324.9125579999682 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/11/1/iterations:11/repeats:1",
+            "value": 315.2634650909104,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 315.23859163636104 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/3/12/1/iterations:11/repeats:1",
+            "value": 302.423389454568,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 302.3946475454564 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/0/1/iterations:11/repeats:1",
+            "value": 171.03304663636334,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 171.02100327271975 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/1/1/iterations:11/repeats:1",
+            "value": 177.00558672727723,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 176.98957027269816 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/2/1/iterations:11/repeats:1",
+            "value": 178.12961872728422,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 178.11639172726825 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/3/1/iterations:11/repeats:1",
+            "value": 166.74695536361966,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 166.73120309091743 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/4/1/iterations:11/repeats:1",
+            "value": 180.1606984545701,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 180.14663081819228 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/5/1/iterations:11/repeats:1",
+            "value": 193.63336718184985,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 193.6165850000345 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/6/1/iterations:11/repeats:1",
+            "value": 203.3849459999973,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.36609527273387 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/7/1/iterations:11/repeats:1",
+            "value": 196.17645081817417,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 196.15909618183153 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/8/1/iterations:11/repeats:1",
+            "value": 158.8768038181611,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 158.86646327271592 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/9/1/iterations:11/repeats:1",
+            "value": 197.57208336361808,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 197.55328172728198 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/10/1/iterations:11/repeats:1",
+            "value": 208.1558511818416,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 208.14102245454208 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/11/1/iterations:11/repeats:1",
+            "value": 199.72144509091032,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 199.70700490909041 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/24/4/12/1/iterations:11/repeats:1",
+            "value": 184.909856090888,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 184.8949861818338 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/0/1/iterations:11/repeats:1",
+            "value": 245.5246190909086,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.50214518182077 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/1/1/iterations:11/repeats:1",
+            "value": 236.72701790912305,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.71199509094137 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/2/1/iterations:11/repeats:1",
+            "value": 229.878181909085,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.85647045454078 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/3/1/iterations:11/repeats:1",
+            "value": 244.86360581820256,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.8445458181926 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/4/1/iterations:11/repeats:1",
+            "value": 246.43423981817912,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.41894718181655 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/5/1/iterations:11/repeats:1",
+            "value": 247.37116090909694,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.3519649090783 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/6/1/iterations:11/repeats:1",
+            "value": 248.34748945452455,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.32547399997068 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/7/1/iterations:11/repeats:1",
+            "value": 249.7491211818008,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.72981409089036 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/8/1/iterations:11/repeats:1",
+            "value": 245.4071326363357,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.38952863638934 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/9/1/iterations:11/repeats:1",
+            "value": 247.3623131817972,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.34425418182582 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/10/1/iterations:11/repeats:1",
+            "value": 247.74003736361422,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.722818545464 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/11/1/iterations:11/repeats:1",
+            "value": 251.03936745455775,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.01950981818598 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/2/12/1/iterations:11/repeats:1",
+            "value": 253.3409575454574,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.32694290909785 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/0/1/iterations:11/repeats:1",
+            "value": 240.09242881815723,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.0746995454442 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/1/1/iterations:11/repeats:1",
+            "value": 217.48818027270482,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.47194536361678 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/2/1/iterations:11/repeats:1",
+            "value": 224.6694760000206,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 224.65383663633145 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/3/1/iterations:11/repeats:1",
+            "value": 243.49611672728727,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.4822133636358 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/4/1/iterations:11/repeats:1",
+            "value": 244.67473527275533,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.6549358181652 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/5/1/iterations:11/repeats:1",
+            "value": 246.7075803636114,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.6908624545464 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/6/1/iterations:11/repeats:1",
+            "value": 248.33612172725142,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.31711681818805 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/7/1/iterations:11/repeats:1",
+            "value": 249.69313872725252,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.6803613636406 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/8/1/iterations:11/repeats:1",
+            "value": 207.9435816363829,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 207.93422209093976 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/9/1/iterations:11/repeats:1",
+            "value": 216.6387449091086,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.62447881821706 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/10/1/iterations:11/repeats:1",
+            "value": 218.51254872725886,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 218.50004072728717 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/11/1/iterations:11/repeats:1",
+            "value": 220.62690081818138,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 220.61661690912098 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/25/4/12/1/iterations:11/repeats:1",
+            "value": 225.37454427269537,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.36005545453008 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/0/1/iterations:11/repeats:1",
+            "value": 242.06573945453286,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.0538926363737 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/1/1/iterations:11/repeats:1",
+            "value": 233.30177418182012,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.28917227271714 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/2/1/iterations:11/repeats:1",
+            "value": 229.72058254543464,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.70919954547173 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/3/1/iterations:11/repeats:1",
+            "value": 238.80879145454773,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 238.79374299998415 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/4/1/iterations:11/repeats:1",
+            "value": 241.26718890908126,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.25137045451663 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/5/1/iterations:11/repeats:1",
+            "value": 243.8914407272767,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.8759654545389 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/6/1/iterations:11/repeats:1",
+            "value": 244.9891658181762,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.97547227272 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/7/1/iterations:11/repeats:1",
+            "value": 246.19151027272065,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.1772379999936 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/8/1/iterations:11/repeats:1",
+            "value": 241.01557145455774,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.99982409089452 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/9/1/iterations:11/repeats:1",
+            "value": 246.50876790908362,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.44434581816975 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/10/1/iterations:11/repeats:1",
+            "value": 246.13158936360625,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.1114170000242 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/11/1/iterations:11/repeats:1",
+            "value": 248.73375709090726,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.7199980909364 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/2/12/1/iterations:11/repeats:1",
+            "value": 249.10301727273193,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.0849525454657 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/0/1/iterations:11/repeats:1",
+            "value": 239.4362782727264,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.4186219999855 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/1/1/iterations:11/repeats:1",
+            "value": 216.67028154545486,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.6562873636725 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/2/1/iterations:11/repeats:1",
+            "value": 224.11373981818045,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 224.096610090948 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/3/1/iterations:11/repeats:1",
+            "value": 237.44456972727593,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.42661309093322 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/4/1/iterations:11/repeats:1",
+            "value": 239.39211381821224,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.3750780908952 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/5/1/iterations:11/repeats:1",
+            "value": 245.90315745453236,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.88255909090796 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/6/1/iterations:11/repeats:1",
+            "value": 250.82748718184368,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.809774272718 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/7/1/iterations:11/repeats:1",
+            "value": 250.1672584545221,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.143163545462 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/8/1/iterations:11/repeats:1",
+            "value": 204.00864436363588,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 203.99668172727945 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/9/1/iterations:11/repeats:1",
+            "value": 212.07599354544402,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.05576754544546 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/10/1/iterations:11/repeats:1",
+            "value": 213.99496190906575,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.98148572730364 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/11/1/iterations:11/repeats:1",
+            "value": 217.58629181815857,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.57029890911573 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/26/4/12/1/iterations:11/repeats:1",
+            "value": 218.46969718180017,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 218.45269809091405 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/0/1/iterations:11/repeats:1",
+            "value": 248.6019677272783,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.58187890909406 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/1/1/iterations:11/repeats:1",
+            "value": 232.18563909089923,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.1654923636164 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/2/1/iterations:11/repeats:1",
+            "value": 233.55443018181177,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.53638654547964 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/3/1/iterations:11/repeats:1",
+            "value": 252.00282681817043,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.98366990910225 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/4/1/iterations:11/repeats:1",
+            "value": 253.1797523636421,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.15603890910344 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/5/1/iterations:11/repeats:1",
+            "value": 255.86866254546047,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 255.8513821818451 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/6/1/iterations:11/repeats:1",
+            "value": 254.15755509088328,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.1341470908843 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/7/1/iterations:11/repeats:1",
+            "value": 255.4074342727042,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 255.3879227272608 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/8/1/iterations:11/repeats:1",
+            "value": 237.59358963636922,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 237.57651327274618 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/9/1/iterations:11/repeats:1",
+            "value": 239.25252463637165,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.2338605454411 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/10/1/iterations:11/repeats:1",
+            "value": 242.44949672728663,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.42898836361994 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/11/1/iterations:11/repeats:1",
+            "value": 242.8651345454372,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.84698972728208 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/2/12/1/iterations:11/repeats:1",
+            "value": 246.51109754544947,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.4887184545329 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/0/1/iterations:11/repeats:1",
+            "value": 222.19848045456686,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.1817869999954 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/1/1/iterations:11/repeats:1",
+            "value": 206.04933072726536,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.0332583636492 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/2/1/iterations:11/repeats:1",
+            "value": 226.7222875454784,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.70657545454148 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/3/1/iterations:11/repeats:1",
+            "value": 246.7354042727162,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.71338663636726 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/4/1/iterations:11/repeats:1",
+            "value": 248.62580009089058,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.6047615454316 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/5/1/iterations:11/repeats:1",
+            "value": 249.76907718184356,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.7542930908904 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/6/1/iterations:11/repeats:1",
+            "value": 249.91047245455113,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.88791545452344 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/7/1/iterations:11/repeats:1",
+            "value": 251.16924554545633,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.14928836364925 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/8/1/iterations:11/repeats:1",
+            "value": 209.14708818182507,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.1299639999885 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/9/1/iterations:11/repeats:1",
+            "value": 213.2025401818034,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.18389436365496 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/10/1/iterations:11/repeats:1",
+            "value": 215.66834900001842,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 215.65170709093516 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/11/1/iterations:11/repeats:1",
+            "value": 218.1578502727048,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 218.14027454547613 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/27/4/12/1/iterations:11/repeats:1",
+            "value": 222.3350453636654,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.31642527272427 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/0/1/iterations:11/repeats:1",
+            "value": 250.6828660909212,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.66343081818394 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/1/1/iterations:11/repeats:1",
+            "value": 243.9194485454705,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.9030554545835 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/2/1/iterations:11/repeats:1",
+            "value": 234.61848309092272,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.60126300001733 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/3/1/iterations:11/repeats:1",
+            "value": 248.72313081819314,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.704047090872 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/4/1/iterations:11/repeats:1",
+            "value": 251.04900872727077,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.03211309086956 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/5/1/iterations:11/repeats:1",
+            "value": 252.48028836362707,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 252.45857627272596 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/6/1/iterations:11/repeats:1",
+            "value": 252.5047240909027,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 252.48028145456786 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/7/1/iterations:11/repeats:1",
+            "value": 253.4440113636265,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.42220900000194 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/8/1/iterations:11/repeats:1",
+            "value": 248.07708781814983,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.05757936366552 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/9/1/iterations:11/repeats:1",
+            "value": 249.83447609090283,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.81584827272937 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/10/1/iterations:11/repeats:1",
+            "value": 250.35310581820752,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.33285572730662 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/11/1/iterations:11/repeats:1",
+            "value": 252.2205613636288,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 252.20250363632988 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/2/12/1/iterations:11/repeats:1",
+            "value": 254.59481354544715,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.57726118181446 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/0/1/iterations:11/repeats:1",
+            "value": 243.44754390912468,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.42478381818594 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/1/1/iterations:11/repeats:1",
+            "value": 220.7514192727186,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 220.73318454543121 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/2/1/iterations:11/repeats:1",
+            "value": 231.77305454543205,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.7596717272698 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/3/1/iterations:11/repeats:1",
+            "value": 245.17231190909362,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.15415272724732 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/4/1/iterations:11/repeats:1",
+            "value": 248.06559463637643,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.04251490910576 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/5/1/iterations:11/repeats:1",
+            "value": 251.51040700000686,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.49526918180115 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/6/1/iterations:11/repeats:1",
+            "value": 253.76162163634447,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.7395569999965 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/7/1/iterations:11/repeats:1",
+            "value": 254.45503854544685,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.43451899999755 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/8/1/iterations:11/repeats:1",
+            "value": 210.95388927274556,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.9417988181535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/9/1/iterations:11/repeats:1",
+            "value": 219.3892831818299,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.37575599998706 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/10/1/iterations:11/repeats:1",
+            "value": 223.12500181818575,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.11247954547235 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/11/1/iterations:11/repeats:1",
+            "value": 225.86762600001913,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.8558955454646 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/28/4/12/1/iterations:11/repeats:1",
+            "value": 225.99585363638073,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.96327245454714 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/0/1/iterations:11/repeats:1",
+            "value": 255.58764418180792,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 255.38228954544385 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/1/1/iterations:11/repeats:1",
+            "value": 239.9172379090983,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.8961783636547 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/2/1/iterations:11/repeats:1",
+            "value": 239.26415209089927,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.24590909093075 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/3/1/iterations:11/repeats:1",
+            "value": 256.50654536366346,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 256.48530645453735 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/4/1/iterations:11/repeats:1",
+            "value": 257.81772663636235,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 257.79361254543886 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/5/1/iterations:11/repeats:1",
+            "value": 258.61501872726546,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 258.59207863637 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/6/1/iterations:11/repeats:1",
+            "value": 258.61827509090125,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 258.5939067272937 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/7/1/iterations:11/repeats:1",
+            "value": 259.74754354543126,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 259.73158099999307 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/8/1/iterations:11/repeats:1",
+            "value": 254.0187815454622,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.9956990909063 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/9/1/iterations:11/repeats:1",
+            "value": 254.62341318184784,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.60200481819066 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/10/1/iterations:11/repeats:1",
+            "value": 254.63249072729676,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.61583927273585 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/11/1/iterations:11/repeats:1",
+            "value": 256.0121159090572,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 255.98985490908242 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/2/12/1/iterations:11/repeats:1",
+            "value": 258.9444997272701,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 258.92489527272613 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/0/1/iterations:11/repeats:1",
+            "value": 231.2300417272788,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.2078204545287 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/1/1/iterations:11/repeats:1",
+            "value": 214.87694318185194,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 214.85993836362965 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/2/1/iterations:11/repeats:1",
+            "value": 233.416123272739,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.39648754542642 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/3/1/iterations:11/repeats:1",
+            "value": 252.379225727261,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 252.35730645454169 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/4/1/iterations:11/repeats:1",
+            "value": 253.49336581819608,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.4723057273037 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/5/1/iterations:11/repeats:1",
+            "value": 254.2835880908983,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.26417327269684 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/6/1/iterations:11/repeats:1",
+            "value": 254.41662281818108,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.39221999997906 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/7/1/iterations:11/repeats:1",
+            "value": 256.0796725454731,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 256.0577569999871 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/8/1/iterations:11/repeats:1",
+            "value": 219.49574336361945,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.47866763635332 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/9/1/iterations:11/repeats:1",
+            "value": 221.88253009091403,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 221.86463127272046 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/10/1/iterations:11/repeats:1",
+            "value": 228.95189536364506,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.93450572725916 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/11/1/iterations:11/repeats:1",
+            "value": 226.16930027272082,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.14950045453952 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/29/4/12/1/iterations:11/repeats:1",
+            "value": 229.27102527273746,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.25811318183068 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/0/1/iterations:11/repeats:1",
+            "value": 249.47817063635242,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.45943236364408 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/1/1/iterations:11/repeats:1",
+            "value": 242.93687672727836,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.9169319091009 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/2/1/iterations:11/repeats:1",
+            "value": 241.8826690909141,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.86850790907886 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/3/1/iterations:11/repeats:1",
+            "value": 231.53401109092638,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.5175767272525 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/4/1/iterations:11/repeats:1",
+            "value": 250.48121954548398,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.462017454538 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/5/1/iterations:11/repeats:1",
+            "value": 280.4082520909271,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 280.38894327272084 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/6/1/iterations:11/repeats:1",
+            "value": 270.40718699998416,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 270.3853919090927 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/7/1/iterations:11/repeats:1",
+            "value": 260.682558727281,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 260.66816327271556 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/8/1/iterations:11/repeats:1",
+            "value": 216.09394245454249,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 216.08370845454127 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/9/1/iterations:11/repeats:1",
+            "value": 229.44805963635935,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.43431609093585 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/10/1/iterations:11/repeats:1",
+            "value": 257.71386899999595,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 257.7001301818365 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/11/1/iterations:11/repeats:1",
+            "value": 251.60549081820963,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.59353590908557 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/2/12/1/iterations:11/repeats:1",
+            "value": 247.01616227275736,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.00400718182374 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/0/1/iterations:11/repeats:1",
+            "value": 244.49502527274737,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.48016236361912 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/1/1/iterations:11/repeats:1",
+            "value": 217.03431336362138,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.02308636362102 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/2/1/iterations:11/repeats:1",
+            "value": 233.69257936366756,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.6804988181856 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/3/1/iterations:11/repeats:1",
+            "value": 229.77442645457234,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.76048681820512 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/4/1/iterations:11/repeats:1",
+            "value": 236.7027246363746,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.61286754544233 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/5/1/iterations:11/repeats:1",
+            "value": 266.8540774545611,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 266.83274663636524 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/6/1/iterations:11/repeats:1",
+            "value": 279.08934118179536,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 279.06931972727926 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/7/1/iterations:11/repeats:1",
+            "value": 266.8249537272541,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 266.804712818157 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/8/1/iterations:11/repeats:1",
+            "value": 191.07183300002362,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 191.0582213636603 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/9/1/iterations:11/repeats:1",
+            "value": 195.47058300002556,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 195.45469627271152 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/10/1/iterations:11/repeats:1",
+            "value": 220.2520385454508,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 220.2370660909103 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/11/1/iterations:11/repeats:1",
+            "value": 233.61491536363908,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.5964362726951 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/30/4/12/1/iterations:11/repeats:1",
+            "value": 228.29648172728412,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.27818163634882 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/0/1/iterations:11/repeats:1",
+            "value": 240.9013558181786,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.8872143636555 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/1/1/iterations:11/repeats:1",
+            "value": 236.39170399999122,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.37885300000892 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/2/1/iterations:11/repeats:1",
+            "value": 235.86623809090023,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.85174927273493 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/3/1/iterations:11/repeats:1",
+            "value": 206.0866101818316,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.07262909090258 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/4/1/iterations:11/repeats:1",
+            "value": 236.54804027273713,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.53751436363152 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/5/1/iterations:11/repeats:1",
+            "value": 257.4403683636526,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 257.4292577272982 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/6/1/iterations:11/repeats:1",
+            "value": 254.41458645458295,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 254.4010653636674 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/7/1/iterations:11/repeats:1",
+            "value": 250.25677100000559,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.24483990910085 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/8/1/iterations:11/repeats:1",
+            "value": 232.76679281819023,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.75711527272009 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/9/1/iterations:11/repeats:1",
+            "value": 257.3483232727085,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 257.33795745455524 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/10/1/iterations:11/repeats:1",
+            "value": 253.48094209088728,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.466171454544 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/11/1/iterations:11/repeats:1",
+            "value": 248.4652967272764,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.45031454548337 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/2/12/1/iterations:11/repeats:1",
+            "value": 245.2645878181763,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.25218272728208 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/0/1/iterations:11/repeats:1",
+            "value": 236.90464045454394,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.8898430909212 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/1/1/iterations:11/repeats:1",
+            "value": 224.48917954546812,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 224.47362218182124 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/2/1/iterations:11/repeats:1",
+            "value": 231.4447380909273,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.42913263634247 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/3/1/iterations:11/repeats:1",
+            "value": 205.9842452727439,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 205.46638827272545 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/4/1/iterations:11/repeats:1",
+            "value": 231.85648218180756,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.84328381818307 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/5/1/iterations:11/repeats:1",
+            "value": 256.7863160000095,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 256.7709418181866 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/6/1/iterations:11/repeats:1",
+            "value": 253.83317490910815,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 253.81438199999386 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/7/1/iterations:11/repeats:1",
+            "value": 248.14280736365453,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.12666318178924 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/8/1/iterations:11/repeats:1",
+            "value": 185.6938445454365,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 185.67942663635634 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/9/1/iterations:11/repeats:1",
+            "value": 234.37040454543668,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.3496783636593 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/10/1/iterations:11/repeats:1",
+            "value": 240.9977542726913,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.98412163638469 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/11/1/iterations:11/repeats:1",
+            "value": 238.6515270000018,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 238.63284618181007 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/31/4/12/1/iterations:11/repeats:1",
+            "value": 232.48062809092187,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.46393272727965 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/0/1/iterations:11/repeats:1",
+            "value": 226.27566090911634,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.25139754547325 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/1/1/iterations:11/repeats:1",
+            "value": 227.31874927272986,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.30150718180911 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/2/1/iterations:11/repeats:1",
+            "value": 226.39877281819116,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.37944490911238 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/3/1/iterations:11/repeats:1",
+            "value": 219.37770727274918,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.36158054545146 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/4/1/iterations:11/repeats:1",
+            "value": 245.35228772728343,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.33302427272992 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/5/1/iterations:11/repeats:1",
+            "value": 257.77861981817875,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 257.760421272699 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/6/1/iterations:11/repeats:1",
+            "value": 247.86582554543202,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.8504978181594 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/7/1/iterations:11/repeats:1",
+            "value": 240.97487318183332,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.9585445454716 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/8/1/iterations:11/repeats:1",
+            "value": 242.4653893636291,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.45154627272893 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/9/1/iterations:11/repeats:1",
+            "value": 258.50467681820277,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 258.488611545462 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/10/1/iterations:11/repeats:1",
+            "value": 250.07581718182337,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.06081581816696 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/11/1/iterations:11/repeats:1",
+            "value": 240.1044820000028,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 240.08989027271872 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/2/12/1/iterations:11/repeats:1",
+            "value": 236.310772909085,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.29558772728905 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/0/1/iterations:11/repeats:1",
+            "value": 231.83691109091922,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.7787366363601 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/1/1/iterations:11/repeats:1",
+            "value": 218.02984863635092,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 218.01336709090307 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/2/1/iterations:11/repeats:1",
+            "value": 222.4331405454491,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.41630427275925 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/3/1/iterations:11/repeats:1",
+            "value": 218.59126036365112,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 218.57123281820762 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/4/1/iterations:11/repeats:1",
+            "value": 243.0755032727244,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.06010372728534 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/5/1/iterations:11/repeats:1",
+            "value": 258.56469927268995,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 258.54536945454043 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/6/1/iterations:11/repeats:1",
+            "value": 247.9977685454535,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.97733154545395 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/7/1/iterations:11/repeats:1",
+            "value": 238.65634845457282,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 238.6398097272914 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/8/1/iterations:11/repeats:1",
+            "value": 194.205817272756,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 194.18837009094534 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/9/1/iterations:11/repeats:1",
+            "value": 236.14793109089243,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.130437090899 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/10/1/iterations:11/repeats:1",
+            "value": 241.98764063633215,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.97113627273708 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/11/1/iterations:11/repeats:1",
+            "value": 230.9100876363614,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.8904815454298 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/32/4/12/1/iterations:11/repeats:1",
+            "value": 223.79621299999351,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.7730032727334 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/0/1/iterations:11/repeats:1",
+            "value": 242.4033555454447,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.38049790909082 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/1/1/iterations:11/repeats:1",
+            "value": 227.38773981820322,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.36890554543524 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/2/1/iterations:11/repeats:1",
+            "value": 230.27689990906518,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.25642299998336 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/3/1/iterations:11/repeats:1",
+            "value": 247.74068445454262,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.7224223636602 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/4/1/iterations:11/repeats:1",
+            "value": 248.50178681820333,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.4779756363919 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/5/1/iterations:11/repeats:1",
+            "value": 248.33778090909288,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.31606854546737 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/6/1/iterations:11/repeats:1",
+            "value": 248.28016663638084,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.2644457272727 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/7/1/iterations:11/repeats:1",
+            "value": 249.8622939091216,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.8430203636417 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/8/1/iterations:11/repeats:1",
+            "value": 236.91280854543285,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.71447990909655 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/9/1/iterations:11/repeats:1",
+            "value": 236.64521381818884,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.6305413636176 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/10/1/iterations:11/repeats:1",
+            "value": 236.80546854542297,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.7898631817876 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/11/1/iterations:11/repeats:1",
+            "value": 239.61456727275535,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 239.59854481819838 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/2/12/1/iterations:11/repeats:1",
+            "value": 246.86059618182878,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.84331745455975 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/0/1/iterations:11/repeats:1",
+            "value": 217.74926818178838,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.73319409091775 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/1/1/iterations:11/repeats:1",
+            "value": 204.15791518185372,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 204.14503127275648 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/2/1/iterations:11/repeats:1",
+            "value": 223.72822490908882,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.71071554545614 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/3/1/iterations:11/repeats:1",
+            "value": 243.9559148182194,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.9386469999673 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/4/1/iterations:11/repeats:1",
+            "value": 247.79618727271472,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.77947818182093 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/5/1/iterations:11/repeats:1",
+            "value": 247.13889400002452,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.11753163637695 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/6/1/iterations:11/repeats:1",
+            "value": 247.59595945451193,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 247.57891445452432 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/7/1/iterations:11/repeats:1",
+            "value": 248.94918800001423,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.92738118180867 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/8/1/iterations:11/repeats:1",
+            "value": 206.77938118181126,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.76454490909566 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/9/1/iterations:11/repeats:1",
+            "value": 210.9092652727172,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 210.89337245455846 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/10/1/iterations:11/repeats:1",
+            "value": 213.05117745458284,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.03796836363372 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/11/1/iterations:11/repeats:1",
+            "value": 215.51618590906813,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 215.49546436360535 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/33/4/12/1/iterations:11/repeats:1",
+            "value": 221.72389127271427,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 221.70832618183505 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/0/1/iterations:11/repeats:1",
+            "value": 226.08319545452105,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 226.0683514545731 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/1/1/iterations:11/repeats:1",
+            "value": 221.79802227273368,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 221.77992490911822 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/2/1/iterations:11/repeats:1",
+            "value": 223.62857172728664,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 223.6126171818052 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/3/1/iterations:11/repeats:1",
+            "value": 228.49988709090624,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.4823405454352 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/4/1/iterations:11/repeats:1",
+            "value": 242.7625451818213,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 242.74789345455164 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/5/1/iterations:11/repeats:1",
+            "value": 251.4769103636354,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 251.4586812727347 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/6/1/iterations:11/repeats:1",
+            "value": 243.81587036367074,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.79756372730878 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/7/1/iterations:11/repeats:1",
+            "value": 234.58331263637692,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.56379090905764 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/8/1/iterations:11/repeats:1",
+            "value": 241.85850309091123,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.8433393635992 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/9/1/iterations:11/repeats:1",
+            "value": 249.02132209089442,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.00033209091404 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/10/1/iterations:11/repeats:1",
+            "value": 243.1960156363857,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 243.17844900001134 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/11/1/iterations:11/repeats:1",
+            "value": 233.85101272726223,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.83884518179084 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/2/12/1/iterations:11/repeats:1",
+            "value": 230.63757545452808,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.6195001817948 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/0/1/iterations:11/repeats:1",
+            "value": 222.48329590907318,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 222.46794454543885 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/1/1/iterations:11/repeats:1",
+            "value": 211.35512890908683,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.34089718179894 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/2/1/iterations:11/repeats:1",
+            "value": 217.45153281819347,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.4357383636644 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/3/1/iterations:11/repeats:1",
+            "value": 227.9419410908965,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.9249423636429 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/4/1/iterations:11/repeats:1",
+            "value": 241.46087954543626,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 241.44026800000904 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/5/1/iterations:11/repeats:1",
+            "value": 248.73615772726637,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.7190285454827 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/6/1/iterations:11/repeats:1",
+            "value": 244.2754242727212,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.2639081818098 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/7/1/iterations:11/repeats:1",
+            "value": 233.8341199999625,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.81409999997643 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/8/1/iterations:11/repeats:1",
+            "value": 206.4382674545248,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 206.42097163640344 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/9/1/iterations:11/repeats:1",
+            "value": 228.8550583636441,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 228.83761654545444 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/10/1/iterations:11/repeats:1",
+            "value": 232.4658907272847,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.44973390906537 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/11/1/iterations:11/repeats:1",
+            "value": 227.10038227271733,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 227.08230900000424 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/34/4/12/1/iterations:11/repeats:1",
+            "value": 217.94000027272307,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 217.9245311818208 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/0/1/iterations:11/repeats:1",
+            "value": 214.98556181818046,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 214.97042554545425 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/1/1/iterations:11/repeats:1",
+            "value": 213.4605129090646,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 213.4491211817972 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/2/1/iterations:11/repeats:1",
+            "value": 212.63537309092,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.6180351818386 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/3/1/iterations:11/repeats:1",
+            "value": 197.67280163635158,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 197.6560450909181 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/4/1/iterations:11/repeats:1",
+            "value": 212.1094041818155,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 211.9592681817928 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/5/1/iterations:11/repeats:1",
+            "value": 225.9867063636524,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.97421545453307 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/6/1/iterations:11/repeats:1",
+            "value": 225.04976136364846,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.03829254546045 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/7/1/iterations:11/repeats:1",
+            "value": 219.92433690907504,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.91045918180546 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/8/1/iterations:11/repeats:1",
+            "value": 209.394750727287,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.38492481817858 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/9/1/iterations:11/repeats:1",
+            "value": 234.29305909092528,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 234.28237854543775 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/10/1/iterations:11/repeats:1",
+            "value": 235.82472490910402,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 235.81244145456864 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/11/1/iterations:11/repeats:1",
+            "value": 232.97142263634834,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 232.95365081817593 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/35/2/12/1/iterations:11/repeats:1",
+            "value": 229.9698925454653,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 229.95721572727814 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/0/1/iterations:11/repeats:1",
+            "value": 214.46154127273655,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 214.45236563638238 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/1/1/iterations:11/repeats:1",
+            "value": 212.16014836363684,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.14850881816264 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/2/1/iterations:11/repeats:1",
+            "value": 212.3551499999766,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 212.34355963637924 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/3/1/iterations:11/repeats:1",
+            "value": 197.54896054543926,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 197.53731090908002 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/4/1/iterations:11/repeats:1",
+            "value": 209.90372627271756,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 209.88977090911993 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/5/1/iterations:11/repeats:1",
+            "value": 225.55781827271528,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 225.5495339999966 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/6/1/iterations:11/repeats:1",
+            "value": 224.4219132727184,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 224.411647363633 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/7/1/iterations:11/repeats:1",
+            "value": 219.49346845456768,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 219.48340618180075 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/8/1/iterations:11/repeats:1",
+            "value": 202.58344036363434,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 202.573387363662 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/9/1/iterations:11/repeats:1",
+            "value": 231.21241272730748,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 231.19915872728762 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/10/1/iterations:11/repeats:1",
+            "value": 236.1156111818342,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 236.10451809091418 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/11/1/iterations:11/repeats:1",
+            "value": 233.95641645451676,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 233.9427476363612 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/36/2/12/1/iterations:11/repeats:1",
+            "value": 230.59621627271554,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.58467136363768 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/0/1/iterations:11/repeats:1",
+            "value": 244.18237954544318,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.1710904545289 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/1/1/iterations:11/repeats:1",
+            "value": 230.33682972725893,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.32099990909543 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/2/1/iterations:11/repeats:1",
+            "value": 230.41936690908022,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 230.25009254545446 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/3/1/iterations:11/repeats:1",
+            "value": 246.4230829090907,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.40821472729095 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/4/1/iterations:11/repeats:1",
+            "value": 248.0312180909178,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.0163346363456 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/5/1/iterations:11/repeats:1",
+            "value": 248.3057833636518,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 248.2847739999918 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/6/1/iterations:11/repeats:1",
+            "value": 250.62242245456383,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 250.6047059090716 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/7/1/iterations:11/repeats:1",
+            "value": 249.6492983636513,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.63042436365868 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/8/1/iterations:11/repeats:1",
+            "value": 244.90276072728275,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 244.8874685454195 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/9/1/iterations:11/repeats:1",
+            "value": 245.9052847272522,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.88653554544427 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/10/1/iterations:11/repeats:1",
+            "value": 245.58312300000168,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 245.56217036363458 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/11/1/iterations:11/repeats:1",
+            "value": 246.67220209093185,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 246.65820545454733 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/37/2/12/1/iterations:11/repeats:1",
+            "value": 249.48048745454798,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 249.46222754546068 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/4/0/2/0/iterations:11/repeats:1",
+            "value": 156.86657509092004,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 156.8524393636091 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/22/0/0/0/iterations:11/repeats:1",
+            "value": 147.46875245455985,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 147.456070727251 ms\nthreads: 1"
+          },
+          {
+            "name": "BM_WorstCaseKick2s/1/0/2/0/iterations:11/repeats:1",
+            "value": 136.85128881818608,
+            "unit": "ms/iter",
+            "extra": "iterations: 11\ncpu: 136.84313654543573 ms\nthreads: 1"
           }
         ]
       }
