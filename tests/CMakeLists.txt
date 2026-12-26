@@ -105,6 +105,7 @@ add_executable(km_tests
     unit/test_live_drive_policy.cpp
     unit/test_live_group_sweep.cpp
     unit/test_live_reported_latency.cpp
+    unit/test_sample_rate_invariance.cpp
     # P1-ENG-005, 006 and 008: determinism, block-size independence and render invariants over the
     # shared preset corpus (docs/contracts/P1-ENG-005.md, D-258 to D-261).
     unit/test_determinism.cpp

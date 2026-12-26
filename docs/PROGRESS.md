@@ -6,6 +6,10 @@
   - Notes that are played go first, and a moving knob starts nothing.
   - **Still live at first:** a new note outside the octave, such as most of `uptempo_01`'s range, and a velocity that sounds different from the one warmed.
   - Not covered yet: Windows, macOS, the reference machine.
+- **The same sound from 44.1 to 192 kHz (P1-ENG-007, D-630 to D-635, branch feat/rate-consistency), measured, not passed; `passes` untouched, no engine code changed:**
+  - At every rate the bundled presets keep body and mids (the live voice within 1 dB per band from 25 Hz to 4 kHz; the first 60 ms below 60 Hz and with noise within 2 dB), tail pitch, onset, end and stored peak, and the host block changes nothing. New tests hold this. Stored kicks above 48 kHz are up to 1.8 dB louder.
+  - 44.1 kHz is within 1.5 dB of 48 kHz up to 16 kHz. From 88.2 kHz up the treble differs by up to 5.9 dB below 16 kHz, mainly because the filter before the clippers moves with the rate.
+  - The contract's spectral distance fails and its limit cannot be met as written. A prototype of the filter fix (D-635, not in this branch) leaves at most 2.3 dB from 8 to 16 kHz and the same bits at 44.1 and 48 kHz. Joan listens before it is adopted.
 - **Three small plugin items (D-627 to D-629, branch feat/plugin-small-items), on Linux; `passes` untouched:**
   - Load plus restore to the first note (P5-PRF-001): worst 15 ms on a cloud VM, limit 200. Nothing had to be made faster; ctest `plugin_startup` guards it. Open: its second sentence is about the pre-warm, which does not exist yet (P4-CCH-010). Windows and macOS not measured.
   - No editor, no window (P5-PLG-006): the processor no longer includes the editor's header, and plays every preset with no message thread in the process. Planted window calls fail in the static check and at run time.

@@ -573,3 +573,9 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 - **Live DC under the macros** (D-600): up to 8.1 times the limit of P4-ENG-001 (`zaag_02`) and 7.8 (`zaag_03`), 0.81 and 0.78 percent of the peak. Found by a search, so another position can read more; a test holds the positions it checks to 9.0. Length is short for the same reason: a kick that stops earlier read up to 13.9 times. The first version had seven macros and reached 43 and 55 times; Hollow, Drive and Growl went for it. `uptempo_01` reaches 2.6 times with one knob (Sub at 1, note 30; 9 notes over) and `frenchcore_01` 4.9 times with several.
 - **The real fix:** a DC correction after the live bus clipper. The stored render has one, the live path has not. It would take out the DC of the saved kicks as well and let the three macros and a longer Length range return. It changes the live sound of every preset with that clipper, so it needs its own feature and listening.
 - **Close when:** the aliasing has its cure or Joan accepts it for good, P4-PRF-002 has decided on the cost, and the live path takes the DC out after the bus clipper or the limit is settled for good.
+
+## OPEN The treble depends on the sample rate (P1-ENG-007, D-630 to D-635)
+- **Seen:** against 48 kHz the bundled presets differ by up to 5.9 dB between 8 and 16 kHz at 88.2 kHz and up, and stored kicks are up to 1.8 dB louder there. At 44.1 kHz it is 1.5 dB at most up to 16 kHz.
+- **Cause:** mainly the band-limit before the clippers, whose edge moves with the rate; also the EQ and the noise layer. A prototype (D-635) brings 8 to 16 kHz within 2.3 dB and waits for Joan's ears.
+- **Until then:** 44.1 and 48 kHz are the rates that sound alike.
+- **Close when:** the prototype is decided, and the contract has a distance limit that can be met or another measure.

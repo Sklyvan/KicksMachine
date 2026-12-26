@@ -3527,3 +3527,65 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Price:** a fixed seed fuzzes the same values in every run. A failure can be repeated, but new values are no longer tried.
 - **Not shown:** Windows and macOS, until the first run there.
 - **Revert:** take the options out of both workflows and out of `ARGUMENTS` in `test_ci_pluginval_gui.py`.
+
+## D-630 The sound from 44.1 to 192 kHz, measured (P1-ENG-007)
+All eight bundled presets on every note they are made for (65 kicks), live and stored, each against its own 48 kHz render. Largest difference found, in dB:
+
+| | 60 Hz to 4 kHz | the same, first 60 ms | 4 to 8 kHz | 8 to 12 kHz | 12 to 16 kHz | 16 to 20 kHz |
+|---|---|---|---|---|---|---|
+| live 44.1 | 0.6 | 1.5 (`zaag_03`) | 0.2 | +1.0 | -0.8 | -4.2 |
+| live 96 | 0.4 | 1.1 (`zaag_03`) | 0.4 | -3.2 | -5.3 | +6.1 |
+| live 192 | 0.6 | 1.0 (`zaag_03`) | 0.6 | -3.6 | -5.9 | +8.3 |
+| stored 44.1 | 0.7 | 1.0 (`zaag_03`) | 0.5 | +1.2 | +1.5 | -7.8 |
+| stored 96 | 1.1 | 1.1 | 0.9 | +1.7 | -4.4 | +6.4 |
+| stored 192 | 1.8 | 1.8 | 1.8 | +2.5 | +4.2 | +8.3 |
+
+- **The same at every rate:** tail pitch within 0.5 cents, onset within 0.011 ms, the end of the kick within 2.4 ms, peak of a stored kick within 0.01 dB. From 20 to 60 Hz live moves by 0.1 dB at most, stored kicks by 0.3 dB at 44.1 and up to 1.3 dB at 192 kHz. The peak of the live voice, before the plugin's limiter, differs by up to 1.6 dB.
+- **Pitch is read on the strongest of the first four harmonics.** On note 38 of `uptempo_01` tail and rumble nearly cancel the fundamental (19 dB under the rest); read there it seemed to move by 3.3 cents.
+- **44.1 kHz is close to 48 kHz up to 16 kHz.** 88.2 kHz reads like 96, 176.4 like 192.
+- **The spectral distance of the contract does not pass.** Worst 5.7 at 44.1 and 6.7 at 192 kHz, median 2.0 and 4.9 (live). A script measured it, with a floor 60 dB under the loudest bin instead of the contract's -90 dBFS. The feature stays `passes: false`.
+- **Not judged by ear.**
+
+## D-631 Why it differs (P1-ENG-007)
+- **Treble above 48 kHz, main cause: the band-limit before each clipper (D-310, D-355) is a fraction of the rate.** It ends at 18 kHz at 48 kHz, at 36 at 96 and at 72 at 192, so the clipper gets other input. With the edge kept at 18 kHz most of the difference goes (D-635). Reference uses the same filter again after the clipper (D-356).
+- **The level of a stored kick above 48 kHz** (up to 1.8 dB louder, `raw_01`) has the same cause: with the edge fixed it stays within 0.8 dB from 60 Hz to 4 kHz.
+- **EQ bands outside an oversampled segment.** The bilinear design squeezes their curve towards Nyquist, so the top differs with the rate. The sign depends on the band: calculated at 14 kHz, a high cut at 4 kHz (Q 0.7) is 4.5 dB brighter at 96 than at 48 kHz, a deep bell at 5.7 kHz 2 dB darker. The cuts of the noise layer do the same.
+- **The noise layer** draws one value per sample: another sequence at each rate and less level per Hz as the rate rises. Fixture `layer_noise_seeded`, live, at 192 kHz: 4 to 6 dB down in every band up to 16 kHz (6 expected). Only `zaag_02` and `zaag_03` use noise. Without it the distance of `zaag_03` at 44.1 kHz falls from 5.2 to 3.7 on note 33, that of `zaag_02` hardly moves.
+- **16 to 20 kHz at 44.1 kHz:** the known half-band edge (P3-DSP-026C).
+- **Sub-blocks, a suspect of the contract:** not a cause for these presets, as far as reading the code shows. Envelopes, lanes and smoothers run per sample; only lifetime and rest decisions sit on the 32-sample grid.
+- **Candidate, not measured:** a tail repitched downwards ends lower in frequency at 48 kHz than at 96.
+- **Not explained:** the distance that is left once the edge is fixed. On `raw_01`, note 33, 96 kHz, no stage switched off alone or in the two groups tried brings it under 2.3 (3.7 with all on).
+- **Not a rate fault:** `eq_stack_extreme` falls silent on some notes, at 44.1 and at 48 kHz. That is the limiter past about 260 dB of reduction (D-266).
+
+## D-632 Tests for what holds across the rates (P1-ENG-007)
+- **Decision:** `tests/unit/test_sample_rate_invariance.cpp` compares each bundled preset with its own 48 kHz render: 1 dB per band from 25 Hz to 4 kHz, 5 cents, one 48 kHz sample of onset, 5 ms at the end of the kick, 0.05 dB of stored peak. Two notes each run in `fast`, every note in `slow`. A further case holds the host block (1, 32, 509, 4096) to the same bits at 44.1, 88.2 and 192 kHz.
+- **Ratchets, which only stop today's difference from growing:** 2 dB for a stored kick above 48 kHz as a whole, 2 dB for its balance, 2 dB for the first 60 ms below 60 Hz and of the presets with noise.
+- **"Live" is the voice at Live quality,** before the playback gain and the engine's limiter. Eco, LiveHq and the delivered live level are not read.
+- **Left out, because it does not hold:** everything above 4 kHz and the distance. So these tests passing is not the acceptance.
+- **How it reads:** each render at its own rate, no resampler. Band edges overlap; with hard edges the reading itself moved by up to 3 dB between the 44.1 and the 48 kHz family. A control plants 1.1 dB, 6 cents, a shift of 0.03 ms and a sample, 0.1 dB of peak and an end 6 ms early.
+
+## D-633 Open proposals: what would bring the rates together (P1-ENG-007)
+**None is adopted; no engine code changed.**
+1. **Keep the band-limit at 18 kHz from 88.2 kHz up.** Prototype and numbers in D-635. Joan listens first, because it changes the treble of approved presets.
+2. **One noise sequence, defined at 48 kHz** (D-366 of the contract). Not now: at 44.1 kHz it changes `zaag_02` and `zaag_03`, which Joan has just approved.
+3. **EQ: left as it is.** A design without the squeeze would change the sound at 48 kHz.
+4. **The contract's limit stays as written, and nothing is frozen.** It caps the tolerance at half the smallest control. A 0.5 dB level change reads 0.5, so the cap is 0.25 at most; the worst reading is 6.7 today and 6.3 with step 1. Another measure is proposed after step 1 is decided, with a reason that does not come from these readings.
+5. **Alternative from the review, not tried: render the voice at 48 kHz and resample to the host rate.** It would remove every cause above at once and leave 48 kHz as it is. It changes 44.1 kHz too, leaves nothing above 24 kHz, and needs a resampler on the live path.
+
+## D-635 The band-limit at 18 kHz, prototype measured (P1-ENG-007)
+A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. All 232 renders at 44.1 and all 232 at 48 kHz are byte-identical to main. Against the 48 kHz render, 65 kicks, largest difference in dB, today and prototype:
+
+| | 60 Hz to 4 kHz | 8 to 12 kHz | 12 to 16 kHz | 16 to 20 kHz | median distance |
+|---|---|---|---|---|---|
+| live 96 | 0.4, 0.3 | -3.2, -1.5 | -5.3, -1.5 | +6.1, +2.3 | 4.4, 2.4 |
+| live 192 | 0.6, 0.5 | -3.6, -1.5 | -5.9, -1.4 | +8.3, +3.2 | 4.9, 3.1 |
+| stored 96 | 1.1, 0.7 | +1.7, -1.5 | -4.4, -2.2 | +6.4, +1.4 | 3.6, 2.3 |
+| stored 192 | 1.8, 0.8 | +2.5, -1.6 | +4.2, -2.2 | +8.3, +1.9 | 4.2, 3.0 |
+
+- **One preset gets worse:** `frenchcore_01`, 8 to 16 kHz, live -1.2 to -1.5 dB at 96 kHz, stored +1.0 to -2.2. The worst distance hardly moves (6.7 to 6.3).
+- **The peak of the live voice falls further under that at 48 kHz:** 3.3 dB at most (`zaag_02`), 1.6 today.
+- **Aliasing, rich layers, worst reading** (limits -60 live, -80 Reference): live 88.2, 96, 176.4, 192 kHz -72.8, -76.8, -82.0, -82.0 today and -78.1, -82.0, -86.8, -87.4 with it; Reference -96.6, -98.2, -114.0, -115.0 and -102.2, -98.9, -99.6, -100.7. All inside. The harness also asks that no test tone falls 12 dB; tones above 20 kHz now do, so 8 of the 14 cases fail on that guard.
+- **Live cost** per 128 samples, thread time: up to 2.4 us more on the mean at 96 and 3.4 at 192 kHz. The block with the note-on takes up to 2.2 us more at 96 and 25 us more at 192 kHz (113 to 138 of 667 us), because the voice renders its own delay in advance there.
+- **Latency:** the filter delays by about 0.06 ms per pass (0.013 at 96 kHz today). The voice removes that at note-on, and the latency told to the host comes from the output limiter alone, so it does not follow.
+- **What adoption still needs:** seven fast tests fail on the prototype. Five pin the old edge or the default voice at 96 and 192 kHz (golden, evaluator only). One is the live DC list: `zaag_02` note 32 reads 1.41 of the limit and `zaag_03` note 28 1.03, neither listed at 88.2 kHz, with note 32 also at 96 kHz (1.39). One is memory at 192 kHz, 7.6 kB over a limit that main meets with 17 kB to spare.
+- **Correction:** the first trial read `uptempo_01` as worse. That was a fault of the trial, which left the layer chains on the old filter. With it fixed the preset improves (12 to 16 kHz, live, 96 kHz: +2.8 to +0.1 dB at most).
