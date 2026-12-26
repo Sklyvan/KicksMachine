@@ -568,6 +568,15 @@ TEST_CASE("running output: a knob does not reach a sounding kick, also beside po
         };
         const auto song = jump("widener.width", 1.5f, 1.9f, 3333);
         CHECK(firstDifference(a.play(song, kOne, 9000), b.play(song, kOne, 9000)) == -1);
+        // Points of the gain itself: the kick moves where they move, not at the start of their block.
+        Stream c(way), d(way);
+        c.load(p);
+        d.load(p);
+        c.between[2048] = [](Stream& s) { s.values[hostSlot("master.gain")] = -3.0f; };
+        const auto got = c.play(jump("master.gain", -3.0f, -25.0f, 3333), kOne, 9000), want = d.play({}, kOne, 9000);
+        const auto first = firstDifference(got, want);
+        CHECK(first >= 3333 + c.engine->latencySamples());
+        CHECK(first <= 3334 + c.engine->latencySamples());
     }
 }
 
@@ -649,6 +658,155 @@ TEST_CASE("running output: a note at the jump has the new value whole", "[p5-par
             // Never louder than the louder of the two kicks: nothing overshoots in between.
             CHECK(largest(got.left, static_cast<std::size_t>(at), static_cast<std::size_t>(at + 600)) < 2.0f * gainOf(-14.0f) * 1.7f);
         }
+}
+
+TEST_CASE("running output: a second jump inside the ramp of the first begins at its sample too", "[p5-par-002][running]") {
+    for (const char* key : {"master.gain", "widener.width", "widener.freq", "widener.lowBypass"})
+        for (const int later : {1, 7, 23, 40, 63}) {
+            INFO(key << ", " << later << " samples later");
+            const int at = 3000;
+            const auto& param = hostParams()[hostSlot(key)];
+            const double a = 0.6, b = 0.75, c = 0.65; // under 0 dB
+            Preset p = wide(entry("zaag_01"));
+            put(p, key, hostFromNormalised(param, static_cast<float>(a)));
+            if (std::string_view(key) == "widener.lowBypass") put(p, "monoBelow.freq", 50.0f);
+            Stream one(Way::Stored), two(Way::Stored);
+            one.load(p);
+            two.load(p);
+            Automation first, both;
+            first.lanes[hostSlot(key)] = {a, {{at - 1, a}, {at, b}}};
+            both.lanes[hostSlot(key)] = {a, {{at - 1, a}, {at, b}, {at + later - 1, b}, {at + later, c}}};
+            const auto want = one.play(first, kOne, 6000), got = two.play(both, kOne, 6000);
+            const int heard = at + later + two.engine->latencySamples();
+            if (std::string_view(key) == "master.gain") {
+                CHECK(firstDifference(got, want) >= heard);
+                CHECK(firstDifference(got, want) <= heard + 1);
+                continue;
+            }
+            // The width goes in straight pieces, and one that is cut short differs from a whole one by a trace.
+            double early = 0.0, late = 0.0;
+            for (int i = 0; i < heard + 16; ++i) {
+                const double off = std::abs(static_cast<double>(got.left[static_cast<std::size_t>(i)]) - want.left[static_cast<std::size_t>(i)]);
+                double& most = i < heard ? early : late;
+                if (!(off <= most)) most = off;
+            }
+            CHECK(late > 0.0);
+            CHECK(early <= 0.1 * late);
+        }
+}
+
+TEST_CASE("running output: the width moves right after a note has set it", "[p5-par-002][running][width]") {
+    // The note's own change is still on its way through the stage, or fading. A point that hardly moves the
+    // width must hardly change anything, and nothing at all before its sample.
+    for (const int after : {0, 5, 30, 36, 50, 120, 170, 230}) {
+        INFO("the point " << after << " samples after the note");
+        const int note = 4000, at = note + after;
+        Stream plain(Way::Stored), moved(Way::Stored);
+        const Preset p = wide(entry("zaag_01"));
+        for (Stream* s : {&plain, &moved}) {
+            s->load(p);
+            s->between[128 * 31] = [](Stream& x) { // knobs, for the next note
+                x.values[hostSlot("widener.width")] = 1.1f;
+                x.values[hostSlot("widener.freq")] = 6000.0f;
+            };
+        }
+        const std::vector<Midi> notes{noteOn(0), noteOn(note)};
+        const auto want = plain.play({}, notes, 9000), got = moved.play(jump("widener.width", 1.1f, 1.102f, at), notes, 9000);
+        const auto differs = firstDifference(got, want);
+        CHECK(differs >= at + moved.engine->latencySamples());
+        double worst = 0.0;
+        for (std::size_t i = 0; i < want.left.size(); ++i) {
+            const double off = std::abs(static_cast<double>(got.left[i]) - want.left[i]);
+            if (!(off <= worst)) worst = off;
+        }
+        CHECK(worst > 0.0);
+        CHECK(worst < 0.002);
+    }
+}
+
+TEST_CASE("running output: a note in or behind the ramp does not hold the width up", "[p5-par-002][running][width]") {
+    // Only the level of the side moves, so from the end of the ramp on it is the side of kicks that had the new
+    // width all along, wherever the note is.
+    for (const int late : {-20, 0, 20, 63, 64, 66, 80, 99, 101, 115, 117, 140}) {
+        INFO("note " << late);
+        const int at = 5000;
+        Preset p = wide(entry("zaag_01"));
+        Stream moved(Way::Stored), next(Way::Stored);
+        moved.load(p);
+        put(p, "widener.width", 1.9f);
+        next.load(p);
+        const std::vector<Midi> notes{noteOn(0), noteOn(at + late)};
+        // A note takes up what is left of the change with its own fade of 3 ms, to the end of a straight piece.
+        const auto got = moved.play(jump("widener.width", 1.5f, 1.9f, at), notes, 9000), want = next.play({}, notes, 9000);
+        const int end = at + (late >= 0 && late < 64 ? late + 144 + 16 : 64) + moved.engine->latencySamples();
+        double worst = 0.0;
+        for (std::size_t i = static_cast<std::size_t>(end); i < got.left.size(); ++i) {
+            const double off = std::abs(static_cast<double>(got.left[i]) - want.left[i]);
+            if (!(off <= worst)) worst = off;
+        }
+        CHECK(worst <= 1e-6);
+    }
+}
+
+TEST_CASE("running output: a kick taken from its player in the ramp ends without a step", "[p5-par-002][running]") {
+    // Four kicks inside one fade: the fourth takes a player, whose rest is played out ahead with the gain of
+    // its samples. The tone starts at zero, so every step is the ramp's or a fault.
+    for (const Way way : {Way::Live, Way::Stored})
+        for (int take = -20; take <= 90; take += 11) {
+            INFO(nameOf(way) << ", taken " << take << " samples after the jump");
+            const int at = 9000 - take;
+            Stream s(way);
+            s.load(tone(0.0f, -6.02f), {31});
+            const std::vector<Midi> notes{noteOn(0, 31), noteOn(8910, 31), noteOn(8955, 31), noteOn(9000, 31)};
+            const auto got = s.play(jump("master.gain", 0.0f, -48.0f, at), notes, 10000);
+            CHECK(largestStep(got.left, 8800, 9400) < 0.02);
+        }
+}
+
+TEST_CASE("running output: a stored kick keeps its level when it gets its smoothing stage", "[p5-par-002][running]") {
+    // From just under 0 dB to just over it, all through a hot kick. A stage filled wrongly sees a peak that is
+    // not there and turns the kick down for as long as its release lasts.
+    for (const char* id : {"zaag_01", "uptempo_01"}) {
+        INFO(id);
+        Preset p = entry(id);
+        put(p, "master.gain", -0.01f);
+        Stream s(Way::Stored), same(Way::Stored);
+        s.load(p);
+        same.load(p);
+        const auto want = same.play({}, kOne, 12000);
+        double least = 10.0;
+        for (int at = 1000; at < 9000; at += 173) {
+            const auto got = s.play(jump("master.gain", -0.01f, 0.01f, at), kOne, 12000);
+            while (!s.engine->isIdle()) s.play({}, {}, 1024);
+            s.values[hostSlot("master.gain")] = -0.01f;
+            for (std::size_t i = static_cast<std::size_t>(at); i < want.left.size(); ++i)
+                if (std::abs(want.left[i]) > 0.2f) least = std::min(least, static_cast<double>(got.left[i]) / want.left[i]);
+        }
+        CHECK(least > 0.975);
+    }
+}
+
+TEST_CASE("running output: points beside a load that is not written yet do not play the new macros", "[p5-par-002][running]") {
+    // The new preset maps macro 1 to the gain. The host still sends the old value of the knob, which stands behind
+    // the preset's: the sounding kick hears neither.
+    Stream a(Way::Live), b(Way::Live);
+    const Preset p = wide(entry("zaag_01"));
+    a.load(p);
+    b.load(p);
+    Preset q = p;
+    q.macros = MacroSet{};
+    Macro m("Gain");
+    REQUIRE(m.addTarget({pid::kMasterGain, -40.0f, 0.0f, 0.0f}));
+    REQUIRE(q.macros.add(m));
+    put(q, "macro1", 0.9f);
+    const LoadPlan plan = Session::planOf(q);
+    a.between[2048] = [&](Stream& s) { REQUIRE(s.loader->load(plan.snapshot, s.values.data())); }; // hostValuesWritten() comes later
+    Automation still;
+    const auto slot = hostSlot("macro1");
+    const double old = hostToNormalised(hostParams()[slot], a.values[slot]);
+    still.lanes[slot] = {old, {}};
+    for (int x = 2060; x < 4000; x += 50) still.lanes[slot].points.emplace_back(x, old);
+    CHECK(firstDifference(a.play(still, kOne, 4096), b.play({}, kOne, 4096)) == -1);
 }
 
 TEST_CASE("running output: dense moves in a fast roll stay finite and under the ceiling", "[p5-par-002][running]") {

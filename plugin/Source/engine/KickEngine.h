@@ -287,7 +287,7 @@ private:
     std::size_t widthFade_ = 1;
     WidthMoves widthMoves_;     ///< the host's points for the width stage
     MovingParam gainMoves_{pid::kMasterGain}; ///< and for master.gain
-    static constexpr std::size_t kHeldBefore = 24, kSeenBefore = 32; ///< addSmoothing()
+    static constexpr std::size_t kFadedBefore = 64, kSeenBefore = 32; ///< addSmoothing()
     std::vector<float> past_;   ///< what a late smoothing stage starts with
     std::array<float, kChunk> master_{}; ///< master gain at each sample of a chunk, linear
     std::array<float, kChunk> chunk_{}; ///< one player's samples

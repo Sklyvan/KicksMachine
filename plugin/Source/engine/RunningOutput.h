@@ -36,8 +36,13 @@ public:
     [[nodiscard]] bool moves() const noexcept KM_REALTIME { return moves_; }
     /// Samples may not go back.
     [[nodiscard]] float at(std::size_t sample) noexcept KM_REALTIME;
+    /// The value of the last at() counts for a kick that sounds: it has left the one before the block. Until
+    /// then a curve says nothing new. The kick may have another value, for a knob of the window does not reach
+    /// it, and must not move before the host's curve does, in whatever block that starts.
+    [[nodiscard]] bool left() const noexcept KM_REALTIME { return left_; }
 
 private:
+    [[nodiscard]] float valueAt(std::int64_t sample) noexcept KM_REALTIME;
     static constexpr std::size_t kNoSlot = static_cast<std::size_t>(-1);
     /// A host parameter that may have points.
     struct Source {
@@ -65,7 +70,8 @@ private:
     std::size_t termCount_ = 0;
     bool moves_ = false;
     bool still_ = false; ///< behind the last point of everything: value_ stays
-    float value_ = 0.0f;
+    bool left_ = false;
+    float value_ = 0.0f, before_ = 0.0f;
 };
 
 /// The gain of one note: velocity times master gain, and its way to a new master gain. Below 1 the gain is
@@ -75,9 +81,10 @@ class NoteGain {
 public:
     void prepare(double sampleRate, std::size_t delay, std::size_t maxChunk);
     void start(float velocityGain, float gain) noexcept KM_REALTIME;
-    /// The next n <= maxChunk samples. master: the master gain at each, or null where the host moves nothing.
+    /// The next n <= maxChunk samples. master: the master gain at each from sample `first` on, or null where the
+    /// host moves nothing.
     /// False: the gain stands, up() and down() hold for all of them; else read ups() and downs().
-    bool next(const float* master, std::size_t n) noexcept KM_REALTIME;
+    bool next(const float* master, std::size_t first, std::size_t n) noexcept KM_REALTIME;
     [[nodiscard]] float up() const noexcept KM_REALTIME { return gain_ > 1.0f ? gain_ : 1.0f; }
     [[nodiscard]] float down() const noexcept KM_REALTIME { return gain_ < 1.0f ? gain_ : 1.0f; }
     [[nodiscard]] const float* ups() const noexcept KM_REALTIME { return ups_.data(); }
@@ -114,7 +121,8 @@ public:
     /// A note's settings. True: the caller tells the stage, begin() from silence, else schedule(). False: they
     /// go the same way as the points.
     bool note(const ParamValues& effective, std::size_t fade, bool fromSilence) noexcept KM_REALTIME;
-    /// process() has to be called for the next samples, in place of the stage's own.
+    /// process() has to be called for the next samples, in place of the stage's own. It leaves the stage alone
+    /// until a value moves.
     [[nodiscard]] bool leads() const noexcept KM_REALTIME { return leading_ || moves_; }
     /// n samples passed without process().
     void pass(std::size_t n) noexcept KM_REALTIME { fadeLeft_ -= n < fadeLeft_ ? n : fadeLeft_; }
@@ -135,6 +143,7 @@ private:
     static Values scaled(const Values& v) noexcept KM_REALTIME;
     [[nodiscard]] Values average() const noexcept KM_REALTIME;
     void settleAt(const Values& settings) noexcept KM_REALTIME;
+    void read(std::size_t sample) noexcept KM_REALTIME; ///< the host's values at a sample
     void lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME; ///< fills ahead_ behind the delay
     static bool same(const Values& a, const Values& b) noexcept KM_REALTIME;
     static dsp::StereoWidth::Settings settingsOf(const Values& v) noexcept KM_REALTIME;

@@ -65,7 +65,7 @@ bool KickEngine::prepare(double sampleRate, int maxBlock, dsp::RenderQuality mod
         player.tailLeft = 0;
         player.gain.prepare(sampleRate, entryDelay_, kChunk);
     }
-    past_.assign(kHeldBefore + kSeenBefore + entryDelay_, 0.0f);
+    past_.assign(kFadedBefore + kSeenBefore + entryDelay_, 0.0f);
     widthMoves_.prepare(sampleRate, entryDelay_, kChunk);
     playerStates_.fill({});
     endedReductionDb_ = 0.0;
@@ -293,11 +293,10 @@ void KickEngine::readSource(std::size_t p, float* out, std::size_t n, bool alone
 }
 
 void KickEngine::addSmoothing(Player& player) noexcept KM_REALTIME {
-    // What the stage holds, and before it what its detector still sees. In front of that the first sample is
-    // held: a start from zero would read as a peak and turn down what follows for as long as the release lasts.
-    const std::size_t count = past_.size() - kHeldBefore;
-    readRender(player, static_cast<std::int64_t>(player.readPos) - static_cast<std::int64_t>(count), past_.data() + kHeldBefore, count);
-    std::fill_n(past_.begin(), kHeldBefore, past_[kHeldBefore]);
+    // What the stage holds, and before it what its detector still sees. In front of that the kick is faded in:
+    // a sudden start would read as a peak and turn down what follows for as long as the release lasts.
+    readRender(player, static_cast<std::int64_t>(player.readPos) - static_cast<std::int64_t>(past_.size()), past_.data(), past_.size());
+    for (std::size_t i = 0; i < kFadedBefore; ++i) past_[i] *= static_cast<float>(i) / static_cast<float>(kFadedBefore);
     player.smoothing.reset();
     player.smoothing.processSmoothingOnly(past_.data(), past_.size());
     player.smoothed = true;
@@ -420,12 +419,13 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n, std::size_t sample
         }
     }
     const float* master = nullptr;
+    std::size_t first = 0; // from here on the host's curve counts
     if (gainMoves_.moves()) {
-        float db = gainMoves_.at(sample);
-        master_[0] = dbToGain(db);
-        for (std::size_t i = 1; i < n; ++i) {
+        float db = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) {
             const float next = gainMoves_.at(sample + i);
-            master_[i] = next == db ? master_[i - 1] : dbToGain(next);
+            if (!gainMoves_.left()) first = i + 1;
+            master_[i] = i > 0 && next == db ? master_[i - 1] : dbToGain(next);
             db = next;
         }
         master = master_.data();
@@ -444,7 +444,7 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n, std::size_t sample
 
         float* x = chunk_.data();
         if (!alone || state_ != State::Sounding) readSource(p, x, n, false); // else rendered above
-        const bool moves = player.gain.next(master, n);
+        const bool moves = player.gain.next(master, first, n);
         const float* const ups = player.gain.ups();
         std::size_t from = player.smoothed ? 0 : n; // the first sample that goes through the smoothing stage
         if (moves && !player.smoothed) {

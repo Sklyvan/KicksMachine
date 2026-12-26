@@ -44,7 +44,7 @@ float MovingParam::Source::at(std::int64_t sample) noexcept KM_REALTIME {
 
 void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const ParamValues& base) noexcept KM_REALTIME {
     termCount_ = 0;
-    still_ = false;
+    still_ = left_ = false;
     std::array<bool, kMaxMacros> used{};
     for (std::size_t m = 0; m < macros.count && m < kMaxMacros; ++m)
         for (std::size_t t = 0; t < macros.macros[m].targetCount && t < kMaxMacroTargets; ++t) {
@@ -57,6 +57,7 @@ void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const 
     if (termCount_ == 0) {
         own_.begin(points, base);
         moves_ = own_.curved;
+        if (moves_) before_ = valueAt(-1);
         return;
     }
     moves_ = false; // a mapped parameter has the macros' value, whatever the host sends for itself
@@ -65,11 +66,16 @@ void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const 
         knobs_[m].begin(points, base);
         moves_ = moves_ || knobs_[m].curved;
     }
+    if (moves_) before_ = valueAt(-1);
 }
 
 float MovingParam::at(std::size_t sample) noexcept KM_REALTIME {
-    if (still_) return value_;
-    const auto now = static_cast<std::int64_t>(sample);
+    if (!still_) value_ = valueAt(static_cast<std::int64_t>(sample));
+    left_ = left_ || value_ != before_;
+    return value_;
+}
+
+float MovingParam::valueAt(std::int64_t now) noexcept KM_REALTIME {
     float v = 0.0f;
     still_ = true;
     if (termCount_ == 0) {
@@ -82,7 +88,7 @@ float MovingParam::at(std::size_t sample) noexcept KM_REALTIME {
         v = sanitise(*spec_, i == 0 ? mapped : v + (mapped - terms_[i].target.from));
         still_ = still_ && knob.done();
     }
-    return value_ = quantise(*spec_, v);
+    return quantise(*spec_, v);
 }
 
 // ---- NoteGain ----
@@ -102,10 +108,10 @@ void NoteGain::start(float velocityGain, float gain) noexcept KM_REALTIME {
     moving_ = false;
 }
 
-bool NoteGain::next(const float* master, std::size_t n) noexcept KM_REALTIME {
+bool NoteGain::next(const float* master, std::size_t first, std::size_t n) noexcept KM_REALTIME {
     const std::size_t length = goals_.size();
     if (!moving_) {
-        std::size_t same = 0;
+        std::size_t same = std::min(first, n);
         if (master != nullptr)
             while (same < n && velocity_ * master[same] == gain_) ++same;
         if (master == nullptr || same == n) return false;
@@ -117,7 +123,7 @@ bool NoteGain::next(const float* master, std::size_t n) noexcept KM_REALTIME {
         held_ = length + delay_;
     }
     for (std::size_t i = 0; i < n; ++i) {
-        const float goal = master != nullptr ? velocity_ * master[i] : gain_;
+        const float goal = master != nullptr && i >= first ? velocity_ * master[i] : gain_;
         held_ = goal == gain_ ? held_ + 1 : 1;
         gain_ = goal;
         sum_ += static_cast<double>(goal) - static_cast<double>(goals_[at_]);
@@ -224,10 +230,17 @@ dsp::StereoWidth::Settings WidthMoves::settingsOf(const Values& v) noexcept KM_R
     return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
 }
 
+void WidthMoves::read(std::size_t sample) noexcept KM_REALTIME {
+    for (std::size_t p = 0; p < params_.size(); ++p) {
+        if (!params_[p].moves()) continue;
+        const float v = params_[p].at(sample);
+        if (params_[p].left()) raw_[p] = v;
+    }
+}
+
 void WidthMoves::lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME {
     for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t p = 0; p < params_.size(); ++p)
-            if (params_[p].moves()) raw_[p] = params_[p].at(sample + i);
+        read(sample + i);
         const Values settings = goal();
         const bool stays = settings == goal_;
         held_ = stays ? held_ + 1 : 1;
@@ -261,11 +274,17 @@ void WidthMoves::lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME {
 
 void WidthMoves::process(dsp::StereoWidth& stage, std::size_t sample, const float* early, const float* mid, float* left, float* right,
                          std::size_t n) noexcept KM_REALTIME {
-    for (std::size_t done = 0; done < n;) {
-        const std::size_t k = std::min(n - done, maxChunk_);
-        if (!leading_) {
+    std::size_t done = 0;
+    if (!leading_) {
+        const Values stands = goal();
+        std::size_t still = 0;
+        while (still < n && (read(sample + still), goal() == stands)) ++still;
+        stage.process(early, mid, left, right, still);
+        pass(still);
+        done = still;
+        if (still < n) {
             leading_ = true;
-            Values v = goal();
+            Values v = stands;
             settleAt(v);
             const Values rest = faded();
             for (std::size_t c = 0; c < kValues; ++c) v[c] += rest[c];
@@ -275,6 +294,9 @@ void WidthMoves::process(dsp::StereoWidth& stage, std::size_t sample, const floa
             pieceLeft_ = 0;
             calm_ = 0;
         }
+    }
+    while (done < n) {
+        const std::size_t k = std::min(n - done, maxChunk_);
         lead(sample + done, k);
         std::size_t i = 0;
         const auto run = [&](std::size_t m) noexcept KM_REALTIME {
