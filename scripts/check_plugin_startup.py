@@ -6,9 +6,11 @@ orders a host may use (state first, or prepareToPlay first). Each state has a pr
 first run is a cold start; the second in the same process is a warm one. Every run is judged, none is
 repeated.
 
-The stored render is made in the background and must not be in this path. The control renders it there on
-purpose (``--plant render``): at 192 kHz all that a start does after the constructor has to take less than
-half of what the control's first block takes. The times end in the first block that is not silent.
+The note has to sound in the first block. The stored render is made in the background and must not be in
+this path. The control renders it there on purpose (``--plant render``). At 192 kHz the quicker of the two
+orders, constructor included, has to take less than 0.4 of the longest first block of the control, cold and
+warm: a render in the path is in both orders, a stall of the machine is not. The probe itself fails when no
+stored render arrives afterwards.
 
 Not in the time: the system loading the binary, and the host.
 
@@ -29,6 +31,7 @@ import sys
 from pathlib import Path
 
 LIMIT_MS = 200.0
+RENDER_SHARE = 0.4
 RATES = (48000, 192000)
 ORDERS = ("restore", "prepare")
 HEAVY = "heavy"
@@ -40,8 +43,8 @@ def check(reports: list[dict], states: set[str]) -> list[str]:
     """``reports``: what the probe printed, each with "planted" added."""
     out: list[str] = []
     seen: set[tuple[str, int, str, bool]] = set()
-    after: dict[tuple[str, str], float] = {}
-    control: dict[tuple[str, str], float] = {}
+    quickest: dict[tuple[str, bool], float] = {}
+    control = 0.0
     for report in reports:
         rate, order, planted = report["sampleRate"], report["first"], report["planted"]
         for run in report["runs"]:
@@ -58,17 +61,15 @@ def check(reports: list[dict], states: set[str]) -> list[str]:
                 out.append(f"{where}: the parts are not the whole")
             if planted:
                 if rate == RATES[-1]:
-                    control[name, order] = min(
-                        control.get((name, order), math.inf), run["playMs"]
-                    )
+                    control = max(control, run["playMs"])
                 continue
             seen.add((name, int(rate), order, cold))
             if not total < LIMIT_MS:
                 out.append(f"{where}: {total:.1f} ms, the limit is {LIMIT_MS:g}")
+            if run["blocks"] != 1:
+                out.append(f"{where}: silent for {run['blocks'] - 1} blocks")
             if rate == RATES[-1]:
-                after[name, order] = max(
-                    after.get((name, order), 0.0), total - run["constructMs"]
-                )
+                quickest[name, cold] = min(quickest.get((name, cold), math.inf), total)
     for name in sorted(states):
         for order in ORDERS:
             for rate in RATES:
@@ -77,13 +78,13 @@ def check(reports: list[dict], states: set[str]) -> list[str]:
                         out.append(
                             f"{name} at {rate} Hz, {order} first: no {'cold' if cold else 'warm'} run"
                         )
-            made, start = control.get((name, order)), after.get((name, order))
-            if made is None:
-                out.append(f"{name}, {order} first: no control")
-            elif start is not None and not start < made / 2:
-                out.append(
-                    f"{name}, {order} first: {start:.1f} ms, and a render in this path takes {made:.1f} ms"
-                )
+    if control <= 0.0:
+        out.append("no control")
+    for (name, cold), total in sorted(quickest.items()):
+        if control > 0.0 and not total < RENDER_SHARE * control:
+            out.append(
+                f"{name}, {'cold' if cold else 'warm'}: {total:.1f} ms at best, and a render in this path takes {control:.1f} ms"
+            )
     return out
 
 

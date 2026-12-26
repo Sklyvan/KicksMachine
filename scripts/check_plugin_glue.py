@@ -20,9 +20,10 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
   listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
 - the plugin does not link ``juce_dsp``;
 - only the window's own files (``WINDOW_FILES``) know the window (P5-PLG-006): every other glue file
-  reaches none of their headers, not even through another header, and no JUCE GUI module header, names
-  no window class of theirs or of JUCE, and neither starts nor waits for the message thread. The audio
-  callbacks are not in a window file.
+  reaches none of their headers, not even through another header, and no JUCE GUI module header,
+  has none of the names of ``WINDOW_NAME`` (their classes, JUCE's window classes, what starts the message
+  thread or waits for it), and the audio callbacks are not in a window file. It is a list of names, so an
+  unusual one can pass; ``km_plugin_probe --no-editor`` looks at run time.
 
 Usage
 -----
@@ -59,7 +60,10 @@ COMMENT_OR_LITERAL = re.compile(
     r"""//[^\n]*|/\*.*?\*/|R"([^()\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-z])'(?:\\.|[^'\\\n])+'""",
     re.DOTALL,
 )
-INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE)
+INCLUDE = re.compile(
+    r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE
+)
+INCLUDE_BY_MACRO = re.compile(r"^[ \t]*#[ \t]*(?:include|import)[ \t]+\w", re.MULTILINE)
 MATH = re.compile(
     r"(?:\bstd::|(?<![\w:])::|(?<![\w.:>]))(sin|cos|tanh|exp|pow|log|sqrt)f?\s*\("
 )
@@ -91,16 +95,21 @@ UI_CALL = re.compile(
 )
 # The files the window is made of, by stem. A new one is added here on purpose.
 WINDOW_FILES = {"PluginEditor", "ParameterBinding"}
+WINDOW_STEMS = {name.lower() for name in WINDOW_FILES}  # Windows and macOS ignore case
 GUI_HEADER = re.compile(
-    r"^juce_(?:gui_\w+|audio_utils|opengl|animation|graphics)(?:/|\.h|$)|^JuceHeader\.h$"
+    r"(?:^|/)juce_(?:gui_\w+|audio_utils|opengl|animation|graphics)(?:/|\.h|$)|(?:^|/)JuceHeader\.h$",
+    re.IGNORECASE,
 )
 # AudioProcessorEditor stays allowed: createEditor() returns a pointer to one.
 WINDOW_NAME = re.compile(
     r"\bKicksMachineEditor\b|\bParameterBinding\b|\busing\s+namespace\s+juce\b"
+    r"|\bnamespace\s+\w+\s*=\s*(?:::\s*)?juce\b|\bgetActiveEditor\b|\bcreateEditorIfNeeded\b"
+    r"|\binitialiseJuce_GUI\b|\brunDispatchLoop\w*"
     r"|\bjuce\s*::\s*(?:\w*Component|Label|Slider|ComboBox|\w*Button|PopupMenu|TextEditor|Viewport"
     r"|ListBox|TreeView|LookAndFeel\w*|Desktop|Displays?|\w*Window|\w*Browser|FileChooser|SplashScreen"
     r"|Font\w*|Typeface\w*|Graphics\w*|Image\w*|Drawable\w*|Path|Timer|VBlankAttachment|MouseCursor"
-    r"|MouseEvent|ModalComponentManager|GenericAudioProcessorEditor|MessageManagerLock|WaitableEvent)\b"
+    r"|MouseEvent|ProgressBar|Toolbar\w*|OpenGL\w*|NativeMessageBox|ComponentPeer|MultiTimer"
+    r"|SystemClipboard|ScopedJuceInitialiser_GUI|ModalComponentManager|GenericAudioProcessorEditor|MessageManagerLock|WaitableEvent)\b"
     r"|\bnew\s+(?:\w+\s*::\s*)*\w*Editor\b"
     r"|\bMessageManager\s*::\s*(?:getInstance|callSync|Lock)\b|\bcallFunctionOnMessageThread\b"
 )
@@ -174,7 +183,7 @@ def window_reached(root: Path, start: Path) -> list[str]:
                 (p for p in (path.parent / header, source / header) if p.is_file()),
                 None,
             )
-            if GUI_HEADER.search(header) or Path(header).stem in WINDOW_FILES:
+            if GUI_HEADER.search(header) or Path(header).stem.lower() in WINDOW_STEMS:
                 found.append(step)
             elif target is not None and target.resolve() not in seen:
                 seen.add(target.resolve())
@@ -243,6 +252,8 @@ def check(root: Path) -> list[str]:
                 f"{where}: knows the window ({chain})"
                 for chain in window_reached(root, path)
             )
+            for match in INCLUDE_BY_MACRO.finditer(code):
+                report(match.start(), "knows the window, maybe: an include by macro")
             for match in WINDOW_NAME.finditer(code):
                 report(
                     match.start(),
