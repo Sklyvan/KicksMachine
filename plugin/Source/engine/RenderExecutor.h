@@ -19,10 +19,14 @@ public:
     virtual CachedRender* renderNext() noexcept = 0;
     /// The same in two steps, for a pool that brings its own renderer (P4-CCH-008). A worker: copies the next
     /// job, false when there is none. Every job taken is followed by jobDone() before the next is asked for,
-    /// unless the client is stopped.
+    /// unless the client is stopped. A client that a pool shall serve has to override it: with this default
+    /// it is started, and never gets a render.
     virtual bool takeJob(RenderJob& /*job*/) noexcept { return false; }
     /// The render of the job taken last is about to be delivered through handoff(), or could not be made.
     virtual void jobDone(bool /*made*/) noexcept {}
+    /// A job nobody plays yet (P4-CCH-010), asked for only when no client has a job of takeJob(). The same
+    /// rules: jobDone() follows.
+    virtual bool takeWarmJob(RenderJob& /*job*/) noexcept { return false; }
     virtual RenderHandoff& handoff() noexcept = 0;
     virtual RenderCache& cache() noexcept = 0; ///< touched by the worker only during stop()
 };

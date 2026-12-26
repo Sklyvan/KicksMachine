@@ -25,14 +25,14 @@ StateResult SessionController::restore(std::string_view bytes) {
     if (!result.ok) return result;
     Session next = session();
     next.restore(state);
-    if (!apply(Session::planOf(state.preset), next, Write::Silent)) {
+    if (!apply(Session::planOf(state.preset), next, Write::Silent, &state.recent)) {
         result.ok = false;
         result.error = "another change or a block of the audio thread is in the way";
     }
     return result;
 }
 
-bool SessionController::apply(const LoadPlan& plan, const Session& next, Write how) {
+bool SessionController::apply(const LoadPlan& plan, const Session& next, Write how, const RecentNotes* recent) {
     if (changer_ == std::this_thread::get_id()) return false; // from inside host_.write() below
     const std::unique_lock<std::timed_mutex> one(changing_, std::chrono::seconds(2));
     if (!one.owns_lock()) return false;
@@ -43,7 +43,9 @@ bool SessionController::apply(const LoadPlan& plan, const Session& next, Write h
     changer_ = std::this_thread::get_id();
     std::array<float, kMaxAutomatable> before{};
     host_.read(before.data());
-    if (!loader_.load(plan.snapshot, before.data())) return false;
+    if (!(recent != nullptr ? loader_.restore(plan.snapshot, before.data(), *recent)
+                            : loader_.load(plan.snapshot, before.data())))
+        return false;
     {
         const std::lock_guard<std::mutex> lock(data_);
         session_ = next;

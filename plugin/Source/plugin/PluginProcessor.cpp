@@ -171,7 +171,8 @@ km::engine::Favourites& KicksMachineProcessor::favourites() {
 }
 
 void KicksMachineProcessor::getStateInformation(juce::MemoryBlock& destData) {
-    const std::string state = controller_.save();
+    // Beside the state proper, which is the same before and after a note was played.
+    const std::string state = km::engine::withRecentNotes(controller_.save(), loader_.recentNotes());
     destData.replaceAll(state.data(), state.size());
 }
 

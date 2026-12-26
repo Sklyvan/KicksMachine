@@ -239,8 +239,9 @@ jobs:
       - name: Tests (unit, golden, tolerance, aliasing)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
-          # Shared runner, not the reference machine: the raw worst-block row of test_live_formant.cpp
-          # reports only (D-509). Every other gate of the suite ignores the variable.
+          # Shared runner, not the reference machine: LiveFormant's raw worst block only reports (D-509),
+          # and the idle cases of the render pool and render thread report their share of a core but gate
+          # on what the thread adds to a bare sleeper (D-615). Every other gate ignores the variable.
           KM_BENCH_REPORT_ONLY: "1"
         # ctest cuts the output of a passing test to 1024 bytes, which would drop readings (next step).
         # bash stops at the first failing command (pwsh, the Windows default, goes on). The second

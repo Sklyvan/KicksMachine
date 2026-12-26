@@ -1,16 +1,24 @@
 # Progress
 
 ## Now
+- **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 3, evaluated on Linux; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.
+  - A set remembers its last notes (`"recent_notes"`, optional; older builds ignore it).
+  - Notes that are played go first, and a moving knob starts nothing.
+  - **Still live at first:** a new note outside the octave, such as most of `uptempo_01`'s range, and a velocity that sounds different from the one warmed.
+  - Not covered yet: Windows, macOS, the reference machine.
+- **The same sound from 44.1 to 192 kHz (P1-ENG-007, D-630 to D-635, branch feat/rate-consistency), measured, not passed; `passes` untouched, no engine code changed:**
+  - At every rate the bundled presets keep body and mids (the live voice within 1 dB per band from 25 Hz to 4 kHz; the first 60 ms below 60 Hz and with noise within 2 dB), tail pitch, onset, end and stored peak, and the host block changes nothing. New tests hold this. Stored kicks above 48 kHz are up to 1.8 dB louder.
+  - 44.1 kHz is within 1.5 dB of 48 kHz up to 16 kHz. From 88.2 kHz up the treble differs by up to 5.9 dB below 16 kHz, mainly because the filter before the clippers moves with the rate.
+  - The contract's spectral distance fails and its limit cannot be met as written. A prototype of the filter fix (D-635, not in this branch) leaves at most 2.3 dB from 8 to 16 kHz and the same bits at 44.1 and 48 kHz. Joan listens before it is adopted.
 - **Three small plugin items (D-627 to D-629, branch feat/plugin-small-items), on Linux; `passes` untouched:**
   - Load plus restore to the first note (P5-PRF-001): worst 15 ms on a cloud VM, limit 200. Nothing had to be made faster; ctest `plugin_startup` guards it. Open: its second sentence is about the pre-warm, which does not exist yet (P4-CCH-010). Windows and macOS not measured.
   - No editor, no window (P5-PLG-006): the processor no longer includes the editor's header, and plays every preset with no message thread in the process. Planted window calls fail in the static check and at run time.
-  - Evaluated once: P5-PLG-006 passes, P5-PRF-001 fails until there is a pre-warm to judge, P5-PLG-010 met its two sentences but not the joint contract (that part is added since). Findings on the tests are fixed, the fixes not evaluated again.
+  - Evaluated once: P5-PLG-006 passes, P5-PRF-001 fails until there is a pre-warm to judge (it is there now, with P4-CCH-010), P5-PLG-010 met its two sentences but not the joint contract (that part is added since). Findings on the tests are fixed, the fixes not evaluated again.
   - pluginval (P5-PLG-010): both acceptance sentences are met on Windows and macOS. New in both workflows: fixed seed, up to 192 kHz, blocks of 32 to 2048 (D-489), and a control run that must be refused. These have run on Linux only so far.
 - **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, evaluated on Linux; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
   - The renderer (23 MB at 192 kHz) belongs to a thread that works, not to each instance. One idle thread polls for all.
   - Leaving does not wait for a render under way. The last instance joins the threads; a test loads and unloads a module 20 times.
-  - Windows CI on e3fb27e: all but the idle share (0.0513 percent, limit 0.05), now judged by D-615. Not covered yet: macOS, the idle cost on the reference machine.
-  - Next: P4-CCH-010, pre-warm, in the same contract.
+  - Merged with #114, Windows CI green: the pool adds 0.0165 percent of a core there (limit 0.025, D-615), its whole share is 0.065. Not covered yet: macOS, the idle cost on the reference machine.
 - **Live DC (P4-ENG-001, D-601): studied, nothing built, parked.** Two corrections were prototyped; one breaks the bus ceiling and alters clean kicks, the other adds DC to `raw_01`. The live DC stays accepted (D-453, D-586). Study: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - **Stereo width (part of P3-DSP-019, D-606 to D-610, contract `stereo-width.md`, branch feat/stereo-width); `passes` untouched, the transient shaper of that feature is open:** a side signal made after the cache; the mono sum is the kick of before. Off in every preset, and off is bit-identical.
   - New parameter `widener.freq`, schema v3, 209 host parameters. Old presets and projects load as before.

@@ -361,6 +361,8 @@ void checkRestoreFromTempo() {
     } head;
     const auto sourceOwner = std::make_unique<KicksMachineProcessor>();
     if (!sourceOwner->loadPreset("raw_01")) throw std::runtime_error("raw_01 does not load");
+    prepare(*sourceOwner);
+    playKick(*sourceOwner, kBlock); // a state names the notes played last (D-614), and the block below plays this one
     const juce::MemoryBlock saved = stateOf(*sourceOwner);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
@@ -612,7 +614,7 @@ void checkReopenedSets() {
     if (peak(otherHit) <= 0.1f) throw std::runtime_error("the moved preset is silent");
     Values init;
     for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
-        const auto saving = std::make_unique<KicksMachineProcessor>();
+        auto saving = std::make_unique<KicksMachineProcessor>();
         if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
         const juce::StringArray ids = idsOf(*saving);
         for (int m = 1; m <= 8; ++m)
@@ -661,9 +663,14 @@ void checkReopenedSets() {
         const auto hits = opened->engine().cacheHits();
         if (playKick(*opened, kHit) != otherHit || opened->engine().cacheHits() != hits)
             throw std::runtime_error("a restored state plays a stored kick of the state before: " + entry.id);
+        saving.reset(); // else the pool shares its render, and none is made anew
         restore(*opened, state);
         opened->reset();
-        if (playKick(*opened, kHit) != stored) throw std::runtime_error("a state that returns lost its stored kick: " + entry.id);
+        // BRIEF 9b: a restore empties the cache (D-613). The render made anew is the one from before.
+        const auto hitsBefore = opened->engine().cacheHits();
+        if (playKick(*opened, kHit) != hit || opened->engine().cacheHits() != hitsBefore)
+            throw std::runtime_error("a restore keeps a stored kick: " + entry.id);
+        if (cachedKick(*opened, kHit) != stored) throw std::runtime_error("a state that returns gets another stored kick: " + entry.id);
         if (opened->getActiveEditor() != nullptr) throw std::runtime_error("a restore opens the editor");
     }
 }
@@ -1279,8 +1286,10 @@ void checkControlsInUse() {
     }
 }
 
-/// F1, A1 and C2 a quarter of a second apart, once each, so that every one is live.
-constexpr int kHeadlessNotes[][2] = {{29, 127}, {33, 64}, {36, 1}};
+/// F1, D2 and C2 a quarter of a second apart, once each, so that every one is live. After the first, none may
+/// lie in the octave 24 to 35: the pool renders that ahead of time, and a note in it is a hit when the machine
+/// is slow (D-613).
+constexpr int kHeadlessNotes[][2] = {{29, 127}, {38, 64}, {36, 1}};
 
 template <typename Block> Values playNotes(double rate, const Block& block) {
     const int gap = static_cast<int>(rate) / 4;
@@ -1941,6 +1950,18 @@ int writeStartupStates(const juce::String& path) {
     const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(path);
     if (!folder.createDirectory()) throw std::runtime_error("the folder for the states cannot be made");
     const auto write = [&](const juce::String& name, KicksMachineProcessor& from) {
+        // A state remembers its last notes: none in Init, several in the heavy one. The last is the note
+        // runStartup() plays, so the state is the same after it.
+        if (name.toStdString() != km::engine::kInitPresetId) {
+            from.setRateAndBufferSizeDetails(kSampleRate, kBlock);
+            from.prepareToPlay(kSampleRate, kBlock);
+            juce::AudioBuffer<float> buffer(2, kBlock);
+            for (const int number : name == "heavy" ? std::vector<int>{40, 24, 33, 29} : std::vector<int>{29}) {
+                juce::MidiBuffer note;
+                note.addEvent(juce::MidiMessage::noteOn(1, number, juce::uint8{127}), 0);
+                from.processBlock(buffer, note);
+            }
+        }
         const auto state = stateOf(from);
         if (!folder.getChildFile(name + ".state").replaceWithData(state.getData(), state.getSize()))
             throw std::runtime_error("a state cannot be written");
@@ -1998,7 +2019,8 @@ int runStartup(double rate, bool restoreFirst, bool renderInPath, const juce::St
         }
         const auto heard = Clock::now();
         if (!(peak > 0.0f) || !std::isfinite(peak)) throw std::runtime_error("the first note is not heard");
-        if (stateOf(*processor) != state) throw std::runtime_error("the state was not restored");
+        if (file.getFileNameWithoutExtension().toStdString() != km::engine::kInitPresetId && stateOf(*processor) != state)
+            throw std::runtime_error("the state was not restored");
         // The stored render comes from the background: some later note is a hit.
         for (int i = 0; processor->engine().cacheHits() == 0; ++i) {
             if (i == 4000) throw std::runtime_error("no stored render comes from the background");
@@ -2006,6 +2028,9 @@ int runStartup(double rate, bool restoreFirst, bool renderInPath, const juce::St
             processor->reset();
             processor->processBlock(buffer, note);
         }
+        const auto untouched = std::make_unique<KicksMachineProcessor>(); // no note yet, so also for Init
+        restore(*untouched, state);
+        if (stateOf(*untouched) != state) throw std::runtime_error("the state was not restored");
         const double first = ms(made, half), second = ms(half, ready);
         list.add(object({{"state", file.getFileNameWithoutExtension()},
                          {"cold", list.isEmpty()},
