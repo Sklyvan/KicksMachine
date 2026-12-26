@@ -401,7 +401,7 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **If it is over there:** wait longer the longer nothing was asked for (10 to 100 ms; on the VM 0.06 percent at 100 ms). The price is that much delay before the first render after a pause.
 - **Since P4-CCH-008** one thread polls for all instances (`IdleWait::kWaitMs`), so twenty idle instances cost what one did. Windows CI read 0.0513 percent for twenty, 0.0434 for one and 0.0375 for a bare sleeper (D-615). On #114: 0.0648 for twenty over a sleeper of 0.0487.
 - **macOS CI (17c241de):** 0.232 percent for twenty instances and 0.220 for one, 166 and 157 polls in two seconds, about 28 us per wake; a bare critical timer costs 26.4 us there (D-616). So the wake itself is over the budget. Next lever: one timer that repeats instead of one per wait.
-- **Also open, P4-CCH-010:** `prepareToPlay` under 5 ms with the pre-warm running (contract row 16). The case passes on a cloud VM that is otherwise idle; on a busy one `prepare()` was held up for 5.8 to 8.2 ms, and up to 8.0 ms before the pre-warm existed. The limit stays. Read the case "pre-warm does not block prepareToPlay" on the reference machine.
+- **Also open, P4-CCH-010:** `prepareToPlay` under 5 ms with the pre-warm running (contract row 16). The case mostly passes on a cloud VM that is otherwise idle (one series there failed 5 of 20 on main and 3 of 20 with P4-ENG-003); on a busy one `prepare()` was held up for 5.8 to 8.2 ms, and up to 8.0 ms before the pre-warm existed. The limit stays. Read the case "pre-warm does not block prepareToPlay" on the reference machine.
 - **Close when:** it is measured there.
 
 ## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
@@ -595,5 +595,20 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 
 ## OPEN Bias has no effect in a chain with an idle hard clip (P4-ENG-003, D-646)
 - **What:** if a bias would make a hard clip clip that does not without it, and the layout rule would not take one more shaper, the whole kick plays at Bias 0 (`kIssueBiasRejected`). Example: tanh +12 dB into hard clip +0 dB.
-- **Why:** conservative fallback after three review rounds (what each earlier version lost: D-646). Sound and limits are safe, the control is silent there.
+- **Why:** conservative fallback after three review rounds (what each earlier version lost: D-646). Within one run of shapers the limits hold; the control is silent there. Two runs: next entry.
 - **Where to reopen:** the editor work (show it, D-649), or a rule per group with an aliasing measurement of its own.
+
+## OPEN Bias over the aliasing limits: loud layers, and two runs of shapers (P4-ENG-003, D-646)
+Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweep that Bias passes has the layer at 0 dB. Outside it:
+- **Loud layer, one group (Tok at +6 or +12 dB).** Bias closes with the drive of the group, not with the level that reaches it. Points where Bias makes the reading worse and it is over a limit, nearly all at 4.56 kHz only:
+
+| Shape | Where | Without bias, live / Reference | With bias, live / Reference |
+|---|---|---|---|
+| overdrive | layer +6 dB at drive +28 to +32, +12 dB at +22 to +28 | -62.29 / -92.52 | -59.56 / -87.18 |
+| diode | layer +6 dB from drive +40, +12 dB from +30 | -58.93 / -89.18 | -58.92 / -89.17 |
+| sinefold | layer +12 dB, drive +22 | -59.60 / -95.00 | -59.51 / -94.89 |
+| wavefolder | layer +12 dB, drive +26 | -54.10 / -84.88 | -48.10 / -76.42 |
+| wavefolder | layer +12 dB, drive +28 to +42, worst | -40.11 / -68.98 | -37.86 / -65.10 |
+
+- **Two runs of shapers.** An effect or a group at mix 0 splits a chain, and the layout rule never judges the two runs together, with or without bias. Tanh +6 dB, ring modulator at mix 0, hard clip +0 dB: -53.67 live and -140.55 Reference without bias, -60.34 and -61.55 with Bias 0.2.
+- **Already on main:** the wavefolder and the diode behind a loud layer, and split chains, are over the live limit without any bias. No bundled preset uses Bias.

@@ -441,6 +441,38 @@ TEST_CASE("a kick whose bias the layout rule refuses is the kick without bias, b
     CHECK((describeGraph(v.quantised(), CurveSet{}).issues & kIssueBiasRejected) == 0u);
 }
 
+TEST_CASE("the bias is refused exactly where the kick equals the one without bias", "[p4-eng-003][fast][wiring]") {
+    // A tanh and a hard clip that is only a gain without bias, over the point where a bias on the clipper wakes it.
+    // Below it the bias must sound, from it on the kick is the one at Bias 0; and the refusal starts once.
+    for (const auto& [out, drive] : {std::pair{-12.0f, 6.0f}, std::pair{-18.0f, 6.0f}, std::pair{-12.0f, 3.0f}}) {
+        ParamValues v;
+        group(v, 0, Route::Tail, 0, 1, 12.0f);
+        v.set(pid::shaper(0, pid::ShaperSlot::OutGain), out);
+        group(v, 1, Route::Tail, 1, 0, drive);
+        // A second bias that always sounds as long as nothing is refused: on another layer, away from the pair.
+        group(v, 2, Route::Punch, 0, 1, 9.0f);
+        v.set(pid::shaper(2, pid::ShaperSlot::Bias), 0.0f);
+        const auto plain = liveInBlocks(v, 48000.0, 512);
+        const auto stored = renderReference(v, 33, 127, 150.0, 48000.0, false);
+        v.set(pid::shaper(2, pid::ShaperSlot::Bias), 0.2f);
+        bool before = false;
+        std::size_t acts = 0, refused = 0;
+        for (int i = 0; i <= 20; ++i) {
+            const float bias = 0.05f * static_cast<float>(i);
+            v.set(pid::shaper(1, pid::ShaperSlot::Bias), bias);
+            const bool flag = (describeGraph(v.quantised(), CurveSet{}).issues & kIssueBiasRejected) != 0u;
+            INFO("tanh output " << out << " dB, clipper +" << drive << " dB, bias " << bias << (flag ? ", refused" : ", taken"));
+            CHECK(sameBytes(plain, liveInBlocks(v, 48000.0, 512)) == flag);
+            CHECK(sameBytes(stored.x, renderReference(v, 33, 127, 150.0, 48000.0, false).x) == flag);
+            CHECK((flag || !before)); // refused once, refused for every larger bias
+            before = flag;
+            ++(flag ? refused : acts);
+        }
+        CHECK(acts > 0);
+        CHECK(refused > 0);
+    }
+}
+
 TEST_CASE("a biased layer sleeps soon after its signal ends", "[p4-eng-003][fast][wiring]") {
     // The blocker behind the bias falls with 23 ms per factor e and then becomes exactly 0. The diode is left out:
     // its own blocker, as on main, needs 16 s with or without a bias.
