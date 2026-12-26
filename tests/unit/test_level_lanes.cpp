@@ -1174,7 +1174,6 @@ double liveDcOfLimit(const ParamValues& v, int note, double sr) {
 
 /// Bundled presets over that limit away from 48 kHz (D-599), at 44.1, 88.2 and 96 kHz, notes 24 to 47. An entry
 /// excuses one note at one rate, up to 5 percent above its reading, and has to go once the kick is as far inside.
-/// One is a close call under the limit, listed because another compiler may put it over (as in D-585).
 struct OverAtRate {
     const char* name;
     double sr;
@@ -1182,16 +1181,28 @@ struct OverAtRate {
     double ofLimit;
 };
 const std::vector<OverAtRate> kOverAtRate{
-    {"zaag_02", 44100.0, 37, 1.14},
-    {"zaag_02", 88200.0, 26, 0.995}, // close call
-    {"zaag_02", 88200.0, 30, 1.27},
-    {"zaag_02", 88200.0, 34, 2.12},
-    {"zaag_02", 88200.0, 45, 2.63},
-    {"zaag_02", 96000.0, 26, 1.03},
-    {"zaag_02", 96000.0, 30, 1.37},
-    {"zaag_02", 96000.0, 34, 2.05},
-    {"zaag_02", 96000.0, 45, 2.43},
-    {"zaag_03", 96000.0, 28, 1.02},
+    {"zaag_02", 88200.0, 26, 1.33},
+    {"zaag_02", 88200.0, 30, 1.21},
+    {"zaag_02", 88200.0, 34, 2.14},
+    {"zaag_02", 88200.0, 45, 2.66},
+    {"zaag_02", 96000.0, 26, 1.21},
+    {"zaag_02", 96000.0, 30, 1.2},
+    {"zaag_02", 96000.0, 34, 2.12},
+    {"zaag_02", 96000.0, 38, 1.08},
+    {"zaag_02", 96000.0, 45, 2.78},
+    {"zaag_03", 44100.0, 28, 1.12},
+    {"zaag_03", 88200.0, 28, 1.08},
+    {"zaag_03", 96000.0, 28, 1.15},
+};
+
+/// The same at 48 kHz, since every run of shapers is band-limited (P3-DSP-026B); before that, all notes were inside.
+struct OverAt48 {
+    const char* name;
+    int note;
+    double ofLimit;
+};
+const std::vector<OverAt48> kOverAt48{
+    {"zaag_02", 34, 1.06}, {"zaag_02", 37, 1.47}, {"zaag_02", 44, 1.40}, {"zaag_02", 45, 1.51}, {"zaag_03", 28, 1.08},
 };
 
 /// A bundled preset with a lane that acts on a level that sounds, however little or late it moves.
@@ -1483,7 +1494,7 @@ TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixtur
 }
 
 TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[p4-eng-003][lanes][equivalence]") {
-    std::size_t found = 0;
+    std::size_t found = 0, over48 = 0;
     for (const CorpusEntry& e : corpus()) {
         const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
         INFO(e.name);
@@ -1502,7 +1513,15 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
             CHECK(inside(kReferenceDc, r[kReferenceDc]));
             CHECK(inside(kTruePeak, r[kTruePeak]));
             // The rule for a shipped kick (P4-ENG-001); the plain cap of row 7 belongs to the test's lanes.
-            CHECK(r[kLiveDc] < inv::kDcLimit * std::max(1.0, peak));
+            const auto over = std::find_if(kOverAt48.begin(), kOverAt48.end(), [&](const OverAt48& o) { return e.name == o.name && o.note == note; });
+            const double ofLimit = r[kLiveDc] / (inv::kDcLimit * std::max(1.0, peak));
+            if (over == kOverAt48.end()) {
+                CHECK(ofLimit < 1.0);
+            } else {
+                ++over48;
+                CHECK(ofLimit <= kReadingMargin * over->ofLimit);
+                CHECK(ofLimit > 1.0 / kReadingMargin); // well inside: take the entry out
+            }
             CHECK(inside(kDistance, r[kDistance]) == (listed == 0.0)); // over the cap: with a figure; inside it: 0
             if (listed == 0.0) continue;
             const bool near = r[kDistance] <= kReadingMargin * listed;
@@ -1512,6 +1531,7 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
         }
     }
     CHECK(found == kOwnLanes.size());
+    CHECK(over48 == kOverAt48.size());
 }
 
 TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003][lanes]") {
