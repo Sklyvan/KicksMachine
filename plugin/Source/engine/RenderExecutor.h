@@ -5,6 +5,7 @@
 
 #include "engine/RenderCache.h"
 #include "engine/RenderHandoff.h"
+#include "engine/RenderJob.h"
 
 namespace km::engine {
 
@@ -16,6 +17,12 @@ public:
     /// worker takes ownership), or nullptr when there was nothing to do. Called with denormals flushed.
     /// Not called again while an earlier result still waits for room in the finished queue.
     virtual CachedRender* renderNext() noexcept = 0;
+    /// The same in two steps, for a pool that brings its own renderer (P4-CCH-008). A worker: copies the next
+    /// job, false when there is none. Every job taken is followed by jobDone() before the next is asked for,
+    /// unless the client is stopped.
+    virtual bool takeJob(RenderJob& /*job*/) noexcept { return false; }
+    /// The render of the job taken last is about to be delivered through handoff(), or could not be made.
+    virtual void jobDone(bool /*made*/) noexcept {}
     virtual RenderHandoff& handoff() noexcept = 0;
     virtual RenderCache& cache() noexcept = 0; ///< touched by the worker only during stop()
 };

@@ -3,7 +3,7 @@
 // kick renders under their full RenderKey, least recently used out first, a hard byte cap.
 //
 // CachedRender is one heap block: the header (key, sizes, pin count, list link) and the samples right
-// behind it. create() and destroy() are the only allocation and free; both run off the audio thread.
+// behind it, or the header alone when the samples are shared (SharedSamples.h). create() and destroy() are the only allocation and free; both run off the audio thread.
 // RenderCache has a single owner thread (the audio thread in the plugin) and is not thread-safe by
 // design. find, insert, pin, unpin and clear neither allocate nor free, take no lock and are bounded
 // by the kMaxEntries slots: whatever leaves the cache is linked onto a RetiredList for the caller to
@@ -19,13 +19,19 @@
 
 namespace km::engine {
 
-/// One finished render. Made by create(), freed by destroy(), never copied or moved.
+class SharedSamples;
+
+/// One finished render. Made by create(), freed by destroy(), never copied or moved. The samples lie behind
+/// the header, or in a block that other instances hold too (P4-CCH-008); all else here is one instance's own.
 class alignas(16) CachedRender {
 public:
     /// One block of bytesFor(frames, channels) bytes, samples zeroed, sampleRate taken from the key.
     /// nullptr when channels is not 1 or 2, the size does not fit in std::size_t, or the allocation
     /// fails (never throws). Not real-time safe.
     static CachedRender* create(const RenderKey& key, std::size_t frames, int channels) noexcept;
+    /// An entry for these mono samples, under their key, holding a reference of its own to them. nullptr when
+    /// there is no memory. bytes() counts them in full, whoever else holds them. Not real-time safe.
+    static CachedRender* create(SharedSamples& samples) noexcept;
     /// Frees an entry; nullptr is a no-op. Not real-time safe.
     static void destroy(CachedRender* entry) noexcept;
     /// Header size plus frames x channels x sizeof(float); 0 when channels or the size is invalid.
@@ -46,14 +52,16 @@ public:
     /// Voice cores playing this entry (RenderCache::pin and unpin).
     [[nodiscard]] std::uint32_t pins() const noexcept KM_REALTIME { return pins_; }
     /// frames() x channels() floats, one channel after the other. They end at the end of the block.
-    [[nodiscard]] float* samples() noexcept KM_REALTIME { return reinterpret_cast<float*>(this + 1); }
-    [[nodiscard]] const float* samples() const noexcept KM_REALTIME { return reinterpret_cast<const float*>(this + 1); }
+    [[nodiscard]] float* samples() noexcept KM_REALTIME { return samples_; }
+    [[nodiscard]] const float* samples() const noexcept KM_REALTIME { return samples_; }
 
 private:
     friend class RetiredList;
     friend class RenderCache;
-    CachedRender(const RenderKey& key, std::size_t frames, int channels, std::size_t bytes, double sampleRate) noexcept
-        : key_(key), frames_(frames), soundingFrames_(frames), bytes_(bytes), sampleRate_(sampleRate), channels_(channels) {}
+    CachedRender(const RenderKey& key, std::size_t frames, int channels, std::size_t bytes, double sampleRate,
+                 SharedSamples* shared, float* samples) noexcept
+        : key_(key), frames_(frames), soundingFrames_(frames), bytes_(bytes), sampleRate_(sampleRate),
+          shared_(shared), samples_(samples), channels_(channels) {}
     ~CachedRender() = default;
 
     RenderKey key_;
@@ -61,6 +69,8 @@ private:
     std::size_t soundingFrames_;
     std::size_t bytes_; ///< bytesFor(frames_, channels_)
     double sampleRate_;
+    SharedSamples* const shared_; ///< nullptr: the samples are this entry's own
+    float* const samples_;        ///< behind the header, or of shared_
     CachedRender* next_ = nullptr; ///< RetiredList link; nullptr while the entry is not on a list
     int channels_;
     std::uint32_t pins_ = 0;

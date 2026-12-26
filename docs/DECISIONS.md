@@ -3306,3 +3306,9 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 
 ## D-611 The state may hold the recent notes (P4-CCH-010)
 - Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
+
+## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
+- **What:** in "drain does not touch an entry after pushing it to the deferred-free queue" the control step writes through an address taken before the pages are locked. Before, it called `samples()` under the guard.
+- **Why:** samples can be shared now, so `samples()` reads a pointer in the header. The control saw that read before its write and failed. `drain` itself touches nothing, as before.
+- **Not weaker:** no check, count or tolerance changed. Four planted faults (`drain` reads or writes the header or a sample after the push) each make the test fail.
+- Allowed by the lead session (2026-12-26) under the condition that the evaluator judges it.

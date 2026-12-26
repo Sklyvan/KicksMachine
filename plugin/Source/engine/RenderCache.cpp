@@ -1,5 +1,7 @@
 #include "engine/RenderCache.h"
 
+#include "engine/SharedSamples.h"
+
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -14,6 +16,10 @@ namespace km::engine {
 namespace {
 constexpr std::size_t kSampleRateWord = 3; ///< RenderKey::data: sample rate in mHz (RenderKey.h)
 static_assert(kSampleRateWord < RenderKey::kHeaderWords);
+
+double sampleRateOf(const RenderKey& key) noexcept {
+    return static_cast<double>(key.data[kSampleRateWord]) / 1000.0;
+}
 
 /// operator== of RenderKey as one memcmp: the key is 4.6 KB and find() runs at every note-on.
 bool sameKey(const RenderKey& a, const RenderKey& b) noexcept KM_REALTIME {
@@ -38,16 +44,29 @@ CachedRender* CachedRender::create(const RenderKey& key, std::size_t frames, int
     if (bytes == 0) return nullptr;
     void* block = ::operator new(bytes, std::nothrow);
     if (block == nullptr) return nullptr;
-    const double sampleRate = static_cast<double>(key.data[kSampleRateWord]) / 1000.0;
-    auto* entry = ::new (block) CachedRender(key, frames, channels, bytes, sampleRate);
-    std::uninitialized_fill_n(entry->samples(), frames * static_cast<std::size_t>(channels), 0.0f);
+    auto* samples = reinterpret_cast<float*>(static_cast<std::byte*>(block) + sizeof(CachedRender));
+    std::uninitialized_fill_n(samples, frames * static_cast<std::size_t>(channels), 0.0f);
+    return ::new (block) CachedRender(key, frames, channels, bytes, sampleRateOf(key), nullptr, samples);
+}
+
+CachedRender* CachedRender::create(SharedSamples& samples) noexcept {
+    void* block = ::operator new(sizeof(CachedRender), std::nothrow);
+    if (block == nullptr) return nullptr;
+    samples.retain();
+    const RenderKey& key = samples.key();
+    const std::size_t frames = samples.frames();
+    auto* entry = ::new (block)
+        CachedRender(key, frames, 1, bytesFor(frames, 1), sampleRateOf(key), &samples, samples.samples());
+    entry->soundingFrames_ = samples.soundingFrames();
     return entry;
 }
 
 void CachedRender::destroy(CachedRender* entry) noexcept {
     if (entry == nullptr) return;
+    SharedSamples* const shared = entry->shared_;
     entry->~CachedRender();
     ::operator delete(static_cast<void*>(entry));
+    if (shared != nullptr) shared->release();
 }
 
 // ---------------------------------------- RetiredList

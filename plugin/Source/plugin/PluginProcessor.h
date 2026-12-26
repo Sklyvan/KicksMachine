@@ -5,10 +5,10 @@
 
 #include "engine/Favourites.h"
 #include "engine/HostParams.h"
-#include "engine/InstanceRenderThread.h"
 #include "engine/KickEngine.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
+#include "engine/RenderPool.h"
 #include "engine/Session.h"
 #include "engine/SessionController.h"
 
@@ -107,8 +107,8 @@ private:
     static constexpr std::size_t kMaxEvents = 2 * km::engine::KickEngine::kMaxNoteOnsPerBlock;
 
     // Declaration order matters: what the engine uses goes above it, what uses the engine below it.
-    km::engine::InstanceRenderThread renderThread_; ///< runs from prepareToPlay() to releaseResources()
-    km::engine::KickEngine engine_{&renderThread_};
+    km::engine::PooledExecutor renders_; ///< a share of the render pool of all instances (P4-CCH-008)
+    km::engine::KickEngine engine_{&renders_};
     km::engine::PresetLoader loader_{engine_};
     km::engine::SessionController controller_{
         loader_, catalogue(), {[this](float* v) { readHostParameters(v); },

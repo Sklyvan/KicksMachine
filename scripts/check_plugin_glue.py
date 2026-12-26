@@ -13,8 +13,8 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - the latency is reported to the host in one place, inside ``prepareToPlay`` (P5-PLG-003 row 7);
 - with ``engine/PresetLoader.h`` included, loads and blocks go through the loader: no ``.publish(``
   and no ``engine_.processBlock(`` in the glue (D-520);
-- with ``engine/InstanceRenderThread.h`` included, the thread is declared above the engine that uses
-  it, in the same file, and ``releaseResources()`` releases the engine (D-538);
+- with ``engine/RenderPool.h`` or ``engine/InstanceRenderThread.h`` included, the ``PooledExecutor`` or
+  the thread is declared above the engine that uses it, in the same file, and ``releaseResources()`` releases the engine (D-538);
 - nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
 - nobody listens to a host parameter, JUCE's own attachments included: JUCE's VST3 wrapper calls the
   listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
@@ -40,6 +40,7 @@ SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
 ENGINE_ALLOWED = {
     "KickEngine.h",
     "InstanceRenderThread.h",
+    "RenderPool.h",
     "HostParams.h",
     "ParamRegistry.h",
     "Preset.h",
@@ -61,8 +62,10 @@ MATH = re.compile(
 )
 JUCE_DSP = re.compile(r"\bjuce\s*::\s*dsp\b")
 PROCESS_FLOAT = re.compile(r"\bprocess\s*\(\s*(?:const\s+)?float\s*\*")
+EXECUTOR_HEADERS = {"InstanceRenderThread.h", "RenderPool.h"}
 THREAD_THEN_ENGINE = re.compile(
-    r"\bInstanceRenderThread\s+\w+\s*[;{].*?\bKickEngine\s+\w+\s*[;{(]", re.DOTALL
+    r"\b(?:InstanceRenderThread|PooledExecutor)\s+\w+\s*[;{].*?\bKickEngine\s+\w+\s*[;{(]",
+    re.DOTALL,
 )
 ENGINE_MEMBER = re.compile(r"\bKickEngine\s+\w+\s*[;{(]")
 RELEASES = re.compile(
@@ -177,7 +180,7 @@ def check(root: Path) -> list[str]:
                 includes_engine = True
             if "engine" in parts and name == "PresetLoader.h":
                 uses_loader = True
-            if "engine" in parts and name == "InstanceRenderThread.h":
+            if "engine" in parts and name in EXECUTOR_HEADERS:
                 uses_thread = True
         ordered = THREAD_THEN_ENGINE.search(code)
         if ordered is not None and not ENGINE_MEMBER.search(code[: ordered.start()]):
@@ -245,7 +248,7 @@ def check(root: Path) -> list[str]:
     glue = GLUE_DIR.as_posix()
     if uses_thread and not thread_above:
         violations.append(
-            f"{glue}: the InstanceRenderThread is not declared above its KickEngine"
+            f"{glue}: what renders in the background is not declared above its KickEngine"
         )
     if uses_thread and not releases:
         violations.append(f"{glue}: releaseResources() does not release the engine")

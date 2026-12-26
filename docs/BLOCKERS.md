@@ -376,9 +376,10 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Closed 2026-12-23 (D-539):** the cache holds 18 MiB. Worst sum 63.8 MB: engine 59.4 (measured in its worst order of events), drawn editor 4.1, rest of the processor 0.3. Row 26 holds the engine under 59.5 MB. The margin is 0.2 MB, so a larger editor (P7) needs a new count. About 8 MB that JUCE keeps once per process after the first drawing are not counted. Measured on Linux only.
 
 ## OPEN The idle cost of the render thread on the reference machine (P4-CCH-003)
-- **What:** an idle instance wakes its render thread 100 times a second (`InstanceRenderThread::kIdleWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
+- **What:** an idle instance wakes its render thread 100 times a second (`IdleWait::kWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
 - **If it is over there:** wait longer the longer nothing was asked for (10 to 100 ms; on the VM 0.06 percent at 100 ms). The price is that much delay before the first render after a pause.
-- **Close when:** it is measured there. One thread for all instances is P4-CCH-008.
+- **Since P4-CCH-008** one thread polls for all instances (`IdleWait::kWaitMs`), so twenty idle instances cost what one did.
+- **Close when:** it is measured there.
 
 ## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
 - **What:** `KickEngine::reset()`, `release()` and `prepare()` silence a kick at once, without a fade. The cut itself is a step, and the true-peak meter sees it ring: 5 of 40 random sessions with cuts were over -0.1 dBTP, 150 sessions without cuts were not. No sample is over: the largest is -0.256 dBFS in all five.
