@@ -8,6 +8,7 @@
 // Row 4 against the base commit is a hash comparison of two render_cli binaries, outside this file; here
 // lanes without an acting target are compared with lanes off.
 #include "AllocCounter.h"
+#include "BundledDcExceptions.h"
 #include "CacheHost.h"
 #include "EngineHost.h"
 #include "Equivalence.h"
@@ -1480,7 +1481,7 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
             CHECK(inside(kReferenceDc, r[kReferenceDc]));
             CHECK(inside(kTruePeak, r[kTruePeak]));
             // The rule for a shipped kick (P4-ENG-001); the plain cap of row 7 belongs to the test's lanes.
-            CHECK(r[kLiveDc] < inv::kDcLimit * std::max(1.0, peak));
+            CHECK(r[kLiveDc] < allowedLiveDc(e, note, kSr) * inv::kDcLimit * std::max(1.0, peak));
             CHECK(inside(kDistance, r[kDistance]) == (listed == 0.0)); // over the cap: with a figure; inside it: 0
             if (listed == 0.0) continue;
             const bool near = r[kDistance] <= kReadingMargin * listed;
@@ -1519,7 +1520,9 @@ TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "
                 if (listed || r > 0.95) std::printf("live DC | %s | %.0f Hz | %d | %.4f of the limit%s\n", e.name.c_str(), sr, note, r, listed ? ", listed" : "");
                 INFO(e.name << " at " << sr << " Hz, note " << note << ": " << r << " of the limit");
                 if (!listed) {
-                    CHECK(r < 1.0);
+                    CHECK(r < allowedLiveDc(e, note, sr));
+                    // A listed reading that is well inside by now has to go.
+                    if (listedLiveDc(e, note, sr) > 0.0) CHECK(r > 1.0 / kBundledDcMargin);
                     continue;
                 }
                 ++found;

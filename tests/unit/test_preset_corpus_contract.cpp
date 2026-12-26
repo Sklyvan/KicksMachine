@@ -35,6 +35,7 @@
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -124,11 +125,15 @@ double attackDb(std::vector<float> x, double lo, double hi) {
 struct AttackSpread {
     double below = 0.0, above = 0.0;
 };
-AttackSpread spreadOf(std::vector<double> db) {
+double medianOf(std::vector<double> db) {
     REQUIRE_FALSE(db.empty());
     std::sort(db.begin(), db.end());
-    const double median = 0.5 * (db[(db.size() - 1) / 2] + db[db.size() / 2]);
-    return {median - db.front(), db.back() - median};
+    return 0.5 * (db[(db.size() - 1) / 2] + db[db.size() / 2]);
+}
+AttackSpread spreadOf(const std::vector<double>& db) {
+    const double median = medianOf(db);
+    const auto [low, high] = std::minmax_element(db.begin(), db.end());
+    return {median - *low, *high - median};
 }
 constexpr double kBodyDb = 3.0;  ///< 150 Hz to 1 kHz, either way
 constexpr double kMidsDb = 4.0;  ///< 1 to 4 kHz, downwards
@@ -278,11 +283,39 @@ TEST_CASE("a shipped preset's macros stand where its parameters are", "[p5-par-0
     }
 }
 
-TEST_CASE("no macro end of a shipped preset has a graph issue, and Zaag 02 and 03 keep their level", "[p5-par-004][macros][corpus]") {
+namespace {
+
+/// The presets made from an accepted reference kick, the note they were accepted on, and the lowest note from which they keep
+/// their attack up to 47 (contracts zaag-bundled and uptempo-bundled).
+struct Fitted {
+    std::string_view name;
+    int home, attackFrom;
+};
+constexpr std::array<Fitted, 9> kFitted{{
+    {"zaag_02", 32, 24},
+    {"zaag_03", 29, 24},
+    {"uptempo_02", 29, 24},
+    {"uptempo_03", 29, 24},
+    {"uptempo_04", 29, 27}, // its click thins out below: the mids are up to 7.8 dB down at 24
+    {"uptempo_05", 29, 24},
+    {"uptempo_06", 29, 24},
+    {"uptempo_07", 28, 24},
+    {"uptempo_08", 28, 24},
+}};
+
+/// 0 for a preset that is not in the list.
+int homeNote(std::string_view name) {
+    const auto f = std::find_if(kFitted.begin(), kFitted.end(), [&](const Fitted& p) { return p.name == name; });
+    return f == kFitted.end() ? 0 : f->home;
+}
+
+} // namespace
+
+TEST_CASE("no macro end of a shipped preset has a graph issue, and the fitted presets keep their level", "[p5-par-004][macros][corpus]") {
     std::size_t levels = 0;
     for (const auto& e : km::test::corpus()) {
         if (e.fixture) continue;
-        const int home = e.name == "zaag_02" ? 32 : e.name == "zaag_03" ? 29 : 0; // the level rule is for these two
+        const int home = homeNote(e.name); // the level rule is for the presets with one
         auto level = [&](const ParamValues& v) {
             const auto d = km::test::renderReference(v, home, 127, 150.0, kRate, true);
             REQUIRE(d.ok);
@@ -303,7 +336,7 @@ TEST_CASE("no macro end of a shipped preset has a graph issue, and Zaag 02 and 0
                 CHECK(std::abs(change) <= 4.0);
             }
     }
-    CHECK(levels == 16);
+    CHECK(levels == 9 * 8);
 }
 
 TEST_CASE("a bundled Zaag preset keeps its attack over the play range", "[presets][corpus][attack]") {
@@ -326,6 +359,34 @@ TEST_CASE("a bundled Zaag preset keeps its attack over the play range", "[preset
         CHECK(m.below <= kMidsDb);
     }
     CHECK(kicks >= 3);
+}
+
+TEST_CASE("a bundled Uptempo preset keeps its attack over its range", "[presets][corpus][attack]") {
+    std::size_t kicks = 0;
+    for (const Fitted& f : kFitted) {
+        if (!f.name.starts_with("uptempo")) continue;
+        const km::test::CorpusEntry* e = km::test::findEntry(f.name);
+        REQUIRE(e != nullptr);
+        ++kicks;
+        std::vector<double> body, mids;
+        for (int note = 24; note <= 47; ++note) {
+            const auto d = km::test::renderReference(e->effective, note, 127, 150.0, kRate, true);
+            REQUIRE(d.ok);
+            body.push_back(attackDb(d.x, 150.0, 1000.0));
+            mids.push_back(attackDb(d.x, 1000.0, 4000.0));
+        }
+        // Against the median of all 24 notes, so that the notes left out can not move it.
+        const double bodyMedian = medianOf(body), midsMedian = medianOf(mids);
+        for (int note = 24; note <= 47; ++note) {
+            const auto i = static_cast<std::size_t>(note - 24);
+            const double b = body[i] - bodyMedian, m = mids[i] - midsMedian;
+            const bool keeps = keepsBody({std::max(-b, 0.0), std::max(b, 0.0)}) && -m <= kMidsDb;
+            INFO(f.name << " note " << note << ": body " << b << " dB, mids " << m << " dB from the median");
+            if (note >= f.attackFrom) CHECK(keeps);
+            if (note + 1 == f.attackFrom) CHECK_FALSE(keeps); // the range starts where it has to
+        }
+    }
+    CHECK(kicks == 7);
 }
 
 TEST_CASE("the attack meter can fail (controls)", "[presets][corpus][attack]") {

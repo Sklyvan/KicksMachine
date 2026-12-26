@@ -3422,7 +3422,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **The p99 there is mostly the VM.** With the best of 400 passes for each block, the p99 over the blocks is 4.1, now 2.9 us; with one change of settings its worst block 6.3, now 3.4. Under the budget of 4, but the reference machine has the last word.
 
 ## D-626 Proposal: Punch and Length of Zaag 02 and 03 that do something
-**A proposal, not adopted.** The presets in the repo are unchanged. Joan decides after listening. The saved sound would stay bit-identical (20 renders per preset).
+**Rejected by Joan on 26 December 2026:** they prefer the Punch and Length the presets have today, and those stay. The text below is kept as the record of what was tried. The presets in the repo are unchanged. The saved sound would stay bit-identical (20 renders per preset).
 - **Punch** gets other targets. `zaag_02`: drive of the second shaper, attack times of tail and rumble, noise level, one EQ gain; saved at 0.5. `zaag_03`: attack times of rumble and tail; saved at 0.4.
 - **Length** goes from a kick that is 10 dB down at about 280 ms to the full 400 ms: all holds and the flanger mix. The flanger works as an echo of 356 ms on F1, so on a short kick it is a second hit and has to fall too. The saved position is the top.
 - **Three layer decays and tensions change** in each file. They lie after the end of the saved kick, so they are heard only below the top of Length.
@@ -3440,3 +3440,17 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
 - **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
 - **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
+
+## D-658 Uptempo 02 to 08 are bundled as accepted
+Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged.
+
+## D-659 The width is fitted to the accepted side, and it does not reach it
+- **Why it can not:** the accepted side was made outside the plugin with a second-order high-pass and no ceiling. The plugin's side falls 6 dB per octave below `widener.freq` and is turned down where a peak needs it.
+- **Fit:** `widener.freq`, `widener.width` and `widener.lowBypass` at the home note, live and reference, ceiling included. An error counts only where the side is above about -26 dB against the mid, and below 500 Hz too much side costs more than too little. Without that floor the fit gives up 8 to 16 kHz to repair a side at 1 kHz that nobody hears.
+- **Left over:** 02, 07 and 08 miss 5 to 8 dB in the top octave or two; the table is in the contract `uptempo-bundled.md`. All six wide kicks are more than 2 dB off somewhere from 1 to 16 kHz, so Joan hears them again.
+- **Not done:** a second-order slope in the widener (an engine change) and a lower `master.gain`. The gain that would hold the loss of side at 0.5 dB, live: 02 -0.9, 03 -1.2, 04 -0.7, 06 -1.2, 07 -3.0, 08 -0.4 dB.
+
+## D-660 Punch of five Uptempo presets has more targets than in Zaag
+- Crunch, Sub and Length are built as in Zaag 02 and 03. Length runs from 310 ms of hold (285 for 07 and 08) to the saved 420.
+- On 03 and 06 Punch is the output of the punch shaper, as in Zaag. On 02, 04, 05, 07 and 08 the punch layer lies so far under the rest that this alone changes the kick by 0.1 to 0.8 dB. There Punch also opens the punch lane and, on 04 and 07, takes back the cuts of the punch EQ. It is saved at 0 and only adds: 0.9 to 3.2 dB between its ends.
+- Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.

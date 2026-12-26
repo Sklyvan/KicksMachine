@@ -155,6 +155,12 @@ float largestStep(const std::vector<float>& x, std::size_t from, std::size_t to)
     return m;
 }
 
+/// The preset with its width switched off. Uptempo 02 to 08 are saved with it on.
+Preset widthOff(Preset p) {
+    put(p, "widener.enabled", 0.0f);
+    return p;
+}
+
 } // namespace
 
 TEST_CASE("width off: both channels are today's output, every bundled preset", "[p3-dsp-019][width][engine]") {
@@ -164,7 +170,7 @@ TEST_CASE("width off: both channels are today's output, every bundled preset", "
             CAPTURE(e.id, sr);
             const auto a = std::make_unique<Wide>(sr), b = std::make_unique<Wide>(sr);
             a->load(e.preset);
-            b->load(e.preset);
+            b->load(widthOff(e.preset));
             const auto total = static_cast<std::int64_t>(0.6 * sr);
             const auto mono = a->play(total, kRoll, 256, true);
             const auto two = b->play(total, kRoll);
@@ -179,7 +185,7 @@ TEST_CASE("width off: both channels are today's output, stored kicks", "[p3-dsp-
     for (const auto& e : catalogue().entries()) {
         CAPTURE(e.id);
         const auto p = std::make_unique<Wide>(48000.0, true);
-        p->load(e.preset);
+        p->load(widthOff(e.preset));
         for (const auto& note : kRoll) { // one by one, so that each is stored
             p->play(3000, {{0, note.status, note.data1, note.data2}});
             p->serve();
