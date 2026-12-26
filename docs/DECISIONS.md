@@ -3370,6 +3370,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-614 The state may hold the recent notes (P4-CCH-010)
 - Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
 
+## D-615 On a shared runner the pool's own idle cost gates, not the runner's (P4-CCH-008, row 12)
+- **What happened:** Windows CI on e3fb27e read 0.0513 percent for the pool against 0.05, after five attempts. A thread that only sleeps cost 0.0375 there. So three quarters of the budget were the runner's price for waking up.
+- **Decision:** with `KM_BENCH_REPORT_ONLY=1` (D-140, D-509) the whole share is reported. Where the bare sleeper is under the budget, what the pool adds to it gates, at 0.025 percent. Without the variable the 0.05 percent gate as before. Where the sleeper alone is over the budget nothing changes in either mode.
+- **Why 0.025:** 0.05 percent leaves 5 us for each of 100 polls a second. Half of that is for the pool, half for the wake-up. The failed run read 0.014. The condition variable that D-420 replaced added 0.026 to 0.040 there and would fail.
+- **New in both modes:** at most 110 polls a second, from the 10 ms of the contract and not from the constant in the code. The counts (one thread polls, twenty instances cost the polls of one) gate everywhere, as before.
+- **Planted faults, in both modes:** every thread polls, and a wait of 1 ms. Both fail. On Windows a timeout ends at a tick of the clock, so a shorter wait would not poll more often there unless the host made the tick faster; the Linux job shows that fault.
+- **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note wait up to 65.6 ms for its render on Windows. The contract says 10 ms.
+- **Still open:** the reading on the reference machine (BLOCKERS).
+
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
 - **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.

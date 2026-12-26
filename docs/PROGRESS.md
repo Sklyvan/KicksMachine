@@ -4,7 +4,7 @@
 - **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, evaluated on Linux; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
   - The renderer (23 MB at 192 kHz) belongs to a thread that works, not to each instance. One idle thread polls for all.
   - Leaving does not wait for a render under way. The last instance joins the threads; a test loads and unloads a module 20 times.
-  - Not covered yet: Windows and macOS (no CI run), the idle cost on the reference machine.
+  - Windows CI on e3fb27e: all but the idle share (0.0513 percent, limit 0.05), now judged by D-615. Not covered yet: macOS, the idle cost on the reference machine.
   - Next: P4-CCH-010, pre-warm, in the same contract.
 - **Live DC (P4-ENG-001, D-601): studied, nothing built, parked.** Two corrections were prototyped; one breaks the bus ceiling and alters clean kicks, the other adds DC to `raw_01`. The live DC stays accepted (D-453, D-586). Study: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - **Stereo width (part of P3-DSP-019, D-606 to D-610, contract `stereo-width.md`, branch feat/stereo-width); `passes` untouched, the transient shaper of that feature is open:** a side signal made after the cache; the mono sum is the kick of before. Off in every preset, and off is bit-identical.

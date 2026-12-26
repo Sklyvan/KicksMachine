@@ -392,7 +392,7 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 ## OPEN The idle cost of the render thread on the reference machine (P4-CCH-003)
 - **What:** an idle instance wakes its render thread 100 times a second (`IdleWait::kWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
 - **If it is over there:** wait longer the longer nothing was asked for (10 to 100 ms; on the VM 0.06 percent at 100 ms). The price is that much delay before the first render after a pause.
-- **Since P4-CCH-008** one thread polls for all instances (`IdleWait::kWaitMs`), so twenty idle instances cost what one did.
+- **Since P4-CCH-008** one thread polls for all instances (`IdleWait::kWaitMs`), so twenty idle instances cost what one did. Windows CI read 0.0513 percent for twenty, 0.0434 for one and 0.0375 for a bare sleeper (D-615).
 - **Close when:** it is measured there.
 
 ## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
