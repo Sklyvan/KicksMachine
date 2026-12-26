@@ -5,6 +5,7 @@
 
 #include "EngineHost.h"
 #include "HalfLoad.h"
+#include "PointsHost.h"
 
 #include "engine/BundledPresets.h"
 #include "engine/HostPoints.h"
@@ -28,18 +29,6 @@ using namespace km::test;
 
 namespace {
 
-constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
-using Points = std::vector<std::pair<int, double>>;
-
-bool readFrom(void* host, int index, int& sample, double& value) KM_REALTIME {
-    const auto& points = *static_cast<const Points*>(host);
-    if (index < 0 || index >= static_cast<int>(points.size())) return false;
-    sample = points[static_cast<std::size_t>(index)].first;
-    value = points[static_cast<std::size_t>(index)].second;
-    return true;
-}
-PointQueue queueOf(Points& points) { return {&points, static_cast<int>(points.size()), readFrom}; }
-
 /// The curve of the VST3 header in samples of the block, for points in order: its own formula.
 double curveAt(double before, const Points& points, int sample) {
     double x1 = -1.0, y1 = before;
@@ -50,37 +39,6 @@ double curveAt(double before, const Points& points, int sample) {
     }
     return y1;
 }
-
-std::vector<float> defaults() {
-    std::vector<float> v(kMaxAutomatable, 0.0f);
-    const auto list = hostParams();
-    for (std::size_t i = 0; i < list.size(); ++i) v[i] = ParamRegistry::instance()[list[i].index].def;
-    return v;
-}
-
-/// Points of one or more parameters on the time line of a stream, cut into blocks as a host cuts them.
-struct Automation {
-    struct Lane {
-        double before = 0.0;
-        Points points;
-    };
-    std::map<std::size_t, Lane> lanes; ///< by host slot
-
-    double at(std::size_t slot, int sample) const {
-        const Lane& lane = lanes.at(slot);
-        double value = lane.before;
-        for (std::size_t i = 0; i < lane.points.size(); ++i) {
-            const auto [x2, y2] = lane.points[i];
-            if (x2 <= sample) value = y2;
-            else {
-                if (i == 0) return lane.before;
-                const auto [x1, y1] = lane.points[i - 1];
-                return y1 + (y2 - y1) * (sample - x1) / (x2 - x1);
-            }
-        }
-        return value;
-    }
-};
 
 /// The plugin without JUCE: loader, engine, host values.
 struct Player {
@@ -98,15 +56,7 @@ struct Player {
         for (const auto& [slot, lane] : automation.lanes) last[slot] = lane.before;
         for (int pos = 0; pos < length; pos += block) {
             const int n = std::min(block, length - pos), end = pos + n;
-            std::map<std::size_t, Points> queues;
-            for (const auto& [slot, lane] : automation.lanes) {
-                Points q;
-                for (const auto& [x, y] : lane.points)
-                    if (x >= pos && x < end) q.emplace_back(x - pos, y);
-                if (automation.at(slot, end) != automation.at(slot, end - 1) && (q.empty() || q.back().first != n - 1))
-                    q.emplace_back(n - 1, automation.at(slot, end - 1));
-                if (!q.empty()) queues[slot] = q;
-            }
+            auto queues = automation.cut(pos, n);
             std::vector<MidiEvent> events;
             for (const int note : notes)
                 if (note >= pos && note < end) events.push_back(noteAt(note - pos));

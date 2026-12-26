@@ -1,0 +1,637 @@
+// P5-PAR-002, second half: a kick that already sounds follows the host's points (docs/contracts/P5-PAR-002.md,
+// rows 1b, 1c, 2, 5 to 7; D-651). master.gain, widener.width, widener.freq, widener.lowBypass, monoBelow.freq
+// and the macros that move them. The change begins at its sample and is complete 4/3 ms later; the output is
+// latencySamples() late, as for a note. Oracles are kicks with a constant value and a ramp worked out here.
+
+#include "CacheHost.h"
+#include "EngineHost.h"
+#include "HalfLoad.h"
+#include "PointsHost.h"
+#include "TestUtils.h"
+
+#include "engine/BundledPresets.h"
+#include "engine/PresetCatalog.h"
+#include "engine/PresetLoader.h"
+#include "engine/Session.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace km::engine;
+using namespace km::test;
+using km::test::cached::ManualExecutor;
+
+namespace {
+
+Preset entry(std::string_view id) {
+    static const PresetCatalog catalogue(bundledPresets());
+    const auto* e = catalogue.find(id);
+    REQUIRE(e != nullptr);
+    return e->preset;
+}
+
+void put(Preset& p, std::string_view key, float v) {
+    const auto i = ParamRegistry::instance().indexOf(key);
+    INFO(key);
+    REQUIRE(i.has_value());
+    p.values.setAt(*i, v);
+}
+
+/// Audible width, and quiet enough that neither limiter nor side reduction works.
+Preset wide(Preset p, float gain = -14.0f) {
+    put(p, "widener.enabled", 1.0f);
+    put(p, "widener.width", 1.5f);
+    put(p, "widener.freq", 1500.0f);
+    put(p, "widener.lowBypass", 100.0f);
+    put(p, "monoBelow.freq", 120.0f);
+    put(p, "master.gain", gain);
+    return p;
+}
+
+/// One long sine, `peak` high at a master gain of 0 dB.
+Preset tone(float gain, float peakDb) {
+    Preset p;
+    for (const char* off : {"punch.enabled", "busClip.enabled"}) put(p, off, 0.0f);
+    put(p, "voice.length", 3.0f);
+    put(p, "tail.level", peakDb);
+    put(p, "tail.ampHold", 2000.0f);
+    put(p, "tail.ampDecay", 1000.0f);
+    put(p, "master.gain", gain);
+    return p;
+}
+
+enum class Way { Live, Stored, Offline };
+constexpr Way kWays[] = {Way::Live, Way::Stored, Way::Offline};
+const char* nameOf(Way w) { return w == Way::Live ? "live" : w == Way::Stored ? "stored" : "offline"; }
+
+struct Pair {
+    std::vector<float> left, right;
+};
+
+/// The plugin without JUCE, with one stream of automation.
+struct Stream {
+    explicit Stream(Way how, double rate = 48000.0)
+        : way(how), sr(rate), engine(std::make_unique<KickEngine>(how == Way::Live ? nullptr : &exec)),
+          loader(std::make_unique<PresetLoader>(*engine)), points(std::make_unique<HostPoints>()) {
+        REQUIRE(engine->prepare(sr, 1024));
+    }
+    /// Loads; with Way::Stored the renders of these notes are stored and the engine is idle again.
+    void load(const Preset& p, const std::vector<int>& notes = {29}) {
+        const LoadPlan plan = Session::planOf(p);
+        REQUIRE(loader->load(plan.snapshot, values.data()));
+        values = plan.hostValues;
+        values.resize(kMaxAutomatable, 0.0f);
+        loader->hostValuesWritten();
+        play({}, {}, 64);
+        if (way != Way::Stored) return;
+        for (const int note : notes) {
+            play({}, {noteOn(0, note)}, 64);
+            serve();
+        }
+        while (!engine->isIdle()) play({}, {}, 1024);
+        serve();
+    }
+    void serve() {
+        while (exec.render()) {
+            exec.deliver();
+            play({}, {}, 1);
+        }
+    }
+    Pair play(const Automation& automation, const std::vector<Midi>& notes, int total, int block = 128) {
+        Pair out{std::vector<float>(static_cast<std::size_t>(total), kNan), std::vector<float>(static_cast<std::size_t>(total), kNan)};
+        std::map<std::size_t, double> last;
+        for (const auto& [slot, lane] : automation.lanes) last[slot] = lane.before;
+        for (int pos = 0; pos < total; pos += block) {
+            const int n = std::min(block, total - pos);
+            if (const auto change = between.find(pos); change != between.end()) change->second(*this);
+            auto queues = automation.cut(pos, n);
+            std::vector<MidiEvent> events;
+            for (const Midi& m : notes)
+                if (m.at >= pos && m.at < pos + n) events.push_back(midiAt(static_cast<int>(m.at) - pos, m.status, m.data1, m.data2));
+            points->clear();
+            for (auto& [slot, q] : queues) {
+                points->addQueue(slot, static_cast<float>(last[slot]), queueOf(q));
+                last[slot] = q.back().second;
+                values[slot] = hostFromNormalised(hostParams()[slot], static_cast<float>(q.back().second));
+            }
+            const AudioOut at(out.left.data() + pos, out.right.data() + pos);
+            loader->beginBlock();
+            points->setLast(values.data());
+            if (way == Way::Offline) {
+                loader->processBlockOffline(at, static_cast<std::size_t>(n), values.data(), 150.0, events.data(), events.size(), points.get());
+            } else {
+                const AudioThreadScope audio;
+                loader->processBlock(at, static_cast<std::size_t>(n), values.data(), 150.0, events.data(), events.size(), points.get());
+            }
+        }
+        return out;
+    }
+
+    ManualExecutor exec; // outlives the engine
+    Way way;
+    double sr;
+    std::unique_ptr<KickEngine> engine;
+    std::unique_ptr<PresetLoader> loader;
+    std::unique_ptr<HostPoints> points;
+    std::vector<float> values = defaults();
+    std::map<int, std::function<void(Stream&)>> between; ///< by sample: done before the block that starts there
+};
+
+double norm(const char* key, float plain) { return hostToNormalised(hostParams()[hostSlot(key)], plain); }
+
+/// key goes from one plain value to another at a sample, as two points.
+Automation jump(const char* key, float from, float to, int at) {
+    Automation a;
+    a.lanes[hostSlot(key)] = {norm(key, from), {{at - 1, norm(key, from)}, {at, norm(key, to)}}};
+    return a;
+}
+
+/// First sample from which on both channels differ, or -1.
+std::int64_t firstDifference(const Pair& a, const Pair& b, std::size_t from = 0) {
+    for (std::size_t i = from; i < a.left.size(); ++i)
+        if (!(a.left[i] == b.left[i] && a.right[i] == b.right[i])) return static_cast<std::int64_t>(i);
+    return -1;
+}
+std::vector<float> sideOf(const Pair& s) {
+    std::vector<float> x(s.left.size());
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = 0.5f * (s.left[i] - s.right[i]);
+    return x;
+}
+double largestStep(const std::vector<float>& x, std::size_t from, std::size_t to) {
+    double worst = 0.0;
+    for (std::size_t i = std::max<std::size_t>(from, 1); i < std::min(to, x.size()); ++i) {
+        const double step = std::abs(static_cast<double>(x[i]) - x[i - 1]);
+        if (!(step <= worst)) worst = step; // a NaN stays
+    }
+    return worst;
+}
+double rms(const std::vector<float>& x, std::size_t from, std::size_t to) {
+    double sum = 0.0;
+    for (std::size_t i = from; i < to; ++i) sum += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(sum / static_cast<double>(to - from));
+}
+double truePeakDb(const std::vector<float>& x) {
+    km::dsp::TruePeakMeter m;
+    m.prepare(48000.0, 4096);
+    m.process(x.data(), x.size());
+    return m.peakDb();
+}
+float gainOf(float db) { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
+
+const std::vector<Midi> kOne{noteOn(0)};
+
+} // namespace
+
+TEST_CASE("running output: a gain jump begins at its sample in a sounding kick", "[p5-par-002][running]") {
+    // Sample 77 of a block of 128. At 0 dB or less the gain is the last thing done to the kick, so the
+    // ramp between the two constant kicks can be checked sample by sample.
+    for (const Way way : kWays)
+        for (const double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
+            if (sr != 48000.0 && way == Way::Offline) continue;
+            const char* id = way == Way::Stored ? "zaag_01" : "uptempo_01";
+            const int at = 32 * 128 + 77, total = 9000, ramp = static_cast<int>(std::lround(sr * 0.004 / 3.0));
+            INFO(nameOf(way) << " at " << sr);
+            Preset p = entry(id);
+            put(p, "master.gain", -6.0f);
+            Stream moved(way, sr), old(way, sr), next(way, sr);
+            moved.load(p);
+            old.load(p);
+            put(p, "master.gain", -15.0f);
+            next.load(p);
+            const auto got = moved.play(jump("master.gain", -6.0f, -15.0f, at), kOne, total);
+            const auto a = old.play({}, kOne, total), b = next.play({}, kOne, total);
+            if (way == Way::Stored) CHECK(moved.engine->cacheHits() > 0);
+            const int heard = at + moved.engine->latencySamples();
+            const auto first = firstDifference(got, a);
+            CHECK(first >= heard);
+            CHECK(first <= heard + 1);
+            CHECK(firstDifference(got, b, static_cast<std::size_t>(heard + ramp)) == -1);
+            double worst = 0.0;
+            for (int i = 0; i < ramp; ++i) {
+                const auto k = static_cast<std::size_t>(heard + i);
+                const double share = (i + 1.0) / ramp, want = a.left[k] * (1.0 - share) + b.left[k] * share;
+                const double off = std::abs(got.left[k] - want);
+                if (!(off <= worst)) worst = off;
+            }
+            CHECK(worst <= 1e-6);
+        }
+}
+
+TEST_CASE("running output: each value of the width begins at its sample", "[p5-par-002][running][width]") {
+    struct Move {
+        const char* key;
+        float from, to;
+    };
+    for (const Way way : kWays)
+        for (const Move m : {Move{"widener.width", 1.5f, 1.9f}, Move{"widener.width", 1.5f, 0.4f}, Move{"widener.width", 1.0f, 2.0f},
+                             Move{"widener.freq", 1500.0f, 9000.0f}, Move{"widener.lowBypass", 100.0f, 450.0f},
+                             Move{"monoBelow.freq", 120.0f, 500.0f}}) {
+            INFO(nameOf(way) << ", " << m.key << " to " << m.to);
+            const int at = 24 * 128 + 77, total = 12000, ramp = 64;
+            Preset p = wide(entry("zaag_01"));
+            put(p, m.key, m.from);
+            Stream moved(way), old(way), next(way);
+            moved.load(p);
+            old.load(p);
+            put(p, m.key, m.to);
+            next.load(p);
+            const auto got = moved.play(jump(m.key, m.from, m.to, at), kOne, total);
+            const auto a = old.play({}, kOne, total), b = next.play({}, kOne, total);
+            const int heard = at + moved.engine->latencySamples();
+            const auto first = firstDifference(got, a);
+            CHECK(first >= heard);
+            CHECK(first <= heard + 1);
+            // The mid is no business of the width.
+            for (std::size_t i = 0; i < got.left.size(); ++i)
+                if (std::abs(static_cast<double>(got.left[i]) + got.right[i] - a.left[i] - a.right[i]) > 1e-6) FAIL("the mid moved at " << i);
+            // Then it is the kick that had the value from the start: at once where only the level of the
+            // side moved, else as soon as the filters have forgotten.
+            const auto s = sideOf(got), t = sideOf(b);
+            const bool level = std::string_view(m.key) == "widener.width" && m.from > 1.0f;
+            const std::size_t from = static_cast<std::size_t>(heard + ramp + (level ? 0 : 4800));
+            double worst = 0.0;
+            for (std::size_t i = from; i < s.size(); ++i) {
+                const double off = std::abs(static_cast<double>(s[i]) - t[i]);
+                if (!(off <= worst)) worst = off;
+            }
+            CHECK(worst <= (level ? 1e-6 : 2e-4));
+        }
+}
+
+TEST_CASE("running output: a gain that crosses 0 dB makes no step and stays under the ceiling", "[p5-par-002][running]") {
+    // A stored kick at 0 dB or less has no smoothing stage of its own and gets one on the way up.
+    for (const Way way : kWays)
+        for (const char* id : {"zaag_01", "uptempo_01"}) {
+            INFO(nameOf(way) << ", " << id);
+            const int up = 20 * 128 + 77, down = up + 5000, total = 16000;
+            Preset p = entry(id);
+            put(p, "master.gain", -6.0f);
+            Stream moved(way), low(way), high(way);
+            moved.load(p);
+            low.load(p);
+            put(p, "master.gain", 12.0f);
+            high.load(p);
+            Automation a = jump("master.gain", -6.0f, 12.0f, up);
+            auto& lane = a.lanes.begin()->second.points;
+            lane.emplace_back(down - 1, norm("master.gain", 12.0f));
+            lane.emplace_back(down, norm("master.gain", -6.0f));
+            const auto got = moved.play(a, kOne, total), quiet = low.play({}, kOne, total), loud = high.play({}, kOne, total);
+            CHECK(truePeakDb(got.left) <= -0.1 + 0.001);
+            const auto lat = static_cast<std::size_t>(moved.engine->latencySamples());
+            const std::size_t u = static_cast<std::size_t>(up) + lat, d = static_cast<std::size_t>(down) + lat;
+            // The smoothing stage looks ahead: it may turn down what is just before a sudden peak.
+            const auto first = firstDifference(got, quiet);
+            CHECK(first >= static_cast<std::int64_t>(u) - 40);
+            CHECK(first <= static_cast<std::int64_t>(u) + 1);
+            // Loud means loud: as the kick that was loud from the start.
+            CHECK(std::abs(20.0 * std::log10(rms(got.left, u + 500, d) / rms(loud.left, u + 500, d))) < 0.5);
+            // And back: the release of the smoothing stage may last, nothing else.
+            CHECK(std::abs(20.0 * std::log10(rms(got.left, total - 2000, total) / rms(quiet.left, total - 2000, total))) < 0.2);
+            const double own = std::max(largestStep(loud.left, u - 100, d + 300), largestStep(quiet.left, u - 100, d + 300));
+            for (const std::size_t at : {u, d}) CHECK(largestStep(got.left, at - 60, at + 200) <= own + 0.02);
+        }
+}
+
+TEST_CASE("running output: a full jump stays under the click limit", "[p5-par-002][running]") {
+    // The limit of P5-PAR-003: 0.02 from sample to sample at -6 dBFS. On a tone the step is the tone's own and
+    // the ramp's; every place of the jump in the period is tried, one per kick would be luck.
+    double worstTone = 0.0;
+    for (const Way way : {Way::Live, Way::Stored})
+        for (const int note : {31, 50}) // 49 and 147 Hz
+            for (const auto& [from, to] : {std::pair{-48.0f, 0.0f}, std::pair{0.0f, -48.0f}, std::pair{-48.0f, 12.0f}, std::pair{12.0f, -48.0f}}) {
+                const float loudest = std::max(from, to);
+                const Preset p = tone(from, -6.02f - loudest);
+                Stream s(way);
+                s.load(p, {note});
+                Automation a;
+                auto& lane = a.lanes[hostSlot("master.gain")];
+                lane.before = norm("master.gain", from);
+                bool there = false;
+                for (int at = 6000; at < 90000; at += 1531) { // back and forth
+                    lane.points.emplace_back(at - 1, norm("master.gain", there ? to : from));
+                    there = !there;
+                    lane.points.emplace_back(at, norm("master.gain", there ? to : from));
+                }
+                const auto got = s.play(a, {noteOn(0, note)}, 90000);
+                const double peak = largest(got.left, 6000), step = largestStep(got.left, 6000, 90000);
+                INFO(nameOf(way) << ", note " << note << ", " << from << " to " << to << " dB");
+                CHECK(peak > 0.45);
+                CHECK(peak < 0.51);
+                CHECK(step < 0.02);
+                worstTone = std::max(worstTone, step);
+            }
+    std::printf("KM_READING gain_jump_tone_step %.4f max 0.02\n", worstTone);
+}
+
+TEST_CASE("running output: full jumps in bundled kicks add less than the click limit", "[p5-par-002][running]") {
+    // A kick has steps of its own far over the limit, so the measure is what the jump adds at -6 dBFS: the
+    // step of got minus the kick with the gain worked out here.
+    for (const char* id : {"zaag_01", "euphoric_01"}) {
+        Preset p = wide(entry(id), -48.0f);
+        Stream s(Way::Stored), high(Way::Stored);
+        s.load(p);
+        put(p, "master.gain", 0.0f);
+        high.load(p);
+        const int total = 24000;
+        const auto loud = high.play({}, kOne, total);
+        const float scale = 0.5f / std::max(largest(loud.left), largest(loud.right));
+        double worst = 0.0;
+        for (int at = 2000; at < 16000; at += 977) {
+            const auto got = s.play(jump("master.gain", -48.0f, 0.0f, at), kOne, total);
+            while (!s.engine->isIdle()) s.play({}, {}, 1024);
+            s.values[hostSlot("master.gain")] = -48.0f;
+            const std::size_t from = static_cast<std::size_t>(at + s.engine->latencySamples());
+            // Largest change of the gain itself times the kick there.
+            for (std::size_t i = from; i < from + 64; ++i) {
+                const double had = static_cast<double>(got.left[i - 1]) , now = got.left[i];
+                const double own = static_cast<double>(loud.left[i] - loud.left[i - 1]);
+                const double added = scale * (std::abs(now - had) - std::abs(own));
+                if (!(added <= worst)) worst = added;
+            }
+        }
+        INFO(id);
+        CHECK(worst < 0.02);
+        std::printf("KM_READING gain_jump_%s_added %.4f max 0.02\n", id, worst);
+    }
+}
+
+TEST_CASE("running output: full jumps of the width add no click", "[p5-par-002][running][width]") {
+    struct Move {
+        const char* key;
+        float from, to;
+    };
+    double worst = 0.0;
+    for (const char* id : {"zaag_01", "euphoric_01"})
+        for (const Move m : {Move{"widener.width", 1.0f, 2.0f}, Move{"widener.width", 2.0f, 0.0f}, Move{"widener.freq", 500.0f, 16000.0f},
+                             Move{"widener.freq", 16000.0f, 500.0f}, Move{"widener.lowBypass", 20.0f, 500.0f}, Move{"widener.lowBypass", 500.0f, 20.0f}}) {
+            Preset p = wide(entry(id), -6.0f);
+            put(p, "widener.width", 2.0f);
+            put(p, "widener.freq", 500.0f);
+            put(p, "widener.lowBypass", 20.0f);
+            put(p, "monoBelow.freq", 50.0f);
+            put(p, m.key, m.from);
+            Stream s(Way::Stored), a(Way::Stored), b(Way::Stored);
+            s.load(p);
+            a.load(p);
+            put(p, m.key, m.to);
+            b.load(p);
+            const auto before = sideOf(a.play({}, kOne, 16000)), after = sideOf(b.play({}, kOne, 16000));
+            for (int at = 1500; at < 12000; at += 1499) {
+                const auto got = sideOf(s.play(jump(m.key, m.from, m.to, at), kOne, 16000));
+                while (!s.engine->isIdle()) s.play({}, {}, 1024);
+                s.values[hostSlot(m.key)] = hostFromNormalised(hostParams()[hostSlot(m.key)], static_cast<float>(norm(m.key, m.from)));
+                const auto from = static_cast<std::size_t>(at + s.engine->latencySamples());
+                const double own = std::max(largestStep(before, from - 64, from + 400), largestStep(after, from - 64, from + 400));
+                const double added = largestStep(got, from - 1, from + 200) - own;
+                INFO(id << ", " << m.key << " to " << m.to << " at " << at);
+                CHECK(added < 0.02);
+                worst = std::max(worst, added);
+            }
+        }
+    std::printf("KM_READING width_jump_added %.4f max 0.02\n", worst);
+}
+
+TEST_CASE("running output: points that stay where they are change no bit", "[p5-par-002][running]") {
+    // The path with points and the one without must be one and the same as long as nothing moves: rolls, taken
+    // kicks, fades, stereo.
+    std::vector<Midi> roll;
+    std::minstd_rand random(5);
+    for (int at = 0; at < 40000; at += 100 + static_cast<int>(random() % 4000)) roll.push_back(noteOn(at, 29 + static_cast<int>(random() % 3), 60 + static_cast<int>(random() % 68)));
+    for (const Way way : kWays)
+        for (const float gain : {-14.0f, 5.0f}) {
+            INFO(nameOf(way) << " at " << gain);
+            const Preset p = wide(entry("zaag_01"), gain);
+            Stream a(way), b(way);
+            a.load(p, {29, 30, 31});
+            b.load(p, {29, 30, 31});
+            Automation still;
+            for (const char* key : {"master.gain", "widener.width", "widener.freq", "widener.lowBypass", "monoBelow.freq"}) {
+                auto& lane = still.lanes[hostSlot(key)];
+                lane.before = hostToNormalised(hostParams()[hostSlot(key)], a.values[hostSlot(key)]);
+                for (int x = 13; x < 48000; x += 97) lane.points.emplace_back(x, lane.before);
+            }
+            CHECK(firstDifference(a.play(still, roll, 48000), b.play({}, roll, 48000)) == -1);
+        }
+}
+
+TEST_CASE("running output: the same song in every block size", "[p5-par-002][running]") {
+    constexpr int kLength = 50000;
+    std::minstd_rand random(11);
+    const auto between = [&](int low, int high) { return low + static_cast<int>(random() % static_cast<unsigned>(high - low)); };
+    std::vector<Midi> notes;
+    for (int at = 50; at < kLength; at += between(300, 9000)) notes.push_back(noteOn(at, 29 + between(0, 3), between(70, 128)));
+    const char* const keys[] = {"master.gain", "widener.width", "widener.freq", "widener.lowBypass", "monoBelow.freq"};
+    for (const bool lines : {false, true}) {
+        Automation song;
+        for (const char* key : keys) {
+            auto& lane = song.lanes[hostSlot(key)];
+            double value = lane.before = 0.7;
+            for (int at = between(1, 900); at < kLength; at += between(3, 3000)) {
+                if (!lines) lane.points.emplace_back(at - 1, value);
+                value = 0.001 * between(300, 1001);
+                lane.points.emplace_back(at, value);
+                ++at;
+            }
+        }
+        for (const Way way : {Way::Live, Way::Stored})
+            for (const float loud : {-60.0f, 0.0f}) {
+                Preset p = wide(entry("zaag_01"));
+                if (loud < 0.0f) put(p, "vel.gainDepth", 1.0f);
+                for (const char* key : keys) put(p, key, hostFromNormalised(hostParams()[hostSlot(key)], 0.7f));
+                const auto run = [&](int block) {
+                    Stream s(way);
+                    s.load(p, {29, 30, 31});
+                    return s.play(song, notes, kLength, block);
+                };
+                const auto want = run(1);
+                for (const int block : {16, 64, 128, 1024}) {
+                    const auto got = run(block);
+                    INFO(nameOf(way) << (lines ? ", lines" : ", jumps") << ", blocks of " << block);
+                    if (!lines) {
+                        CHECK(firstDifference(got, want) == -1);
+                        continue;
+                    }
+                    // A point on the block's end is rounded, so the value is one display step off at the most.
+                    double worst = 0.0;
+                    for (std::size_t i = 0; i < want.left.size(); ++i) {
+                        const double off = std::max(std::abs(static_cast<double>(got.left[i]) - want.left[i]), std::abs(static_cast<double>(got.right[i]) - want.right[i]));
+                        if (!(off <= worst)) worst = off;
+                    }
+                    CHECK(worst <= 0.004);
+                }
+            }
+    }
+}
+
+TEST_CASE("running output: one point at the first sample of a block counts", "[p5-par-002][running]") {
+    // Many hosts send no more than that. The block has one value, and the kick that sounds moves to it.
+    const auto slot = hostSlot("master.gain");
+    Preset p = entry("zaag_01");
+    put(p, "master.gain", -6.0f);
+    Stream s(Way::Live), two(Way::Live);
+    s.load(p);
+    two.load(p);
+    Automation a;
+    a.lanes[slot] = {norm("master.gain", -6.0f), {{4096, norm("master.gain", -20.0f)}}};
+    // Cut by hand: no line before the point, only the point.
+    const auto head = s.play({}, kOne, 4096);
+    Automation tail;
+    tail.lanes[slot] = {norm("master.gain", -6.0f), {{0, norm("master.gain", -20.0f)}}};
+    const auto rest = s.play(tail, {}, 4096);
+    const auto want = two.play(jump("master.gain", -6.0f, -20.0f, 4096), kOne, 8192);
+    for (std::size_t i = 0; i < 4096; ++i) {
+        REQUIRE(head.left[i] == want.left[i]);
+        REQUIRE(rest.left[i] == want.left[4096 + i]);
+    }
+    CHECK(rms(rest.left, 1000, 4000) > 0.0);
+}
+
+TEST_CASE("running output: a knob does not reach a sounding kick, also beside points of another value", "[p5-par-002][running]") {
+    for (const Way way : {Way::Live, Way::Stored}) {
+        INFO(nameOf(way));
+        Stream a(way), b(way);
+        const Preset p = wide(entry("zaag_01"));
+        a.load(p);
+        b.load(p);
+        // Knobs of the window: gain and frequency. Then the host moves the width.
+        a.between[2048] = [](Stream& s) {
+            s.values[hostSlot("master.gain")] = -3.0f;
+            s.values[hostSlot("widener.freq")] = 9000.0f;
+        };
+        const auto song = jump("widener.width", 1.5f, 1.9f, 3333);
+        CHECK(firstDifference(a.play(song, kOne, 9000), b.play(song, kOne, 9000)) == -1);
+    }
+}
+
+TEST_CASE("running output: a macro moves its targets in the sounding kick, and only those that may", "[p5-par-002][running][macros]") {
+    Preset p = wide(entry("zaag_01"));
+    p.macros = MacroSet{};
+    Macro m("Out");
+    REQUIRE(m.addTarget({pid::kMasterGain, -20.0f, -8.0f, 0.0f}));
+    REQUIRE(m.addTarget({pid::fx(pid::Fx::Widener, pid::kWidenerWidth), 1.2f, 1.8f, 0.4f}));
+    REQUIRE(m.addTarget({pid::layer(pid::Layer::Tail, pid::LayerSlot::Level), -20.0f, 0.0f, 0.0f}));
+    Macro n("Also");
+    REQUIRE(n.addTarget({pid::kMasterGain, 0.0f, -4.0f, 0.0f})); // adds to the first
+    REQUIRE(p.macros.add(m));
+    REQUIRE(p.macros.add(n));
+    put(p, "macro1", 1.0f);
+    put(p, "macro2", 0.0f);
+    for (const Way way : kWays) {
+        INFO(nameOf(way));
+        const int at = 3000;
+        Stream byMacro(way), direct(way);
+        byMacro.load(p);
+        // The same values without macros. The kick keeps the tail level of its note, 0 dB.
+        const auto effective = [&](float one, float two) {
+            Preset q = p;
+            put(q, "macro1", one);
+            put(q, "macro2", two);
+            ParamValues v;
+            applyMacros(p.macros, q.values, v);
+            return v;
+        };
+        Preset plain = p;
+        plain.values = effective(1.0f, 0.0f);
+        plain.macros = MacroSet{};
+        direct.load(plain);
+        Automation both = jump("macro1", 1.0f, 0.25f, at);
+        both.lanes[hostSlot("macro2")] = {0.0, {{at - 1, 0.0}, {at, 0.5}}};
+        const auto id = pid::fx(pid::Fx::Widener, pid::kWidenerWidth);
+        const ParamValues to = effective(0.25f, 0.5f), from = effective(1.0f, 0.0f);
+        Automation same = jump("master.gain", from.get(pid::kMasterGain), to.get(pid::kMasterGain), at);
+        same.lanes.merge(jump("widener.width", from.get(id), to.get(id), at).lanes);
+        const auto got = byMacro.play(both, kOne, 9000), want = direct.play(same, kOne, 9000);
+        CHECK(largest(got.left) > 0.05f);
+        double worst = 0.0;
+        for (std::size_t i = 0; i < got.left.size(); ++i) {
+            const double off = std::max(std::abs(static_cast<double>(got.left[i]) - want.left[i]), std::abs(static_cast<double>(got.right[i]) - want.right[i]));
+            if (!(off <= worst)) worst = off;
+        }
+        CHECK(worst <= 0.0008); // one display step of each
+    }
+}
+
+TEST_CASE("running output: a note at the jump has the new value whole", "[p5-par-002][running]") {
+    for (const Way way : kWays)
+        for (const int late : {-1, 0, 1, 40}) { // the note against the jump
+            INFO(nameOf(way) << ", note " << late);
+            const int at = 5000, note = at + late, total = 14000;
+            Preset p = wide(entry("zaag_01"));
+            Stream moved(way), next(way);
+            moved.load(p);
+            put(p, "master.gain", -26.0f);
+            put(p, "widener.width", 1.9f);
+            next.load(p);
+            Automation a = jump("master.gain", -14.0f, -26.0f, at);
+            a.lanes.merge(jump("widener.width", 1.5f, 1.9f, at).lanes);
+            const auto got = moved.play(a, {noteOn(0), noteOn(note)}, total);
+            const auto want = next.play({}, {noteOn(0), noteOn(note)}, total);
+            // Once the old kick has faded out (5 ms at the most), and with it the ramp.
+            const auto from = static_cast<std::size_t>(note + 75 + 240 + 64);
+            double worst = 0.0;
+            for (std::size_t i = from; i < got.left.size(); ++i) {
+                if (got.left[i] + got.right[i] != want.left[i] + want.right[i]) FAIL("the mid differs at " << i);
+                const double off = std::abs(static_cast<double>(got.left[i]) - want.left[i]);
+                if (!(off <= worst)) worst = off;
+            }
+            CHECK(worst <= 1e-6);
+            // Never louder than the louder of the two kicks: nothing overshoots in between.
+            CHECK(largest(got.left, static_cast<std::size_t>(at), static_cast<std::size_t>(at + 600)) < 2.0f * gainOf(-14.0f) * 1.7f);
+        }
+}
+
+TEST_CASE("running output: dense moves in a fast roll stay finite and under the ceiling", "[p5-par-002][running]") {
+    for (const Way way : {Way::Live, Way::Stored})
+        for (const double sr : {44100.0, 48000.0, 192000.0}) {
+            INFO(nameOf(way) << " at " << sr);
+            std::minstd_rand random(9);
+            const auto between = [&](int low, int high) { return low + static_cast<int>(random() % static_cast<unsigned>(high - low)); };
+            std::vector<Midi> roll;
+            for (int at = 0; at < 30000; at += between(1, 1200)) roll.push_back(noteOn(at, 29 + between(0, 3), between(40, 128)));
+            Automation wild;
+            for (const char* key : {"master.gain", "widener.width", "widener.freq", "widener.lowBypass", "monoBelow.freq"}) {
+                auto& lane = wild.lanes[hostSlot(key)];
+                lane.before = 0.5;
+                for (int at = between(0, 50); at < 30000; at += between(1, 90)) lane.points.emplace_back(at, 0.001 * between(0, 1001));
+            }
+            Stream s(way, sr);
+            s.load(wide(entry("uptempo_01")), {29, 30, 31});
+            const auto got = s.play(wild, roll, 32768, 333);
+            for (const auto* x : {&got.left, &got.right})
+                for (std::size_t i = 0; i < x->size(); ++i)
+                    if (!(std::abs((*x)[i]) <= 1.0f)) FAIL("sample " << i << " is " << (*x)[i]);
+            CHECK(truePeakDb(got.left) <= 0.0);
+            CHECK(truePeakDb(got.right) <= 0.0);
+        }
+}
+
+TEST_CASE("running output: a preset load beside points leaves the sounding kick alone", "[p5-par-002][running]") {
+    // The load brings another gain and width. The kick keeps its own until the host sends the next point.
+    for (const bool half : {false, true}) {
+        INFO("half " << half);
+        Stream a(Way::Live), b(Way::Live);
+        const Preset p = wide(entry("zaag_01"));
+        a.load(p);
+        b.load(p);
+        Preset q = wide(entry("uptempo_01"), 3.0f);
+        put(q, "widener.width", 1.1f);
+        const LoadPlan plan = Session::planOf(q);
+        a.between[2048] = [&](Stream& s) {
+            if (half) HalfLoad::begin(*s.loader, plan.snapshot, s.values.data());
+            else REQUIRE(s.loader->load(plan.snapshot, s.values.data()));
+        };
+        const auto still = jump("tail.level", 0.0f, 0.0f, 2100); // a point of a value that belongs to the note
+        CHECK(firstDifference(a.play(still, kOne, 6000), b.play(still, kOne, 6000)) == -1);
+        if (half) HalfLoad::finish(*a.loader, plan.snapshot);
+    }
+}
