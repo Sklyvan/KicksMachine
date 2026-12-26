@@ -29,7 +29,8 @@ class MovingParam {
 public:
     /// Off the audio thread.
     explicit MovingParam(ParamId id);
-    /// For the points of one block. base: the values the macros and the host's points work on.
+    /// For the points of one block. base: the values the macros and the host's points work on. The macros must
+    /// stay until end().
     void begin(const HostPoints& points, const MacroSet& macros, const ParamValues& base) noexcept KM_REALTIME;
     void end() noexcept KM_REALTIME { moves_ = false; }
     /// The host moves this parameter, or a macro on it, in this block. Else at() must not be called.
@@ -56,9 +57,8 @@ private:
         [[nodiscard]] float at(std::int64_t sample) noexcept KM_REALTIME;
         [[nodiscard]] bool done() const noexcept KM_REALTIME { return !curved || !curve.line; }
     };
-    struct Term {
-        std::size_t macro = 0;
-        MacroTarget target;
+    struct Term { // of macros_
+        std::uint8_t macro = 0, target = 0;
     };
     static Source sourceOf(ParamId id);
 
@@ -68,6 +68,7 @@ private:
     std::array<Source, kMaxMacros> knobs_;
     std::array<Term, kMaxMacros * kMaxMacroTargets> terms_{};
     std::size_t termCount_ = 0;
+    const MacroSet* macros_ = nullptr;
     bool moves_ = false;
     bool still_ = false; ///< behind the last point of everything: value_ stays
     bool left_ = false;
@@ -83,12 +84,10 @@ public:
     void latch(float velocityGain, float gain) noexcept KM_REALTIME;
     /// The next n <= maxChunk samples. master: the master gain at each from sample `first` on, or null where the
     /// host moves nothing.
-    /// False: the gain stands, up() and down() hold for all of them; else read ups() and downs().
-    bool next(const float* master, std::size_t first, std::size_t n) noexcept KM_REALTIME;
+    /// False: the gain stands, up() and down() hold for all of them; else they are in ups and downs.
+    bool next(const float* master, std::size_t first, std::size_t n, float* ups, float* downs) noexcept KM_REALTIME;
     [[nodiscard]] float up() const noexcept KM_REALTIME { return gain_ > 1.0f ? gain_ : 1.0f; }
     [[nodiscard]] float down() const noexcept KM_REALTIME { return gain_ < 1.0f ? gain_ : 1.0f; }
-    [[nodiscard]] const float* ups() const noexcept KM_REALTIME { return ups_.data(); }
-    [[nodiscard]] const float* downs() const noexcept KM_REALTIME { return downs_.data(); }
     /// The lower half i < delay samples from now, already fixed.
     [[nodiscard]] float downAhead(std::size_t i) const noexcept KM_REALTIME {
         return !moving_ ? down() : late_[i] < 1.0f ? late_[i] : 1.0f;
@@ -104,7 +103,6 @@ private:
     std::size_t at_ = 0;
     double sum_ = 0.0;
     std::vector<float> late_;  ///< the gains of the last `delay` samples, then the chunk's
-    std::vector<float> ups_, downs_;
 };
 
 /// The width stage's settings under a sounding kick. While nothing moves, the engine tells the stage at a note and
@@ -133,19 +131,21 @@ public:
 private:
     static constexpr std::size_t kValues = 3; ///< width, frequency, low bypass, as in StereoWidth::Settings
     using Values = std::array<double, kValues>;
+    using Stored = std::array<float, kValues>; ///< the buffers count against the memory of an instance
     struct Point {
-        Values v{};
+        Stored v{};
         bool cut = false; ///< the line bends here: a new piece
     };
     [[nodiscard]] Values goal() const noexcept KM_REALTIME;
     [[nodiscard]] Values faded() const noexcept KM_REALTIME; ///< what the fade of the last note still adds
     static Values scaled(const Values& v) noexcept KM_REALTIME;
+    static Stored stored(const Values& v) noexcept KM_REALTIME;
     [[nodiscard]] Values average() const noexcept KM_REALTIME;
     void settleAt(const Values& settings) noexcept KM_REALTIME;
     void read(std::size_t sample) noexcept KM_REALTIME; ///< the host's values at a sample
     void lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME; ///< fills ahead_ behind the delay
-    static bool same(const Values& a, const Values& b) noexcept KM_REALTIME;
-    static dsp::StereoWidth::Settings settingsOf(const Values& v) noexcept KM_REALTIME;
+    static bool same(const Stored& a, const Stored& b) noexcept KM_REALTIME;
+    static dsp::StereoWidth::Settings settingsOf(const Stored& v) noexcept KM_REALTIME;
 
     std::array<MovingParam, 4> params_; ///< widener.width, .freq, .lowBypass, monoBelow.freq
     std::array<float, 4> raw_{1.0f, 4000.0f, 200.0f, 200.0f}; ///< of the last note, then the host's
@@ -155,7 +155,7 @@ private:
 
     std::size_t length_ = 1, delay_ = 1, piece_ = 1, maxChunk_ = 1;
     Values goal_{};                    ///< settings of the sample before
-    std::vector<Values> goals_;        ///< the last goals scaled(), as many as the average is long
+    std::vector<Stored> goals_;        ///< the last goals scaled(), as many as the average is long
     std::vector<std::uint8_t> bends_;         ///< of each of them
     std::size_t at_ = 0;
     Values sum_{}, last_{}, beforeLast_{};
@@ -164,7 +164,7 @@ private:
     Values fadeFrom_{};                ///< what the last note's fade began with, against its settings
     std::size_t fadeLeft_ = 0, fadeLen_ = 1;
     std::vector<Point> ahead_;         ///< the settings from the stage's sample on: `delay` samples, then the chunk's
-    Values now_{};                     ///< what the stage was last sent to
+    Stored now_{};                     ///< what the stage was last sent to
     std::size_t pieceLeft_ = 0;
 };
 

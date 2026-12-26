@@ -811,6 +811,43 @@ TEST_CASE("running output: points beside a load that is not written yet do not p
     CHECK(firstDifference(a.play(still, kOne, 4096), b.play({}, kOne, 4096)) == -1);
 }
 
+TEST_CASE("running output: a line that goes on behind the last kick lets the engine rest", "[p5-par-002][running]") {
+    // A value on every sample, so that every cutting gives the engine the same ones. The second kick starts from
+    // silence, whatever the line did meanwhile, and so it is the same in every cutting.
+    constexpr int kSecond = 60000, kTotal = 72000;
+    for (const Way way : {Way::Stored, Way::Live})
+        for (const char* key : {"widener.width", "widener.freq", "widener.lowBypass", "master.gain"}) {
+            INFO(nameOf(way) << ", " << key);
+            const auto slot = hostSlot(key);
+            const auto stair = [](int x) { // up and down by 1/4096 per sample; the width crosses 1, where the side ends
+                const int k = x % 4096;
+                return 0.25 + static_cast<double>(k < 2048 ? k : 4096 - k) / 4096.0;
+            };
+            Automation line;
+            line.lanes[slot].before = stair(0);
+            for (int x = 1; x < kTotal; ++x) line.lanes[slot].points.emplace_back(x, stair(x));
+            Preset p = wide(entry("zaag_01"));
+            put(p, key, hostFromNormalised(hostParams()[slot], static_cast<float>(stair(0))));
+            const auto run = [&](int block) {
+                Stream s(way);
+                s.load(p);
+                std::vector<int> rests; // the engine's state before each block of the last quarter in front of the second kick
+                for (int pos = 0; pos < kTotal; pos += block)
+                    if (pos > 45000 && pos <= kSecond) s.between[pos] = [&rests](Stream& at) { rests.push_back(at.engine->isIdle() ? 1 : 0); };
+                Pair out = s.play(line, {noteOn(0), noteOn(kSecond)}, kTotal, block);
+                CHECK(rests.size() > 10);
+                CHECK(std::all_of(rests.begin(), rests.end(), [](int v) { return v == 1; }));
+                return out;
+            };
+            const auto want = run(128);
+            CHECK(*std::max_element(want.left.begin() + kSecond, want.left.end()) > 0.1f);
+            for (const int block : {441, 512, 1000}) {
+                INFO("blocks of " << block);
+                CHECK(firstDifference(run(block), want) == -1);
+            }
+        }
+}
+
 TEST_CASE("running output: dense moves in a fast roll stay finite and under the ceiling", "[p5-par-002][running]") {
     for (const Way way : {Way::Live, Way::Stored})
         for (const double sr : {44100.0, 48000.0, 192000.0}) {

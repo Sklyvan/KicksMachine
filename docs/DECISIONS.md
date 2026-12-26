@@ -3417,7 +3417,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **A knob before the points:** a kick that sounds follows the curve from the sample where it leaves the value before the block, not from the start of that block. So a knob moved shortly before does not reach it by that way.
 - **What stays:** a knob in the window does not reach a sounding kick, as long as the host does not send it back as a point. Whether hosts do so is not known (P5-PAR-003 decides on the knobs). While a preset load is under way its values stand, and points of that block are left out for the kick that sounds.
 - **Cost (Linux VM, block of 128, live `zaag_01` in stereo):** 67 us without points, 78 with the gain moving, 119 with all five, 132 with all 209 parameters moving.
+- **Stored kicks pay the same on top** (reviewer's probe, same block, stored `zaag_01` in stereo): 3.4 us without points, 13.1 with the gain moving, 12.8 with the width, 58 with all five (2.2 percent of the block). So the row of BRIEF 9b for stored playback, under 0.3 percent, holds without points and not while one of the five moves. Every engine call reads the host's queues from their first point, so notes and points in one block multiply: 16 notes, 16 points and five lanes cost 190 us.
+- **Behind the last kick** the points stop leading at the sample where the engine goes idle, so a line that goes on costs nothing and the next kick starts from silence.
 - **Revert:** pass no `HostMoves` in `PresetLoader::playPart()`.
+
+## D-652 Three copies of a render key less, for the memory of D-651 (P5-PAR-002)
+- **Why:** the buffers of D-651 took one engine at 192 kHz to 59.522 MB, over the 59.5 MB of the test "memory at the highest rate". Main stood at 59.496. The limit stays.
+- **Decision:** a note's key is built in the write slot of the job queue (`InstanceRenders::nextKey()`). Offline the miss stays in that slot, for nothing is posted then. Of the newest job only the key's 64-bit hash is kept: two keys with one hash would put off one request to the next note, never play a wrong kick. The buffers of D-651 hold floats, and all players share the buffers of the moving gain.
+- **Measured (Linux):** 59.488 MB. A miss copies 8 KB less.
+- **To know:** only 12 KB are left under that limit. Run the case without `-s`: Catch's own output counts as heap then.
 
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.

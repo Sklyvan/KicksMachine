@@ -44,6 +44,7 @@ float MovingParam::Source::at(std::int64_t sample) noexcept KM_REALTIME {
 
 void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const ParamValues& base) noexcept KM_REALTIME {
     termCount_ = 0;
+    macros_ = &macros;
     still_ = left_ = false;
     std::array<bool, kMaxMacros> used{};
     for (std::size_t m = 0; m < macros.count && m < kMaxMacros; ++m)
@@ -51,7 +52,7 @@ void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const 
             const MacroTarget& target = macros.macros[m].targets[t];
             if (target.param != id_ || !std::isfinite(target.from) || !std::isfinite(target.to) || !std::isfinite(target.curve))
                 continue; // as applyMacros()
-            terms_[termCount_++] = {m, target};
+            terms_[termCount_++] = {static_cast<std::uint8_t>(m), static_cast<std::uint8_t>(t)};
             used[m] = true;
         }
     if (termCount_ == 0) {
@@ -84,8 +85,9 @@ float MovingParam::valueAt(std::int64_t now) noexcept KM_REALTIME {
     }
     for (std::size_t i = 0; i < termCount_; ++i) { // the first mapping sets, the others add, as in applyMacros()
         Source& knob = knobs_[terms_[i].macro];
-        const float mapped = macroTargetValue(terms_[i].target, knob.at(now));
-        v = sanitise(*spec_, i == 0 ? mapped : v + (mapped - terms_[i].target.from));
+        const MacroTarget& target = macros_->macros[terms_[i].macro].targets[terms_[i].target];
+        const float mapped = macroTargetValue(target, knob.at(now));
+        v = sanitise(*spec_, i == 0 ? mapped : v + (mapped - target.from));
         still_ = still_ && knob.done();
     }
     return quantise(*spec_, v);
@@ -97,8 +99,6 @@ void NoteGain::prepare(double sampleRate, std::size_t delay, std::size_t maxChun
     delay_ = delay;
     goals_.assign(moveSamples(sampleRate), 1.0f);
     late_.assign(delay + maxChunk, 1.0f);
-    ups_.assign(maxChunk, 1.0f);
-    downs_.assign(maxChunk, 1.0f);
     latch(1.0f, 1.0f);
 }
 
@@ -108,7 +108,7 @@ void NoteGain::latch(float velocityGain, float gain) noexcept KM_REALTIME {
     moving_ = false;
 }
 
-bool NoteGain::next(const float* master, std::size_t first, std::size_t n) noexcept KM_REALTIME {
+bool NoteGain::next(const float* master, std::size_t first, std::size_t n, float* ups, float* downs) noexcept KM_REALTIME {
     const std::size_t length = goals_.size();
     if (!moving_) {
         std::size_t same = std::min(first, n);
@@ -132,8 +132,8 @@ bool NoteGain::next(const float* master, std::size_t first, std::size_t n) noexc
         if (held_ == length) sum_ = static_cast<double>(goal) * static_cast<double>(length); // no rounding is carried on
         const float gain = held_ >= length ? goal : static_cast<float>(sum_ / static_cast<double>(length));
         late_[delay_ + i] = gain;
-        ups_[i] = std::max(gain, 1.0f);
-        downs_[i] = std::min(late_[i], 1.0f);
+        ups[i] = std::max(gain, 1.0f);
+        downs[i] = std::min(late_[i], 1.0f);
     }
     std::copy_n(late_.begin() + static_cast<std::ptrdiff_t>(n), delay_, late_.begin());
     if (held_ >= length + delay_) moving_ = false; // what was handed out holds, and so does all that is late
@@ -151,7 +151,7 @@ void WidthMoves::prepare(double sampleRate, std::size_t delay, std::size_t maxCh
     delay_ = delay;
     maxChunk_ = maxChunk;
     piece_ = std::clamp<std::size_t>(length_ / 4, 1, delay);
-    goals_.assign(length_, Values{});
+    goals_.assign(length_, Stored{});
     bends_.assign(length_, 0);
     ahead_.assign(delay + maxChunk, Point{});
     fadeLeft_ = 0;
@@ -171,8 +171,17 @@ void WidthMoves::endBlock() noexcept KM_REALTIME {
     for (auto& p : params_) p.end();
 }
 
-// Frequencies are averaged as logarithms: a jump over octaves then takes the same time for each of them.
-WidthMoves::Values WidthMoves::scaled(const Values& v) noexcept KM_REALTIME { return {v[0], std::log(v[1]), std::log(v[2])}; }
+// Frequencies are averaged as logarithms: a jump over octaves then takes the same time for each of them. Rounded
+// to what goals_ holds, so the sum takes off exactly what it was given.
+WidthMoves::Values WidthMoves::scaled(const Values& v) noexcept KM_REALTIME {
+    return {static_cast<double>(static_cast<float>(v[0])), static_cast<double>(static_cast<float>(std::log(v[1]))),
+            static_cast<double>(static_cast<float>(std::log(v[2])))};
+}
+
+WidthMoves::Stored WidthMoves::stored(const Values& v) noexcept KM_REALTIME {
+    return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+}
+
 WidthMoves::Values WidthMoves::average() const noexcept KM_REALTIME {
     const double part = 1.0 / static_cast<double>(length_);
     return {sum_[0] * part, std::exp(sum_[1] * part), std::exp(sum_[2] * part)};
@@ -191,7 +200,7 @@ WidthMoves::Values WidthMoves::faded() const noexcept KM_REALTIME {
 void WidthMoves::settleAt(const Values& settings) noexcept KM_REALTIME {
     goal_ = settings;
     const Values v = scaled(settings);
-    std::fill(goals_.begin(), goals_.end(), v);
+    std::fill(goals_.begin(), goals_.end(), stored(v));
     std::fill(bends_.begin(), bends_.end(), std::uint8_t{0});
     for (std::size_t c = 0; c < kValues; ++c) sum_[c] = v[c] * static_cast<double>(length_);
     last_ = beforeLast_ = v;
@@ -222,12 +231,12 @@ bool WidthMoves::note(const ParamValues& effective, std::size_t fade, bool fromS
     return false;
 }
 
-bool WidthMoves::same(const Values& a, const Values& b) noexcept KM_REALTIME {
-    return (a[0] <= 1.0 && b[0] <= 1.0) || a == b; // without a side the filters do not matter
+bool WidthMoves::same(const Stored& a, const Stored& b) noexcept KM_REALTIME {
+    return (a[0] <= 1.0f && b[0] <= 1.0f) || a == b; // without a side the filters do not matter
 }
 
-dsp::StereoWidth::Settings WidthMoves::settingsOf(const Values& v) noexcept KM_REALTIME {
-    return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+dsp::StereoWidth::Settings WidthMoves::settingsOf(const Stored& v) noexcept KM_REALTIME {
+    return {v[0], v[1], v[2]};
 }
 
 void WidthMoves::read(std::size_t sample) noexcept KM_REALTIME {
@@ -254,18 +263,19 @@ void WidthMoves::lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME {
         Point& to = ahead_[delay_ + i];
         to.cut = bend || bends_[at_] != 0;
         bends_[at_] = bend ? 1 : 0;
-        const Values& old = goals_[at_];
-        for (std::size_t c = 0; c < kValues; ++c) sum_[c] += g[c] - old[c];
-        goals_[at_] = g;
+        const Stored& old = goals_[at_];
+        for (std::size_t c = 0; c < kValues; ++c) sum_[c] += g[c] - static_cast<double>(old[c]);
+        goals_[at_] = stored(g);
         at_ = at_ + 1 < length_ ? at_ + 1 : 0;
         if (held_ == length_) // no rounding is carried on
             for (std::size_t c = 0; c < kValues; ++c) sum_[c] = g[c] * static_cast<double>(length_);
-        to.v = held_ < length_ ? average() : settings;
+        Values v = held_ < length_ ? average() : settings;
         if (fadeLeft_ > 0) {
             --fadeLeft_;
             const Values rest = faded();
-            for (std::size_t c = 0; c < kValues; ++c) to.v[c] += rest[c];
+            for (std::size_t c = 0; c < kValues; ++c) v[c] += rest[c];
         }
+        to.v = stored(v);
         calm_ = held_ >= length_ && fadeLeft_ == 0 ? calm_ + 1 : 0;
     }
 }
@@ -286,8 +296,8 @@ void WidthMoves::process(dsp::StereoWidth& stage, std::size_t sample, const floa
             settleAt(v);
             const Values rest = faded();
             for (std::size_t c = 0; c < kValues; ++c) v[c] += rest[c];
-            std::fill(ahead_.begin(), ahead_.end(), Point{v, false});
-            now_ = v; // until the first move arrives there, the stage does what the last note said
+            std::fill(ahead_.begin(), ahead_.end(), Point{stored(v), false});
+            now_ = stored(v); // until the first move arrives there, the stage does what the last note said
             pieceLeft_ = 0;
             calm_ = 0;
         }

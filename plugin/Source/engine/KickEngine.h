@@ -289,13 +289,13 @@ private:
     MovingParam gainMoves_{pid::kMasterGain}; ///< and for master.gain
     static constexpr std::size_t kFadedBefore = 64, kSeenBefore = 32; ///< addSmoothing()
     std::vector<float> past_;   ///< what a late smoothing stage starts with
+    std::array<float, kChunk> ups_{}, downs_{}; ///< the moving gain of the player that is mixed
     std::array<float, kChunk> master_{}; ///< master gain at each sample of a chunk, linear
     std::array<float, kChunk> chunk_{}; ///< one player's samples
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
     PresetHandoff handoff_;
     InstanceRenders renders_;
-    RenderKey key_;                ///< of the note being started
     RenderKeyMemo keyMemo_;
     std::uint64_t curvesHash_ = 0; ///< of the current snapshot's drawn curves
     CallbackGate gate_;            ///< processBlock(), reset(), and prepare() with release(): one at a time

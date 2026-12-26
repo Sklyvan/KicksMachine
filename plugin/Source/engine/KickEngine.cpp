@@ -228,14 +228,15 @@ float KickEngine::stepValue(ParamId id) const noexcept KM_REALTIME {
 void KickEngine::startSource(std::size_t p, const Note& note) noexcept KM_REALTIME {
     if (!renders_.usable()) return startVoice(p, note);
     // Key, lookup and job all read the same values at the same moment: the ones this note uses.
+    RenderKey& key = renders_.nextKey();
     keyMemo_.make(effective_, {note.note, note.velocity, sampleRate_, dsp::RenderQuality::Reference, bpm_, curvesHash_},
-                  key_);
+                  key);
     Player& player = players_[p];
-    player.render = renders_.play(key_);
+    player.render = renders_.play(key);
     if (player.render == nullptr) {
         ++cacheMisses_;
         startVoice(p, note);
-        if (renders_.request(key_, effective_, {note.note, note.velocity, bpm_, sampleRate_}, voice_.lengthSamples()))
+        if (renders_.request(key, effective_, {note.note, note.velocity, bpm_, sampleRate_}, voice_.lengthSamples()))
             ++jobsPosted_;
         return;
     }
@@ -444,8 +445,8 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n, std::size_t sample
 
         float* x = chunk_.data();
         if (!alone || state_ != State::Sounding) readSource(p, x, n, false); // else rendered above
-        const bool moves = player.gain.next(master, first, n);
-        const float* const ups = player.gain.ups();
+        const bool moves = player.gain.next(master, first, n, ups_.data(), downs_.data());
+        const float* const ups = ups_.data();
         std::size_t from = player.smoothed ? 0 : n; // the first sample that goes through the smoothing stage
         if (moves && !player.smoothed) {
             from = static_cast<std::size_t>(std::find_if(ups, ups + n, [](float g) { return g > 1.0f; }) - ups);
@@ -462,7 +463,7 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n, std::size_t sample
             player.smoothing.processSmoothingOnly(x + from, n - from);
         }
         if (moves) {
-            const float* const downs = player.gain.downs();
+            const float* const downs = downs_.data();
             for (std::size_t i = 0; i < n; ++i) x[i] *= downs[i];
         } else {
             const float down = player.gain.down();
@@ -529,23 +530,28 @@ void KickEngine::render(AudioOut out, std::size_t n, std::size_t sample) noexcep
     widthDue_ = WidthDue::Nothing;
     const std::size_t sounded = renderSum(out.left, n, sample);
     std::fill(out.left + sounded, out.left + n, 0.0f);
-    // The host's points lead the width stage while anything sounds.
-    const bool led = out.right != nullptr && widthMoves_.leads() && !(sounded == 0 && width_.isSilent());
-    if (!led) widthMoves_.pass(n);
+    // The host's points lead the width stage until the engine is idle, a sample that no cutting moves. What the
+    // stage has got from then on is silence, and it runs out with the settings it has: were it led on, it would
+    // never rest while a line goes on.
+    const std::size_t led = out.right != nullptr && widthMoves_.leads() ? sounded : 0;
     // Both stages give the same samples for any partition: without a side, one run over what sounded.
-    if (out.right == nullptr || (!led && width_.isOff())) {
+    if (out.right == nullptr || (led == 0 && width_.isOff())) {
         if (sounded > 0) verification_.processVerificationOnly(out.left, sounded);
         if (out.right != nullptr) std::copy_n(out.left, n, out.right);
+        widthMoves_.pass(n);
+        if (state_ == State::Idle) widthMoves_.reset();
         return;
     }
-    for (std::size_t pos = 0; pos < n; pos += kChunk) {
-        const std::size_t k = std::min(n - pos, kChunk);
+    for (std::size_t pos = 0, k = 0; pos < n; pos += k) {
+        k = std::min((pos < led ? led : n) - pos, kChunk);
         float* const mid = out.left + pos;
         std::copy_n(mid, k, early_.begin());
         if (pos < sounded) verification_.processVerificationOnly(mid, std::min(k, sounded - pos));
-        if (led) widthMoves_.process(width_, sample + pos, early_.data(), mid, mid, out.right + pos, k);
+        if (pos < led) widthMoves_.process(width_, sample + pos, early_.data(), mid, mid, out.right + pos, k);
         else width_.process(early_.data(), mid, mid, out.right + pos, k);
     }
+    widthMoves_.pass(n - led);
+    if (state_ == State::Idle) widthMoves_.reset();
 }
 
 void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
