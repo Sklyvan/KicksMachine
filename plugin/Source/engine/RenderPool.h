@@ -48,6 +48,7 @@ public:
     struct Stats {
         std::uint64_t renders = 0; ///< renders begun
         std::uint64_t shared = 0;  ///< jobs answered without one
+        std::uint64_t warmed = 0;  ///< renders begun for notes nobody has played yet; part of `renders`
         std::uint64_t polls = 0;   ///< passes over all clients
         int renderers = 0;         ///< threads that hold a renderer or its buffer
         std::size_t blocks = 0;    ///< samples somebody holds

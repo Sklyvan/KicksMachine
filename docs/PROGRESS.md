@@ -1,11 +1,15 @@
 # Progress
 
 ## Now
-- **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, not evaluated; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
+- **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 2, not evaluated; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.
+  - A set remembers its last notes (`"recent_notes"`, optional; older builds ignore it).
+  - Notes that are played go first, and a moving knob starts nothing.
+  - **Still live at first:** a new note outside the octave, such as most of `uptempo_01`'s range, and a velocity that sounds different from the one warmed.
+  - Not covered yet: Windows, macOS, the reference machine.
+- **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, evaluated on Linux; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
   - The renderer (23 MB at 192 kHz) belongs to a thread that works, not to each instance. One idle thread polls for all.
   - Leaving does not wait for a render under way. The last instance joins the threads; a test loads and unloads a module 20 times.
   - Not covered yet: Windows and macOS (no CI run), the idle cost on the reference machine.
-  - Next: P4-CCH-010, pre-warm, in the same contract.
 - **Live DC (P4-ENG-001, D-601): studied, nothing built, parked.** Two corrections were prototyped; one breaks the bus ceiling and alters clean kicks, the other adds DC to `raw_01`. The live DC stays accepted (D-453, D-586). Study: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - **Two new presets, Zaag 02 and Zaag 03 (D-590 to D-594, D-599, D-600, contract `zaag-bundled.md`, branch feat/zaag-bundled), evaluated on Linux; `passes` untouched:** after listening rounds, `"verified": false` until heard in the plugin. Four macros each; Hollow, Drive and Growl went because of the live DC and are planned to return with a DC correction after the live bus clipper (D-600). They break five authoring rules; the exception and its price are in `plugin/presets/README.md`.
   - Bad and open (BLOCKERS): aliasing from two clippers in a row, live cost about 1.7 times the budget, live DC over the limit as saved at some sample rates (D-599; Joan said yes for 44.1, 88.2 and 96 kHz) and under the macros (worst found 8.1 times, a test holds the positions it checks to 9.0, D-600).

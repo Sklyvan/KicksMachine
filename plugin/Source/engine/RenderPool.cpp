@@ -57,12 +57,15 @@ struct RenderPool::Impl {
         const Worker* waitsFor = nullptr; ///< the worker that renders the job taken last
         bool asked = false;               ///< that render was begun for this client
         CachedRender* held = nullptr;     ///< finished, until the queue has room for it
+
+        [[nodiscard]] bool idle() const noexcept { return held == nullptr && waitsFor == nullptr; }
     };
 
     explicit Impl(Options o) : options(std::move(o)), table(std::make_shared<SampleTable>()) {}
 
     void run(Worker& me) noexcept;
     bool pass(Worker& me) noexcept;
+    bool answered(Worker& me, Registration& r) noexcept;
     void deliver(Registration& to, SharedSamples* samples) noexcept;
     [[nodiscard]] SharedSamples* render(Worker& me) noexcept;
     void finish(Worker& me, SharedSamples* samples) noexcept;
@@ -75,12 +78,13 @@ struct RenderPool::Impl {
     std::mutex mutex; ///< never taken on the audio thread, never held during a render
     std::condition_variable wake; ///< threads that neither render nor lead sleep here
     std::vector<Registration> clients;
-    std::size_t next = 0; ///< the client whose turn it is
+    std::size_t next = 0;     ///< the client whose turn it is
+    std::size_t nextWarm = 0; ///< the same for pre-warm
     bool leading = false; ///< a thread waits for the next poll
     bool stopping = false;
     WaitPace pace;
     IdleWait idle; ///< the leader's
-    std::uint64_t renders = 0, shared = 0, polls = 0;
+    std::uint64_t renders = 0, shared = 0, warmed = 0, polls = 0;
     int renderers = 0;
 };
 
@@ -124,6 +128,7 @@ void RenderPool::Impl::run(Worker& me) noexcept {
 }
 
 /// Looks after every client once, in turn, up to the first job that needs a render: that one is in me.job.
+/// Notes nobody has played yet come after all others.
 bool RenderPool::Impl::pass(Worker& me) noexcept {
     ++polls;
     for (std::size_t left = clients.size(); left > 0; --left) {
@@ -135,27 +140,37 @@ bool RenderPool::Impl::pass(Worker& me) noexcept {
             pace.work();
             if (handoff.tryDeliver(r.held)) r.held = nullptr;
         }
-        if (r.held != nullptr || r.waitsFor != nullptr || !r.client->takeJob(me.job)) continue;
-
-        pace.work();
-        if (SharedSamples* const samples = table->holdListed(me.job.key)) { // some instance has it
-            deliver(r, samples);
-            samples->release();
-            ++shared;
-            continue;
-        }
-        const auto same = std::find_if(workers.begin(), workers.end(), [&me](const auto& w) {
-            return w->rendering && w->job.key == me.job.key;
-        });
-        r.asked = same == workers.end();
-        r.waitsFor = r.asked ? &me : same->get();
-        if (!r.asked) continue;
-        me.rendering = true;
-        if (!me.scratch) ++renderers;
-        me.scratch = true;
-        ++renders;
+        if (r.idle() && r.client->takeJob(me.job) && !answered(me, r)) return true;
+    }
+    for (std::size_t left = clients.size(); left > 0; --left) {
+        Registration& r = clients[nextWarm];
+        nextWarm = (nextWarm + 1) % clients.size();
+        if (!r.idle() || !r.client->takeWarmJob(me.job) || answered(me, r)) continue;
+        ++warmed;
         return true;
     }
+    return false;
+}
+
+/// me.job was taken for r. False: this thread has to render it.
+bool RenderPool::Impl::answered(Worker& me, Registration& r) noexcept {
+    pace.work();
+    if (SharedSamples* const samples = table->holdListed(me.job.key)) { // some instance has it
+        deliver(r, samples);
+        samples->release();
+        ++shared;
+        return true;
+    }
+    const auto same = std::find_if(workers.begin(), workers.end(), [&me](const auto& w) {
+        return w->rendering && w->job.key == me.job.key;
+    });
+    r.asked = same == workers.end();
+    r.waitsFor = r.asked ? &me : same->get();
+    if (!r.asked) return true;
+    me.rendering = true;
+    if (!me.scratch) ++renderers;
+    me.scratch = true;
+    ++renders;
     return false;
 }
 
@@ -287,8 +302,10 @@ void RenderPool::remove(RenderClient& client) noexcept {
         held = r->held;
         const auto index = static_cast<std::size_t>(r - p.clients.begin());
         p.clients.erase(r);
-        if (index < p.next) --p.next;
-        if (p.next >= p.clients.size()) p.next = 0;
+        for (std::size_t* turn : {&p.next, &p.nextWarm}) {
+            if (index < *turn) --*turn;
+            if (*turn >= p.clients.size()) *turn = 0;
+        }
         if (p.clients.empty()) p.wake.notify_all(); // they free their renderers
     }
     // No thread of the pool knows the client any more, and no audio callback runs (RenderExecutor::stop):
@@ -300,7 +317,7 @@ void RenderPool::remove(RenderClient& client) noexcept {
 RenderPool::Stats RenderPool::stats() noexcept {
     Impl& p = *impl_;
     const std::lock_guard lock(p.mutex);
-    return {p.renders, p.shared, p.polls, p.renderers, p.table->listedBlocks(), p.clients.size()};
+    return {p.renders, p.shared, p.warmed, p.polls, p.renderers, p.table->listedBlocks(), p.clients.size()};
 }
 
 // ---- PooledExecutor ----

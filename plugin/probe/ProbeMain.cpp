@@ -337,6 +337,8 @@ void checkRestoreFromTempo() {
     } head;
     const auto sourceOwner = std::make_unique<KicksMachineProcessor>();
     if (!sourceOwner->loadPreset("raw_01")) throw std::runtime_error("raw_01 does not load");
+    prepare(*sourceOwner);
+    playKick(*sourceOwner, kBlock); // a state names the notes played last (D-614), and the block below plays this one
     const juce::MemoryBlock saved = stateOf(*sourceOwner);
     const auto processorOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& processor = *processorOwner;
@@ -639,7 +641,11 @@ void checkReopenedSets() {
             throw std::runtime_error("a restored state plays a stored kick of the state before: " + entry.id);
         restore(*opened, state);
         opened->reset();
-        if (playKick(*opened, kHit) != stored) throw std::runtime_error("a state that returns lost its stored kick: " + entry.id);
+        // BRIEF 9b: a restore empties the cache (D-613). The render made anew is the one from before.
+        const auto hitsBefore = opened->engine().cacheHits();
+        if (playKick(*opened, kHit) != hit || opened->engine().cacheHits() != hitsBefore)
+            throw std::runtime_error("a restore keeps a stored kick: " + entry.id);
+        if (cachedKick(*opened, kHit) != stored) throw std::runtime_error("a state that returns gets another stored kick: " + entry.id);
         if (opened->getActiveEditor() != nullptr) throw std::runtime_error("a restore opens the editor");
     }
 }
@@ -1255,8 +1261,10 @@ void checkControlsInUse() {
     }
 }
 
-/// F1, A1 and C2 a quarter of a second apart, once each, so that every one is live.
-constexpr int kHeadlessNotes[][2] = {{29, 127}, {33, 64}, {36, 1}};
+/// F1, D2 and C2 a quarter of a second apart, once each, so that every one is live. After the first, none may
+/// lie in the octave 24 to 35: the pool renders that ahead of time, and a note in it is a hit when the machine
+/// is slow (D-613).
+constexpr int kHeadlessNotes[][2] = {{29, 127}, {38, 64}, {36, 1}};
 
 template <typename Block> Values playNotes(double rate, const Block& block) {
     const int gap = static_cast<int>(rate) / 4;

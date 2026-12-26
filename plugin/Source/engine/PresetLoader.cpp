@@ -24,6 +24,19 @@ PresetLoader::PresetLoader(KickEngine& engine) : engine_(engine) {
 // ---- Loading side ----
 
 bool PresetLoader::load(const EngineSnapshot& snapshot, const float* hostValuesNow) {
+    return handOver(snapshot, hostValuesNow, nullptr);
+}
+
+bool PresetLoader::restore(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes& recent) {
+    return handOver(snapshot, hostValuesNow, &recent);
+}
+
+RecentNotes PresetLoader::recentNotes() {
+    const std::lock_guard<std::mutex> lock(recentMutex_);
+    return forgotten_.load(std::memory_order_acquire) < restores_ ? restored_ : engine_.recentNotes();
+}
+
+bool PresetLoader::handOver(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes* recent) {
     const std::lock_guard<std::mutex> lock(mutex_);
     // Sequentially consistent on both sides: either this thread sees the running block and waits for its
     // end, or that block sees the announcement.
@@ -41,20 +54,25 @@ bool PresetLoader::load(const EngineSnapshot& snapshot, const float* hostValuesN
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
     }
-    announce(snapshot, hostValuesNow); // first: whoever finds the snapshot in the engine finds this too
+    announce(snapshot, hostValuesNow, recent); // first: whoever finds the snapshot in the engine finds this too
     engine_.publish(snapshot);
     published_.store(lastLoad_.generation, std::memory_order_seq_cst);
     loading_.store(false, std::memory_order_seq_cst);
     return true;
 }
 
-void PresetLoader::announce(const EngineSnapshot& snapshot, const float* hostValuesNow) {
+void PresetLoader::announce(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes* recent) {
     Loads& loads = loads_.writeBuffer();
     loads.previous = lastLoad_;
     ++lastLoad_.generation;
     lastLoad_.values = snapshot.values;
     lastLoad_.macros = snapshot.macros;
     std::copy_n(hostValuesNow, hostCount_, lastLoad_.hostBefore.begin());
+    if (recent != nullptr) {
+        const std::lock_guard<std::mutex> lock(recentMutex_);
+        restores_ = ++lastLoad_.restores;
+        restored_ = lastLoad_.recent = *recent;
+    }
     loads.newest = lastLoad_;
     loads_.publish();
 }
@@ -79,6 +97,15 @@ void PresetLoader::hold(const State& state) noexcept KM_REALTIME {
     held_ = state;
     latched_.fill(true);
     anyLatched_ = true; // heldHostValues() drops what the host already overtook
+    warmNow_ = true;
+}
+
+void PresetLoader::forgetAfterRestore(const MidiEvent* playing) noexcept KM_REALTIME {
+    if (forgotten_.load(std::memory_order_relaxed) == held_.restores) return;
+    RecentNotes recent;
+    if (playing != nullptr) (void)recent.append(playing->data1);
+    for (std::size_t i = 0; i < held_.recent.count; ++i) (void)recent.append(held_.recent.notes[i]);
+    if (engine_.forgetRenders(recent)) forgotten_.store(held_.restores, std::memory_order_release);
 }
 
 const float* PresetLoader::heldHostValues(const float* hostValues) noexcept KM_REALTIME {
@@ -118,6 +145,7 @@ void PresetLoader::startNotes(float* at, const float* hostValues, double bpm, co
             engine_.processBlock(at, 0, tryHost_.data(), bpm, events, numEvents);
             if (!engineHas(*state, tryHost_)) continue;
             hold(*state);
+            forgetAfterRestore(events);
             return;
         }
     }
@@ -150,6 +178,7 @@ void PresetLoader::processDuringLoad(float* mono, std::size_t numSamples, const 
         const Loads& loads = loads_.readBuffer();
         hold(loads.newest.generation == published ? loads.newest : loads.previous);
     }
+    forgetAfterRestore(nullptr);
     std::size_t pos = 0;
     for (std::size_t i = 0; i < count; ++i) {
         const auto offset = static_cast<std::size_t>(notes_[i].offset);
@@ -172,6 +201,7 @@ void PresetLoader::beginBlock() noexcept KM_REALTIME {
 }
 
 void PresetLoader::startBlock() noexcept KM_REALTIME {
+    wholeBlock_ = true; // until play() meets a load
     if (!begun_) blocks_.fetch_add(1, std::memory_order_seq_cst); // these values are older: writtenSeen_ stays
 }
 
@@ -186,6 +216,7 @@ void PresetLoader::play(float* mono, std::size_t numSamples, const float* hostVa
     const bool loading = loading_.load(std::memory_order_seq_cst);
     // An engine that is not prepared (latency 0) takes no snapshot and starts no note.
     if (loading && hostValues != nullptr && engine_.latencySamples() > 0) {
+        wholeBlock_ = false;
         processDuringLoad(mono, numSamples, hostValues, bpm, events, numEvents);
         return;
     }
@@ -197,6 +228,7 @@ void PresetLoader::play(float* mono, std::size_t numSamples, const float* hostVa
             if (loads_.readBuffer().newest.generation > held_.generation) hold(loads_.readBuffer().newest);
         }
         hostValues = heldHostValues(hostValues);
+        forgetAfterRestore(nullptr);
     }
     engine_.processBlock(mono, numSamples, hostValues, bpm, events, numEvents);
 }
@@ -205,6 +237,8 @@ void PresetLoader::processBlock(float* mono, std::size_t numSamples, const float
                                 const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     startBlock();
     play(mono, numSamples, hostValues, bpm, events, numEvents);
+    // Now the engine plays the held state and no trial values.
+    if (wholeBlock_ && engine_.prewarm(warmNow_)) warmNow_ = false;
     endBlock();
 }
 

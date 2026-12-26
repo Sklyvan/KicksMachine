@@ -3304,7 +3304,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
 - **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
 
-## D-611 The state may hold the recent notes (P4-CCH-010)
+## D-614 The state may hold the recent notes (P4-CCH-010)
 - Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
 
 ## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
@@ -3312,3 +3312,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** samples can be shared now, so `samples()` reads a pointer in the header. The control saw that read before its write and failed. `drain` itself touches nothing, as before.
 - **Not weaker:** no check, count or tolerance changed. Four planted faults (`drain` reads or writes the header or a sample after the push) each make the test fail.
 - Allowed by the lead session (2026-12-26) under the condition that the evaluator judges it.
+
+## D-613 Four checks follow the empty cache and the saved notes (P4-CCH-010)
+- **Two wanted a stored kick at once after a restore:** `checkReopenedSets` of the plugin probe, and the undo step of "a restored state never plays a stored kick of the old state". BRIEF 9b and the acceptance of P4-CCH-010 say that a restore empties the cache; both checks are older. Now the first note must be exactly the live kick with no hit, and after that exactly the stored kick of before.
+- **`checkRestoreFromTempo`** compares two saved states byte for byte after a note, and a state now names the notes played. So the source plays the same note before it is saved.
+- **`checkHeadless`** needs live notes. Its A1 lies in the octave that is rendered ahead, and stayed live only because the test was faster than the pool. It plays D2 now.
+- **Planted faults:** a restore that keeps the cache and a later stored kick that differs each fail both checks of the first kind; a hit on D2 fails the headless one, and so does the old A1 on a slow machine.
+- Allowed by the lead session (2026-12-26) under the condition that the evaluator judges them.

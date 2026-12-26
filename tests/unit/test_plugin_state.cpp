@@ -929,8 +929,13 @@ TEST_CASE("a restored state never plays a stored kick of the old state", "[p5-pl
                 REQUIRE(exec.serve());
                 x.block(64);
                 CHECK(hit(x) == states[to].stored);
-                // Undo: the old state finds its own render again.
+                // Undo: BRIEF 9b lets a restore empty the cache (D-613). The old state is rendered anew.
                 REQUIRE(x.controller.restore(states[from].bytes).ok);
+                const auto beforeUndo = x.engine->cacheHits();
+                CHECK(hit(x) == states[from].live);
+                CHECK(x.engine->cacheHits() == beforeUndo);
+                REQUIRE(exec.serve());
+                x.block(64);
                 CHECK(hit(x) == states[from].stored);
             }
 }

@@ -423,6 +423,37 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# Pre-warm (docs/contracts/P4-CCH-008.md, step 2, P4-CCH-010): a KickEngine through a PresetLoader and a
+# RenderPool, as the plugin wires them. Its own binary. The times of prepare() carry [perf] and run alone.
+add_executable(km_prewarm_tests
+    unit/test_prewarm.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_prewarm_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_prewarm_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_prewarm_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain
+    Threads::Threads)
+if(MINGW)
+    target_link_options(km_prewarm_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_prewarm_tests
+    TEST_SPEC "~[slow]~[perf]"
+    PROPERTIES LABELS "fast" TIMEOUT 600
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_prewarm_tests
+    TEST_SPEC "[perf]"
+    PROPERTIES LABELS "perf" RUN_SERIAL TRUE TIMEOUT 300
+    DISCOVERY_MODE PRE_TEST)
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_prewarm_tests
+        TEST_SPEC "[threads]~[slow]~[perf]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads" TIMEOUT 900
+        DISCOVERY_MODE PRE_TEST)
+endif()
+
 # Real-time safety (docs/contracts/P4-CI-001.md, D-477): the host simulator under RTSan and under the
 # allocation guard.
 add_executable(km_rt_tests

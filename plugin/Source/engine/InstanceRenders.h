@@ -13,6 +13,12 @@
 // finished render waits outside the cache, however long the callbacks stop. `taken_` counts what
 // beginBlock() took, so every render has to come from renderNext() or be told to jobDone(), also in tests.
 //
+// Pre-warm (P4-CCH-010, D-605): warm() -> a mailbox of its own -> takeWarmJob(), one note at a time, only
+// when the pool has nothing else to do. giveUpWarming() ends it; the render under way still arrives.
+//
+// Dropping (restored state): dropAll() starts a new epoch. A job, a request and a render know theirs. One
+// render at most is in flight, so when one of an older epoch arrives, nothing newer from the worker can be stored yet.
+//
 // Offline (P4-CCH-009, D-595): between two calls of the marked code the host's processing thread makes the
 // render of the last miss itself with renderMissed(), and no job is posted. It works without a worker.
 
@@ -53,11 +59,11 @@ public:
     void stop() noexcept;
 
     // Audio thread.
-    /// A worker serves this engine: beginBlock() may be called only then.
+    /// A worker serves this engine.
     [[nodiscard]] bool serving() const noexcept KM_REALTIME { return serving_; }
     /// While set, request() posts nothing and remembers the miss for renderMissed().
     void setOffline(bool offline) noexcept KM_REALTIME { offline_ = offline; }
-    /// play() and request() may be called only while this is true.
+    /// beginBlock(), play() and request() may be called only while this is true.
     [[nodiscard]] bool usable() const noexcept KM_REALTIME { return serving_ || offline_; }
     /// Once per block, before the notes: takes finished renders, hands back retired ones.
     void beginBlock() noexcept KM_REALTIME;
@@ -69,6 +75,17 @@ public:
     bool request(const RenderKey& key, const ParamValues& effective, const RenderRequest& request,
                  std::int64_t frames) noexcept KM_REALTIME;
 
+    /// Drops every render: at once, what plays when it ends, and what is on its way when it arrives. Until
+    /// the last one has gone, play() finds nothing and nothing is posted: dropping() is true. Offline that
+    /// waits, for there no note may play live: what is left goes with the next block in real time.
+    void dropAll() noexcept KM_REALTIME;
+    [[nodiscard]] bool dropping() const noexcept KM_REALTIME { return dropping_ && !offline_; }
+    /// The request to fill for warm(). number and epoch are not the caller's.
+    [[nodiscard]] WarmRequest& nextWarmRequest() noexcept KM_REALTIME { return warmRequests_.writeBuffer(); }
+    /// Asks for the renders of nextWarmRequest() in place of those asked for before.
+    void warm() noexcept KM_REALTIME;
+    void giveUpWarming() noexcept KM_REALTIME { warmWanted_.store(0, std::memory_order_relaxed); }
+
     // The processing thread of an offline render, outside the marked code: allocates, frees, and waits for
     // a render that renderNext() is making.
     /// Makes and files the render the last note missed. False when the last note missed none, or when
@@ -79,11 +96,15 @@ private:
     // RenderClient, the worker's side.
     CachedRender* renderNext() noexcept override;
     bool takeJob(RenderJob& job) noexcept override;
+    bool takeWarmJob(RenderJob& job) noexcept override;
     void jobDone(bool made) noexcept override;
     const RenderJob* nextJob() noexcept; ///< in the worker's slot until the next call
     RenderHandoff& handoff() noexcept override { return handoff_; }
     RenderCache& cache() noexcept override { return cache_; }
     CachedRender* render(const RenderJob& job) noexcept;
+    /// One step of dropAll(), once per block until nothing is left.
+    void dropStored() noexcept KM_REALTIME;
+    void moveToSpent(CachedRender*& oversized) noexcept KM_REALTIME;
     void freeOversized() noexcept; ///< those that do not play; not in marked code
     void freeSpent() noexcept;     ///< any thread but the marked code
 
@@ -92,10 +113,13 @@ private:
     RenderCache cache_{kCacheBytes};
     RenderHandoff handoff_;
     TripleBuffer<RenderJob> jobs_;
+    TripleBuffer<WarmRequest> warmRequests_;
 
     // Audio thread.
     RenderKey postedKey_;      ///< of the newest job
     std::uint64_t posted_ = 0; ///< its number, 0: none yet
+    std::uint64_t warmPosted_ = 0; ///< number of the newest warm request
+    bool dropping_ = false;
     bool offline_ = false;
     bool missed_ = false; ///< the last note found no render, and missedJob_ is what it needs
     RenderJob missedJob_;
@@ -109,11 +133,16 @@ private:
     // Worker.
     std::uint64_t started_ = 0;  ///< number of the last job taken
     std::uint64_t finished_ = 0; ///< renders handed over
+    std::uint64_t takenEpoch_ = 0; ///< of the job taken last
+    std::size_t warmNext_ = 0, warmCount_ = 0; ///< the note of the warm request that comes next; how many it makes
     // Shared.
     std::array<std::atomic<CachedRender*>, KickVoice::kNumCores> spent_{}; ///< nobody plays them any more
     static_assert(std::atomic<CachedRender*>::is_always_lock_free);
     std::atomic<std::uint64_t> taken_{0};   ///< audio to worker: renders taken out of the finished queue
     std::atomic<std::uint64_t> settled_{0}; ///< worker to audio: last job that is over, its render taken
+    std::atomic<std::uint64_t> warmWanted_{0}; ///< audio to worker: the warm request that counts, 0: none
+    std::atomic<std::uint64_t> epoch_{0};      ///< audio to worker: calls of dropAll()
+    std::atomic<std::uint64_t> arrivalEpoch_{0}; ///< worker to audio: of the one render in flight
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 };
 
