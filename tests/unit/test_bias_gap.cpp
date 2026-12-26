@@ -1,6 +1,8 @@
 // P4-ENG-003, D-645, D-646: where a Bias or a Character goes over the aliasing limits (docs/BLOCKERS.md, "Bias and
 // Character over the aliasing limits"). The limits are -60 dBFS live and -80 Reference and stay so. The first case
 // holds the readings of the known gap, so that it cannot grow unseen; the second keeps it out of the bundled presets.
+// The second judges only presets that use a Bias or a Character, and today none does. So it does not say that the
+// bundled presets are inside the limits: zaag_02 and zaag_03 are not (test_split_chain_bandlimit.cpp).
 //
 // Method as in test_layer_graph_round1.cpp: 16 coherent tones from 25 Hz to 4.56 kHz at the level of the layer,
 // 48 kHz, energy that is not harmonic up to 20 kHz.
