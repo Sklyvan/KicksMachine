@@ -80,7 +80,7 @@ private:
 class NoteGain {
 public:
     void prepare(double sampleRate, std::size_t delay, std::size_t maxChunk);
-    void start(float velocityGain, float gain) noexcept KM_REALTIME;
+    void latch(float velocityGain, float gain) noexcept KM_REALTIME;
     /// The next n <= maxChunk samples. master: the master gain at each from sample `first` on, or null where the
     /// host moves nothing.
     /// False: the gain stands, up() and down() hold for all of them; else read ups() and downs().
@@ -135,8 +135,7 @@ private:
     using Values = std::array<double, kValues>;
     struct Point {
         Values v{};
-        bool cut = false;  ///< the line bends here: a new piece
-        bool rise = false; ///< a side sets in here
+        bool cut = false; ///< the line bends here: a new piece
     };
     [[nodiscard]] Values goal() const noexcept KM_REALTIME;
     [[nodiscard]] Values faded() const noexcept KM_REALTIME; ///< what the fade of the last note still adds
@@ -165,7 +164,6 @@ private:
     Values fadeFrom_{};                ///< what the last note's fade began with, against its settings
     std::size_t fadeLeft_ = 0, fadeLen_ = 1;
     std::vector<Point> ahead_;         ///< the settings from the stage's sample on: `delay` samples, then the chunk's
-    std::size_t hold_ = 0;             ///< samples the stage still goes by what the notes told it
     Values now_{};                     ///< what the stage was last sent to
     std::size_t pieceLeft_ = 0;
 };

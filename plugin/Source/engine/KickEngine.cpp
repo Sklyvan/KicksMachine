@@ -245,7 +245,7 @@ void KickEngine::startSource(std::size_t p, const Note& note) noexcept KM_REALTI
     const float velocity = velocityGain(note.velocity, stepValue(pid::kVelGainDepth));
     const float gain = velocity * dbToGain(stepValue(pid::kMasterGain));
     player.smoothed = gain > 1.0f;
-    player.gain.start(velocity, gain);
+    player.gain.latch(velocity, gain);
 }
 
 void KickEngine::startVoice(std::size_t p, const Note& note) noexcept KM_REALTIME {
@@ -258,7 +258,7 @@ void KickEngine::startVoice(std::size_t p, const Note& note) noexcept KM_REALTIM
     voice_.setTempo(bpm_);
     voice_.noteOnSlot(p, note.note, note.velocity);
     players_[p].smoothed = true;
-    players_[p].gain.start(velocityGain(note.velocity, stepValue(pid::kVelGainDepth)), voice_.slotPlaybackGain(p));
+    players_[p].gain.latch(velocityGain(note.velocity, stepValue(pid::kVelGainDepth)), voice_.slotPlaybackGain(p));
 }
 
 void KickEngine::endSource(std::size_t p) noexcept KM_REALTIME {
@@ -269,12 +269,12 @@ void KickEngine::endSource(std::size_t p) noexcept KM_REALTIME {
 
 void KickEngine::readRender(const Player& player, std::int64_t from, float* out, std::size_t n) noexcept KM_REALTIME {
     const std::size_t lead = from < 0 ? std::min(n, static_cast<std::size_t>(-from)) : 0;
-    const std::size_t start = from < 0 ? 0 : static_cast<std::size_t>(from), frames = player.render->frames();
-    const std::size_t count = lead < n && start < frames ? std::min(n - lead, frames - start) : 0;
+    const std::size_t first = from < 0 ? 0 : static_cast<std::size_t>(from), frames = player.render->frames();
+    const std::size_t count = lead < n && first < frames ? std::min(n - lead, frames - first) : 0;
     std::fill_n(out, lead, 0.0f);
     // Clamped here and not only before a smoothing stage: a gain of 1 or less has none (D-454).
     const float* const stored = player.render->samples();
-    for (std::size_t i = 0; i < count; ++i) out[lead + i] = std::clamp(stored[start + i], -kSafetyCeiling, kSafetyCeiling);
+    for (std::size_t i = 0; i < count; ++i) out[lead + i] = std::clamp(stored[first + i], -kSafetyCeiling, kSafetyCeiling);
     std::fill(out + lead + count, out + n, 0.0f);
 }
 

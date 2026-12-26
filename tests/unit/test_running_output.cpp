@@ -787,8 +787,8 @@ TEST_CASE("running output: a stored kick keeps its level when it gets its smooth
 }
 
 TEST_CASE("running output: points beside a load that is not written yet do not play the new macros", "[p5-par-002][running]") {
-    // The new preset maps macro 1 to the gain. The host still sends the old value of the knob, which stands behind
-    // the preset's: the sounding kick hears neither.
+    // The new preset maps macro 1 to the gain. The host still has the old value of the knob, and moves it, while
+    // the preset's stands in front of it: the sounding kick hears neither.
     Stream a(Way::Live), b(Way::Live);
     const Preset p = wide(entry("zaag_01"));
     a.load(p);
@@ -804,8 +804,10 @@ TEST_CASE("running output: points beside a load that is not written yet do not p
     Automation still;
     const auto slot = hostSlot("macro1");
     const double old = hostToNormalised(hostParams()[slot], a.values[slot]);
+    REQUIRE(old != 0.2);
     still.lanes[slot] = {old, {}};
-    for (int x = 2060; x < 4000; x += 50) still.lanes[slot].points.emplace_back(x, old);
+    for (int x = 2060; x < 4000; x += 128) // away and back inside a block: at its end the knob is where it was
+        for (const auto& [d, v] : {std::pair{0, old}, std::pair{1, 0.2}, std::pair{40, 0.2}, std::pair{41, old}}) still.lanes[slot].points.emplace_back(x + d, v);
     CHECK(firstDifference(a.play(still, kOne, 4096), b.play({}, kOne, 4096)) == -1);
 }
 

@@ -99,10 +99,10 @@ void NoteGain::prepare(double sampleRate, std::size_t delay, std::size_t maxChun
     late_.assign(delay + maxChunk, 1.0f);
     ups_.assign(maxChunk, 1.0f);
     downs_.assign(maxChunk, 1.0f);
-    start(1.0f, 1.0f);
+    latch(1.0f, 1.0f);
 }
 
-void NoteGain::start(float velocityGain, float gain) noexcept KM_REALTIME {
+void NoteGain::latch(float velocityGain, float gain) noexcept KM_REALTIME {
     velocity_ = velocityGain;
     gain_ = gain;
     moving_ = false;
@@ -267,8 +267,6 @@ void WidthMoves::lead(std::size_t sample, std::size_t n) noexcept KM_REALTIME {
             for (std::size_t c = 0; c < kValues; ++c) to.v[c] += rest[c];
         }
         calm_ = held_ >= length_ && fadeLeft_ == 0 ? calm_ + 1 : 0;
-        const bool side = to.v[0] > 1.0;
-        to.rise = side && ahead_[delay_ + i - 1].v[0] <= 1.0;
     }
 }
 
@@ -288,9 +286,8 @@ void WidthMoves::process(dsp::StereoWidth& stage, std::size_t sample, const floa
             settleAt(v);
             const Values rest = faded();
             for (std::size_t c = 0; c < kValues; ++c) v[c] += rest[c];
-            std::fill(ahead_.begin(), ahead_.end(), Point{v, false, false});
-            now_ = v;
-            hold_ = delay_; // until the first point arrives there, the stage does what the last note said
+            std::fill(ahead_.begin(), ahead_.end(), Point{v, false});
+            now_ = v; // until the first move arrives there, the stage does what the last note said
             pieceLeft_ = 0;
             calm_ = 0;
         }
@@ -300,28 +297,11 @@ void WidthMoves::process(dsp::StereoWidth& stage, std::size_t sample, const floa
         lead(sample + done, k);
         std::size_t i = 0;
         const auto run = [&](std::size_t m) noexcept KM_REALTIME {
-            while (m > 0) {
-                std::size_t j = 0;
-                while (j < m && !ahead_[delay_ + i + j].rise) ++j;
-                if (j == 0) {
-                    // A side sets in `delay` samples from now: the filters start, unheard, to have settled by then.
-                    if (!stage.isRunning()) stage.schedule(settingsOf(ahead_[delay_ + i].v), delay_, piece_);
-                    j = 1;
-                    while (j < m && !ahead_[delay_ + i + j].rise) ++j;
-                }
-                const std::size_t at = done + i;
-                stage.process(early + at, mid + at, left + at, right + at, j);
-                i += j;
-                m -= j;
-            }
+            const std::size_t at = done + i;
+            stage.process(early + at, mid + at, left + at, right + at, m);
+            i += m;
         };
         while (i < k) {
-            if (hold_ > 0) {
-                const std::size_t m = std::min(hold_, k - i);
-                hold_ -= m;
-                run(m);
-                continue;
-            }
             if (pieceLeft_ == 0) {
                 std::size_t still = 0;
                 while (i + still < k && same(ahead_[i + still].v, now_)) ++still;
