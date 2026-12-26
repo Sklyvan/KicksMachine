@@ -3,7 +3,8 @@
 // kick renders under their full RenderKey, least recently used out first, a hard byte cap.
 //
 // CachedRender is one heap block: the header (key, sizes, pin count, list link) and the samples right
-// behind it, or the header alone when the samples are shared (SharedSamples.h). create() and destroy() are the only allocation and free; both run off the audio thread.
+// behind it, or the header alone when the samples are shared (SharedSamples.h). create() and destroy() are
+// the only allocation and free; both run off the audio thread.
 // RenderCache has a single owner thread (the audio thread in the plugin) and is not thread-safe by
 // design. find, insert, pin, unpin and clear neither allocate nor free, take no lock and are bounded
 // by the kMaxEntries slots: whatever leaves the cache is linked onto a RetiredList for the caller to
