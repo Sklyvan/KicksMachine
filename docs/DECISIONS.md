@@ -3310,3 +3310,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-610 render_cli and kicklab write the stereo result
 - **Decision:** `render_cli --stereo` (also per batch entry) and `Engine.render(..., stereo=True)` run the stage of the plugin. A file with the kick's own length grows until the side has rung out; a given length is kept. Without it the files are mono as before.
 - The loss of the fitter still hears mono. A Width macro and presets with width come later.
+
+## D-611 The Windows and macOS job runs its tests one per core
+- **Why:** the Windows job of #111 hit its limit of 60 min with 1469 of 1486 tests done. They ran one at a time: 46 min, longest test 77 s.
+- **Decision:** `ctest -j` with the number of cores in `ci.yml`, as the Linux jobs do. Same tests, labels, limits per test and job limit.
+- **Tests that judge a clock run alone** (`RUN_SERIAL`): all with `[timing]` and `[perf]` as before, 17 more by name in `tests/CMakeLists.txt`, and `plugin_probe`. Tests that only give up after a long wait run beside others. `tests/scripts/test_serial_tests.py` fails for a renamed case and for a new one that reads a clock and is not in the list.
+- **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
+- **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
