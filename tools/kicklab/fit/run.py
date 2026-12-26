@@ -161,6 +161,7 @@ def fit_signal(
     only: list[str] | None = None,
     start_preset: dict | None = None,
     dc_gate: bool = True,
+    dc_soft: bool = False,
     workers: int | None = None,
     seed: int = 1,
 ) -> tuple[search.Fit, dict, np.ndarray, dict[str, dict]]:
@@ -169,7 +170,7 @@ def fit_signal(
     ``note`` is the note the tail sounds at (default: estimated). With ``tail_octave`` -1 the kick is played
     an octave above it. ``play_notes`` are the notes the preset is made for; by default those that put the
     tail on ``PLAY_NOTES``: on much lower ones a short kick reads as DC. A start preset keeps its own octaves.
-    Without ``dc_gate`` the live DC is only read (D-589).
+    Without ``dc_gate`` the live DC is only read (D-589); with ``dc_soft`` it costs loss from 1 percent on.
     """
     started = time.monotonic()
     schema = space.index_schema(read_schema())
@@ -206,7 +207,14 @@ def fit_signal(
     with Pool(reference, note, bpm, workers or os.cpu_count() or 1, tone, play_notes) as pool:
         starts = dict(zip([c.name for c in built], pool([c.values({}) for c in built]), strict=True))
         fit = search.fit(
-            pool, built, seed=seed, budget=budget, add_lanes=add_lanes, live=pool.live, dc_gate=dc_gate
+            pool,
+            built,
+            seed=seed,
+            budget=budget,
+            add_lanes=add_lanes,
+            live=pool.live,
+            dc_gate=dc_gate,
+            dc_soft=dc_soft,
         )
     # What is reported is what the written preset gives, after rounding.
     values = result.preset_document(fit.values, schema, "Fit", "raw")["params"]
@@ -231,7 +239,8 @@ def fit_signal(
         "lanes": fit.lanes,
         "punch_key_track": fit.values.get("punch.keyTrack") if fit.values.get("punch.enabled") else None,
         "live_dc": {
-            "gate": dc_gate,
+            "gate": dc_gate and not dc_soft,
+            "soft": dc_soft,
             "inside": shares[worst] <= 1.0,
             "worst_percent": round(100 * DC_LIMIT * shares[worst], 4),
             "worst_note": play_notes[worst],
@@ -305,10 +314,12 @@ def fit_file(source: Path, *, out_root: Path | None = None, style: str = "raw", 
     dc = report["live_dc"]
     if not dc["inside"]:
         LOG.warning(
-            "live DC is over its limit: %.2f percent at note %d, limit %.1f percent",
+            "live DC is over its limit: %.2f percent at note %d, %.1f times the limit of %.1f percent%s",
             dc["worst_percent"],
             dc["worst_note"],
+            dc["worst_percent"] / dc["limit_percent"],
             dc["limit_percent"],
+            "" if dc["gate"] else ". No hard gate was on: do not ship this preset without a decision on it",
         )
     return result.write(
         root / f"fit_{ident}_s{report['seed']}",

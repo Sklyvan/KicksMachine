@@ -3299,6 +3299,30 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **After a change of a macro range the search has to be repeated.** The tests check a sample: with the first ranges of A two of the three slow cases tried still passed.
 - **Test:** a cap of 9.0 times. Fast: the corners at 48 kHz on every third note, and a control: the first ranges go over the cap. Slow, per preset at 44.1, 48, 88.2 and 96 kHz: corners and 24 positions in between on every note, Length in 40 steps on five notes, and the worst position found.
 
+## D-601 The live DC stays: two ways to take it out were tried and dropped (P4-ENG-001)
+- **Tried as prototypes, not committed:** subtracting the mean of the last cycle after the bus clipper, and feeding that mean back as a bias in front of it. Figures: `docs/drafts/P4-ENG-001_live_dc_study.md`.
+- **The first** takes `raw_01_draft1` from 16 to 0.08 percent, but goes over the bus ceiling and changes kicks that have no offset. **The second** keeps the ceiling, but changes `raw_01` in 62 to 116 of 150 renders and gives it 2.9 to 6.7 percent of DC where it had 0.025.
+- **Decision:** the condition set before the second try (the six older bundled presets and the plain kick bit-identical) failed, so the topic is parked. D-453 and D-586 stay in force. No test, limit or engine code changed.
+- **Zaag 02 and 03 keep four macros:** with the first method 12 to 18 percent of the sampled positions of the old seven are still over 0.1 percent.
+
+## D-602 One render pool per module, owned by the instances (P4-CCH-008)
+- **Decision:** `max(1, cores / 4)` threads for all instances, as BRIEF 9b says. Each instance holds a share of the pool; the last one to go joins the threads, before the host unloads the module. No static object owns it, so no thread is joined under the loader lock.
+- **One idle thread polls for all.** The audio thread still wakes nobody.
+- **`InstanceRenderThread` stays** in the tree: existing tests run on it, and it is the way back.
+
+## D-603 A render does not belong to the instance that asked (P4-CCH-008)
+- The thread copies the job and brings its own renderer. So `stop()` does not wait for a render under way, and the 23 MB of a renderer at 192 kHz are needed per busy thread, not per instance. An idle thread gives them back after 30 s.
+- Instances are served in turn, with one render each at a time.
+
+## D-604 Instances share samples, not cache entries (P4-CCH-008)
+- A `CachedRender` stays private: key, pins and list link are written by one audio thread. Only its samples may be shared, by an atomic count that is touched where entries are made and destroyed, never on the audio thread.
+- The cap of an instance counts them in full. What one instance may keep does not depend on the others.
+
+## D-605 Pre-warm: played notes first, then the octave 24 to 35 (P4-CCH-010)
+- Up to 12 notes after a restore, a preset load, `prepare()` and when changed values have rested for 200 ms. A moved knob ends it. Approved by the lead session (2026-12-25).
+- **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
+- **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
+
 ## D-606 Stereo width is a stage after the cache, with one new parameter (schema v3)
 - **Decision:** the render stays mono. `StereoWidth` in `KickEngine` makes a side signal from the sum of the players, for live and stored kicks alike. Contract `stereo-width.md`; the lead session confirmed the choices under D-606 to D-608 on 25 December.
 - **How:** side = gain x low bypass (first-order high-pass (five allpasses (mid))), left = mid + side, right = mid - side. So the mono sum is the kick of before.
@@ -3337,13 +3361,31 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
 - **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
 
+## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
+- **What:** in "drain does not touch an entry after pushing it to the deferred-free queue" the control step writes through an address taken before the pages are locked. Before, it called `samples()` under the guard.
+- **Why:** samples can be shared now, so `samples()` reads a pointer in the header. The control saw that read before its write and failed. `drain` itself touches nothing, as before.
+- **Not weaker:** no check, count or tolerance changed. Four planted faults (`drain` reads or writes the header or a sample after the push) each make the test fail.
+- Allowed by the lead session (2026-12-26) under the condition that the evaluator judges it.
+
+## D-614 The state may hold the recent notes (P4-CCH-010)
+- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
+
+## D-615 On a shared runner the pool's own idle cost gates, not the runner's (P4-CCH-008, row 12)
+- **What happened:** Windows CI on e3fb27e read 0.0513 percent for the pool against 0.05, after five attempts. A thread that only sleeps cost 0.0375 there. So three quarters of the budget were the runner's price for waking up.
+- **Decision:** with `KM_BENCH_REPORT_ONLY=1` (D-140, D-509) the whole share is reported. Where the bare sleeper is under the budget, what the pool adds to it gates, at 0.025 percent. Without the variable the 0.05 percent gate as before. Where the sleeper alone is over the budget nothing changes in either mode.
+- **Why 0.025:** 0.05 percent leaves 5 us for each of 100 polls a second. Half of that is for the pool, half for the wake-up. The failed run read 0.014. The condition variable that D-420 replaced added 0.026 to 0.040 there and would fail.
+- **New in both modes:** at most 110 polls a second, from the 10 ms of the contract and not from the constant in the code. The counts (one thread polls, twenty instances cost the polls of one) gate everywhere, as before.
+- **Planted faults, in both modes:** every thread polls, and a wait of 1 ms. Both fail. On Windows a timeout ends at a tick of the clock, so a shorter wait would not poll more often there unless the host made the tick faster; the Linux job shows that fault.
+- **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note wait up to 65.6 ms for its render on Windows. The contract says 10 ms.
+- **Still open:** the reading on the reference machine (BLOCKERS).
+
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
 - **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.
 - **Tuning:** the preset's own cents, those of the reference and the sum are tried, the closest starts. Adding them always would detune a preset that was fitted to the same sound.
 - **Room below the lanes:** an output gain ends at -24 dB. With all lanes down Zaag 02 and 03 still leave -39 dB above 1 kHz, the proof kick has -54. So the gain of each shaper with a lane starts at 11 dB, and a shelf from 20 Hz up in an unused equaliser takes the same off again. The sound stays (0.06 dB in the loss), the floor falls by 6 to 8 dB. Without this the hollow stopped at 23 and 26 dB.
 - **Finals:** `zaag_two_crunches` always goes there, beside the best other construction and the best other one with lanes. Without that last one the cold start lost its winner (loss 5.7). The construction now has the build of Zaag 02 and 03: a low cut, bells and a shelf behind the first clippers. It uses all 20 equalisers, so it has no room for the shelves above.
-- **Price of the DC gate:** `--compare-dc-gate` fits with and without it and says what it costs. The gate stays on by default, for every start.
+- **Price of the DC gate:** `--compare-dc-gate` fits with and without it and says what it costs. The gate stays on by default, for every start. (D-623 turns it off for a start from a preset.)
 - **Figures** (proof kick `uptempo`, 200 BPM, gate off, commit 280e386; hollow as in D-589, 38.2 dB in the target, goal over 32):
 
 | Start | Seed | Loss | Attack, mean / worst note | Worst live DC (note) | Hollow | Minutes |
@@ -3361,6 +3403,52 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Known:** a search starts at 0.02 to 0.98 of a range, so values at an end move a little at first. A probe without this ended no better.
 - **Not shown:** the warm start with the gate on, real references, other proof kicks, how the results sound. Times are from a shared machine.
 - **Revert:** no `add_headroom` in `run.py`; `pinned` off in `zaag_two_crunches`; without `--preset` nothing else applies.
+
+## D-621 A soft DC gate: live DC over 1 percent costs loss, 0.5 per percent. It misses the goal
+- **What:** `--soft-dc-gate`. A start preset hears that cost already while everything moves, at a few notes. Off by default.
+- **Goal, by the lead session:** under 2 percent of live DC for at most about 0.3 more loss.
+- **Figures** (proof kick `uptempo`, from Zaag 02, 200 BPM; "off" is the fit of D-620):
+
+| Seed | Gate | Loss | Attack, mean | Worst live DC (note) | Hollow | Renders |
+|---|---|---|---|---|---|---|
+| 1 | off | 3.15 | 0.64 dB | 12.9 % (38) | 34.4 dB | 130939 |
+| 1 | soft | 6.21 | 0.79 dB | 1.3 % (26) | 31.5 dB | 202680 |
+| 2 | off | 4.05 | 0.61 dB | 13.7 % (43) | 32.4 dB | 118232 |
+| 2 | soft | 5.65 | 0.51 dB | 0.4 % (47) | 29.2 dB | 160984 |
+
+- **Reading:** the DC goal is reached, the price is 3.1 and 1.6 of loss, five to ten times what was allowed. Per percent of DC that is 0.26 and 0.12, less than the 0.5 charged, so the trade pays for the search.
+- **Not only the weight:** in the last warm stage, where the gap arises, the soft fit differs from the other in two more ways. It also hears the attack, and it gets 40 percent of the steps (12000 against 30000), since each also plays the live notes. How much of the price each part has is not separated. A control with a weight of 0 would show it.
+- **Not shown:** that control, other weights, starts, kicks, and how the fits sound.
+- **Revert:** drop the option and `_soft` in `search.py`.
+
+## D-622 Where the live DC of the fits comes from, and why a fixed bias does not remove it
+- **It arises in the live bus clipper.** Without the clipper the six fits of D-620 read at most 0.08 percent at the notes looked at (29 and the worst of each).
+- **It takes two layers:** the sub and the second crunch in the fits from a preset, the sub and the tail in the cold ones. Alone, the sub reads 0.00 percent and the other layer at most 3.6. Without the sub 0.3 to 3.6 percent are left. The other layers do not matter. (In the fits from a preset the second crunch is the layer named tok, and the layer named tail has no part in it. In the cold fits it is the other way round.)
+- **Course:** in the fits from a preset mostly small up to 160 ms. Then the second crunch comes back out of the hollow, the offset jumps to its value and mostly stays to the end.
+- **Sign and size follow the note:** from Zaag 02 slowly (seed 1: -3.5 percent at 24, -12.9 at 38, -4.6 at 47), from Zaag 03 with seed 1 from note to note, between -12.6 and +15.1.
+- **Likely cause, not proven:** the clipper squashes the sum of sub and crunch. How the crunch sits on the wave of the sub decides which side is pressed more, and that relation moves with the note.
+- **Start phase of that layer,** in eighths of a cycle: the worst note stays at 5.3 percent or more in the fits from a preset. In a cold fit 1.8 is possible, for 2.0 more loss.
+- **Shaper bias is not there:** the parameter exists, the engine does not play it. With 0.5 on every shaper in turn all renders are identical. A bias in a preset needs an engine change after all.
+- **A fixed offset in front of the bus clipper,** on a copy of it that agrees with the engine to 0.3 to 1.6 percentage points of DC, notes 24 to 47:
+
+| Fit | Worst DC without | with the best fixed offset | with one per note | Loss at note 29 |
+|---|---|---|---|---|
+| Zaag 02, seed 1 | 14.5 % | 6.3 % | 0.4 % | 3.26 to 3.53 |
+| Zaag 02, seed 2 | 14.3 % | 7.8 % | 0.3 % | 4.18 to 4.95 |
+| Zaag 03, seed 1 | 15.9 % | 14.9 % | 0.4 % | 4.43 to 4.41 |
+| Zaag 03, seed 2 | 11.0 % | 7.0 % | 0.3 % | 4.15 to 4.06 |
+| cold, seed 1 | 6.6 % | 3.6 % | 0.2 % | 5.07 to 5.07 |
+| cold, seed 2 | 9.4 % | 8.7 % | 0.3 % | 4.57 to 4.56 |
+
+- **Method:** the offset is added before the clipper and not taken off behind it, so the output rests off zero (18 to 38 percent of full scale at the larger fixed values). With that taken off, the best fixed offset leaves 4.7 to 15.2 percent, and one per note still reaches zero on all notes (found in the review).
+- **So:** a fixed value cannot do it, one per note could. The loss column is that of the fixed offset. For one per note neither the sound, nor macros, tempo and velocity were looked at. It would be engine work and a new parameter, not started.
+- **Not explained:** why fits of private references end lower with a similar construction.
+
+## D-623 From a preset the DC gate is off by default, with a warning
+- **Why:** D-621 missed its goal (with the open point named there), and the lead session set this for that case.
+- **What:** with `--preset` the live DC is read and reported only. `--dc-gate` turns the limit back on. A cold start keeps the gate. If a start preset and cold constructions run together, the gate is off for all of them.
+- **Warning:** a fit over the limit says the percentage, the note and how many times the limit that is, and without the hard gate that the preset must not ship without a decision.
+- **Revert:** `gated` in `cli.py`.
 
 ## D-625 The width stage is cheaper with the same bits
 - **Where the time went** (median block of a loud kick, 7,200 cycles): the nine filter sections 55 percent, the 4x peak detection 33.
@@ -3398,6 +3486,28 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
 - **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
 - **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
+
+## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
+- **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
+- **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it. Planted once each: 40 ms in the constructor, in the restore and in prepareToPlay fail all 20 cases.
+- **Open:** no pre-warm exists yet (P4-CCH-010). The test shows the background render of today; the second acceptance sentence is judged again with the pre-warm.
+- **"Heavy state":** `zaag_02` with random values in every host parameter and every switch on.
+- **Not in the time:** the system loading the binary (under 2 ms once it was read from disk, 363 ms the one time it was not) and what the host does. Not measured: Windows, macOS, the reference machine; there the test only judges.
+- **Revert:** remove the test.
+
+## D-628 The processor does not know its window (P5-PLG-006)
+- **Problem:** `PluginProcessor.cpp` included the editor's header, for `createEditor()` alone.
+- **Decision:** `createEditor()` is in `PluginEditor.cpp`. `check_plugin_glue.py` refuses window headers and a list of names (window classes, starting the message thread, waiting for it) in every glue file but those it lists (`WINDOW_FILES`); a new window file is added there on purpose. Posting a message without waiting stays allowed.
+- **Runtime proof:** `km_plugin_probe --no-editor`, without any JUCE runtime and with a stuck message thread. It sees a window by `juce::Desktop`, which every stock widget makes.
+- **Known:** JUCE's parameter tree has a 10 Hz timer of its own. It starts no thread without a message loop, and the sound does not need it.
+- **Revert:** move the function back.
+
+## D-629 pluginval runs with the settings of D-489 (P5-PLG-010)
+- **Found:** the CI step had no fixed seed, stopped at 96 kHz and used blocks of 64 to 1024, and nothing proved that the gate can fail.
+- **Decision** (lead session): `ci.yml` and `release.yml` pass seed 1, 44.1 to 192 kHz and blocks of 32 to 2048. A second run on a path without a plugin has to be refused, with pluginval's own FAILURE line, or the step fails. Strictness 10 and all time limits stay.
+- **Price:** a fixed seed fuzzes the same values in every run. A failure can be repeated, but new values are no longer tried.
+- **Not shown:** Windows and macOS, until the first run there.
+- **Revert:** take the options out of both workflows and out of `ARGUMENTS` in `test_ci_pluginval_gui.py`.
 
 ## D-644 Notch and band-pass bells sound (P4-ENG-003, slice 1)
 - **Decision:** both are the RBJ cookbook filters in `RbjBiquad.h`, run by the same `StaticEq` as the other bells, at the base rate or inside a shaper segment. The notch is zero at its frequency. The band-pass is 0 dB at its centre, so Q changes only its width. Both ignore the gain, as the cuts do.

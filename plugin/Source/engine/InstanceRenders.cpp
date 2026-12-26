@@ -125,20 +125,36 @@ void InstanceRenders::freeOversized() noexcept {
 
 // ---- Worker ----
 
-CachedRender* InstanceRenders::renderNext() noexcept {
+const RenderJob* InstanceRenders::nextJob() noexcept {
     freeSpent();
     if (taken_.load(std::memory_order_acquire) != finished_) return nullptr; // one render in flight
     settled_.store(started_, std::memory_order_release);
     if (!jobs_.acquire()) return nullptr;
     const RenderJob& job = jobs_.readBuffer(); // this thread's own slot until the next acquire()
     started_ = job.number;
+    return &job;
+}
+
+bool InstanceRenders::takeJob(RenderJob& job) noexcept {
+    const RenderJob* const next = nextJob();
+    if (next != nullptr) job = *next;
+    return next != nullptr;
+}
+
+void InstanceRenders::jobDone(bool made) noexcept {
+    if (made) ++finished_;
+    else settled_.store(started_, std::memory_order_release); // nothing will arrive: it may be asked for again
+}
+
+CachedRender* InstanceRenders::renderNext() noexcept {
+    const RenderJob* const job = nextJob();
+    if (job == nullptr) return nullptr;
     CachedRender* entry = nullptr;
     {
         const std::lock_guard lock(rendering_);
-        entry = render(job);
+        entry = render(*job);
     }
-    if (entry != nullptr) ++finished_;
-    else settled_.store(started_, std::memory_order_release); // nothing will arrive: it may be asked for again
+    jobDone(entry != nullptr);
     return entry;
 }
 

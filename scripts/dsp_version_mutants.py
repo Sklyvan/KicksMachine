@@ -177,8 +177,8 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "bias-rest",
         f"{SRC}/dsp/NonlinearStage.h",
-        "rest = fn_.f(bias);",
-        "rest = 0.99 * fn_.f(bias);",
+        "{bias, fn_.f(bias)};",
+        "{bias, 0.99 * fn_.f(bias)};",
     ),
     Mutant(
         "bias-dc-blocker",

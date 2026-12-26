@@ -387,6 +387,44 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# One render pool for all instances (docs/contracts/P4-CCH-008.md, D-602 to D-604): its own binary, and a
+# shared library with the engine and the pool in it that a test loads and unloads, as a host does with the
+# plugin. The idle cost carries [perf] and runs alone. A hang is a failure after TIMEOUT.
+add_library(km_pool_module MODULE pool_module/PoolModule.cpp)
+target_link_libraries(km_pool_module PRIVATE km::engine km::dsp km::options)
+add_executable(km_render_pool_tests
+    unit/test_render_pool.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+add_dependencies(km_render_pool_tests km_pool_module)
+target_include_directories(km_render_pool_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/bench)
+target_compile_definitions(km_render_pool_tests PRIVATE
+    KM_COUNT_MALLOC=1 # the C allocator is counted too (glibc)
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets"
+    KM_POOL_MODULE_PATH="$<TARGET_FILE:km_pool_module>")
+target_link_libraries(km_render_pool_tests PRIVATE km::engine km::dsp km::options Catch2::Catch2WithMain
+    Threads::Threads ${CMAKE_DL_LIBS})
+if(MINGW)
+    target_link_options(km_pool_module PRIVATE -static)
+    target_link_options(km_render_pool_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_render_pool_tests
+    TEST_SPEC "~[slow]~[perf]"
+    PROPERTIES LABELS "fast" TIMEOUT 600
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_render_pool_tests
+    TEST_SPEC "[perf]"
+    PROPERTIES LABELS "perf" RUN_SERIAL TRUE TIMEOUT 300
+    DISCOVERY_MODE PRE_TEST)
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_render_pool_tests
+        TEST_SPEC "[threads]~[slow]~[perf]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+endif()
+
 # Stereo width (docs/contracts/stereo-width.md): its own binary while it is written.
 add_executable(km_width_tests
     unit/test_stereo_width.cpp
@@ -598,7 +636,13 @@ set(_km_serial_cases
     "worker, publishers and audio thread together"
     "a restore with the audio engine stopped is taken at once"
     "a megabyte of keys is read in time"
-    "a change from inside a change is refused whole")
+    "a change from inside a change is refused whole"
+    "an instance may leave at any moment"
+    "an instance may leave at any moment: release and destruction of an engine"
+    "the pool ends with its last instance and starts again"
+    "the built plugin can be unloaded"
+    "an idle thread keeps no renderer"
+    "a render that nobody takes blocks nobody")
 set(_km_test_properties "set_tests_properties([==[${_km_slow_case}]==] PROPERTIES TIMEOUT 1200)\n")
 foreach(_km_case IN LISTS _km_serial_cases)
     string(APPEND _km_test_properties "set_tests_properties([==[${_km_case}]==] PROPERTIES RUN_SERIAL TRUE)\n")

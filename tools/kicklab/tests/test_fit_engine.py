@@ -314,6 +314,7 @@ def test_a_fit_with_a_lower_tail_plays_an_octave_higher(notes, range_: list[int]
     assert fit.values["tail.octave"] == -1
     assert report["loss"] < 0.5
     assert range_[0] <= report["live_dc"]["worst_note"] <= range_[1]
+    assert (report["live_dc"]["gate"], report["live_dc"]["soft"]) == (True, False)
     with pytest.raises(ValueError, match="no MIDI note"):
         run.fit_signal(reference, tail_octave=3, **options)
 
