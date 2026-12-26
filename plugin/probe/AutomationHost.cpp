@@ -339,7 +339,7 @@ struct Song {
     }
 };
 
-std::vector<float> playSong(Vst::IAudioProcessor& processor, const Song& song, int block) {
+std::vector<float> playSong(Vst::IAudioProcessor& processor, const Song& song, int block, int32 mode = Vst::kOffline) {
     std::vector<float> left(static_cast<std::size_t>(block)), right(left.size()), heard;
     float* channels[] = {left.data(), right.data()};
     Vst::AudioBusBuffers out;
@@ -358,7 +358,7 @@ std::vector<float> playSong(Vst::IAudioProcessor& processor, const Song& song, i
     notes.event.noteOn.velocity = 1.0f;
     notes.event.noteOn.noteId = -1;
     Vst::ProcessData data{};
-    data.processMode = Vst::kOffline; // every kick is the stored one, so runs can be compared
+    data.processMode = mode; // offline every kick is the stored one, so runs can be compared bit for bit
     data.symbolicSampleSize = Vst::kSample32;
     data.numOutputs = 1;
     data.outputs = &out;
@@ -438,6 +438,21 @@ int points(Vst::IAudioProcessor& processor, Vst::IEditController& controller) {
         song.notes = {128 * 8 + offset};
         const bool right = playSong(processor, song, 128) == kickOf(offset < 77 ? kOld : kNew, song.notes[0]);
         check(right, "jump at 77 of 128, note at " + std::to_string(offset) + (offset < 77 ? ", old value" : ", new value"));
+    }
+
+    // The same in real time. There a kick is the live one or, once its render is made, the stored one, so it is
+    // compared by distance: a wrong value is much further away than live is from stored.
+    const auto distance = [](const std::vector<float>& a, const std::vector<float>& b) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i) sum += (a[i] - b[i]) * static_cast<double>(a[i] - b[i]);
+        return sum;
+    };
+    for (const int offset : {0, 40, 76, 77, 100}) {
+        song.notes = {128 * 8 + offset};
+        const auto heard = playSong(processor, song, 128, Vst::kRealtime);
+        const double toOld = distance(heard, kickOf(kOld, song.notes[0])), toNew = distance(heard, kickOf(kNew, song.notes[0]));
+        const bool right = offset < 77 ? 4.0 * toOld < toNew : 4.0 * toNew < toOld;
+        check(right, "in real time, jump at 77 of 128, note at " + std::to_string(offset) + (offset < 77 ? ", old value" : ", new value"));
     }
 
     // Jumps and notes at random samples: the same song in every block size.
