@@ -75,7 +75,19 @@ jobs:
             Windows) 7z x -y pv.zip > /dev/null ;;
             *) unzip -q -o pv.zip ;;
           esac
-          "$bin" --strictness-level 10 --validate-in-process --timeout-ms 600000 --validate "${{ steps.vst3.outputs.path }}"
+          options=(--strictness-level 10 --validate-in-process --timeout-ms 600000 --random-seed 1
+            --sample-rates 44100,48000,96000,192000 --block-sizes 32,64,128,256,512,1024,2048)
+          "$bin" "${options[@]}" --validate "${{ steps.vst3.outputs.path }}"
+          # The gate can fail: a path without a plugin must be refused. A missing or crashed
+          # pluginval is not a refusal, so its FAILURE line is required too.
+          code=0
+          "$bin" "${options[@]}" --validate no-such-plugin/KicksMachine.vst3 2>&1 | cat > pluginval-control.log || code=$?
+          if [ "$code" -eq 0 ] || ! grep -q FAILURE pluginval-control.log; then
+            cat pluginval-control.log >&2
+            echo "pluginval did not refuse a path without a plugin (exit $code)" >&2
+            exit 1
+          fi
+          echo "control: pluginval refused a path without a plugin (exit $code)" >&2
 
       - name: No network code in the released plugin (P5-PRV-001)
         shell: bash

@@ -224,6 +224,7 @@ def test_other_engine_files_stay_out(tmp_path: Path, header: str) -> None:
 
 
 THREAD = "    km::engine::InstanceRenderThread renderThread_;\n"
+SHARE = "    km::engine::PooledExecutor renderThread_;\n"
 ENGINE = "    km::engine::KickEngine engine_{&renderThread_};\n"
 RELEASE = "    void releaseResources() override { engine_.release(); }\n"
 
@@ -245,6 +246,32 @@ def test_the_render_thread_outlives_the_engine(
     header = LOADER_HEADER.replace(
         '#include "engine/KickEngine.h"\n',
         '#include "engine/InstanceRenderThread.h"\n#include "engine/KickEngine.h"\n',
+    )
+    end = header.rindex("};")
+    header = header[:end] + members + header[end:]
+    found = glue.check(plant(tmp_path, header=header, source=LOADER_SOURCE))
+    assert bool(found) == (word is not None), found
+    assert word is None or any(word in violation for violation in found), found
+
+
+@pytest.mark.parametrize(
+    "members, word",
+    [
+        (RELEASE + SHARE + ENGINE, None),
+        (RELEASE + ENGINE + SHARE, "above"),  # destroyed before its engine
+        (RELEASE + ENGINE, "above"),
+        (RELEASE + SHARE, "above"),
+        (RELEASE + ENGINE + SHARE + ENGINE, "above"),
+        (SHARE + ENGINE, "release"),
+        ("    void releaseResources() override {}\n" + SHARE + ENGINE, "release"),
+    ],
+)
+def test_the_share_of_the_render_pool_outlives_the_engine(
+    tmp_path: Path, members: str, word: str | None
+) -> None:
+    header = LOADER_HEADER.replace(
+        '#include "engine/KickEngine.h"\n',
+        '#include "engine/RenderPool.h"\n#include "engine/KickEngine.h"\n',
     )
     end = header.rindex("};")
     header = header[:end] + members + header[end:]
@@ -389,3 +416,95 @@ def test_the_rules_follow_the_block(tmp_path: Path, line: str) -> None:
         "    double bpm = 0.0;", f"    {line}\n    double bpm = 0.0;"
     )
     assert glue.check(plant(tmp_path, source=source)), line
+
+
+# P5-PLG-006: only the window's own files know the window.
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '#include "plugin/PluginEditor.h"',
+        '#include "PluginEditor.h"',
+        '#include "../plugin/ParameterBinding.h"',
+        "#include <juce_gui_basics/juce_gui_basics.h>",
+        "#include <juce_gui_extra/juce_gui_extra.h>",
+        "#include <juce_audio_utils/juce_audio_utils.h>",
+        "#include <JuceHeader.h>",
+        '#import "plugin/PluginEditor.h"',
+        '#include "plugin/plugineditor.h"',
+        '#include "modules/juce_gui_basics/juce_gui_basics.h"',
+        "#include WINDOW_HEADER",
+        "void P::a() { getActiveEditor()->repaint(); }",
+        "void P::a() { createEditorIfNeeded(); }",
+        "const juce::ScopedJuceInitialiser_GUI gui;",
+        "void P::a() { juce::initialiseJuce_GUI(); }",
+        "void P::a() { mm->runDispatchLoop(); }",
+        "juce::ProgressBar bar_{x_};",
+        "struct T : juce::MultiTimer {};",
+        "namespace ui = juce;",
+        "class KicksMachineEditor;",
+        "juce::AudioProcessorEditor* P::createEditor() { return new KicksMachineEditor(*this); }",
+        "juce::AudioProcessorEditor* P::createEditor() { return new my::OtherEditor(*this); }",
+        "juce::AudioProcessorEditor* P::createEditor() { return new juce::GenericAudioProcessorEditor(*this); }",
+        "static juce::Label label;",
+        "juce::TextButton button_;",
+        "void P::a() { juce::Desktop::getInstance(); }",
+        "void P::a() { juce::Font font(12.0f); }",
+        "void P::a() { juce :: Image image; }",
+        "using namespace juce;",
+        "struct T : juce::Timer {};",
+        "void P::a() { juce::MessageManager::getInstance(); }",
+        "void P::a() { juce::MessageManager::callSync([] {}); }",
+        "void P::a() { const juce::MessageManagerLock lock; }",
+    ],
+)
+def test_the_processor_does_not_know_the_window(tmp_path: Path, line: str) -> None:
+    found = glue.check(plant(tmp_path, source=SOURCE + line + "\n"))
+    assert any("knows the window" in v or "names the window" in v for v in found), found
+    # In the header as well, and in a file that nobody thought of.
+    assert glue.check(plant(tmp_path, header=HEADER + line + "\n"))
+    plant(tmp_path)
+    other = tmp_path / "plugin" / "Source" / "plugin" / "Helper.cpp"
+    other.write_text(line + "\n", encoding="utf-8")
+    assert any("Helper.cpp" in v for v in glue.check(tmp_path))
+
+
+def test_the_window_behind_another_header_is_found(tmp_path: Path) -> None:
+    plant(tmp_path, source=SOURCE + '#include "engine/HostParams.h"\n')
+    engine = tmp_path / "plugin" / "Source" / "engine"
+    engine.mkdir()
+    (engine / "HostParams.h").write_text('#include "Deeper.h"\n', encoding="utf-8")
+    deeper = engine / "Deeper.h"
+    deeper.write_text('#include "HostParams.h"\n', encoding="utf-8")  # a circle ends
+    assert glue.check(tmp_path) == []
+    deeper.write_text('#include "plugin/PluginEditor.h"\n', encoding="utf-8")
+    found = glue.check(tmp_path)
+    assert any("HostParams.h > Deeper.h > plugin/PluginEditor.h" in v for v in found)
+
+
+def test_the_window_may_know_itself_and_the_processor(tmp_path: Path) -> None:
+    plant(tmp_path, source=SOURCE + "// juce::Label and PluginEditor.h in a comment\n")
+    editor = tmp_path / "plugin" / "Source" / "plugin" / "PluginEditor.cpp"
+    text = (
+        '#include "plugin/PluginEditor.h"\n#include "plugin/PluginProcessor.h"\njuce::Label l;\n'
+        "juce::AudioProcessorEditor* P::createEditor() { return new KicksMachineEditor(*this); }\n"
+    )
+    editor.write_text(text, encoding="utf-8")
+    assert glue.check(tmp_path) == []
+    editor.write_text(text + SOURCE, encoding="utf-8")
+    assert any(
+        "an audio callback in a file of the window" in v for v in glue.check(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "bool P::hasEditor() const { return true; }",
+        "juce::AudioProcessorEditor* createEditor() override;",
+        "void P::a() { if (juce::MessageManager::existsAndIsCurrentThread()) b(); }",
+    ],
+)
+def test_what_every_processor_has_passes(tmp_path: Path, line: str) -> None:
+    assert glue.check(plant(tmp_path, source=SOURCE + line + "\n")) == []

@@ -13,12 +13,17 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
 - the latency is reported to the host in one place, inside ``prepareToPlay`` (P5-PLG-003 row 7);
 - with ``engine/PresetLoader.h`` included, loads and blocks go through the loader: no ``.publish(``
   and no ``engine_.processBlock(`` in the glue (D-520);
-- with ``engine/InstanceRenderThread.h`` included, the thread is declared above the engine that uses
-  it, in the same file, and ``releaseResources()`` releases the engine (D-538);
+- with ``engine/RenderPool.h`` or ``engine/InstanceRenderThread.h`` included, the ``PooledExecutor`` or
+  the thread is declared above the engine that uses it, in the same file, and ``releaseResources()`` releases the engine (D-538);
 - nothing in a ``processBlock`` body calls the window or the message thread (P5-PAR-004 row 9);
 - nobody listens to a host parameter, JUCE's own attachments included: JUCE's VST3 wrapper calls the
   listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
-- the plugin does not link ``juce_dsp``.
+- the plugin does not link ``juce_dsp``;
+- only the window's own files (``WINDOW_FILES``) know the window (P5-PLG-006): every other glue file
+  reaches none of their headers, not even through another header, and no JUCE GUI module header,
+  has none of the names of ``WINDOW_NAME`` (their classes, JUCE's window classes, what starts the message
+  thread or waits for it), and the audio callbacks are not in a window file. It is a list of names, so an
+  unusual one can pass; ``km_plugin_probe --no-editor`` looks at run time.
 
 Usage
 -----
@@ -40,6 +45,7 @@ SUFFIXES = {".h", ".hpp", ".cpp", ".cc", ".mm", ".inl"}
 ENGINE_ALLOWED = {
     "KickEngine.h",
     "InstanceRenderThread.h",
+    "RenderPool.h",
     "HostParams.h",
     "ParamRegistry.h",
     "Preset.h",
@@ -55,14 +61,19 @@ COMMENT_OR_LITERAL = re.compile(
     r"""//[^\n]*|/\*.*?\*/|R"([^()\s]*)\(.*?\)\1"|"(?:\\.|[^"\\\n])*"|(?<![0-9A-Za-z])'(?:\\.|[^'\\\n])+'""",
     re.DOTALL,
 )
-INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE)
+INCLUDE = re.compile(
+    r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE
+)
+INCLUDE_BY_MACRO = re.compile(r"^[ \t]*#[ \t]*(?:include|import)[ \t]+\w", re.MULTILINE)
 MATH = re.compile(
     r"(?:\bstd::|(?<![\w:])::|(?<![\w.:>]))(sin|cos|tanh|exp|pow|log|sqrt)f?\s*\("
 )
 JUCE_DSP = re.compile(r"\bjuce\s*::\s*dsp\b")
 PROCESS_FLOAT = re.compile(r"\bprocess\s*\(\s*(?:const\s+)?float\s*\*")
+EXECUTOR_HEADERS = {"InstanceRenderThread.h", "RenderPool.h"}
 THREAD_THEN_ENGINE = re.compile(
-    r"\bInstanceRenderThread\s+\w+\s*[;{].*?\bKickEngine\s+\w+\s*[;{(]", re.DOTALL
+    r"\b(?:InstanceRenderThread|PooledExecutor)\s+\w+\s*[;{].*?\bKickEngine\s+\w+\s*[;{(]",
+    re.DOTALL,
 )
 ENGINE_MEMBER = re.compile(r"\bKickEngine\s+\w+\s*[;{(]")
 RELEASES = re.compile(
@@ -84,6 +95,26 @@ AUDIO_CALLBACK = re.compile(r"\bprocessBlock(?:Bypassed)?\s*\(([^;{}()]*)\)[^;{}
 UI_CALL = re.compile(
     r"\b(?:repaint|triggerAsyncUpdate|startTimer(?:Hz)?|callAsync|MessageManager|"
     r"sendChangeMessage)\b"
+)
+# The files the window is made of, by stem. A new one is added here on purpose.
+WINDOW_FILES = {"PluginEditor", "ParameterBinding"}
+WINDOW_STEMS = {name.lower() for name in WINDOW_FILES}  # Windows and macOS ignore case
+GUI_HEADER = re.compile(
+    r"(?:^|/)juce_(?:gui_\w+|audio_utils|opengl|animation|graphics)(?:/|\.h|$)|(?:^|/)JuceHeader\.h$",
+    re.IGNORECASE,
+)
+# AudioProcessorEditor stays allowed: createEditor() returns a pointer to one.
+WINDOW_NAME = re.compile(
+    r"\bKicksMachineEditor\b|\bParameterBinding\b|\busing\s+namespace\s+juce\b"
+    r"|\bnamespace\s+\w+\s*=\s*(?:::\s*)?juce\b|\bgetActiveEditor\b|\bcreateEditorIfNeeded\b"
+    r"|\binitialiseJuce_GUI\b|\brunDispatchLoop\w*"
+    r"|\bjuce\s*::\s*(?:\w*Component|Label|Slider|ComboBox|\w*Button|PopupMenu|TextEditor|Viewport"
+    r"|ListBox|TreeView|LookAndFeel\w*|Desktop|Displays?|\w*Window|\w*Browser|FileChooser|SplashScreen"
+    r"|Font\w*|Typeface\w*|Graphics\w*|Image\w*|Drawable\w*|Path|Timer|VBlankAttachment|MouseCursor"
+    r"|MouseEvent|ProgressBar|Toolbar\w*|OpenGL\w*|NativeMessageBox|ComponentPeer|MultiTimer"
+    r"|SystemClipboard|ScopedJuceInitialiser_GUI|ModalComponentManager|GenericAudioProcessorEditor|MessageManagerLock|WaitableEvent)\b"
+    r"|\bnew\s+(?:\w+\s*::\s*)*\w*Editor\b"
+    r"|\bMessageManager\s*::\s*(?:getInstance|callSync|Lock)\b|\bcallFunctionOnMessageThread\b"
 )
 LISTENS = re.compile(
     r"\b\w*ParameterAttachment\b|\b(?:Slider|ComboBox|Button)Attachment\b"
@@ -137,6 +168,32 @@ def glue_files(root: Path) -> list[Path]:
     return sorted(p for p in directory.rglob("*") if p.suffix in SUFFIXES)
 
 
+def window_reached(root: Path, start: Path) -> list[str]:
+    """How ``start`` gets at the window: chains of quoted includes, read inside plugin/Source."""
+    source = root / "plugin" / "Source"
+    found: list[str] = []
+    seen = {start.resolve()}
+    waiting = [(start, start.name)]
+    while waiting:
+        path, chain = waiting.pop()
+        text = code_only(
+            path.read_text(encoding="utf-8", errors="replace"), keep_strings=True
+        )
+        for match in INCLUDE.finditer(text):
+            header = match.group(1).replace("\\", "/")
+            step = f"{chain} > {header}"
+            target = next(
+                (p for p in (path.parent / header, source / header) if p.is_file()),
+                None,
+            )
+            if GUI_HEADER.search(header) or Path(header).stem.lower() in WINDOW_STEMS:
+                found.append(step)
+            elif target is not None and target.resolve() not in seen:
+                seen.add(target.resolve())
+                waiting.append((target, step))
+    return found
+
+
 def check(root: Path) -> list[str]:
     files = glue_files(root)
     if not files:
@@ -177,7 +234,7 @@ def check(root: Path) -> list[str]:
                 includes_engine = True
             if "engine" in parts and name == "PresetLoader.h":
                 uses_loader = True
-            if "engine" in parts and name == "InstanceRenderThread.h":
+            if "engine" in parts and name in EXECUTOR_HEADERS:
                 uses_thread = True
         ordered = THREAD_THEN_ENGINE.search(code)
         if ordered is not None and not ENGINE_MEMBER.search(code[: ordered.start()]):
@@ -189,6 +246,22 @@ def check(root: Path) -> list[str]:
             report(match.start(), "names juce::dsp")
         for match in PROCESS_FLOAT.finditer(code):
             report(match.start(), "declares a process(float* function")
+
+        if path.stem in WINDOW_FILES:
+            for start, _, _ in function_bodies(code, AUDIO_CALLBACK):
+                report(start, "an audio callback in a file of the window")
+        else:
+            violations.extend(
+                f"{where}: knows the window ({chain})"
+                for chain in window_reached(root, path)
+            )
+            for match in INCLUDE_BY_MACRO.finditer(code):
+                report(match.start(), "knows the window, maybe: an include by macro")
+            for match in WINDOW_NAME.finditer(code):
+                report(
+                    match.start(),
+                    f"names the window or the message thread ({' '.join(match.group(0).split())})",
+                )
 
         past_loader += [
             f"{where}:{line_of(code, match.start())}: goes past the PresetLoader "
@@ -245,7 +318,7 @@ def check(root: Path) -> list[str]:
     glue = GLUE_DIR.as_posix()
     if uses_thread and not thread_above:
         violations.append(
-            f"{glue}: the InstanceRenderThread is not declared above its KickEngine"
+            f"{glue}: what renders in the background is not declared above its KickEngine"
         )
     if uses_thread and not releases:
         violations.append(f"{glue}: releaseResources() does not release the engine")
