@@ -200,7 +200,7 @@ def test_note_is_the_lowest_strong_partial(freq: float) -> None:
 
 @pytest.fixture(scope="module")
 def schema() -> dict[str, dict]:
-    raw = json.loads((REPO / "tests" / "golden" / "param_schema_v2.json").read_text(encoding="utf-8"))
+    raw = json.loads((REPO / "tests" / "golden" / "param_schema_v3.json").read_text(encoding="utf-8"))
     return space.index_schema(raw)
 
 

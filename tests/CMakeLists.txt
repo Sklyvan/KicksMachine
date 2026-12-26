@@ -115,6 +115,7 @@ add_executable(km_tests
     # schema sync (docs/contracts/P1-ENG-009.md, P1-HAR-001.md, P1-PRE-001.md; D-281 to D-287).
     unit/test_render_cli_wav.cpp
     unit/test_render_cli_batch.cpp
+    unit/test_render_cli_stereo.cpp # docs/contracts/stereo-width.md row 14
     unit/test_golden_harness.cpp
     unit/test_preset_schema_sync.cpp
     # P1-ENG-011: DSP version in the golden record and the cache key (docs/contracts/P1-ENG-011.md).
@@ -385,6 +386,29 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# Stereo width (docs/contracts/stereo-width.md): its own binary while it is written.
+add_executable(km_width_tests
+    unit/test_stereo_width.cpp
+    unit/test_stereo_engine.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_width_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_width_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_width_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain Threads::Threads)
+if(MINGW)
+    target_link_options(km_width_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_width_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_width_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow"
+    DISCOVERY_MODE PRE_TEST)
+
 # Real-time safety (docs/contracts/P4-CI-001.md, D-477): the host simulator under RTSan and under the
 # allocation guard.
 add_executable(km_rt_tests
@@ -546,14 +570,39 @@ catch_discover_tests(km_level_lanes_tests
     PROPERTIES LABELS "slow"
     DISCOVERY_MODE PRE_TEST)
 
-# Tests with their own time limit. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
+# Tests with a property of their own. A TIMEOUT property overrides ctest --timeout. PRE_TEST discovery
 # registers the tests only when ctest runs, so the property is set in a script ctest includes after the
 # discovery scripts above (keep this below every catch_discover_tests call).
 # Render-key coverage renders once per parameter: 587 s in Linux Debug against a 600 s limit
 # (docs/BLOCKERS.md, to be split).
 set(_km_slow_case "every parameter that changes the render changes the key, and a parameter outside the key changes neither")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake"
-    "set_tests_properties([==[${_km_slow_case}]==] PROPERTIES TIMEOUT 1200)\n")
+# Tests that judge a clock and do not carry [timing] or [perf], which run alone already: other tests at the
+# same time would change what they measure (D-611). By name, because a tag for them would take the
+# [threads] ones out of the TSan job. ctest ignores a name it does not know, so
+# tests/scripts/test_serial_tests.py checks that each one exists and that none is missing.
+set(_km_serial_cases
+    "a very deep --out, --param-schema or --preset path ends with a message, never a crash"
+    "a batch with a very deep out or preset path ends with a message, never a crash"
+    "hostile search queries are harmless and fast"
+    "sweep worker pool: every job runs exactly once, concurrently, into its own slot"
+    "stop is clean at any moment"
+    "the worker flushes denormals and delivers a result within 25 ms"
+    "stop() ends the idle wait at once"
+    "load waits for the running block to end"
+    "a load waits for a block whose host values are being read"
+    "a reset() on a third thread loses a note at most: none mixes two presets"
+    "a note never mixes two presets while another thread loads them"
+    "offline: a load that arrives while a note's render is made"
+    "offline: a load waits for a block that renders for seconds"
+    "worker, publishers and audio thread together"
+    "a restore with the audio engine stopped is taken at once"
+    "a megabyte of keys is read in time"
+    "a change from inside a change is refused whole")
+set(_km_test_properties "set_tests_properties([==[${_km_slow_case}]==] PROPERTIES TIMEOUT 1200)\n")
+foreach(_km_case IN LISTS _km_serial_cases)
+    string(APPEND _km_test_properties "set_tests_properties([==[${_km_case}]==] PROPERTIES RUN_SERIAL TRUE)\n")
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake" "${_km_test_properties}")
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_BINARY_DIR}/km_test_timeouts.cmake")
 
 # ODR guard for the AVX2 dispatch units (D-050, D-058, D-028): an *Avx2 object must share no code

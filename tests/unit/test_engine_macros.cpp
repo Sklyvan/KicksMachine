@@ -622,12 +622,12 @@ TEST_CASE("a macro set survives its JSON", "[p5-par-004][engine]") {
 
 // ---- Row 7 ----
 
-TEST_CASE("the macro knobs are inside the 208", "[p5-par-004][engine]") {
+TEST_CASE("the macro knobs are inside the 209", "[p5-par-004][engine]") {
     const auto& reg = ParamRegistry::instance();
-    CHECK(reg.automatable().size() == 208);
+    CHECK(reg.automatable().size() == 209);
     CHECK(reg.automatable().size() <= kMaxAutomatable);
     const auto list = hostParams();
-    CHECK(list.size() == 208);
+    CHECK(list.size() == 209);
 
     std::vector<std::size_t> found;
     for (std::size_t i = 0; i < list.size(); ++i)

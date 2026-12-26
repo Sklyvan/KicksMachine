@@ -71,7 +71,7 @@ def preset_document(values: dict, schema: dict[str, dict], name: str, style: str
         params[key] = value
     return {
         "format": "kicksmachine.preset",
-        "schema_version": 2,
+        "schema_version": 3,
         "metadata": {
             "name": name,
             "style": style,
