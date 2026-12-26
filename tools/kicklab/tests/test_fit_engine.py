@@ -111,9 +111,10 @@ def test_a_stereo_render_has_the_width_and_the_mono_kick() -> None:
         mono = eng.render([wide])[0]
         off, on, high = eng.render([kick, wide, dark], stereo=True)
     assert mono.ndim == 1
-    assert off.shape == on.shape == (len(mono), 2)
+    assert off.shape == (len(mono), 2)
+    assert on.shape[1] == 2 and len(on) >= len(mono)  # the side rings a little longer
     np.testing.assert_array_equal(off[:, 0], off[:, 1])
-    np.testing.assert_allclose(on.mean(axis=1), mono, atol=2e-6)
+    np.testing.assert_allclose(on.mean(axis=1)[: len(mono)], mono, atol=2e-6)
     side, less = (np.sqrt(np.mean((x[:, 0] - x[:, 1]) ** 2)) for x in (on, high))
     assert side > 1.5 * less > 0
 

@@ -3291,10 +3291,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 ## D-607 Peaks: only the side is turned down
 - **Decision:** left and right are held by reducing the side, looking ahead by the 39 samples (at every rate) the verification stage already waits. Latency is unchanged. Headroom comes from `master.gain`, so a wide preset is quieter: figures in `plugin/presets/README.md`.
 - **Why not a limiter on left and right:** measured offline, it takes up to 6.6 dB off the first 20 ms, and the mono sum is no longer the kick.
-- **Price: bass in the side.** Turning the side down follows the bass period, so up to -24 dB of the mid comes back below the edge (-18 dB as left minus right; `zaag_01`, width 2, 500 Hz). A wide kick as saved reads -33 to -50, a narrow one -54 or better. **What helps is about 6 dB less `master.gain`:** then a wide kick reads -57 dB or better (-52 as left minus right). The mono sum has none of it.
-- **Accepted by the lead session** against the other way, a low cut after the reduction: at the ceiling the side has to be exactly 0, so left or right would pass it. The 60 dB of P3-DSP-019 hold only while nothing is turned down, so that line is not met and the feature stays open. Capped per preset by a test.
+- **Price: bass in the side.** Turning the side down follows the bass period, so bass comes back below the edge. Worst of notes 24 to 47 against the mid, 48 kHz: -18 dB at width 2 with 500 Hz (`frenchcore_01`, note 46), -23 for a wide kick, -43 for a narrow one, all as saved. At 96 kHz the first one reads -14. As left minus right all are 6 dB higher. **What mostly helps is about 6 dB less `master.gain`:** then a wide kick reads -49 dB or better and a narrow one under -90; at width 2 with 500 Hz it can still be -19 (`zaag_01`, note 45). The mono sum has none of it. My first figures (-24 at worst) were for note 33 only; the evaluator found the others.
+- **Accepted by the lead session** on the figures for note 33 (-24 as saved, -57 with 6 dB less). The other way, a low cut after the reduction, lets left and right pass the ceiling: where the mid stands at it, the side has to be exactly 0. Filtering and reducing in turns, offline and with a filter that needs a longer lookahead, gave 5 to 11 dB on the second pass and did not reach 60 (evaluator). The 60 dB of P3-DSP-019 hold only while nothing is turned down, so that line is not met and the feature stays open. Capped per preset by a test.
 - **Result:** worst true peak -0.129 dBTP over all presets on notes 24 to 47, width 2, corner 500 Hz, live and stored, 44.1 to 192 kHz, one block size per rate. If the mono kick itself is over the ceiling, left and right go no higher than it does.
-- **It is tested, not proven.** Another input can read more.
+- **It is tested, not proven.** Another input can read more. And it holds on the 4x meter of the project: on a 16x meter the evaluator read up to +0.26 dBTP on one random roll, with the mono kick at -0.15.
 - **Cost of the smooth gain:** it makes products in the side. For `gabber_01`, wide, which has nearly nothing above 6 kHz, they stand at -87 and -99 dBFS per band.
 
 ## D-608 Width parameters are not in the render key
@@ -3308,5 +3308,5 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Correlation of side and mid** above 1 kHz is -0.11 to 0.16 for the presets. The references are under 0.1. Printed, no cap (lead session).
 
 ## D-610 render_cli and kicklab write the stereo result
-- **Decision:** `render_cli --stereo` (also per batch entry) and `Engine.render(..., stereo=True)` run the stage of the plugin. Without it the files are mono as before.
+- **Decision:** `render_cli --stereo` (also per batch entry) and `Engine.render(..., stereo=True)` run the stage of the plugin. A file with the kick's own length grows until the side has rung out; a given length is kept. Without it the files are mono as before.
 - The loss of the fitter still hears mono. A Width macro and presets with width come later.

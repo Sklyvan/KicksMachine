@@ -92,7 +92,8 @@ TEST_CASE("render_cli --stereo writes left and right around the mono kick", "[p3
         flags.emplace_back("--stereo");
         const auto m = mono(p.render(p.wide, "m.wav", more));
         const auto s = channels(p.render(p.wide, "s.wav", flags));
-        REQUIRE(s.left.size() == m.size());
+        REQUIRE(s.left.size() >= m.size());
+        if (std::find(more.begin(), more.end(), "--seconds") != more.end()) CHECK(s.left.size() == m.size()); // a given length is kept
         double error = 0.0, side = 0.0;
         for (std::size_t i = 0; i < m.size(); ++i) {
             error = std::max(error, std::abs(0.5 * (static_cast<double>(s.left[i]) + s.right[i]) - m[i]));
@@ -101,6 +102,26 @@ TEST_CASE("render_cli --stereo writes left and right around the mono kick", "[p3
         CHECK(error <= 1e-6);
         CHECK(side > 0.05);
     }
+}
+
+TEST_CASE("render_cli --stereo lets the side ring out after a kick that is cut", "[p3-dsp-019][width][cli]") {
+    const Presets p;
+    km::engine::Preset cut;
+    REQUIRE(km::engine::loadPresetFile(pluginPresetDir() / "zaag_01.json", cut).ok);
+    const auto& reg = km::engine::ParamRegistry::instance();
+    cut.values.setAt(*reg.indexOf("widener.enabled"), 1.0f);
+    cut.values.setAt(*reg.indexOf("widener.width"), 2.0f);
+    cut.values.setAt(*reg.indexOf("widener.freq"), 500.0f);
+    REQUIRE(km::engine::savePresetFile(p.dir / "cut.json", cut));
+    const auto m = mono(p.render(p.dir / "cut.json", "m.wav"));
+    const auto s = channels(p.render(p.dir / "cut.json", "s.wav", {"--stereo"}));
+    REQUIRE(s.left.size() > m.size());
+    CHECK(s.left.size() < m.size() + 48000);
+    CHECK(std::abs(0.5f * (s.left[m.size() - 1] - s.right[m.size() - 1])) > 0.01f); // what a file of the kick's length would end with
+    float largest = 0.0f;
+    for (std::size_t i = m.size(); i < s.left.size(); ++i) largest = std::max(largest, std::abs(s.left[i] + s.right[i]));
+    CHECK(largest == 0.0f);
+    CHECK(std::abs(s.left.back()) <= 2e-5f);
 }
 
 TEST_CASE("render_cli --stereo with the width off gives the mono kick twice", "[p3-dsp-019][width][cli]") {

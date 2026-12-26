@@ -596,8 +596,16 @@ std::string lengthRefusal(const Job& j) {
 void widen(const Job& j, const km::engine::ParamValues& effective, std::vector<float>& buf) {
     km::dsp::TruePeakLimiter limiter;
     limiter.prepare(j.sr, 512);
+    // The side rings on after the kick. A length nobody gave ends when it is below -100 dBFS (2 s are enough at 20 Hz).
+    const std::size_t kick = buf.size();
+    const bool ownLength = reference(j) && !j.secondsGiven;
+    if (ownLength) buf.resize(kick + 2 * static_cast<std::size_t>(j.sr), 0.0f);
     buf = km::engine::widened(buf, effective, j.sr, limiter.verificationLatencySamples(),
                               static_cast<float>(std::pow(10.0, j.ceilingDb / 20.0)));
+    if (!ownLength) return;
+    std::size_t frames = buf.size() / 2;
+    while (frames > kick && std::abs(buf[2 * frames - 1]) <= 1e-5f) --frames;
+    buf.resize(2 * frames);
 }
 
 /// Renders one job into `buf`. Returns "" or the runtime reason (exit 1).

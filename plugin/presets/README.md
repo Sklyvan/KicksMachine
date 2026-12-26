@@ -129,18 +129,19 @@ These are the lowest and highest of the eight presets here. `gabber_01` has hard
 for a wide one, then check with `render_cli --stereo`.
 
 **While the side is turned down it gets some bass back.** Turning it down follows the bass period. The mono sum has none
-of it. Side (half of left minus right) against the mid from 20 to 200 Hz in dB, note 33, edge 200 Hz:
+of it. Side (half of left minus right) against the mid from 20 to 200 Hz in dB, edge 200 Hz, 48 kHz, the worst of the
+notes 24 to 47:
 
 | Preset | narrow | narrow, 6 dB lower | wide | wide, 6 dB lower | width 2, freq 500 | the same, 6 dB lower |
 |---|---|---|---|---|---|---|
-| `euphoric_01` | -65 | -109 | -44 | -60 | -31 | -38 |
-| `raw_01` | -65 | -108 | -43 | -58 | -31 | -37 |
-| `zaag_01` | -60 | -113 | -33 | -94 | -24 | -42 |
-| `zaag_02` | -57 | -120 | -43 | -64 | -41 | -39 |
-| `zaag_03` | -56 | -118 | -50 | -71 | -46 | -45 |
-| `gabber_01` | -112 | -112 | -44 | -92 | -36 | -45 |
-| `frenchcore_01` | -54 | -110 | -33 | -58 | -28 | -32 |
-| `uptempo_01` | -62 | -108 | -39 | -89 | -29 | -39 |
+| `euphoric_01` | -56 | under -90 | -35 | -49 | -25 | -31 |
+| `raw_01` | -63 | under -90 | -33 | -58 | -24 | -34 |
+| `zaag_01` | -50 | under -90 | -30 | -57 | -22 | -19 |
+| `zaag_02` | -56 | under -90 | -41 | -56 | -33 | -37 |
+| `zaag_03` | -55 | under -90 | -37 | -54 | -32 | -33 |
+| `gabber_01` | under -90 | under -90 | -36 | -85 | -28 | -45 |
+| `frenchcore_01` | -43 | under -90 | -23 | -53 | -18 | -23 |
+| `uptempo_01` | -58 | under -90 | -34 | -84 | -23 | -34 |
 
-What helps is `master.gain`: 6 dB less brings a wide kick to -57 dB or better and a narrow one under -100 dB. At width 2
-with `widener.freq` at 500 Hz it stays between -32 and -45 dB.
+Note 33 alone is often much better: these are single notes. What mostly helps is `master.gain`: 6 dB less brings a wide
+kick to -49 dB or better and a narrow one under -90 dB. At width 2 with `widener.freq` at 500 Hz it may not help at all.

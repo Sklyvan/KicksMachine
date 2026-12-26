@@ -4,7 +4,7 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 
 ## OPEN Stereo width (part of P3-DSP-019, D-606 to D-610)
 Only with `widener.enabled` on. No preset has it on.
-- **Bass in the side:** below the edge the side is only 60 dB down while nothing turns it down. Otherwise up to -24 dB of the mid (-18 as left minus right), table in `plugin/presets/README.md`. Helps: 6 dB less `master.gain`. Would unblock it: a reduction that makes no bass and still lets the side be 0 where the mid stands at the ceiling. None is known.
+- **Bass in the side:** below the edge the side is only 60 dB down while nothing turns it down. Otherwise, on the worst note, up to -23 dB of the mid for a wide kick and -18 at width 2 with 500 Hz (6 dB higher as left minus right; -14 at 96 kHz), table in `plugin/presets/README.md`. Mostly helps: 6 dB less `master.gain`. Would unblock it: a reduction that makes no bass and still lets the side be 0 where the mid stands at the ceiling. Filtering and reducing in turns lowers it but needs a longer lookahead, so more latency (D-607).
 - **Cost:** all figures from a loaded shared cloud VM (2.1 GHz Xeon), 128 samples at 48 kHz. Owed: p99 on the reference machine, `km_bench --benchmark_filter="StereoWidth|EngineCachedBlock"`.
 
 | | median | p99 | budget (p99) |

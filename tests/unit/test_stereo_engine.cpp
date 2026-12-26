@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -225,6 +226,20 @@ TEST_CASE("width: of two starts on one sample the last one sets the side", "[p3-
     }
 }
 
+TEST_CASE("width: a wide kick after one without width starts from nothing", "[p3-dsp-019][width][engine]") {
+    const auto used = std::make_unique<Wide>(), fresh = std::make_unique<Wide>();
+    for (Wide* p : {used.get(), fresh.get()}) p->load(wide(entry("zaag_01"), 1.8f, 900.0f, 20.0f));
+    used->play(9000, {noteOn(0)});
+    used->set("widener.width", 1.0f);
+    used->play(96000, {noteOn(0)});
+    REQUIRE(used->engine->isIdle());
+    used->set("widener.width", 1.8f);
+    const auto a = used->play(24000, {noteOn(0)}), b = fresh->play(24000, {noteOn(0)});
+    CHECK(a.left != a.right);
+    CHECK(same(a.left, b.left));
+    CHECK(same(a.right, b.right));
+}
+
 TEST_CASE("width: one channel for a while, and both channels in one buffer", "[p3-dsp-019][width][engine]") {
     const auto a = std::make_unique<Wide>(), b = std::make_unique<Wide>(), c = std::make_unique<Wide>(), fresh = std::make_unique<Wide>();
     for (Wide* p : {a.get(), b.get(), c.get(), fresh.get()}) p->load(wide(entry("zaag_01"), 1.8f, 900.0f));
@@ -249,62 +264,82 @@ TEST_CASE("width: one channel for a while, and both channels in one buffer", "[p
     CHECK(same(both, expected));
 }
 
-TEST_CASE("width: bass in the side while it is turned down", "[p3-dsp-019][width][engine]") {
-    // The side starts above 200 Hz. Turning it down for the peaks follows the bass period and so puts some bass back; the
-    // mono sum has none of it. Accepted by the lead session (D-607, BLOCKERS "Stereo width"). Caps: the readings of
-    // 2026-12-25 on note 33, 20 to 200 Hz, plus 1 dB. Lowered by 20 dB nothing is turned down: the 60 dB of the contract.
-    struct Row {
-        std::string id;
-        std::array<double, 6> caps; // narrow, wide, most; each as saved and 6 dB lower
-    };
-    const std::vector<Row> rows{
-        {"init", {-114.5, -114.5, -46.6, -95.4, -33.6, -83.0}},
-        {"euphoric_01", {-64.3, -108.3, -43.3, -58.6, -30.0, -37.2}},
-        {"raw_01", {-64.4, -106.7, -42.0, -56.9, -29.7, -36.1}},
-        {"zaag_01", {-58.5, -112.1, -31.8, -93.1, -23.1, -41.0}},
-        {"zaag_02", {-55.8, -118.6, -41.6, -62.9, -39.6, -37.8}},
-        {"zaag_03", {-54.8, -116.7, -48.6, -70.4, -45.2, -44.1}},
-        {"gabber_01", {-110.5, -110.5, -42.7, -91.4, -34.6, -44.2}},
-        {"frenchcore_01", {-53.0, -109.4, -32.3, -57.5, -27.0, -31.4}},
-        {"uptempo_01", {-60.8, -106.9, -37.6, -87.8, -28.4, -37.6}},
-    };
-    struct Kind {
-        const char* name;
-        float width, freq;
-    };
-    constexpr std::array<Kind, 3> kKinds{{{"narrow", 1.48f, 8400.0f}, {"wide", 1.65f, 1400.0f}, {"most", 2.0f, 500.0f}}};
+namespace {
+/// The widths whose bass in the side is capped: like the two groups of references, and the widest there is.
+struct Kind {
+    const char* name;
+    float width, freq;
+};
+constexpr std::array<Kind, 3> kKinds{{{"narrow", 1.48f, 8400.0f}, {"wide", 1.65f, 1400.0f}, {"most", 2.0f, 500.0f}}};
+
+/// Side against mid, 20 to 200 Hz, edge 200 Hz, dB.
+double bassInSide(const Preset& saved, const Kind& kind, float lower, int note) {
     const auto energy = [](const std::vector<float>& x) {
         double sum = 0.0;
         for (double f = 20.0; f <= 200.0; f += 3.0) sum += std::pow(static_cast<double>(km::test::dtftMag(x, f, 48000.0)), 2.0);
         return 10.0 * std::log10(sum + 1e-30);
     };
-    const auto bassInSide = [&](const Preset& saved, const Kind& kind, float lower) {
-        Preset p = wide(saved, kind.width, kind.freq, 200.0f);
-        put(p, "master.gain", p.values.at(*ParamRegistry::instance().indexOf("master.gain")) - lower);
-        const auto w = std::make_unique<Wide>();
-        w->load(p);
-        const auto s = w->play(48000, {{0, 0x90, 33, 127}});
-        std::vector<float> mid(s.left.size());
-        for (std::size_t i = 0; i < mid.size(); ++i) mid[i] = 0.5f * (s.left[i] + s.right[i]);
-        return energy(sideOf(s)) - energy(mid);
-    };
-    for (const auto& e : catalogue().entries()) {
-        CAPTURE(e.id);
-        const auto row = std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.id == e.id; });
-        CHECK(row != rows.end()); // a new preset needs its readings
-        std::printf("width | bass in the side, %-13s", std::string(e.id).c_str());
-        for (std::size_t k = 0; k < kKinds.size(); ++k) {
-            CAPTURE(kKinds[k].name);
-            for (const std::size_t lowered : {0u, 1u}) {
-                const double db = bassInSide(e.preset, kKinds[k], lowered == 1 ? 6.0f : 0.0f);
-                std::printf(" %6.1f", db);
-                CAPTURE(lowered);
-                if (row != rows.end()) CHECK(db <= row->caps[2 * k + lowered]);
-            }
-            CHECK(bassInSide(e.preset, kKinds[k], 20.0f) <= -60.0);
+    Preset p = wide(saved, kind.width, kind.freq, 200.0f);
+    put(p, "master.gain", p.values.at(*ParamRegistry::instance().indexOf("master.gain")) - lower);
+    const auto w = std::make_unique<Wide>();
+    w->load(p);
+    const auto s = w->play(48000, {{0, 0x90, static_cast<std::uint8_t>(note), 127}});
+    std::vector<float> mid(s.left.size());
+    for (std::size_t i = 0; i < mid.size(); ++i) mid[i] = 0.5f * (s.left[i] + s.right[i]);
+    return energy(sideOf(s)) - energy(mid);
+}
+
+// The side starts above 200 Hz. Turning it down for the peaks follows the bass period and so puts some bass back; the mono sum
+// has none of it. Accepted by the lead session (D-607, BLOCKERS "Stereo width"). Caps: the readings of 2026-12-26 at 48 kHz
+// plus 1 dB, at least -90; narrow, wide, most, each as saved and 6 dB lower.
+struct BassCaps {
+    std::string_view id;
+    std::array<double, 6> note33, worst; // worst: notes 24 to 47
+};
+constexpr BassCaps kBassCaps[] = {
+    {"init", {-90.0, -90.0, -46.6, -90.0, -33.6, -83.0}, {-79.5, -90.0, -35.4, -83.6, -26.3, -34.1}},
+    {"euphoric_01", {-64.3, -90.0, -43.3, -58.6, -30.0, -37.2}, {-55.0, -90.0, -33.9, -48.4, -23.9, -30.1}},
+    {"raw_01", {-64.4, -90.0, -42.0, -56.9, -29.7, -36.1}, {-61.7, -90.0, -31.8, -56.9, -23.0, -32.6}},
+    {"zaag_01", {-58.5, -90.0, -31.8, -90.0, -23.1, -41.0}, {-48.9, -90.0, -29.3, -56.1, -20.9, -17.6}},
+    {"zaag_02", {-55.8, -90.0, -41.6, -62.9, -39.6, -37.8}, {-55.5, -90.0, -40.3, -54.7, -31.7, -35.7}},
+    {"zaag_03", {-54.8, -90.0, -48.6, -70.4, -45.2, -44.1}, {-53.6, -90.0, -36.0, -53.3, -31.5, -32.3}},
+    {"gabber_01", {-90.0, -90.0, -42.7, -90.0, -34.6, -44.2}, {-90.0, -90.0, -35.2, -83.8, -26.6, -44.2}},
+    {"frenchcore_01", {-53.0, -90.0, -32.3, -57.5, -27.0, -31.4}, {-41.7, -90.0, -22.1, -52.2, -16.6, -22.4}},
+    {"uptempo_01", {-60.8, -90.0, -37.6, -87.8, -28.4, -37.6}, {-56.5, -90.0, -33.4, -83.0, -21.8, -32.6}},
+};
+
+void checkBass(std::string_view id, const std::vector<int>& notes, std::array<double, 6> BassCaps::*caps) {
+    const auto* row = std::find_if(std::begin(kBassCaps), std::end(kBassCaps), [&](const BassCaps& r) { return r.id == id; });
+    CHECK(row != std::end(kBassCaps)); // a new preset needs its readings
+    std::printf("width | bass in the side, %zu notes, %-13s", notes.size(), std::string(id).c_str());
+    for (std::size_t i = 0; i < 6; ++i) {
+        const Kind& kind = kKinds[i / 2];
+        double worst = -300.0;
+        int at = 0;
+        for (const int note : notes) {
+            const double db = bassInSide(entry(id), kind, i % 2 == 1 ? 6.0f : 0.0f, note);
+            if (db > worst) { worst = db; at = note; }
         }
-        std::printf(" dB\n");
+        CAPTURE(id, kind.name, i % 2, at);
+        std::printf(" %6.1f (%d)", worst, at);
+        if (row != std::end(kBassCaps)) CHECK(worst <= (row->*caps)[i]);
     }
+    std::printf(" dB\n");
+}
+} // namespace
+
+TEST_CASE("width: bass in the side while it is turned down", "[p3-dsp-019][width][engine]") {
+    for (const auto& e : catalogue().entries()) {
+        checkBass(e.id, {33}, &BassCaps::note33);
+        // Nothing is turned down 20 dB lower: the 60 dB of the contract.
+        for (const Kind& kind : kKinds) CHECK(bassInSide(e.preset, kind, 20.0f, 33) <= -60.0);
+    }
+}
+
+TEST_CASE("width: bass in the side on every note", "[p3-dsp-019][width][engine][slow]") {
+    std::vector<int> notes(24);
+    std::iota(notes.begin(), notes.end(), 24);
+    for (const auto& e : catalogue().entries()) checkBass(e.id, notes, &BassCaps::worst);
 }
 
 TEST_CASE("width at most 1 is off as well", "[p3-dsp-019][width][engine]") {
