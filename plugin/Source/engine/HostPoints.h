@@ -4,11 +4,12 @@
 // A host sends a curve per parameter as points. As the VST3 header says: straight lines between points, the
 // first one from the last value at sample -1; a jump is two points on neighbouring samples; after the last
 // point the value stays. A parameter with steps (Int, Bool, Choice) has no values in between and holds until
-// the point. The curve is in the host's 0..1, so a line is straight on the knob.
+// the point; half way between two steps it is the even one, as JUCE rounds. Behind the last point a parameter has
+// the block's last value, bit for bit what a block without points plays. The curve is in the host's 0..1, so a line is straight on the knob.
 //
 // The points are read from the host while the block runs, not copied: no storage per point, none is dropped.
-// Points out of order count from the sample already reached; one that is not a number, or that the host does
-// not give, is left out. Audio thread only: no allocation, lock or I/O.
+// Points out of order count from the sample already reached; one that is not a number is left out, and the
+// first one the host does not give ends the queue, whatever count it named. Audio thread only: no allocation, lock or I/O.
 
 #include "dsp/Realtime.h"
 #include "engine/HostParams.h"
@@ -43,7 +44,7 @@ public:
     void setLast(const float* last) noexcept KM_REALTIME;
     /// Some value moves inside the block.
     [[nodiscard]] bool any() const noexcept KM_REALTIME { return count_ > 0; }
-    /// Plain values at a sample, in hostParams() order, until the next call. Samples may not go back.
+    /// Plain values at a sample, in hostParams() order, until the next call. After setLast(); samples may not go back.
     const float* at(std::size_t sample) noexcept KM_REALTIME;
 
 private:
@@ -53,13 +54,14 @@ private:
         int next = 0;                      ///< index of the point after `to`
         std::int64_t from = -1, to = -1;   ///< the line that is running
         double fromValue = 0.0, toValue = 0.0;
-        bool line = false;                 ///< false: behind the last point, the value is toValue
+        bool line = false;                 ///< false: behind the last point
     };
     static void advance(Curve& curve) noexcept KM_REALTIME;
 
     std::span<const HostParam> params_;
     std::array<Curve, kMaxAutomatable> curves_{};
     std::size_t count_ = 0;
+    const float* last_ = nullptr;
     std::array<float, kMaxAutomatable> values_{};
 };
 

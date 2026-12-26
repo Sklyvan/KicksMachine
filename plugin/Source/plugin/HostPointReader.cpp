@@ -13,7 +13,7 @@
 namespace km::plugin {
 
 namespace {
-bool readPoint(void* host, int index, int& sample, double& normalised) KM_REALTIME {
+bool readPoint(void* host, int index, int& sample, double& normalised) noexcept KM_REALTIME {
     Steinberg::int32 offset = 0;
     Steinberg::Vst::ParamValue value = 0.0;
     if (static_cast<Steinberg::Vst::IParamValueQueue*>(host)->getPoint(index, offset, value) != Steinberg::kResultTrue)
@@ -24,12 +24,12 @@ bool readPoint(void* host, int index, int& sample, double& normalised) KM_REALTI
 }
 } // namespace
 
-void beginHostPoints(juce::AudioProcessor& processor, Steinberg::Vst::IParameterChanges* changes, void* wrapper,
+HostPointReceiver* beginHostPoints(juce::AudioProcessor& processor, Steinberg::Vst::IParameterChanges* changes, void* wrapper,
                      FindParameter lookup) noexcept KM_REALTIME {
     auto* const receiver = dynamic_cast<HostPointReceiver*>(&processor);
-    if (receiver == nullptr) return;
+    if (receiver == nullptr) return nullptr;
     receiver->clearHostPoints();
-    if (changes == nullptr) return;
+    if (changes == nullptr) return receiver;
     const Steinberg::int32 count = changes->getParameterCount();
     for (Steinberg::int32 i = 0; i < count; ++i) {
         auto* const queue = changes->getParameterData(i);
@@ -37,10 +37,11 @@ void beginHostPoints(juce::AudioProcessor& processor, Steinberg::Vst::IParameter
         if (const auto* parameter = lookup(wrapper, queue->getParameterId()))
             receiver->addHostPoints(*parameter, {queue, queue->getPointCount(), readPoint});
     }
+    return receiver;
 }
 
-void endHostPoints(juce::AudioProcessor& processor) noexcept KM_REALTIME {
-    if (auto* const receiver = dynamic_cast<HostPointReceiver*>(&processor)) receiver->clearHostPoints();
+void endHostPoints(HostPointReceiver* receiver) noexcept KM_REALTIME {
+    if (receiver != nullptr) receiver->clearHostPoints();
 }
 
 } // namespace km::plugin

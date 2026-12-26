@@ -11,26 +11,27 @@ class AudioProcessorParameter;
 
 namespace km::plugin {
 
+class HostPointReceiver;
+
 /// JUCE's own lookup of a VST3 parameter ID; null for one it does not know.
 using FindParameter = juce::AudioProcessorParameter* (*)(void* wrapper, Steinberg::Vst::ParamID id);
 
-void beginHostPoints(juce::AudioProcessor& processor, Steinberg::Vst::IParameterChanges* changes, void* wrapper,
+/// Returns who got the points, for endHostPoints(); null when the processor takes none.
+HostPointReceiver* beginHostPoints(juce::AudioProcessor& processor, Steinberg::Vst::IParameterChanges* changes, void* wrapper,
                      FindParameter lookup) noexcept;
-void endHostPoints(juce::AudioProcessor& processor) noexcept;
+void endHostPoints(HostPointReceiver* receiver) noexcept;
 
 class HostPointScope {
 public:
     HostPointScope(juce::AudioProcessor& processor, Steinberg::Vst::IParameterChanges* changes, void* wrapper,
                    FindParameter lookup) noexcept
-        : processor_(processor) {
-        beginHostPoints(processor, changes, wrapper, lookup);
-    }
-    ~HostPointScope() { endHostPoints(processor_); }
+        : receiver_(beginHostPoints(processor, changes, wrapper, lookup)) {}
+    ~HostPointScope() { endHostPoints(receiver_); }
     HostPointScope(const HostPointScope&) = delete;
     HostPointScope& operator=(const HostPointScope&) = delete;
 
 private:
-    juce::AudioProcessor& processor_;
+    HostPointReceiver* receiver_;
 };
 
 } // namespace km::plugin

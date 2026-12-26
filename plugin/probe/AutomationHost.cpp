@@ -411,18 +411,19 @@ int points(Vst::IAudioProcessor& processor, Vst::IEditController& controller) {
         if (!right) std::fprintf(stderr, "a note does not play the value of its own sample: %s\n", what.c_str());
         failed += right ? 0 : 1;
     };
+    const auto idOf = [&](const std::string& wanted) {
+        for (int32 i = 0; i < controller.getParameterCount(); ++i) {
+            Vst::ParameterInfo info;
+            if (controller.getParameterInfo(i, info) != kResultOk) continue;
+            std::string title;
+            for (int k = 0; k < 127 && info.title[k] != 0; ++k) title += static_cast<char>(info.title[k]);
+            if (title == wanted) return info.id;
+        }
+        give(("no parameter " + wanted).c_str());
+    };
     // One that shapes the kick. Not the gain: that one belongs to the running output.
     Song song;
-    bool found = false;
-    for (int32 i = 0; i < controller.getParameterCount() && !found; ++i) {
-        Vst::ParameterInfo info;
-        if (controller.getParameterInfo(i, info) != kResultOk) continue;
-        std::string title;
-        for (int k = 0; k < 127 && info.title[k] != 0; ++k) title += static_cast<char>(info.title[k]);
-        found = title == "Fine Tune";
-        song.id = info.id;
-    }
-    if (!found) give("no parameter Fine Tune");
+    song.id = idOf("Fine Tune");
     constexpr double kOld = 0.25, kNew = 0.75;
 
     // The jump at sample 77 of a block of 128, a note on every side of it.
@@ -449,6 +450,28 @@ int points(Vst::IAudioProcessor& processor, Vst::IEditController& controller) {
     song.silent = 600;
     check(playSong(processor, song, 128) == alone, "a note after 600 note-offs is heard");
     song.silent = 0;
+
+    // A parameter with steps, held half way between two of them: with points or without, one value.
+    {
+        constexpr double kHalf = 0.59375; // 4.5 semitones
+        Song coarse;
+        coarse.id = idOf("Tail Coarse");
+        coarse.length = 24000;
+        coarse.before = kHalf;
+        coarse.notes = {128 * 8 + 40};
+        const auto without = playSong(processor, coarse, 128);
+        coarse.points = {{128 * 8 + 10, kHalf}, {128 * 8 + 20, kHalf}};
+        const auto behind = playSong(processor, coarse, 128);
+        coarse.points = {{128 * 8 + 10, kHalf}, {128 * 8 + 90, kHalf}};
+        const auto between = playSong(processor, coarse, 128);
+        coarse.before = 5.0 / 48.0 + 0.5;
+        coarse.points.clear();
+        check(playSong(processor, coarse, 128) != without, "4 and 5 semitones can be told apart");
+        check(behind == without, "half way between two steps, a note behind the points");
+        check(between == without, "half way between two steps, a note between the points");
+        coarse.before = 0.5; // the default again
+        playSong(processor, coarse, 128);
+    }
 
     // The same in real time. There a kick is the live one or, once its render is made, the stored one, so it is
     // compared by distance: a wrong value is much further away than live is from stored.

@@ -134,7 +134,7 @@ TEST_CASE("host points: every sample has the value of the curve", "[p5-par-002][
     std::minstd_rand random(77);
     const auto below = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
     const auto points = std::make_unique<HostPoints>();
-    const auto last = defaults();
+    const auto still = defaults();
     int moved = 0;
     for (int round = 0; round < 400; ++round) {
         const auto slot = static_cast<std::size_t>(below(static_cast<int>(hostParams().size())));
@@ -148,6 +148,8 @@ TEST_CASE("host points: every sample has the value of the curve", "[p5-par-002][
             CHECK((q.empty() || (q.size() == 1 && q[0].first == 0))); // the block's last value is right everywhere
             continue;
         }
+        auto last = still; // JUCE has given the parameter its last point by then
+        last[slot] = hostFromNormalised(param, static_cast<float>(q.back().second));
         points->setLast(last.data());
         INFO(param.id << ", round " << round);
         const float step = ParamRegistry::instance()[param.index].step;
@@ -172,8 +174,9 @@ TEST_CASE("host points: every sample has the value of the curve", "[p5-par-002][
 TEST_CASE("host points: a jump is exact on both sides", "[p5-par-002][hostpoints]") {
     const auto slot = hostSlot("tail.level");
     const auto points = std::make_unique<HostPoints>();
-    const auto last = defaults();
+    auto last = defaults();
     const float a = 0.25f, b = 0.75f;
+    last[slot] = hostFromNormalised(hostParams()[slot], b);
     for (int jump = 1; jump < 128; ++jump) {
         Points q{{jump - 1, a}, {jump, b}};
         points->addQueue(slot, a, queueOf(q));
@@ -220,7 +223,56 @@ TEST_CASE("host points: what a bad host sends stays in range", "[p5-par-002][hos
     points->addQueue(kMaxAutomatable + 7, 0.0f, queueOf(two));
     for (std::size_t i = 0; i < 3 * kMaxAutomatable; ++i) points->addQueue(slot, 0.0f, queueOf(two));
     points->setLast(last.data());
-    CHECK(points->at(127)[slot] == hostFromNormalised(param, 0.7f));
+    CHECK(points->at(5)[slot] == hostFromNormalised(param, 0.5f + 0.2f * 2.0f / 6.0f));
+    CHECK(points->at(127)[slot] == last[slot]);
+
+    // A count far over what there is: the first point the host does not give ends the queue. Nothing waits for
+    // the count, which would be seconds.
+    struct Liar {
+        int calls = 0;
+        static bool read(void* host, int index, int& sample, double& value) KM_REALTIME {
+            ++static_cast<Liar*>(host)->calls;
+            sample = 7;
+            value = 0.5;
+            return index == 0;
+        }
+    } liar;
+    points->clear();
+    points->addQueue(slot, 0.0f, {&liar, std::numeric_limits<int>::max(), Liar::read});
+    points->setLast(last.data());
+    CHECK(points->at(127)[slot] == last[slot]);
+    CHECK(liar.calls == 2);
+}
+
+TEST_CASE("host points: a value half way between two steps is the one JUCE takes", "[p5-par-002][hostpoints]") {
+    // JUCE rounds a half to the even step, the engine away from zero. A note after the points would else play
+    // another value than one in a block without points.
+    const auto points = std::make_unique<HostPoints>();
+    int halves = 0, apart = 0;
+    for (std::size_t slot = 0; slot < hostParams().size(); ++slot) {
+        const HostParam& param = hostParams()[slot];
+        const ParamSpec& spec = ParamRegistry::instance()[param.index];
+        if (spec.type != ParamType::Int && spec.type != ParamType::Choice) continue;
+        const float width = spec.max - spec.min;
+        for (float step = spec.min; step < spec.max; step += 1.0f) {
+            const float half = (step + 0.5f - spec.min) / width;
+            const float exact = spec.min + half * width;
+            if (exact != step + 0.5f) continue; // not a tie in float
+            const float even = std::fmod(std::abs(step), 2.0f) == 0.0f ? step : step + 1.0f;
+            Points q{{10, half}, {100, half}};
+            auto last = defaults();
+            last[slot] = even;
+            points->clear();
+            points->addQueue(slot, half, queueOf(q));
+            points->setLast(last.data());
+            INFO(param.id << " at " << exact);
+            for (const std::size_t s : {std::size_t{0}, std::size_t{50}, std::size_t{120}}) CHECK(points->at(s)[slot] == even);
+            ++halves;
+            apart += hostFromNormalised(param, half) != even ? 1 : 0;
+        }
+    }
+    CHECK(halves > 100);
+    CHECK(apart > 50); // else this case shows nothing
 }
 
 TEST_CASE("host points: a live note plays the values of its sample in every block size", "[p5-par-002][hostpoints][engine]") {
