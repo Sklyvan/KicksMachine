@@ -1,8 +1,9 @@
 #pragma once
 // The stored renders of one engine and the way to new ones (P4-CCH-003, P4-CCH-004, D-470, D-530,
-// D-532): the render cache, the handoff, the job mailbox and the worker's reference renderer.
+// D-532): the render cache, the handoff, the job mailbox and a reference renderer. The
+// pool brings renderers of its own (P4-CCH-008): with it only an offline render makes the one here.
 //
-//   audio thread:  request() -> mailbox (newest job wins) -> worker: renderNext() -> finished queue
+//   audio thread:  request() -> mailbox (newest job wins) -> worker: takeJob() -> finished queue
 //                  -> beginBlock() -> cache -> play()
 //
 // Never stale: a render is filed under the key made together with its values, and play() needs that
@@ -10,7 +11,7 @@
 //
 // In flight: the worker starts no job before the audio thread has taken its last render, so at most one
 // finished render waits outside the cache, however long the callbacks stop. `taken_` counts what
-// beginBlock() took, so every render has to come from renderNext(), also in tests.
+// beginBlock() took, so every render has to come from renderNext() or be told to jobDone(), also in tests.
 //
 // Offline (P4-CCH-009, D-595): between two calls of the marked code the host's processing thread makes the
 // render of the last miss itself with renderMissed(), and no job is posted. It works without a worker.
@@ -69,7 +70,7 @@ public:
                  std::int64_t frames) noexcept KM_REALTIME;
 
     // The processing thread of an offline render, outside the marked code: allocates, frees, and waits for
-    // a render the worker is making.
+    // a render that renderNext() is making.
     /// Makes and files the render the last note missed. False when the last note missed none, or when
     /// memory runs out.
     bool renderMissed() noexcept;
@@ -77,6 +78,9 @@ public:
 private:
     // RenderClient, the worker's side.
     CachedRender* renderNext() noexcept override;
+    bool takeJob(RenderJob& job) noexcept override;
+    void jobDone(bool made) noexcept override;
+    const RenderJob* nextJob() noexcept; ///< in the worker's slot until the next call
     RenderHandoff& handoff() noexcept override { return handoff_; }
     RenderCache& cache() noexcept override { return cache_; }
     CachedRender* render(const RenderJob& job) noexcept;

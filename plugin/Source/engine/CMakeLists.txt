@@ -13,7 +13,11 @@ add_library(km_engine STATIC
     # Render cache and its thread handoff (P4-CCH-002, P4-CCH-007)
     RenderCache.cpp
     RenderHandoff.cpp
+    IdleWait.cpp
     InstanceRenderThread.cpp
+    # One pool of render threads for all instances (P4-CCH-008)
+    SharedSamples.cpp
+    RenderPool.cpp
     # Cached playback: one engine's renders and the jobs for new ones (P4-CCH-003)
     InstanceRenders.cpp
     # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)

@@ -930,6 +930,7 @@ TEST_CASE("drain does not touch an entry after pushing it to the deferred-free q
     for (CachedRender* entry : entries) REQUIRE(handoff.tryDeliver(entry)); // the handoff owns them from here
     REQUIRE(slots.size() == 1u); // the slot array of the deferred-free queue
 
+    float* const last = entries[1]->samples() + kFrames - 1; // samples() reads the header, so not under the guard
     std::size_t arrivals = 0;
     {
         const ArmedPublishGuard guard(slots.front(), entries);
@@ -956,7 +957,7 @@ TEST_CASE("drain does not touch an entry after pushing it to the deferred-free q
         if (gGuard.taken[0] && gGuard.taken[1]) {
             const volatile std::uint32_t pins = entries[0]->pins();
             CHECK(pins == 0u);
-            *static_cast<volatile float*>(entries[1]->samples() + kFrames - 1) = 0.0f;
+            *static_cast<volatile float*>(last) = 0.0f;
             CHECK(gGuard.reads == reads + 1);
             CHECK(gGuard.writes == writes + 1);
         }
