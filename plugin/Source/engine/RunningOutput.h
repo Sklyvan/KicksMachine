@@ -37,8 +37,9 @@ public:
     [[nodiscard]] bool moves() const noexcept KM_REALTIME { return moves_; }
     /// Samples may not go back.
     [[nodiscard]] float at(std::size_t sample) noexcept KM_REALTIME;
-    /// The value of the last at() counts for a kick that sounds: it has left the one before the block. Until
-    /// then a curve says nothing new. The kick may have another value, for a knob of the window does not reach
+    /// The value of the last at() counts for a kick that sounds: it has left the one before the block, in this
+    /// call of the engine or an earlier one for the same block (a value may come back on the sample of a note, which
+    /// starts a new call). Until then a curve says nothing new. The kick may have another value, for a knob of the window does not reach
     /// it, and must not move before the host's curve does, in whatever block that starts.
     [[nodiscard]] bool left() const noexcept KM_REALTIME { return left_; }
 
@@ -72,6 +73,7 @@ private:
     bool moves_ = false;
     bool still_ = false; ///< behind the last point of everything: value_ stays
     bool left_ = false;
+    std::uint64_t block_ = 0; ///< HostPoints::block() that left_ is about
     float value_ = 0.0f, before_ = 0.0f;
 };
 

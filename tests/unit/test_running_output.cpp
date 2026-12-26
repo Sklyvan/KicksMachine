@@ -848,6 +848,84 @@ TEST_CASE("running output: a line that goes on behind the last kick lets the eng
         }
 }
 
+TEST_CASE("running output: a note on every sample of a block with a jump", "[p5-par-002][running]") {
+    // The first example of the feature, at every offset: from sample 77 on the new value, before it the old one.
+    const auto slot = hostSlot("tail.level");
+    const float a = 0.25f, b = 0.75f;
+    for (const Way way : {Way::Live, Way::Offline}) {
+        Stream s(way), old(way), fresh(way);
+        for (Stream* x : {&s, &old, &fresh}) x->load(wide(entry("zaag_01")));
+        old.values[slot] = hostFromNormalised(hostParams()[slot], a);
+        fresh.values[slot] = hostFromNormalised(hostParams()[slot], b);
+        const auto rest = [](Stream& x) {
+            while (!x.engine->isIdle()) x.play({}, {}, 1024);
+        };
+        for (int offset = 0; offset < 128; ++offset) {
+            INFO(nameOf(way) << ", offset " << offset);
+            s.values[slot] = hostFromNormalised(hostParams()[slot], a);
+            Automation jumps;
+            jumps.lanes[slot] = {a, {{76, a}, {77, b}}};
+            Stream& like = offset < 77 ? old : fresh;
+            CHECK(firstDifference(s.play(jumps, {noteOn(offset)}, 2048), like.play({}, {noteOn(offset)}, 2048)) == -1);
+            rest(s);
+            rest(like);
+        }
+    }
+}
+
+TEST_CASE("running output: moving points allocate nothing on the audio thread", "[p5-par-002][running]") {
+    Automation all;
+    for (const char* key : {"master.gain", "widener.width", "widener.freq", "widener.lowBypass", "monoBelow.freq", "tail.level"}) {
+        auto& lane = all.lanes[hostSlot(key)];
+        lane.before = 0.3;
+        for (int x = 40; x < 20000; x += 97) lane.points.emplace_back(x, x % 2 == 0 ? 0.3 : 0.8);
+    }
+    for (const Way way : {Way::Live, Way::Stored}) {
+        Stream s(way);
+        s.load(wide(entry("zaag_01")));
+        const long allocations = audioThreadAllocations(), frees = audioThreadDeallocations();
+        (void)s.play(all, {noteOn(0), noteOn(5000), noteOn(5400), noteOn(5800), noteOn(6200)}, 20000);
+        CHECK(audioThreadAllocations() == allocations);
+        CHECK(audioThreadDeallocations() == frees);
+    }
+}
+
+TEST_CASE("running output: a dip that ends on the sample of a note", "[p5-par-002][running]") {
+    // The value comes back to exactly the one before the block, on the sample where a note cuts the block. The
+    // kick that fades out there has to come back too, as it does in blocks of one sample.
+    const int block = 128, start = 128 * 40;
+    for (const Way way : {Way::Live, Way::Stored, Way::Offline})
+        for (const char* key : {"master.gain", "widener.width", "widener.freq", "macro1"}) {
+            Preset p = wide(entry("zaag_01"));
+            put(p, "master.gain", -6.0f);
+            if (std::string_view(key) == "macro1") {
+                p.macros = MacroSet{};
+                Macro m("Gain");
+                REQUIRE(m.addTarget({pid::kMasterGain, -36.0f, -6.0f, 0.0f}));
+                REQUIRE(p.macros.add(m));
+                put(p, "macro1", 1.0f);
+            }
+            const auto slot = hostSlot(key);
+            const auto index = ParamRegistry::instance().indexOf(key);
+            const double from = norm(key, p.values.at(*index)), to = from > 0.5 ? from - 0.4 : from + 0.4;
+            for (const int dip : {5, 40}) // with and without a note between the dip and its end
+                for (const std::vector<Midi>& notes : {std::vector<Midi>{noteOn(0), noteOn(start + 90)},
+                                                       std::vector<Midi>{noteOn(0), noteOn(start + 30), noteOn(start + 90)}}) {
+                    INFO(nameOf(way) << ", " << key << ", dip at " << dip << ", " << notes.size() << " notes");
+                    Automation a;
+                    a.lanes[slot] = {from, {{start + dip - 1, from}, {start + dip, to}, {start + 89, to}, {start + 90, from}}};
+                    const auto run = [&](int size) {
+                        Stream s(way);
+                        s.load(p);
+                        return s.play(a, notes, start + 3000, size);
+                    };
+                    const auto want = run(1);
+                    CHECK(firstDifference(run(block), want) == -1);
+                    CHECK(firstDifference(run(1000), want) == -1);
+                }
+        }
+}
+
 TEST_CASE("running output: dense moves in a fast roll stay finite and under the ceiling", "[p5-par-002][running]") {
     for (const Way way : {Way::Live, Way::Stored})
         for (const double sr : {44100.0, 48000.0, 192000.0}) {

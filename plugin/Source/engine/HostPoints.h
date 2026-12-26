@@ -50,7 +50,12 @@ public:
     HostPoints() : params_(hostParams()) {}
 
     /// No points: the host has none for this block.
-    void clear() noexcept KM_REALTIME { count_ = inside_ = 0; }
+    void clear() noexcept KM_REALTIME {
+        count_ = inside_ = 0;
+        ++block_;
+    }
+    /// Another number for every block of the host: a block may reach the engine in several calls.
+    [[nodiscard]] std::uint64_t block() const noexcept KM_REALTIME { return block_; }
     /// before: the value before this block, 0 to 1. At most one queue per slot; one over the capacity is
     /// left out, and its parameter has the block's last value throughout.
     void addQueue(std::size_t slot, float before, const PointQueue& queue) noexcept KM_REALTIME;
@@ -76,6 +81,7 @@ private:
 
     std::span<const HostParam> params_;
     std::array<Curve, kMaxAutomatable> curves_{};
+    std::uint64_t block_ = 1;
     std::size_t count_ = 0;  ///< curves
     std::size_t inside_ = 0; ///< those that move behind the first sample
     const float* last_ = nullptr;

@@ -45,7 +45,9 @@ float MovingParam::Source::at(std::int64_t sample) noexcept KM_REALTIME {
 void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const ParamValues& base) noexcept KM_REALTIME {
     termCount_ = 0;
     macros_ = &macros;
-    still_ = left_ = false;
+    still_ = false;
+    if (block_ != points.block()) left_ = false;
+    block_ = points.block();
     std::array<bool, kMaxMacros> used{};
     for (std::size_t m = 0; m < macros.count && m < kMaxMacros; ++m)
         for (std::size_t t = 0; t < macros.macros[m].targetCount && t < kMaxMacroTargets; ++t) {
