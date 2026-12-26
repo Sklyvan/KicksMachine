@@ -603,20 +603,26 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 - **Why:** conservative fallback after three review rounds (what each earlier version lost: D-646). Within one run of shapers the limits hold; the control is silent there. Two runs: next entry.
 - **Where to reopen:** the editor work (show it, D-649), or a rule per group with an aliasing measurement of its own.
 
-## OPEN Bias over the aliasing limits: loud layers, and two runs of shapers (P4-ENG-003, D-646)
-Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweep that Bias passes has the layer at 0 dB. Outside it:
-- **Loud layer, one group (Tok at +6 or +12 dB).** Bias closes with the drive of the group, not with the level that reaches it. Points where Bias makes the reading worse and it is over a limit, nearly all at 4.56 kHz only:
+## OPEN Bias and Character over the aliasing limits: loud layers, and two runs of shapers (P4-ENG-003, D-645, D-646)
+Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps that Bias and Character pass have the layer at 0 dB. Behind a louder layer they can go over, because both close with the drive of the group and not with the level that reaches it. One group on Tok, layer at +3, +6, +9 and +12 dB, drive 0 to +48 dB in 1 dB steps, 15680 readings:
 
-| Shape | Where | Without bias, live / Reference | With bias, live / Reference |
-|---|---|---|---|
-| overdrive | layer +6 dB at drive +28 to +32, +12 dB at +22 to +28 | -62.29 / -92.52 | -59.56 / -87.18 |
-| diode | layer +6 dB from drive +40, +12 dB from +30 | -58.93 / -89.18 | -58.92 / -89.17 |
-| sinefold | layer +12 dB, drive +22 | -59.60 / -95.00 | -59.51 / -94.89 |
-| wavefolder | layer +12 dB, drive +26 | -54.10 / -84.88 | -48.10 / -76.42 |
-| wavefolder | layer +12 dB, drive +28 to +42, worst | -40.11 / -68.98 | -37.86 / -65.10 |
+| Shape | What | Goes over from layer | Worst reading, live / Reference | The same point at Bias 0 and Character 0.5 |
+|---|---|---|---|---|
+| sinefold | Bias | +9 dB | -58.91 / -91.20 (+12 dB, drive +34) | -58.84 / -91.20 |
+| overdrive | Bias | +3 dB | -59.56 / -87.18 (+6 dB, drive +30) | -62.29 / -92.52 |
+| diode | Bias | +3 dB | -58.76 / -88.85 (+12 dB, drive +48) | the same |
+| diode | Character | +3 dB | -54.12 / -82.48 (+12 dB, drive +36) | -59.51 / -89.60 |
+| diode | both | +3 dB | -53.61 / -81.59 (+12 dB, drive +36) | -59.51 / -89.60 |
+| inflator | both, never one alone | +6 dB | -59.90 / -87.60 (+9 dB, drive +28) | -62.72 / -92.88 |
+| wavefolder | Bias | +12 dB | -37.33 / -63.92 (drive +29) | -40.09 / -69.51 |
+| wavefolder | Character | +6 dB | -39.46 / -68.85 live, -39.59 / -67.92 Reference (+12 dB, drive +29 and +30) | -40.09 / -69.51, -40.11 / -68.98 |
+| wavefolder | both | +3 dB | -36.59 / -62.89 (+12 dB, drive +29) | -40.09 / -69.51 |
 
+- **New, not on main: the stored kick too.** Inside the Reference limit without them and over it with them: the wavefolder behind a layer at +12 dB with drive +26 dB (-84.88; with Bias 1 -76.42, with Character 1 -78.53, with Bias 1 and Character 0.75 -76.28), and the split chain below with Bias 0.2.
+- **New, not on main: live.** Inside the live limit without them and over it with them: overdrive with Bias from layer +3 dB; the diode with Character (-60.19 to -56.40) and with Bias; the wavefolder with Character (-62.42 to -57.18 at layer +12 dB, drive +17) and with both (-63.15 to -56.69 at layer +3 dB, drive +27); the inflator with both; the sinefold by 0.05 dB at most.
 - **Two runs of shapers.** An effect or a group at mix 0 splits a chain, and the layout rule never judges the two runs together. Tanh +6 dB, ring modulator at mix 0, hard clip +0 dB: -53.67 live and -140.55 Reference without bias, -59.97 and -61.76 with Bias 0.2 on both.
-- **New with Bias, not on main:** two cases inside the Reference limit without bias are over it with one, so the stored kick has the false tones too: the wavefolder behind a layer at +12 dB with drive +26 dB (-84.88 to -76.42), and the split chain with Bias 0.2 (-140.55 to -61.76). Overdrive behind a loud layer, and the diode behind a layer at +12 dB from drive +30 dB, newly break the live limit.
-- **Already on main:** the wavefolder from +28 dB and the diode at higher drive behind a loud layer, and split chains live, are over a limit without any bias; Bias makes most of them worse.
-- **Accepted for slice 1,** because no bundled preset uses Bias, much of the weakness is on main already, and one more rule on the audio thread without a review is the bigger risk. `tests/unit/test_bias_gap.cpp` holds every reading with 0.05 dB of margin, and fails when a bundled preset or one of its macros uses a Bias while it breaks a limit. The limits stay.
-- **Close when:** the follow-up in `docs/contracts/P4-ENG-003.md` ("Proposed follow-up") is done. P4-ENG-003 stays open.
+- **Already on main,** without either: the wavefolder behind +12 dB from drive +26 dB, the sinefold from layer +9 dB, the diode from layer +3 dB, and split chains live. The cause is the same: no rule looks at the level that reaches the group.
+- **The first table for Bias was too good.** It came from drives in 2 dB steps at two layer levels, +6 and +12 dB. It gave the wavefolder -37.86 / -65.10 at worst and named +6 dB as the start.
+- **Not covered by the sweep:** rates other than 48 kHz, layer levels between and above these four, several layers adding up on the bus, split chains with Character (and more than one with Bias), two groups in one run behind a loud layer, reprocess passes, levels that lanes or bells raise.
+- **Accepted for slice 1,** because no bundled preset uses Bias or a Character other than 0.5, the cause is on main already, and a rule for one knob at a time is the wrong place to fix it. `tests/unit/test_bias_gap.cpp` holds the worst and the first points per shape and layer level with 0.05 dB of margin. It also fails when a bundled preset breaks a limit with a Bias or a Character, as saved or through its macros. The limits stay.
+- **Close when:** the follow-up in `docs/contracts/P4-ENG-003.md` ("Proposed follow-up") is done. P4-ENG-003 is not passed while this is open.
