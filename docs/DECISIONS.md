@@ -3398,3 +3398,10 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Attack over the notes:** inside the 3 and 4 dB of the attack test at every Punch position checked (steps of 0.1), which the test asks for the saved position only.
 - **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
 - **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
+
+## D-644 Notch and band-pass bells sound (P4-ENG-003, slice 1)
+- **Decision:** both are the RBJ cookbook filters in `RbjBiquad.h`, run by the same `StaticEq` as the other bells, at the base rate or inside a shaper segment. The notch is zero at its frequency. The band-pass is 0 dB at its centre, so Q changes only its width. Both ignore the gain, as the cuts do.
+- **Nothing else moves:** 742 renders (8 presets and 19 fixtures; live and stored at 44.1, 48, 88.2, 96, 176.4 and 192 kHz, Eco and Live HQ at 48) are byte-identical to main. No preset or fixture uses either type.
+- **Tests:** the existing `StaticEq`, bell bound and block bound cases now run all seven types. `test_engine_wiring.cpp` measures both through the graph from 44.1 to 192 kHz, live and Reference, and checks that the host block size changes no bit.
+- **Alternative:** the constant-skirt band-pass (peak gain Q). Rejected: at high Q it would raise the level by up to 32 dB.
+- **Version:** `KM_DSP_VERSION` goes up once, with the last part of the slice. Until the evaluator regenerates the record, "the DSP fingerprint matches the golden record" fails, because the fingerprint kick now holds both types.

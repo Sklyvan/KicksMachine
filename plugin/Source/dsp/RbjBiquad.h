@@ -10,13 +10,15 @@
 //   HighShelf  A (A s^2 + s sqrt(A)/Q + 1) / (s^2 + s sqrt(A)/Q + A)
 //   LowCut     s^2 / (s^2 + s/Q + 1)        (high pass, 12 dB per octave, gain ignored)
 //   HighCut    1 / (s^2 + s/Q + 1)          (low pass, 12 dB per octave, gain ignored)
+//   Notch      (s^2 + 1) / (s^2 + s/Q + 1)  (zero at the centre, gain ignored)
+//   BandPass   (s/Q) / (s^2 + s/Q + 1)      (0 dB at the centre, gain ignored)
 
 #include <cmath>
 #include <numbers>
 
 namespace km::dsp {
 
-enum class RbjType { Peak, LowShelf, HighShelf, LowCut, HighCut };
+enum class RbjType { Peak, LowShelf, HighShelf, LowCut, HighCut, Notch, BandPass };
 
 /// Biquad coefficients normalised by a0: y = b0 x + s1; s1' = b1 x - a1 y + s2; s2' = b2 x - a2 y.
 struct RbjCoefs {
@@ -69,6 +71,24 @@ inline RbjCoefs rbjCoefs(RbjType type, double sampleRate, double freqHz, double 
         c.b0 = b;
         c.b1 = type == RbjType::HighCut ? 2.0 * b : -2.0 * b;
         c.b2 = b;
+        c.a1 = -2.0 * cw / a0;
+        c.a2 = (1.0 - alpha) / a0;
+        return c;
+    }
+    case RbjType::Notch: {
+        const double a0 = 1.0 + alpha;
+        c.b0 = 1.0 / a0;
+        c.b1 = -2.0 * cw / a0;
+        c.b2 = c.b0;
+        c.a1 = c.b1;
+        c.a2 = (1.0 - alpha) / a0;
+        return c;
+    }
+    case RbjType::BandPass: {
+        const double a0 = 1.0 + alpha;
+        c.b0 = alpha / a0;
+        c.b1 = 0.0;
+        c.b2 = -c.b0;
         c.a1 = -2.0 * cw / a0;
         c.a2 = (1.0 - alpha) / a0;
         return c;

@@ -97,10 +97,8 @@ TEST_CASE("the cached description equals the pure one", "[p4-eng-001][fast][live
     }
     v.set(fx(Fx::Flanger, pid::kFxEnabled), 1.0f);
 
-    // Types 0 to 4 have a bound; notch and band-pass are reserved and pass through.
-    auto hasBound = [&](std::uint32_t b) {
-        return v.getBool(pid::bell(b, BellSlot::Enabled)) && v.getInt(pid::bell(b, BellSlot::Type)) < 5;
-    };
+    // Every bell type has a bound.
+    auto hasBound = [&](std::uint32_t b) { return v.getBool(pid::bell(b, BellSlot::Enabled)); };
     BellBoundCache cache;
     CHECK(cache.lastEvaluated == 0u);
     const CurveSet curves;
@@ -125,12 +123,12 @@ TEST_CASE("the cached description equals the pure one", "[p4-eng-001][fast][live
             else v.set(pid::bell(b, s), draw(pid::bell(b, s), rng));
             q = v.quantised();
             // Required: the bell had a bound a step ago (so the cache holds that one) and has another
-            // now. Coming back from a reserved type may find the old bound still right. The gain of a
-            // cut is not part of its bound: evaluating it again is allowed, not required.
-            const bool changed = !(q == before) && before.getInt(pid::bell(b, BellSlot::Type)) < 5;
+            // now. The gain of a
+            // cut, a notch or a band-pass is not part of its bound: evaluating it again is allowed, not required.
+            const bool changed = !(q == before);
             allowed = 1u << b;
             const int type = q.getInt(pid::bell(b, BellSlot::Type));
-            required = changed && hasBound(b) && !(s == BellSlot::Gain && (type == 1 || type == 2)) ? 1u << b : 0u;
+            required = changed && hasBound(b) && !(s == BellSlot::Gain && (type == 1 || type == 2 || type >= 5)) ? 1u << b : 0u;
             qBelow += q.get(pid::bell(b, BellSlot::Q)) < 0.5f ? 1u : 0u;
             qAbove += q.get(pid::bell(b, BellSlot::Q)) > 0.5f ? 1u : 0u;
             ++bellSteps;

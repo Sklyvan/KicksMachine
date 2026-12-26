@@ -69,16 +69,15 @@ float groupDrive(float db) noexcept {
     return g;
 }
 
-/// Bell types (ParamRegistry.cpp kBellTypes): bell, lowCut, highCut, lowShelf, highShelf, notch,
-/// bandPass. StaticEq has no RBJ notch or band-pass (P1-DSP-009) and ParametricEq's SVF is a peaking
-/// bell only, so notch and band-pass are reserved here (D-253).
-bool bellTypeReserved(int type) noexcept { return type >= 5; }
+/// Bell types (ParamRegistry.cpp kBellTypes): bell, lowCut, highCut, lowShelf, highShelf, notch, bandPass.
 dsp::RbjType rbjTypeFor(int type) noexcept {
     switch (type) {
     case 1: return dsp::RbjType::LowCut;
     case 2: return dsp::RbjType::HighCut;
     case 3: return dsp::RbjType::LowShelf;
     case 4: return dsp::RbjType::HighShelf;
+    case 5: return dsp::RbjType::Notch;
+    case 6: return dsp::RbjType::BandPass;
     default: return dsp::RbjType::Peak;
     }
 }
@@ -268,13 +267,12 @@ float roundUp(double x) noexcept {
 }
 
 /// A bell's bound: its biquad's L1 norm with StaticEq's sanitising, the largest over kBoundRates.
-/// Reserved types pass through (1). The bound depends on these four fields only (BellBoundCache).
+/// The bound depends on these four fields only (BellBoundCache).
 double bellBound(int type, float freqHz, float gainDb, float qValue) noexcept {
-    if (bellTypeReserved(type)) return 1.0;
     const dsp::RbjType t = rbjTypeFor(type);
-    const bool cut = t == dsp::RbjType::LowCut || t == dsp::RbjType::HighCut;
+    const bool hasGain = t == dsp::RbjType::Peak || t == dsp::RbjType::LowShelf || t == dsp::RbjType::HighShelf;
     const double q = std::clamp(static_cast<double>(qValue), 0.1, 40.0);
-    const double gain = cut ? 0.0 : std::clamp(static_cast<double>(gainDb), -36.0, 36.0);
+    const double gain = hasGain ? std::clamp(static_cast<double>(gainDb), -36.0, 36.0) : 0.0;
     const double hz = static_cast<double>(freqHz);
     std::array<dsp::RbjCoefs, kNumBoundRates> c;
     for (std::size_t r = 0; r < kNumBoundRates; ++r)
@@ -285,7 +283,6 @@ double bellBound(int type, float freqHz, float gainDb, float qValue) noexcept {
 /// Bell b's stored bound, from the cache when the four fields are the ones it was computed for.
 float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cache) noexcept {
     const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
-    if (bellTypeReserved(type)) return 1.0f;
     const float freq = v.get(pid::bell(b, pid::BellSlot::Freq)), gain = v.get(pid::bell(b, pid::BellSlot::Gain)),
                 q = v.get(pid::bell(b, pid::BellSlot::Q));
     if (cache == nullptr) return roundUp(bellBound(type, freq, gain, q));
@@ -472,7 +469,6 @@ GraphDesc describeWith(const ParamValues& v, BellBoundCache* cache) noexcept KM_
             b.passes = static_cast<std::uint8_t>(
                 std::clamp(v.getInt(pid::shaper(index, pid::ShaperSlot::Passes)), 1, static_cast<int>(kMaxPasses)));
         if (kindReserved(k)) b.active = false;
-        if (k == BlockKind::EqBell && bellTypeReserved(v.getInt(pid::bell(index, pid::BellSlot::Type)))) b.active = false;
         if (!b.active) d.issues |= kIssueReservedBlock;
         b.bound = k == BlockKind::EqBell ? bellBoundStored(v, index, cache) : roundUp(blockBound(v, b));
         // The description does not know the quality: the bit says what a live render does.

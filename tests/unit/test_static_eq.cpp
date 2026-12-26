@@ -51,8 +51,8 @@ constexpr double kToleranceDb = 0.05; // acceptance gate of feature_list.json
 constexpr double kSettleEps = 1e-10;  // r^N after which the settling residue is ignored
 constexpr std::size_t kNpos = static_cast<std::size_t>(-1);
 
-constexpr std::array<RbjType, 5> kTypes{RbjType::Peak, RbjType::LowShelf, RbjType::HighShelf, RbjType::LowCut,
-                                        RbjType::HighCut};
+constexpr std::array<RbjType, 7> kTypes{RbjType::Peak,    RbjType::LowShelf, RbjType::HighShelf, RbjType::LowCut,
+                                        RbjType::HighCut, RbjType::Notch,    RbjType::BandPass};
 
 const char* typeName(RbjType t) {
     switch (t) {
@@ -61,6 +61,8 @@ const char* typeName(RbjType t) {
     case RbjType::HighShelf: return "HighShelf";
     case RbjType::LowCut: return "LowCut";
     case RbjType::HighCut: return "HighCut";
+    case RbjType::Notch: return "Notch";
+    case RbjType::BandPass: return "BandPass";
     }
     return "?";
 }
@@ -105,7 +107,8 @@ struct Proto {
 /// H = (s^2 + s A/Q + 1) / (s^2 + s/(A Q) + 1) for the peak, A (s^2 + s sqrt(A)/Q + A) / (A s^2 +
 /// s sqrt(A)/Q + 1) for the low shelf, A (A s^2 + s sqrt(A)/Q + 1) / (s^2 + s sqrt(A)/Q + A) for the
 /// high shelf, 1 / (s^2 + s/Q + 1) for the low pass (high cut), s^2 / (s^2 + s/Q + 1) for the high pass
-/// (low cut). Cuts ignore the gain.
+/// (low cut), (s^2 + 1) / (s^2 + s/Q + 1) for the notch and (s/Q) / (s^2 + s/Q + 1) for the band-pass
+/// with 0 dB at the centre. Cuts, notch and band-pass ignore the gain.
 Proto protoFor(RbjType t, double gainDb, double q) {
     const double A = std::pow(10.0, gainDb / 40.0);
     const double rA = std::sqrt(A);
@@ -115,6 +118,8 @@ Proto protoFor(RbjType t, double gainDb, double q) {
     case RbjType::HighShelf: return {{A * A, A * rA / q, A}, {1.0, rA / q, A}};
     case RbjType::LowCut: return {{1.0, 0.0, 0.0}, {1.0, 1.0 / q, 1.0}};
     case RbjType::HighCut: return {{0.0, 0.0, 1.0}, {1.0, 1.0 / q, 1.0}};
+    case RbjType::Notch: return {{1.0, 0.0, 1.0}, {1.0, 1.0 / q, 1.0}};
+    case RbjType::BandPass: return {{0.0, 1.0 / q, 0.0}, {1.0, 1.0 / q, 1.0}};
     }
     return {};
 }
@@ -523,6 +528,10 @@ TEST_CASE("analytic prototypes hit their closed-form anchors", "[p1-dsp-009][ref
                 CHECK(std::abs(at(RbjType::HighShelf, 0.4999 * fs) - A2) < 1e-3 * A2); // near Nyquist: full gain
                 CHECK(at(RbjType::HighCut, 0.4999 * fs) < 1e-6);
                 CHECK(std::abs(at(RbjType::LowCut, 0.4999 * fs) - 1.0) < 1e-6);
+                CHECK(at(RbjType::Notch, f0) < 1e-9);                          // zero at f0, 1 far away
+                CHECK(std::abs(at(RbjType::Notch, 1e-6) - 1.0) < 1e-6);
+                CHECK(std::abs(at(RbjType::BandPass, f0) - 1.0) < 1e-9);       // 0 dB at f0, nothing far away
+                CHECK(at(RbjType::BandPass, 1e-6) < 1e-6);
                 CHECK(poleRadius(band(RbjType::Peak, f0, g, q), fs) < 1.0);
                 CHECK(poleRadius(band(RbjType::HighShelf, f0, g, q), fs) < 1.0);
             }
@@ -1595,7 +1604,7 @@ TEST_CASE("StaticEq: process() and setBand() allocate nothing", "[p1-dsp-009][rt
         for (int blk = 0; blk < 4000; ++blk) {
             if (blk % 100 == 0) {
                 for (std::size_t i = 0; i < StaticEq::kMaxBands; ++i)
-                    eq.setBand(i, band(kTypes[(i + static_cast<std::size_t>(blk)) % 5], 200.0 + blk, 3.0 + static_cast<double>(i), 1.0 + static_cast<double>(i), i != 3));
+                    eq.setBand(i, band(kTypes[(i + static_cast<std::size_t>(blk)) % kTypes.size()], 200.0 + blk, 3.0 + static_cast<double>(i), 1.0 + static_cast<double>(i), i != 3));
                 eq.setBand(2, band(RbjType::Peak, kFltNaN, 0.0, 1.0)); // the clamp and keep paths too
             }
             std::copy(x.begin(), x.end(), in.begin()); // no allocation: both have 64 elements
@@ -1670,7 +1679,7 @@ TEST_CASE("StaticEq: one setting change during a loud signal stays finite and bo
         std::mt19937 rng(0xC0FFEEu);
         const auto uni = [&] { return static_cast<double>(rng() >> 8) / 16777216.0; };
         const auto draw = [&] {
-            return band(kTypes[rng() % 5], 10.0 * std::pow(0.49 * fs / 10.0, uni()), -36.0 + 72.0 * uni(),
+            return band(kTypes[rng() % kTypes.size()], 10.0 * std::pow(0.49 * fs / 10.0, uni()), -36.0 + 72.0 * uni(),
                         0.1 * std::pow(400.0, uni()));
         };
         double peak = 0.0;
@@ -1712,7 +1721,7 @@ TEST_CASE("StaticEq: after a storm of changes the block settles to the last sett
         bool finite = true;
         for (std::size_t k = 0; k < static_cast<std::size_t>(0.25 * fs) / 64; ++k) {
             for (std::size_t i = 0; i < StaticEq::kMaxBands; ++i)
-                eq.setBand(i, band(kTypes[rng() % 5], 10.0 * std::pow(0.49 * fs / 10.0, uni()), -36.0 + 72.0 * uni(),
+                eq.setBand(i, band(kTypes[rng() % kTypes.size()], 10.0 * std::pow(0.49 * fs / 10.0, uni()), -36.0 + 72.0 * uni(),
                                    0.1 * std::pow(400.0, uni()), uni() < 0.9));
             for (auto& v : x) v = static_cast<float>(2.0 * uni() - 1.0);
             eq.process(x.data(), x.size());
