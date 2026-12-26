@@ -17,13 +17,13 @@
         {
           "param": "shpB.outGain",
           "from": 2.07,
-          "to": 12,
+          "to": 11.07,
           "curve": 0
         },
         {
           "param": "lane3.depth",
           "from": -1,
-          "to": -0.5,
+          "to": -0.4,
           "curve": 0
         }
       ]

@@ -35,6 +35,7 @@
 #include "engine/ParamRegistry.h"
 #include "engine/PluginState.h"
 #include "engine/ReferenceRenderer.h"
+#include "engine/StereoSettings.h"
 #include "plugin/ParameterBinding.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
@@ -91,11 +92,24 @@ void prepare(KicksMachineProcessor& processor) {
     processor.prepareToPlay(kSampleRate, kBlock);
 }
 
+/// Whether the sound of a state has a side.
+bool isWide(const juce::MemoryBlock& state) {
+    km::engine::PluginState read;
+    if (!km::engine::loadState({static_cast<const char*>(state.getData()), state.getSize()}, read).ok)
+        throw std::runtime_error("the engine does not read a state of the headless render");
+    km::engine::ParamValues effective;
+    km::engine::applyMacros(read.preset.macros, read.preset.values, effective);
+    return km::engine::stereoSettings(effective).width > 1.0f;
+}
+
+juce::MemoryBlock stateOf(KicksMachineProcessor& p);
+
 /// total samples of one kick through a prepared processor, blocks of `block` samples, note at `noteAt`.
-/// Throws when the channels differ or a sample is not finite.
+/// The left channel. Throws when the channels differ without the width on, or a sample is not finite.
 Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock, int noteAt = 0, int velocity = 127,
                 int channel = 1) {
     Values out;
+    bool differ = false;
     juce::AudioBuffer<float> buffer(2, block);
     for (int at = 0; at < total; at += block) {
         juce::MidiBuffer midi;
@@ -108,10 +122,11 @@ Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock,
         for (int i = 0; i < block; ++i) {
             const float left = buffer.getSample(0, i);
             if (!std::isfinite(left)) throw std::runtime_error("a sample is not finite");
-            if (!juce::exactlyEqual(left, buffer.getSample(1, i))) throw std::runtime_error("the channels differ");
+            differ = differ || !juce::exactlyEqual(left, buffer.getSample(1, i));
             out.push_back(left);
         }
     }
+    if (differ && !isWide(stateOf(processor))) throw std::runtime_error("the channels differ");
     return out;
 }
 
@@ -1284,7 +1299,7 @@ template <typename Block> Values playNotes(double rate, const Block& block) {
 }
 
 /// The state in a plugin that never had an editor: setStateInformation(), prepareToPlay(), notes. With
-/// `editorFirst` a window opens and closes before that.
+/// `editorFirst` a window opens and closes before that. Left, then right, block by block; they differ only with the width on.
 Values throughPlugin(const juce::MemoryBlock& state, double rate, bool editorFirst, juce::AudioPlayHead* head = nullptr) {
     const auto processor = std::make_unique<KicksMachineProcessor>();
     processor->setPlayHead(head);
@@ -1293,18 +1308,22 @@ Values throughPlugin(const juce::MemoryBlock& state, double rate, bool editorFir
     processor->setRateAndBufferSizeDetails(rate, kBlock);
     processor->prepareToPlay(rate, kBlock);
     juce::AudioBuffer<float> buffer(2, kBlock);
+    bool differ = false;
     Values out = playNotes(rate, [&](Values& x, int offset, int note, int velocity) {
         juce::MidiBuffer midi;
         if (offset >= 0) midi.addEvent(juce::MidiMessage::noteOn(1, note, static_cast<juce::uint8>(velocity)), offset);
         processor->processBlock(buffer, midi);
+        for (int channel = 0; channel < 2; ++channel) {
+            const float* y = buffer.getReadPointer(channel);
+            if (!std::all_of(y, y + kBlock, [](float s) { return std::isfinite(s); }))
+                throw std::runtime_error("a sample of a headless render is not finite");
+            x.insert(x.end(), y, y + kBlock);
+        }
         const float* left = buffer.getReadPointer(0);
-        if (!std::all_of(left, left + kBlock, [](float s) { return std::isfinite(s); }))
-            throw std::runtime_error("a sample of a headless render is not finite");
-        if (!std::equal(left, left + kBlock, buffer.getReadPointer(1)))
-            throw std::runtime_error("the channels of a headless render differ");
-        x.insert(x.end(), left, left + kBlock);
+        differ = differ || !std::equal(left, left + kBlock, buffer.getReadPointer(1));
     });
     if (processor->getActiveEditor() != nullptr) throw std::runtime_error("a headless render has an editor");
+    if (differ != isWide(state)) throw std::runtime_error("the channels of a headless render differ without width, or do not with it");
     if (processor->engine().cacheHits() != 0) throw std::runtime_error("a note of the headless render is not live");
     return out;
 }
@@ -1321,8 +1340,9 @@ Values throughEngine(const juce::MemoryBlock& state, double rate) {
     for (const auto& p : km::engine::hostParams()) host.push_back(read.preset.values.at(p.index));
     return playNotes(rate, [&](Values& x, int offset, int note, int velocity) {
         const km::engine::MidiEvent event{offset, 0x90, static_cast<std::uint8_t>(note), static_cast<std::uint8_t>(velocity)};
-        x.resize(x.size() + static_cast<std::size_t>(kBlock));
-        engine->processBlock(x.data() + x.size() - kBlock, static_cast<std::size_t>(kBlock), host.data(),
+        x.resize(x.size() + 2 * static_cast<std::size_t>(kBlock));
+        float* left = x.data() + x.size() - 2 * kBlock;
+        engine->processBlock(km::engine::AudioOut(left, left + kBlock), static_cast<std::size_t>(kBlock), host.data(),
                              std::numeric_limits<double>::quiet_NaN(), &event, offset >= 0 ? 1u : 0u);
     });
 }
@@ -1547,6 +1567,11 @@ Expected expect(const Sound& sound) {
     for (std::size_t i = 0; i < render.size(); ++i) e.stored[i + (gain > 1.0f ? 0 : delay)] = render[i] * gain;
     if (gain > 1.0f) limiter.processSmoothingOnly(e.stored.data(), total);
     limiter.processVerificationOnly(e.stored.data(), total);
+    if (km::engine::stereoSettings(effective).width > 1.0f) { // the probe reads the left channel
+        const auto both = km::engine::widened(e.stored, effective, kSampleRate, limiter.verificationLatencySamples(),
+                                              static_cast<float>(std::pow(10.0, km::engine::KickEngine::kCeilingDb / 20.0)));
+        for (std::size_t i = 0; i < total; ++i) e.stored[i] = both[2 * i];
+    }
 
     const auto fresh = std::make_unique<KicksMachineProcessor>();
     FixedTempo head;

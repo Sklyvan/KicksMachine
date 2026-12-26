@@ -3420,6 +3420,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not only the weight:** in the last warm stage, where the gap arises, the soft fit differs from the other in two more ways. It also hears the attack, and it gets 40 percent of the steps (12000 against 30000), since each also plays the live notes. How much of the price each part has is not separated. A control with a weight of 0 would show it.
 - **Not shown:** that control, other weights, starts, kicks, and how the fits sound.
 - **Revert:** drop the option and `_soft` in `search.py`.
+- **Control not finished:** the same fits with weight 0, to see how much of the price is the DC term and how much the gate itself, were started on 26 December and stopped after two hours without a result. Dropped for now, so that share is unknown.
 
 ## D-622 Where the live DC of the fits comes from, and why a fixed bias does not remove it
 - **It arises in the live bus clipper.** Without the clipper the six fits of D-620 read at most 0.08 percent at the notes looked at (29 and the worst of each).
@@ -3487,20 +3488,6 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Live DC,** worst found by a search over 24 notes, all four knobs and 44.1 to 96 kHz: 8.48 times the limit for `zaag_02`, 8.00 for `zaag_03`. Cap 9.0 (D-600). The DC position tests of the project pass on the candidates (worst 7.62).
 - **To adopt it:** the pinned worst positions of the DC test need the new ones, and the control "a Length that stops the kick early is over it" needs the old mapping as a fixture of its own, because it looks for `rumble.ampDecay` in the shipped macro.
 
-## D-658 Uptempo 02 to 08 are bundled as accepted
-Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged.
-
-## D-659 The width is fitted to the accepted side, and it does not reach it
-- **Why it can not:** the accepted side was made outside the plugin with a second-order high-pass and no ceiling. The plugin's side falls 6 dB per octave below `widener.freq` and is turned down where a peak needs it.
-- **Fit:** `widener.freq`, `widener.width` and `widener.lowBypass` at the home note, live and reference, ceiling included. An error counts only where the side is above about -26 dB against the mid, and below 500 Hz too much side costs more than too little. Without that floor the fit gives up 8 to 16 kHz to repair a side at 1 kHz that nobody hears.
-- **Left over:** 02, 07 and 08 miss 5 to 8 dB in the top octave or two; the table is in the contract `uptempo-bundled.md`. All six wide kicks are more than 2 dB off somewhere from 1 to 16 kHz, so Joan hears them again.
-- **Not done:** a second-order slope in the widener (an engine change) and a lower `master.gain`. The gain that would hold the loss of side at 0.5 dB, live: 02 -0.9, 03 -1.2, 04 -0.7, 06 -1.2, 07 -3.0, 08 -0.4 dB.
-
-## D-660 Punch of five Uptempo presets has more targets than in Zaag
-- Crunch, Sub and Length are built as in Zaag 02 and 03. Length runs from 310 ms of hold (285 for 07 and 08) to the saved 420.
-- On 03 and 06 Punch is the output of the punch shaper, as in Zaag. On 02, 04, 05, 07 and 08 the punch layer lies so far under the rest that this alone changes the kick by 0.1 to 0.8 dB. There Punch also opens the punch lane and, on 04 and 07, takes back the cuts of the punch EQ. It is saved at 0 and only adds: 0.9 to 3.2 dB between its ends.
-- Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.
-
 ## D-627 Load plus restore: measured, nothing to fix (P5-PRF-001)
 - **Measured** (clang 18 Release, shared cloud VM, ten states, both orders, worst single run): cold 8 ms at 48 kHz and 11 ms at 192 kHz, warm 3 and 15. The limit is 200. More than half of a cold start is the first constructor (4 to 5 ms: parameters, preset catalogue), then prepareToPlay (2 to 5 ms), restore (under 1 ms), first block (0.3 ms). No engine or plugin code was changed for speed.
 - **Decision:** ctest `plugin_startup` judges every run in the real processor and repeats none. The note has to sound in the first block. A control puts the stored render into this path: up to 23 ms at 48 kHz and 92 at 192, by preset. The quicker of the two orders has to stay under 0.4 of the longest, so one stall of a hosted machine does not fail it. Planted once each: 40 ms in the constructor, in the restore and in prepareToPlay fail all 20 cases.
@@ -3522,3 +3509,17 @@ Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono 
 - **Price:** a fixed seed fuzzes the same values in every run. A failure can be repeated, but new values are no longer tried.
 - **Not shown:** Windows and macOS, until the first run there.
 - **Revert:** take the options out of both workflows and out of `ARGUMENTS` in `test_ci_pluginval_gui.py`.
+
+## D-658 Uptempo 02 to 08 are bundled as accepted
+Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged.
+
+## D-659 The width is fitted to the accepted side, and it does not reach it
+- **Why it can not:** the accepted side was made outside the plugin with a second-order high-pass and no ceiling. The plugin's side falls 6 dB per octave below `widener.freq` and is turned down where a peak needs it.
+- **Fit:** `widener.freq`, `widener.width` and `widener.lowBypass` at the home note, live and reference, ceiling included. An error counts only where the side is above about -26 dB against the mid, and below 500 Hz too much side costs more than too little. Without that floor the fit gives up 8 to 16 kHz to repair a side at 1 kHz that nobody hears.
+- **Left over:** 02, 07 and 08 miss 5 to 8 dB in the top octave or two; the table is in the contract `uptempo-bundled.md`. All six wide kicks are more than 2 dB off somewhere from 1 to 16 kHz, so Joan hears them again.
+- **Not done:** a second-order slope in the widener (an engine change) and a lower `master.gain`. The gain that would hold the loss of side at 0.5 dB, live: 02 -0.9, 03 -1.2, 04 -0.7, 06 -1.2, 07 -3.0, 08 -0.4 dB.
+
+## D-660 Punch of five Uptempo presets has more targets than in Zaag
+- Crunch, Sub and Length are built as in Zaag 02 and 03. Length runs from 310 ms of hold (285 for 07 and 08) to the saved 420.
+- On 03 and 06 Punch is the output of the punch shaper, as in Zaag. On 02, 04, 05, 07 and 08 the punch layer lies so far under the rest that this alone changes the kick by 0.1 to 0.8 dB. There Punch also opens the punch lane and, on 04 and 07, takes back the cuts of the punch EQ. It is saved at 0 and only adds: 0.9 to 3.2 dB between its ends.
+- Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.
