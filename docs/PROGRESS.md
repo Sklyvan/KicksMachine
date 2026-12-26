@@ -1,6 +1,9 @@
 # Progress
 
 ## Now
+- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed once, not evaluated; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
+  - Not ready to merge: exceptions to accepted tests wait for Joan (D-661, BLOCKERS), and their cases are red.
+  - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
 - **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 3, evaluated on Linux; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.
   - A set remembers its last notes (`"recent_notes"`, optional; older builds ignore it).
   - Notes that are played go first, and a moving knob starts nothing.

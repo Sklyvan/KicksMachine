@@ -567,16 +567,17 @@ TEST_CASE("width: the frequency is a parameter of schema 3, the others stay as t
 TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][width][engine][schema]") {
     for (const auto& b : bundledPresets()) {
         CAPTURE(std::string(b.id));
-        // A file of schema 2 is a kick without width: a wide preset takes part with its width off and the default edge.
+        // A file of schema 2 has no edge of its own. A preset saved with another one takes part with the default edge, and
+        // keeps its width: that parameter is older.
         Preset p;
         REQUIRE(loadPreset(b.json, p).ok);
-        const bool isWide = stereoSettings(p.values).width > 1.0f;
-        if (isWide) {
-            p = widthOff(p);
+        const float width = stereoSettings(p.values).width;
+        std::string file(b.json);
+        if (width > 1.0f) {
             put(p, "widener.freq", 4000.0f);
+            file = savePreset(p);
         }
-        const std::string mono = isWide ? savePreset(p) : std::string(b.json);
-        std::string old = mono;
+        std::string old = file;
         for (const auto& [now, then] : std::vector<std::pair<std::string, std::string>>{{"\"schema_version\": 3", "\"schema_version\": 2"},
                                                                                         {"    \"widener.freq\": 4000,\n", ""}}) {
             REQUIRE(old.find(now) != std::string::npos);
@@ -586,9 +587,10 @@ TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][widt
         const auto loaded = loadPreset(old, was);
         REQUIRE(loaded.ok);
         CHECK(loaded.warnings.empty());
-        REQUIRE(loadPreset(mono, is).ok);
+        REQUIRE(loadPreset(file, is).ok);
         CHECK(was.values == is.values);
-        CHECK(stereoSettings(was.values).width == 1.0f); // mono
+        CHECK(stereoSettings(was.values).width == width); // 1, mono, for all but the wide ones
+        CHECK((width > 1.0f) == (b.id.starts_with("uptempo_0") && b.id != "uptempo_01" && b.id != "uptempo_05"));
     }
 }
 

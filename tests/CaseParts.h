@@ -58,9 +58,14 @@ inline std::string thisCaseSuffix() {
     return name.substr(at + 2);
 }
 
-inline std::vector<std::string> registeredCases() {
+/// The names of the cases in this program. Without `slow`: a hidden or [slow] part would not cover anything in the fast suite.
+inline std::vector<std::string> registeredCases(bool slow = false) {
     std::vector<std::string> names;
-    for (const auto& test : Catch::getRegistryHub().getTestCaseRegistry().getAllTests()) names.push_back(test.getTestCaseInfo().name);
+    for (const auto& test : Catch::getRegistryHub().getTestCaseRegistry().getAllTests()) {
+        const auto& info = test.getTestCaseInfo();
+        if (!slow && (info.isHidden() || info.tagsAsString().find("[slow]") != std::string::npos)) continue;
+        names.push_back(info.name);
+    }
     return names;
 }
 
@@ -69,6 +74,11 @@ inline std::vector<std::string> registeredCases() {
 inline std::vector<std::string> partProblems(const std::vector<std::string>& cases, const std::string& group, std::size_t entries) {
     std::vector<std::string> problems;
     if (entries == 0) problems.push_back(group + ": nothing to split");
+    for (const auto& name : cases) {
+        std::string g;
+        Part part;
+        if (splitPartName(name, g, part) && g == group && part.index >= entries) problems.push_back(name + ": empty");
+    }
     for (std::size_t i = 0; i < entries; ++i) {
         std::size_t in = 0;
         for (const auto& name : cases) {

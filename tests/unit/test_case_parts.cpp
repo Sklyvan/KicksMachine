@@ -34,7 +34,8 @@ TEST_CASE("split cases: a preset in no part or in two parts is found", "[parts]"
     CHECK(partProblems({"a, part 1 of 3", "a, part 3 of 3"}, "a", 7) == Names{"a: entry 1 is in 0 parts", "a: entry 4 is in 0 parts"});
     CHECK(partProblems({"a, part 1 of 2", "a, part 2 of 2", "a, part 2 of 3"}, "a", 3) == Names{"a: entry 1 is in 2 parts"});
     CHECK(partProblems(whole, "c", 1) == Names{"c: entry 0 is in 0 parts"});
-    CHECK(partProblems(whole, "a", 0).size() == 1);
+    CHECK(partProblems(whole, "a", 0).size() == 4); // nothing to split, and three empty parts
+    CHECK(partProblems(whole, "a", 2) == Names{"a, part 3 of 3: empty"});
     CHECK(unguardedGroups(whole, {"a"}) == Names{"b"});
 
     CHECK(suffixProblems({"s, x", "s, y"}, "s", {"x", "y"}).empty());

@@ -3592,7 +3592,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Correction:** the first trial read `uptempo_01` as worse. That was a fault of the trial, which left the layer chains on the old filter. With it fixed the preset improves (12 to 16 kHz, live, 96 kHz: +2.8 to +0.1 dB at most).
 
 ## D-658 Uptempo 02 to 08 are bundled as accepted
-Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged.
+Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged. Six drafts hold attacks of 118 to 249 ms where 100 is the most; the loader takes them as 100, and that is what was heard and what the files hold. 02 to 06 are kicks for 200 BPM, 07 and 08 for 160, slower than the style's usual 190 to 260. No layer follows the tempo, so this changes no sound; it is the tempo of the tests and of the README.
 
 ## D-659 The width is fitted to the accepted side, and it does not reach it
 - **Why it can not:** the accepted side was made outside the plugin with a second-order high-pass and no ceiling. The plugin's side falls 6 dB per octave below `widener.freq` and is turned down where a peak needs it.
@@ -3613,6 +3613,8 @@ Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono 
 - **Tail on the note** (P5-PLG-002, 5 cents): 02 at note 33 reads 6.8, 05 at 29 5.1 to 5.8 and at 33 19.1, 06 at 36 9.9 cents. The sub alone is on the key; the saw slides in pitch for 0.9 to 1.2 s and turns the phase of the sum.
 - **A lane against the constant levels on its way** (D-585): 07 at note 24, 4.377 against 4.288 dB. The other 167 readings pass.
 - **Live against stored per note** (row 7): 1.9 to 6.0 dB, over the cap on every note, as with Zaag 02 and 03 (D-591). The figures are already in `kOwnLanes`, prepared and open like the rest.
+- **Attack of 04** (the rule of Zaag, notes 24 to 47): it keeps its attack from 27 up. On 24 to 26 the click thins out, the mids are up to 7.8 dB down. `kFitted` holds it to 27 to 47, the other six to the whole range.
+- **Aliasing and live cost** (no test has a limit, D-664): over BRIEF 9b by about as much as Zaag 02 and 03. `uptempo_04` aliases like `zaag_02`, the others less.
 
 ## D-662 Long tests over all presets run in parts
 Seven more kicks make 14 fast cases long: "judged as saved" takes 397 s in Debug instead of 63, eleven others 60 to 208 s.
@@ -3639,3 +3641,11 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Not a proof.** A short earlier search read 1.96 for 06 at 44.1 kHz where this one found 1.91. The other rates agree within a few percent.
 - **Slow cases:** every kick at 48 and 96 kHz, and 03 at 44.1, 06 and 07 at 88.2 kHz, where they read highest: 17 cases. The other rates, 44.1 kHz for six kicks and 88.2 for five, are covered by this search only, not by a test.
 - **OPEN, part of D-661:** no cap for the seven is set. They are held to the 0.9 percent of Zaag and are red.
+
+## D-664 The review of Uptempo 02 to 08, one round, and what it changed
+- **The probe compares both channels.** It played wide presets but read the left channel only, so a wrong right one would have passed. The stored, live, offline and reopened kicks are now compared on both sides.
+- **Aliasing and live cost are measured** and stand in `plugin/presets/README.md`. The aliasing script is a new one after the description of D-590: it gives Zaag 02 and 03 within 3 dB of the published figures, with the same worst notes live.
+- **The home note 28 of 07 and 08** is in the range of the sample rate cases.
+- **Split cases:** a row of `kOverAtRate` that matches no reading of a bundled preset fails again. The guard also fails on an empty part and does not count a hidden or slow one.
+- **The schema 2 case** keeps the width of a wide preset on. Only the edge is newer than schema 2.
+- The drafts stay until Joan has heard the presets in the plugin, as with Zaag.

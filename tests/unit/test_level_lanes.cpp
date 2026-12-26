@@ -1729,7 +1729,7 @@ TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_
 TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_08", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
 
 TEST_CASE("a preset with lanes of its own has slow cases over the macro positions", "[p4-eng-001][lanes][macros]") {
-    const auto cases = registeredCases();
+    const auto cases = registeredCases(true);
     for (const std::string& name : ownLanesNames())
         for (const char* rate : {"48 kHz", "96 kHz"}) {
             INFO(name << ", " << rate);
@@ -1745,7 +1745,13 @@ TEST_CASE("split cases: km_level_lanes_tests covers every preset once", "[parts]
     const std::vector<std::string> none;
     CHECK(partProblems(cases, rates, bundled) == none);
     CHECK(unguardedGroups(cases, {rates}) == none);
-    for (const OverAtRate& o : kOverAtRate) CHECK(findEntry(o.name) != nullptr); // an entry of no preset is in no part
+    for (const OverAtRate& o : kOverAtRate) { // a row that matches no reading of a bundled preset is in no part
+        const CorpusEntry* e = findEntry(o.name);
+        INFO(o.name << ", " << o.sr << " Hz, note " << o.note);
+        CHECK((e != nullptr && !e->fixture));
+        CHECK((o.note >= 24 && o.note <= 47));
+        CHECK((std::abs(o.sr - 44100.0) < 1.0 || std::abs(o.sr - 88200.0) < 1.0 || std::abs(o.sr - 96000.0) < 1.0));
+    }
     CHECK(suffixProblems(cases, "row 7: a bundled preset with lanes of its own is judged as saved", ownLanesNames()) == none);
     CHECK(suffixProblems(cases, "live DC under the macros stays under its cap at the corners", ownLanesNames()) == none);
 }

@@ -59,8 +59,8 @@ constexpr std::array<Use, 15> kUses{{{"euphoric_01", {29, 36}, 150.0}, {"raw_01"
                                     {"frenchcore_01", {29, 36}, 200.0}, {"uptempo_01", {38, 46}, 200.0},
                                      {"uptempo_02", {29, 36}, 200.0}, {"uptempo_03", {29, 36}, 200.0},
                                      {"uptempo_04", {29, 36}, 200.0}, {"uptempo_05", {29, 36}, 200.0},
-                                     {"uptempo_06", {29, 36}, 200.0}, {"uptempo_07", {29, 36}, 160.0},
-                                     {"uptempo_08", {29, 36}, 160.0}}};
+                                     {"uptempo_06", {29, 36}, 200.0}, {"uptempo_07", {28, 36}, 160.0},
+                                     {"uptempo_08", {28, 36}, 160.0}}};
 const Use* useOf(const std::string& name) {
     const auto it = std::find_if(kUses.begin(), kUses.end(), [&](const Use& u) { return u.prefix == name; });
     return it != kUses.end() ? &*it : nullptr;

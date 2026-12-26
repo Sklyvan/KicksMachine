@@ -28,3 +28,5 @@ The high figures at 1 kHz are where the side is still 20 dB or more under the mi
 The drafts are schema 2 and hold no width.
 
 The live DC is far over the rule for a shipped kick (P4-ENG-001, 0.1 percent of full scale). No cap changes without a decision by Joan. The stored render has no such offset.
+
+Attack: the rule of `zaag-bundled.md`, notes 24 to 47. `uptempo_04` holds it only from 27 up, which is open for Joan (D-661). Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.

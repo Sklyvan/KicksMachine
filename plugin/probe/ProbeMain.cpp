@@ -105,9 +105,9 @@ bool isWide(const juce::MemoryBlock& state) {
 juce::MemoryBlock stateOf(KicksMachineProcessor& p);
 
 /// total samples of one kick through a prepared processor, blocks of `block` samples, note at `noteAt`.
-/// The left channel. Throws when the channels differ without the width on, or a sample is not finite.
+/// The left channel, and the right one behind `right`. Throws when they differ without the width on, or a sample is not finite.
 Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock, int noteAt = 0, int velocity = 127,
-                int channel = 1) {
+                int channel = 1, Values* right = nullptr) {
     Values out;
     bool differ = false;
     juce::AudioBuffer<float> buffer(2, block);
@@ -120,23 +120,32 @@ Values playKick(KicksMachineProcessor& processor, int total, int block = kBlock,
             processor.processBlock(buffer, midi);
         }
         for (int i = 0; i < block; ++i) {
-            const float left = buffer.getSample(0, i);
-            if (!std::isfinite(left)) throw std::runtime_error("a sample is not finite");
-            differ = differ || !juce::exactlyEqual(left, buffer.getSample(1, i));
+            const float left = buffer.getSample(0, i), other = buffer.getSample(1, i);
+            if (!std::isfinite(left) || !std::isfinite(other)) throw std::runtime_error("a sample is not finite");
+            differ = differ || !juce::exactlyEqual(left, other);
             out.push_back(left);
+            if (right != nullptr) right->push_back(other);
         }
     }
     if (differ && !isWide(stateOf(processor))) throw std::runtime_error("the channels differ");
     return out;
 }
 
-/// playKick() from silence, again and again until the note comes from the render cache. A live kick and
+/// Both channels of playKick(): the left one, then the right one.
+Values playBoth(KicksMachineProcessor& processor, int total, int block = kBlock) {
+    Values right;
+    Values out = playKick(processor, total, block, 0, 127, 1, &right);
+    out.insert(out.end(), right.begin(), right.end());
+    return out;
+}
+
+/// playBoth() from silence, again and again until the note comes from the render cache. A live kick and
 /// its stored render differ by design, so only two of a kind can be compared.
 Values cachedKick(KicksMachineProcessor& processor, int total, int* liveNotes = nullptr) {
     for (int i = 0; i < 2000; ++i) {
         processor.reset();
         const auto hits = processor.engine().cacheHits();
-        Values kick = playKick(processor, total);
+        Values kick = playBoth(processor, total);
         if (processor.engine().cacheHits() > hits) {
             if (liveNotes != nullptr) *liveNotes = i;
             return kick;
@@ -610,7 +619,7 @@ void checkReopenedSets() {
     moved->hostParameter(static_cast<std::size_t>(idsOf(*moved).indexOf("punch.fine"))).setValueNotifyingHost(0.9f);
     const juce::MemoryBlock other = stateOf(*moved);
     prepareAt(*moved, kSampleRate);
-    const Values otherHit = playKick(*moved, kHit);
+    const Values otherHit = playBoth(*moved, kHit);
     if (peak(otherHit) <= 0.1f) throw std::runtime_error("the moved preset is silent");
     Values init;
     for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
@@ -621,9 +630,9 @@ void checkReopenedSets() {
             saving->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m))))
                 .setValueNotifyingHost(0.1f * static_cast<float>(m));
         prepareAt(*saving, 96000.0);
-        const Values at96 = playKick(*saving, kHit);
+        const Values at96 = playBoth(*saving, kHit);
         prepareAt(*saving, kSampleRate);
-        const Values hit = playKick(*saving, kHit); // live: prepareToPlay() empties the cache
+        const Values hit = playBoth(*saving, kHit); // live: prepareToPlay() empties the cache
         const Values stored = cachedKick(*saving, kHit);
         if (stored == hit || hit == otherHit) throw std::runtime_error("the live and the stored kick cannot be told apart: " + entry.id);
         if (entry.id == km::engine::kInitPresetId) init = hit;
@@ -650,25 +659,25 @@ void checkReopenedSets() {
         prepareAt(*opened, 44100.0);
         playKick(*opened, kBlock);
         prepareAt(*opened, 96000.0);
-        if (playKick(*opened, kHit) != at96) throw std::runtime_error("a reopened set sounds different at 96 kHz: " + entry.id);
+        if (playBoth(*opened, kHit) != at96) throw std::runtime_error("a reopened set sounds different at 96 kHz: " + entry.id);
         prepareAt(*opened, kSampleRate);
-        if (playKick(*opened, kHit) != hit) throw std::runtime_error("a reopened set sounds different: " + entry.id);
+        if (playBoth(*opened, kHit) != hit) throw std::runtime_error("a reopened set sounds different: " + entry.id);
         restore(*opened, state); // undo in a running session
         prepareAt(*opened, kSampleRate); // the kick before is longer than kHit
-        if (playKick(*opened, kHit) != hit) throw std::runtime_error("the same state again sounds different: " + entry.id);
+        if (playBoth(*opened, kHit) != hit) throw std::runtime_error("the same state again sounds different: " + entry.id);
         if (cachedKick(*opened, kHit) != stored) throw std::runtime_error("a reopened set stores another kick: " + entry.id);
         // Another state and back, with no prepareToPlay() that would empty the cache.
         restore(*opened, other);
         opened->reset();
         const auto hits = opened->engine().cacheHits();
-        if (playKick(*opened, kHit) != otherHit || opened->engine().cacheHits() != hits)
+        if (playBoth(*opened, kHit) != otherHit || opened->engine().cacheHits() != hits)
             throw std::runtime_error("a restored state plays a stored kick of the state before: " + entry.id);
         saving.reset(); // else the pool shares its render, and none is made anew
         restore(*opened, state);
         opened->reset();
         // BRIEF 9b: a restore empties the cache (D-613). The render made anew is the one from before.
         const auto hitsBefore = opened->engine().cacheHits();
-        if (playKick(*opened, kHit) != hit || opened->engine().cacheHits() != hitsBefore)
+        if (playBoth(*opened, kHit) != hit || opened->engine().cacheHits() != hitsBefore)
             throw std::runtime_error("a restore keeps a stored kick: " + entry.id);
         if (cachedKick(*opened, kHit) != stored) throw std::runtime_error("a state that returns gets another stored kick: " + entry.id);
         if (opened->getActiveEditor() != nullptr) throw std::runtime_error("a restore opens the editor");
@@ -1490,7 +1499,7 @@ int runEditor() {
 
     // One knob moved with the mouse, heard on the next hit.
     const Values firstHit = cachedKick(processor, kHit);
-    if (playKick(processor, kHit) != firstHit) throw std::runtime_error("two equal hits differ");
+    if (playBoth(processor, kHit) != firstHit) throw std::runtime_error("two equal hits differ");
     auto& knob = control<juce::Slider>(*editor, "macroKnob1");
     auto& parameter = processor.hostParameter(static_cast<std::size_t>(ids.indexOf("macro1")));
     const float valueBefore = parameter.getValue();
@@ -1549,8 +1558,9 @@ void setSound(KicksMachineProcessor& processor, const Sound& sound) {
 /// processor that has never played anything else.
 struct Expected {
     Sound sound;
-    Values live, stored;
+    Values live, stored; ///< the left channel, then the right one
     juce::MemoryBlock state; ///< as a host saves it
+    [[nodiscard]] int samples() const { return static_cast<int>(stored.size() / 2); }
 };
 
 Expected expect(const Sound& sound) {
@@ -1576,11 +1586,16 @@ Expected expect(const Sound& sound) {
     for (std::size_t i = 0; i < render.size(); ++i) e.stored[i + (gain > 1.0f ? 0 : delay)] = render[i] * gain;
     if (gain > 1.0f) limiter.processSmoothingOnly(e.stored.data(), total);
     limiter.processVerificationOnly(e.stored.data(), total);
-    if (km::engine::stereoSettings(effective).width > 1.0f) { // the probe reads the left channel
+    Values right = e.stored;
+    if (km::engine::stereoSettings(effective).width > 1.0f) {
         const auto both = km::engine::widened(e.stored, effective, kSampleRate, limiter.verificationLatencySamples(),
                                               static_cast<float>(std::pow(10.0, km::engine::KickEngine::kCeilingDb / 20.0)));
-        for (std::size_t i = 0; i < total; ++i) e.stored[i] = both[2 * i];
+        for (std::size_t i = 0; i < total; ++i) {
+            e.stored[i] = both[2 * i];
+            right[i] = both[2 * i + 1];
+        }
     }
+    e.stored.insert(e.stored.end(), right.begin(), right.end());
 
     const auto fresh = std::make_unique<KicksMachineProcessor>();
     FixedTempo head;
@@ -1588,7 +1603,7 @@ Expected expect(const Sound& sound) {
     prepare(*fresh);
     setSound(*fresh, sound);
     e.state = stateOf(*fresh);
-    e.live = playKick(*fresh, static_cast<int>(total));
+    e.live = playBoth(*fresh, static_cast<int>(total));
     fresh->setPlayHead(nullptr);
     if (!(peak(e.live) > 0.1f && peak(e.stored) > 0.1f) || e.live == e.stored)
         throw std::runtime_error("the live and the stored kick of " + sound.preset + " cannot be told apart");
@@ -1601,7 +1616,7 @@ bool checkNote(KicksMachineProcessor& processor, const Expected& e) {
     processor.reset();
     const auto& engine = processor.engine();
     const auto hits = engine.cacheHits(), misses = engine.cacheMisses();
-    const Values kick = playKick(processor, static_cast<int>(e.live.size()));
+    const Values kick = playBoth(processor, e.samples());
     const bool hit = engine.cacheHits() == hits + 1;
     if (!hit && engine.cacheMisses() != misses + 1) throw std::runtime_error("a note is neither a hit nor a miss");
     if (kick != (hit ? e.stored : e.live))
@@ -1640,7 +1655,7 @@ int runCache() {
         setSound(*processor, e.sound);
         const bool liveFirst = !checkNote(*processor, e);
         int liveNotes = 0;
-        const bool same = cachedKick(*processor, static_cast<int>(e.stored.size()), &liveNotes) == e.stored;
+        const bool same = cachedKick(*processor, e.samples(), &liveNotes) == e.stored;
         list.add(object({{"id", juce::String(e.sound.preset)}, {"liveFirst", liveFirst}, {"hitIsReference", same && checkNote(*processor, e)}}));
         processor->setPlayHead(nullptr);
     }
@@ -1665,7 +1680,7 @@ int runCache() {
         }
         for (const Expected& e : expected) {
             setSound(*processor, e.sound);
-            if (cachedKick(*processor, static_cast<int>(e.stored.size())) != e.stored)
+            if (cachedKick(*processor, e.samples()) != e.stored)
                 throw std::runtime_error("a stored kick is not the one of its state: " + e.sound.preset);
         }
         processor->setPlayHead(nullptr);
@@ -1701,7 +1716,7 @@ int runCache() {
             continue;
         }
         if (checkNote(*processor, e) != stored) throw std::runtime_error("prepare or release keeps a stored kick, or an editor loses it");
-        if (cachedKick(*processor, static_cast<int>(e.stored.size())) != e.stored)
+        if (cachedKick(*processor, e.samples()) != e.stored)
             throw std::runtime_error("no right stored kick after prepare, release or an editor");
         processor->setPlayHead(nullptr);
     }
@@ -1736,6 +1751,11 @@ int runOffline() {
         const std::size_t n = std::min(a.size(), b.size());
         return n > 0 && std::equal(a.begin(), a.begin() + static_cast<std::ptrdiff_t>(n), b.begin());
     };
+    // A block size that does not divide the length plays a little more than the expected samples.
+    const auto playsStored = [&](const Values& left, const Values& right, const Expected& e) {
+        const auto half = e.stored.begin() + e.samples();
+        return same(left, Values(e.stored.begin(), half)) && same(right, Values(half, e.stored.end()));
+    };
     const auto require = [](bool right, const std::string& what) {
         if (!right) throw std::runtime_error("offline: " + what);
     };
@@ -1743,17 +1763,18 @@ int runOffline() {
     for (const auto& entry : KicksMachineProcessor::catalogue().entries()) expected.push_back(expect({entry.id}));
     for (const Expected& e : expected) {
         const std::string& id = e.sound.preset;
-        const int total = static_cast<int>(e.stored.size());
+        const int total = e.samples();
         for (const int block : {kBlock, 37, 8192}) {
             const auto processor = fresh(e.sound, true);
+            Values right;
             const int latency = processor->getLatencySamples();
-            require(same(playKick(*processor, total, block), e.stored), "the first note is not the reference render: " + id);
+            require(playsStored(playKick(*processor, total, block, 0, 127, 1, &right), right, e), "the first note is not the reference render: " + id);
             require(processor->getLatencySamples() == latency && latency == fresh(e.sound, false)->getLatencySamples(),
                     "another latency than in real time: " + id);
         }
         // A host that says nothing gets the live kick, as without this feature, and asks for the render.
         const auto live = fresh(e.sound, false);
-        require(same(playKick(*live, total), e.live), "with the flag false the first note is not the live kick: " + id);
+        require(playBoth(*live, total) == e.live, "with the flag false the first note is not the live kick: " + id);
         require(live->engine().jobsPosted() == 1, "with the flag false no render is asked for: " + id);
 
         // Claimed on a live thread: the right kick, and the block takes as long as the render.
@@ -1765,7 +1786,9 @@ int runOffline() {
         claimed->processBlock(buffer, midi);
         const double ms = juce::Time::getMillisecondCounterHiRes() - start;
         for (int i = 0; i < kBlock; ++i)
-            require(juce::exactlyEqual(buffer.getSample(0, i), e.stored[static_cast<std::size_t>(i)]), "a wrong first block: " + id);
+            require(juce::exactlyEqual(buffer.getSample(0, i), e.stored[static_cast<std::size_t>(i)]) &&
+                        juce::exactlyEqual(buffer.getSample(1, i), e.stored[static_cast<std::size_t>(total + i)]),
+                    "a wrong first block: " + id);
         list.add(object({{"id", juce::String(id)}, {"firstBlockMs", ms}}));
         for (const auto* p : {live.get(), claimed.get()}) const_cast<KicksMachineProcessor*>(p)->setPlayHead(nullptr);
     }
@@ -1782,17 +1805,18 @@ int runOffline() {
         if (changes % 7 == 3) prepare(*processor);
         if (changes % 9 == 5) processor->reset();
         processor->setNonRealtime(true);
-        const int total = static_cast<int>(e.stored.size());
+        const int total = e.samples();
         processor->reset();
         // The first blocks offline, the rest in real time: the kick goes on.
         const int turn = random.nextBool() ? kBlock * (1 + random.nextInt(20)) : total;
-        Values kick = playKick(*processor, turn);
+        Values right;
+        Values kick = playKick(*processor, turn, kBlock, 0, 127, 1, &right);
         if (turn < total) {
             processor->setNonRealtime(false);
-            const Values rest = playKick(*processor, total - turn, kBlock, -1);
+            const Values rest = playKick(*processor, total - turn, kBlock, -1, 127, 1, &right);
             kick.insert(kick.end(), rest.begin(), rest.end());
         }
-        require(same(kick, e.stored), "after a change a note is not the reference render of its state: " + e.sound.preset);
+        require(playsStored(kick, right, e), "after a change a note is not the reference render of its state: " + e.sound.preset);
     }
     require(processor->engine().cacheMisses() == 0 && processor->engine().jobsPosted() == 0, "a note went to the queue");
     processor->setPlayHead(nullptr);

@@ -108,8 +108,9 @@ The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
 
 ## Uptempo 02 to 08: where to play them (D-658 to D-661)
 
-Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer
-and drive, and their live DC is far over the limit for a shipped kick. **Whether that is allowed is not decided yet.** Until it
+Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer,
+drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in all seven, and the phaser of 03
+(mix 0.001) and the flanger of 07 (0.004) do next to nothing. Their live DC is far over the limit for a shipped kick. **Whether that is allowed is not decided yet.** Until it
 is, their live DC tests are red.
 
 While a kick plays live, a part of it sits off zero. Once its stored render is ready it does not, and an export uses stored
@@ -131,6 +132,25 @@ Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
 - **`uptempo_07`: no range is clean.** It reads 4 to 7 percent from C1 to F#1 and most at D#2 (7.4) and F#2 (9.5). Leave those two out.
 - **For the final sound listen to the stored kick:** let it play once after a change, or export.
 - **Knobs raise it.** Worst found by a search with several knobs moved: 02 3.8, 03 2.4, 04 2.9, 05 2.0, 06 2.1, 07 12.0, 08 19.4 percent (D-663).
+
+**Aliasing and live cost** (D-664), measured like the figures of Zaag 02 and 03 above. Aliasing in dBFS, median and worst note.
+Live cost is the p99 of a sounding block against `zaag_01` in the same runs, because this cloud VM was 1.5 times slower than the
+one of the figures above (`zaag_01` 194 us instead of 129):
+
+| Preset | Aliasing, live | Aliasing, reference | Live cost, times `zaag_01` |
+|---|---|---|---|
+| `uptempo_02` | -68, -42 (B2) | -56, -35 (G1) | 1.84 |
+| `uptempo_03` | -48, -34 (C2) | -52, -43 (D#2) | 1.82 |
+| `uptempo_04` | -30, -26 (A#2) | -33, -29 (D1) | 1.77 |
+| `uptempo_05` | -63, -58 (F2) | -52, -33 (C2) | 1.79 |
+| `uptempo_06` | -68, -67 (F1) | -56, -53 (A1) | 1.79 |
+| `uptempo_07` | -49, -35 (A#2) | -53, -32 (F#1) | 1.43 |
+| `uptempo_08` | -67, -54 (F1) | -53, -50 (E2) | 1.40 |
+| `zaag_02`, same runs | -36, -24 (A2) | -37, -32 (E2) | 1.76 |
+| `zaag_03`, same runs | -48, -34 (D2) | -49, -41 (D#2) | 1.76 |
+
+So `uptempo_04` is the only one with a median like that of `zaag_02`. All seven are over the budget of BRIEF 9b while they play live, 02 to
+06 by about as much as Zaag 02 and 03.
 
 ## Stereo width (D-606 to D-610)
 `uptempo_02`, `03`, `04`, `06`, `07` and `08` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
