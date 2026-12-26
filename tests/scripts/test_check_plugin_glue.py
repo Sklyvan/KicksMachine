@@ -224,6 +224,7 @@ def test_other_engine_files_stay_out(tmp_path: Path, header: str) -> None:
 
 
 THREAD = "    km::engine::InstanceRenderThread renderThread_;\n"
+SHARE = "    km::engine::PooledExecutor renderThread_;\n"
 ENGINE = "    km::engine::KickEngine engine_{&renderThread_};\n"
 RELEASE = "    void releaseResources() override { engine_.release(); }\n"
 
@@ -245,6 +246,32 @@ def test_the_render_thread_outlives_the_engine(
     header = LOADER_HEADER.replace(
         '#include "engine/KickEngine.h"\n',
         '#include "engine/InstanceRenderThread.h"\n#include "engine/KickEngine.h"\n',
+    )
+    end = header.rindex("};")
+    header = header[:end] + members + header[end:]
+    found = glue.check(plant(tmp_path, header=header, source=LOADER_SOURCE))
+    assert bool(found) == (word is not None), found
+    assert word is None or any(word in violation for violation in found), found
+
+
+@pytest.mark.parametrize(
+    "members, word",
+    [
+        (RELEASE + SHARE + ENGINE, None),
+        (RELEASE + ENGINE + SHARE, "above"),  # destroyed before its engine
+        (RELEASE + ENGINE, "above"),
+        (RELEASE + SHARE, "above"),
+        (RELEASE + ENGINE + SHARE + ENGINE, "above"),
+        (SHARE + ENGINE, "release"),
+        ("    void releaseResources() override {}\n" + SHARE + ENGINE, "release"),
+    ],
+)
+def test_the_share_of_the_render_pool_outlives_the_engine(
+    tmp_path: Path, members: str, word: str | None
+) -> None:
+    header = LOADER_HEADER.replace(
+        '#include "engine/KickEngine.h"\n',
+        '#include "engine/RenderPool.h"\n#include "engine/KickEngine.h"\n',
     )
     end = header.rindex("};")
     header = header[:end] + members + header[end:]

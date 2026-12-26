@@ -9,6 +9,7 @@
 #include "engine/InstanceRenderThread.h"
 #include "engine/RenderCache.h"
 #include "engine/RenderHandoff.h"
+#include "engine/RenderPool.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
@@ -27,18 +29,25 @@ using namespace std::chrono_literals;
 
 namespace {
 
-/// The real worker thread; it only remembers whom it serves.
+/// Who renders: the thread of one instance, or a pool as the plugin has it (P4-CCH-008).
+enum class Worker { InstanceThread, Pool };
+
+/// The real worker; it only remembers whom it serves.
 class KnownClient final : public RenderExecutor {
 public:
+    explicit KnownClient(Worker which) {
+        if (which == Worker::Pool) worker_ = std::make_unique<PooledExecutor>();
+        else worker_ = std::make_unique<InstanceRenderThread>();
+    }
     bool start(RenderClient& c) noexcept override {
         client = &c;
-        return thread_.start(c);
+        return worker_->start(c);
     }
-    void stop(RenderClient& c) noexcept override { thread_.stop(c); }
+    void stop(RenderClient& c) noexcept override { worker_->stop(c); }
     RenderClient* client = nullptr;
 
 private:
-    InstanceRenderThread thread_;
+    std::unique_ptr<RenderExecutor> worker_;
 };
 
 /// Keys that are no note's.
@@ -72,9 +81,9 @@ struct Totals {
 };
 
 /// 3000 blocks of a host that changes something at every one of them.
-void play(const CorpusEntry& entry, int maxBlock, Totals& totals) {
+void play(const CorpusEntry& entry, int maxBlock, Totals& totals, Worker which = Worker::InstanceThread) {
     INFO(entry.name << " in blocks of " << maxBlock);
-    KnownClient worker;
+    KnownClient worker(which);
     EngineHost host(48000.0, maxBlock, &worker);
     REQUIRE(host.prepared);
     host.load(entry.preset);
@@ -132,13 +141,13 @@ void play(const CorpusEntry& entry, int maxBlock, Totals& totals) {
 }
 
 /// Every bundled preset and two heavy fixtures.
-void playAll(int maxBlock) {
+void playAll(int maxBlock, Worker which = Worker::InstanceThread) {
     Totals totals;
     int entries = 0;
     for (const CorpusEntry& entry : corpus()) {
         if (entry.fixture && entry.name != "effects_all_on" && entry.name != "heavy_drive_chain") continue;
         ++entries;
-        play(entry, maxBlock, totals);
+        play(entry, maxBlock, totals, which);
     }
     CHECK(entries >= 8); // six bundled presets and two fixtures
     INFO(totals.hits << " hits, " << totals.misses << " misses, " << totals.evicted << " evictions");
@@ -234,6 +243,12 @@ TEST_CASE("the host simulator keeps the real-time rules: blocks of 64", "[p4-ci-
 }
 TEST_CASE("the host simulator keeps the real-time rules: blocks of 128", "[p4-ci-001][engine][threads][realtime]") {
     playAll(128);
+}
+
+TEST_CASE("the host simulator keeps the real-time rules: on the render pool",
+          "[p4-ci-001][p4-cch-008][engine][threads][realtime]") {
+    playAll(64, Worker::Pool);
+    playAll(128, Worker::Pool);
 }
 
 TEST_CASE("the host simulator keeps the real-time rules: level lanes", "[p4-ci-001][p4-eng-003][engine][threads][realtime]") {

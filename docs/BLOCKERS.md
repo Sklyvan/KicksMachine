@@ -314,6 +314,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
   - Rows 8 and 9: met.
 - **What still fails, live DC with the bus clipper on (limit 1e-3 x max(1, peak)), the same at the three qualities:** `asym_diode_dc` 0.026 to 0.029; `effects_all_on` 3.0e-3 (F1) and 1.25e-2 (C2); `heavy_drive_chain` 7.3e-3 (C2); `reverb_fdn_long` 6.0e-3; a saw tail 8.5 to 71 x the limit, up to 62 x without a flanger (126 listed combinations); `retrig_hits_repitch` at 60 BPM 1.36 to 3.52 x. The phaser's own ringing no longer breaks the rule before the clipper (at most 0.67 x the limit), but it still shapes what the clipper turns into DC: at C2 `effects_all_on` reads 12.5 x the limit with the phaser on and 0.07 x with it off, at F1 3.0 x and 5.4 x.
 - **What would remove it:** a fix that keeps flat tops, for example a bias before the clipper (D-443), as its own feature; or the high-pass of contract step 3 with a trim above 3 dB (D-440).
+- **Tried 2026-12-25 and dropped (D-601):** the mean of the last cycle subtracted after the clipper, and the same mean as a bias in front of it. Figures and what is left to try: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - The rest of this entry is the history before the implementation.
 - **What fails:** the live-path DC check, formerly in "the live voice path keeps the invariants" (P1-ENG-008), now the flagged case below (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
   - `asym_diode_dc` 0.026 to 0.029;
@@ -389,9 +390,10 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **Closed 2026-12-23 (D-539):** the cache holds 18 MiB. Worst sum 63.8 MB: engine 59.4 (measured in its worst order of events), drawn editor 4.1, rest of the processor 0.3. Row 26 holds the engine under 59.5 MB. The margin is 0.2 MB, so a larger editor (P7) needs a new count. About 8 MB that JUCE keeps once per process after the first drawing are not counted. Measured on Linux only.
 
 ## OPEN The idle cost of the render thread on the reference machine (P4-CCH-003)
-- **What:** an idle instance wakes its render thread 100 times a second (`InstanceRenderThread::kIdleWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
+- **What:** an idle instance wakes its render thread 100 times a second (`IdleWait::kWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
 - **If it is over there:** wait longer the longer nothing was asked for (10 to 100 ms; on the VM 0.06 percent at 100 ms). The price is that much delay before the first render after a pause.
-- **Close when:** it is measured there. One thread for all instances is P4-CCH-008.
+- **Since P4-CCH-008** one thread polls for all instances (`IdleWait::kWaitMs`), so twenty idle instances cost what one did. Windows CI read 0.0513 percent for twenty, 0.0434 for one and 0.0375 for a bare sleeper (D-615).
+- **Close when:** it is measured there.
 
 ## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
 - **What:** `KickEngine::reset()`, `release()` and `prepare()` silence a kick at once, without a fade. The cut itself is a step, and the true-peak meter sees it ring: 5 of 40 random sessions with cuts were over -0.1 dBTP, 150 sessions without cuts were not. No sample is over: the largest is -0.256 dBFS in all five.

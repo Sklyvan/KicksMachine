@@ -3299,6 +3299,30 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **After a change of a macro range the search has to be repeated.** The tests check a sample: with the first ranges of A two of the three slow cases tried still passed.
 - **Test:** a cap of 9.0 times. Fast: the corners at 48 kHz on every third note, and a control: the first ranges go over the cap. Slow, per preset at 44.1, 48, 88.2 and 96 kHz: corners and 24 positions in between on every note, Length in 40 steps on five notes, and the worst position found.
 
+## D-601 The live DC stays: two ways to take it out were tried and dropped (P4-ENG-001)
+- **Tried as prototypes, not committed:** subtracting the mean of the last cycle after the bus clipper, and feeding that mean back as a bias in front of it. Figures: `docs/drafts/P4-ENG-001_live_dc_study.md`.
+- **The first** takes `raw_01_draft1` from 16 to 0.08 percent, but goes over the bus ceiling and changes kicks that have no offset. **The second** keeps the ceiling, but changes `raw_01` in 62 to 116 of 150 renders and gives it 2.9 to 6.7 percent of DC where it had 0.025.
+- **Decision:** the condition set before the second try (the six older bundled presets and the plain kick bit-identical) failed, so the topic is parked. D-453 and D-586 stay in force. No test, limit or engine code changed.
+- **Zaag 02 and 03 keep four macros:** with the first method 12 to 18 percent of the sampled positions of the old seven are still over 0.1 percent.
+
+## D-602 One render pool per module, owned by the instances (P4-CCH-008)
+- **Decision:** `max(1, cores / 4)` threads for all instances, as BRIEF 9b says. Each instance holds a share of the pool; the last one to go joins the threads, before the host unloads the module. No static object owns it, so no thread is joined under the loader lock.
+- **One idle thread polls for all.** The audio thread still wakes nobody.
+- **`InstanceRenderThread` stays** in the tree: existing tests run on it, and it is the way back.
+
+## D-603 A render does not belong to the instance that asked (P4-CCH-008)
+- The thread copies the job and brings its own renderer. So `stop()` does not wait for a render under way, and the 23 MB of a renderer at 192 kHz are needed per busy thread, not per instance. An idle thread gives them back after 30 s.
+- Instances are served in turn, with one render each at a time.
+
+## D-604 Instances share samples, not cache entries (P4-CCH-008)
+- A `CachedRender` stays private: key, pins and list link are written by one audio thread. Only its samples may be shared, by an atomic count that is touched where entries are made and destroyed, never on the audio thread.
+- The cap of an instance counts them in full. What one instance may keep does not depend on the others.
+
+## D-605 Pre-warm: played notes first, then the octave 24 to 35 (P4-CCH-010)
+- Up to 12 notes after a restore, a preset load, `prepare()` and when changed values have rested for 200 ms. A moved knob ends it. Approved by the lead session (2026-12-25).
+- **Why on a preset load too:** the first hit after it is what the user hears most, and twelve kicks cost about 0.4 s of one low-priority core.
+- **Not covered:** `uptempo_01` is meant for D2 to A#2, which only its description says.
+
 ## D-606 Stereo width is a stage after the cache, with one new parameter (schema v3)
 - **Decision:** the render stays mono. `StereoWidth` in `KickEngine` makes a side signal from the sum of the players, for live and stored kicks alike. Contract `stereo-width.md`; the lead session confirmed the choices under D-606 to D-608 on 25 December.
 - **How:** side = gain x low bypass (first-order high-pass (five allpasses (mid))), left = mid + side, right = mid - side. So the mono sum is the kick of before.
@@ -3336,6 +3360,24 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Tests that judge a clock run alone** (`RUN_SERIAL`): all with `[timing]` and `[perf]` as before, 17 more by name in `tests/CMakeLists.txt`, and `plugin_probe`. Tests that only give up after a long wait run beside others. `tests/scripts/test_serial_tests.py` fails for a renamed case and for a new one that reads a clock and is not in the list.
 - **Files:** no two tests of a build write the same file. The names in the temp folder hold a process id, a random number or a text only one test uses.
 - **`scripts/check_ctest_complete.py`** compares `ctest -N` with the results of the run by name and count. A test that is missing or never started fails the job.
+
+## D-612 The guard test takes the sample address before the guard is armed (P4-CCH-008)
+- **What:** in "drain does not touch an entry after pushing it to the deferred-free queue" the control step writes through an address taken before the pages are locked. Before, it called `samples()` under the guard.
+- **Why:** samples can be shared now, so `samples()` reads a pointer in the header. The control saw that read before its write and failed. `drain` itself touches nothing, as before.
+- **Not weaker:** no check, count or tolerance changed. Four planted faults (`drain` reads or writes the header or a sample after the push) each make the test fail.
+- Allowed by the lead session (2026-12-26) under the condition that the evaluator judges it.
+
+## D-614 The state may hold the recent notes (P4-CCH-010)
+- Optional field `"recent_notes"`, `state_version` stays 2: readers ignore keys they do not know. Approved by the lead session (2026-12-25). It is added around `SessionController::save()`, so playing a note is not an edit.
+
+## D-615 On a shared runner the pool's own idle cost gates, not the runner's (P4-CCH-008, row 12)
+- **What happened:** Windows CI on e3fb27e read 0.0513 percent for the pool against 0.05, after five attempts. A thread that only sleeps cost 0.0375 there. So three quarters of the budget were the runner's price for waking up.
+- **Decision:** with `KM_BENCH_REPORT_ONLY=1` (D-140, D-509) the whole share is reported. Where the bare sleeper is under the budget, what the pool adds to it gates, at 0.025 percent. Without the variable the 0.05 percent gate as before. Where the sleeper alone is over the budget nothing changes in either mode.
+- **Why 0.025:** 0.05 percent leaves 5 us for each of 100 polls a second. Half of that is for the pool, half for the wake-up. The failed run read 0.014. The condition variable that D-420 replaced added 0.026 to 0.040 there and would fail.
+- **New in both modes:** at most 110 polls a second, from the 10 ms of the contract and not from the constant in the code. The counts (one thread polls, twenty instances cost the polls of one) gate everywhere, as before.
+- **Planted faults, in both modes:** every thread polls, and a wait of 1 ms. Both fail. On Windows a timeout ends at a tick of the clock, so a shorter wait would not poll more often there unless the host made the tick faster; the Linux job shows that fault.
+- **The pool was not made cheaper.** A longer wait after a pause (0.01 to 0.02 percent with 50 ms, D-459) would let the first note wait up to 65.6 ms for its render on Windows. The contract says 10 ms.
+- **Still open:** the reading on the reference machine (BLOCKERS).
 
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
