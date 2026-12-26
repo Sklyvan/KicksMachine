@@ -48,6 +48,7 @@ BENCHMARKS: dict[str, tuple[str, ...]] = {
     "RingModulator.h": ("BM_RingModulator",),
     "Shapers.h": ("BM_AdaaTanhBlock",),
     "StaticEq.h": ("BM_StaticEq",),
+    "StereoWidth.h": ("BM_StereoWidth",),
     "TruePeak.h": ("BM_TruePeakLimiter", "BM_TruePeakMeter"),
     "Waveshapers.h": ("BM_P3Shaper",),
     "WavetableOscillator.h": ("BM_WavetableOsc",),

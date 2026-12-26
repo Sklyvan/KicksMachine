@@ -5,6 +5,7 @@
 #include "engine/HostParams.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
+#include "engine/StereoSettings.h"
 #include "engine/TempoTime.h"
 #include "engine/Velocity.h"
 
@@ -17,6 +18,11 @@ namespace km::engine {
 
 namespace {
 float dbToGain(float db) noexcept KM_REALTIME { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
+
+void silent(const AudioOut& out, std::size_t n) noexcept KM_REALTIME {
+    std::fill_n(out.left, n, 0.0f);
+    if (out.right != nullptr) std::fill_n(out.right, n, 0.0f);
+}
 } // namespace
 
 KickEngine::KickEngine(RenderExecutor* executor) : renders_(executor) {
@@ -48,6 +54,7 @@ bool KickEngine::prepare(double sampleRate, int maxBlock, dsp::RenderQuality mod
     verification_.setCeilingDb(kCeilingDb);
     verification_.prepare(sampleRate, block); // caps its own chunk, so a huge maxBlock costs no memory
     latency_ = verification_.latencySamples();
+    width_.prepare(sampleRate, verification_.verificationLatencySamples(), dbToGain(static_cast<float>(kCeilingDb)));
     entryDelay_ = static_cast<std::size_t>(verification_.smoothingLatencySamples());
     for (auto& player : players_) {
         player.smoothing.setCeilingDb(kCeilingDb);
@@ -76,6 +83,8 @@ void KickEngine::reset() noexcept KM_REALTIME {
 
 void KickEngine::silence() noexcept KM_REALTIME {
     resetDue_.store(false, std::memory_order_seq_cst); // before the work: a reset() from here on counts again
+    width_.reset();
+    widthDue_ = WidthDue::Nothing;
     setState(State::Idle);
     if (!prepared_) return;
     voice_.reset();
@@ -333,6 +342,7 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
         verification_.reset();
         endedReductionDb_ = 0.0;
     }
+    const bool fromSilence = state_ == State::Idle && width_.isSilent();
     // The fade of this note, as the voice quantises it, D-235: 2 to 5 ms, at least one sample.
     const double ms = std::clamp<double>(stepValue(pid::kDeclickMs), 2.0, 5.0);
     const auto declick = static_cast<std::size_t>(std::max(1L, std::lround(0.001 * ms * sampleRate_)));
@@ -344,6 +354,12 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
         // A kick that has ended is not faded out: it leaves the mix when its smoothing stage is empty,
         // which is not after the new note's entry, so the new note starts at full weight.
         if (s.phase != PlayerState::Phase::Free && s.drain == 0 && !sourceSounding(p)) s.drain = entryDelay_;
+    }
+    if (stereo_) {
+        // The stage is linear, so a kick that still sounds and this one need no side of their own.
+        if (widthDue_ == WidthDue::Nothing) widthDue_ = fromSilence ? WidthDue::Begin : WidthDue::Schedule;
+        widthNext_ = stereoSettings(effective_);
+        widthFade_ = declick;
     }
     const std::size_t p = choosePlayer();
     if (playerStates_[p].phase != PlayerState::Phase::Free) takePlayer(p);
@@ -420,7 +436,7 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTI
     return n;
 }
 
-void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
+std::size_t KickEngine::renderSum(float* out, std::size_t n) noexcept KM_REALTIME {
     std::size_t pos = 0;
     while (pos < n && state_ != State::Idle) {
         // Up to the next sample on which anything changes: a note enters, a fade or a drain ends, the
@@ -452,28 +468,49 @@ void KickEngine::render(float* out, std::size_t n) noexcept KM_REALTIME {
         }
         pos += take;
     }
-    // The stage gives the same samples for any partition, so it runs once over what sounded.
-    if (pos > 0) verification_.processVerificationOnly(out, pos);
-    std::fill(out + pos, out + n, 0.0f);
+    return pos;
 }
 
-void KickEngine::processBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+void KickEngine::render(AudioOut out, std::size_t n) noexcept KM_REALTIME {
+    if (n == 0) return;
+    if (widthDue_ == WidthDue::Begin) width_.begin(widthNext_);
+    if (widthDue_ == WidthDue::Schedule) width_.schedule(widthNext_, entryDelay_, widthFade_);
+    widthDue_ = WidthDue::Nothing;
+    const std::size_t sounded = renderSum(out.left, n);
+    std::fill(out.left + sounded, out.left + n, 0.0f);
+    // Both stages give the same samples for any partition: without a side, one run over what sounded.
+    if (out.right == nullptr || width_.isOff()) {
+        if (sounded > 0) verification_.processVerificationOnly(out.left, sounded);
+        if (out.right != nullptr) std::copy_n(out.left, n, out.right);
+        return;
+    }
+    for (std::size_t pos = 0; pos < n; pos += kChunk) {
+        const std::size_t k = std::min(n - pos, kChunk);
+        float* const mid = out.left + pos;
+        std::copy_n(mid, k, early_.begin());
+        if (pos < sounded) verification_.processVerificationOnly(mid, std::min(k, sounded - pos));
+        width_.process(early_.data(), mid, mid, out.right + pos, k);
+    }
+}
+
+void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                               const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     KM_AUDIO_SCOPE;
+    if (out.right == out.left) out.right = nullptr; // one buffer is one channel
     if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
-        std::fill_n(mono, numSamples, 0.0f);
+        silent(out, numSamples);
         return;
     }
     if (resetDue_.load(std::memory_order_seq_cst)) { // the reset() that met the last block
         silence();
         if (prepared_) verification_.reset();
     }
-    if (prepared_) playBlock(mono, numSamples, hostValues, bpm, events, numEvents);
-    else std::fill_n(mono, numSamples, 0.0f);
+    if (prepared_) playBlock(out, numSamples, hostValues, bpm, events, numEvents);
+    else silent(out, numSamples);
     gate_.leave();
 }
 
-void KickEngine::playBlock(float* mono, std::size_t numSamples, const float* hostValues, double bpm,
+void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                            const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
     // Before the notes: nothing may be inserted, so nothing evicted, while a note looks for its render.
     if (renders_.serving()) renders_.beginBlock();
@@ -481,16 +518,23 @@ void KickEngine::playBlock(float* mono, std::size_t numSamples, const float* hos
     const dsp::ScopedNoDenormals noDenormals;
     if (bpm == bpm) bpm_ = clampBpm(bpm); // NaN keeps the last tempo
 
+    stereo_ = out.right != nullptr;
+    if (!stereo_) { // the host took a channel away; the next note sets the width again
+        widthDue_ = WidthDue::Nothing;
+        if (!width_.isOff()) width_.reset();
+    }
+
     const std::size_t count = collectNotes(events, numEvents, numSamples);
     std::size_t pos = 0;
     for (std::size_t i = 0; i < count; ++i) {
-        render(mono + pos, notes_[i].offset - pos);
+        render(out.from(pos), notes_[i].offset - pos);
         pos = notes_[i].offset;
         // Of notes on one sample only the last is heard: the voice drops a kick that never sounded.
         if (i + 1 < count && notes_[i + 1].offset == pos) continue;
         startNote(notes_[i]);
     }
-    render(mono + pos, numSamples - pos);
+    render(out.from(pos), numSamples - pos);
+    idle_.store(state_ == State::Idle && width_.isSilent(), std::memory_order_relaxed);
 }
 
 } // namespace km::engine

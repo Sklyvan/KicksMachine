@@ -106,7 +106,7 @@ std::string goldenFile(const char* name) { return readFile(std::string(KM_GOLDEN
 
 /// Every frozen snapshot this build must stay compatible with.
 std::vector<std::string> frozenSnapshots() {
-    return {goldenFile("param_schema_v1.json"), goldenFile("param_schema_v2.json")};
+    return {goldenFile("param_schema_v1.json"), goldenFile("param_schema_v2.json"), goldenFile("param_schema_v3.json")};
 }
 
 std::vector<std::string> allViolations(const ParamRegistry& reg) {
@@ -137,7 +137,11 @@ TEST_CASE("current registry passes every frozen snapshot and the v1 attribute pi
     json::Value v2;
     REQUIRE(json::parse(goldenFile("param_schema_v2.json"), v2).ok);
     CHECK(static_cast<int>(v2.get("schema_version")->asNumber()) == 2);
-    CHECK(kParamSchemaVersion == 2);
+    json::Value v3;
+    REQUIRE(json::parse(goldenFile("param_schema_v3.json"), v3).ok);
+    CHECK(static_cast<int>(v3.get("schema_version")->asNumber()) == 3);
+    CHECK(schemaSnapshotJson(ParamRegistry::instance()) == goldenFile("param_schema_v3.json")); // while 3 is current
+    CHECK(kParamSchemaVersion == 3);
 }
 
 TEST_CASE("the freeze pins scale, since and the step of automatable parameters", "[params][schema]") {

@@ -58,6 +58,10 @@ private:
     std::size_t chunk_ = 0;
 };
 
+/// The same three phases in float, for a detector that only steers a gain: out[i] is the value at
+/// lin[i + 10] plus phase / 4 (phase 1 to 3), from lin[i + 1 .. i + 20]. Every path gives the same bits.
+void steeringPhase(const float* lin, std::size_t n, int phase, float* out, simd::Path resolved) noexcept KM_REALTIME;
+
 } // namespace truepeak
 
 class TruePeakMeter {

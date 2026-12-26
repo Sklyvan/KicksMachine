@@ -120,6 +120,12 @@ struct BaselineTag {};
 
 namespace truepeak {
 
+void steeringPhase(const float* lin, std::size_t n, int phase, float* out, simd::Path resolved) noexcept KM_REALTIME {
+    const float* taps = kTaps1[static_cast<std::size_t>(phase)];
+    if (resolved == simd::Path::Avx2) detail::phaseAvx2(lin, n, taps, out);
+    else kimpl::phase<BaselineTag>(lin, n, taps, out);
+}
+
 void PhaseDetector::prepare(std::size_t maxChunk) {
     chunk_ = std::clamp<std::size_t>(maxChunk, 1, 512);
     lin_.assign(kHistory + chunk_, 0.0);

@@ -32,6 +32,7 @@ add_library(km_dsp STATIC
     # P1-DSP-020 (D-252): true-peak limiter and loudness meter and normaliser (STUB until implemented).
     TruePeak.cpp
     Loudness.cpp
+    StereoWidth.cpp
 )
 add_library(km::dsp ALIAS km_dsp)
 target_include_directories(km_dsp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
