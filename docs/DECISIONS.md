@@ -3427,6 +3427,12 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Measured (Linux):** 59.488 MB. A miss copies 8 KB less.
 - **To know:** only 12 KB are left under that limit. Run the case without `-s`: Catch's own output counts as heap then.
 
+## D-653 The `prepare()` case of the pre-warm stays as it is (P4-CCH-010)
+- **What was tried:** a new form of "pre-warm does not block prepareToPlay" that repeats a slow call before it fails. Not merged.
+- **Evaluator (Linux VM):** it finds less. A pool lock held for 5 to 20 ms at the end of a render passed 5 of 5 runs, though `prepare()` then waits up to 42 ms, and a rare wait of just under 50 ms passes too. Its gain: no failure without a fault in 40 runs, where today's case failed in 17.
+- **Decision (lead session):** no change.
+- **Proposal, not built:** on Linux read the voluntary context switches of the calling thread (`getrusage`, `RUSAGE_THREAD`) around each call. One of 5 ms or more that waited, or used 5 ms of CPU, fails at once; only one that was pushed off its core is tried again. Row 16 of `P4-CCH-008.md` says every one of 41 calls, so this needs an amendment and Joan's decision.
+
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.
 - **Stages:** levels and lanes (spread 0.05 of the range), then drives, equalisers and effects (0.05), then everything (0.03), with 60000 renders in all. No race. `--preset-only` leaves the cold constructions out.
