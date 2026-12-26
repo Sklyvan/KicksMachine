@@ -144,4 +144,5 @@ notes 24 to 47:
 | `uptempo_01` | -58 | under -90 | -34 | -84 | -23 | -34 |
 
 Note 33 alone is often much better: these are single notes. What mostly helps is `master.gain`: 6 dB less brings a wide
-kick to -49 dB or better and a narrow one under -90 dB. At width 2 with `widener.freq` at 500 Hz it may not help at all.
+kick to -49 dB or better and a narrow one under -90 dB. **At width 2 with
+`widener.freq` at 500 Hz it does not help reliably:** `zaag_01` gets worse, from -22 to -19 dB. Take less width there.
