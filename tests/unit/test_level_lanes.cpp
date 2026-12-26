@@ -1616,7 +1616,7 @@ void checkMacroDc(const CorpusEntry& e, double sr, const Knobs& k, const std::ve
     for (const int note : notes) {
         const double r = macroDc(e.preset, k, note, sr);
         INFO(e.name << " at " << sr << " Hz, note " << note << ", knobs " << k[0] << " " << k[1] << " " << k[2] << " " << k[3] << ": " << r << " times the limit");
-        CHECK(r <= kMacroDcCap); // false for NaN
+        CHECK(r <= allowedMacroDc(e, kMacroDcCap)); // false for NaN
         if (r > worst.value) worst = {r, note, k};
     }
 }
@@ -1648,7 +1648,7 @@ struct MacroDcPin {
     int note;
     Knobs at;
 };
-constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
+constexpr std::array<MacroDcPin, 25> kMacroDcPins{{
     {"zaag_03", 48000.0, 38, {0.424f, 1.000f, 0.000f, 0.174f}}, // 6.81
     {"zaag_02", 48000.0, 37, {0.530f, 1.000f, 0.347f, 0.270f}}, // 7.60
     {"zaag_03", 44100.0, 38, {0.180f, 1.000f, 0.000f, 0.067f}}, // 6.46
@@ -1657,6 +1657,24 @@ constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
     {"zaag_02", 96000.0, 45, {0.954f, 1.000f, 1.000f, 0.053f}}, // 7.80
     {"zaag_03", 88200.0, 38, {0.190f, 1.000f, 0.000f, 0.069f}}, // 7.14
     {"zaag_02", 88200.0, 45, {0.907f, 1.000f, 1.000f, 0.560f}}, // 7.61
+    // Uptempo 02 to 08 at 48 and 96 kHz and at the rate that reads highest (D-663)
+    {"uptempo_02", 48000.0, 46, {0.675f, 1.000f, 0.199f, 0.006f}}, // 36.2
+    {"uptempo_02", 96000.0, 46, {0.334f, 1.000f, 0.246f, 0.006f}}, // 37.8
+    {"uptempo_03", 44100.0, 43, {0.897f, 1.000f, 0.000f, 1.000f}}, // 23.8
+    {"uptempo_03", 48000.0, 43, {1.000f, 1.000f, 0.000f, 1.000f}}, // 22.9
+    {"uptempo_03", 96000.0, 24, {0.758f, 1.000f, 0.136f, 0.000f}}, // 21.9
+    {"uptempo_04", 48000.0, 25, {0.016f, 1.000f, 0.000f, 0.995f}}, // 27.7
+    {"uptempo_04", 96000.0, 25, {0.046f, 1.000f, 0.000f, 0.173f}}, // 28.8
+    {"uptempo_05", 48000.0, 31, {0.988f, 0.984f, 1.000f, 0.038f}}, // 19.4
+    {"uptempo_05", 96000.0, 31, {0.429f, 1.000f, 0.911f, 0.909f}}, // 20.1
+    {"uptempo_06", 48000.0, 39, {0.214f, 1.000f, 0.087f, 0.207f}}, // 21.3
+    {"uptempo_06", 88200.0, 39, {1.000f, 1.000f, 0.172f, 1.000f}}, // 21.4
+    {"uptempo_06", 96000.0, 39, {0.000f, 1.000f, 0.171f, 0.205f}}, // 21.4
+    {"uptempo_07", 48000.0, 42, {0.538f, 1.000f, 0.937f, 0.469f}}, // 118.5
+    {"uptempo_07", 88200.0, 42, {0.060f, 1.000f, 0.930f, 0.960f}}, // 119.9
+    {"uptempo_07", 96000.0, 42, {0.004f, 1.000f, 0.931f, 0.351f}}, // 119.8
+    {"uptempo_08", 48000.0, 40, {0.000f, 0.977f, 1.000f, 0.989f}}, // 190.9
+    {"uptempo_08", 96000.0, 40, {0.011f, 0.904f, 1.000f, 0.992f}}, // 193.9
 }};
 
 /// One preset, one rate: the corners and 24 fixed positions in between on every note, then Length in 40 steps on the notes
@@ -1766,6 +1784,23 @@ TEST_CASE("live DC over the macro positions, zaag_03, 44.1 kHz", "[p4-eng-001][l
 TEST_CASE("live DC over the macro positions, zaag_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 48000.0); }
 TEST_CASE("live DC over the macro positions, zaag_03, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 88200.0); }
 TEST_CASE("live DC over the macro positions, zaag_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_02, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_02", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_02, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_02", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_03, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 44100.0); }
+TEST_CASE("live DC over the macro positions, uptempo_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_04, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_04, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_05, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_05, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_06, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_06, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 88200.0); }
+TEST_CASE("live DC over the macro positions, uptempo_06, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_07, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_07", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_07, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_07", 88200.0); }
+TEST_CASE("live DC over the macro positions, uptempo_07, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_07", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_08, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_08", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_08, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_08", 96000.0); }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {
     // The kick before its bus clipper, through a tanh outside the engine: the same DC, from a signal that has less than

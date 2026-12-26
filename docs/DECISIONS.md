@@ -3622,3 +3622,20 @@ Seven more kicks make 14 fast cases long: "judged as saved" takes 397 s in Debug
 - **Finite and bounded** reuses one voice over its entries to show a state left behind. It now does so over half the entries at a time, the slow case at 44.1 and 96 kHz still over all.
 - **The count of two in the corner case** ("a third preset needs its own slow cases") is now a case of its own that asks for the slow cases of every preset with lanes. It is red for the seven until those exist.
 - P5-PAR-004, P5-PLG-003 and P4-ENG-001 quote names without the part.
+
+## D-663 Live DC of Uptempo 02 to 08 under their macros, searched at four rates
+The highest reading per kick and rate, all 24 notes and any knob position, 300 s of climbing each (3,500 to 9,900 readings), in percent of the peak:
+
+| Kick | 44.1 kHz | 48 kHz | 88.2 kHz | 96 kHz | Note of the worst |
+|---|---|---|---|---|---|
+| 02 | 3.56 | 3.62 | 3.66 | **3.78** | 46 |
+| 03 | **2.38** | 2.29 | 2.29 | 2.19 | 43 |
+| 04 | 2.84 | 2.77 | 2.87 | **2.88** | 25 |
+| 05 | 1.88 | 1.94 | 1.98 | **2.01** | 31 |
+| 06 | 1.96 | 2.13 | **2.14** | 2.14 | 39 |
+| 07 | 11.66 | 11.85 | **11.99** | 11.98 | 42 |
+| 08 | 18.64 | 19.09 | 19.24 | **19.39** | 40 |
+
+- **Not a proof.** A short earlier search read 1.96 for 06 at 44.1 kHz where this one found 1.91. The other rates agree within a few percent.
+- **Slow cases:** every kick at 48 and 96 kHz, and 03 at 44.1, 06 and 07 at 88.2 kHz, where they read highest: 17 cases. The other rates, 44.1 kHz for six kicks and 88.2 for five, are covered by this search only, not by a test.
+- **OPEN, part of D-661:** no cap for the seven is set. They are held to the 0.9 percent of Zaag and are red.

@@ -55,4 +55,11 @@ inline double allowedLiveDc(const CorpusEntry& e, int note, double sr) {
     return listed > 0.0 ? kBundledDcMargin * listed : 1.0;
 }
 
+/// The cap under the macros: the preset's own, or the general one.
+inline double allowedMacroDc(const CorpusEntry& e, double general) {
+    for (const BundledMacroDc& r : bundledMacroDcCaps())
+        if (!e.fixture && r.name == e.name) return r.cap;
+    return general;
+}
+
 } // namespace km::test

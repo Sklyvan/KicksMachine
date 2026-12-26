@@ -130,7 +130,7 @@ Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
   live and stored differ most there; A#2 reads 9.
 - **`uptempo_07`: no range is clean.** It reads 4 to 7 percent from C1 to F#1 and most at D#2 (7.4) and F#2 (9.5). Leave those two out.
 - **For the final sound listen to the stored kick:** let it play once after a change, or export.
-- **Knobs raise it.** Worst found by a search with several knobs moved: 02 to 06 2.0 to 3.6, 07 11.9, 08 19.4 percent.
+- **Knobs raise it.** Worst found by a search with several knobs moved: 02 3.8, 03 2.4, 04 2.9, 05 2.0, 06 2.1, 07 12.0, 08 19.4 percent (D-663).
 
 ## Stereo width (D-606 to D-610)
 `uptempo_02`, `03`, `04`, `06`, `07` and `08` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
