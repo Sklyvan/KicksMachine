@@ -305,7 +305,7 @@ constexpr std::array<Fitted, 9> kFitted{{
     {"zaag_03", 29, 24},
     {"uptempo_02", 29, 24},
     {"uptempo_03", 29, 24},
-    {"uptempo_04", 29, 27}, // its click thins out below: the mids are up to 7.8 dB down at 24
+    {"uptempo_04", 29, 24}, // OPEN (D-661): red on 24 to 26, where its click thins out and the mids are up to 7.8 dB down
     {"uptempo_05", 29, 24},
     {"uptempo_06", 29, 24},
     {"uptempo_07", 28, 24},

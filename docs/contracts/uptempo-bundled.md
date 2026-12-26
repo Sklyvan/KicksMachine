@@ -1,6 +1,6 @@
-# Contract draft: seven bundled Uptempo presets
+# Contract: seven bundled Uptempo presets (exceptions open, D-661)
 
-Joan accepted seven Uptempo kicks by ear on 26 December 2026 ("awesome and perfectly usable"). They heard the live render at the home note with the accepted side below. This file is the start for the preset work; the decision ids are D-658 to D-669.
+Joan accepted seven Uptempo kicks by ear on 26 December 2026 ("awesome and perfectly usable"). They heard the live render at the home note with the accepted side below. The decision ids are D-658 to D-669.
 
 | Draft | Home note | High-pass of the accepted side | Linear side gain | `widener.freq` | `widener.width` | `widener.lowBypass` |
 |---|---|---|---|---|---|---|
@@ -29,4 +29,16 @@ The drafts are schema 2 and hold no width.
 
 The live DC is far over the rule for a shipped kick (P4-ENG-001, 0.1 percent of full scale). No cap changes without a decision by Joan. The stored render has no such offset.
 
-Attack: the rule of `zaag-bundled.md`, notes 24 to 47. `uptempo_04` holds it only from 27 up, which is open for Joan (D-661). Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.
+## Acceptance cases
+| # | Case | State |
+|---|---|---|
+| 1 | Files as `savePreset` writes them, schema 3, saved knobs give the saved values (`test_preset_corpus_contract.cpp`, `preset_canonical_valid`) | green |
+| 2 | Mono sum bit for bit that of the draft, 84 renders each (D-658); checked by hand, no test holds it | done |
+| 3 | "a bundled Uptempo preset keeps its attack over its range", notes 24 to 47 | red for 04 on 24 to 26 |
+| 4 | "row 7: ... judged as saved", one case per kick | red: live DC, and one reading of 07 |
+| 5 | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" and the strict case of P4-ENG-001 | red: live DC |
+| 6 | "live DC under the macros ... at the corners" and the slow macro positions (D-663) | red: no cap of their own |
+| 7 | "the tail sits on the played note" | red for 02 at 33, 05 at 29 and 33, 06 at 36 |
+| 8 | Sample rate cases, bass in the side, probe with both channels | green |
+
+Every red one waits for Joan (D-661). Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.

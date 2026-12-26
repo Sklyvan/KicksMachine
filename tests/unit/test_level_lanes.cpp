@@ -1702,6 +1702,8 @@ void checkMacroPositions(const char* name, double sr) {
     }
     CHECK(pins == 1);
     printMacroDc(e, sr, worst);
+    // A cap of its own has to stay near what the preset reads (D-664).
+    if (const double cap = allowedMacroDc(e, 0.0); cap > 0.0) CHECK(cap < 1.3 * worst.value);
 }
 
 } // namespace
@@ -1735,6 +1737,28 @@ TEST_CASE("a preset with lanes of its own has slow cases over the macro position
             INFO(name << ", " << rate);
             CHECK(std::count(cases.begin(), cases.end(), "live DC over the macro positions, " + name + ", " + rate) == 1);
         }
+    // The rate that reads highest, where it is another one (D-663).
+    for (const char* extra : {"uptempo_03, 44.1 kHz", "uptempo_06, 88.2 kHz", "uptempo_07, 88.2 kHz"}) {
+        INFO(extra);
+        CHECK(std::count(cases.begin(), cases.end(), std::string("live DC over the macro positions, ") + extra) == 1);
+    }
+}
+
+TEST_CASE("every row of the exception tables of the bundled presets is read", "[p4-eng-001][lanes][live-dc]") {
+    const auto names = ownLanesNames();
+    const auto known = [&](const std::string& name) { return std::count(names.begin(), names.end(), name) == 1; };
+    for (const BundledDc& r : bundledDcExceptions()) {
+        INFO(r.name << ", " << r.sr << " Hz");
+        CHECK(known(r.name));
+        CHECK((r.sr == 44100.0 || r.sr == 48000.0 || r.sr == 88200.0 || r.sr == 96000.0));
+        CHECK(std::count_if(bundledDcExceptions().begin(), bundledDcExceptions().end(), [&](const BundledDc& o) { return o.name == r.name && o.sr == r.sr; }) == 1);
+    }
+    for (const BundledMacroDc& r : bundledMacroDcCaps()) {
+        INFO(r.name << ", macros");
+        CHECK(known(r.name));
+        CHECK(std::count_if(bundledMacroDcCaps().begin(), bundledMacroDcCaps().end(), [&](const BundledMacroDc& o) { return o.name == r.name; }) == 1);
+    }
+    CHECK(bundledDcExceptions().size() <= 4 * names.size()); // a preset and a rate once each
 }
 
 TEST_CASE("split cases: km_level_lanes_tests covers every preset once", "[parts]") {
