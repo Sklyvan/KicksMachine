@@ -661,9 +661,9 @@ constexpr std::size_t kNumTiers = 2;
 
 struct Segment {
     std::uint8_t tier = 0;
-    /// The route's first segment: its base-rate input runs through a dsp::BusBandLimit before the
-    /// upsampler (D-355), because it sees the raw layer (or the raw bus sum) with content up to
-    /// Nyquist. Later segments get the previous segment's decimated output (P3-DSP-026B).
+    /// The base-rate input runs through a dsp::BusBandLimit before the upsampler. The route's first
+    /// segment sees the raw layer (or the raw bus sum) with content up to Nyquist (D-355), a later
+    /// one what the previous segment's decimator leaves above the band (P3-DSP-026B).
     bool band = false;
     double latency = 0.0; ///< includes the band-limit's DC delay when `band`
     std::size_t route = 0;
@@ -901,7 +901,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                 }
                 const std::size_t s = P.numSegs++;
                 Segment& S = P.segs[s];
-                S.band = routeSeg == 0; // D-355: the route's first segment sees the raw source
+                S.band = true;
                 const Walk& w = segWalk[r][std::min(routeSeg++, kMaxSegments - 1)];
                 S.tier = !P.switches ? 0 : (w.hq || w.overDrive3dB || w.over16) ? 1 : 0;
                 S.route = r;

@@ -300,8 +300,8 @@ TEST_CASE("the known gap of Bias and Character behind loud layers and in split c
     group(v, 1, 0, 0.0f, 0.2f, 2);
     const Reading r = aliasing(v, Route::Tok);
     INFO("split chain: live " << r.live << ", Reference " << r.reference);
-    CHECK(r.live <= -59.97 + kMargin);
-    CHECK(r.reference <= -61.76 + kMargin);
+    CHECK(r.live < kLiveGate); // -59.98 and -61.77 before every run was band-limited (P3-DSP-026B)
+    CHECK(r.reference < kReferenceGate);
 }
 
 TEST_CASE("no bundled preset or macro uses a Bias or a Character that breaks an aliasing limit", "[p4-eng-003][graph][sweep]") {
@@ -326,13 +326,14 @@ TEST_CASE("no bundled preset or macro uses a Bias or a Character that breaks an 
     REQUIRE(m.addTarget(MacroTarget{pid::shaper(0, pid::ShaperSlot::Bias), 0.0f, 1.0f, 0.0f}));
     REQUIRE(byMacro.macros.add(m));
     CHECK_FALSE(limitBreaks(byMacro).empty());
-    Preset split;
+    Preset split; // the second run is over by its level: two clips hold the limits now that every run is band-limited (P3-DSP-026B)
     split.values = tokAt(0.0f);
     group(split.values, 0, 1, 6.0f, 0.2f, 0);
+    split.values.set(pid::shaper(0, pid::ShaperSlot::OutGain), 12.0f);
     split.values.set(pid::fx(pid::Fx::RingMod, pid::kFxEnabled), 1.0f);
     split.values.set(pid::fx(pid::Fx::RingMod, pid::kFxRoute), static_cast<float>(Route::Tok));
     split.values.set(pid::fx(pid::Fx::RingMod, pid::kFxPosition), 1.0f);
-    group(split.values, 1, 0, 0.0f, 0.2f, 2);
+    group(split.values, 1, 9, 26.0f, 1.0f, 2);
     CHECK_FALSE(limitBreaks(split).empty());
     Preset fine;
     fine.values = tokAt(0.0f);
