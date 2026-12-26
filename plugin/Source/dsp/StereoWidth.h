@@ -38,8 +38,9 @@ public:
     static constexpr int kMinLookahead = 24, kMaxLookahead = 64;
 
     /// lookahead: samples by which `early` runs ahead of `mid`, kMinLookahead to kMaxLookahead (clamped).
-    /// The ceiling is linear. Allocates nothing.
-    void prepare(double sampleRate, int lookahead, float ceiling) noexcept;
+    /// The ceiling is linear. Allocates nothing. Every path gives the same bits; one that this CPU has not
+    /// falls back.
+    void prepare(double sampleRate, int lookahead, float ceiling, simd::Path wanted = simd::Path::Avx2) noexcept;
     void reset() noexcept KM_REALTIME;
     /// Both keep a value for one that is not finite, and clamp the others.
     void begin(const Settings& s) noexcept KM_REALTIME;
@@ -76,6 +77,8 @@ private:
     void clearBuffers() noexcept KM_REALTIME;
     /// Side samples of k inputs with no change of phase inside; `fading` moves the values.
     void makeSide(const float* x, float* s, std::size_t k, bool fading) noexcept KM_REALTIME;
+    /// The same through the AVX2 filters; nothing in the k samples may bring the filters to rest.
+    void makeSideAvx2(const float* x, float* s, std::size_t k, bool fading) noexcept KM_REALTIME;
     /// The factor for the next k output samples; false when it is 1 throughout.
     bool sideFactor(std::size_t k) noexcept KM_REALTIME;
     void processChunk(const float* early, const float* mid, float* left, float* right, std::size_t k) noexcept KM_REALTIME;
@@ -85,6 +88,7 @@ private:
     std::size_t flushed_ = 0;   ///< zeros after which the buffers hold nothing
     std::size_t quietNeeded_ = 0;
     float ceiling_ = 1.0f;
+    float reach_ = 1.0f;        ///< the most a point between samples can be of the largest sample around it
     simd::Path path_ = simd::Path::Baseline;
 
     Settings settings_;         ///< the latest given

@@ -47,6 +47,7 @@ The review found that the side has bass below the edge while it is turned down: 
 | 9 | live and stored | the same mid gives the same side |
 | 10 | key | moving the width renders nothing new and costs no miss; the five entries leave the exact list in `test_cache_key.cpp`; control: a parameter that is heard in the render still changes the key |
 | 11 | real time | no allocation, lock or I/O; NaN and infinite values; no subnormals; latency as before |
+| 11b | AVX2 and baseline path (D-625) | the filters give the same doubles, outputs and states; the peak search is left out only where no point between samples passes the ceiling; the stage is bit-identical at six rates, with settings that move, pieces from 1 to 480 samples, silence, an infinite sample |
 | 12 | schema | v1 and v2 snapshots still pass; v3 is frozen; every bundled preset and every old state plays the same bits as before, left = right |
 | 13 | mono bus | today's bits with width on; one buffer for both channels counts as one channel; a block with one channel ends the side at once, until the next note |
 | 13b | two starts on one sample | the last one sets the side, from silence and over a sounding kick |
