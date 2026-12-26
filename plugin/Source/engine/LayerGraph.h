@@ -70,6 +70,7 @@ struct GraphBlock {
     bool active = true;
     /// Shaper group: the reprocess passes that run. Every pass counts as a shaper in the layout rule
     /// (D-254); passes the rule rejects are dropped from the end (kIssueLayoutRejected). 1 otherwise.
+    /// 0: only a bias would make this clipper clip, and the rule does not take that (D-646): mix and gain alone.
     std::uint8_t passes = 1;
     /// Peak bound of the block for ANY input bounded by 1 (D-254 round 2): the L1 norm of its
     /// impulse response, or an upper envelope of it. Gain-only group: its output gain, with

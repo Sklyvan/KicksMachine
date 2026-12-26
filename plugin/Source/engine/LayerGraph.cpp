@@ -169,7 +169,7 @@ struct Walk {
     double level = 1.0, composite = 1.0;
     bool hq = false, over16 = false, overDrive3dB = false, nonFinite = false;
     int outside = 0, unpairable = 0, corners = 0;
-    std::uint32_t outsideGroups = 0; ///< bit g: group g leaves its shape's linear range (walkSegment)
+    std::array<std::uint8_t, pid::kNumShaperGroups> outsideOf{}; ///< passes of each group in `outside` (walkSegment)
     double maxArg = 0.0;
 };
 
@@ -405,7 +405,7 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         if (!runShaper(v, b)) continue;
         const std::uint32_t g = b.index;
         const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
-        const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
+        const int passes = std::clamp(static_cast<int>(b.passes), 0, static_cast<int>(kMaxPasses));
         const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
         const double out = static_cast<double>(dbToGain(highestLevelDb(v, pid::shaper(g, pid::ShaperSlot::OutGain))));
         const double in = w.level, bias = withBias ? static_cast<double>(groupBias(v, g)) : 0.0;
@@ -416,7 +416,7 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
             // Every reprocess pass is a shaper in series (D-254): each counts in the layout rule.
             const int outside = w.outside;
             for (int p = 0; p < passes; ++p) walkShaper(s, w, true, bias);
-            if (w.outside != outside) w.outsideGroups |= 1u << g;
+            w.outsideOf[g] = static_cast<std::uint8_t>(w.outside - outside);
         });
         w.level = out * (mix * w.level + (1.0 - mix) * in);
         w.composite *= out;
@@ -435,8 +435,9 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
 /// `issues`, applies the layout rule to each segment at the level that reaches it: a rejected
 /// segment loses the last pass of its last running group, then the group (kIssueLayoutRejected).
 /// The rule leaves every Bias out (D-646), here and in the level it hands on, so turning Bias up drops no group
-/// that does anything without it. A clipper that starts to clip only because of a bias is the exception: if the
-/// rule would not take it as one more shaper, it is switched off, which is the chain as it was without the bias.
+/// that does anything without it. A pass of a clipper that starts to clip only because of a bias is the exception:
+/// if the rule would not take it as one more shaper, it does not run, which is the chain as it was without the
+/// bias. A group left with 0 passes keeps its place, its mix and its output gain.
 /// For that the levels with bias go along in `biased` (in and out, `issues` only). Without `issues` the walk is
 /// the one of the sound, bias included.
 /// `segWalk` receives each segment's walk from its judged input level (at least 1). Returns the
@@ -469,14 +470,17 @@ double walkRoute(const ParamValues& v, GraphBlock* blocks, std::size_t count, do
         }
         if (issues && biased) {
             const Walk b = walkSegment(v, blocks, i, last, std::max(1.0, levelBiased), true);
-            const std::uint32_t woken = b.outsideGroups & ~w.outsideGroups;
-            if (woken != 0u && !dsp::groupLayoutSupported(w.maxArg, b.outside, b.nonFinite, b.unpairable).supported()) {
-                std::size_t at = last;
-                while (!runShaper(v, blocks[at]) || (woken >> blocks[at].index & 1u) == 0u) --at;
-                blocks[at].active = false;
+            const auto woken = [&](const GraphBlock& x) {
+                return runShaper(v, x) && b.outsideOf[x.index] > w.outsideOf[x.index];
+            };
+            std::size_t at = last + 1;
+            while (at > i && !woken(blocks[at - 1])) --at;
+            if (at > i && !dsp::groupLayoutSupported(w.maxArg, b.outside, b.nonFinite, b.unpairable).supported()) {
+                --blocks[at - 1].passes;
                 *issues |= kIssueLayoutRejected;
                 continue;
             }
+            if (warnings && b.over16) *warnings |= kWarnLiveQualityReduced;
             levelBiased = b.level;
         }
         if (warnings && w.over16) *warnings |= kWarnLiveQualityReduced;
@@ -929,7 +933,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     GroupState& G = P.groups[g];
                     G.type = static_cast<std::uint8_t>(std::clamp(v.getInt(pid::shaper(g, pid::ShaperSlot::Type)), 0,
                                                                  static_cast<int>(kNumShaperTypes - 1)));
-                    G.passes = std::clamp(static_cast<int>(x.passes), 1, static_cast<int>(kMaxPasses));
+                    G.passes = std::clamp(static_cast<int>(x.passes), 0, static_cast<int>(kMaxPasses));
                     G.mix = std::clamp(v.get(pid::shaper(g, pid::ShaperSlot::Mix)), 0.0f, 1.0f);
                     G.gain = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain)));
                     G.dryHist.fill(0.0f);

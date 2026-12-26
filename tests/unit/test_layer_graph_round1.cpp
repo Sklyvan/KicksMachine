@@ -53,7 +53,8 @@ void setGroup(ParamValues& v, std::uint32_t g, Route r, int pos, int type, float
 }
 
 /// Worst aliased energy (dBFS) over the tones, through the chain of `route`.
-double worstAliasing(LayerGraph& g, const ParamValues& q, Route route, const std::vector<std::size_t>& bins) {
+/// `amp`: peak of the tone, the level of the layer in front of the chain.
+double worstAliasing(LayerGraph& g, const ParamValues& q, Route route, const std::vector<std::size_t>& bins, double amp = 1.0) {
     const CurveSet curves;
     const GraphDesc desc = describeGraph(q, curves);
     std::vector<float> x(kSettle + kFrame), y(kSettle + kFrame);
@@ -61,8 +62,8 @@ double worstAliasing(LayerGraph& g, const ParamValues& q, Route route, const std
     for (std::size_t bin : bins) {
         g.configure(q, curves, desc, 41);
         for (std::size_t i = 0; i < x.size(); ++i)
-            x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
-                                               static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
+            x[i] = static_cast<float>(amp * std::sin(2.0 * std::numbers::pi * static_cast<double>(bin) *
+                                                     static_cast<double>(i % kFrame) / static_cast<double>(kFrame)));
         g.processChain(route, x.data(), y.data(), x.size());
         worst = std::max(worst, km::test::aliasedEnergyDbfs(y.data() + kSettle, kFrame, bin, kSr));
     }
@@ -301,6 +302,36 @@ TEST_CASE("a clipper that only a bias makes clip meets the kick-band gates", "[p
                     CHECK(worstAliasing(rigs.live, q, Route::Tok, bins) <= kLiveGate);
                     CHECK(worstAliasing(rigs.ref, q, Route::Tok, bins) <= kReferenceGate);
                 }
+}
+
+TEST_CASE("later passes of a clipper that only a bias makes clip meet the kick-band gates", "[p4-eng-003][graph][sweep]") {
+    // A hard clip at +0 dB fed over full scale: its first pass clips, the others only with a bias.
+    Rigs rigs;
+    const auto bins = kickBandBins();
+    std::size_t cut = 0;
+    for (int passes = 1; passes <= 5; ++passes)
+        for (const float levelDb : {6.0f, 12.0f})
+            for (const bool lifted : {false, true})
+                for (const float bias : {-0.5f, 0.2f, 0.3f, 0.7f, 1.0f}) {
+                    ParamValues v;
+                    v.set(pid::layer(pid::Layer::Tok, pid::LayerSlot::Level), levelDb);
+                    setGroup(v, 0, Route::Tok, 1, 0, 0.0f, passes);
+                    if (lifted) { // a group that is only a gain
+                        setGroup(v, 1, Route::Tok, 0, 1, 0.0f);
+                        v.set(pid::shaper(1, pid::ShaperSlot::Mix), 0.0f);
+                        v.set(pid::shaper(1, pid::ShaperSlot::OutGain), 12.0f);
+                    }
+                    const auto plain = describeGraph(v.quantised(), CurveSet{});
+                    CHECK(plain.issues == 0u);
+                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+                    const ParamValues q = v.quantised();
+                    cut += (describeGraph(q, CurveSet{}).issues & kIssueLayoutRejected) != 0 ? 1u : 0u;
+                    const double amp = std::pow(10.0, static_cast<double>(levelDb) / 20.0);
+                    INFO(passes << " passes, layer +" << levelDb << " dB, " << (lifted ? "+12 dB more, " : "") << "bias " << bias);
+                    CHECK(worstAliasing(rigs.live, q, Route::Tok, bins, amp) <= kLiveGate);
+                    CHECK(worstAliasing(rigs.ref, q, Route::Tok, bins, amp) <= kReferenceGate);
+                }
+    CHECK(cut > 0);
 }
 
 TEST_CASE("gain before a segment raises its level: the live sweep stays under the gate", "[p1-eng-003][graph][sweep][round1]") {

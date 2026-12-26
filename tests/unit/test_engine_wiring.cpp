@@ -362,7 +362,7 @@ TEST_CASE("biased and re-characterised shapers render the same bits for every ho
 TEST_CASE("turning Bias up does not drop a shaper from a chain that runs without it", "[p4-eng-003][fast][wiring]") {
     // Every ordered pair of types at unequal drives, in one segment, over two segments of a route and from a layer
     // into the bus: the layout is the one without bias, whatever it is. One exception: a hard clip at +0 dB,
-    // which does nothing without bias, may be switched off when a bias would make it one shaper too many.
+    // which does nothing without bias, may lose its pass when a bias would make it one shaper too many.
     const auto layout = [](const ParamValues& v) {
         const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
         std::vector<int> active{static_cast<int>(d.issues)};
@@ -398,9 +398,11 @@ TEST_CASE("turning Bias up does not drop a shaper from a chain that runs without
                         for (std::size_t r = 0; r < d.blocks.size(); ++r)
                             for (std::size_t i = 0; i < d.count[r]; ++i) {
                                 const auto &x = d.blocks[r][i], &y = without.blocks[r][i];
-                                if (x.active == y.active && x.passes == y.passes) continue;
+                                CHECK(x.active == y.active);
+                                if (x.passes == y.passes) continue;
                                 ++idleClippersOff;
                                 CHECK(x.kind == BlockKind::ShaperGroup);
+                                CHECK(x.passes == 0);
                                 CHECK(v.getInt(pid::shaper(x.index, pid::ShaperSlot::Type)) == 0);
                                 CHECK(v.get(pid::shaper(x.index, pid::ShaperSlot::Drive)) == 0.0f);
                                 CHECK((d.issues & kIssueLayoutRejected) != 0);
@@ -409,6 +411,41 @@ TEST_CASE("turning Bias up does not drop a shaper from a chain that runs without
                 }
     CHECK(accepted > 200);
     CHECK(idleClippersOff > 0);
+}
+
+TEST_CASE("a clipper that a bias would wake keeps its output gain, its mix and the level bound", "[p4-eng-003][fast][wiring]") {
+    std::vector<float> x(9600);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * 55.0 * static_cast<double>(i) / 48000.0));
+    const auto peakOf = [](const std::vector<float>& y) {
+        float p = 0.0f;
+        for (float s : y) p = std::max(p, std::abs(s));
+        return static_cast<double>(p);
+    };
+    for (const float gainDb : {-12.0f, 0.0f, 6.0f})
+        for (const float mix : {1.0f, 0.5f})
+            for (const bool clipLast : {true, false}) {
+                INFO("output " << gainDb << " dB, mix " << mix << ", clipper " << (clipLast ? "last" : "first"));
+                ParamValues v;
+                const std::uint32_t clip = clipLast ? 1u : 0u;
+                group(v, 1u - clip, Route::Tail, clipLast ? 0 : 1, 1, 12.0f);
+                group(v, clip, Route::Tail, clipLast ? 1 : 0, 0, 0.0f);
+                v.set(pid::shaper(clip, pid::ShaperSlot::OutGain), gainDb);
+                v.set(pid::shaper(clip, pid::ShaperSlot::Mix), mix);
+                const double plain = peakOf(chain(v, Route::Tail, x, 48000.0, RenderQuality::Live));
+                for (const float bias : {0.001f, 0.3f}) {
+                    v.set(pid::shaper(0, pid::ShaperSlot::Bias), bias);
+                    const ParamValues q = v.quantised();
+                    LayerGraph g;
+                    g.prepare(48000.0, 512, RenderQuality::Live);
+                    g.configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+                    const double biased = peakOf(chain(v, Route::Tail, x, 48000.0, RenderQuality::Live));
+                    INFO("bias " << bias << ": peak " << biased << ", without " << plain << ", bound " << g.outputBound());
+                    CHECK(biased <= 1.02 * g.outputBound());
+                    CHECK(biased < 1.5 * plain); // the lows tilt (D-646), the level does not jump by the gain
+                    CHECK(biased > 0.7 * plain);
+                }
+            }
 }
 
 TEST_CASE("a biased layer sleeps soon after its signal ends", "[p4-eng-003][fast][wiring]") {
