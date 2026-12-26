@@ -16,7 +16,7 @@ namespace km::test {
 inline constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 using Points = std::vector<std::pair<int, double>>;
 
-inline bool readFrom(void* host, int index, int& sample, double& value) KM_REALTIME {
+inline bool readFrom(void* host, int index, int& sample, double& value) noexcept KM_REALTIME {
     const auto& points = *static_cast<const Points*>(host);
     if (index < 0 || index >= static_cast<int>(points.size())) return false;
     sample = points[static_cast<std::size_t>(index)].first;

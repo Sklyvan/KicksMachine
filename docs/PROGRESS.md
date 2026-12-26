@@ -1,6 +1,9 @@
 # Progress
 
 ## Now
+- **Automation inside a block (P5-PAR-002, D-650, D-651, contract `P5-PAR-002.md`, branch feat/cached-playback), both halves built, not evaluated; `passes` untouched:** a note plays the host's values of its own sample, whatever the block size. A kick that already sounds follows the host's points for master gain and the width controls: the change begins at its sample and is complete 4/3 ms later.
+  - Jumps give the same samples in blocks of 1 to 1024. A full gain jump on a tone at -6 dBFS steps by 0.0123 at the most (limit 0.02).
+  - Not covered: a real host, the wrapper with points on Windows and macOS, cost on the reference machine.
 - **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 3, evaluated on Linux; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.
   - A set remembers its last notes (`"recent_notes"`, optional; older builds ignore it).
   - Notes that are played go first, and a moving knob starts nothing.

@@ -509,6 +509,34 @@ int points(Vst::IAudioProcessor& processor, Vst::IEditController& controller) {
     const auto want = playSong(processor, song, 1);
     for (const int block : {16, 64, 128, 1024})
         check(playSong(processor, song, block) == want, "random jumps and notes, blocks of " + std::to_string(block) + " as blocks of 1");
+
+    // A kick that already sounds: the gain is the one thing a host moves most. Old up to sample 76, new after 4/3 ms.
+    {
+        Song gain;
+        gain.id = idOf("Master Gain");
+        gain.length = 24000;
+        gain.notes = {1000};
+        constexpr double kFrom = 0.7, kTo = 0.4, kDefault = 0.8; // -6, -24 and 0 dB
+        constexpr int kMove = 128 * 40 + 77;
+        const auto steady = [&](double value) {
+            gain.points.clear();
+            gain.before = value;
+            return playSong(processor, gain, 128);
+        };
+        const auto before = steady(kFrom), after = steady(kTo);
+        const auto heard = static_cast<std::size_t>(kMove + static_cast<int>(processor.getLatencySamples()));
+        gain.before = kFrom;
+        gain.points = {{kMove - 1, kFrom}, {kMove, kTo}};
+        for (const int block : {64, 128, 1024}) {
+            const auto got = playSong(processor, gain, block);
+            std::size_t first = 0;
+            while (first < got.size() && got[first] == before[first]) ++first;
+            check(first >= heard && first <= heard + 1, "blocks of " + std::to_string(block) + ", the gain of a sounding kick moves at its sample");
+            check(std::equal(got.begin() + static_cast<std::ptrdiff_t>(heard + 64), got.end(), after.begin() + static_cast<std::ptrdiff_t>(heard + 64)),
+                  "blocks of " + std::to_string(block) + ", and is the new one 64 samples later");
+        }
+        steady(kDefault);
+    }
     std::fflush(nullptr);
     return failed == 0 ? 0 : 1;
 }

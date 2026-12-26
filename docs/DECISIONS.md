@@ -3408,9 +3408,15 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Revert:** remove `km_juce_with_host_points()` from `cmake/Dependencies.cmake`; every block then has one value again.
 
 ## D-651 "Within 1 sample" for a kick that already sounds (P5-PAR-002)
-- **Decision:** the change begins at its sample, within 1 sample, and is complete after a ramp of 4/3 ms (64 samples at 48 kHz). Only points of the host do this, and only `master.gain`, the widener's three values and `monoBelow.freq`.
+- **Decision:** the change begins at its sample, within 1 sample, and is complete after a ramp of 4/3 ms (64 samples at 48 kHz). Only points of the host do this, and only `master.gain`, the widener's three values and `monoBelow.freq`, also through a macro. `engine/RunningOutput` works it out, `KickEngine` applies it.
 - **Why:** complete after one sample and "max sample step below 0.02 at -6 dBFS" (P5-PAR-003) exclude each other for any jump over 0.35 dB.
-- **State:** decided, not built yet.
+- **How:** every value runs through an average over the last 64 samples. A jump becomes a straight line of that length, a line stays a line, and the result depends on the values alone, not on the blocks. The gain is averaged as a factor, the frequencies as logarithms.
+- **Measured (Linux, 48 kHz), limit 0.02:** full jump between -48 and 0 or 12 dB on tones of 49 and 147 Hz that peak at -6 dBFS: 0.0123 from sample to sample, the tone's own step included. What a full jump adds to two bundled kicks at -6 dBFS: 0.0097 and 0.0065. Full jumps of width, frequency and low bypass: 0.0030.
+- **Over 0 dB** the gain is applied in front of the note's smoothing stage (D-454). That stage looks ahead, so it may turn down up to 36 samples before a jump up. A stored kick gets its stage at the sample where the gain passes 0 dB, filled from the render. After a jump down the release of 80 ms remains.
+- **The width** goes to its stage in straight pieces of 16 samples that start where a line bends by more than 2 percent. A bend smaller than that, while the value is moving already, can be up to 15 samples early.
+- **What stays:** a knob in the window does not reach a sounding kick, as long as the host does not send it back as a point. Whether hosts do so is not known (P5-PAR-003 decides on the knobs). While a preset load is under way its values stand, and points of that block are left out for the kick that sounds.
+- **Cost (Linux VM, block of 128, live `zaag_01` in stereo):** 67 us without points, 78 with the gain moving, 119 with all five, 132 with all 209 parameters moving.
+- **Revert:** pass no `HostMoves` in `PresetLoader::playPart()`.
 
 ## D-620 The fitter starts from a preset: gains and lanes free, small steps, room below the lanes
 - **What is free:** every level, output gain, lane point, drive and equaliser of the enabled blocks, inside the registry's ranges. Lanes that move nothing that sounds stay fixed. Lengths in beats are freed in beats.

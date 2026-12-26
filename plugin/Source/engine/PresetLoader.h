@@ -5,7 +5,7 @@
 // KickEngine::publish(), and one host value per automatable parameter, which the host gets one by one.
 // A note between the two would play a mix. PresetLoader sits between the glue and
 // KickEngine::processBlock() and picks the host values that belong to the snapshot the engine holds, so
-// every note plays the complete old state or the complete new one. A sounding kick is never changed.
+// every note plays the complete old state or the complete new one. A sounding kick is never changed by it.
 //
 // Which host value counts. From the block that takes a load on, each parameter has the preset's value
 // until its host value differs from the one it had when load() was called (the write arrived, or
