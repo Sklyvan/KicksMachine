@@ -230,6 +230,7 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 
 ## KNOWN EXCEPTION P4 (diode at +48 dB in Live: -59.5 dBFS against the -60 gate)
 - **What:** one shaper group of type diode at +48 dB of drive (argument 251) reads -59.5 dBFS of aliasing in the kick band in Live, 0.5 dB over the -60 gate. D-019 asks for 16x above an argument of 16, but BRIEF 6.2 keeps 16x offline only (D-254 round 2), so Live stays at IIR 8x and `describeGraph` sets `kWarnLiveQualityReduced` in `GraphDesc::warnings`. Every other type meets -60 at every drive to +48 dB at 8x; Reference (FIR 8x) reads -89.6 at worst.
+- **Wider than the pin (2026-12-26, D-645):** between the 6 dB steps of that sweep the same diode reads -59.92 at +46 and -59.70 at +47 dB. +44 dB passes with -60.5. Same cause, same sound as before. Held by "the live diode just below +48 dB is no worse than its known exception".
 - **Pinned by:** `test_layer_graph_round1.cpp` "one shaper group meets the kick-band gates ...": the diode +48 dB Live case is gated at exactly -59.5, every other case at -60. A change that makes it worse fails.
 - **Both figures (DSP review round 3):** on the 16 committed kick-band tones the diode +48 dB Live case reads -59.509 dBFS (pinned at -59.5). Over all 48 kick-band tones it reads -58.81 dBFS at 3618 Hz, 1.2 dB over the gate. On that tone at +48 dB every other type is only 0.1 to 0.7 dB inside the gate: overdrive -60.08, halfsine -60.15, cubic and inflator -60.16, hard clip and bitcrusher -60.29, tanh -60.70.
 - **Follow-up:** add the 3618 Hz tone to the +42 and +48 dB cases of the sweep, each pinned at its measured value. The -59.5 pin has 0.009 dB of margin on other compilers: if it trips on MSVC or macOS, re-pin at the measured value plus a stated tolerance, no looser.
@@ -274,7 +275,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **Sample rate (D-495):** `KickEngine::prepare()` uses `quantiseSampleRate(rate)` for everything (D-535), test "a render at a fractional rate is the render its key names".
 
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
-- Shaper `bias` and `shape` (Character) of the four groups, the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Notch and band-pass bell types pass through (reserved, `kIssueReservedBlock`), as do vocoder, formant, multiband and transient. The fitter must hold these at their defaults until their mapping lands.
+- Shaper `shape` (Character) on every type but the diode, the inflator and the wavefolder (D-645), the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. The fitter must hold these at their defaults until their mapping lands.
 
 
 ## RESOLVED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)
@@ -318,6 +319,12 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
   - Rows 8 and 9: met.
 - **What still fails, live DC with the bus clipper on (limit 1e-3 x max(1, peak)), the same at the three qualities:** `asym_diode_dc` 0.026 to 0.029; `effects_all_on` 3.0e-3 (F1) and 1.25e-2 (C2); `heavy_drive_chain` 7.3e-3 (C2); `reverb_fdn_long` 6.0e-3; a saw tail 8.5 to 71 x the limit, up to 62 x without a flanger (126 listed combinations); `retrig_hits_repitch` at 60 BPM 1.36 to 3.52 x. The phaser's own ringing no longer breaks the rule before the clipper (at most 0.67 x the limit), but it still shapes what the clipper turns into DC: at C2 `effects_all_on` reads 12.5 x the limit with the phaser on and 0.07 x with it off, at F1 3.0 x and 5.4 x.
 - **What would remove it:** a fix that keeps flat tops, for example a bias before the clipper (D-443), as its own feature; or the high-pass of contract step 3 with a trim above 3 dB (D-440).
+- **Shaper Bias adds to it (D-646, 2026-12-26):** with Bias on every group the live voice reads up to 12.7 percent of full scale (`raw_01` at C2, bias 1.0), 5.4 at 0.3 and 1.9 at 0.1; the table is in D-646. `asym_diode_dc` as saved reads 0.090 (F1) and 0.092 (C2) since its Bias sounds, the 0.026 to 0.029 above are the fixture at bias 0. Stored kicks stay inside the rule, and a test holds that. No bundled preset uses Bias; one that does must meet the rule.
+- **For the user guide** (none exists yet):
+  - "Bias makes a shaper push harder on one side of the wave and adds even overtones. Even a very small Bias changes the shape of the lows a little. It works best at low and medium drive: above +30 dB it does less and less, and from +44 dB nothing."
+  - "High Bias shifts the wave off its centre while you play live, by up to about 13 percent of full scale in our tests. The stored version of the kick, which takes over once it has been rendered in the background, does not have that shift."
+  - "Bias may have no effect in a kick with a hard clip that is not clipping, next to another shaper: Bias would make it clip, and the two together would add false tones. Switch that hard clip off and try again."
+  - "Character of the diode: above +36 dB of drive the upper half of the knob does less, and from +44 dB everything above the middle sounds like the middle."
 - **Tried 2026-12-25 and dropped (D-601):** the mean of the last cycle subtracted after the clipper, and the same mean as a bias in front of it. Figures and what is left to try: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 - The rest of this entry is the history before the implementation.
 - **What fails:** the live-path DC check, formerly in "the live voice path keeps the invariants" (P1-ENG-008), now the flagged case below (D-260 meter, limit 1e-3 x max(1, peak)), 21 of 114 checks at 48 kHz, Eco, Live and LiveHq alike:
@@ -397,8 +404,9 @@ Close when: each item is fixed with a test, or explicitly accepted in DECISIONS.
 - **What:** an idle instance wakes its render thread 100 times a second (`IdleWait::kWaitMs`). BRIEF 9b allows 0.05 percent for an idle instance. A shared cloud VM shows 0.45 percent of one core, but a bare wait of 10 ms with no work at all costs the same there (47 us per wake), so the figure says nothing about a real machine. The budget leaves 5 us per wake.
 - **If it is over there:** wait longer the longer nothing was asked for (10 to 100 ms; on the VM 0.06 percent at 100 ms). The price is that much delay before the first render after a pause.
 - **Since P4-CCH-008** one thread polls for all instances (`IdleWait::kWaitMs`), so twenty idle instances cost what one did. Windows CI read 0.0513 percent for twenty, 0.0434 for one and 0.0375 for a bare sleeper (D-615). On #114: 0.0648 for twenty over a sleeper of 0.0487.
+- **Cloud VM, 26 Dec, otherwise idle:** "twenty idle instances cost one poll" fails now and then at `judged < 1.0` with exactly 1.0. Alternating runs: 3 of 12 on main 77e0910, 6 of 12 with P4-ENG-003, which does not touch that code. The limit stays.
 - **macOS CI (17c241de):** 0.232 percent for twenty instances and 0.220 for one, 166 and 157 polls in two seconds, about 28 us per wake; a bare critical timer costs 26.4 us there (D-616). So the wake itself is over the budget. Next lever: one timer that repeats instead of one per wait.
-- **Also open, P4-CCH-010:** `prepareToPlay` under 5 ms with the pre-warm running (contract row 16). The case passes on a cloud VM that is otherwise idle; on a busy one `prepare()` was held up for 5.8 to 8.2 ms, and up to 8.0 ms before the pre-warm existed. The limit stays. Read the case "pre-warm does not block prepareToPlay" on the reference machine.
+- **Also open, P4-CCH-010:** `prepareToPlay` under 5 ms with the pre-warm running (contract row 16). The case mostly passes on a cloud VM that is otherwise idle (alternating runs with nothing else running on its 4 cores: 5 of 20 failed on main 77e0910, 3 of 20 with P4-ENG-003, and it failed in one full suite run); on a busy one `prepare()` was held up for 5.8 to 8.2 ms, and up to 8.0 ms before the pre-warm existed. The limit stays. Read the case "pre-warm does not block prepareToPlay" on the reference machine.
 - **Close when:** it is measured there.
 
 ## OPEN A kick cut off by the host can go over the ceiling between two samples (D-452, not from the cache)
@@ -583,3 +591,39 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 - **Cause:** mainly the band-limit before the clippers, whose edge moves with the rate; also the EQ and the noise layer. A prototype (D-635) brings 8 to 16 kHz within 2.3 dB and waits for Joan's ears.
 - **Until then:** 44.1 and 48 kHz are the rates that sound alike.
 - **Close when:** the prototype is decided, and the contract has a distance limit that can be met or another measure.
+
+## OPEN Level bound of a group the layout rule dropped (found in the review of D-646, as on main)
+- **What:** a group that the layout rule drops plays nothing, but the level walk still multiplies by its output gain. Example without any bias: tanh +12 dB into tanh +12 dB with output -12 dB. The second group is dropped, the chain peaks at 0.9993 and its bound says 0.2510.
+- **Effect:** the bound chooses the oversampling of what follows, the bus clipper included, so that can run at a lower rate than its level asks for. No bundled preset or fixture was seen to do it.
+- **Not fixed in slice 1:** a fix can change kicks that sound today, and the slice promises that nothing else moves. A bias drops no group (D-646), but it can raise the level under such a bound: in the review, 72 of 34560 chains were inside the bound at bias 0 and up to 4 percent over it with a bias.
+- **Bench:** the worst legal graph at full Bias is variant 2 of `BM_KickVoiceWorstGraph2s` and Arg 4 of `BM_ReferenceRenderer2s`. On one cloud VM the live p99 per 64 samples is 96 us at full Bias and 79 us without, against a budget of 67; the stored render of a 2 s kick is 122 ms against 101 (budget 150). Both belong in the next run on the reference machine, next to the known live overrun of variant 1.
+
+## OPEN Bias has no effect in a chain with an idle hard clip (P4-ENG-003, D-646)
+- **What:** if a bias would make a hard clip clip that does not without it, and the layout rule would not take one more shaper, the whole kick plays at Bias 0 (`kIssueBiasRejected`). Example: tanh +12 dB into hard clip +0 dB.
+- **Why:** conservative fallback after three review rounds (what each earlier version lost: D-646). Within one run of shapers the limits hold; the control is silent there. Two runs: next entry.
+- **Where to reopen:** the editor work (show it, D-649), or a rule per group with an aliasing measurement of its own.
+
+## OPEN Bias and Character over the aliasing limits: loud layers, and two runs of shapers (P4-ENG-003, D-645, D-646)
+Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps that Bias and Character pass have the layer at 0 dB. Behind a louder layer they can go over: Bias and the diode's Character close with the drive of the group and not with the level that reaches it, and the Character of the wavefolder and the inflator does not close at all. One group on Tok, layer at +3, +6, +9 and +12 dB, drive 0 to +48 dB in 1 dB steps, 15680 points. Reference is given at the worst live point; over -80 it is only in the wavefolder:
+
+| Shape | What | Over in this sweep from layer | Worst reading, live / Reference | The same point at Bias 0 and Character 0.5 |
+|---|---|---|---|---|
+| sinefold | Bias | +9 dB | -58.91 / -91.20 (+12 dB, drive +34) | -58.84 / -91.20 |
+| overdrive | Bias | +3 dB | -59.56 / -87.18 (+6 dB, drive +30) | -62.29 / -92.52 |
+| diode | Bias | +3 dB | -58.76 / -88.85 (+12 dB, drive +48) | the same |
+| diode | Character | +3 dB | -54.12 / -82.48 (+12 dB, drive +36) | -59.51 / -89.60 |
+| diode | both | +3 dB | -53.61 / -81.59 (+12 dB, drive +36) | -59.51 / -89.60 |
+| inflator | both, never one alone | +6 dB | -59.90 / -87.60 (+9 dB, drive +28) | -62.72 / -92.88 |
+| wavefolder | Bias | +12 dB | -37.33 / -63.93 (drive +29) | -40.09 / -69.51 |
+| wavefolder | Character | +6 dB | -39.46 / -68.85 live, -39.59 / -67.92 Reference (+12 dB, drive +29 and +30) | -40.09 / -69.51, -40.11 / -68.98 |
+| wavefolder | both | +3 dB | -36.59 / -62.89 (+12 dB, drive +29) | -40.09 / -69.51 |
+
+- **It starts lower than +3 dB.** A check at layer 0, +1 and +2 dB (Bias 0 and 1, Character 0.5, 0.75 and 1): the wavefolder is over from +1 dB (-59.66 with Character 1 at drive +48 dB, -58.89 with both at +41 dB), overdrive with Bias (-59.98) and the diode with Character (-59.79) from +2 dB. All of it is live only. At 0 dB neither control takes a shape over a limit. The test holds no row for these levels.
+- **New, not on main: the stored kick too.** Inside the Reference limit without them and over it with them: the wavefolder behind a layer at +12 dB with drive +26 dB (-84.88; with Bias 1 -76.42, with Character 1 -78.53, with Bias 1 and Character 0.75 -76.28), and the split chain below with Bias 0.2.
+- **New, not on main: live.** Inside the live limit without them and over it with them: overdrive with Bias from layer +3 dB; the diode with Character (-60.19 to -56.40), with Bias (-60.19 to -59.31) and with both (-60.19 to -55.65); the wavefolder with Bias (-61.59 to -58.15 at layer +12 dB, drive +25), with Character (-62.42 to -57.18 at layer +12 dB, drive +17) and with both (-63.15 to -56.69 at layer +3 dB, drive +27); the inflator with both; the sinefold by 0.05 dB at most.
+- **Two runs of shapers.** An effect or a group at mix 0 splits a chain, and the layout rule never judges the two runs together. Tanh +6 dB, ring modulator at mix 0, hard clip +0 dB: -53.67 live and -140.55 Reference without bias, -59.98 and -61.77 with Bias 0.2 on both.
+- **Already on main,** without either: the wavefolder behind +12 dB from drive +26 dB, the sinefold from layer +9 dB, the diode from layer +3 dB, and split chains, with more drive in Reference too (tanh +12 dB, ring modulator at mix 0, hard clip +0 dB: -42.49 / -46.41). The cause is there as well: the layout rule sees the level that reaches a group, but it only limits several shapers in one run, never a single group and never two runs together.
+- **The first table for Bias was too good.** It came from drives in 2 dB steps at two layer levels, +6 and +12 dB. It gave the wavefolder -37.86 / -65.10 at worst and named +6 dB as the start.
+- **Not covered by the sweep:** tones above 4.56 kHz (main is over the limits there too; from 1 to 20 kHz the diode with both, layer +12 dB and drive +36 dB, goes from -47.35 / -74.90 to -41.19 / -68.37), rates other than 48 kHz, Eco and Live HQ, layer levels between the four (the knob ends at +12 dB), drives between whole dB, Bias other than 0, 0.5, 1 and -1 (0.5 only at Character 0.5), Character between steps of 0.25, a mix under 1, the bus and layers other than Tok, several layers adding up on the bus, split chains with Character (and more than one with Bias), two groups in one run behind a loud layer, reprocess passes, levels that lanes or bells raise.
+- **Accepted for slice 1,** because no bundled preset uses Bias or a Character other than 0.5, the cause is on main already, and a rule for one knob at a time is the wrong place to fix it. `tests/unit/test_bias_gap.cpp` holds the worst and the first points per shape and layer level with 0.05 dB of margin. It also fails when a bundled preset breaks a limit with a Bias or a Character, as saved or through its macros: each alone at five positions, all at 0 and at 1, and the ones that move a Bias or a Character combined at 0, 0.5 and 1. The limits stay.
+- **Close when:** the follow-up in `docs/contracts/P4-ENG-003.md` ("Proposed follow-up") is done. P4-ENG-003 is not passed while this is open.

@@ -3603,3 +3603,73 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Latency:** the filter delays by about 0.06 ms per pass (0.013 at 96 kHz today). The voice removes that at note-on, and the latency told to the host comes from the output limiter alone, so it does not follow.
 - **What adoption still needs:** seven fast tests fail on the prototype. Five pin the old edge or the default voice at 96 and 192 kHz (golden, evaluator only). One is the live DC list: `zaag_02` note 32 reads 1.41 of the limit and `zaag_03` note 28 1.03, neither listed at 88.2 kHz, with note 32 also at 96 kHz (1.39). One is memory at 192 kHz, 7.6 kB over a limit that main meets with 17 kB to spare.
 - **Correction:** the first trial read `uptempo_01` as worse. That was a fault of the trial, which left the layer chains on the old filter. With it fixed the preset improves (12 to 16 kHz, live, 96 kHz: +2.8 to +0.1 dB at most).
+
+## D-644 Notch and band-pass bells sound (P4-ENG-003, slice 1)
+- **Decision:** both are the RBJ cookbook filters in `RbjBiquad.h`, run by the same `StaticEq` as the other bells, at the base rate or inside a shaper segment. The notch is zero at its frequency. The band-pass is 0 dB at its centre, so Q changes only its width. Both ignore the gain, as the cuts do.
+- **Nothing else moves:** 742 renders (8 presets and 19 fixtures; live and stored at 44.1, 48, 88.2, 96, 176.4 and 192 kHz, Eco and Live HQ at 48) are byte-identical to main. No preset or fixture uses either type.
+- **Tests:** the existing `StaticEq`, bell bound and block bound cases now run all seven types. `test_engine_wiring.cpp` measures both through the graph from 44.1 to 192 kHz, live and Reference, and checks that the host block size changes no bit.
+- **Alternative:** the constant-skirt band-pass (peak gain Q). Rejected: at high Q it would raise the level by up to 32 dB.
+- **Version:** `KM_DSP_VERSION` goes up once, with the last part of the slice. Until the evaluator regenerates the record, "the DSP fingerprint matches the golden record" fails, because the fingerprint kick now holds both types.
+
+## D-645 Character of the diode, the inflator and the wavefolder (P4-ENG-003, slice 1)
+- **Decision:** `shpX.shape` sets one property of the group's shape. Higher is more overtones; 0.5 is the shape every kick had before.
+
+  | Type | Character 0 | 0.5 (default, as before) | 1 |
+  |---|---|---|---|
+  | diode | symmetric (asymmetry 0) | asymmetry 0.5 | asymmetry 1 |
+  | inflator | curve -50 % | curve 0 | curve +50 % |
+  | wavefolder | round corners (softness 1) | softness 0.5 | sharp corners (softness 0.25) |
+
+- **Not wired:** the other types ignore it. The bitcrusher plays 8 bits, while D-020 gives 12 bits at the default 0.5: wiring it would change saved kicks. This is an open point for Joan. The waveshaper has five separate curves and plays tanh. The remaining six have nothing to set.
+- **The diode above +36 dB of drive:** the upper half of Character closes, linearly in dB, from 1 at +36 dB to 0.5 at +44 dB. From +44 dB on, everything above 0.5 sounds like 0.5. Without this a live diode at Character 1 reads -54.1 dBFS at +48 dB against the limit of -60. With it the sweep (Character 0.5 to 1, +36 to +44 dB) reads -60.5 at worst. The lower half is open at every drive. The text for the user guide is in D-646.
+- **Tried:** a closing that ends at +48 dB. It read -59.4 between +44 and +47 dB, which a sweep in 6 dB steps does not show.
+- **Found on the way:** at the default Character the live diode is over the limit from about +46 dB, as on main: -59.92 at +46 and -59.70 at +47 dB, next to the known -59.5 at +48 dB (`docs/BLOCKERS.md`). Nothing here changes that sound.
+- **When it applies:** the graph reads Character and drive once per note, after the macros. Neither moves under a sounding note, so there is no step in one. The closing follows the group's own drive, not the level that reaches it.
+- **Nothing else moves:** the 742 renders of D-644 are byte-identical to main. Every preset and fixture stores 0.5.
+- **Tests:** harmonics against each shape's formula from 44.1 to 192 kHz, live and Reference; the kick-band sweep over drive and Character; one voice reused with another Character. The cache key case has a type that reads Character in every group, so `shape` left its list of silent parameters.
+- **Known gap, accepted for slice 1:** the limits hold with the layer at 0 dB. Behind a louder layer (the wavefolder from +1 dB, the diode from +2 dB) Character can break them: diode -54.12 live at worst (-59.51 at 0.5), wavefolder -39.46 live and -67.92 Reference (-40.09 and -68.98 at 0.5); with Bias too -53.61, and -36.59 and -62.89. At drive +26 dB behind +12 dB the wavefolder goes from -84.88 to -78.53 Reference, so the stored kick has it too. The inflator goes over only together with Bias. The first table left Character out, and was too good for Bias (D-646). Table, coverage and reasons as for Bias (D-646, BLOCKERS "Bias and Character over the aliasing limits"). No bundled preset stores a Character other than 0.5. P4-ENG-003 is not passed while this is open.
+
+## D-646 Bias of the shaper groups (P4-ENG-003, slice 1)
+- **Decision:** `shpX.bias` is added to the shape's argument after the drive, the same way for all eleven types: output = gain x (f(drive x input + bias) - f(bias)). A 7 Hz DC blocker follows, as the diode has. So silence stays silent and a note starts without a step. A biased layer sleeps about half a second after its signal has ended: the blocker's state becomes exactly 0 once it is under -200 dBFS. The diode keeps its own blocker, which needs 16 s, as on main. With bias 0 the code path is the old one.
+- **It closes at high drive:** the range of Bias goes linearly in dB from full at +30 dB of drive to 0 at +44 dB, for every type. Without this the live voice breaks the aliasing limit of -60 dBFS: overdrive from +34 to +40 dB (worst -59.56), diode from +41 dB (worst -58.84), inflator at Character 1 from +36 to +39 dB (worst -59.90). With it the sweep over type, drive, bias and Character, layer at 0 dB, reads -60.24 live and -87.8 Reference at worst. Louder layers and two runs of shapers can go over (BLOCKERS "Bias and Character over the aliasing limits"). An offset of 1 on an argument of about 63 (+36 dB) changes little anyway.
+- **The layout rule leaves Bias out,** also in the level a segment hands on to the next one and to the bus. So turning Bias up drops no group, no pass and no gain. Two biased shapers at the limit of the rule read -77.7 live and -94.7 Reference at worst, and a test holds the limits there.
+- **When a bias would wake a clipper, the kick plays without Bias.** A hard clip whose input stays under its ceiling does nothing, or is only a gain, and the rule does not count it. A bias in front of it or on it can make it clip. If the rule would not take it as one more shaper, every Bias of the kick counts as 0 (`kIssueBiasRejected`), bit for bit, live and stored. Letting the clipper through was measured: up to -58.6 live and -70.7 Reference. Layers that are off are not judged.
+  - **This is the conservative fallback after three review rounds.** Three versions that took only the clipper, or only its idle passes, out of the chain each lost something it still did: its neighbour, its output gain, its drive as a gain.
+  - **Price:** in such a chain Bias has no effect at all, and the editor does not say so (see D-649). None of the eight bundled presets is such a chain. Finer: refuse the bias per group. Not done.
+- **Cost:** the biased path runs through the same block kernels as the plain one. The worst legal graph at full Bias, 2 s kick, one cloud VM: stored render 122 ms against 101 without bias (budget 150), live p99 per 64 samples 96 us against 79 (budget 67, over it on main already). `km_bench` has both cases. Not measured on the reference machine.
+- **The first step of the control is a real step:** the 7 Hz blocker starts to act at the smallest bias. A tanh at +12 dB on a 55 Hz sine goes from a peak of 1.00 to 1.20 between bias 0 and 0.001. Notes read it once, so nothing jumps while a note sounds.
+- **When it applies:** read once per note, after the macros, like Character and drive. It is in the render key.
+- **Live DC, accepted and documented:** Bias can push the live voice far over the DC rule. Every active group at the same bias, 48 kHz, percent of full scale, notes F1 / C2:
+
+  | Preset | 0 | 0.1 | 0.3 | 1.0 |
+  |---|---|---|---|---|
+  | raw_01 | 0.03 / 0.01 | 0.2 / 1.9 | 0.5 / 5.4 | 3.3 / 12.7 |
+  | frenchcore_01 | 0.0 / 0.0 | 0.6 / 0.8 | 1.8 / 2.5 | 7.9 / 10.3 |
+  | euphoric_01 | 0.03 / 0.01 | 0.04 / 0.8 | 0.2 / 2.2 | 0.5 / 5.8 |
+  | gabber_01 | 0.01 / 0.01 | 1.1 / 1.2 | 2.5 / 2.7 | 3.4 / 3.8 |
+  | uptempo_01, zaag_01, zaag_02, zaag_03 | at most 0.08 | at most 0.13 | at most 0.24 | at most 0.42 |
+
+- **Where it comes from:** on `raw_01`, `frenchcore_01`, `euphoric_01` and `uptempo_01` at bias 1 the bus clipper makes nearly all of it from the lopsided wave: with the clipper off they read 0.02 or less. On `gabber_01` 1.5 percent is there before the clipper.
+- **Why accepted:** the default is 0, no bundled preset uses it, and stored kicks stay clean (0.02 at most in this table). A test holds the stored side at bias -1 and 1 on every bundled preset. The preset rule is unchanged: a bundled preset with Bias must meet the live DC rule like every other.
+- **For the user guide** (none exists yet; the same text is in the contract and in BLOCKERS):
+  - "Bias makes a shaper push harder on one side of the wave and adds even overtones. Even a very small Bias changes the shape of the lows a little. It works best at low and medium drive: above +30 dB it does less and less, and from +44 dB nothing."
+  - "High Bias shifts the wave off its centre while you play live, by up to about 13 percent of full scale in our tests. The stored version of the kick, which takes over once it has been rendered in the background, does not have that shift."
+  - "Bias may have no effect in a kick with a hard clip that is not clipping, next to another shaper: Bias would make it clip, and the two together would add false tones. Switch that hard clip off and try again."
+  - "Character of the diode: above +36 dB of drive the upper half of the knob does less, and from +44 dB everything above the middle sounds like the middle."
+- **Nothing else moves:** of the 742 renders of D-644 only the 28 of `asym_diode_dc` change. It stores Bias 0.7 for this purpose. Every reading pinned on it keeps its value and gets the kick it was taken from, the fixture at bias 0; the fixture as saved gets readings of its own from the evaluator.
+- **Known gap, accepted for slice 1:** behind a louder layer (from +1 dB with Character too, from +2 dB with Bias alone) and in a chain split into two runs of shapers, a Bias can break a limit that holds without it, the Reference limit included. Worst with Bias alone -37.33 live and -63.93 Reference, with Character too -36.59 and -62.89 (wavefolder, layer +12 dB, drive +29 dB; -40.09 and -69.51 without either). The first table was too good: 2 dB steps of drive at two layer levels. All readings and what the sweep leaves out: BLOCKERS "Bias and Character over the aliasing limits". Why it is accepted: no bundled preset uses Bias, no rule on main limits a single group by the level that reaches it, and a rule for one knob at a time is the wrong place to fix that. A test holds the readings, another keeps it out of the bundled presets. -60 and -80 stay. P4-ENG-003 is not passed while this is open.
+- **KM_DSP_VERSION 8 to 9,** once for the whole slice. For the same parameters these now sound different: an enabled notch or band-pass bell (D-644), Character away from 0.5 on a diode, an inflator or a wavefolder (D-645), and a Bias other than 0 on a running shaper group under +44 dB of drive (this decision). With the three at their defaults nothing moves: a second comparison with main, 3560 renders of every preset and fixture at four notes and of 300 random kicks, differs in the 80 of `asym_diode_dc` alone, and not in those of the same fixture at Bias 0. The golden record holds version 9 with both Windows tags, equal on all 15 renders. All 15 moved, because every fingerprint kick holds Bias 0.2 and Character 0.25 and now two more bell types; no table and no other golden file did. The kicks of the old record with Bias 0 and Character 0.5 still pass it on the new engine.
+- **Alternative:** a range of 0.2 of today's, which keeps `raw_01` near 3.5 percent. Rejected: the control would do little.
+
+## D-647 Phaser spread stays without effect (P4-ENG-003, slice 1)
+- **Decision:** not wired. Spread means different phases left and right, and the layer graph is mono: there is no second channel for it to sound on. The stereo part of the plugin comes after the cache and has no phaser.
+- **Alternative:** spreading the notches in mono. Rejected: that is another effect under the name of this one, and would have to change when the graph gets a second channel.
+
+## D-648 Reverb size and mod stay without effect in this slice (P4-ENG-003)
+- **Decision:** out of slice 1. A version for the plate only was possible for part of it, but a knob that works for one of two reverb types confuses more than it helps.
+
+## D-649 Controls without effect in the editor: proposal, not built (P4-ENG-003)
+- **First: "Bias does nothing here" has to be visible.** When the layout rule refuses the bias (`kIssueBiasRejected`, D-646), the knob moves and the kick does not change. The editor shows it at the Bias of every group, with the reason: "a hard clip in this kick would start to clip".
+- **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
+- **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
+- **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).

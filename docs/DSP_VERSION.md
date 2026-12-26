@@ -87,15 +87,13 @@ recorded tags only, until the other tags are recorded. Tables are exact everywhe
 does not render, so a change confined to one of these passes it and needs a bump by hand:
 - Blocks not rendered yet (asserted): vocoder, formant, multiband, transient, widener, mono below. Automation
   lanes on levels and output gains (D-563, `engine/LevelLanes.h`): rendered, but no fingerprint kick has one.
-- Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine) and the `notch`
-  and `bandPass` bell types (an enabled one is off). Asserted equal to their fallback.
-- Shaper parameters the layer graph does not read yet: Character (`shpX.shape`) and Bias. Every
-  shaper runs its defaults: the waveshaper's tanh curve only (atan, algebraic, cubic and hard clip
-  are not rendered; the atan and algebraic tables are hashed), the diode at asymmetry 0.5 (mutant M3
-  on `setAsymmetry` is equivalent today), the inflator at curve 0 and full effect, the wavefolder at
-  softness 0.5, the bitcrusher at 8 bits. The kicks hold Character 0.25 and Bias 0.2, not the
-  defaults, so a landing moves the renders; the coverage case renders all eleven types at Character
-  0.95 and at Bias -0.7 and asserts both unchanged, which names the slot that landed.
+- Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine). Asserted equal to it.
+- Shaper parameters: Character (`shpX.shape`) reaches the diode, the inflator and the wavefolder (D-645); the kicks
+  hold it at 0.25, away from the default. The other types run their defaults whatever it says: the
+  waveshaper's tanh curve only (atan, algebraic, cubic and hard clip are not rendered; the atan and
+  algebraic tables are hashed), the bitcrusher at 8 bits, the inflator at full effect. Bias (0.2 in the
+  kicks) reaches every type (D-646). The coverage case renders all eleven types at Character 0.95 and at
+  Bias -0.7 and names a type that starts or stops reading one.
 - `kPhrygian`, `kMajorPentatonic` and `kWholeTone` (`dsp/ResonatorBank.cpp`): no registry scale maps
   to them (`engine/LayerGraph.cpp`), so a change there moves no render.
 - Continuous parameters at one value per kick variant: code reached only in other ranges is not
