@@ -7,6 +7,7 @@
 
 #include "CacheHost.h"
 #include "EngineHost.h"
+#include "LimiterSplitStages.h"
 #include "PresetCorpus.h"
 #include "Sha256.h"
 
@@ -1083,6 +1084,71 @@ TEST_CASE("load, 44.1 to 96 kHz, prepare again, render", "[p5-plg-005][engine]")
     }
     CHECK(fixtures >= 19u);
     CHECK(audible >= shipped().entries().size() + fixtures / 2);
+}
+
+TEST_CASE("load, 44.1 to 96 kHz, prepare again: stored kicks play the reference render", "[p5-plg-005][engine]") {
+    // The expected sound is ReferenceRenderer's own at the new rate, bit for bit (contract, Amendment 1).
+    std::size_t audible = 0, states = 0;
+    const auto play = [](Instance& x, std::size_t n, int note, int velocity) { // one kick from silence, in blocks of 256
+        x.engine->reset();
+        std::vector<float> out;
+        while (out.size() < n) {
+            const auto part = x.block(std::min<std::size_t>(256, n - out.size()), out.empty() ? std::vector<MidiEvent>{noteAt(0, note, velocity)} : std::vector<MidiEvent>{});
+            out.insert(out.end(), part.begin(), part.end());
+        }
+        return out;
+    };
+    const auto check = [&](const std::string& name, const std::string& saved, bool mustSound) {
+        INFO(name);
+        cached::ManualExecutor exec; // outlives the engine
+        Instance x(shipped(), 44100.0, 128, &exec);
+        REQUIRE(x.controller.restore(saved).ok);
+        if (x.host[hostSlot("master.gain")] > 0.0f) x.set("master.gain", 0.0f); // above 0 dB a hit is limited once more
+        const auto serveAll = [&] {
+            x.block(64);
+            while (exec.serve()) x.block(64);
+        };
+        play(x, 256, 29, 127);
+        serveAll();
+        const auto oldHits = x.engine->cacheHits();
+        play(x, 256, 29, 127);
+        REQUIRE(x.engine->cacheHits() == oldHits + 1); // a render of the old rate is stored
+
+        REQUIRE(x.engine->prepare(96000.0, 256));
+        const ParamValues values = x.effective();
+        for (const auto& [note, velocity] : {std::pair{29, 127}, {33, 64}, {36, 1}}) {
+            INFO("note " << note);
+            const auto hits = x.engine->cacheHits();
+            play(x, 256, note, velocity);
+            CHECK(x.engine->cacheHits() == hits); // nothing of the old rate is found
+            serveAll();
+            const cached::Product want = cached::product(values, note, velocity, 96000.0);
+            const auto n = want.samples.size() + 2000;
+            const auto got = play(x, n, note, velocity);
+            REQUIRE(x.engine->cacheHits() == hits + 1);
+            const auto gain = static_cast<float>(want.report.playbackGain);
+            REQUIRE(gain <= 1.0f);
+            // The stage on the engine's sum only delays a kick, but for a runaway state (P4-CCH-003, row 15).
+            const auto expected = split::verificationStage(cached::hitOracle(want, gain, static_cast<std::int64_t>(n), split::smoothingLatency(96000.0)), 96000.0);
+            CHECK(firstMismatch(got, expected) == -1);
+            if (note != 29) continue;
+            if (mustSound) REQUIRE(largest(got) > 0.01f);
+            audible += largest(got) > 0.01f ? 1u : 0u;
+        }
+        ++states;
+    };
+    for (const auto& entry : shipped().entries()) {
+        Instance source(shipped(), 0.0);
+        REQUIRE(source.controller.loadPreset(entry.id));
+        check(entry.id, source.controller.save(), true);
+    }
+    for (const auto& path : listJson(fixtureDir())) { // some are silent by design
+        Preset preset;
+        REQUIRE(loadPresetFile(path, preset).ok);
+        check(path.stem().string(), saveState({"some_preset", preset}), false);
+    }
+    CHECK(states >= shipped().entries().size() + 19u);
+    CHECK(audible >= shipped().entries().size() + (states - shipped().entries().size()) / 2);
 }
 
 TEST_CASE("any order of prepare, load and reset", "[p5-plg-005][engine]") {
