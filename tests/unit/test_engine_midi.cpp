@@ -8,11 +8,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <string_view>
 #include <vector>
 
 using namespace km::engine;
@@ -167,7 +169,38 @@ TEST_CASE("the pitch reader reads the test frequencies and sees an offset", "[p5
 
 namespace {
 
+/// Readings over the 5 cents that are pinned one by one (D-661). The saw of these kicks slides in pitch while the test reads and
+/// turns the phase of the sum; their sub alone has to be on the note. Any other preset, note or rate keeps the plain rule.
+struct PinnedTail {
+    std::string_view name;
+    int note;
+    double sr, cents;
+};
+constexpr std::array<PinnedTail, 12> kPinnedTails{{
+    {"uptempo_02", 33, 44100.0, 7.176},
+    {"uptempo_02", 33, 48000.0, 7.178},
+    {"uptempo_02", 33, 96000.0, 7.105},
+    {"uptempo_05", 29, 44100.0, 6.323},
+    {"uptempo_05", 29, 48000.0, 6.278},
+    {"uptempo_05", 29, 96000.0, 5.992},
+    {"uptempo_05", 33, 44100.0, 19.353},
+    {"uptempo_05", 33, 48000.0, 19.418},
+    {"uptempo_05", 33, 96000.0, 18.804},
+    {"uptempo_06", 36, 44100.0, 9.407},
+    {"uptempo_06", 36, 48000.0, 9.474},
+    {"uptempo_06", 36, 96000.0, 9.493},
+}};
+constexpr double kPinnedMargin = 1.05;
+
+/// The preset with nothing but its rumble layer.
+Preset subAlone(Preset p) {
+    for (const auto layer : {pid::Layer::Tok, pid::Layer::Tick, pid::Layer::Punch, pid::Layer::Tail, pid::Layer::Noise})
+        p.values.set(pid::layer(layer, pid::LayerSlot::Enabled), 0.0f);
+    return p;
+}
+
 void checkTailOnNote(const Part& part) {
+    std::size_t pinned = 0, listed = 0;
     const std::pair<int, double> notes[] = {{29, 43.654}, {33, 55.000}, {36, 65.406}};
     int presets = 0;
     std::size_t index = 0;
@@ -176,6 +209,7 @@ void checkTailOnNote(const Part& part) {
         if (entry && (entry->fixture || !tailTracksTheKey(entry->effective))) continue;
         if (!part.has(index++)) continue; // the default snapshot is entry 0
         presets += entry ? 1 : 0;
+        if (entry) listed += static_cast<std::size_t>(std::count_if(kPinnedTails.begin(), kPinnedTails.end(), [&](const PinnedTail& q) { return entry->name == q.name; }));
         const ParamValues effective = entry ? entry->effective : ParamValues{};
         for (const double sr : {44100.0, 48000.0, 96000.0}) {
             for (const std::size_t block : {std::size_t{64}, std::size_t{128}, std::size_t{512}}) {
@@ -187,11 +221,31 @@ void checkTailOnNote(const Part& part) {
                     if (entry) host.load(entry->preset);
                     const Pitch got = tailPitch(host, effective, note, sr, block, expected);
                     CHECK(got.presence > 0.2);
-                    CHECK(std::abs(cents(got.hz, expected)) < 5.0);
+                    const double off = std::abs(cents(got.hz, expected));
+                    const auto pin = std::find_if(kPinnedTails.begin(), kPinnedTails.end(), [&](const PinnedTail& t) {
+                        return entry && entry->name == t.name && note == t.note && std::abs(sr - t.sr) < 1.0;
+                    });
+                    if (pin == kPinnedTails.end()) {
+                        CHECK(off < 5.0);
+                        continue;
+                    }
+                    ++pinned;
+                    CHECK(off <= kPinnedMargin * pin->cents);
+                    CHECK(off > 5.0 / kPinnedMargin); // well inside: take the entry out
+                    const Preset sub = subAlone(entry->preset);
+                    ParamValues subValues;
+                    applyMacros(sub.macros, sub.values, subValues);
+                    EngineHost alone(sr, static_cast<int>(block));
+                    alone.load(sub);
+                    const Pitch low = tailPitch(alone, subValues, note, sr, block, expected);
+                    INFO("sub alone " << low.hz << " Hz");
+                    CHECK(low.presence > 0.2);
+                    CHECK(std::abs(cents(low.hz, expected)) < 5.0);
                 }
             }
         }
     }
+    CHECK(pinned == 3 * listed); // three block sizes each
     CHECK(presets >= 5);
 }
 
@@ -560,6 +614,11 @@ TEST_CASE("split cases: the parts in km_facade_tests cover every preset once", "
     const auto cases = registeredCases();
     const std::vector<std::string> none;
     CHECK(partProblems(cases, tail, tracking) == none);
+    for (const PinnedTail& q : kPinnedTails) {
+        const CorpusEntry* e = findEntry(q.name);
+        INFO(q.name);
+        CHECK((e != nullptr && !e->fixture && tailTracksTheKey(e->effective))); // else no part reads it
+    }
     CHECK(partProblems(cases, onset, corpus().size()) == none);
     CHECK(unguardedGroups(cases, {tail, onset}) == none);
 }
