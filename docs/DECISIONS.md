@@ -3427,7 +3427,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** the buffers of D-651 took one engine at 192 kHz to 59.522 MB, over the 59.5 MB of the test "memory at the highest rate". Main stood at 59.496. The limit stays.
 - **Decision:** a note's key is built in the write slot of the job queue (`InstanceRenders::nextKey()`). Offline the miss stays in that slot, for nothing is posted then. Of the newest job only the key's 64-bit hash is kept: two keys with one hash would put off one request to the next note, never play a wrong kick. The buffers of D-651 hold floats, and all players share the buffers of the moving gain.
 - **Measured (Linux):** 59.488 MB. A miss copies 8 KB less.
-- **There is no room left:** 12 KB under the limit. Whoever adds memory to `KickEngine`, `KickVoice` or anything they hold has to save as much elsewhere first. At 192 kHz a buffer of 1.3 ms per player is 3 KB. Run the case without `-s`: Catch's own output counts as heap then.
+- **Room:** 12 KB under the limit then, 2.98 MB since D-656. Run the case without `-s`: Catch's own output counts as heap then.
 
 ## D-653 The `prepare()` case of the pre-warm stays as it is (P4-CCH-010)
 - **What was tried:** a new form of "pre-warm does not block prepareToPlay" that repeats a slow call before it fails. Not merged.
@@ -3703,6 +3703,15 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
+
+- **Why:** "memory at the highest rate" failed in the Linux Debug job on main b219634e and on the branch of #122, with 59,500,640 of 59,500,000 bytes. The same tree had passed as 3047b72. The limit stays.
+- **Cause of the size:** `ZeroPhaseSubsonic::reserve()` grew its buffer with `resize()` alone, and `std::vector` then takes up to twice the old size: 7.07 MB for the longest cached kick at 192 kHz, where 4.10 are needed. The renderer's scratch could do the same, depending on the order of the kick lengths.
+- **Decision:** both reserve the exact size first. It happens where a render is made, so never in real time (an offline bounce makes its renders on the host's thread, D-596), and changes no sample. A longer kick than any before now always allocates; that is one copy per new longest kick.
+- **Measured (Linux VM):** 56.519 MB with clang and gcc, Debug and Release alike, before 59.488. In the worst order of lengths a renderer held 23.8 MB, now what the longest kick alone takes.
+- **Why the figure differs between machines:** the case reads the C library's heap figures (`mallinfo2`), and those contain its own reserve of freed blocks. With one and the same program, `glibc.malloc.tcache_count=0` moves them by 5 to 13 KB. CI has Ubuntu 26.04, the VM 24.04. That this made the difference on CI was not tested there. Debug or Release, the compiler, the allocation guard and a long environment changed nothing.
+- **Not the engine's own:** the case also counts about 0.5 MB of sinc tables (`SincKernel::live()`, `reference()`), which all engines of a process share. Left as it is.
 
 ## D-670 Every run of shapers is band-limited, KM_DSP_VERSION 9 to 10 (P3-DSP-026B)
 - **Decision:** the filter of D-355 runs before every run of shapers in a chain, not only the first. A run leaves content between 20 and 24 kHz; behind an effect or a gain-only group the next run mixed it down into the audible band.

@@ -140,6 +140,17 @@ TEST_CASE("zero-phase subsonic: deterministic, reusable, and no allocation in pr
     CHECK(std::memcmp(a.data(), c.data(), a.size() * sizeof(float)) == 0);
 }
 
+TEST_CASE("zero-phase subsonic: the work space holds what the longest kick needs and no more", "[p1-eng-008][fast]") {
+    ZeroPhaseSubsonic z;
+    z.prepare(192000.0, 384000);
+    std::size_t longest = 384000;
+    for (const std::size_t n : std::vector<std::size_t>{384000, 100, 400000, 455040, 300000}) {
+        z.reserve(n);
+        longest = std::max(longest, n);
+        CHECK(z.heapBytes() == (longest + z.padSamples()) * sizeof(double));
+    }
+}
+
 TEST_CASE("zero-phase subsonic: one non-finite sample stays local, the rest is the result for a 0 there", "[p1-eng-008][fast]") {
     // Review round 1 of PR #40, finding 7: a NaN read unchecked spread through both passes into every
     // sample. The low-pass estimate counts it as 0; the sample itself stays non-finite for the limiter.
