@@ -1156,6 +1156,41 @@ TEST_CASE("memory at the highest rate", "[p4-cch-003][engine]") {
 #endif
 }
 
+// The same process rule as above.
+TEST_CASE("a renderer holds no more after shorter kicks than after the longest alone", "[p4-cch-003][engine]") {
+#if defined(__linux__) && defined(__GLIBC__)
+  if (!km::test::allocCounterActive())
+    SKIP("a sanitizer owns the heap: the C library's figures say nothing");
+  const auto heap = [] {
+    const auto info = ::mallinfo2();
+    return info.uordblks + info.hblkhd;
+  };
+  const auto held = [&](const std::vector<float> &lengths) {
+    std::vector<float> out;
+    out.reserve(500000);
+    const std::size_t before = heap();
+    km::engine::ReferenceRenderer renderer;
+    for (const float length : lengths) {
+      km::engine::RenderRequest rq;
+      rq.note = 29;
+      rq.velocity = 127;
+      rq.sampleRate = 192000.0;
+      REQUIRE(renderer.render(Patch{length, 0.0f, false}.values(), rq, out));
+    }
+    return heap() - before;
+  };
+  (void)held({0.2f}); // the shared tables of the first voice
+  const std::size_t want = held({2.37f});
+  CHECK(want > 10 * 1000 * 1000); // it is seen
+  for (const auto &lengths : std::vector<std::vector<float>>{{0.5f, 2.37f}, {1.6f, 2.37f}, {2.1f, 2.37f}}) {
+    INFO("after " << lengths[0] << " s");
+    CHECK(held(lengths) < want + 64 * 1024);
+  }
+#else
+  SKIP("needs mallinfo2 of the GNU C library");
+#endif
+}
+
 // ---- row 25: where the voice went idle
 // ---------------------------------------------------------
 

@@ -59,7 +59,9 @@ public:
     /// Work space for a buffer of n samples (n plus the pad). Allocates only when n is larger than
     /// any before. Not real-time safe.
     void reserve(std::size_t n) {
-        if (work_.size() < n + pad_) work_.resize(n + pad_);
+        if (work_.size() >= n + pad_) return;
+        work_.reserve(n + pad_); // resize() alone takes up to twice that: 3 MB for the longest kick at 192 kHz
+        work_.resize(n + pad_);
     }
 
     /// In place on x[0, n): lowPass(x, n), then subtractLowPass(x, n, end, fadeSamples). `end` is the
