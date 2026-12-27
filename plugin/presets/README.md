@@ -110,8 +110,8 @@ The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
 
 Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer,
 drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in all seven, and the phaser of 03
-(mix 0.001) and the flanger of 07 (0.004) do next to nothing. Their live DC is far over the limit for a shipped kick. **Whether that is allowed is not decided yet.** Until it
-is, their live DC tests are red.
+(mix 0.001) and the flanger of 07 (0.004) do next to nothing. Their live DC is far over the limit for a shipped kick. Joan
+heard them and accepted that (D-661).
 
 While a kick plays live, a part of it sits off zero. Once its stored render is ready it does not, and an export uses stored
 renders. The offset itself can not be heard, but it takes headroom and can click where a kick is cut or a limiter follows.
@@ -119,38 +119,37 @@ Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
 
 | Preset | Home | Highest, at | Under 2 percent | Keeps its attack |
 |---|---|---|---|---|
-| `uptempo_02` | F1 | 2.6, A#2 | C1 to G#2, B2 | C1 to B2 |
-| `uptempo_03` | F1 | 1.3, G2 | C1 to B2 | C1 to B2 |
-| `uptempo_04` | F1 | 1.1, G2 | C1 to B2 | D#1 to B2 |
-| `uptempo_05` | F1 | 1.6, G1 | C1 to B2 | C1 to B2 |
-| `uptempo_06` | F1 | 1.3, E1 | C1 to B2 | C1 to B2 |
-| `uptempo_07` | E1 | 9.5, F#2 | G1, G#1, C#2, E2, G#2, A2, B2 | C1 to B2 |
-| `uptempo_08` | E1 | 18.1, E2 | D#1, F1 to G1, B1 to C#2, G#2 | C1 to B2 |
+| `uptempo_02` | F1 | 2.7, A#2 | C1 to G#2, B2 | C1 to B2 |
+| `uptempo_03` | F1 | 1.2, G2 | C1 to B2 | C1 to B2 |
+| `uptempo_04` | F1 | 1.0, A1 | C1 to B2 | D#1 to B2 |
+| `uptempo_05` | F1 | 1.9, G1 | C1 to B2 | C1 to B2 |
+| `uptempo_06` | F1 | 1.4, E1 | C1 to B2 | C1 to B2 |
+| `uptempo_07` | E1 | 10.3, F#2 | G1, G#1, C#2, E2, G#2, A2, B2 | C1 to B2 |
+| `uptempo_08` | E1 | 20.4, E2 | D#1, F1 to G1, B1 to C#2, G#2 | C1 to B2 |
 
-- **`uptempo_08`: play it from C1 to C#2.** There it stays at or under 5.0 percent. From D2 to G2 it reads 9 to 18 percent, so
-  live and stored differ most there; A#2 reads 9.
-- **`uptempo_07`: no range is clean.** It reads 4 to 7 percent from C1 to F#1 and most at D#2 (7.4) and F#2 (9.5). Leave those two out.
+- **`uptempo_08`: play it from C1 to C#2.** There it stays at or under 5.6 percent. From D2 to G2 it reads 9 to 20 percent, so
+  live and stored differ most there; A#2 reads 10.
+- **`uptempo_07`: no range is clean.** It reads 4 to 8 percent from C1 to F#1 and most at D#2 (8.3) and F#2 (10.3). Leave those two out.
 - **For the final sound listen to the stored kick:** let it play once after a change, or export.
-- **Knobs raise it.** Worst found by a search with several knobs moved: 02 3.8, 03 2.4, 04 2.9, 05 2.0, 06 2.1, 07 12.0, 08 19.4 percent (D-663).
+- **Knobs raise it.** Worst found by a search with several knobs moved: 02 4.3, 03 2.5, 04 3.4, 05 2.4, 06 2.4, 07 13.7, 08 22.0 percent (D-663).
 
-**Aliasing and live cost** (D-664), measured like the figures of Zaag 02 and 03 above. Aliasing in dBFS, median and worst note.
-Live cost is the p99 of a sounding block against `zaag_01` in the same runs, because this cloud VM was 1.5 times slower than the
-one of the figures above (`zaag_01` 194 us instead of 129):
+**Aliasing and live cost** (D-664), since every run of shapers is band-limited (P3-DSP-026B). Aliasing in dBFS of the kick held
+on its note, median and worst note. The stored figures are at the floor of that measure. Live cost is the p99 of a sounding
+block against `zaag_01` in the same runs:
 
 | Preset | Aliasing, live | Aliasing, reference | Live cost, times `zaag_01` |
 |---|---|---|---|
-| `uptempo_02` | -68, -42 (B2) | -56, -35 (G1) | 1.84 |
-| `uptempo_03` | -48, -34 (C2) | -52, -43 (D#2) | 1.82 |
-| `uptempo_04` | -30, -26 (A#2) | -33, -29 (D1) | 1.77 |
-| `uptempo_05` | -63, -58 (F2) | -52, -33 (C2) | 1.79 |
-| `uptempo_06` | -68, -67 (F1) | -56, -53 (A1) | 1.79 |
-| `uptempo_07` | -49, -35 (A#2) | -53, -32 (F#1) | 1.43 |
-| `uptempo_08` | -67, -54 (F1) | -53, -50 (E2) | 1.40 |
-| `zaag_02`, same runs | -36, -24 (A2) | -37, -32 (E2) | 1.76 |
-| `zaag_03`, same runs | -48, -34 (D2) | -49, -41 (D#2) | 1.76 |
+| `uptempo_02` | -70, -66 (G#1) | -57, -52 (G#1) | 1.91 |
+| `uptempo_03` | -69, -66 (F#2) | -55, -53 (C2) | 1.89 |
+| `uptempo_04` | -65, -61 (C1) | -54, -51 (C2) | 2.02 |
+| `uptempo_05` | -65, -61 (F#2) | -54, -50 (A1) | 1.97 |
+| `uptempo_06` | -69, -67 (F1) | -56, -53 (A1) | 1.87 |
+| `uptempo_07` | -70, -66 (F#2) | -57, -54 (D2) | 1.80 |
+| `uptempo_08` | -67, -54 (F1) | -54, -50 (A1) | 1.75 |
+| `zaag_02`, same runs | -65, -55 (D#1) | -54, -51 (F#2) | 1.77 |
+| `zaag_03`, same runs | -69, -65 (E2) | -57, -52 (D#2) | 1.83 |
 
-So `uptempo_04` is the only one with a median like that of `zaag_02`. All seven are over the budget of BRIEF 9b while they play live, 02 to
-06 by about as much as Zaag 02 and 03.
+All seven are over the budget of BRIEF 9b while they play live, by about as much as Zaag 02 and 03.
 
 ## Stereo width (D-606 to D-610)
 `uptempo_02`, `03`, `04`, `06`, `07` and `08` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left

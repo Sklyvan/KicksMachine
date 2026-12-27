@@ -92,7 +92,11 @@ struct BundledMacroDc {
 };
 
 inline const std::vector<BundledMacroDc>& bundledMacroDcCaps() {
-    static const std::vector<BundledMacroDc> rows{};
+    // The highest reading of a search (D-663) plus 5 percent at most, and none over 22.1 percent of the peak.
+    static const std::vector<BundledMacroDc> rows{
+        {"uptempo_02", 45.0}, {"uptempo_03", 27.0},  {"uptempo_04", 35.0}, {"uptempo_05", 25.0},
+        {"uptempo_06", 25.0}, {"uptempo_07", 144.0}, {"uptempo_08", 221.0},
+    };
     return rows;
 }
 

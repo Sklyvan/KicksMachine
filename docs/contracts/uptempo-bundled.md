@@ -1,4 +1,4 @@
-# Contract: seven bundled Uptempo presets (exceptions open, D-661)
+# Contract: seven bundled Uptempo presets (exceptions accepted, D-661)
 
 Joan accepted seven Uptempo kicks by ear on 26 December 2026 ("awesome and perfectly usable"). They heard the live render at the home note with the accepted side below. The decision ids are D-658 to D-669.
 
@@ -23,22 +23,22 @@ The accepted width was made outside the plugin: left is mid plus side, right is 
 | uptempo_07 | +9.6 | +2.0 | +2.1 | +12.5 | +5.8 | -1.7 | -7.8 | -7.1 |
 | uptempo_08 | +3.4 | -4.6 | -1.0 | +13.7 | +7.8 | +1.0 | -5.2 | -4.9 |
 
-The high figures at 1 kHz are where the side is still 20 dB or more under the mid. All six are more than 2 dB off somewhere from 1 to 16 kHz, so Joan hears them again.
+The high figures at 1 kHz are where the side is still 20 dB or more under the mid. All six are more than 2 dB off somewhere from 1 to 16 kHz, so Joan heard them again, in the plugin's width, and accepted them on 27 December 2026. The table is from the engine before every run of shapers was band-limited.
 
 The drafts are schema 2 and hold no width.
 
-The live DC is far over the rule for a shipped kick (P4-ENG-001, 0.1 percent of full scale). No cap changes without a decision by Joan. The stored render has no such offset.
+The live DC is far over the rule for a shipped kick (P4-ENG-001, 0.1 percent of full scale). Joan accepted it (D-661). The stored render has no such offset.
 
 ## Acceptance cases
 | # | Case | State |
 |---|---|---|
 | 1 | Files as `savePreset` writes them, schema 3, saved knobs give the saved values (`test_preset_corpus_contract.cpp`, `preset_canonical_valid`) | green |
 | 2 | Mono sum bit for bit that of the draft, 84 renders each (D-658); checked by hand, no test holds it | done |
-| 3 | "a bundled Uptempo preset keeps its attack over its range", notes 24 to 47 | red for 04 on 24 to 26 |
-| 4 | "row 7: ... judged as saved", one case per kick | red: live DC, and one reading of 07 |
-| 5 | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" and the strict case of P4-ENG-001 | red: live DC |
-| 6 | "live DC under the macros ... at the corners" and the slow macro positions (D-663) | red: no cap of their own |
-| 7 | "the tail sits on the played note" | red for 02 at 33, 05 at 29 and 33, 06 at 36 |
+| 3 | "a bundled Uptempo preset keeps its attack over its range", notes 24 to 47 | green, 04 counts from 27 |
+| 4 | "row 7: ... judged as saved", one case per kick | green with the listed readings |
+| 5 | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" and the strict case of P4-ENG-001 | green with the listed readings |
+| 6 | "live DC under the macros ... at the corners" and the slow macro positions (D-663) | green with a cap per kick |
+| 7 | "the tail sits on the played note" | green; 02 at 33, 05 at 29 and 33, 06 at 36 are pinned |
 | 8 | Sample rate cases, bass in the side, probe with both channels | green |
 
-Every red one waits for Joan (D-661). Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.
+Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.

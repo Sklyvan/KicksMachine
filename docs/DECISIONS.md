@@ -3690,15 +3690,17 @@ Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono 
 - `uptempo_08`: the first range of Punch, output 2.07 to 12 dB and lane depth -1 to -0.5, put the output beside a rounding tie at half of all knob positions, where two builds could round apart. It is now 2.07 to 11.07 dB and -1 to -0.4. The saved sound is the same bits.
 - Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.
 
-## D-661 OPEN: what Uptempo 02 to 08 would need from the accepted tests
-**Nothing here is approved. Joan decides, and until then the cases stay red on the branch.** No rule, cap or existing entry is changed.
-- **Live DC** (P4-ENG-001, 0.1 percent of the peak). Worst note as saved at 48 kHz, percent: 02 2.6, 03 1.3, 04 1.1, 05 1.6, 06 1.3, 07 9.5, 08 18.1. The stored render has no offset. `tests/BundledDcExceptions.h` is the empty list for it.
-- **It can not be lowered without a change to the sound.** 26 minutes of search per kick over start phases, levels, attacks, tuning, lane values and the bus clipper drive, with a loss of at most 0.48 against the draft: 02 to 1.8, 03 1.1, 04 1.0, 05 1.4, 06 1.2, 07 6.9, 08 17.8 percent. None is adopted.
-- **Tail on the note** (P5-PLG-002, 5 cents): 02 at note 33 reads 6.8, 05 at 29 5.1 to 5.8 and at 33 19.1, 06 at 36 9.9 cents. The sub alone is on the key; the saw slides in pitch for 0.9 to 1.2 s and turns the phase of the sum.
-- **A lane against the constant levels on its way** (D-585): 07 at note 24, 4.377 against 4.288 dB. The other 167 readings pass.
-- **Live against stored per note** (row 7): 1.9 to 6.0 dB, over the cap on every note, as with Zaag 02 and 03 (D-591). The figures are already in `kOwnLanes`, prepared and open like the rest.
-- **Attack of 04** (the rule of Zaag, notes 24 to 47): it keeps its attack from 27 up. On 24 to 26 the click thins out, the mids are up to 7.8 dB down. `kFitted` holds it to the whole range like the other six, so its case is red on those three notes.
-- **Aliasing and live cost** (no test has a limit, D-664): over BRIEF 9b by about as much as Zaag 02 and 03. `uptempo_04` aliases like `zaag_02`, the others less.
+## D-661 Uptempo 02 to 08: exceptions Joan accepted
+On 27 December 2026 Joan heard original and new of each kick in final quality, with every run of shapers band-limited (P3-DSP-026B) and the width of the plugin, and said to ship them with the cleaner sound. The exceptions below were named to Joan before. All readings are new ones at DSP version 10. No rule, cap or entry of another preset is changed.
+- **Live DC** (P4-ENG-001, 0.1 percent of the peak). Worst note as saved at 48 kHz, percent: 02 2.7, 03 1.2, 04 1.0, 05 1.9, 06 1.4, 07 10.3, 08 20.4; at the other rates up to 11.0 for 07 and 21.0 for 08. The band-limit raised 07 and 08, from 9.5 and 18.1. The stored render has no offset. `tests/BundledDcExceptions.h` lists each note and rate, 5 percent above its reading.
+- **It can not be lowered without a change to the sound.** 26 minutes of search per kick on the engine before, over start phases, levels, attacks, tuning, lane values and the bus clipper drive, with a loss of at most 0.48 against the draft: 08 only came to 17.8 percent. Nothing was adopted.
+- **Live DC under the macros:** caps in D-663.
+- **Tail on the note** (P5-PLG-002, 5 cents): 02 at note 33 reads 7.2, 05 at 29 6.3 and at 33 19.4, 06 at 36 9.5 cents. The sub alone is on the key; the saw slides in pitch for 0.9 to 1.2 s and turns the phase of the sum. Those four notes are pinned per rate, and there the sub alone has to be within 5 cents.
+- **Live against stored per note** (row 7): 2.4 to 6.1 dB, over the cap on every note, as with Zaag 02 and 03 (D-591). Listed in `kOwnLanes`.
+- **Attack of 04** (the rule of Zaag, notes 24 to 47): it keeps its attack from 27 up. On 24 to 26 the click thins out, the mids are up to 7.7 dB down.
+- **Live cost** over BRIEF 9b, about as far as Zaag 02 and 03 (D-664).
+- **Bass in the side** (D-607): the rows in `test_stereo_engine.cpp` pin readings, plus 1 dB, and are read again. They are for test widths, not for the saved ones.
+- **Not needed any more:** the lane rule of D-585. 07 at note 24 was over it on the engine before (4.377 against 4.288 dB); now all 168 readings pass.
 
 ## D-662 Long tests over all presets run in parts
 Seven more kicks make 14 fast cases long: "judged as saved" takes 397 s in Debug instead of 63, eleven others 60 to 208 s.
@@ -3710,21 +3712,22 @@ Seven more kicks make 14 fast cases long: "judged as saved" takes 397 s in Debug
 - P5-PAR-004, P5-PLG-003 and P4-ENG-001 quote names without the part.
 
 ## D-663 Live DC of Uptempo 02 to 08 under their macros, searched at four rates
-The highest reading per kick and rate, all 24 notes and any knob position, 300 s of climbing each (3,500 to 9,900 readings), in percent of the peak:
+The highest reading per kick and rate, all 24 notes and any knob position, 300 s of climbing each (5,700 to 16,400 readings), DSP version 10, in percent of the peak:
 
-| Kick | 44.1 kHz | 48 kHz | 88.2 kHz | 96 kHz | Note of the worst |
-|---|---|---|---|---|---|
-| 02 | 3.56 | 3.62 | 3.66 | **3.78** | 46 |
-| 03 | **2.38** | 2.29 | 2.29 | 2.19 | 43 |
-| 04 | 2.84 | 2.77 | 2.87 | **2.88** | 25 |
-| 05 | 1.88 | 1.94 | 1.98 | **2.01** | 31 |
-| 06 | 1.96 | 2.13 | **2.14** | 2.14 | 39 |
-| 07 | 11.66 | 11.85 | **11.99** | 11.98 | 42 |
-| 08 | 18.64 | 19.09 | 19.24 | **19.39** | 40 |
+| Kick | 44.1 kHz | 48 kHz | 88.2 kHz | 96 kHz | Note of the worst | Cap named to Joan | Cap |
+|---|---|---|---|---|---|---|---|
+| 02 | 4.01 | 3.98 | 4.28 | **4.31** | 46 | 4.3 | 4.5 |
+| 03 | 2.50 | **2.53** | 2.53 | 2.44 | 34 | 2.7 | 2.7 |
+| 04 | 3.23 | 2.90 | **3.35** | 3.16 | 25 | 3.3 | 3.5 |
+| 05 | **2.41** | 2.28 | 2.25 | 2.41 | 31 | 2.3 | 2.5 |
+| 06 | 2.39 | 2.24 | 2.42 | **2.42** | 39 | 2.5 | 2.5 |
+| 07 | 12.68 | 13.31 | 13.68 | **13.69** | 42 | 13.7 | 14.4 |
+| 08 | 21.73 | 21.41 | 21.91 | **21.97** | 40 | 22.1 | 22.1 |
 
-- **Not a proof.** A short earlier search read 1.96 for 06 at 44.1 kHz where this one found 1.91. The other rates agree within a few percent.
-- **Slow cases:** every kick at 48 and 96 kHz, and 03 at 44.1, 06 and 07 at 88.2 kHz, where they read highest: 17 cases. The other rates, 44.1 kHz for six kicks and 88.2 for five, are covered by this search only, not by a test.
-- **OPEN, part of D-661:** no cap for the seven is set. They are held to the 0.9 percent of Zaag and are red.
+- **Caps:** the ones named to Joan came from the engine before, worst found plus 14 percent. The new worst is up to 5 percent over them on 02, 04 and 05 and just under on 07. The cap is now at most 5 percent over the worst found, and never over the 22.1 percent named for 08.
+- **08 has only 0.6 percent of room,** because its cap stays at what was named. Another compiler could read over it. Then Joan is asked; the cap is not raised for it.
+- **Not a proof.** Two searches of the same kick on the engine before differed by 2 percent.
+- **Slow cases:** every kick at 48 and 96 kHz, and at the rate that reads highest: 03 and 05 at 44.1, 04, 06 and 07 at 88.2 kHz, 19 cases. 44.1 kHz for the other five and 88.2 for 02, 03, 05 and 08 are covered by this search only, not by a test.
 
 ## D-664 The review of Uptempo 02 to 08, one round, and what it changed
 - **The probe compares both channels.** It played wide presets but read the left channel only, so a wrong right one would have passed. The stored, live, offline and reopened kicks are now compared on both sides.
@@ -3733,4 +3736,4 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Split cases:** a row of `kOverAtRate` that matches no reading of a bundled preset fails again. The guard also fails on an empty part and does not count a hidden or slow one.
 - **The schema 2 case** keeps the width of a wide preset on. Only the edge is newer than schema 2.
 - The drafts stay until Joan has heard the presets in the plugin, as with Zaag.
-- **The evaluator** passed the changed cases on Linux, without a flip. After it: the attack of 04 is held to the whole range until Joan decides (it had been let off already), the slow cases at the rate that reads highest are asked for by name, and the exception tables have checks for a row that matches no preset and for a cap far above the readings.
+- **The evaluator** passed the changed cases on Linux, without a flip. After it: the attack of 04 was held to the whole range until Joan had decided (it had been let off already), the slow cases at the rate that reads highest are asked for by name, and the exception tables have checks for a row that matches no preset and for a cap far above the readings.

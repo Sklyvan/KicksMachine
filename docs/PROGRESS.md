@@ -1,8 +1,8 @@
 # Progress
 
 ## Now
-- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed once, not evaluated; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
-  - Not ready to merge: exceptions to accepted tests wait for Joan (D-661, BLOCKERS), and their cases are red.
+- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed once and evaluated on Linux before the engine change; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
+  - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). Needs the band-limit before every run (P3-DSP-026B) on main first.
   - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
 - **Controls that did nothing now sound, slice 1 (P4-ENG-003, D-644 to D-649, branch feat/inert-params); `passes` untouched:** notch and band-pass bells, Character of the diode, the inflator and the wavefolder, Bias of all shapers. At their defaults every render is bit-identical to main (742 renders).
   - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.

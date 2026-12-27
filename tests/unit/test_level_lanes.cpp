@@ -1696,7 +1696,7 @@ struct MacroDcPin {
     int note;
     Knobs at;
 };
-constexpr std::array<MacroDcPin, 25> kMacroDcPins{{
+constexpr std::array<MacroDcPin, 27> kMacroDcPins{{
     {"zaag_03", 48000.0, 38, {0.424f, 1.000f, 0.000f, 0.174f}}, // 6.81
     {"zaag_02", 48000.0, 37, {0.530f, 1.000f, 0.347f, 0.270f}}, // 7.60
     {"zaag_03", 44100.0, 38, {0.180f, 1.000f, 0.000f, 0.067f}}, // 6.46
@@ -1706,23 +1706,25 @@ constexpr std::array<MacroDcPin, 25> kMacroDcPins{{
     {"zaag_03", 88200.0, 38, {0.190f, 1.000f, 0.000f, 0.069f}}, // 7.14
     {"zaag_02", 88200.0, 45, {0.907f, 1.000f, 1.000f, 0.560f}}, // 7.61
     // Uptempo 02 to 08 at 48 and 96 kHz and at the rate that reads highest (D-663)
-    {"uptempo_02", 48000.0, 46, {0.675f, 1.000f, 0.199f, 0.006f}}, // 36.2
-    {"uptempo_02", 96000.0, 46, {0.334f, 1.000f, 0.246f, 0.006f}}, // 37.8
-    {"uptempo_03", 44100.0, 43, {0.897f, 1.000f, 0.000f, 1.000f}}, // 23.8
-    {"uptempo_03", 48000.0, 43, {1.000f, 1.000f, 0.000f, 1.000f}}, // 22.9
-    {"uptempo_03", 96000.0, 24, {0.758f, 1.000f, 0.136f, 0.000f}}, // 21.9
-    {"uptempo_04", 48000.0, 25, {0.016f, 1.000f, 0.000f, 0.995f}}, // 27.7
-    {"uptempo_04", 96000.0, 25, {0.046f, 1.000f, 0.000f, 0.173f}}, // 28.8
-    {"uptempo_05", 48000.0, 31, {0.988f, 0.984f, 1.000f, 0.038f}}, // 19.4
-    {"uptempo_05", 96000.0, 31, {0.429f, 1.000f, 0.911f, 0.909f}}, // 20.1
-    {"uptempo_06", 48000.0, 39, {0.214f, 1.000f, 0.087f, 0.207f}}, // 21.3
-    {"uptempo_06", 88200.0, 39, {1.000f, 1.000f, 0.172f, 1.000f}}, // 21.4
-    {"uptempo_06", 96000.0, 39, {0.000f, 1.000f, 0.171f, 0.205f}}, // 21.4
-    {"uptempo_07", 48000.0, 42, {0.538f, 1.000f, 0.937f, 0.469f}}, // 118.5
-    {"uptempo_07", 88200.0, 42, {0.060f, 1.000f, 0.930f, 0.960f}}, // 119.9
-    {"uptempo_07", 96000.0, 42, {0.004f, 1.000f, 0.931f, 0.351f}}, // 119.8
-    {"uptempo_08", 48000.0, 40, {0.000f, 0.977f, 1.000f, 0.989f}}, // 190.9
-    {"uptempo_08", 96000.0, 40, {0.011f, 0.904f, 1.000f, 0.992f}}, // 193.9
+    {"uptempo_02", 48000.0, 46, {0.794f, 1.000f, 0.252f, 0.082f}}, // 39.8
+    {"uptempo_02", 96000.0, 46, {0.716f, 1.000f, 0.269f, 0.082f}}, // 43.1
+    {"uptempo_03", 44100.0, 24, {0.548f, 1.000f, 0.121f, 0.000f}}, // 25.1
+    {"uptempo_03", 48000.0, 34, {0.192f, 1.000f, 0.000f, 0.800f}}, // 25.3
+    {"uptempo_03", 96000.0, 43, {0.813f, 1.000f, 0.000f, 0.875f}}, // 24.4
+    {"uptempo_04", 48000.0, 25, {0.749f, 1.000f, 0.000f, 0.903f}}, // 29.0
+    {"uptempo_04", 88200.0, 25, {0.015f, 1.000f, 0.000f, 0.173f}}, // 33.5
+    {"uptempo_04", 96000.0, 25, {0.582f, 1.000f, 0.000f, 0.173f}}, // 31.6
+    {"uptempo_05", 44100.0, 31, {0.765f, 1.000f, 0.901f, 0.037f}}, // 24.1
+    {"uptempo_05", 48000.0, 31, {0.871f, 1.000f, 0.887f, 0.038f}}, // 22.8
+    {"uptempo_05", 96000.0, 31, {0.000f, 1.000f, 0.961f, 0.038f}}, // 24.1
+    {"uptempo_06", 48000.0, 39, {0.795f, 1.000f, 0.226f, 0.528f}}, // 22.4
+    {"uptempo_06", 88200.0, 39, {0.192f, 1.000f, 0.126f, 0.000f}}, // 24.2
+    {"uptempo_06", 96000.0, 39, {0.259f, 1.000f, 0.154f, 0.382f}}, // 24.2
+    {"uptempo_07", 48000.0, 42, {0.354f, 1.000f, 0.921f, 0.289f}}, // 133.1
+    {"uptempo_07", 88200.0, 42, {0.214f, 1.000f, 0.930f, 0.793f}}, // 136.8
+    {"uptempo_07", 96000.0, 42, {0.397f, 1.000f, 0.933f, 0.816f}}, // 136.9
+    {"uptempo_08", 48000.0, 40, {0.115f, 0.892f, 0.984f, 0.780f}}, // 214.1
+    {"uptempo_08", 96000.0, 40, {0.185f, 0.956f, 1.000f, 0.458f}}, // 219.7
 }};
 
 /// One preset, one rate: the corners and 24 fixed positions in between on every note, then Length in 40 steps on the notes
@@ -1785,8 +1787,8 @@ TEST_CASE("a preset with lanes of its own has slow cases over the macro position
             INFO(name << ", " << rate);
             CHECK(std::count(cases.begin(), cases.end(), "live DC over the macro positions, " + name + ", " + rate) == 1);
         }
-    // The rate that reads highest, where it is another one (D-663).
-    for (const char* extra : {"uptempo_03, 44.1 kHz", "uptempo_06, 88.2 kHz", "uptempo_07, 88.2 kHz"}) {
+    // The rates that read highest, where they are others (D-663).
+    for (const char* extra : {"uptempo_03, 44.1 kHz", "uptempo_04, 88.2 kHz", "uptempo_05, 44.1 kHz", "uptempo_06, 88.2 kHz", "uptempo_07, 88.2 kHz"}) {
         INFO(extra);
         CHECK(std::count(cases.begin(), cases.end(), std::string("live DC over the macro positions, ") + extra) == 1);
     }
@@ -1868,7 +1870,9 @@ TEST_CASE("live DC over the macro positions, uptempo_03, 44.1 kHz", "[p4-eng-001
 TEST_CASE("live DC over the macro positions, uptempo_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 48000.0); }
 TEST_CASE("live DC over the macro positions, uptempo_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 96000.0); }
 TEST_CASE("live DC over the macro positions, uptempo_04, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_04, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 88200.0); }
 TEST_CASE("live DC over the macro positions, uptempo_04, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_05, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 44100.0); }
 TEST_CASE("live DC over the macro positions, uptempo_05, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 48000.0); }
 TEST_CASE("live DC over the macro positions, uptempo_05, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 96000.0); }
 TEST_CASE("live DC over the macro positions, uptempo_06, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 48000.0); }
