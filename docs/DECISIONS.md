@@ -3673,3 +3673,16 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-670 Every run of shapers is band-limited, KM_DSP_VERSION 9 to 10 (P3-DSP-026B)
+- **Decision:** the filter of D-355 runs before every run of shapers in a chain, not only the first. A run leaves content between 20 and 24 kHz; behind an effect or a gain-only group the next run mixed it down into the audible band.
+- **Joan's yes, 27 December 2026,** to the lead session, after hearing before and after of twelve kicks in stored quality (`zaag_02`, `zaag_03`, the Uptempo kicks and three drafts): "All good, use the cleaner sound and ship them". The live DC below and the distance of `zaag_03` were named before.
+- **What moves:** `zaag_02` and `zaag_03`. The other six bundled presets and the fixtures are bit-identical (742 renders at six rates). In a held kick the energy between the partials falls by up to 41 dB. Kicks of users with two runs of shapers change too, so stored renders are made again: hence the version.
+- **Price, accepted: live DC over the limit of P4-ENG-001 at 48 kHz.** `zaag_02` on notes 34, 37, 44 and 45, up to 1.50 times (0.15 percent of the peak), `zaag_03` on note 28, 1.08 times. Over 44.1, 48, 88.2 and 96 kHz the worst goes from 2.63 to 2.77 times. The stored kick has no such offset. The entries hold these notes only; the limit stays.
+- **Price:** live against stored of `zaag_03` 3.4 to 4.2 dB on average. Three caps of the bass in the side, which are pins of readings (D-607), are higher. Under 1 percent of CPU for a live block on a cloud VM; the reported latency stays.
+- **Not solved:** steady tones through the two tail clippers of these kicks, and gentler pairs above 15 kHz (BLOCKERS, NOTE P3-DSP-026B).
+- **How to revert:** `S.band = routeSeg == 0` in `LayerGraph::configure`, the readings of these two presets, and another version step.
+
+## D-671 The rule on drive plus arriving level is parked (P4-ENG-003)
+- **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
+- **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.

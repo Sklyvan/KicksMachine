@@ -1,6 +1,9 @@
 # Progress
 
 ## Now
+- **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
+  - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
+  - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.
 - **Controls that did nothing now sound, slice 1 (P4-ENG-003, D-644 to D-649, branch feat/inert-params); `passes` untouched:** notch and band-pass bells, Character of the diode, the inflator and the wavefolder, Bias of all shapers. At their defaults every render is bit-identical to main (742 renders).
   - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.
   - **Bias makes live DC,** up to 12.7 percent at full Bias (D-646). Stored kicks stay clean. Full Bias on the worst legal graph: stored render 122 ms on a cloud VM (101 without, budget 150). Not measured on the reference machine.

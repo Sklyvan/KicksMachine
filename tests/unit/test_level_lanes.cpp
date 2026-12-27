@@ -1196,6 +1196,7 @@ const std::vector<OverAtRate> kOverAtRate{
 };
 
 /// The same at 48 kHz, since every run of shapers is band-limited (P3-DSP-026B); before that, all notes were inside.
+/// Accepted by Joan on 27 December 2026 (D-670).
 struct OverAt48 {
     const char* name;
     int note;
