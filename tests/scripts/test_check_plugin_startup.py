@@ -126,6 +126,18 @@ def test_parts_that_leave_time_out_fail() -> None:
     assert any("not the whole" in v for v in startup.check(data, STATES))
 
 
+def test_the_worst_times_are_printed_for_the_ci_log() -> None:
+    data = reports()
+    slow = next(r for r in data if r["sampleRate"] == 48000 and not r["planted"])
+    set_time(slow["runs"][1], "restoreMs", 41.0)
+    assert startup.worst(data) == [
+        "KM_READING plugin_startup_cold_48000 10.3 ms max 200",
+        "KM_READING plugin_startup_warm_48000 50.3 ms max 200",
+        "KM_READING plugin_startup_cold_192000 10.3 ms max 200",
+        "KM_READING plugin_startup_warm_192000 10.3 ms max 200",
+    ]
+
+
 def test_a_probe_that_fails_is_a_failure(tmp_path: Path) -> None:
     done = subprocess.run(
         [

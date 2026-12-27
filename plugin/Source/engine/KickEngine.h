@@ -36,7 +36,9 @@
 // Values: the automatable parameters always come from the host array, a published snapshot supplies
 // the internal parameters and the macros. Drawn curves travel in the snapshot, but KickVoice has no
 // input for them yet, so they do not sound. Parameter and tempo changes are heard from the next
-// note-on; a sounding kick is never changed.
+// note-on; a sounding kick is never changed, with one exception: the points a host sends inside a block for
+// master.gain, the widener and mono below (HostMoves, P5-PAR-002). The kicks that sound then follow them from
+// their sample on (engine/RunningOutput.h).
 //
 // Notes: every note-on starts a one-shot kick at its sample offset, on any channel. Note-off, velocity
 // 0 and every other message are ignored. In a zero-length block a note starts on the next sample.
@@ -52,11 +54,13 @@
 #include "engine/CallbackGate.h"
 #include "engine/InstanceRenders.h"
 #include "engine/KickVoice.h"
+#include "engine/ParamIds.h"
 #include "engine/ParamRegistry.h"
 #include "engine/ParamValues.h"
 #include "engine/Preset.h"
 #include "engine/RecentNotes.h"
 #include "engine/RenderKeyMemo.h"
+#include "engine/RunningOutput.h"
 
 #include <array>
 #include <atomic>
@@ -116,8 +120,9 @@ public:
 
     /// Writes numSamples samples to out. hostValues: hostParams().size() plain values in that order.
     /// bpm: the host tempo, NaN when the host gives none (the last one stays, 120 before any).
+    /// moves: the host's points of this block for the kicks that sound, or null. hostValues hold for the notes.
     void processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                      const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
+                      const MidiEvent* events, std::size_t numEvents, const HostMoves* moves = nullptr) noexcept KM_REALTIME;
     /// Silence at once, no fade. Values and tempo stay. From any thread: during a block on another
     /// thread, that block ends as it would have and the next one starts silent.
     void reset() noexcept KM_REALTIME;
@@ -204,16 +209,19 @@ private:
         std::size_t readPos = 0;        ///< with a render: samples since the note-on
         bool smoothed = true;           ///< false: a render that needs no stage, read entryDelay_ late
         dsp::TruePeakLimiter smoothing; ///< stage 1 only, reset at note-on
-        float up = 1.0f, down = 1.0f;   ///< max(gain, 1) before the stage, min(gain, 1) after it
+        NoteGain gain;                  ///< above 1 before the stage, below 1 after it
         float last = 0.0f;              ///< the stage's latest input sample
         std::vector<float> tail;        ///< the end of a note this player was taken from (D-455)
         std::size_t tailLeft = 0;       ///< its last samples still to be mixed
     };
 
     // The source of a player: the only code that knows whether it is a voice slot or a stored render.
-    /// Returns the note's playback gain.
-    float startSource(std::size_t p, const Note& note) noexcept KM_REALTIME;
-    float startVoice(std::size_t p, const Note& note) noexcept KM_REALTIME;
+    void startSource(std::size_t p, const Note& note) noexcept KM_REALTIME;
+    void startVoice(std::size_t p, const Note& note) noexcept KM_REALTIME;
+    /// n samples of the player's render from a sample of it on, zeros outside.
+    static void readRender(const Player& player, std::int64_t from, float* out, std::size_t n) noexcept KM_REALTIME;
+    /// A stored note without a smoothing stage gets one before its next sample, as if it had run all along.
+    void addSmoothing(Player& player) noexcept KM_REALTIME;
     /// Samples are left to read: what keeps the engine awake.
     [[nodiscard]] bool sourceActive(std::size_t p) const noexcept KM_REALTIME {
         const Player& player = players_[p];
@@ -245,11 +253,12 @@ private:
     void freePlayer(std::size_t p) noexcept KM_REALTIME;
     /// Writes the sum of the players' next samples to out, at most n <= kChunk and never past a grid
     /// point at which every source has ended; returns how many. No player state may change inside n samples.
-    std::size_t mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME;
+    /// sample: the first one's place in the host's block.
+    std::size_t mixPlayers(float* out, std::size_t n, std::size_t sample) noexcept KM_REALTIME;
 
     /// processBlock() behind the gate, prepared.
     void playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                   const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME;
+                   const MidiEvent* events, std::size_t numEvents, const HostMoves* moves) noexcept KM_REALTIME;
     void updateValues(const float* hostValues) noexcept KM_REALTIME;
     /// Fills notes_ with the block's note-ons in offset order; returns how many.
     std::size_t collectNotes(const MidiEvent* events, std::size_t numEvents, std::size_t numSamples) noexcept KM_REALTIME;
@@ -259,9 +268,9 @@ private:
     void updateWarming(bool now) noexcept KM_REALTIME;
     void postWarmRequest() noexcept KM_REALTIME;
     /// Renders n samples: players, the stage on the sum, the change to idle and the width.
-    void render(AudioOut out, std::size_t n) noexcept KM_REALTIME;
+    void render(AudioOut out, std::size_t n, std::size_t sample) noexcept KM_REALTIME;
     /// The players' sum before the stage on it, in out.left; returns how many samples were not idle.
-    std::size_t renderSum(float* out, std::size_t n) noexcept KM_REALTIME;
+    std::size_t renderSum(float* out, std::size_t n, std::size_t sample) noexcept KM_REALTIME;
 
     KickVoice voice_;
     std::array<Player, kNumPlayers> players_;
@@ -276,12 +285,17 @@ private:
     WidthDue widthDue_ = WidthDue::Nothing;
     dsp::StereoWidth::Settings widthNext_{};
     std::size_t widthFade_ = 1;
+    WidthMoves widthMoves_;     ///< the host's points for the width stage
+    MovingParam gainMoves_{pid::kMasterGain}; ///< and for master.gain
+    static constexpr std::size_t kFadedBefore = 64, kSeenBefore = 32; ///< addSmoothing()
+    std::vector<float> past_;   ///< what a late smoothing stage starts with
+    std::array<float, kChunk> ups_{}, downs_{}; ///< the moving gain of the player that is mixed
+    std::array<float, kChunk> master_{}; ///< master gain at each sample of a chunk, linear
     std::array<float, kChunk> chunk_{}; ///< one player's samples
     std::size_t entryDelay_ = 0; ///< the smoothing stage's latency
     double endedReductionDb_ = 0.0; ///< largest smoothing reduction of the notes that have left the mix
     PresetHandoff handoff_;
     InstanceRenders renders_;
-    RenderKey key_;                ///< of the note being started
     RenderKeyMemo keyMemo_;
     std::uint64_t curvesHash_ = 0; ///< of the current snapshot's drawn curves
     CallbackGate gate_;            ///< processBlock(), reset(), and prepare() with release(): one at a time
