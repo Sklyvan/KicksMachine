@@ -23,6 +23,7 @@ add_library(km_engine STATIC
     # Host facade: parameters, MIDI, tempo, limiter (P5-PLG-001, P5-PAR-001, P5-PLG-002)
     HostParams.cpp
     HostPoints.cpp # automation inside a block (P5-PAR-002)
+    RunningOutput.cpp # and what it does to a kick that sounds
     KickEngine.cpp
     AudioThreadGuard.cpp # empty without KM_ALLOC_GUARD (P4-CI-001)
     # Preset catalogue, favourites, load plan and atomic load (P5-PRE-001)

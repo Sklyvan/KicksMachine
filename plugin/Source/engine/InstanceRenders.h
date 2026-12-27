@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace km::engine {
@@ -61,12 +62,14 @@ public:
     // Audio thread.
     /// A worker serves this engine.
     [[nodiscard]] bool serving() const noexcept KM_REALTIME { return serving_; }
-    /// While set, request() posts nothing and remembers the miss for renderMissed().
+    /// While set, request() posts nothing and keeps the miss for renderMissed().
     void setOffline(bool offline) noexcept KM_REALTIME { offline_ = offline; }
     /// beginBlock(), play() and request() may be called only while this is true.
     [[nodiscard]] bool usable() const noexcept KM_REALTIME { return serving_ || offline_; }
     /// Once per block, before the notes: takes finished renders, hands back retired ones.
     void beginBlock() noexcept KM_REALTIME;
+    /// Room for the key of the next note, for play() and request(): request() then need not copy it.
+    [[nodiscard]] RenderKey& nextKey() noexcept KM_REALTIME { return jobs_.writeBuffer().key; }
     /// The render stored under exactly this key, pinned until endPlay(); nullptr on a miss.
     [[nodiscard]] CachedRender* play(const RenderKey& key) noexcept KM_REALTIME;
     void endPlay(CachedRender* render) noexcept KM_REALTIME;
@@ -116,13 +119,13 @@ private:
     TripleBuffer<WarmRequest> warmRequests_;
 
     // Audio thread.
-    RenderKey postedKey_;      ///< of the newest job
+    /// Of the key of the newest job. Two keys with one hash would only put off a request to the next note.
+    std::optional<std::uint64_t> postedHash_;
     std::uint64_t posted_ = 0; ///< its number, 0: none yet
     std::uint64_t warmPosted_ = 0; ///< number of the newest warm request
     bool dropping_ = false;
     bool offline_ = false;
-    bool missed_ = false; ///< the last note found no render, and missedJob_ is what it needs
-    RenderJob missedJob_;
+    bool missed_ = false; ///< the last note found no render, and the write slot of jobs_ is what it needs
     /// Offline renders the cache has no room for: at most one per player. A player that ends its render
     /// moves it to spent_, where the worker finds it, or the next offline render, or stop().
     std::array<CachedRender*, KickVoice::kNumCores> oversized_{};

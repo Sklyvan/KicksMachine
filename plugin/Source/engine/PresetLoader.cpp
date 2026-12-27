@@ -223,7 +223,7 @@ void PresetLoader::endBlock() noexcept KM_REALTIME {
 }
 
 void PresetLoader::playPart(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                            const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+                            const MidiEvent* events, std::size_t numEvents, const HostMoves* moves) noexcept KM_REALTIME {
     const bool loading = loading_.load(std::memory_order_seq_cst);
     // An engine that is not prepared (latency 0) takes no snapshot and starts no note.
     if (loading && hostValues != nullptr && engine_.latencySamples() > 0) {
@@ -241,7 +241,9 @@ void PresetLoader::playPart(AudioOut out, std::size_t numSamples, const float* h
         hostValues = heldHostValues(hostValues);
         forgetAfterRestore(nullptr);
     }
-    engine_.processBlock(out, numSamples, hostValues, bpm, events, numEvents);
+    // While values of a load stand in front of the host's, the host's points are not what is played.
+    if (hostValues == nullptr || anyLatched_) moves = nullptr;
+    engine_.processBlock(out, numSamples, hostValues, bpm, events, numEvents, moves);
 }
 
 void PresetLoader::playPoints(AudioOut out, std::size_t numSamples, double bpm, const MidiEvent* events,
@@ -255,7 +257,8 @@ void PresetLoader::playPoints(AudioOut out, std::size_t numSamples, double bpm, 
         for (; next < count && static_cast<std::size_t>(pointNotes_[next].offset) == at; ++next)
             pointNotes_[next].offset = static_cast<std::int32_t>(at - pos);
         const std::size_t end = next < count ? static_cast<std::size_t>(pointNotes_[next].offset) : numSamples;
-        playPart(out.from(pos), end - pos, points.at(at), bpm, &pointNotes_[i], next - i);
+        const HostMoves moves{&points, pos};
+        playPart(out.from(pos), end - pos, points.at(at), bpm, &pointNotes_[i], next - i, &moves);
         pos = end;
         i = next;
     }
@@ -264,8 +267,9 @@ void PresetLoader::playPoints(AudioOut out, std::size_t numSamples, double bpm, 
 void PresetLoader::play(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
                         const MidiEvent* events, std::size_t numEvents, HostPoints* points) noexcept KM_REALTIME {
     if (points != nullptr && points->any() && hostValues != nullptr && std::any_of(events, events + numEvents, isNoteOn))
-        playPoints(out, numSamples, bpm, events, numEvents, *points);
-    else playPart(out, numSamples, hostValues, bpm, events, numEvents);
+        return playPoints(out, numSamples, bpm, events, numEvents, *points);
+    const HostMoves moves{points, 0};
+    playPart(out, numSamples, hostValues, bpm, events, numEvents, points != nullptr ? &moves : nullptr);
 }
 
 void PresetLoader::processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
@@ -290,6 +294,10 @@ void PresetLoader::processBlockOffline(AudioOut out, std::size_t numSamples, con
     engine_.setOffline(true);
     const std::int64_t last = numSamples > 0 ? static_cast<std::int64_t>(numSamples) - 1 : 0;
     std::size_t pos = 0;
+    const auto part = [&](std::size_t start, std::size_t n) noexcept {
+        const HostMoves moves{points, start};
+        playPart(out.from(start), n, hostValues, bpm, nullptr, 0, points != nullptr ? &moves : nullptr);
+    };
     for (std::int64_t from = 0; from <= last; ++from) {
         // The first sample from here on with notes, and the one of them that is heard: the last.
         const MidiEvent* next = nullptr;
@@ -305,14 +313,14 @@ void PresetLoader::processBlockOffline(AudioOut out, std::size_t numSamples, con
         note.offset = 0;
         const auto start = static_cast<std::size_t>(at);
         if (moving) hostValues = points->at(start);
-        if (start > pos) play(out.from(pos), start - pos, hostValues, bpm, nullptr, 0);
+        if (start > pos) part(pos, start - pos);
         pos = start;
-        play(out.from(pos), 0, hostValues, bpm, &note, 1);
+        playPart(out.from(pos), 0, hostValues, bpm, &note, 1);
         for (int misses = 0; misses < kMaxMisses && engine_.renderMissed(); ++misses)
-            play(out.from(pos), 0, hostValues, bpm, &note, 1); // only the last start on a sample is heard
+            playPart(out.from(pos), 0, hostValues, bpm, &note, 1); // only the last start on a sample is heard
         from = at;
     }
-    play(out.from(pos), numSamples - pos, hostValues, bpm, nullptr, 0);
+    part(pos, numSamples - pos);
     engine_.setOffline(false);
     endBlock();
     offline_.store(false, std::memory_order_seq_cst);

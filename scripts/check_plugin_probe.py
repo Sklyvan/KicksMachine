@@ -50,7 +50,7 @@ Probe output (JSON on stdout):
 ``km_plugin_probe --cache`` (P4-CCH-003, P4-CCH-004; the probe itself fails on a wrong sample)::
 
     {"mode": "cache",
-     "presets": [{"id": "init", "liveFirst": true, "hitIsReference": true}, ...],
+     "presets": [{"id": "init", "liveFirst": true, "hitIsReference": true, "prewarmedHit": true}, ...],
      "changesDuringRender": 80, "hitsAfterChange": 60, "missesAfterChange": 20,
      "lifecycleRounds": 40, "audioAllocations": 0}
 
@@ -495,7 +495,7 @@ def check_cache(report: dict, files: dict | None) -> list[str]:
         return ['cache: "presets" is missing']
     out = check_ids("cache", [entry.get("id") for entry in listed], files)
     for entry in listed:
-        for field in ("liveFirst", "hitIsReference"):
+        for field in ("liveFirst", "hitIsReference", "prewarmedHit"):
             if entry.get(field) is not True:
                 out.append(f"cache: {field} is not true for {entry.get('id')}")
     for field, least in (

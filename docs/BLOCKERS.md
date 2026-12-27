@@ -6,6 +6,27 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 - `plugin_points` runs on Linux only, so nobody has checked the samples with points through the wrapper on Windows or macOS. There the changed copy of JUCE's wrapper (D-650) is compiled, the unit tests of `HostPoints` run and pluginval loads the plugin.
 - **Would unblock it:** a port of the host in `plugin/probe/AutomationHost.cpp`. Not now (lead session). "Extra 2" of item 6 in `docs/03_ableton_checklist.md` checks it by ear in Live on Windows.
 
+## OPEN P5-PAR-002 a stored kick with automation costs more than BRIEF 9b allows
+- BRIEF 9b wants under 0.3 percent for stored playback. Linux cloud VM with other work running, 48 kHz, block of 128 (2667 us), `zaag_01` in stereo with the widener on, median:
+
+| Points in every block | Values move | Values stand |
+|---|---|---|
+| none | | 4.3 us (0.16 %) |
+| `master.gain` | 15.9 us (0.6 %) | 11.7 us (0.44 %) |
+| `widener.width` | 21.0 us (0.8 %) | 11.8 us (0.44 %) |
+| all five that reach a sounding kick | 62.6 us (2.3 %) | 46.9 us (1.8 %) |
+| all 209, four points each | no stored kick fits | 55.9 us (2.1 %) |
+
+- So points that only repeat a value cost nearly as much: every sample is worked out before it is seen that nothing changed. A block without points costs nothing extra.
+- **Would close part of it:** look through a queue once and leave it out when all its points equal the value before the block. Not built. Not known: which hosts send such points. The moving case needs a cheaper way to work out a value, or a budget row of its own.
+- Not measured on the reference machine.
+
+## OPEN P5-PAR-002 a note beside a preset load can depend on the block size
+- Only with automation that leaves a value and comes back to it in the block or two between a preset load and the host's own values. See "Known gap" in D-651.
+
+## NOTE P4-CCH-010 `prepare()` can wait a few ms for a pool thread (Linux, under load)
+- `RenderPool::add()` and `remove()` notify the pool's threads, and glibc 2.39 then sometimes waits for a thread it woke before that has not had a core since. Seen with 4 busy loops on 4 cores: 3 of 656 calls, up to 8 ms; the futex waits were read with strace, that they are glibc's own is an inference. Never on the audio thread, never seen on a quiet machine. No change to the pool (lead session).
+
 ## OPEN Stereo width (part of P3-DSP-019, D-606 to D-610)
 Only with `widener.enabled` on. No preset has it on.
 - **Bass in the side:** below the edge the side is only 60 dB down while nothing turns it down. Otherwise, on the worst note, up to -23 dB of the mid for a wide kick and -18 at width 2 with 500 Hz (6 dB higher as left minus right; -14 at 96 kHz), table in `plugin/presets/README.md`. 6 dB less `master.gain` helps a narrow and a wide kick (-49 dB or better), but not reliably at width 2 with 500 Hz (-18 to -19). Would unblock it: a reduction that makes no bass and still lets the side be 0 where the mid stands at the ceiling. Filtering and reducing in turns lowers it but needs a longer lookahead, so more latency (D-607).

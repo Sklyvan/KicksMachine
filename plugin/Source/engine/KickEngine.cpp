@@ -63,7 +63,10 @@ bool KickEngine::prepare(double sampleRate, int maxBlock, dsp::RenderQuality mod
         player.smoothing.prepare(sampleRate, static_cast<int>(kChunk));
         player.tail.assign(entryDelay_, 0.0f);
         player.tailLeft = 0;
+        player.gain.prepare(sampleRate, entryDelay_, kChunk);
     }
+    past_.assign(kFadedBefore + kSeenBefore + entryDelay_, 0.0f);
+    widthMoves_.prepare(sampleRate, entryDelay_, kChunk);
     playerStates_.fill({});
     endedReductionDb_ = 0.0;
     sampleRate_ = sampleRate;
@@ -87,6 +90,7 @@ void KickEngine::reset() noexcept KM_REALTIME {
 void KickEngine::silence() noexcept KM_REALTIME {
     resetDue_.store(false, std::memory_order_seq_cst); // before the work: a reset() from here on counts again
     width_.reset();
+    widthMoves_.reset();
     widthDue_ = WidthDue::Nothing;
     setState(State::Idle);
     if (!prepared_) return;
@@ -221,29 +225,31 @@ float KickEngine::stepValue(ParamId id) const noexcept KM_REALTIME {
     return spec != nullptr ? quantise(*spec, effective_.get(id)) : 0.0f;
 }
 
-float KickEngine::startSource(std::size_t p, const Note& note) noexcept KM_REALTIME {
+void KickEngine::startSource(std::size_t p, const Note& note) noexcept KM_REALTIME {
     if (!renders_.usable()) return startVoice(p, note);
     // Key, lookup and job all read the same values at the same moment: the ones this note uses.
+    RenderKey& key = renders_.nextKey();
     keyMemo_.make(effective_, {note.note, note.velocity, sampleRate_, dsp::RenderQuality::Reference, bpm_, curvesHash_},
-                  key_);
+                  key);
     Player& player = players_[p];
-    player.render = renders_.play(key_);
+    player.render = renders_.play(key);
     if (player.render == nullptr) {
         ++cacheMisses_;
-        const float gain = startVoice(p, note);
-        if (renders_.request(key_, effective_, {note.note, note.velocity, bpm_, sampleRate_}, voice_.lengthSamples()))
+        startVoice(p, note);
+        if (renders_.request(key, effective_, {note.note, note.velocity, bpm_, sampleRate_}, voice_.lengthSamples()))
             ++jobsPosted_;
-        return gain;
+        return;
     }
     ++cacheHits_;
     player.readPos = 0;
     // As the voice works it out (KickVoice::startCore), from the same steps.
-    const float gain = velocityGain(note.velocity, stepValue(pid::kVelGainDepth)) * dbToGain(stepValue(pid::kMasterGain));
+    const float velocity = velocityGain(note.velocity, stepValue(pid::kVelGainDepth));
+    const float gain = velocity * dbToGain(stepValue(pid::kMasterGain));
     player.smoothed = gain > 1.0f;
-    return gain;
+    player.gain.latch(velocity, gain);
 }
 
-float KickEngine::startVoice(std::size_t p, const Note& note) noexcept KM_REALTIME {
+void KickEngine::startVoice(std::size_t p, const Note& note) noexcept KM_REALTIME {
     // Hits do not come here, so the voice may be several changes behind.
     if (pendingParams_) {
         voice_.setParams(effective_);
@@ -253,7 +259,7 @@ float KickEngine::startVoice(std::size_t p, const Note& note) noexcept KM_REALTI
     voice_.setTempo(bpm_);
     voice_.noteOnSlot(p, note.note, note.velocity);
     players_[p].smoothed = true;
-    return voice_.slotPlaybackGain(p);
+    players_[p].gain.latch(velocityGain(note.velocity, stepValue(pid::kVelGainDepth)), voice_.slotPlaybackGain(p));
 }
 
 void KickEngine::endSource(std::size_t p) noexcept KM_REALTIME {
@@ -262,27 +268,39 @@ void KickEngine::endSource(std::size_t p) noexcept KM_REALTIME {
     voice_.releaseSlot(p);
 }
 
+void KickEngine::readRender(const Player& player, std::int64_t from, float* out, std::size_t n) noexcept KM_REALTIME {
+    const std::size_t lead = from < 0 ? std::min(n, static_cast<std::size_t>(-from)) : 0;
+    const std::size_t first = from < 0 ? 0 : static_cast<std::size_t>(from), frames = player.render->frames();
+    const std::size_t count = lead < n && first < frames ? std::min(n - lead, frames - first) : 0;
+    std::fill_n(out, lead, 0.0f);
+    // Clamped here and not only before a smoothing stage: a gain of 1 or less has none (D-454).
+    const float* const stored = player.render->samples();
+    for (std::size_t i = 0; i < count; ++i) out[lead + i] = std::clamp(stored[first + i], -kSafetyCeiling, kSafetyCeiling);
+    std::fill(out + lead + count, out + n, 0.0f);
+}
+
 void KickEngine::readSource(std::size_t p, float* out, std::size_t n, bool alone) noexcept KM_REALTIME {
     Player& player = players_[p];
     if (player.render != nullptr) {
         // Without a stage the render itself is the delay line: sample q of the note is q - entryDelay_ of
         // the render, so what is left to read at any moment is what a stage would still hold.
         const std::size_t delay = player.smoothed ? 0 : entryDelay_;
-        const std::size_t frames = player.render->frames();
-        const std::size_t lead = std::min(n, delay - std::min(delay, player.readPos));
-        const std::size_t from = player.readPos + lead - delay;
-        const std::size_t count = lead < n && from < frames ? std::min(n - lead, frames - from) : 0;
-        std::fill_n(out, lead, 0.0f);
-        // Clamped here and not only before a smoothing stage: a gain of 1 or less has none (D-454).
-        const float* const stored = player.render->samples();
-        for (std::size_t i = 0; i < count; ++i)
-            out[lead + i] = std::clamp(stored[from + i], -kSafetyCeiling, kSafetyCeiling);
-        std::fill(out + lead + count, out + n, 0.0f);
+        readRender(player, static_cast<std::int64_t>(player.readPos) - static_cast<std::int64_t>(delay), out, n);
         player.readPos += n;
         return;
     }
     // Alone, the voice also does repitch work ahead of need, so that a note-on finds little left (D-248).
     voice_.processSlot(p, out, n, alone);
+}
+
+void KickEngine::addSmoothing(Player& player) noexcept KM_REALTIME {
+    // What the stage holds, and before it what its detector still sees. In front of that the kick is faded in:
+    // a sudden start would read as a peak and turn down what follows for as long as the release lasts.
+    readRender(player, static_cast<std::int64_t>(player.readPos) - static_cast<std::int64_t>(past_.size()), past_.data(), past_.size());
+    for (std::size_t i = 0; i < kFadedBefore; ++i) past_[i] *= static_cast<float>(i) / static_cast<float>(kFadedBefore);
+    player.smoothing.reset();
+    player.smoothing.processSmoothingOnly(past_.data(), past_.size());
+    player.smoothed = true;
 }
 
 bool KickEngine::anySourceActive() const noexcept KM_REALTIME {
@@ -324,10 +342,10 @@ void KickEngine::takePlayer(std::size_t p) noexcept KM_REALTIME {
         } else {
             readSource(p, player.tail.data(), player.tail.size(), false); // no stage: its next samples
         }
-        const float weight = playerStates_[p].weight() * player.down;
+        const float weight = playerStates_[p].weight();
         const float inv = 1.0f / static_cast<float>(entryDelay_ + 1);
         for (std::size_t i = 0; i < entryDelay_; ++i)
-            player.tail[i] *= weight * (static_cast<float>(entryDelay_ - i) * inv);
+            player.tail[i] *= weight * player.gain.downAhead(i) * (static_cast<float>(entryDelay_ - i) * inv);
         // An earlier tail of this player ended when the note now taken entered the mix.
         player.tailLeft = entryDelay_;
     }
@@ -365,15 +383,13 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
         if (widthDue_ == WidthDue::Nothing) widthDue_ = fromSilence ? WidthDue::Begin : WidthDue::Schedule;
         widthNext_ = stereoSettings(effective_);
         widthFade_ = declick;
+        if (!widthMoves_.note(effective_, declick, widthDue_ == WidthDue::Begin)) widthDue_ = WidthDue::Nothing;
     }
     const std::size_t p = choosePlayer();
     if (playerStates_[p].phase != PlayerState::Phase::Free) takePlayer(p);
 
-    const float gain = startSource(p, note);
-    Player& player = players_[p];
-    player.up = std::max(gain, 1.0f);
-    player.down = std::min(gain, 1.0f);
-    player.smoothing.reset();
+    startSource(p, note);
+    players_[p].smoothing.reset();
     playerStates_[p].phase = PlayerState::Phase::Waiting;
     playerStates_[p].wait = entryDelay_;
     playerStates_[p].len = declick;
@@ -381,7 +397,7 @@ void KickEngine::startNote(const Note& note) noexcept KM_REALTIME {
     gridPos_ = 0;
 }
 
-std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTIME {
+std::size_t KickEngine::mixPlayers(float* out, std::size_t n, std::size_t sample) noexcept KM_REALTIME {
     std::size_t used = 0, only = 0;
     for (std::size_t p = 0; p < kNumPlayers; ++p) {
         if (playerStates_[p].phase == PlayerState::Phase::Free) continue;
@@ -403,6 +419,18 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTI
             n = std::min(n, kGrid - gridPos_);
         }
     }
+    const float* master = nullptr;
+    std::size_t first = 0; // from here on the host's curve counts
+    if (gainMoves_.moves()) {
+        float db = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) {
+            const float next = gainMoves_.at(sample + i);
+            if (!gainMoves_.left()) first = i + 1;
+            master_[i] = i > 0 && next == db ? master_[i - 1] : dbToGain(next);
+            db = next;
+        }
+        master = master_.data();
+    }
     std::fill_n(out, n, 0.0f);
     for (std::size_t p = 0; p < kNumPlayers; ++p) {
         Player& player = players_[p];
@@ -417,31 +445,50 @@ std::size_t KickEngine::mixPlayers(float* out, std::size_t n) noexcept KM_REALTI
 
         float* x = chunk_.data();
         if (!alone || state_ != State::Sounding) readSource(p, x, n, false); // else rendered above
-        if (player.smoothed) {
-            for (std::size_t i = 0; i < n; ++i) x[i] = std::clamp(x[i] * player.up, -kSafetyCeiling, kSafetyCeiling); // D-454
-            player.last = x[n - 1];
-            player.smoothing.processSmoothingOnly(x, n);
+        const bool moves = player.gain.next(master, first, n, ups_.data(), downs_.data());
+        const float* const ups = ups_.data();
+        std::size_t from = player.smoothed ? 0 : n; // the first sample that goes through the smoothing stage
+        if (moves && !player.smoothed) {
+            from = static_cast<std::size_t>(std::find_if(ups, ups + n, [](float g) { return g > 1.0f; }) - ups);
+            if (from < n) { // the gain passes 1: the note needs a stage from this very sample on
+                player.readPos -= n - from;
+                addSmoothing(player);
+                readSource(p, x + from, n - from, false);
+            }
         }
-        const float down = player.down, inv = 1.0f / static_cast<float>(s.len + 1);
+        if (from < n) {
+            const float up = player.gain.up();
+            for (std::size_t i = from; i < n; ++i) x[i] = std::clamp(x[i] * (moves ? ups[i] : up), -kSafetyCeiling, kSafetyCeiling); // D-454
+            player.last = x[n - 1];
+            player.smoothing.processSmoothingOnly(x + from, n - from);
+        }
+        if (moves) {
+            const float* const downs = downs_.data();
+            for (std::size_t i = 0; i < n; ++i) x[i] *= downs[i];
+        } else {
+            const float down = player.gain.down();
+            for (std::size_t i = 0; i < n; ++i) x[i] *= down;
+        }
+        const float inv = 1.0f / static_cast<float>(s.len + 1);
         switch (s.phase) {
         case PlayerState::Phase::Free:
         case PlayerState::Phase::Waiting: break; // only the stage's delay line fills
         case PlayerState::Phase::Steady:
-            for (std::size_t i = 0; i < n; ++i) out[i] += x[i] * down;
+            for (std::size_t i = 0; i < n; ++i) out[i] += x[i];
             break;
         case PlayerState::Phase::In:
-            for (std::size_t i = 0; i < n; ++i) out[i] += x[i] * down * (static_cast<float>(s.pos + i + 1) * inv);
+            for (std::size_t i = 0; i < n; ++i) out[i] += x[i] * (static_cast<float>(s.pos + i + 1) * inv);
             break;
         case PlayerState::Phase::Out:
             for (std::size_t i = 0; i < n; ++i)
-                out[i] += x[i] * down * (s.start * (1.0f - static_cast<float>(s.pos + i + 1) * inv));
+                out[i] += x[i] * (s.start * (1.0f - static_cast<float>(s.pos + i + 1) * inv));
             break;
         }
     }
     return n;
 }
 
-std::size_t KickEngine::renderSum(float* out, std::size_t n) noexcept KM_REALTIME {
+std::size_t KickEngine::renderSum(float* out, std::size_t n, std::size_t sample) noexcept KM_REALTIME {
     std::size_t pos = 0;
     while (pos < n && state_ != State::Idle) {
         // Up to the next sample on which anything changes: a note enters, a fade or a drain ends, the
@@ -449,7 +496,7 @@ std::size_t KickEngine::renderSum(float* out, std::size_t n) noexcept KM_REALTIM
         std::size_t take = std::min(n - pos, kChunk);
         if (state_ == State::Flushing) take = std::min(take, flushLeft_);
         for (const auto& s : playerStates_) take = std::min(take, s.untilChange());
-        take = mixPlayers(out + pos, take);
+        take = mixPlayers(out + pos, take, sample + pos);
         for (std::size_t p = 0; p < kNumPlayers; ++p) {
             PlayerState next = playerStates_[p];
             next.advance(take);
@@ -476,30 +523,39 @@ std::size_t KickEngine::renderSum(float* out, std::size_t n) noexcept KM_REALTIM
     return pos;
 }
 
-void KickEngine::render(AudioOut out, std::size_t n) noexcept KM_REALTIME {
+void KickEngine::render(AudioOut out, std::size_t n, std::size_t sample) noexcept KM_REALTIME {
     if (n == 0) return;
     if (widthDue_ == WidthDue::Begin) width_.begin(widthNext_);
     if (widthDue_ == WidthDue::Schedule) width_.schedule(widthNext_, entryDelay_, widthFade_);
     widthDue_ = WidthDue::Nothing;
-    const std::size_t sounded = renderSum(out.left, n);
+    const std::size_t sounded = renderSum(out.left, n, sample);
     std::fill(out.left + sounded, out.left + n, 0.0f);
+    // The host's points lead the width stage until the engine is idle, a sample that no cutting moves. What the
+    // stage has got from then on is silence, and it runs out with the settings it has: were it led on, it would
+    // never rest while a line goes on.
+    const std::size_t led = out.right != nullptr && widthMoves_.leads() ? sounded : 0;
     // Both stages give the same samples for any partition: without a side, one run over what sounded.
-    if (out.right == nullptr || width_.isOff()) {
+    if (out.right == nullptr || (led == 0 && width_.isOff())) {
         if (sounded > 0) verification_.processVerificationOnly(out.left, sounded);
         if (out.right != nullptr) std::copy_n(out.left, n, out.right);
+        widthMoves_.pass(n);
+        if (state_ == State::Idle) widthMoves_.reset();
         return;
     }
-    for (std::size_t pos = 0; pos < n; pos += kChunk) {
-        const std::size_t k = std::min(n - pos, kChunk);
+    for (std::size_t pos = 0, k = 0; pos < n; pos += k) {
+        k = std::min((pos < led ? led : n) - pos, kChunk);
         float* const mid = out.left + pos;
         std::copy_n(mid, k, early_.begin());
         if (pos < sounded) verification_.processVerificationOnly(mid, std::min(k, sounded - pos));
-        width_.process(early_.data(), mid, mid, out.right + pos, k);
+        if (pos < led) widthMoves_.process(width_, sample + pos, early_.data(), mid, mid, out.right + pos, k);
+        else width_.process(early_.data(), mid, mid, out.right + pos, k);
     }
+    widthMoves_.pass(n - led);
+    if (state_ == State::Idle) widthMoves_.reset();
 }
 
 void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                              const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+                              const MidiEvent* events, std::size_t numEvents, const HostMoves* moves) noexcept KM_REALTIME {
     KM_AUDIO_SCOPE;
     if (out.right == out.left) out.right = nullptr; // one buffer is one channel
     if (!gate_.enter()) { // prepare() or release() is at work, or a reset() on another thread
@@ -510,13 +566,13 @@ void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float*
         silence();
         if (prepared_) verification_.reset();
     }
-    if (prepared_) playBlock(out, numSamples, hostValues, bpm, events, numEvents);
+    if (prepared_) playBlock(out, numSamples, hostValues, bpm, events, numEvents, moves);
     else silent(out, numSamples);
     gate_.leave();
 }
 
 void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
-                           const MidiEvent* events, std::size_t numEvents) noexcept KM_REALTIME {
+                           const MidiEvent* events, std::size_t numEvents, const HostMoves* moves) noexcept KM_REALTIME {
     // Before the notes: nothing may be inserted, so nothing evicted, while a note looks for its render.
     if (renders_.usable()) renders_.beginBlock();
     updateValues(hostValues); // before the guard: a denormal host value is sanitised like any other
@@ -527,18 +583,29 @@ void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* ho
     if (!stereo_) { // the host took a channel away; the next note sets the width again
         widthDue_ = WidthDue::Nothing;
         if (!width_.isOff()) width_.reset();
+        widthMoves_.reset();
+    }
+    const bool moving = moves != nullptr && moves->points->sent() && numSamples > 0;
+    const std::size_t at = moving ? moves->at : 0; // this call's first sample in the host's block
+    if (moving) {
+        gainMoves_.begin(*moves->points, macros_, base_);
+        if (stereo_) widthMoves_.beginBlock(*moves->points, macros_, base_);
     }
 
     const std::size_t count = collectNotes(events, numEvents, numSamples);
     std::size_t pos = 0;
     for (std::size_t i = 0; i < count; ++i) {
-        render(out.from(pos), notes_[i].offset - pos);
+        render(out.from(pos), notes_[i].offset - pos, at + pos);
         pos = notes_[i].offset;
         // Of notes on one sample only the last is heard: the voice drops a kick that never sounded.
         if (i + 1 < count && notes_[i + 1].offset == pos) continue;
         startNote(notes_[i]);
     }
-    render(out.from(pos), numSamples - pos);
+    render(out.from(pos), numSamples - pos, at + pos);
+    if (moving) {
+        gainMoves_.end();
+        widthMoves_.endBlock();
+    }
     idle_.store(state_ == State::Idle && width_.isSilent(), std::memory_order_relaxed);
     playedSamples_ += numSamples;
 }
