@@ -5,7 +5,7 @@
 // KickEngine::publish(), and one host value per automatable parameter, which the host gets one by one.
 // A note between the two would play a mix. PresetLoader sits between the glue and
 // KickEngine::processBlock() and picks the host values that belong to the snapshot the engine holds, so
-// every note plays the complete old state or the complete new one. A sounding kick is never changed.
+// every note plays the complete old state or the complete new one. A sounding kick is never changed by it.
 //
 // Which host value counts. From the block that takes a load on, each parameter has the preset's value
 // until its host value differs from the one it had when load() was called (the write arrived, or
@@ -118,9 +118,9 @@ private:
     void endBlock() noexcept KM_REALTIME;
     void play(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
               std::size_t numEvents, HostPoints* points = nullptr) noexcept KM_REALTIME;
-    /// play() with one set of host values.
+    /// play() with one set of host values for the notes. moves: the points for a kick that sounds, or null.
     void playPart(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm, const MidiEvent* events,
-                  std::size_t numEvents) noexcept KM_REALTIME;
+                  std::size_t numEvents, const HostMoves* moves = nullptr) noexcept KM_REALTIME;
     /// playPart() for every sample with notes, with the values of that sample.
     void playPoints(AudioOut out, std::size_t numSamples, double bpm, const MidiEvent* events, std::size_t numEvents,
                     HostPoints& points) noexcept KM_REALTIME;

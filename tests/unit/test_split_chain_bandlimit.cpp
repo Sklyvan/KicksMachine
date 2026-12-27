@@ -91,7 +91,8 @@ std::vector<std::size_t> kickBandBins() {
 
 TEST_CASE("every run of a split chain band-limits its input, not only the first", "[p3-dsp-026b][bandlimit][graph]") {
     // The first run clips hard and is turned down 24 dB, so the next runs stay linear and add nothing of their own.
-    // What is above the band after them came through them. Three runs, so the rule can not stop at the second.
+    // What is above the band after them came through them. Then a second clipper as the second run, and a third run
+    // behind it, so the rule can not stop at the second.
     for (const Route route : {Route::Tok, Route::Tail, Route::Bus})
         for (const Split split : {Split::Ring, Split::Flanger, Split::GainOnly})
             for (const RenderQuality quality : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference})
@@ -107,6 +108,15 @@ TEST_CASE("every run of a split chain band-limits its input, not only the first"
                     CAPTURE(aboveBand(one), aboveBand(two));
                     REQUIRE(aboveBand(one) > -70.0); // the first run does leave something there
                     CHECK(aboveBand(two) < aboveBand(one) - 40.0);
+                    group(v, 1, route, kHard, 48.0f, 2); // over the 24 dB, so this run clips again
+                    v.set(pid::shaper(1, pid::ShaperSlot::OutGain), -24.0f);
+                    const auto clippedAgain = through(v, route, quality, sr, 275, 1.0);
+                    splitAt(v, split == Split::Ring ? Split::Flanger : Split::Ring, route, 3);
+                    group(v, 2, route, kTanh, 0.0f, 4);
+                    const auto three = through(v, route, quality, sr, 275, 1.0);
+                    CAPTURE(aboveBand(clippedAgain), aboveBand(three));
+                    REQUIRE(aboveBand(clippedAgain) > -70.0);
+                    CHECK(aboveBand(three) < aboveBand(clippedAgain) - 40.0);
                 }
 }
 
@@ -128,6 +138,58 @@ TEST_CASE("split chains hold the aliasing limits on tones in the band of a kick"
             CHECK(live < -60.0);
             CHECK(reference < -80.0);
         }
+}
+
+TEST_CASE("split chains into a hard clip at +0 dB in Eco: readings that must not grow", "[p3-dsp-026b][aliasing][graph]") {
+    // Over the live limit (docs/BLOCKERS.md): the second clip is judged as one that never clips and stays at 2x, but
+    // the peaks that reach it stand up to 4.4 dB over the first clip's level. Before D-670 the first read -44.
+    struct Row {
+        int type;
+        float drive;
+        double eco;
+    };
+    for (const Row row : {Row{kHard, 12.0f, -56.76}, Row{kTanh, 12.0f, -57.74}, Row{kHard, 24.0f, -56.16}}) {
+        ParamValues v;
+        group(v, 0, Route::Tok, row.type, row.drive, 0);
+        splitAt(v, Split::Ring, Route::Tok, 1);
+        group(v, 1, Route::Tok, kHard, 0.0f, 2);
+        const double eco = worstTone(v, RenderQuality::Eco, kickBandBins());
+        INFO("type " << row.type << " +" << row.drive << " dB: " << eco);
+        CHECK(eco < row.eco + 0.5);
+    }
+}
+
+TEST_CASE("chainLatency tells the truth for one to three runs", "[p3-dsp-026b][latency][graph]") {
+    for (const RenderQuality quality : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference})
+        for (const double sr : {44100.0, 48000.0, 96000.0})
+            for (int runs = 1; runs <= 3; ++runs) {
+                ParamValues v;
+                group(v, 0, Route::Tok, kTanh, 0.0f, 0);
+                if (runs > 1) {
+                    splitAt(v, Split::GainOnly, Route::Tok, 1);
+                    group(v, 1, Route::Tok, kTanh, 0.0f, 2);
+                }
+                if (runs > 2) {
+                    splitAt(v, Split::Ring, Route::Tok, 3);
+                    group(v, 2, Route::Tok, kTanh, 0.0f, 4);
+                }
+                const auto g = std::make_unique<LayerGraph>();
+                g->prepare(sr, 256, quality);
+                const ParamValues q = v.quantised();
+                const CurveSet curves;
+                g->configure(q, curves, describeGraph(q, curves), 41);
+                std::vector<float> x(16384, 0.0f), y(x.size());
+                x[64] = 1e-3f; // small, so that the shapers are linear
+                for (std::size_t i = 0; i < x.size(); i += 256) g->processChain(Route::Tok, x.data() + i, y.data() + i, 256);
+                // The delay at the lowest frequencies is the centroid of the impulse response.
+                double sum = 0.0, moment = 0.0;
+                for (std::size_t i = 0; i < y.size(); ++i) {
+                    sum += y[i];
+                    moment += static_cast<double>(y[i]) * (static_cast<double>(i) - 64.0);
+                }
+                INFO(runs << " runs, quality " << static_cast<int>(quality) << ", rate " << sr << ": " << moment / sum << " against " << g->chainLatency(Route::Tok));
+                CHECK(std::abs(moment / sum - g->chainLatency(Route::Tok)) < 0.05);
+            }
 }
 
 TEST_CASE("aliasing sweep: two clippers in one run and in two runs", "[p3-dsp-026b][aliasing][sweep]") {

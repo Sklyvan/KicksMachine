@@ -65,7 +65,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
   Expected: by ear, both files match playback and each other, with kicks on the same grid lines. They are not identical sample by sample, and single hits may differ by up to about 0.5 dB (see "Live and stored hits" below).
   If not, note: both buffer sizes and what differs.
   Extra, to find out whether Live tells the plugin about the export: make a clip with only two hits, same note and velocity, two bars apart. Save the set, close and reopen it, and export without playing first. Lay the first hit of the file exactly over the second and invert the phase of one of them (Utility device). Silence, or nearly, means Live does tell it. Please note the result either way.
-  Extra 2, volume jumps between kicks: one kick per beat for four bars at 150 BPM, all the same note. Click Configure on the device, move Master Gain in the plugin window so Live lists it, click Configure. In Arrangement view draw steps for it between 0 dB and -12 dB, each about 25 ms after a kick starts: after kick 1 down, after kick 2 up, and so on. Export with a buffer of 64 samples, then with 2048 (or the largest you have). Expected in both files: kick 1 begins loud, kick 2 quiet, kick 3 loud, and so on to the end. If not, note the buffer size and which kicks begin at the wrong level.
+  Extra 2, volume jumps inside kicks: one kick per beat for four bars at 150 BPM, all the same note. Click Configure on the device, move Master Gain in the plugin window so Live lists it, click Configure. In Arrangement view draw steps for it between 0 dB and -12 dB, each about 25 ms after a kick starts: after kick 1 down, after kick 2 up, and so on. Export with a buffer of 64 samples, then with 2048 (or the largest you have). Expected in both files: kick 1 begins loud and drops shortly after its start, kick 2 begins quiet and rises, kick 3 as kick 1, and so on to the end, without a click at the step. If not, note the buffer size and which kicks are wrong.
 - [ ] **7. Save and reload the set.**
   Available from: the milestone.
   1. Choose another preset from the preset drop-down at the top of the plugin window, move two macro knobs (one knob that moves several settings) and listen.
@@ -101,7 +101,7 @@ At checkpoint A an item that is not available yet is skipped, not failed.
 ## Known behaviour, not a bug
 
 - A kick ignores note-off (the MIDI message for a released key): it plays its full length however short the note is, so it may ring on after you stop the clip. Other MIDI messages are ignored too.
-- A parameter, preset or tempo change is heard on the next hit; a kick already sounding never changes.
+- A parameter, preset or tempo change is heard on the next hit. Only automation of Master Gain and of the width controls, also through a macro, moves a kick already sounding.
 - Reported latency is about 1.6 ms: the built-in peak limiter (it keeps the level under full scale) looks that far ahead. Live compensates for it.
 - A kick that is cut off while it sounds (device switched off, sample rate changed) can end in one click, with a peak slightly over full scale between two samples.
 - There is no designed UI yet: the window is plain controls. The sound is mono (the same left and right).

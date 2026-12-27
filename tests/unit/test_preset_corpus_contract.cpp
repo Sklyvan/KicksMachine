@@ -305,7 +305,7 @@ constexpr std::array<Fitted, 12> kFitted{{
     {"zaag_03", 29, 24},
     {"uptempo_02", 29, 24},
     {"uptempo_03", 29, 24},
-    {"uptempo_04", 29, 27}, // its click thins out below: the mids are up to 7.8 dB down at 24 (D-661)
+    {"uptempo_04", 29, 27}, // its click thins out below, kThinMids (D-661)
     {"uptempo_05", 29, 24},
     {"uptempo_06", 29, 24},
     {"uptempo_07", 28, 24},
@@ -314,6 +314,10 @@ constexpr std::array<Fitted, 12> kFitted{{
     {"uptempo_10", 30, 24},
     {"uptempo_11", 30, 24},
 }};
+
+/// uptempo_04 on notes 24 to 26: mids of the attack against the median, dB. Accepted as they read (D-661), not lower.
+constexpr std::array<double, 3> kThinMids{-7.67, -5.77, -4.13};
+constexpr double kThinMargin = 0.4;
 
 /// 0 for a preset that is not in the list.
 int homeNote(std::string_view name) {
@@ -395,7 +399,11 @@ TEST_CASE("a bundled Uptempo preset keeps its attack over its range", "[presets]
             const bool keeps = keepsBody({std::max(-b, 0.0), std::max(b, 0.0)}) && -m <= kMidsDb;
             INFO(f.name << " note " << note << ": body " << b << " dB, mids " << m << " dB from the median");
             if (note >= f.attackFrom) CHECK(keeps);
-            if (note + 1 == f.attackFrom) CHECK_FALSE(keeps); // the range starts where it has to
+            if (note >= f.attackFrom) continue;
+            REQUIRE(f.name == "uptempo_04"); // the only one with an exception
+            CHECK(keepsBody({std::max(-b, 0.0), std::max(b, 0.0)}));
+            CHECK(m >= kThinMids[i] - kThinMargin);
+            if (note == 24) CHECK_FALSE(keeps); // else take the exception out
         }
     }
     CHECK(kicks == 10);

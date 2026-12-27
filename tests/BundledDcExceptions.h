@@ -38,7 +38,7 @@ inline const std::vector<BundledDc>& bundledDcExceptions() {
         {"uptempo_03", 48000.0, {3.88, 1.53, 0, 6.73, 2.25, 5.24, 3.61, 1.51, 3.78, 2.64, 7.94, 3.37,
                              6.96, 0, 0, 11.07, 0, 10.67, 1.25, 12.44, 3.44, 1.52, 6.83, 1.27}},
         {"uptempo_03", 88200.0, {3.88, 1.58, 0, 6.99, 2.18, 5.47, 3.50, 1.49, 4.01, 2.59, 7.78, 3.59,
-                             7.53, 0.99, 0, 11.32, 0, 10.39, 1.51, 12.41, 3.62, 1.23, 6.93, 1.15}},
+                             7.53, 0, 0, 11.32, 0, 10.39, 1.51, 12.41, 3.62, 1.23, 6.93, 1.15}},
         {"uptempo_03", 96000.0, {3.80, 1.55, 0, 6.96, 2.15, 5.46, 3.53, 1.53, 3.99, 2.60, 7.87, 3.43,
                              7.38, 0, 0, 11.17, 0, 11.73, 1.58, 12.28, 3.53, 1.24, 7.00, 1.15}},
         {"uptempo_04", 44100.0, {2.09, 4.62, 9.09, 1.50, 1.90, 2.14, 1.32, 2.89, 0, 8.83, 5.12, 0,
@@ -94,8 +94,8 @@ struct BundledMacroDc {
 inline const std::vector<BundledMacroDc>& bundledMacroDcCaps() {
     // The highest reading of a search (D-663) plus 5 percent at most, and none over 22.1 percent of the peak.
     static const std::vector<BundledMacroDc> rows{
-        {"uptempo_02", 45.0}, {"uptempo_03", 27.0},  {"uptempo_04", 35.0}, {"uptempo_05", 25.0},
-        {"uptempo_06", 25.0}, {"uptempo_07", 144.0}, {"uptempo_08", 221.0},
+        {"uptempo_02", 45.0}, {"uptempo_03", 26.5},  {"uptempo_04", 35.0}, {"uptempo_05", 25.0},
+        {"uptempo_06", 25.0}, {"uptempo_07", 143.0}, {"uptempo_08", 221.0},
     };
     return rows;
 }

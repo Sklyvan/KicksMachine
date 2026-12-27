@@ -43,7 +43,7 @@ void InstanceRenders::beginBlock() noexcept KM_REALTIME {
 void InstanceRenders::dropAll() noexcept KM_REALTIME {
     epoch_.fetch_add(1, std::memory_order_release);
     giveUpWarming(); // but missed_ stays: a note may have started with the new state already (PresetLoader)
-    postedKey_ = {}; // equal to no key: the same render may be asked for again
+    postedHash_.reset(); // the same render may be asked for again
     dropping_ = true;
     dropStored();
 }
@@ -96,21 +96,21 @@ void InstanceRenders::moveToSpent(CachedRender*& oversized) noexcept KM_REALTIME
 
 bool InstanceRenders::request(const RenderKey& key, const ParamValues& effective, const RenderRequest& request,
                               std::int64_t frames) noexcept KM_REALTIME {
-    if (offline_) { // of any length: the caller renders it now
+    RenderJob& job = jobs_.writeBuffer();
+    if (offline_) { // of any length: the caller renders it now, from the slot, for nothing is posted meanwhile
         missed_ = true;
-        missedJob_.key = key;
-        missedJob_.effective = effective;
-        missedJob_.request = request;
+        if (&key != &job.key) job.key = key;
+        job.effective = effective;
+        job.request = request;
         return false;
     }
     if (dropping()) return false;
     if (CachedRender::bytesFor(static_cast<std::size_t>(std::max<std::int64_t>(0, frames)), 1) > kMaxEntryBytes)
         return false;
-    if (posted_ != 0 && settled_.load(std::memory_order_acquire) != posted_ && key == postedKey_) return false;
-    postedKey_ = key;
-    RenderJob& job = jobs_.writeBuffer();
+    if (posted_ != 0 && settled_.load(std::memory_order_acquire) != posted_ && key.hash == postedHash_) return false;
+    postedHash_ = key.hash;
     job.number = ++posted_;
-    job.key = key;
+    if (&key != &job.key) job.key = key;
     job.effective = effective;
     job.request = request;
     job.epoch = epoch_.load(std::memory_order_relaxed);
@@ -128,7 +128,7 @@ bool InstanceRenders::renderMissed() noexcept {
     CachedRender* entry = nullptr;
     {
         const std::lock_guard lock(rendering_);
-        entry = render(missedJob_);
+        entry = render(jobs_.writeBuffer());
         if (CachedRender::bytesFor(samples_.size(), 1) > kMaxEntryBytes) { // several times the entry
             renderer_.reset();
             std::vector<float>().swap(samples_);
