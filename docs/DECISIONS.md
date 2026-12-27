@@ -3703,3 +3703,12 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-655 Points that only repeat a value are left out (P5-PAR-002)
+
+- **Why:** many hosts send an automated value again in every block while it stands. That cost nearly as much as a moving value (BLOCKERS), and it is the common case.
+- **What:** `HostPoints::addQueue()` reads a queue up to the first point with another value than the one before the block. When there is none, the queue is left out and the parameter counts as one without points. What is heard does not change.
+- **Compared are plain values at the display step,** not the numbers of the host: JUCE's `getValue()` is worked back from the stored value and differs from the host's number by rounding. The curve between two numbers with the same plain value has that value too.
+- **A dip that comes back** keeps its queue. So does a second queue for a parameter that already has one, for the later one counts.
+- **`any()` still says that points came behind the first sample,** as an accepted test wants it. A note in such a block takes the way with points and gets the same values.
+- **A knob moved in the block itself,** beside repeated points, now counts for a note from the block's start, as without automation. Before, it counted from the last point on.

@@ -866,9 +866,13 @@ TEST_CASE("running output: a knob after a dip, then points that only repeat it",
         a.values[slot] = -3.0f;
         Automation repeat;
         repeat.lanes[slot] = {knob, {{600, knob}, {640, knob}, {900, knob}}};
-        const auto got = a.play(repeat, {}, 5000), want = b.play({}, {}, 5000);
+        // The block in which it moves again: not before its sample.
+        repeat.lanes[slot].points.insert(repeat.lanes[slot].points.end(), {{3000, knob}, {3001, to}});
+        const auto got = a.play(repeat, {}, 5000, 1000), want = b.play({}, {}, 5000);
         CHECK(largest(want.left) > 0.05f);
-        CHECK(firstDifference(got, want) == -1);
+        const auto first = firstDifference(got, want);
+        CHECK(first >= 3001 + a.engine->latencySamples());
+        CHECK(first <= 3002 + a.engine->latencySamples());
     }
 }
 

@@ -11,14 +11,14 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 
 | Points in every block | Values move | Values stand |
 |---|---|---|
-| none | | 4.3 us (0.16 %) |
-| `master.gain` | 15.9 us (0.6 %) | 11.7 us (0.44 %) |
-| `widener.width` | 21.0 us (0.8 %) | 11.8 us (0.44 %) |
-| all five that reach a sounding kick | 62.6 us (2.3 %) | 46.9 us (1.8 %) |
-| all 209, four points each | no stored kick fits | 55.9 us (2.1 %) |
+| none | | 4.1 us (0.16 %) |
+| `master.gain` | 14.7 us (0.6 %) | 4.3 us (0.16 %) |
+| `widener.width` | 19 us (0.7 %) | 4.3 us (0.16 %) |
+| all five that reach a sounding kick | 57 us (2.2 %) | 4.7 us (0.18 %) |
+| all 209, four points each | no stored kick fits | 21 us (0.8 %) |
 
-- So points that only repeat a value cost nearly as much: every sample is worked out before it is seen that nothing changed. A block without points costs nothing extra.
-- **Would close part of it:** look through a queue once and leave it out when all its points equal the value before the block. Not built. Not known: which hosts send such points. The moving case needs a cheaper way to work out a value, or a budget row of its own.
+- Points that only repeat a value are left out since D-655; before, the five cost 44 to 50 us standing and all 209 about 55. Best of two to four runs; the VM is at times 1.6 times slower for all rows alike.
+- **Would close the rest:** a cheaper way to work out a moving value, or a budget row of its own. The 209 standing ones cost their reading, 836 points.
 - Not measured on the reference machine.
 
 ## OPEN P5-PAR-002 a note beside a preset load can depend on the block size
