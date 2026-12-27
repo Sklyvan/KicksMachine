@@ -3703,3 +3703,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-657 The slow kicklab grids run nightly
+- **Decision:** `ci.yml` has a job `kicklab-slow-grids` for the nightly schedule and manual runs: `test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`, on Ubuntu, one job. It fails when a case is skipped or fewer cases pass than the files hold today (14714 and 5059).
+- **Why:** no workflow set the variable, so the full grids never ran in CI. It is not part of `ci result`: pull requests do not wait for it.
