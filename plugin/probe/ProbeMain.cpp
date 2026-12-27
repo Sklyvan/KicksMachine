@@ -1585,6 +1585,30 @@ bool checkNote(KicksMachineProcessor& processor, const Expected& e) {
     return hit;
 }
 
+/// After a restore the first note is a stored one, although this note was never played with that state: the
+/// pre-warm made it (P4-CCH-010). e.state remembers no note, so 29 is one of the octave that is always made.
+/// Every try has an instance of its own and waits longer, because a miss would ask for the render itself.
+bool firstNoteIsStored(const Expected& e, juce::AudioPlayHead& head) {
+    for (int wait = 500; wait <= 16000; wait *= 2) {
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        processor->setPlayHead(&head);
+        prepare(*processor);
+        restore(*processor, e.state);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait);
+        juce::AudioBuffer<float> buffer(2, kBlock);
+        while (std::chrono::steady_clock::now() < until) {
+            juce::MidiBuffer none;
+            processor->processBlock(buffer, none);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        if (processor->engine().jobsPosted() != 0) throw std::runtime_error("a render is asked for without a note");
+        const bool hit = checkNote(*processor, e);
+        processor->setPlayHead(nullptr);
+        if (hit) return true;
+    }
+    return false;
+}
+
 /// Starts a note and leaves right after its render was asked for.
 void askForRender(KicksMachineProcessor& processor, int note) {
     const auto posted = processor.engine().jobsPosted();
@@ -1616,7 +1640,8 @@ int runCache() {
         const bool liveFirst = !checkNote(*processor, e);
         int liveNotes = 0;
         const bool same = cachedKick(*processor, static_cast<int>(e.stored.size()), &liveNotes) == e.stored;
-        list.add(object({{"id", juce::String(e.sound.preset)}, {"liveFirst", liveFirst}, {"hitIsReference", same && checkNote(*processor, e)}}));
+        list.add(object({{"id", juce::String(e.sound.preset)}, {"liveFirst", liveFirst}, {"hitIsReference", same && checkNote(*processor, e)},
+                         {"prewarmedHit", firstNoteIsStored(e, head)}}));
         processor->setPlayHead(nullptr);
     }
 
@@ -1951,8 +1976,17 @@ int writeStartupStates(const juce::String& path) {
     if (!processor->loadPreset("zaag_02")) throw std::runtime_error("the heavy preset does not load");
     juce::Random random(200);
     randomise(*processor, random);
-    for (std::size_t i = 0; i < static_cast<std::size_t>(idsOf(*processor).size()); ++i)
+    const auto ids = idsOf(*processor);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(ids.size()); ++i)
         if (auto& p = processor->hostParameter(i); dynamic_cast<juce::AudioParameterBool*>(&p) != nullptr) p.setValueNotifyingHost(1.0f);
+    // The random volume is about -47 dB, whatever the seed. At 0 dB the state is as heavy, and can be heard.
+    auto& volume = processor->hostParameter(static_cast<std::size_t>(ids.indexOf("master.gain")));
+    volume.setValueNotifyingHost(volume.convertTo0to1(0.0f));
+    const auto listener = std::make_unique<KicksMachineProcessor>();
+    prepare(*listener);
+    restore(*listener, stateOf(*processor));
+    if (const float loudest = peak(playKick(*listener, static_cast<int>(kSampleRate))); !(loudest > 0.1f))
+        throw std::runtime_error("the heavy state cannot be heard in its first second: " + std::to_string(loudest));
     write("heavy", *processor);
     return 0;
 }

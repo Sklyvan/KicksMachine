@@ -1,6 +1,11 @@
 # Progress
 
 ## Now
+- **Automation inside a block (P5-PAR-002, D-650, D-651, contract `P5-PAR-002.md`, branch feat/cached-playback), both halves built, review approved in round 3, evaluated on Linux; `passes` untouched:** a note plays the host's values of its own sample, whatever the block size. A kick that already sounds follows the host's points for master gain and the width controls: the change begins at its sample and is complete 4/3 ms later.
+  - Jumps give the same samples in blocks of 1 to 1024. A full gain jump on a tone at -6 dBFS steps by 0.0123 at the most (limit 0.02).
+  - **For Joan at the flip:** the change in a sounding kick begins at its sample and takes 4/3 ms (D-651). A complete change within one sample would click.
+  - Open (BLOCKERS): a stored kick with automation costs more than BRIEF 9b allows; a note beside a preset load can depend on the block size.
+  - Not covered: a real host, the wrapper with points on Windows and macOS, cost on the reference machine.
 - **Controls that did nothing now sound, slice 1 (P4-ENG-003, D-644 to D-649, branch feat/inert-params); `passes` untouched:** notch and band-pass bells, Character of the diode, the inflator and the wavefolder, Bias of all shapers. At their defaults every render is bit-identical to main (742 renders).
   - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.
   - **Bias makes live DC,** up to 12.7 percent at full Bias (D-646). Stored kicks stay clean. Full Bias on the worst legal graph: stored render 122 ms on a cloud VM (101 without, budget 150). Not measured on the reference machine.
@@ -17,9 +22,9 @@
   - 44.1 kHz is within 1.5 dB of 48 kHz up to 16 kHz. From 88.2 kHz up the treble differs by up to 5.9 dB below 16 kHz, mainly because the filter before the clippers moves with the rate.
   - The contract's spectral distance fails and its limit cannot be met as written. A prototype of the filter fix (D-635, not in this branch) leaves at most 2.3 dB from 8 to 16 kHz and the same bits at 44.1 and 48 kHz. Joan listens before it is adopted.
 - **Three small plugin items (D-627 to D-629, branch feat/plugin-small-items), on Linux; `passes` untouched:**
-  - Load plus restore to the first note (P5-PRF-001): worst 15 ms on a cloud VM, limit 200. Nothing had to be made faster; ctest `plugin_startup` guards it. Open: its second sentence is about the pre-warm, which does not exist yet (P4-CCH-010). Windows and macOS not measured.
+  - Load plus restore to the first note (P5-PRF-001): worst 15 ms on a cloud VM, limit 200. Nothing had to be made faster; ctest `plugin_startup` guards it. The pre-warm (P4-CCH-010) stays out of this path. Windows and macOS pass in CI; the reference machine is not measured.
   - No editor, no window (P5-PLG-006): the processor no longer includes the editor's header, and plays every preset with no message thread in the process. Planted window calls fail in the static check and at run time.
-  - Evaluated once: P5-PLG-006 passes, P5-PRF-001 fails until there is a pre-warm to judge (it is there now, with P4-CCH-010), P5-PLG-010 met its two sentences but not the joint contract (that part is added since). Findings on the tests are fixed, the fixes not evaluated again.
+  - Evaluated once: P5-PLG-006 passes, P5-PRF-001 failed for want of a pre-warm and passes since P4-CCH-010 (judged again on 77e0910c), P5-PLG-010 met its two sentences but not the joint contract (that part is added since). Findings on the tests are fixed, the fixes not evaluated again.
   - pluginval (P5-PLG-010): both acceptance sentences are met on Windows and macOS. New in both workflows: fixed seed, up to 192 kHz, blocks of 32 to 2048 (D-489), and a control run that must be refused. These have run on Linux only so far.
 - **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, evaluated on Linux; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
   - The renderer (23 MB at 192 kHz) belongs to a thread that works, not to each instance. One idle thread polls for all.

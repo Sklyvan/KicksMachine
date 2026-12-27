@@ -385,7 +385,10 @@ def cache_report() -> dict:
     ids = ["init", *(name for name, *_ in SYNTHETIC)]
     return {
         "mode": "cache",
-        "presets": [{"id": i, "liveFirst": True, "hitIsReference": True} for i in ids],
+        "presets": [
+            {"id": i, "liveFirst": True, "hitIsReference": True, "prewarmedHit": True}
+            for i in ids
+        ],
         "changesDuringRender": 80,
         "hitsAfterChange": 50,
         "missesAfterChange": 30,
@@ -646,6 +649,8 @@ CACHE_FAULTS = [
     (("presets", 1, "hitIsReference"), False),
     (("presets", 6, "hitIsReference"), 1),
     (("presets", 6, "hitIsReference"), DELETE),
+    (("presets", 0, "prewarmedHit"), False),
+    (("presets", 2, "prewarmedHit"), DELETE),
     (("changesDuringRender",), 49),
     (("changesDuringRender",), DELETE),
     (("hitsAfterChange",), 0),

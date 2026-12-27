@@ -141,6 +141,21 @@ def table(reports: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def worst(reports: list[dict]) -> list[str]:
+    """The worst whole time per rate, cold and warm, as CI prints it (scripts/print_readings.py)."""
+    totals: dict[tuple[int, str], float] = {}
+    for report in reports:
+        if report["planted"]:
+            continue
+        for run in report["runs"]:
+            key = (int(report["sampleRate"]), "cold" if run["cold"] else "warm")
+            totals[key] = max(totals.get(key, 0.0), run["totalMs"])
+    return [
+        f"KM_READING plugin_startup_{kind}_{rate} {total:.1f} ms max {LIMIT_MS:g}"
+        for (rate, kind), total in sorted(totals.items())
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--probe", type=Path, required=True)
@@ -161,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         reports = measure(args.probe, sorted(folder.glob("*.state")))
         violations = check(reports, states)
         print(table(reports))
+        print("\n".join(worst(reports)))
     except subprocess.CalledProcessError as error:
         violations = [f"the probe failed: {(error.stderr or '').strip()}"]
     except (
