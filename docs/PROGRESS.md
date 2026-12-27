@@ -1,6 +1,10 @@
 # Progress
 
 ## Now
+- **Stopped for the day, 2026-12-27 (branch feat/cached-playback); no `passes` flag changed.** On the branch, not on main: the memory fix (D-656, also merged into #122), the standing points (P5-PAR-002, D-655), the P5-PLG-005 test and amendment, the nightly slow-grid job (D-657).
+  - **Unverified:** the full core suite with the standing points has not run (fast suite, plugin build and fast plugin tests, and ASan of the facade cases pass; TSan and RTSan passed on 76b7fac, not on this head). The full suite on the memory fix alone was stopped at 1572 of 1623, none failed. The nightly job has never run on a CI runner. The whole head has not been built with #122.
+  - **Not judged:** the evaluator was stopped before a verdict on P5-PLG-005, P4-CCH-008 and the macOS evidence of P5-PRF-001 (job 161304418508).
+  - **Next:** merge main after #122, full suite, the evaluator's three verdicts, then the flip commit (P5-PLG-010, P5-PRF-001) by the evaluator, one push for all. Then the contract proposal for a cheaper idle poll (D-654).
 - **Automation inside a block (P5-PAR-002, D-650, D-651, contract `P5-PAR-002.md`, branch feat/cached-playback), both halves built, review approved in round 3, evaluated on Linux; `passes` untouched:** a note plays the host's values of its own sample, whatever the block size. A kick that already sounds follows the host's points for master gain and the width controls: the change begins at its sample and is complete 4/3 ms later.
   - Jumps give the same samples in blocks of 1 to 1024. A full gain jump on a tone at -6 dBFS steps by 0.0123 at the most (limit 0.02).
   - **For Joan at the flip:** the change in a sounding kick begins at its sample and takes 4/3 ms (D-651). A complete change within one sample would click.
