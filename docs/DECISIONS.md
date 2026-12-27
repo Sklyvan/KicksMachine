@@ -3711,4 +3711,6 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Compared are plain values at the display step,** not the numbers of the host: JUCE's `getValue()` is worked back from the stored value and differs from the host's number by rounding. The curve between two numbers with the same plain value has that value too.
 - **A dip that comes back** keeps its queue. So does a second queue for a parameter that already has one, for the later one counts.
 - **`any()` still says that points came behind the first sample,** as an accepted test wants it. A note in such a block takes the way with points and gets the same values.
-- **A knob moved in the block itself,** beside repeated points, now counts for a note from the block's start, as without automation. Before, it counted from the last point on.
+- **A knob moved in the block itself,** beside repeated points, now counts for a note from the block's start, as without automation. Before, it counted from the last point on. A kick that already sounds no longer hears such a knob; before, it took it up behind the last point, against the rule of D-651.
+- **Checked by the reviewer** against the commit before: 57 songs and 800,000 random sets of queues, bit for bit the same but for that knob.
+- **More queues than parameters:** one left out takes no place, so a later one can now be heard that was dropped before.

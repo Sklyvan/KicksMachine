@@ -19,6 +19,7 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 
 - Points that only repeat a value are left out since D-655; before, the five cost 44 to 50 us standing and all 209 about 55. Best of two to four runs; the VM is at times 1.6 times slower for all rows alike.
 - **Would close the rest:** a cheaper way to work out a moving value, or a budget row of its own. The 209 standing ones cost their reading, 836 points.
+- **What D-655 costs** (reviewer, `clear()`, 209 `addQueue()` and `setLast()` alone, before 4 us): 209 queues that move at the first point 21 us, 209 that repeat a value on all 128 samples 81 to 142 us. With five moving queues under 0.5 us.
 - Not measured on the reference machine.
 
 ## OPEN P5-PAR-002 a note beside a preset load can depend on the block size
