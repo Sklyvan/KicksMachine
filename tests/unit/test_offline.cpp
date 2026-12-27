@@ -9,6 +9,7 @@
 
 #include "engine/BundledPresets.h"
 #include "engine/InstanceRenderThread.h"
+#include "engine/LayerGraph.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
 #include "engine/PresetCatalog.h"
@@ -21,12 +22,15 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace km::engine;
@@ -732,4 +736,138 @@ TEST_CASE("offline: prepare, release and reset from another thread", "[p4-cch-00
     const std::vector<MidiEvent> note{noteAt(0)};
     loader->processBlockOffline(kick.data(), kick.size(), plan.hostValues.data(), 150.0, note.data(), 1);
     CHECK(firstDifference(kick, storedKick(effectiveOf(plan, plan.hostValues), 29, 127, 48000.0, 150.0, 13000)) == -1);
+}
+
+// ---- A bias the layout rule refuses (P4-ENG-003, D-646): the same kick on every path ----
+
+namespace {
+
+/// A tanh into a hard clip that only passes the kick on. A bias on the clipper is taken while the clipper stays
+/// idle and refused once it would clip; macro 1 moves it over that point. Lane 1, if on, lifts the tanh's output,
+/// which wakes the clipper at the lane's highest value.
+Preset idleClipper(float bias, bool lane = false, bool macro = false) {
+    Preset p = shortKick(24.0f, 0.3f);
+    const auto group = [&](std::uint32_t g, float type, float drive, float out) {
+        p.values.set(pid::shaper(g, pid::ShaperSlot::Enabled), 1.0f);
+        p.values.set(pid::shaper(g, pid::ShaperSlot::Route), static_cast<float>(Route::Tail));
+        p.values.set(pid::shaper(g, pid::ShaperSlot::Position), static_cast<float>(g));
+        p.values.set(pid::shaper(g, pid::ShaperSlot::Type), type);
+        p.values.set(pid::shaper(g, pid::ShaperSlot::Drive), drive);
+        p.values.set(pid::shaper(g, pid::ShaperSlot::OutGain), out);
+    };
+    group(0, 1.0f, 12.0f, -12.0f);
+    group(1, 0.0f, 6.0f, 0.0f);
+    p.values.set(pid::shaper(1, pid::ShaperSlot::Bias), bias);
+    if (lane) {
+        p.values.set(pid::lane(0, pid::LaneSlot::Enabled), 1.0f);
+        p.values.set(pid::lane(0, pid::LaneSlot::Target), static_cast<float>(pid::shaper(0, pid::ShaperSlot::OutGain)));
+        p.values.set(pid::lane(0, pid::LaneSlot::Depth), 0.12f);
+        p.values.set(pid::lane(0, pid::LaneSlot::SyncMode), 0.0f);
+        p.values.set(pid::lane(0, pid::LaneSlot::LengthMs), 200.0f);
+        p.values.set(pid::lane(0, pid::LaneSlot::PointCount), 3.0f);
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            p.values.set(pid::lanePoint(0, k, 0), 0.5f * static_cast<float>(k));
+            p.values.set(pid::lanePoint(0, k, 1), 0.5f * static_cast<float>(k));
+            p.values.set(pid::lanePoint(0, k, 2), 0.0f);
+        }
+    }
+    if (macro) {
+        Macro m{"bias"};
+        m.addTarget(MacroTarget{pid::shaper(1, pid::ShaperSlot::Bias), 0.0f, 1.0f, 0.0f});
+        p.macros.add(m);
+    }
+    return p;
+}
+
+bool biasRefused(const ParamValues& v) {
+    return (describeGraph(v.quantised(), CurveSet{}).issues & kIssueBiasRejected) != 0u;
+}
+
+float largestStep(const std::vector<float>& x, std::size_t from, std::size_t to) {
+    float s = 0.0f;
+    for (std::size_t i = std::max<std::size_t>(from, 1); i < std::min(to, x.size()); ++i) s = std::max(s, std::abs(x[i] - x[i - 1]));
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("a refused bias: live, stored and bounced kicks are those without bias", "[p4-eng-003][engine]") {
+    for (const bool lane : {false, true}) {
+        const float bias = lane ? 0.3f : 1.0f;
+        CAPTURE(lane);
+        const Preset with = idleClipper(bias, lane), without = idleClipper(0.0f, lane);
+        REQUIRE(biasRefused(effectiveOf(planOf(with), planOf(with).hostValues)));
+        REQUIRE(describeGraph(effectiveOf(planOf(without), planOf(without).hostValues).quantised(), CurveSet{}).issues == kIssueNone);
+        // The lane alone makes the difference: the same bias is taken without it.
+        if (lane) REQUIRE_FALSE(biasRefused(effectiveOf(planOf(idleClipper(bias)), planOf(idleClipper(bias)).hostValues)));
+        const auto a = std::make_unique<Plugin>(), b = std::make_unique<Plugin>();
+        a->load(with);
+        b->load(without);
+        const auto total = static_cast<std::int64_t>(lengthOf(*a));
+        for (const bool offline : {false, true}) {
+            CAPTURE(offline);
+            a->engine->reset();
+            b->engine->reset();
+            a->offline = b->offline = offline;
+            const auto x = a->play(total, {noteOn(0)});
+            CHECK(firstDifference(x, b->play(total, {noteOn(0)})) == -1);
+            if (offline) CHECK(firstDifference(x, storedKick(b->effective(), 29, 127, b->sr, b->bpm, x.size())) == -1);
+        }
+        const auto setUp = [](const Preset& p) { return [&p](Plugin& g) { g.load(p); }; };
+        CHECK(firstDifference(allStored(setUp(with), total, {noteOn(0)}), allStored(setUp(without), total, {noteOn(0)})) == -1);
+    }
+}
+
+TEST_CASE("a macro moves the bias over the refusal while kicks play", "[p4-eng-003][engine]") {
+    const Preset patch = idleClipper(0.0f, false, true);
+    // Position of the macro: 0 no bias, 0.4 taken, 0.9 refused.
+    const auto at = [&](float m) {
+        const auto p = std::make_unique<Plugin>();
+        p->load(patch);
+        p->set("macro1", m);
+        return biasRefused(p->effective());
+    };
+    REQUIRE_FALSE(at(0.4f));
+    REQUIRE(at(0.9f));
+    constexpr std::int64_t kSecond = 6000, kThird = 40000, kTotal = 60000; // the second kick cuts the first, the third starts from rest
+    const std::vector<Midi> notes{noteOn(0), noteOn(kSecond), noteOn(kThird)};
+    const auto run = [&](float first, float then, std::int64_t moved, bool stored, const Chunking& cut) {
+        const auto setUp = [&](Plugin& p) {
+            p.load(patch);
+            p.set("macro1", first);
+        };
+        const Changes move{{moved, [then](Plugin& p) { p.set("macro1", then); }}};
+        if (stored) return allStored(setUp, kTotal, notes, move);
+        const auto p = std::make_unique<Plugin>(48000.0, false);
+        setUp(*p);
+        return p->play(kTotal, notes, cut, move);
+    };
+    for (const bool stored : {false, true})
+        for (const auto& [from, to] : {std::pair{0.4f, 0.9f}, std::pair{0.9f, 0.4f}}) {
+            INFO((stored ? "stored" : "live") << ", macro " << from << " to " << to);
+            const Chunking cut = Chunking::of(64);
+            const auto still = run(from, from, 3008, stored, cut), other = run(to, to, 3008, stored, cut);
+            const auto moved = run(from, to, 3008, stored, cut);
+            // The kick that sounds keeps its values up to the next note, and the third one is the kick of the new setting.
+            const auto differs = firstDifference(moved, still);
+            CHECK(differs >= kSecond);
+            bool same = true;
+            for (auto i = static_cast<std::size_t>(kThird); i < moved.size(); ++i) same = same && moved[i] == other[i];
+            CHECK(same);
+            // A sweep of the macro in small steps under the kick is the same as one jump.
+            const auto p = std::make_unique<Plugin>(48000.0, false);
+            p->load(patch);
+            p->set("macro1", from);
+            Changes sweep;
+            for (int i = 1; i <= 40; ++i)
+                sweep.emplace_back(1024 + 64 * i, [from, to, i](Plugin& g) { g.set("macro1", from + (to - from) * static_cast<float>(i) / 40.0f); });
+            if (!stored) CHECK(firstDifference(p->play(kTotal, notes, cut, sweep), moved) == -1);
+            // No click where the settings change hands: no larger step than the same cut without a move.
+            const auto from0 = static_cast<std::size_t>(kSecond) - 64, to0 = static_cast<std::size_t>(kSecond) + 1024;
+            const float limit = std::max(largestStep(still, from0, to0), largestStep(other, from0, to0));
+            INFO("step " << largestStep(moved, from0, to0) << ", without a move " << limit);
+            CHECK(largestStep(moved, from0, to0) <= 1.02f * limit);
+            if (stored) continue;
+            for (const auto& c : {Chunking::of(1), Chunking::of(509)}) CHECK(firstDifference(run(from, to, 3008, false, c), moved) == -1);
+        }
 }

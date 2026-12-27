@@ -9,8 +9,9 @@ Two facts of the engine shape these (D-560):
   ``k + 1`` with its bell and its splitter, and position 0 is before the first shaper.
 
 Level lanes on the output gains come in after a first search without them (:func:`add_lanes`, D-579);
-other lane targets, multiband, transient, formant, vocoder, notch and band-pass bells, shaper bias and
-shape and the reverb's size, mod and damping are not used: the engine does not render them yet.
+other lane targets, multiband, transient, formant, vocoder and the reverb's size, mod and damping are not
+used: the engine does not render them yet. Notch and band-pass bells, shaper bias and shape sound since
+D-644 to D-646 and are not used either; bias makes DC in the live voice.
 """
 
 from __future__ import annotations

@@ -57,7 +57,7 @@ StaticEq::Effective StaticEq::effective(const BandSettings& raw) const noexcept 
     e.type = raw.type;
     e.freqHz = clampTo(raw.freqHz, kMinHz, kMaxFreqFrac * sampleRate_);
     e.q = clampTo(raw.q, kMinQ, kMaxQ);
-    e.gainDb = hasGain(raw.type) ? clampTo(raw.gainDb, -kMaxGainDb, kMaxGainDb) : 0.0; // cuts: no gain
+    e.gainDb = hasGain(raw.type) ? clampTo(raw.gainDb, -kMaxGainDb, kMaxGainDb) : 0.0; // the others have none
     return e;
 }
 
