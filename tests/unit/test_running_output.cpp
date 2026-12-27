@@ -586,7 +586,7 @@ TEST_CASE("running output: a macro moves its targets in the sounding kick, and o
     Macro m("Out");
     REQUIRE(m.addTarget({pid::kMasterGain, -20.0f, -8.0f, 0.0f}));
     REQUIRE(m.addTarget({pid::fx(pid::Fx::Widener, pid::kWidenerWidth), 1.2f, 1.8f, 0.4f}));
-    REQUIRE(m.addTarget({pid::layer(pid::Layer::Tail, pid::LayerSlot::Level), -20.0f, 0.0f, 0.0f}));
+    REQUIRE(m.addTarget({pid::kTuneCents, -50.0f, 0.0f, 0.0f}));
     Macro n("Also");
     REQUIRE(n.addTarget({pid::kMasterGain, 0.0f, -4.0f, 0.0f})); // adds to the first
     REQUIRE(p.macros.add(m));
@@ -598,7 +598,7 @@ TEST_CASE("running output: a macro moves its targets in the sounding kick, and o
         const int at = 3000;
         Stream byMacro(way), direct(way);
         byMacro.load(p);
-        // The same values without macros. The kick keeps the tail level of its note, 0 dB.
+        // The same values without macros. The kick keeps the pitch of its note.
         const auto effective = [&](float one, float two) {
             Preset q = p;
             put(q, "macro1", one);
@@ -848,9 +848,33 @@ TEST_CASE("running output: a line that goes on behind the last kick lets the eng
         }
 }
 
+TEST_CASE("running output: a knob after a dip, then points that only repeat it", "[p5-par-002][running]") {
+    // That the gain has moved counts for its own block only. In a later one the host says nothing new, so the
+    // kick must not take up the knob.
+    for (const Way way : {Way::Live, Way::Stored}) {
+        INFO(nameOf(way));
+        Preset p = wide(entry("zaag_01"));
+        put(p, "master.gain", -6.0f);
+        Stream a(way), b(way);
+        a.load(p);
+        b.load(p);
+        const auto slot = hostSlot("master.gain");
+        Automation dip;
+        const double from = norm("master.gain", -6.0f), to = norm("master.gain", -20.0f), knob = norm("master.gain", -3.0f);
+        dip.lanes[slot] = {from, {{1999, from}, {2000, to}, {2400, to}, {2401, from}}};
+        CHECK(firstDifference(a.play(dip, kOne, 4096), b.play(dip, kOne, 4096)) == -1);
+        a.values[slot] = -3.0f;
+        Automation repeat;
+        repeat.lanes[slot] = {knob, {{600, knob}, {640, knob}, {900, knob}}};
+        const auto got = a.play(repeat, {}, 5000), want = b.play({}, {}, 5000);
+        CHECK(largest(want.left) > 0.05f);
+        CHECK(firstDifference(got, want) == -1);
+    }
+}
+
 TEST_CASE("running output: a note on every sample of a block with a jump", "[p5-par-002][running]") {
     // The first example of the feature, at every offset: from sample 77 on the new value, before it the old one.
-    const auto slot = hostSlot("tail.level");
+    const auto slot = hostSlot("tune.cents"); // the preset has no tail to hear
     const float a = 0.25f, b = 0.75f;
     for (const Way way : {Way::Live, Way::Offline}) {
         Stream s(way), old(way), fresh(way);
@@ -860,6 +884,9 @@ TEST_CASE("running output: a note on every sample of a block with a jump", "[p5-
         const auto rest = [](Stream& x) {
             while (!x.engine->isIdle()) x.play({}, {}, 1024);
         };
+        CHECK(firstDifference(old.play({}, {noteOn(0)}, 2048), fresh.play({}, {noteOn(0)}, 2048)) != -1); // it can be heard
+        rest(old);
+        rest(fresh);
         for (int offset = 0; offset < 128; ++offset) {
             INFO(nameOf(way) << ", offset " << offset);
             s.values[slot] = hostFromNormalised(hostParams()[slot], a);
@@ -875,7 +902,7 @@ TEST_CASE("running output: a note on every sample of a block with a jump", "[p5-
 
 TEST_CASE("running output: moving points allocate nothing on the audio thread", "[p5-par-002][running]") {
     Automation all;
-    for (const char* key : {"master.gain", "widener.width", "widener.freq", "widener.lowBypass", "monoBelow.freq", "tail.level"}) {
+    for (const char* key : {"master.gain", "widener.width", "widener.freq", "widener.lowBypass", "monoBelow.freq", "tune.cents"}) {
         auto& lane = all.lanes[hostSlot(key)];
         lane.before = 0.3;
         for (int x = 40; x < 20000; x += 97) lane.points.emplace_back(x, x % 2 == 0 ? 0.3 : 0.8);

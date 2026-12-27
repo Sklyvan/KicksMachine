@@ -21,6 +21,9 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 - **Would close part of it:** look through a queue once and leave it out when all its points equal the value before the block. Not built. Not known: which hosts send such points. The moving case needs a cheaper way to work out a value, or a budget row of its own.
 - Not measured on the reference machine.
 
+## OPEN P5-PAR-002 a note beside a preset load can depend on the block size
+- Only with automation that leaves a value and comes back to it in the block or two between a preset load and the host's own values. See "Known gap" in D-651.
+
 ## NOTE P4-CCH-010 `prepare()` can wait a few ms for a pool thread (Linux, under load)
 - `RenderPool::add()` and `remove()` notify the pool's threads, and glibc 2.39 then sometimes waits for a thread it woke before that has not had a core since. Seen with 4 busy loops on 4 cores: 3 of 656 calls, up to 8 ms; the futex waits were read with strace, that they are glibc's own is an inference. Never on the audio thread, never seen on a quiet machine. No change to the pool (lead session).
 
