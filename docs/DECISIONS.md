@@ -3723,3 +3723,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Measured (Linux VM):** 56.519 MB with clang and gcc, Debug and Release alike, before 59.488. In the worst order of lengths a renderer held 23.8 MB, now what the longest kick alone takes.
 - **Why the figure differs between machines:** the case reads the C library's heap figures (`mallinfo2`), and those contain its own reserve of freed blocks. With one and the same program, `glibc.malloc.tcache_count=0` moves them by 5 to 13 KB. CI has Ubuntu 26.04, the VM 24.04. That this made the difference on CI was not tested there. Debug or Release, the compiler, the allocation guard and a long environment changed nothing.
 - **Not the engine's own:** the case also counts about 0.5 MB of sinc tables (`SincKernel::live()`, `reference()`), which all engines of a process share. Left as it is.
+
+## D-657 The slow kicklab grids run nightly
+- **Decision:** `ci.yml` has a job `kicklab-slow-grids` for the nightly schedule and manual runs: `test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`, on Ubuntu, one job. It fails when a case is skipped or fewer cases pass than the files hold today (14714 and 5059).
+- **Why:** no workflow set the variable, so the full grids never ran in CI. It is not part of `ci result`: pull requests do not wait for it.
