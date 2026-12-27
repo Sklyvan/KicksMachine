@@ -39,6 +39,6 @@ The live DC is far over the rule for a shipped kick (P4-ENG-001, 0.1 percent of 
 | 5 | "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved" and the strict case of P4-ENG-001 | green with the listed readings |
 | 6 | "live DC under the macros ... at the corners" and the slow macro positions (D-663) | green with a cap per kick |
 | 7 | "the tail sits on the played note" | green; 02 at 33, 05 at 29 and 33, 06 at 36 are pinned |
-| 8 | Sample rate cases, bass in the side, probe with both channels | green |
+| 8 | Sample rate cases, bass in the side, probe with both channels | green; the stored peak of 03 is listed |
 
 Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.

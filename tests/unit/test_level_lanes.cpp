@@ -1573,6 +1573,7 @@ TEST_CASE("row 7: every bundled preset with lanes of its own is listed", "[p4-en
     for (const OverAt48& o : kOverAt48) { // else no case reads the entry
         INFO(o.name << ", note " << o.note);
         CHECK(std::any_of(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& l) { return std::string_view(o.name) == l.name; }));
+        CHECK(std::string_view(o.name).starts_with("zaag_")); // the others are in BundledDcExceptions.h
         CHECK((o.note >= 24 && o.note <= 47));
     }
 }
@@ -1706,7 +1707,7 @@ constexpr std::array<MacroDcPin, 27> kMacroDcPins{{
     {"zaag_02", 96000.0, 45, {0.954f, 1.000f, 1.000f, 0.053f}}, // 7.80
     {"zaag_03", 88200.0, 38, {0.190f, 1.000f, 0.000f, 0.069f}}, // 7.14
     {"zaag_02", 88200.0, 45, {0.907f, 1.000f, 1.000f, 0.560f}}, // 7.61
-    // Uptempo 02 to 08 at 48 and 96 kHz and at the rate that reads highest (D-663)
+    // Uptempo 02 to 08 at 48 and 96 kHz and at one more rate for the kicks that read higher there (D-663)
     {"uptempo_02", 48000.0, 46, {0.794f, 1.000f, 0.252f, 0.082f}}, // 39.8
     {"uptempo_02", 96000.0, 46, {0.716f, 1.000f, 0.269f, 0.082f}}, // 43.1
     {"uptempo_03", 44100.0, 24, {0.548f, 1.000f, 0.121f, 0.000f}}, // 25.1
@@ -1788,7 +1789,7 @@ TEST_CASE("a preset with lanes of its own has slow cases over the macro position
             INFO(name << ", " << rate);
             CHECK(std::count(cases.begin(), cases.end(), "live DC over the macro positions, " + name + ", " + rate) == 1);
         }
-    // The rates that read highest, where they are others (D-663).
+    // One more rate for the kicks that read higher there than at 48 kHz (D-663).
     for (const char* extra : {"uptempo_03, 44.1 kHz", "uptempo_04, 88.2 kHz", "uptempo_05, 44.1 kHz", "uptempo_06, 88.2 kHz", "uptempo_07, 88.2 kHz"}) {
         INFO(extra);
         CHECK(std::count(cases.begin(), cases.end(), std::string("live DC over the macro positions, ") + extra) == 1);
@@ -1797,11 +1798,12 @@ TEST_CASE("a preset with lanes of its own has slow cases over the macro position
 
 TEST_CASE("every row of the exception tables of the bundled presets is read", "[p4-eng-001][lanes][live-dc]") {
     const auto names = ownLanesNames();
-    const auto known = [&](const std::string& name) { return std::count(names.begin(), names.end(), name) == 1; };
+    const auto known = [&](const std::string& name) { return std::count(names.begin(), names.end(), name) == 1 && name.starts_with("uptempo_"); };
     for (const BundledDc& r : bundledDcExceptions()) {
         INFO(r.name << ", " << r.sr << " Hz");
         CHECK(known(r.name));
         CHECK((r.sr == 44100.0 || r.sr == 48000.0 || r.sr == 88200.0 || r.sr == 96000.0));
+        for (const double v : r.ofLimit) CHECK((v == 0.0 || v > 1.0)); // a note inside the limit keeps it
         CHECK(std::count_if(bundledDcExceptions().begin(), bundledDcExceptions().end(), [&](const BundledDc& o) { return o.name == r.name && o.sr == r.sr; }) == 1);
     }
     for (const BundledMacroDc& r : bundledMacroDcCaps()) {

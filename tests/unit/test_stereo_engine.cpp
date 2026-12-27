@@ -298,7 +298,7 @@ double bassInSide(const Preset& saved, const Kind& kind, float lower, int note) 
 // The side starts above 200 Hz. Turning it down for the peaks follows the bass period and so puts some bass back; the mono sum
 // has none of it. Accepted by the lead session (D-607, BLOCKERS "Stereo width"). Caps: the readings of 2026-12-26 at 48 kHz
 // plus 1 dB, at least -90; narrow, wide, most, each as saved and 6 dB lower.
-// Three caps of zaag_02 and zaag_03 (wide, 6 dB lower) are newer: every run of shapers is band-limited (P3-DSP-026B).
+// Three caps of zaag_02 and zaag_03 (wide, 6 dB lower) and the rows of uptempo_02 to 08 are of 2026-12-27: every run of shapers is band-limited (P3-DSP-026B).
 struct BassCaps {
     std::string_view id;
     std::array<double, 6> note33, worst; // worst: notes 24 to 47

@@ -128,7 +128,7 @@ Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
 | `uptempo_08` | E1 | 20.4, E2 | D#1, F1 to G1, B1 to C#2, G#2 | C1 to B2 |
 
 - **`uptempo_08`: play it from C1 to C#2.** There it stays at or under 5.6 percent. From D2 to G2 it reads 9 to 20 percent, so
-  live and stored differ most there; A#2 reads 10.
+  live and stored differ most there; A#2 reads 11.
 - **`uptempo_07`: no range is clean.** It reads 4 to 8 percent from C1 to F#1 and most at D#2 (8.3) and F#2 (10.3). Leave those two out.
 - **For the final sound listen to the stored kick:** let it play once after a change, or export.
 - **Knobs raise it.** Worst found by a search with several knobs moved: 02 4.3, 03 2.5, 04 3.4, 05 2.4, 06 2.4, 07 13.7, 08 22.0 percent (D-663).

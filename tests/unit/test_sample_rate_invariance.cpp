@@ -49,6 +49,9 @@ constexpr double kPitchCents = 5.0;         // the acceptance text of P1-ENG-007
 constexpr double kOnsetSeconds = 1.0 / kAnchor; // stricter than the 0.05 ms of the contract's timing row
 constexpr double kEndSeconds = 0.005;       // the last moment above -60 dB; worst today 2.4 ms
 constexpr double kPeakDb = 0.05;            // delivered true peak of a stored kick
+/// The one preset over it, by up to 0.071 dB on notes 29 to 36. Accepted by Joan for this kick alone (D-661).
+constexpr std::string_view kPeakListed = "uptempo_03";
+constexpr double kPeakListedDb = 0.075;
 
 struct Range { int low, high; };
 struct Use { std::string_view prefix; Range notes; double bpm; };
@@ -276,6 +279,8 @@ void checkBundled(bool reference, int step, const test::Part& part = {}) {
     std::size_t index = 0;
     for (const auto* e : presets) {
         if (!part.has(index++)) continue;
+        const double peakLimit = e->name == kPeakListed ? kPeakListedDb : kPeakDb;
+        double worstPeak = 0.0;
         INFO(e->name << (reference ? ", stored" : ", live voice"));
         REQUIRE(e->load.ok);
         const Use* use = useOf(e->name);
@@ -316,9 +321,13 @@ void checkBundled(bool reference, int step, const test::Part& part = {}) {
                     CHECK(std::abs(attack.offset) <= kStoredOffsetDb);
                     CHECK(attack.shape <= kStoredShapeDb);
                 }
-                if (reference) CHECK(std::abs(truePeakDb(y) - peak) <= kPeakDb);
+                if (!reference) continue;
+                const double moved = std::abs(truePeakDb(y) - peak);
+                CHECK(moved <= peakLimit);
+                worstPeak = std::max(worstPeak, moved);
             }
         }
+        if (reference && e->name == kPeakListed) CHECK(worstPeak > kPeakDb); // inside the limit again: take the entry out
     }
 }
 
