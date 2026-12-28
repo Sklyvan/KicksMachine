@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="common.css"><style>
+.top{left:12px;top:10px;width:936px;height:44px;gap:8px}.find{width:236px;font-weight:400;color:var(--d)}.find kbd{margin-left:auto;font:11px Int;border:1px solid #737373;border-radius:4px;padding:0 5px}
+.lay{flex:1;height:84px;padding:9px 12px;position:relative}.lay.sel{border:3px solid var(--o);padding:8px 11px}.lay h3{font-size:14px}
+.fold{height:40px;display:flex;align-items:center;gap:9px;padding:0 12px;background:var(--r);border-radius:7px;font-weight:600}.fold span{font-weight:400;font-size:12px;overflow:hidden;white-space:nowrap}.fold svg:last-child{margin-left:auto}
+.st{height:36px;padding:0 15px;font-size:14px}.kick{height:134px;padding:10px 12px;position:relative}.kick.sel{border:3px solid var(--y);padding:9px 11px}
+</style><body><script src="data.js"></script><script src="common.js"></script><script>
+const b=state=='browser';
+let h=`<div class="abs row top">${mascot(44)}
+<div class="btn" style="height:44px;width:262px;${b?'border-color:var(--o)':''}">${ic('prev')}<div style="margin-left:4px"><div class="disp" style="font-size:16px">Raw 01</div><div class="dim" style="font-size:11px;font-weight:400">Rawstyle, unverified</div></div><i class="sp"></i>${ic('down',14,b?'#ff6e00':'currentColor')}<i style="width:4px"></i>${ic('next')}</div>
+<div class="btn">${ic('dice')}Roll</div><i class="sp"></i><div class="btn find">${ic('search')}Find any setting or kick<kbd>/</kbd></div>
+<div class="btn">${ic('undo')}</div><div class="btn off">${ic('redo')}</div><div class="btn on" style="width:32px">A</div><div class="btn" style="width:32px">B</div>
+<div class="row g" style="gap:6px;font-weight:600;margin:0 4px"><i class="dot"></i>Ready</div><div class="btn" style="padding:0 7px">${ic('menu')}</div></div>`;
+const layers=(sel)=>`<div class="abs row" style="left:12px;top:526px;width:936px;gap:8px">`+LAYERS.map(([n,d,w,on])=>`<div class="card lay ${sel==n?'sel':''}"><div class="row"><h3 class="disp ${sel==n?'o':on?'':'dim'}">${n.toUpperCase()}</h3><i class="sp"></i>${n=='Bus'?'':`<i class="sw ${on?'on':''}"></i>`}</div><div style="margin-top:7px">${on?wave(w.length>1000?w.filter((_,i)=>i%4==0):w,n=='Tok'?152:152,34,sel==n?'#ff6e00':'#8a8a8a'):`<div class="dim" style="font-size:12px;padding-top:8px">Off. Click to add it.</div>`}</div></div>`).join('')+'</div>';
+if(state=='main'){
+ h+=`<div class="abs card" style="left:12px;top:62px;width:936px;height:300px;border-color:var(--y)"><div class="abs row y" style="left:14px;top:9px;gap:7px">${ic('play',12,'#ffe135','#ffe135')}Playing F1, 155 BPM</div><div class="abs btn" style="right:10px;top:7px;height:26px">${ic('out')}Drag WAV</div><div class="abs" style="left:48px;top:60px">${stage(836,204,{play:195})}</div></div>`;
+ h+=`<div class="abs row" style="left:12px;top:372px;width:936px;justify-content:space-around">`+MACROS.map(([n,v])=>`<div class="kn">${knob(v/100,112,v)}<b class="disp" style="font-size:16px">${n}</b></div>`).join('')+'</div>'+layers();
+}
+if(state=='tail'){
+ h+=`<div class="abs card" style="left:12px;top:62px;width:936px;height:136px"><div class="abs" style="left:48px;top:28px">${stage(836,92,{lit:L.tail,axis:false})}</div></div>`;
+ const K=[['Length','390 ms',.75],['Drive','10.8 dB',.225,'Drive knob'],['Pitch drop','66 st',.92],['Drop time','380 ms',.8],['Level','-3.0 dB',.79]];
+ const F=[['Pitch','start, time, curve',3],['Volume','attack, hold, decay, curve',7],['Sound source','Triangle, tuning, repitch',8],['Distortion','Overdrive',9],['EQ','4 bands: 300 Hz to 1.5 kHz',24],['Add effect','flanger, phaser, reverb...','']];
+ h+=`<div class="abs card" style="left:12px;top:206px;width:936px;height:248px;border:3px solid var(--o)"><div class="row" style="padding:10px 14px 0;gap:10px"><h2 class="disp" style="font-size:18px">TAIL</h2><i class="sw on"></i><span class="dim">The note that rings after the hit</span><i class="sp"></i><span class="btn" style="height:28px">Show all 51 settings</span>${ic('close',16)}</div>
+ <div class="row" style="justify-content:space-around;margin-top:3px">`+K.map(([n,v,p,m])=>`<div class="kn" style="width:150px">${knob(p,70,undefined,m)}<b style="font-size:14px">${n}</b><span class="${m?'y':'dim'}" style="font-size:12px">${v}${m?', main Drive':''}</span></div>`).join('')+
+ `</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:7px 12px">`+F.map(([n,d,c])=>`<div class="fold" style="height:36px">${n}<span class="dim">${d}</span>${c===''?`<b style="margin-left:auto" class="o">+</b>`:`<span class="dim" style="margin-left:auto">${c}</span>`}${ic('right',12)}</div>`).join('')+`</div></div>`;
+ h+=`<div class="abs card row" style="left:12px;top:462px;width:936px;height:56px;justify-content:space-around">`+MACROS.map(([n,v],i)=>`<div class="row" style="gap:9px">${knob(v/100,46)}<div><b class="disp" style="font-size:13px">${n}</b><div class="dim" style="font-size:12px">${v}</div></div></div>`).join('')+'</div>'+layers('Tail');
+}
+if(b){
+ const n={hardstyle:1,rawstyle:4,hardcore:2,uptempo:1};
+ h+=`<div class="abs row" style="left:12px;top:64px;width:936px;gap:8px"><div class="btn st on">All styles&nbsp; 8</div>`+Object.entries(FAM).map(([k,v])=>`<div class="btn st">${v}<span class="dim" style="font-weight:400">${n[k]}</span></div>`).join('')+`<i class="sp"></i><div class="btn st">${ic('heart')}Favourites<span class="dim" style="font-weight:400">0</span></div></div>`;
+ h+=`<div class="abs" style="left:12px;top:110px;width:936px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">`+ORDER.map(k=>{const p=DATA.kicks[k],s=k=='raw_01';return `<div class="card kick ${s?'sel':''}"><div class="row"><b class="disp" style="font-size:15px">${p.name}</b><i class="sp"></i>${ic('heart',14,'#8a8a8a')}</div><div style="margin:8px 0 8px">${wave(p.w.length>1000?p.w.filter((_,i)=>i%6==0):p.w,202,52,s?'#ff6e00':'#8a8a8a')}</div><div class="row dim" style="font-size:12px">${cap(p.family)}, ${p.ms} ms<i class="sp"></i>${s?'<b class="o">Loaded</b>':'<span class="tag">Unverified</span>'}</div></div>`}).join('')+`</div>`;
+ h+=`<div class="abs card" style="left:12px;top:396px;width:936px;height:214px;border-color:var(--y)"><div class="abs" style="left:18px;top:16px;width:270px"><div class="disp" style="font-size:24px">Raw 01</div><div class="o" style="margin:4px 0 9px">Raw, 155 to 165 BPM</div><div class="dim" style="line-height:18px">Long pitch drop, a loud clipped punch and an overdriven tail. Growl moves the bite from 300 to 900 Hz.</div><div class="row" style="gap:8px;margin-top:14px"><div class="btn on">${ic('play',12,'#000','#000')}Hear it</div><div class="btn">Use this kick</div></div></div>
+ <div class="abs" style="left:350px;top:34px">${stage(560,108,{axis:false,nodes:false})}</div><div class="abs row" style="left:350px;top:160px;width:560px;gap:8px"><span class="dim">Knobs</span>${MACROS.map(m=>`<span class="tag" style="font-size:12px;padding:3px 11px;border-radius:12px;color:var(--w)">${m[0]}</span>`).join('')}</div></div>`;
+}
+document.body.insertAdjacentHTML('beforeend',h);
+</script>
