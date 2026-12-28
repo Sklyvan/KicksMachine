@@ -788,3 +788,13 @@ if(NOT WIN32 AND NOT APPLE AND NOT KM_SANITIZE)
         set_tests_properties(memcheck.selftest PROPERTIES LABELS "memcheck" TIMEOUT 60 WILL_FAIL TRUE)
     endif()
 endif()
+
+# The theme and the mockups of the window (docs/contracts/P7-UI-001.md): needs JUCE, no display.
+if(TARGET km_ui)
+    add_executable(km_ui_tests unit/test_theme_contrast.cpp unit/test_ui_mockups.cpp unit/no_error_dialogs.cpp)
+    target_include_directories(km_ui_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(km_ui_tests PRIVATE km::ui km::presets Catch2::Catch2WithMain)
+    catch_discover_tests(km_ui_tests
+        PROPERTIES LABELS "fast"
+        DISCOVERY_MODE PRE_TEST)
+endif()
