@@ -3743,4 +3743,13 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 ## D-683 The mockups are drawn by the code of the window (P7-UI-003)
 - **Decision:** `km_ui_mockups` draws the components to PNG from a real preset and its reference render. The library `km_ui` is not linked by the plugin yet, and the processor may include nothing of `plugin/Source/ui/` (`scripts/check_plugin_glue.py`).
 - **Examples, not measured:** CPU figure, undo state, playhead, render state and quality.
-- **Open:** the layout. Two other directions are on branch wip/ui-concepts; the mockups are drawn again in the chosen one. Theme, fonts and the kick picture do not depend on it.
+
+## D-684 Joan chose the layout: Design A (P7-UI-003)
+- **Joan's choice, 28 December 2026, passed on by the lead session:** "We will go with Design A." This is the set of `docs/img/ui/`, drawn by the theme. Two other directions stay on branch wip/ui-concepts as a record; no part of them is used.
+- **Joan's wish:** no mascot in the header ("I think you can get rid of the logo on the top corner"). The name stays as text at the left edge and the preset field takes the room. This departs from BRIEF 12 and from the texts of P7-UI-004 and P7-UI-016, which name a mascot there; those texts are not changed. The browser keeps its mascot.
+- **Changes by the lead session:** "Unverified" stands once, in the details of the chosen kick, and no longer on rows and header. The layer cards have three rows of blocks and up to five only for a kick that needs them (today Zaag 02 and 03); the room goes to the waveform and to larger knobs.
+- **Descriptions of the bundled presets** are written for musicians. Only `description` and the internal tag "milestone" changed, no value.
+
+## D-685 The window names notes as Ableton Live does: C3 is note 60
+- **Decision:** `ui::noteName()` gives F0 for note 29. Joan works in Live, where a clip shows that name.
+- **Not changed:** `render_cli`, the tests and the documents keep C4 = 60 (BRIEF, contracts P1-ENG-008 and P5-PLG-002). What `render_cli --note F1` renders is F0 in the window.

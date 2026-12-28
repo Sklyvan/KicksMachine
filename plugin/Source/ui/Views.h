@@ -10,6 +10,8 @@
 
 namespace km::ui {
 
+inline constexpr std::size_t kBlocksPerCard = 9; ///< on a layer card; what is more is behind "n more"
+
 /// A component with the theme. Children live as long as their parent.
 class View : public juce::Component {
 public:

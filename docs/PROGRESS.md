@@ -2,8 +2,8 @@
 
 ## Now
 - **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-683, contract `P7-UI-001.md`, branch feat/ui-theme); not reviewed, not evaluated, `passes` untouched:** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.
-  - Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`.
-  - **Open for Joan:** which layout. Two directions are on branch wip/ui-concepts (`docs/img/ui/concepts/`). The six pictures are drawn again in the chosen one.
+  - Joan chose this layout, "Design A" (D-684). Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`, without a mascot in the header, with larger knobs and descriptions in plain words.
+  - Notes are named as in Ableton Live (C3 = 60, D-685); `render_cli` keeps C4 = 60.
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
   - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.

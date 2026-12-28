@@ -9,8 +9,8 @@ using namespace km;
 
 namespace {
 
-juce::Image draw(const ui::Theme& theme, const engine::PresetCatalog& catalogue, std::string_view name, int scale) {
-    ui::MainView view(theme, ui::mockups::state(catalogue, ui::mockups::kPreset, name));
+juce::Image draw(const ui::Theme& theme, const engine::PresetCatalog& catalogue, std::string_view preset, std::string_view name, int scale) {
+    ui::MainView view(theme, ui::mockups::state(catalogue, preset, name));
     return view.createComponentSnapshot(view.getLocalBounds(), true, static_cast<float>(scale))
         .convertedToFormat(juce::Image::RGB);
 }
@@ -32,20 +32,25 @@ double difference(const juce::Image& a, const juce::Image& b) {
 } // namespace
 
 int main(int argc, char** argv) {
-    const juce::String mode = argc == 3 ? argv[1] : "";
+    const juce::String mode = argc == 3 || argc == 4 ? argv[1] : "";
     if (mode != "--out" && mode != "--compare") {
-        std::cerr << "usage: km_ui_mockups --out <folder> | --compare <folder>\n";
+        std::cerr << "usage: km_ui_mockups --out <folder> [preset] | --compare <folder> [preset]\n";
         return 2;
     }
     const juce::ScopedJuceInitialiser_GUI juce;
     const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]));
     const engine::PresetCatalog catalogue(engine::bundledPresets());
+    const std::string_view preset = argc == 4 ? std::string_view(argv[3]) : ui::mockups::kPreset;
+    if (catalogue.find(preset) == nullptr) {
+        std::cerr << "no such preset\n";
+        return 2;
+    }
     const ui::Theme theme;
     bool ok = true;
     for (const auto name : ui::mockups::kStates)
         for (const int scale : {1, 2}) {
             const juce::String file = juce::String(name.data(), name.size()) + "_" + juce::String(100 * scale) + ".png";
-            const auto image = draw(theme, catalogue, name, scale);
+            const auto image = draw(theme, catalogue, preset, name, scale);
             if (mode == "--compare") {
                 const auto stored = juce::ImageFileFormat::loadFrom(folder.getChildFile(file));
                 const double differs = stored.isValid() ? difference(image, stored) : 1.0;

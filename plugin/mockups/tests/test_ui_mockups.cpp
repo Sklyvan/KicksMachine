@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <set>
@@ -95,7 +96,7 @@ void checkTexts(const Drawn& d) {
 }
 
 ui::ViewState allOfTheLongest() {
-    // Every kind of block and shaper there is, on cards that have room for nine.
+    // Every kind of block and shaper there is, spread over the five cards.
     auto view = ui::mockups::state(catalogue(), ui::mockups::kPreset, ui::mockups::kStates[0]);
     const auto& registry = engine::ParamRegistry::instance();
     std::vector<ui::BlockItem> all;
@@ -116,10 +117,11 @@ ui::ViewState allOfTheLongest() {
     }
     all.push_back({"eq01", "EQ x16", false});
     REQUIRE(all.size() >= 11 + 11);
-    for (std::size_t card = 0; card < 3; ++card) {
-        const auto from = std::min(card * 9, all.size());
+    REQUIRE(all.size() <= view.layers.size() * ui::kBlocksPerCard); // every one of them has to be drawn
+    for (std::size_t card = 0; card < view.layers.size(); ++card) {
+        const auto from = std::min(card * ui::kBlocksPerCard, all.size());
         view.layers[card].blocks.assign(all.begin() + static_cast<std::ptrdiff_t>(from),
-                                        all.begin() + static_cast<std::ptrdiff_t>(std::min(from + 9, all.size())));
+                                        all.begin() + static_cast<std::ptrdiff_t>(std::min(from + ui::kBlocksPerCard, all.size())));
         view.layers[card].level = "-60.0 dB";
     }
     return view;
@@ -159,6 +161,39 @@ TEST_CASE("every block, every panel and a second state of the header fit", "[ui]
         const Drawn p(ui::mockups::state(catalogue(), "raw_01", ui::mockups::kStates[1], group));
         checkBounds(*p.view);
         checkTexts(p);
+    }
+}
+
+TEST_CASE("Design A as chosen: no mascot in the header, no word on verification in a list", "[ui][p7-ui-003]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto holds = [](const auto& self, const juce::Component& c, const juce::String& name) -> bool {
+        return c.getName() == name || std::ranges::any_of(c.getChildren(), [&](const auto* child) { return self(self, *child, name); });
+    };
+    for (const auto& entry : catalogue().entries())
+        for (const auto state : ui::mockups::kStates) {
+            INFO(entry.id << ", " << state);
+            const Drawn d(ui::mockups::state(catalogue(), entry.id, state));
+            const auto* header = d.view->getChildComponent(0);
+            REQUIRE(header->getName() == "Header");
+            CHECK_FALSE(holds(holds, *header, "Mascot"));
+            int words = 0;
+            for (const Text& t : d.texts) words += juce::String(t.words).containsIgnoreCase("verified") ? 1 : 0;
+            // Once in the details of the chosen kick, and nowhere else.
+            CHECK(words == (state == ui::mockups::kStates[2] && entry.id != "init" ? 1 : 0));
+            // A card of a bundled kick hides nothing.
+            for (const auto& layer : ui::mockups::state(catalogue(), entry.id, state).layers)
+                if (layer.blocks.size() > ui::kBlocksPerCard) UNSCOPED_INFO(layer.name << " " << layer.blocks.size());
+            CHECK(std::ranges::none_of(d.texts, [](const Text& t) { return std::isdigit(static_cast<unsigned char>(t.words.front())) != 0 && t.words.ends_with(" more"); }));
+        }
+}
+
+TEST_CASE("the descriptions are for musicians", "[ui][p7-ui-003]") {
+    for (const auto& entry : catalogue().entries()) {
+        INFO(entry.id);
+        const juce::String text(entry.preset.meta.description);
+        CHECK(text.length() <= 170);
+        for (const char* word : {"Hz", "shaper", "bell", "shelf", "tanh", "low-pass", "saturator", "clip last", "tempo-relative"})
+            CHECK_FALSE(text.containsIgnoreCase(word));
     }
 }
 
@@ -247,6 +282,9 @@ TEST_CASE("sections and pitch of a known preset", "[ui][p7-ui-003]") {
     CHECK(std::abs(p.noteHz - 43.6535) < 1e-3);
     CHECK(std::abs(p.pitch.back().hz - 43.6535) < 1e-3);
     CHECK(std::abs(p.pitch.front().hz - 43.6535 * std::exp2(5.5)) < 0.01);
-    CHECK(ui::noteName(29) == "F1");
-    CHECK(ui::noteName(60) == "C4");
+    // As in Ableton Live (D-685), one octave below render_cli.
+    CHECK(ui::noteName(29) == "F0");
+    CHECK(ui::noteName(60) == "C3");
+    CHECK(ui::noteName(0) == "C-2");
+    CHECK(ui::noteName(127) == "G8");
 }

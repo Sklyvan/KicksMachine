@@ -137,8 +137,7 @@ public:
         drawIcon(g, Icon::Down, square(area.removeFromRight(14.0f), 12.0f), open_ ? Tone::Accent : Tone::Text);
         area = area.reduced(4.0f, 5.0f);
         text(g, state_.preset, area.removeFromTop(18.0f), Face::Display, 14.0f, Tone::Text, Tone::Raised);
-        text(g, state_.unverified ? state_.style + ", unverified" : state_.style, area, Face::Body, 11.0f, Tone::TextDim,
-             Tone::Raised);
+        text(g, state_.style, area, Face::Body, 11.0f, Tone::TextDim, Tone::Raised);
     }
     void resized() override {
         auto area = getLocalBounds().reduced(3);
@@ -180,7 +179,6 @@ private:
 class HeaderBar final : public View {
 public:
     HeaderBar(const Theme& theme, const HeaderState& s, bool browserOpen) : View(theme, "Header") {
-        mascot_ = &add<Mascot>();
         preset_ = &add<PresetField>(s, browserOpen);
         roll_ = &add<Button>("Roll", Button::Look{"Roll", Icon::Dice});
         a_ = &add<Button>("Compare A", Button::Look{"A", Icon::None, true, !s.showsB});
@@ -192,7 +190,7 @@ public:
         cpu_ = &add<Readout>("CPU", s, Readout::Kind::Cpu);
     }
     void paint(Graphics& g) override {
-        text(g, "KICKSMACHINE", {54.0f, 0.0f, 140.0f, static_cast<float>(getHeight())}, Face::Display, 15.0f, Tone::Text,
+        text(g, "KICKSMACHINE", {0.0f, 0.0f, 140.0f, static_cast<float>(getHeight())}, Face::Display, 15.0f, Tone::Text,
              Tone::Window);
     }
     void resized() override {
@@ -201,7 +199,7 @@ public:
             child->setBounds(area.removeFromLeft(width).reduced(0, inset));
             area.removeFromLeft(gap);
         };
-        take(mascot_, 48, 148, 0);
+        area.removeFromLeft(146); // the name
         cpu_->setBounds(area.removeFromRight(52));
         area.removeFromRight(9);
         status_->setBounds(area.removeFromRight(84));
@@ -218,7 +216,7 @@ public:
     }
 
 private:
-    juce::Component *mascot_, *preset_, *roll_, *a_, *b_, *undo_, *redo_, *quality_, *status_, *cpu_;
+    juce::Component *preset_, *roll_, *a_, *b_, *undo_, *redo_, *quality_, *status_, *cpu_;
 };
 
 /// The kick: waveform, pitch, sections, playhead.
@@ -441,11 +439,9 @@ private:
 
 class LayerCard final : public View {
 public:
-    static constexpr int kRows = 5;
-    LayerCard(const Theme& theme, const LayerState& state, const String& openBlock)
-        : View(theme, state.name + " layer"), state_(state) {
-        constexpr std::size_t room = 2 * kRows - 1;
-        const std::size_t shown = std::min(state.blocks.size(), room);
+    LayerCard(const Theme& theme, const LayerState& state, const String& openBlock, int rows)
+        : View(theme, state.name + " layer"), state_(state), rows_(rows) {
+        const std::size_t shown = std::min(state.blocks.size(), kBlocksPerCard);
         for (std::size_t i = 0; i < shown; ++i) {
             const bool open = openBlock.isNotEmpty() && state.blocks[i].id == openBlock;
             selected_ = selected_ || open;
@@ -466,7 +462,7 @@ public:
     void resized() override {
         const auto area = getLocalBounds().reduced(7, 0).withTrimmedTop(34).withTrimmedBottom(7);
         const int width = (area.getWidth() - 4) / 2;
-        const float pitch = static_cast<float>(area.getHeight()) / kRows;
+        const float pitch = static_cast<float>(area.getHeight()) / static_cast<float>(rows_);
         for (std::size_t i = 0; i < chips_.size(); ++i) {
             const int row = static_cast<int>(i) / 2, column = static_cast<int>(i) % 2;
             chips_[i]->setBounds(area.getX() + column * (width + 4), area.getY() + juce::roundToInt(pitch * static_cast<float>(row)),
@@ -476,6 +472,7 @@ public:
 
 private:
     const LayerState& state_;
+    int rows_;
     bool selected_ = false;
     std::vector<juce::Component*> chips_;
 };
@@ -483,8 +480,15 @@ private:
 class LayerStrip final : public View {
 public:
     LayerStrip(const Theme& theme, const std::array<LayerState, 5>& layers, const String& openBlock) : View(theme, "Layers") {
-        for (const auto& layer : layers) cards_.push_back(&add<LayerCard>(layer, openBlock));
+        for (const auto& layer : layers) cards_.push_back(&add<LayerCard>(layer, openBlock, rowsFor(layers)));
     }
+    /// Three rows of blocks, and more only for a kick that has more: the space goes to the waveform.
+    static int rowsFor(const std::array<LayerState, 5>& layers) {
+        std::size_t most = 0;
+        for (const auto& layer : layers) most = std::max(most, std::min(layer.blocks.size(), kBlocksPerCard));
+        return std::max(3, static_cast<int>(most) / 2 + 1); // with a place for "Add"
+    }
+    static int heightFor(const std::array<LayerState, 5>& layers) { return 41 + 26 * rowsFor(layers); }
     void resized() override {
         const int n = static_cast<int>(cards_.size());
         const int width = getWidth() + kGap;
@@ -503,9 +507,9 @@ public:
     void paint(Graphics& g) override {
         auto area = getLocalBounds().toFloat();
         const auto words = area.removeFromBottom(20.0f);
-        const auto knob = square(area.withTrimmedTop(6.0f), 74.0f);
+        const auto knob = square(area.withTrimmedTop(4.0f), 96.0f);
         const auto centre = knob.getCentre();
-        const float radius = 0.5f * knob.getWidth() - 4.0f;
+        const float radius = 0.5f * knob.getWidth() - 5.0f;
         constexpr float from = -0.75f * std::numbers::pi_v<float>, to = -from;
         const float at = from + (to - from) * state_.value;
         const auto arc = [&](float a, float b, Tone tone, float width) {
@@ -514,23 +518,23 @@ public:
             g.setColour(c(tone));
             g.strokePath(p, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         };
-        arc(from, to, Tone::Track, 5.0f);
+        arc(from, to, Tone::Track, 6.0f);
         if (state_.value > 0.0f) {
-            arc(from, at, Tone::AccentGlow, 9.0f);
-            arc(from, at, Tone::Accent, 5.0f);
+            arc(from, at, Tone::AccentGlow, 10.0f);
+            arc(from, at, Tone::Accent, 6.0f);
         }
-        const auto face = Rectangle<float>(52.0f, 52.0f).withCentre(centre);
+        const auto face = Rectangle<float>(70.0f, 70.0f).withCentre(centre);
         g.setColour(c(Tone::Raised));
         g.fillEllipse(face);
         g.setColour(c(Tone::Rim));
         g.drawEllipse(face.reduced(1.0f), 2.0f);
-        const auto tip = centre.getPointOnCircumference(24.0f, at), foot = centre.getPointOnCircumference(17.0f, at);
+        const auto tip = centre.getPointOnCircumference(32.0f, at), foot = centre.getPointOnCircumference(24.0f, at);
         g.setColour(c(Tone::Text));
         Path pointer;
         pointer.startNewSubPath(foot);
         pointer.lineTo(tip);
         g.strokePath(pointer, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        text(g, String(juce::roundToInt(100.0f * state_.value)), Rectangle<float>(32.0f, 18.0f).withCentre(centre), Face::Value, 13.0f, Tone::Text,
+        text(g, String(juce::roundToInt(100.0f * state_.value)), Rectangle<float>(40.0f, 22.0f).withCentre(centre), Face::Value, 17.0f, Tone::Text,
              Tone::Raised, Justification::centred);
         // The number links the knob to the "M2" in a block's panel.
         const float nameWidth = Theme::widthOf(theme_.font(Face::Strong, 14.0f), state_.name);
@@ -681,15 +685,6 @@ public:
         area = area.reduced(10.0f, 0.0f);
         drawIcon(g, Icon::Heart, square(area.removeFromLeft(16.0f), 14.0f), row_.favourite ? Tone::Accent : Tone::Rim, row_.favourite);
         area.removeFromLeft(10.0f);
-        const auto mark = area.removeFromRight(84.0f);
-        if (row_.unverified) {
-            const auto badge = mark.withSizeKeepingCentre(76.0f, 18.0f);
-            g.setColour(c(Tone::Rim));
-            g.drawRoundedRectangle(badge.reduced(0.5f), 9.0f, 1.0f);
-            text(g, "Unverified", badge, Face::Body, 11.0f, Tone::TextDim, paper, Justification::centred);
-        } else if (!row_.builtIn) {
-            text(g, "Verified", mark.reduced(4.0f, 0.0f), Face::Strong, 11.0f, Tone::State, paper, Justification::centred);
-        }
         const auto loaded = area.removeFromRight(56.0f);
         if (row_.loaded) text(g, "Loaded", loaded, Face::Strong, 12.0f, Tone::Accent, paper);
         text(g, row_.name, area.removeFromLeft(130.0f), Face::Strong, 13.0f, Tone::Text, paper);
@@ -750,6 +745,9 @@ public:
             text(g, tag, chip.reduced(6.0f, 0.0f), Face::Body, 11.0f, Tone::TextDim, Tone::Raised, Justification::centred);
             tags.removeFromLeft(5.0f);
         }
+        area.removeFromBottom(4.0f);
+        const bool verified = state_.approval == "Verified";
+        text(g, state_.approval, area.removeFromBottom(18.0f), Face::Body, 12.0f, verified ? Tone::State : Tone::TextDim, Tone::Panel);
         area.removeFromBottom(8.0f);
         theme_.paragraph(g, *this, state_.description, area, Face::Body, 13.0f, 18.0f, Tone::TextDim, Tone::Panel);
     }
@@ -804,13 +802,13 @@ void MainView::resized() {
     auto area = getLocalBounds().reduced(kMargin, 10);
     header_->setBounds(area.removeFromTop(48));
     area.removeFromTop(kGap);
-    macros_->setBounds(area.removeFromBottom(118));
+    macros_->setBounds(area.removeFromBottom(138));
     area.removeFromBottom(kGap);
     if (browser_ != nullptr) {
         browser_->setBounds(area);
         return;
     }
-    layers_->setBounds(area.removeFromBottom(166));
+    layers_->setBounds(area.removeFromBottom(LayerStrip::heightFor(state_.layers)));
     area.removeFromBottom(kGap);
     if (panel_ != nullptr) {
         panel_->setBounds(area.removeFromRight(320));

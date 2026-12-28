@@ -18,7 +18,6 @@ enum class RenderStatus { Ready, Rendering };
 
 struct HeaderState {
     juce::String preset, style;
-    bool unverified = false;
     bool showsB = false; ///< of A and B
     bool canUndo = false, canRedo = false;
     juce::String quality;
@@ -75,12 +74,13 @@ struct BrowserState {
     };
     struct Row {
         juce::String name, style;
-        bool unverified = false, builtIn = false, favourite = false, loaded = false, chosen = false;
+        bool favourite = false, loaded = false, chosen = false;
     };
     juce::String query;
     std::vector<Filter> filters;
     std::vector<Row> rows;
     juce::String title, style, tempo, description;
+    juce::String approval; ///< "Unverified" or "Verified"; empty for the blank start
     juce::StringArray tags;
 };
 
@@ -102,7 +102,7 @@ PanelState panelOf(const engine::PresetEntry&, std::string_view id);
 /// The whole list, with one entry loaded and chosen.
 BrowserState browserOf(const engine::PresetCatalog&, std::string_view loaded);
 
-/// "F1" for 29: C4 is note 60, as in render_cli. Ableton Live names octaves one lower.
+/// "F0" for 29: C3 is note 60, as in Ableton Live (D-685). render_cli names octaves one higher.
 juce::String noteName(int note);
 
 } // namespace km::ui

@@ -166,7 +166,7 @@ juce::String styleOf(const PresetEntry& e) { return e.styleName.empty() ? juce::
 
 juce::String noteName(int note) {
     static constexpr std::array kNames{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-    return kNames[static_cast<std::size_t>(note % 12)] + juce::String(note / 12 - 1);
+    return kNames[static_cast<std::size_t>(note % 12)] + juce::String(note / 12 - 2);
 }
 
 ViewState viewOf(const PresetEntry& entry, int note, double bpm) {
@@ -176,7 +176,6 @@ ViewState viewOf(const PresetEntry& entry, int note, double bpm) {
     ViewState out;
     out.header.preset = text(entry.preset.meta.name);
     out.header.style = styleOf(entry);
-    out.header.unverified = entry.unverified;
     out.header.quality = "Live";
     out.display.kick = pictureOf(entry.preset, note, bpm, kPictureColumns);
     out.display.note = noteName(note);
@@ -244,10 +243,11 @@ BrowserState browserOf(const PresetCatalog& catalogue, std::string_view loaded) 
     }
     for (const auto& e : entries) {
         const bool chosen = e.id == loaded;
-        out.rows.push_back({text(e.preset.meta.name), styleOf(e), e.unverified, e.id == kInitPresetId, false, chosen, chosen});
+        out.rows.push_back({text(e.preset.meta.name), styleOf(e), false, chosen, chosen});
         if (!chosen) continue;
         out.title = text(e.preset.meta.name);
         out.style = styleOf(e);
+        if (e.id != kInitPresetId) out.approval = e.unverified ? "Unverified" : "Verified";
         out.description = text(e.preset.meta.description);
         for (const auto& tag : e.preset.meta.tags) out.tags.add(text(tag));
         if (const auto* style = findStyle(e.preset.meta.style))
