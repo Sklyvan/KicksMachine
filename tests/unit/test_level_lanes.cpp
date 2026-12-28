@@ -1556,7 +1556,10 @@ void checkAsSaved(const std::string& preset) {
             const double ofLimit = r[kLiveDc] / (inv::kDcLimit * std::max(1.0, peak));
             if (over == kOverAt48.end()) {
                 CHECK(ofLimit < allowedLiveDc(e, note, kSr));
-                if (listedLiveDc(e, note, kSr) > 0.0) CHECK(ofLimit > 1.0 / kBundledDcMargin); // well inside: 0 in the list
+                if (listedLiveDc(e, note, kSr) > 0.0) {
+                    CHECK(ofLimit > 1.0 / kBundledDcMargin); // well inside: 0 in the list
+                    CHECK(listedLiveDc(e, note, kSr) < 1.3 * ofLimit); // a row far above its reading: enter it again
+                }
             } else {
                 ++over48;
                 CHECK(ofLimit <= kReadingMargin * over->ofLimit);
@@ -1648,7 +1651,10 @@ void checkLiveDcAtRates(const Part& part) {
                 if (!listed) {
                     CHECK(r < allowedLiveDc(e, note, sr));
                     // A listed reading that is well inside by now has to go.
-                    if (listedLiveDc(e, note, sr) > 0.0) CHECK(r > 1.0 / kBundledDcMargin);
+                    if (listedLiveDc(e, note, sr) > 0.0) {
+                        CHECK(r > 1.0 / kBundledDcMargin);
+                        CHECK(listedLiveDc(e, note, sr) < 1.3 * r); // nor one far above its reading
+                    }
                     continue;
                 }
                 ++found;

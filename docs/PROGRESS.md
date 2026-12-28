@@ -1,7 +1,7 @@
 # Progress
 
 ## Now
-- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed once and evaluated on Linux before the engine change; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
+- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed twice (D-664) and evaluated on Linux; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
   - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). The yes covers the seven final caps by number.
   - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
 - **Three more, Uptempo 09 to 11 (D-665, D-666, branch feat/uptempo-09-11); `passes` untouched:** accepted by Joan in sound and width, bit for bit in mono. The exceptions are the lead session's decision under Joan's delegation of 28 December 2026.
