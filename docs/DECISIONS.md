@@ -3735,11 +3735,24 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **How to revert:** a branch for `sh::Bitcrusher` in `setCharacter()` (`LayerGraph.cpp`), with a mapping that gives 8 bits at 0.5 or a version step.
 
 ## D-674 Reverb Damping shortens the highs, KM_DSP_VERSION 10 to 11 (P4-ENG-003)
-- **Found:** `revA.damping` and `revB.damping` did nothing. The graph set the frequency where damping begins, but never how much: `setHfDamping()` stayed at 1, so the highs always rang as long as the lows. On the plate not one sample moved, on the FDN only rounding (-114 dB). A test that only asks whether samples change could not see it.
-- **Decision:** the decay time of the highs is Decay x Damping / 8000 Hz, never more than Decay; Damping is also where the transition lies. So 4 kHz halves it, 500 Hz, the lowest, leaves a sixteenth. The lows keep their decay.
+- **Found:** `revA.damping` and `revB.damping` did nothing. The graph set the frequency where damping begins, but never how much: `setHfDamping()` stayed at 1, so the highs always rang as long as the lows. On the plate not one sample moved, on the FDN only rounding (-114 dB of the kick). A test that only asks whether samples change could not see it.
+- **Decision:** the graph sets the ratio between the decay of the highs and of the lows to Damping / 8000 Hz, never above 1. The loop's first-order shelf lies at Damping too.
+- **What it gives** at a Decay of 2 s (48 kHz, band at 6 kHz):
+
+  | Damping | Aim, 2 s x Damping / 8000 | Plate |
+  |---|---|---|
+  | 4 kHz | 1.00 s | 1.49 s |
+  | 2 kHz | 0.50 s | 1.19 s |
+  | 1 kHz | 0.25 s | 0.91 s |
+  | 500 Hz | 0.125 s | 0.66 s |
+
+  - The FDN comes near the aim from about three times Damping up (0.54 s at 2 kHz).
+  - The plate stays above it: its half loop lasts 0.38 s, and one first-order shelf per pass can not take more. At 18 kHz it never gets below about 0.55 s, and at a Decay of 0.6 s its highs go from 0.60 to 0.54 s at most. A steeper damper would be a change of the block, not made here.
+  - At a low Damping the shelf reaches the lows of the FDN: at 500 Hz the decay at 100 Hz is 1.72 s of 2, and 6.75 s of 10.
 - **At the default, 8 kHz, and above it nothing changes,** bit for bit. The range above has no effect, and the user guide should say so.
 - **Alternatives:** damping over the whole range with none at 20 kHz (every saved kick with a reverb at the default would get darker); a new parameter for the amount (one more knob, a schema step, and Damping alone would still do nothing).
-- **What moves:** kicks with a reverb whose Damping is under 8 kHz. No bundled preset has a reverb on, and the fixtures with one hold the default. Hence the version: stored renders are made again.
-- **Real time:** one more setter per reverb at note-on, nothing per sample. The loop gain only falls, so the level bounds stay valid.
-- **Tests:** `test_engine_wiring.cpp`: decay at 100 Hz and 6 kHz against the law (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz); from the default up the same bits as the bare blocks without damping; the same bits for every host block and after another kick.
+- **What moves:** kicks with a reverb whose Damping is under 8 kHz. No bundled preset has a reverb on, and the fixtures with one hold the default. Hence the version: stored renders are made again. The golden record holds version 11 with both Windows tags, equal on all 15 renders. None of the 15 moved, and no table or other golden file did.
+- **Real time:** one more setter per reverb at note-on (about 0.2 us per FDN on a cloud VM), nothing per sample. The loop gain only falls. Peaks grow by 0.35 percent at most (plate); a reverb has no level bound to break.
+- **Review:** approved in round 1. It found that the first text promised the aim for the plate as well.
+- **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
 - **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
