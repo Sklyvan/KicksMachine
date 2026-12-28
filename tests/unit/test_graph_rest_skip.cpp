@@ -74,6 +74,7 @@ const std::vector<Chain>& chains() {
                                           "," + lane(3, 1, -0.4, 300)},
         {"moved gain without a shaper", shaper("shpA", 0, "tanh", "mix\":0") + "," + bell("eq01", 1, "bell", 500, 0.8) + "," +
                                             lane(1, 0, -0.5, 1000)},
+        {"two runs behind a gain", shaper("shpA", 0, "tanh") + "," + shaper("shpB", 1, "hard", "mix\":0") + "," + shaper("shpC", 2, "hard", "", 0)},
         {"ring modulator", shaper("shpA", 0, "tanh") + R"(,"ring.enabled":true,"ring.route":"punch","ring.position":1,"ring.mix":1)"},
         {"flanger", shaper("shpA", 0, "hard") + R"(,"flanger.enabled":true,"flanger.route":"punch","flanger.position":1)"},
     };

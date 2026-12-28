@@ -43,6 +43,7 @@ add_executable(km_tests
     unit/test_static_eq.cpp
     unit/test_engine_wiring.cpp
     unit/test_bias_gap.cpp
+    unit/test_split_chain_bandlimit.cpp
     unit/test_numerics_p3.cpp
     # P3 SIMD layer and linear colour blocks (comb, ring mod, disperser, phaser, resonator bank).
     unit/test_simd.cpp
