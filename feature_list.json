@@ -2920,7 +2920,7 @@
         "CI step 'pluginval --strictness-level 10' exits 0 on both platforms",
         "pluginval log attached to the job summary"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PAR-005",
@@ -2951,7 +2951,7 @@
         "Timing test constructs processor, restores a heavy state and plays the first note: wall time below 200 ms",
         "Cache pre-warm happens in background, not in this path"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PRF-002",
