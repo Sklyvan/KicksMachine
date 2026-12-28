@@ -3741,3 +3741,9 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 ## D-671 The rule on drive plus arriving level is parked (P4-ENG-003)
 - **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
 - **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.
+
+## D-672 Technical decisions and confirmed flips no longer wait for Joan
+- **Joan's word, 28 December 2026,** to the lead session: "I told you that I want you to implement everything without asking me, you decide."
+- **Reading of the lead session:** it decides technical questions and logs them here. A `passes` flag is flipped when the evaluator says PASS, and by the evaluator only. Without a PASS there is no flip, and no test, limit or tolerance is changed to get one.
+- **What still goes to Joan:** sound. A change that alters how a preset sounds is heard by Joan before it ships. The cases of `CLAUDE.md` rule 4 (missing path, admin rights, credentials, a conflict of rules) stay as well.
+- **First use (P5-PAR-002):** "within 1 sample" is read as in D-651: a change begins at the sample of its point and is complete after 4/3 ms.
