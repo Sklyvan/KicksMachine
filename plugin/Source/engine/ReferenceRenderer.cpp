@@ -98,6 +98,7 @@ bool ReferenceRenderer::render(const ParamValues& effective, const RenderRequest
     const int latency = m.limiter.latencySamples();
     const auto lat = static_cast<std::size_t>(latency);
     const std::size_t total = n + (1 + kDcPasses) * lat;
+    m.scratch.reserve(total); // no more than that, which resize() alone could take
     m.scratch.resize(total);
     // The undo copy of the D-265 DC passes grows with the scratch, never inside a pass (review
     // round 2 of PR #40, finding A: a kick over 2 s allocated on its first pass).
