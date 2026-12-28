@@ -4,7 +4,10 @@
 #include "PresetCorpus.h"
 #include "RenderHelpers.h"
 #include "RenderInvariants.h"
+#include "ReverbUtils.h"
+#include "dsp/FdnReverb.h"
 #include "dsp/NonlinearStage.h"
+#include "dsp/PlateReverb.h"
 #include "dsp/Waveshapers.h"
 #include "engine/LayerGraph.h"
 
@@ -536,4 +539,110 @@ TEST_CASE("a stored kick of a bundled preset keeps the DC limit with Bias at bot
         }
     }
     CHECK(biased == 8u * 2u * 2u * 2u); // Bias sounds in each of them
+}
+
+// Reverb Damping: the highs decay in decay time x Damping / 8000 Hz, from 8 kHz up as slowly as the lows (D-674).
+
+namespace {
+
+/// Reverb A (0) or B (1) alone on a route, fully wet, 2 s of decay.
+ParamValues reverbOn(std::uint32_t which, int type, float dampingHz, Route r = Route::Tail) {
+    const pid::Fx f = which == 0 ? pid::Fx::ReverbA : pid::Fx::ReverbB;
+    ParamValues v;
+    v.set(pid::fx(f, 0), 1.0f);
+    v.set(pid::fx(f, 1), static_cast<float>(r));
+    v.set(pid::fx(f, 2), static_cast<float>(type));
+    v.set(pid::fx(f, 3), 2.0f);
+    v.set(pid::fx(f, 4), dampingHz);
+    v.set(pid::fx(f, 8), 1.0f);
+    return v;
+}
+
+std::vector<float> impulse(double seconds, double sr) {
+    std::vector<float> x(static_cast<std::size_t>(seconds * sr), 0.0f);
+    x[0] = 1.0f;
+    return x;
+}
+
+/// Decay time at hz of a loop of `loopSec` that loses 60 dB in t60 at the lows and in ratio x t60 at the highs,
+/// with a first-order shelf in between: the documented law, not the engine's coefficients.
+double dampedT60(double t60, double ratio, double dampingHz, double hz, double sr, double loopSec) {
+    const double w = std::tan(std::numbers::pi * hz / sr) / std::tan(std::numbers::pi * dampingHz / sr);
+    const double low = std::pow(10.0, -3.0 * loopSec / t60), high = std::pow(10.0, -3.0 * loopSec / (t60 * ratio));
+    return -3.0 * loopSec / std::log10(std::sqrt((high * high * w * w + low * low) / (w * w + 1.0)));
+}
+
+} // namespace
+
+TEST_CASE("reverb Damping shortens the highs by its law and leaves the lows", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 48000.0, 96000.0})
+        for (const std::uint32_t which : {0u, 1u})
+            for (const int type : {0, 1})
+                for (const float damping : {8000.0f, 4000.0f, 2000.0f, 500.0f}) {
+                    if (sr != 48000.0 && damping != 2000.0f) continue;
+                    const auto h = chain(reverbOn(which, type, damping), Route::Tail, impulse(3.0, sr), sr, RenderQuality::Live);
+                    const double low = fitDecay(bandPass(h, sr, 100.0, 1.4), sr).t60;
+                    const double high = fitDecay(bandPass(h, sr, 6000.0, 3.0), sr).t60;
+                    // Mean delay of an FDN line, half the plate's loop.
+                    const double want = dampedT60(2.0, static_cast<double>(damping) / 8000.0, static_cast<double>(damping), 6000.0, sr, type == 0 ? 0.019 : 0.38);
+                    INFO(sr << " Hz, reverb " << which << ", type " << type << ", Damping " << damping << ": 100 Hz " << low
+                            << " s, 6 kHz " << high << " s, wanted " << want);
+                    CHECK(std::abs(low / 2.0 - 1.0) < 0.15);
+                    CHECK(std::abs(high / want - 1.0) < 0.2);
+                }
+}
+
+TEST_CASE("reverb Damping at its default and above is the reverb every kick had before, bit for bit", "[p4-eng-003][fast][wiring]") {
+    // The blocks set as the graph set them before D-674: no high-frequency damping.
+    const auto before = [](auto reverb, float damping, std::vector<float> x, double sr) {
+        reverb->prepare(sr, 32);
+        reverb->setDecay(2.0f);
+        reverb->setDampingFrequency(damping);
+        reverb->setPreDelayMs(0.0f);
+        reverb->setMix(1.0f);
+        reverb->reset();
+        for (std::size_t i = 0; i < x.size(); i += 32) reverb->process(x.data() + i, std::min<std::size_t>(32, x.size() - i));
+        return x;
+    };
+    for (const double sr : {44100.0, 48000.0, 192000.0})
+        for (const float damping : {8000.0f, 8000.5f, 12000.0f, 20000.0f}) {
+            INFO(sr << " Hz, Damping " << damping);
+            const auto x = impulse(0.5, sr);
+            const auto fdn = chain(reverbOn(0, 0, damping), Route::Tail, x, sr, RenderQuality::Live);
+            const auto plate = chain(reverbOn(1, 1, damping), Route::Tail, x, sr, RenderQuality::Live);
+            CHECK(sameBytes(fdn, before(std::make_unique<km::dsp::FdnReverb>(), damping, x, sr)));
+            CHECK(sameBytes(plate, before(std::make_unique<km::dsp::PlateReverb>(), damping, x, sr)));
+        }
+}
+
+TEST_CASE("damped reverbs before a clipper render the same bits for every host block and after another kick",
+          "[p4-eng-003][fast][wiring]") {
+    // The use it is for: a dark reverb in front of the distortion.
+    ParamValues v = reverbOn(0, 0, 1200.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 0), 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 2), 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 4), 700.0f);
+    group(v, 0, Route::Tail, 7, 1, 18.0f);
+    ParamValues bright = v;
+    bright.set(pid::fx(pid::Fx::ReverbA, 4), 8000.0f);
+    bright.set(pid::fx(pid::Fx::ReverbB, 4), 8000.0f);
+    for (const double sr : {44100.0, 48000.0, 192000.0}) {
+        const auto whole = liveInBlocks(v, sr, 512);
+        CHECK_FALSE(sameBytes(whole, liveInBlocks(bright, sr, 512)));
+        for (const std::size_t block : {std::size_t{1}, std::size_t{509}, std::size_t{4096}}) {
+            INFO(sr << " Hz, blocks of " << block);
+            CHECK(sameBytes(whole, liveInBlocks(v, sr, block)));
+        }
+    }
+    // A graph that held the bright kick, and then a dark one, starts each like a fresh graph.
+    const auto x = impulse(0.5, 48000.0);
+    auto g = std::make_unique<LayerGraph>();
+    g->prepare(48000.0, 32, RenderQuality::Live);
+    for (const ParamValues* p : {&bright, &v, &bright}) {
+        const ParamValues q = p->quantised();
+        g->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+        std::vector<float> y(x.size());
+        g->processChain(Route::Tail, x.data(), y.data(), x.size());
+        CHECK(sameBytes(y, chain(*p, Route::Tail, x, 48000.0, RenderQuality::Live)));
+    }
 }

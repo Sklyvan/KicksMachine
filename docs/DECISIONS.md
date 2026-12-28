@@ -195,6 +195,7 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** a dedicated bit-depth parameter of 1 to 24 bits (needs a registry change, and below 8 bits the gate fails, BLOCKERS P3-DSP-004); a logarithmic Character mapping (no audible benefit over 8 bits of range).
 - **Why:** keeps the registry generic and keeps every reachable setting inside the aliasing gate. 16 bits is already near transparent for a kick at 0 dBFS.
 - **Revert:** `shape::Bitcrusher::bitsForCharacter` in `plugin/Source/dsp/Waveshapers.h`.
+- **Update (D-673, 28 December 2026):** this holds for the block. In a kick the bitcrusher always plays 8 bits: Character does not reach it.
 
 ## D-021 Retroactive contracts for the anti-aliasing core: readings and per-group budgets
 - **Decision:** the contracts for P1-DSP-012, 013, 015, 016, 016B, 017, 018 and 019 (`docs/contracts/`) were written after the implementation. They map each acceptance text to the existing tests and list every shortfall under "Gaps"; no acceptance text is reworded and every reading below stays open to the evaluator.
@@ -3650,7 +3651,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
   | inflator | curve -50 % | curve 0 | curve +50 % |
   | wavefolder | round corners (softness 1) | softness 0.5 | sharp corners (softness 0.25) |
 
-- **Not wired:** the other types ignore it. The bitcrusher plays 8 bits, while D-020 gives 12 bits at the default 0.5: wiring it would change saved kicks. This is an open point for Joan. The waveshaper has five separate curves and plays tanh. The remaining six have nothing to set.
+- **Not wired:** the other types ignore it. The bitcrusher plays 8 bits, while D-020 gives 12 bits at the default 0.5: wiring it would change saved kicks. It stays at 8 bits (D-673). The waveshaper has five separate curves and plays tanh. The remaining six have nothing to set.
 - **The diode above +36 dB of drive:** the upper half of Character closes, linearly in dB, from 1 at +36 dB to 0.5 at +44 dB. From +44 dB on, everything above 0.5 sounds like 0.5. Without this a live diode at Character 1 reads -54.1 dBFS at +48 dB against the limit of -60. With it the sweep (Character 0.5 to 1, +36 to +44 dB) reads -60.5 at worst. The lower half is open at every drive. The text for the user guide is in D-646.
 - **Tried:** a closing that ends at +48 dB. It read -59.4 between +44 and +47 dB, which a sweep in 6 dB steps does not show.
 - **Found on the way:** at the default Character the live diode is over the limit from about +46 dB, as on main: -59.92 at +46 and -59.70 at +47 dB, next to the known -59.5 at +48 dB (`docs/BLOCKERS.md`). Nothing here changes that sound.
@@ -3726,3 +3727,19 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 ## D-671 The rule on drive plus arriving level is parked (P4-ENG-003)
 - **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
 - **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.
+
+## D-673 The bitcrusher stays at 8 bits (updates D-020, P4-ENG-003)
+- **Decision by the lead session, 28 December 2026** (Joan the same day: "implement everything without asking me, you decide"): in a kick the bitcrusher plays 8 bits whatever Character says, as it always has. No sound changes.
+- **Why:** D-020 would give 12 bits at the default Character of 0.5, so wiring it would change every saved kick with a bitcrusher, and make it cleaner.
+- **Checked:** no bundled preset, on any branch, and no preset fixture uses the type. Tests that name 12 bits check the block and its formula `bitsForCharacter()`, which stay; none of them renders a kick.
+- **How to revert:** a branch for `sh::Bitcrusher` in `setCharacter()` (`LayerGraph.cpp`), with a mapping that gives 8 bits at 0.5 or a version step.
+
+## D-674 Reverb Damping shortens the highs, KM_DSP_VERSION 10 to 11 (P4-ENG-003)
+- **Found:** `revA.damping` and `revB.damping` did nothing. The graph set the frequency where damping begins, but never how much: `setHfDamping()` stayed at 1, so the highs always rang as long as the lows. On the plate not one sample moved, on the FDN only rounding (-114 dB). A test that only asks whether samples change could not see it.
+- **Decision:** the decay time of the highs is Decay x Damping / 8000 Hz, never more than Decay; Damping is also where the transition lies. So 4 kHz halves it, 500 Hz, the lowest, leaves a sixteenth. The lows keep their decay.
+- **At the default, 8 kHz, and above it nothing changes,** bit for bit. The range above has no effect, and the user guide should say so.
+- **Alternatives:** damping over the whole range with none at 20 kHz (every saved kick with a reverb at the default would get darker); a new parameter for the amount (one more knob, a schema step, and Damping alone would still do nothing).
+- **What moves:** kicks with a reverb whose Damping is under 8 kHz. No bundled preset has a reverb on, and the fixtures with one hold the default. Hence the version: stored renders are made again.
+- **Real time:** one more setter per reverb at note-on, nothing per sample. The loop gain only falls, so the level bounds stay valid.
+- **Tests:** `test_engine_wiring.cpp`: decay at 100 Hz and 6 kHz against the law (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz); from the default up the same bits as the bare blocks without damping; the same bits for every host block and after another kick.
+- **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
