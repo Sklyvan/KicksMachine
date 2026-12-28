@@ -41,12 +41,13 @@ constexpr std::array<RenderQuality, 3> kLive{RenderQuality::Eco, RenderQuality::
 constexpr std::array<RenderQuality, 4> kAll{RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq,
                                             RenderQuality::Reference};
 
-void setPhaser(Phaser& p, double sr, int stages, float hz, float r, float mix) {
+void setPhaser(Phaser& p, double sr, int stages, float hz, float r, float mix, float spread = 0.0f) {
     p.prepare(sr, 256);
     p.setStages(stages);
     p.setFrequency(hz);
     p.setResonance(r);
     p.setMix(mix);
+    p.setSpread(spread);
     p.reset();
 }
 
@@ -61,9 +62,11 @@ TEST_CASE("phaser: the graph's level bound holds with the raised loop high-pass"
     for (const double sr : {44100.0, 192000.0}) {
         for (const int stages : {2, 16}) {
             for (const float hz : {20.0f, 300.0f, 5000.0f}) {
-                for (const float r : {0.0f, 0.9f, Phaser::kMaxResonance}) {
+                for (const auto& [r, spread] : {std::pair{0.0f, 0.0f}, {0.9f, 0.0f}, {Phaser::kMaxResonance, 0.0f}, {0.0f, -2.0f},
+                                                {0.0f, 2.0f}, {0.9f, -2.0f}, {0.9f, 2.0f}, {Phaser::kMaxResonance, -2.0f},
+                                                {Phaser::kMaxResonance, 2.0f}}) {
                     Phaser p;
-                    setPhaser(p, sr, stages, hz, r, 1.0f);
+                    setPhaser(p, sr, stages, hz, r, 1.0f, spread);
                     double l1 = 0.0;
                     std::vector<float> block(4096);
                     block[0] = 1.0f;
@@ -74,7 +77,7 @@ TEST_CASE("phaser: the graph's level bound holds with the raised loop high-pass"
                         for (const float y : block) l1 += std::abs(static_cast<double>(y));
                         std::fill(block.begin(), block.end(), 0.0f);
                     }
-                    INFO("sr " << sr << " stages " << stages << " hz " << hz << " r " << r << " L1 " << l1);
+                    INFO("sr " << sr << " stages " << stages << " hz " << hz << " r " << r << " spread " << spread << " L1 " << l1);
                     CHECK(quiet);
                     CHECK(l1 <= 10.8 / (1.0 - static_cast<double>(r)));
                 }

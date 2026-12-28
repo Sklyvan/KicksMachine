@@ -255,6 +255,79 @@ TEST_CASE("Phaser: non-finite parameters are ignored, NaN input does not latch",
     CHECK(maxAbsDiff(processChunked(*fresh, in, 64), processChunked(*p, in, 64)) == 0.0f);
 }
 
+TEST_CASE("Phaser: spread stages put the notches where the sum of the stage phases says", "[phaser][p4-eng-003][fast]") {
+    for (const double sr : {44100.0, 96000.0})
+        for (const int stages : {2, 6, 7})
+            for (const float octaves : {-2.0f, -0.5f, 1.0f, 2.0f})
+                for (const float res : {0.0f, 0.9f}) {
+                    auto p = make(sr, stages, 600.0f, res);
+                    p->setSpread(octaves);
+                    p->reset();
+                    const auto h = impulseResponse(*p, static_cast<std::size_t>(1.5 * sr));
+                    // Own prediction: a fine scan for the crossings of the summed phase.
+                    std::vector<double> notches;
+                    double before = 0.0;
+                    for (double hz = 1.0; hz < 0.4999 * sr; hz *= 1.0002) {
+                        double phase = 0.0;
+                        for (int k = 0; k < stages; ++k) {
+                            const double fk = 600.0 * std::pow(2.0, static_cast<double>(octaves) * k / (stages - 1));
+                            phase += 2.0 * std::atan(std::tan(std::numbers::pi * hz / sr) / std::tan(std::numbers::pi * fk / sr));
+                        }
+                        const double next = (2.0 * static_cast<double>(notches.size()) + 1.0) * std::numbers::pi;
+                        if (before < next && phase >= next) notches.push_back(hz);
+                        before = phase;
+                    }
+                    INFO("sr " << sr << " stages " << stages << " spread " << octaves << " res " << res);
+                    REQUIRE(notches.size() == static_cast<std::size_t>(stages / 2));
+                    CHECK(p->notchHz(stages / 2) < 0.0);
+                    for (std::size_t m = 0; m < notches.size(); ++m) {
+                        const double got = refineNotchHz(h, sr, 0.9 * notches[m], 1.1 * notches[m]);
+                        INFO("notch " << m << " predicted " << notches[m] << " got " << got);
+                        CHECK(std::abs(p->notchHz(static_cast<int>(m)) / notches[m] - 1.0) < 5e-4);
+                        CHECK(std::abs(got / notches[m] - 1.0) <= 0.03);
+                        if (res == 0.0f) CHECK(toDb(dtftMag(h, got, sr)) < -40.0);
+                    }
+                }
+}
+
+TEST_CASE("Phaser: spread 0 is the phaser without it, and a spread moved mid-note ramps in any block size",
+          "[phaser][p4-eng-003][fast]") {
+    std::vector<float> in(9600);
+    for (std::size_t i = 0; i < in.size(); ++i) in[i] = static_cast<float>(std::sin(0.03 * static_cast<double>(i)));
+    auto plain = make(48000.0, 12, 1000.0f, 0.95f, 0.8f), back = make(48000.0, 12, 1000.0f, 0.95f, 0.8f);
+    back->setSpread(2.0f);
+    back->reset();
+    back->setSpread(std::nanf("")); // ignored
+    processChunked(*back, in, 64);
+    back->setSpread(0.0f);
+    back->reset();
+    CHECK(maxAbsDiff(processChunked(*plain, in, 64), processChunked(*back, in, 64)) == 0.0f);
+
+    // 15 kHz: the last stages sit at the frequency limit before and after, the ones between still move.
+    for (const float hz : {500.0f, 15000.0f}) {
+        std::vector<std::vector<float>> runs;
+        for (const std::size_t block : {std::size_t{1}, std::size_t{32}, std::size_t{4096}}) {
+            auto p = make(48000.0, 8, hz, 0.5f);
+            p->setSpread(1.0f);
+            p->reset();
+            processChunked(*p, in, block);
+            p->setSpread(2.0f);
+            runs.push_back(processChunked(*p, in, block));
+        }
+        auto still = make(48000.0, 8, hz, 0.5f);
+        still->setSpread(2.0f);
+        still->reset();
+        processChunked(*still, in, 32);
+        const auto want = processChunked(*still, in, 32);
+        INFO("break " << hz << " Hz");
+        CHECK(maxAbsDiff(runs[0], runs[1]) == 0.0f);
+        CHECK(maxAbsDiff(runs[0], runs[2]) == 0.0f);
+        float late = 0.0f; // after the ramp and the old state's tail it is the phaser set to 2 octaves from the start
+        for (std::size_t i = 6000; i < want.size(); ++i) late = std::max(late, std::abs(want[i] - runs[0][i]));
+        CHECK(late < 1e-4f);
+    }
+}
+
 TEST_CASE("Phaser: the response below 15 Hz stays within the loop bound", "[phaser][p4-eng-001][fast]") {
     // P4-ENG-001 row 5, the block alone at the settings of effects_all_on: magnitude below 15 Hz at
     // most 0.5 / (1 - r), half of the peak 1 / (1 - r) a loop without the DC fix would have (D-058).

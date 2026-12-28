@@ -57,8 +57,9 @@ using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
 
 /// Character (`shpX.shape`, 0 to 1, D-645): higher is more overtones, 0.5 is the shape's own default.
 /// Diode: how much further the negative half reaches. Inflator: the curve, -50 to +50 %. Wavefolder:
-/// the corners, round to sharp. The other shapes do not read it: the bitcrusher plays 8 bits and the
-/// waveshaper tanh whatever it says, and the rest have nothing to set. Above +36 dB of drive the diode's
+/// the corners, round to sharp. Waveshaper: the curve, one per quarter from the softest knee to the
+/// hardest: atan, algebraic, tanh, cubic, hard clip (D-676). The other shapes do not read it: the bitcrusher plays 8 bits whatever it says (D-673), and
+/// the rest have nothing to set. Above +36 dB of drive the diode's
 /// upper half closes, from 1 at +36 dB to 0.5 at +44 dB: a more lopsided diode aliases over -60 dBFS there.
 /// The graph reads both once per note, so neither moves under a sounding one.
 template <typename Fn>
@@ -71,7 +72,11 @@ void setCharacter(dsp::ShaperStage<Fn>& stage, const ParamValues& v, std::uint32
         fn.setAsymmetry(std::min(c, std::clamp(1.0 - (driveDb - 36.0) / 16.0, 0.5, 1.0)));
     } else if constexpr (std::is_same_v<Fn, sh::Inflator>) fn.setCurve(c - 0.5);
     else if constexpr (std::is_same_v<Fn, sh::Wavefolder>) fn.setSoftness(c <= 0.5 ? 1.0 - c : 0.75 - 0.5 * c);
-    else return;
+    else if constexpr (std::is_same_v<Fn, sh::Waveshaper>) {
+        using C = sh::Waveshaper::Curve;
+        constexpr std::array<C, 5> kSoftToHard{C::Atan, C::Algebraic, C::Tanh, C::Cubic, C::HardClip};
+        fn.setCurve(kSoftToHard[static_cast<std::size_t>(c * 4.0 + 0.5)]);
+    } else return;
     stage.setShaper(fn);
 }
 
@@ -86,6 +91,17 @@ float groupBias(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME 
 /// Reverb Damping (`revX.damping`, D-674): the highs above it decay in decay time x Damping / this. From
 /// here up, the default included, they decay as slowly as the lows, which is what every kick had before.
 constexpr float kUndampedHz = 8000.0f;
+
+/// Reverb modulation (`revX.mod`, D-675): how far the delays of the reverb move, in ms. At the default, 0.2,
+/// it is what every kick had before: none in the FDN, 0.5 ms in the plate. The plate goes down to none at 0,
+/// the FDN has nothing below the default. The rates are the blocks' own.
+constexpr float kModDefault = 0.2f, kPlateModMs = 0.5f, kFdnModRateHz = 0.7f, kPlateModRateHz = 1.0f;
+float reverbModMs(float mod, bool plate) noexcept {
+    const float atDefault = plate ? kPlateModMs : 0.0f;
+    if (mod <= kModDefault) return atDefault * (mod / kModDefault);
+    const float most = plate ? dsp::PlateReverb::kMaxModDepthMs : dsp::FdnCore::kMaxModDepthMs;
+    return atDefault + (most - atDefault) * ((mod - kModDefault) / (1.0f - kModDefault));
+}
 
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
@@ -1033,6 +1049,8 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         ph.setFrequency(v.get(fx(Fx::Phaser, 2)));
                         ph.setResonance(v.get(fx(Fx::Phaser, 3)));
                         ph.setStages(v.getInt(fx(Fx::Phaser, 4)));
+                        // Spread (D-677): 0.5 is the phaser every kick had before, 0 and 1 two octaves down and up.
+                        ph.setSpread(2.0f * dsp::Phaser::kMaxSpreadOctaves * (v.get(fx(Fx::Phaser, 5)) - 0.5f));
                         ph.setMix(v.get(fx(Fx::Phaser, 6)));
                         ph.reset();
                         break;
@@ -1068,6 +1086,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                             rv.setDecay(v.get(fx(f, 3)));
                             rv.setDampingFrequency(v.get(fx(f, 4)));
                             rv.setHfDamping(v.get(fx(f, 4)) / kUndampedHz); // the block holds it to at most 1
+                            rv.setModulation(reverbModMs(v.get(fx(f, 7)), P.isPlate[k]), P.isPlate[k] ? kPlateModRateHz : kFdnModRateHz);
                             rv.setPreDelayMs(v.get(fx(f, 5)));
                             rv.setMix(v.get(fx(f, 8)));
                             rv.reset();

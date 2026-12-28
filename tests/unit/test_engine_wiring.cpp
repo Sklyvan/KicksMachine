@@ -7,6 +7,7 @@
 #include "ReverbUtils.h"
 #include "dsp/FdnReverb.h"
 #include "dsp/NonlinearStage.h"
+#include "dsp/Phaser.h"
 #include "dsp/PlateReverb.h"
 #include "dsp/Waveshapers.h"
 #include "engine/LayerGraph.h"
@@ -204,7 +205,7 @@ TEST_CASE("Character changes nothing in the shapers that do not read it, and a u
         const auto before = liveInBlocks(v, 48000.0, 512);
         ParamValues w = v;
         w.set(pid::shaper(0, pid::ShaperSlot::Shape), 0.9f);
-        const bool reads = type == 5 || type == 7 || type == 9;
+        const bool reads = type == 5 || type == 6 || type == 7 || type == 9;
         CHECK(sameBytes(before, liveInBlocks(w, 48000.0, 512)) == !reads);
         // The same voice, first with the moved Character, then with the default: no trace of the first.
         auto voice = makeVoice(w, RenderQuality::Live, 33, 127, 150.0, 48000.0);
@@ -645,4 +646,181 @@ TEST_CASE("damped reverbs before a clipper render the same bits for every host b
         g->processChain(Route::Tail, x.data(), y.data(), x.size());
         CHECK(sameBytes(y, chain(*p, Route::Tail, x, 48000.0, RenderQuality::Live)));
     }
+}
+
+// Reverb modulation: how far the reverb's delays move; 0.2, the default, as before (D-675).
+
+namespace {
+
+/// Energy around, not at, a steady 100 Hz tone after the reverb, in dB of the tone: what moving delays add.
+double smearDb(const ParamValues& v, double sr, RenderQuality quality) {
+    const auto n = static_cast<std::size_t>(sr); // 1 s, whole periods
+    std::vector<float> x(4 * n);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = 0.5f * static_cast<float>(std::sin(2.0 * std::numbers::pi * 100.0 * static_cast<double>(i % n) / sr));
+    const auto y = chain(v, Route::Tail, x, sr, quality);
+    std::vector<float> end(y.end() - static_cast<std::ptrdiff_t>(n), y.end());
+    double around = 0.0;
+    for (int hz = 1; hz <= 40; ++hz)
+        around += std::pow(magnitude(end, sr, 100.0 - hz), 2.0) + std::pow(magnitude(end, sr, 100.0 + hz), 2.0);
+    return 10.0 * std::log10(std::max(around, 1e-30) / std::pow(magnitude(end, sr, 100.0), 2.0));
+}
+
+ParamValues modulated(std::uint32_t which, int type, float mod) {
+    ParamValues v = reverbOn(which, type, 8000.0f);
+    v.set(pid::fx(which == 0 ? pid::Fx::ReverbA : pid::Fx::ReverbB, 7), mod);
+    return v;
+}
+
+} // namespace
+
+TEST_CASE("reverb modulation smears a steady tone more the higher it is", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 96000.0})
+        for (const std::uint32_t which : {0u, 1u})
+            for (const int type : {0, 1}) {
+                std::vector<double> smear;
+                for (const float mod : {0.0f, 0.2f, 0.4f, 1.0f}) smear.push_back(smearDb(modulated(which, type, mod), sr, RenderQuality::Live));
+                INFO(sr << " Hz, reverb " << which << ", type " << type << ": " << smear[0] << ", " << smear[1] << ", " << smear[2] << ", " << smear[3]);
+                CHECK(smear[0] < -60.0); // at 0 nothing moves
+                if (type == 0) CHECK(smear[1] < -60.0); // the FDN never moved before
+                else CHECK(smear[1] > -40.0);           // the plate always did
+                CHECK(smear[2] > smear[1] + 1.0);
+                CHECK(smear[2] > -40.0);
+            }
+}
+
+TEST_CASE("reverb modulation moves the delays as far as documented, at the default as before", "[p4-eng-003][fast][wiring]") {
+    // The bare blocks; `ms` below 0 leaves the block's own setting, as the graph did before D-675.
+    const auto bare = [](auto reverb, float ms, float rateHz, std::vector<float> x, double sr) {
+        reverb->prepare(sr, 32);
+        reverb->setDecay(2.0f);
+        reverb->setDampingFrequency(8000.0f);
+        if (ms >= 0.0f) reverb->setModulation(ms, rateHz);
+        reverb->setMix(1.0f);
+        reverb->reset();
+        for (std::size_t i = 0; i < x.size(); i += 32) reverb->process(x.data() + i, std::min<std::size_t>(32, x.size() - i));
+        return x;
+    };
+    struct Row {
+        float mod, fdnMs, plateMs;
+    };
+    for (const double sr : {44100.0, 48000.0, 192000.0})
+        for (const Row row : {Row{0.0f, 0.0f, 0.0f}, Row{0.2f, -1.0f, -1.0f}, Row{1.0f, 2.0f, 1.5f}}) {
+            INFO(sr << " Hz, modulation " << row.mod);
+            const auto x = impulse(0.5, sr);
+            CHECK(sameBytes(chain(modulated(0, 0, row.mod), Route::Tail, x, sr, RenderQuality::Live),
+                            bare(std::make_unique<km::dsp::FdnReverb>(), row.fdnMs, 0.7f, x, sr)));
+            CHECK(sameBytes(chain(modulated(1, 1, row.mod), Route::Tail, x, sr, RenderQuality::Live),
+                            bare(std::make_unique<km::dsp::PlateReverb>(), row.plateMs, 1.0f, x, sr)));
+        }
+}
+
+TEST_CASE("modulated reverbs render the same bits for every host block and note after note", "[p4-eng-003][fast][wiring]") {
+    ParamValues v = modulated(0, 0, 0.9f);
+    v.set(pid::fx(pid::Fx::ReverbB, 0), 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 2), 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 7), 0.6f);
+    group(v, 0, Route::Tail, 7, 1, 18.0f);
+    for (const double sr : {44100.0, 192000.0}) {
+        const auto whole = liveInBlocks(v, sr, 512);
+        for (const std::size_t block : {std::size_t{1}, std::size_t{509}, std::size_t{4096}}) {
+            INFO(sr << " Hz, blocks of " << block);
+            CHECK(sameBytes(whole, liveInBlocks(v, sr, block)));
+        }
+    }
+    const auto x = impulse(0.5, 48000.0);
+    const ParamValues still = modulated(0, 0, 0.2f);
+    auto g = std::make_unique<LayerGraph>();
+    g->prepare(48000.0, 32, RenderQuality::Live);
+    for (const ParamValues& p : {v, still, v, v}) {
+        const ParamValues q = p.quantised();
+        g->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+        std::vector<float> y(x.size());
+        g->processChain(Route::Tail, x.data(), y.data(), x.size());
+        CHECK(sameBytes(y, chain(p, Route::Tail, x, 48000.0, RenderQuality::Live)));
+    }
+}
+
+// The waveshaper's Character picks its curve (D-676); the phaser's Spread fans its stages out (D-677).
+
+TEST_CASE("Character picks the waveshaper's curve, from the softest knee to the hardest", "[p4-eng-003][fast][wiring]") {
+    using W = km::dsp::shape::Waveshaper;
+    struct Row {
+        float character;
+        W::Curve curve;
+    };
+    constexpr std::array<Row, 11> rows{{{0.0f, W::Curve::Atan}, {0.12f, W::Curve::Atan}, {0.13f, W::Curve::Algebraic},
+                                        {0.37f, W::Curve::Algebraic}, {0.38f, W::Curve::Tanh}, {0.5f, W::Curve::Tanh},
+                                        {0.62f, W::Curve::Tanh}, {0.63f, W::Curve::Cubic}, {0.87f, W::Curve::Cubic},
+                                        {0.88f, W::Curve::HardClip}, {1.0f, W::Curve::HardClip}}};
+    for (const double sr : kRates)
+        for (const RenderQuality quality : {RenderQuality::Live, RenderQuality::Reference}) {
+            double before = -1.0;
+            for (const Row& row : rows) {
+                W w;
+                w.setCurve(row.curve);
+                const auto want = harmonicsOfShape(w, 12.0);
+                ParamValues v;
+                group(v, 0, Route::Tail, 0, 6, 12.0f);
+                v.set(pid::shaper(0, pid::ShaperSlot::Shape), row.character);
+                const auto got = harmonicsOf(v, sr, quality);
+                for (std::size_t k = 0; k < got.size(); ++k) {
+                    INFO("Character " << row.character << ", " << sr << " Hz, harmonic " << k + 1 << ": " << got[k] << " wanted " << want[k]);
+                    CHECK(std::abs(got[k] - want[k]) < 0.004);
+                }
+                // Up to tanh. The cubic's slope of 1.5 at 0 gives it more overtones than the hard clip at the same drive.
+                if (row.character > 0.5f) continue;
+                INFO("third harmonic, Character " << row.character << ": " << got[2] / got[0] << " after " << before);
+                CHECK(got[2] / got[0] > before - 0.004);
+                before = got[2] / got[0];
+            }
+        }
+}
+
+TEST_CASE("a waveshaper with another curve plays like the shaper type of that curve", "[p4-eng-003][fast][wiring]") {
+    // Same curve, so the same anti-aliasing and layout decisions: hard clip and cubic exist as types of their own.
+    for (const RenderQuality quality : {RenderQuality::Live, RenderQuality::Reference})
+        for (const auto& [character, type] : {std::pair{0.5f, 1}, {0.75f, 2}, {1.0f, 0}})
+            for (const float drive : {3.0f, 12.0f, 30.0f}) {
+                const auto play = [&](int t, float c) {
+                    ParamValues v;
+                    group(v, 0, Route::Tail, 0, t, drive);
+                    v.set(pid::shaper(0, pid::ShaperSlot::Shape), c);
+                    group(v, 1, Route::Tail, 1, 1, 6.0f);
+                    return renderLive(v, quality, 33, 127, 150.0, 48000.0, 512);
+                };
+                const auto a = play(6, character), b = play(type, 0.5f);
+                REQUIRE(a.size() == b.size());
+                float worst = 0.0f;
+                for (std::size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::abs(a[i] - b[i]));
+                INFO("Character " << character << ", type " << type << ", +" << drive << " dB: " << worst);
+                CHECK(worst < 1e-3f);
+            }
+}
+
+TEST_CASE("phaser Spread fans the stages out: down below 0.5, up above, and 0.5 is the phaser as before", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 96000.0})
+        for (const float spread : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+            ParamValues v;
+            v.set(pid::fx(pid::Fx::Phaser, 0), 1.0f);
+            v.set(pid::fx(pid::Fx::Phaser, 1), static_cast<float>(Route::Tail));
+            v.set(pid::fx(pid::Fx::Phaser, 2), 700.0f);
+            v.set(pid::fx(pid::Fx::Phaser, 3), 0.6f);
+            v.set(pid::fx(pid::Fx::Phaser, 4), 8.0f);
+            v.set(pid::fx(pid::Fx::Phaser, 5), spread);
+            v.set(pid::fx(pid::Fx::Phaser, 6), 0.5f);
+            auto bare = std::make_unique<km::dsp::Phaser>();
+            bare->prepare(sr, 32);
+            bare->setFrequency(700.0f);
+            bare->setResonance(0.6f);
+            bare->setStages(8);
+            if (spread != 0.5f) bare->setSpread(4.0f * spread - 2.0f);
+            bare->setMix(0.5f);
+            bare->reset();
+            const auto x = impulse(0.3, sr);
+            auto want = x;
+            bare->process(want.data(), want.size());
+            INFO(sr << " Hz, Spread " << spread);
+            CHECK(sameBytes(chain(v, Route::Tail, x, sr, RenderQuality::Live), want));
+        }
 }
