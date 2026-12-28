@@ -3781,7 +3781,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Steps, not a blend:** a blend of two curves has no table and no anti-aliasing of its own. The graph reads Character once per note, so no step falls inside a sounding one.
 - **Aliasing holds everywhere measured:** Character 0, 0.25, 0.5, 0.75 and 1 with Bias 0, 0.5 and 1, in 1 dB steps of drive to +48 dB with the layer at 0 dB, and in 2 dB steps behind +6 and +12 dB. Worst -60.09 dBFS live (cubic, Bias 1, layer +12 dB, drive +26 dB) and -87.84 Reference. So the waveshaper adds nothing to the known gap of D-646.
 - **Layout rule:** each curve is judged as itself. With Character at 1 the waveshaper plays like the hard clip type, at 0.75 like the cubic type (within 1e-3).
-- **Golden record:** the fingerprint kicks hold Character at 0.25, so those with a waveshaper now play the algebraic curve and their renders move. No bundled preset and no preset fixture moves.
+- **Golden record:** the fingerprint kicks hold Character at 0.25, so those with a waveshaper now play the algebraic curve and their renders move. The record holds version 12 with both Windows tags, equal on all 15 renders: the 11 with a waveshaper moved, the four "shaper types" renders did not, and no table or other golden file did. No bundled preset and no preset fixture moves.
 - **How to revert:** the waveshaper branch in `setCharacter()`, and another version step.
 
 ## D-677 Phaser Spread fans the stages out (P4-ENG-003)
