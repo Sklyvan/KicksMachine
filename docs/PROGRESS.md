@@ -1,10 +1,11 @@
 # Progress
 
 ## Now
-- **Stopped for the day, 2026-12-27 (branch feat/cached-playback); no `passes` flag changed.** On the branch, not on main: the memory fix (D-656, also merged into #122), the standing points (P5-PAR-002, D-655), the P5-PLG-005 test and amendment, the nightly slow-grid job (D-657).
-  - **Unverified:** the full core suite with the standing points has not run (fast suite, plugin build and fast plugin tests, and ASan of the facade cases pass; TSan and RTSan passed on 76b7fac, not on this head). The full suite on the memory fix alone was stopped at 1572 of 1623, none failed. The nightly job has never run on a CI runner. The whole head has not been built with #122.
-  - **Not judged:** the evaluator was stopped before a verdict on P5-PLG-005, P4-CCH-008 and the macOS evidence of P5-PRF-001 (job 161304418508).
-  - **Next:** merge main after #122, full suite, the evaluator's three verdicts, then the flip commit (P5-PLG-010, P5-PRF-001) by the evaluator, one push for all. Then the contract proposal for a cheaper idle poll (D-654).
+- **Repeated automation points, rate change, nightly grids (branch feat/cached-playback, D-655, D-657, D-672):**
+  - Points that only repeat a value cost next to nothing (P5-PAR-002). Never run on Windows or macOS before this branch's CI: the evaluator passes the feature, the flip waits for green Windows.
+  - After a rate change every stored kick is the reference render at the new rate, bit for bit (P5-PLG-005). The feature stays open: a note's first hit plays live and does not match, up to 3.76 dB. It needs P4-ENG-002.
+  - The slow kicklab grids run nightly. The job has not run on a CI runner yet.
+  - **Red on main, Windows:** twenty idle instances cost 0.0752 percent more than a sleeper, limit 0.05 (P4-CCH-008, row 12). Next: Amendment 6 of its contract, a flag per instance.
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
   - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.
