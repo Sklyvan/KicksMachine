@@ -202,19 +202,19 @@ public:
             area.removeFromLeft(gap);
         };
         take(mascot_, 48, 148, 0);
-        cpu_->setBounds(area.removeFromRight(42));
-        area.removeFromRight(12);
+        cpu_->setBounds(area.removeFromRight(52));
+        area.removeFromRight(9);
         status_->setBounds(area.removeFromRight(84));
-        area.removeFromRight(12);
+        area.removeFromRight(9);
         // What is left over goes to the name of the preset.
-        const int rest = 4 * 10 + 76 + 32 + 32 + 36 + 36 + 124 + 2 * 4;
+        const int rest = 4 * 10 + 74 + 32 + 32 + 36 + 36 + 134 + 2 * 4;
         take(preset_, area.getWidth() - rest, 10, 2);
-        take(roll_, 76, 10, 7);
+        take(roll_, 74, 10, 7);
         take(a_, 32, 4, 7);
         take(b_, 32, 10, 7);
         take(undo_, 36, 4, 7);
         take(redo_, 36, 0, 7);
-        quality_->setBounds(area.removeFromRight(124).reduced(0, 7));
+        quality_->setBounds(area.removeFromRight(134).reduced(0, 7));
     }
 
 private:

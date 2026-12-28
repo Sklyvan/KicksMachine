@@ -54,5 +54,4 @@ endif()
 add_subdirectory(probe)
 
 # The designed window (P7): not linked into the plugin yet.
-add_subdirectory(Source/ui)
 add_subdirectory(mockups)

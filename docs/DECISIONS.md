@@ -3726,3 +3726,21 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 ## D-671 The rule on drive plus arriving level is parked (P4-ENG-003)
 - **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
 - **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.
+
+## D-680 Every colour of the window is a named tone (P7-UI-001)
+- **Decision:** `ui/Palette.h` has a list of tones: black, one of the five colours of BRIEF 12, or a tint of one of them over black. Drawing code has no colour of its own. Text goes through `Theme::text()`, which takes the tone of the letters and the tone behind them, and only pairs of a fixed list (at least 4.5:1) are allowed.
+- **Why:** a test can then read every text that is really drawn, its contrast, its background and its box.
+- **Roles:** orange for the pitch curve and what is selected, yellow for hover, selection and hits, on black only, green only for a state. A block that is on also has a filled dot, so the state is never in the colour alone.
+
+## D-681 Archivo Black for names, Inter for text and values (P7-UI-002)
+- **Decision:** both SIL OFL 1.1 without a reserved font name. Subsets for Latin, 137 KB for the three files. Values use the `tnum` digits of Inter, so a number does not move while it changes.
+- **How they are made:** `plugin/Resources/fonts/README.md`.
+
+## D-682 Where Tok, Punch and Tail begin in the picture (P7-UI-003)
+- **Decision:** the boundaries come from the envelopes of the layers, not from an analysis of the sound: Tok ends with the last of Tok, Tick and Noise that is at most a click long, Punch with the punch layer. Behind the punch the pitch curve is that of the tail.
+- **Why:** they are the settings that the user can drag, and they do not jump when a distortion changes the waveform.
+
+## D-683 The mockups are drawn by the code of the window (P7-UI-003)
+- **Decision:** `km_ui_mockups` draws the components to PNG from a real preset and its reference render. The library `km_ui` is not linked by the plugin yet, and the processor may include nothing of `plugin/Source/ui/` (`scripts/check_plugin_glue.py`).
+- **Examples, not measured:** CPU figure, undo state, playhead, render state and quality.
+- **Open:** the layout. Two other directions are on branch wip/ui-concepts; the mockups are drawn again in the chosen one. Theme, fonts and the kick picture do not depend on it.

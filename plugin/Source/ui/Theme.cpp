@@ -1,62 +1,19 @@
 #include "ui/Theme.h"
 
-#include "KmUiAssets.h"
-
-#include <array>
+#include "ui/Assets.h"
 
 namespace km::ui {
-namespace {
 
-constexpr juce::uint32 kWhite = 0xffffffff, kOrange = 0xffff6e00, kYellow = 0xffffe135, kGreen = 0xff01b308;
-
-/// `amount` of a colour over black.
-juce::Colour tint(juce::uint32 argb, float amount) { return juce::Colours::black.interpolatedWith(juce::Colour(argb), amount); }
-
-constexpr std::array kPairs{
-    TextPair{Tone::Text, Tone::Window},       TextPair{Tone::Text, Tone::Panel},
-    TextPair{Tone::Text, Tone::Raised},       TextPair{Tone::TextDim, Tone::Window},
-    TextPair{Tone::TextDim, Tone::Panel},     TextPair{Tone::TextDim, Tone::Raised},
-    TextPair{Tone::Accent, Tone::Window},     TextPair{Tone::Accent, Tone::Panel},
-    TextPair{Tone::Accent, Tone::Raised},     TextPair{Tone::Highlight, Tone::Window},
-    TextPair{Tone::Highlight, Tone::Panel},   TextPair{Tone::Highlight, Tone::Raised},
-    TextPair{Tone::State, Tone::Window},      TextPair{Tone::State, Tone::Panel},
-    TextPair{Tone::State, Tone::Raised},      TextPair{Tone::Window, Tone::Accent},
-};
-
-} // namespace
-
-std::span<const NamedTone> Theme::tones() noexcept {
-    static const std::array<NamedTone, static_cast<std::size_t>(Tone::Count)> tones{{
-        {Tone::Window, "Window", juce::Colours::black},
-        {Tone::Panel, "Panel", tint(kWhite, 0.05f)},
-        {Tone::Raised, "Raised", tint(kWhite, 0.08f)},
-        {Tone::Track, "Track", tint(kWhite, 0.18f)},
-        {Tone::Outline, "Outline", tint(kWhite, 0.26f)},
-        {Tone::Rim, "Rim", tint(kWhite, 0.45f)},
-        {Tone::Text, "Text", tint(kWhite, 0.90f)},
-        {Tone::TextDim, "TextDim", tint(kWhite, 0.60f)},
-        {Tone::Accent, "Accent", juce::Colour(kOrange)},
-        {Tone::AccentGlow, "AccentGlow", tint(kOrange, 0.28f)},
-        {Tone::Highlight, "Highlight", juce::Colour(kYellow)},
-        {Tone::State, "State", juce::Colour(kGreen)},
-        {Tone::Wave, "Wave", tint(kWhite, 0.38f)},
-        {Tone::WavePlayed, "WavePlayed", tint(kWhite, 0.80f)},
-    }};
-    return tones;
-}
-
-std::span<const TextPair> Theme::textPairs() noexcept { return kPairs; }
-
-juce::Colour Theme::colour(Tone tone) noexcept { return tones()[static_cast<std::size_t>(tone)].colour; }
+juce::Colour Theme::colour(Tone tone) noexcept { return juce::Colour(palette::kTones[static_cast<std::size_t>(tone)].argb); }
 
 Theme::Theme() {
-    const auto load = [](const char* data, int size) {
-        return juce::Typeface::createSystemTypefaceFor(data, static_cast<std::size_t>(size));
+    const auto load = [](std::span<const unsigned char> bytes) {
+        return juce::Typeface::createSystemTypefaceFor(bytes.data(), bytes.size());
     };
-    display_ = load(KmUiAssets::ArchivoBlackRegular_ttf, KmUiAssets::ArchivoBlackRegular_ttfSize);
-    body_ = load(KmUiAssets::InterRegular_ttf, KmUiAssets::InterRegular_ttfSize);
-    strong_ = load(KmUiAssets::InterSemiBold_ttf, KmUiAssets::InterSemiBold_ttfSize);
-    mascot_ = juce::Drawable::createFromImageData(KmUiAssets::mascot_svg, static_cast<std::size_t>(KmUiAssets::mascot_svgSize));
+    display_ = load(assets::archivoBlackRegular());
+    body_ = load(assets::interRegular());
+    strong_ = load(assets::interSemiBold());
+    mascot_ = juce::Drawable::createFromImageData(assets::mascot().data(), assets::mascot().size());
 }
 
 juce::Font Theme::font(Face face, float size) const {

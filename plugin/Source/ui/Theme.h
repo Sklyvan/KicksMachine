@@ -3,44 +3,13 @@
 // take every colour from a Tone and draw every text through Theme::text(). Never include this from the
 // processor (P5-PLG-006).
 
+#include "ui/Palette.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
-#include <span>
 
 namespace km::ui {
-
-/// Everything that has a colour. The values are in Theme.cpp: the five of the palette and tints of them
-/// over black, all opaque.
-enum class Tone {
-    Window,     ///< behind everything
-    Panel,      ///< cards, the display
-    Raised,     ///< a field or chip on a card
-    Track,      ///< the empty part of a slider, grid lines
-    Outline,    ///< of a card
-    Rim,        ///< of a knob or button that is not active
-    Text,
-    TextDim,    ///< secondary, and what is off
-    Accent,     ///< orange: active, pitch curve, selected layer
-    AccentGlow, ///< orange, faint: the glow under an active arc or curve
-    Highlight,  ///< yellow: selection, a hit, an important value; on black tints only
-    State,      ///< green: on, ready, verified; never without a shape or a word
-    Wave,       ///< waveform
-    WavePlayed, ///< waveform behind the playhead
-    Count
-};
-
-struct NamedTone {
-    Tone tone;
-    const char* name;
-    juce::Colour colour;
-};
-
-/// Letters of tone `ink` may stand on `paper`.
-struct TextPair {
-    Tone ink;
-    Tone paper;
-};
 
 enum class Face {
     Display, ///< Archivo Black: headers, style and preset names
@@ -68,8 +37,6 @@ public:
     Theme();
 
     [[nodiscard]] static juce::Colour colour(Tone) noexcept;
-    [[nodiscard]] static std::span<const NamedTone> tones() noexcept;
-    [[nodiscard]] static std::span<const TextPair> textPairs() noexcept;
 
     /// size: of the em square, in pixels at 100 percent.
     [[nodiscard]] juce::Font font(Face, float size) const;

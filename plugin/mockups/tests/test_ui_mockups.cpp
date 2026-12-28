@@ -1,5 +1,5 @@
 // P7-UI-001 to 003: the window as it is drawn (docs/contracts/P7-UI-001.md rows 2, 3, 4, 6, 7).
-#include "../../plugin/mockups/Mockups.h"
+#include "../Mockups.h"
 #include "engine/KeyTracking.h"
 #include "engine/ReferenceRenderer.h"
 #include "ui/Views.h"
@@ -23,7 +23,7 @@ const engine::PresetCatalog& catalogue() {
     return c;
 }
 
-std::string nameOf(Tone t) { return ui::Theme::tones()[static_cast<std::size_t>(t)].name; }
+std::string nameOf(Tone t) { return ui::palette::kTones[static_cast<std::size_t>(t)].name; }
 
 struct Text {
     std::string words;
@@ -67,7 +67,7 @@ void checkBounds(const juce::Component& parent) {
 
 void checkTexts(const Drawn& d) {
     REQUIRE(d.texts.size() > 20);
-    const auto pairs = ui::Theme::textPairs();
+    const auto pairs = ui::palette::kPairs;
     for (std::size_t i = 0; i < d.texts.size(); ++i) {
         const Text& t = d.texts[i];
         INFO("'" << t.words << "' " << nameOf(t.tone) << " on " << nameOf(t.on) << ", needs " << t.ink.toString() << " has "
