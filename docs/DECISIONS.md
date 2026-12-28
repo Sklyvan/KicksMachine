@@ -3771,6 +3771,12 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Second review, of the exceptions on the new engine,** one round: the readings are right and no other preset is looser. Changed after it: how Joan's yes is recorded, the caps of 03 and 07 (now within 5 percent of the worst found), a note inside the limit that was listed, and the attack of 04, which is held to its three readings.
 - **The live rows also excuse Eco and LiveHq** at notes 29 and 36, where the strict case of P4-ENG-001 plays all three.
 
+## D-665 The tail test reads a kick of one beat at 180 BPM from 150 ms
+- **Why:** "the tail sits on the played note" (P5-PLG-002) reads from 250 ms to 50 ms before the end of the kick. Uptempo 09 to 11 last 333 ms, and what is left is less than the reader needs, so it gave infinity. That is red, but no reading.
+- **Rule:** where the reader can not read from 250 ms, it reads from 150 ms, for every kick that short. Reader and rule use one condition. The limit stays at 5 cents. Only these three kicks are that short, and the test asks for exactly that; the other 432 of 513 readings keep their window.
+- **150 ms leaves 133 ms to average.** It is not after every slide: the tail of 10 slides for 1004 ms and that of 11 for 726 ms, and that turns the reading. An early start does not make them look better: from 180 ms two of nine readings at 48 kHz are over 5 cents, from 150 ms five.
+- **Controls:** a synthetic kick of that length with 4, 6 and 20 cents planted reads right within 1 cent, and `uptempo_09` tuned 20 cents up or down is over the limit on all three notes. The evaluator judged the rule before it went in and asked for the shared condition and the second control.
+
 ## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
 
 - **Why:** "memory at the highest rate" failed in the Linux Debug job on main b219634e and on the branch of #122, with 59,500,640 of 59,500,000 bytes. The same tree had passed as 3047b72. The limit stays.

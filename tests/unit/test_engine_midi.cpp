@@ -32,13 +32,21 @@ struct Pitch {
     double presence = 0.0; ///< fundamental amplitude over sqrt(2) x signal RMS; 1 for a pure sine
 };
 
+/// The window of `readPitch`, two periods, and its step, in samples.
+struct ReadWindow {
+    std::size_t len, hop;
+    ReadWindow(double sr, double f0) : len(static_cast<std::size_t>(std::llround(2.0 * sr / f0))), hop(std::max<std::size_t>(1, len / 16)) {}
+    /// Whether [from, to) holds a window and four steps, the least `readPitch` reads.
+    [[nodiscard]] bool fits(std::size_t from, std::size_t to) const { return from + len + 4 * hop <= to; }
+};
+
 /// The fundamental near `f0` in x[from, to): the phase slope of the signal demodulated at f0 and
 /// averaged over Hann windows of two periods (which null DC, the image and the harmonics, and fit
 /// into the shortest kick), fitted with the squared magnitude as weight, so silence does not count.
 Pitch readPitch(const std::vector<float>& x, double sr, double f0, std::size_t from, std::size_t to) {
-    const auto len = static_cast<std::size_t>(std::llround(2.0 * sr / f0));
-    const std::size_t hop = std::max<std::size_t>(1, len / 16);
-    if (to > x.size() || from + len + 4 * hop > to) return {};
+    const ReadWindow shape(sr, f0);
+    const std::size_t len = shape.len, hop = shape.hop;
+    if (to > x.size() || !shape.fits(from, to)) return {};
     std::vector<double> window(len);
     double windowSum = 0.0;
     for (std::size_t k = 0; k < len; ++k) {
@@ -108,13 +116,21 @@ double readEndSeconds(const ParamValues& v, std::int64_t len, double sr) {
     return end;
 }
 
-/// Renders one note and reads the tail from 250 ms on.
+/// Where the reading starts, in samples after the note, for a kick read up to `to`: 250 ms. Where `readPitch` can read nothing from
+/// there it is 150 ms, for every kick that short, which leaves 133 ms to average in a kick of one beat at 180 BPM. A slow slide of
+/// a tail can still be under way there; the limit of 5 cents is the same.
+std::size_t readStart(double sr, double f0, std::size_t to) {
+    const auto late = static_cast<std::size_t>(0.25 * sr);
+    return ReadWindow(sr, f0).fits(late, to) ? late : static_cast<std::size_t>(0.15 * sr);
+}
+
+/// Renders one note and reads the tail.
 Pitch tailPitch(EngineHost& host, const ParamValues& effective, int note, double sr, std::size_t block, double expected) {
     const std::int64_t len = kickLength(effective, note, sr);
     const auto out = host.render(len + 4096, {noteOn(0, note)}, Chunking::of(block));
     const auto latency = static_cast<std::size_t>(host.engine->latencySamples());
-    const auto from = latency + static_cast<std::size_t>(0.25 * sr);
-    const auto to = latency + static_cast<std::size_t>(readEndSeconds(effective, len, sr) * sr);
+    const auto end = static_cast<std::size_t>(readEndSeconds(effective, len, sr) * sr);
+    const auto from = latency + readStart(sr, expected, end), to = latency + end;
     return readPitch(out, sr, expected, from, to);
 }
 
@@ -163,6 +179,59 @@ TEST_CASE("the pitch reader reads the test frequencies and sees an offset", "[p5
             CHECK(readPitch(x, sr, 0.5 * f, 0, x.size()).presence < 0.05);
             const Pitch above = readPitch(x, sr, 2.0 * f, 0, x.size());
             CHECK((above.presence < 0.2 || std::abs(cents(above.hz, 2.0 * f)) > 100.0));
+        }
+    }
+}
+
+TEST_CASE("the pitch reader reads a kick too short for 250 ms from 150 ms", "[p5-plg-002][pitch]") {
+    for (const double sr : {44100.0, 48000.0, 96000.0}) {
+        for (const double f : {43.654, 55.000, 65.406}) {
+            const auto at = [&](double seconds) { return static_cast<std::size_t>(seconds * sr); };
+            const std::size_t end = at(0.283); // a kick of one beat at 180 BPM, less the 50 ms
+            REQUIRE(readStart(sr, f, end) == at(0.15));
+            for (const double planted : {0.0, 4.0, -6.0, 20.0}) {
+                INFO(f << " Hz at " << sr << ", " << planted << " cents planted");
+                std::vector<float> x(at(0.333));
+                for (std::size_t i = 0; i < x.size(); ++i) {
+                    const double t = static_cast<double>(i) / sr;
+                    const double a = 2.0 * std::numbers::pi * f * std::pow(2.0, planted / 1200.0) * t;
+                    x[i] = static_cast<float>(0.05 + std::exp(-3.0 * t) * (std::sin(a) + std::sin(3 * a) / 3 + std::sin(5 * a) / 5));
+                }
+                const Pitch got = readPitch(x, sr, f, at(0.15), end);
+                CHECK(got.presence > 0.2);
+                CHECK(std::abs(cents(got.hz, f) - planted) < 1.0);
+            }
+            // The start moves exactly where there is nothing to read from 250 ms.
+            std::vector<float> sine(at(0.5));
+            for (std::size_t i = 0; i < sine.size(); ++i) sine[i] = static_cast<float>(std::sin(2.0 * std::numbers::pi * f * static_cast<double>(i) / sr));
+            for (const double ms : {-20.0, -0.5, 0.5, 1.5, 20.0}) {
+                const std::size_t to = at(0.25 + 2.5 / f + 0.001 * ms);
+                INFO(f << " Hz at " << sr << ", " << ms << " ms from the edge");
+                const bool readable = readPitch(sine, sr, f, at(0.25), to).presence > 0.5;
+                CHECK(readable == (ms > 0.0));
+                CHECK((readStart(sr, f, to) == at(0.25)) == readable);
+            }
+        }
+    }
+}
+
+TEST_CASE("a detuned kick too short for 250 ms is off the note (control)", "[p5-plg-002][pitch]") {
+    const CorpusEntry* entry = findEntry("uptempo_09");
+    REQUIRE(entry != nullptr);
+    for (const float detune : {-20.0f, 20.0f}) {
+        Preset p = entry->preset;
+        p.values.set(pid::kTuneCents, p.values.get(pid::kTuneCents) + detune);
+        ParamValues values;
+        applyMacros(p.macros, p.values, values);
+        for (const int note : {29, 33, 36}) {
+            INFO("note " << note << ", " << detune << " cents");
+            EngineHost host(48000.0, 128);
+            host.load(p);
+            const double right = tailHz(entry->effective, note);
+            const Pitch got = tailPitch(host, values, note, 48000.0, 128, right);
+            CHECK(got.presence > 0.2);
+            CHECK(std::abs(cents(got.hz, right)) > 5.0);
+            CHECK(std::signbit(cents(got.hz, right)) == std::signbit(detune));
         }
     }
 }
@@ -221,6 +290,10 @@ void checkTailOnNote(const Part& part) {
                     if (entry) host.load(entry->preset);
                     const Pitch got = tailPitch(host, effective, note, sr, block, expected);
                     CHECK(got.presence > 0.2);
+                    // Only the three kicks of 180 BPM are that short; every other sound keeps its reading from 250 ms.
+                    const auto end = static_cast<std::size_t>(readEndSeconds(effective, kickLength(effective, note, sr), sr) * sr);
+                    const bool early = readStart(sr, expected, end) != static_cast<std::size_t>(0.25 * sr);
+                    CHECK(early == (entry && (entry->name == "uptempo_09" || entry->name == "uptempo_10" || entry->name == "uptempo_11")));
                     const double off = std::abs(cents(got.hz, expected));
                     const auto pin = std::find_if(kPinnedTails.begin(), kPinnedTails.end(), [&](const PinnedTail& t) {
                         return entry && entry->name == t.name && note == t.note && std::abs(sr - t.sr) < 1.0;
