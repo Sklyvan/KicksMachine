@@ -541,7 +541,8 @@ TEST_CASE("a stored kick of a bundled preset keeps the DC limit with Bias at bot
     CHECK(biased == 8u * 2u * 2u * 2u); // Bias sounds in each of them
 }
 
-// Reverb Damping: the highs decay in decay time x Damping / 8000 Hz, from 8 kHz up as slowly as the lows (D-674).
+// Reverb Damping: one pass through the loop takes from the highs what a decay time of Decay x Damping / 8000 Hz would,
+// through a first-order shelf at Damping. From 8 kHz up it takes nothing extra (D-674).
 
 namespace {
 
@@ -565,7 +566,8 @@ std::vector<float> impulse(double seconds, double sr) {
 }
 
 /// Decay time at hz of a loop of `loopSec` that loses 60 dB in t60 at the lows and in ratio x t60 at the highs,
-/// with a first-order shelf in between: the documented law, not the engine's coefficients.
+/// with a first-order shelf in between, from the formula and not from the engine's coefficients. The plate's long loop
+/// makes the shelf the limit: its highs die later than ratio x t60.
 double dampedT60(double t60, double ratio, double dampingHz, double hz, double sr, double loopSec) {
     const double w = std::tan(std::numbers::pi * hz / sr) / std::tan(std::numbers::pi * dampingHz / sr);
     const double low = std::pow(10.0, -3.0 * loopSec / t60), high = std::pow(10.0, -3.0 * loopSec / (t60 * ratio));
@@ -574,12 +576,11 @@ double dampedT60(double t60, double ratio, double dampingHz, double hz, double s
 
 } // namespace
 
-TEST_CASE("reverb Damping shortens the highs by its law and leaves the lows", "[p4-eng-003][fast][wiring]") {
+TEST_CASE("reverb Damping shortens the highs as its shelf says and the lows by less than 15 percent", "[p4-eng-003][fast][wiring]") {
     for (const double sr : {44100.0, 48000.0, 96000.0})
         for (const std::uint32_t which : {0u, 1u})
             for (const int type : {0, 1})
                 for (const float damping : {8000.0f, 4000.0f, 2000.0f, 500.0f}) {
-                    if (sr != 48000.0 && damping != 2000.0f) continue;
                     const auto h = chain(reverbOn(which, type, damping), Route::Tail, impulse(3.0, sr), sr, RenderQuality::Live);
                     const double low = fitDecay(bandPass(h, sr, 100.0, 1.4), sr).t60;
                     const double high = fitDecay(bandPass(h, sr, 6000.0, 3.0), sr).t60;
@@ -594,9 +595,9 @@ TEST_CASE("reverb Damping shortens the highs by its law and leaves the lows", "[
 
 TEST_CASE("reverb Damping at its default and above is the reverb every kick had before, bit for bit", "[p4-eng-003][fast][wiring]") {
     // The blocks set as the graph set them before D-674: no high-frequency damping.
-    const auto before = [](auto reverb, float damping, std::vector<float> x, double sr) {
+    const auto before = [](auto reverb, float decay, float damping, std::vector<float> x, double sr) {
         reverb->prepare(sr, 32);
-        reverb->setDecay(2.0f);
+        reverb->setDecay(decay);
         reverb->setDampingFrequency(damping);
         reverb->setPreDelayMs(0.0f);
         reverb->setMix(1.0f);
@@ -605,14 +606,18 @@ TEST_CASE("reverb Damping at its default and above is the reverb every kick had 
         return x;
     };
     for (const double sr : {44100.0, 48000.0, 192000.0})
-        for (const float damping : {8000.0f, 8000.5f, 12000.0f, 20000.0f}) {
-            INFO(sr << " Hz, Damping " << damping);
-            const auto x = impulse(0.5, sr);
-            const auto fdn = chain(reverbOn(0, 0, damping), Route::Tail, x, sr, RenderQuality::Live);
-            const auto plate = chain(reverbOn(1, 1, damping), Route::Tail, x, sr, RenderQuality::Live);
-            CHECK(sameBytes(fdn, before(std::make_unique<km::dsp::FdnReverb>(), damping, x, sr)));
-            CHECK(sameBytes(plate, before(std::make_unique<km::dsp::PlateReverb>(), damping, x, sr)));
-        }
+        for (const float decay : {0.1f, 2.0f, 10.0f})
+            for (const float damping : {8000.0f, 8000.5f, 12000.0f, 20000.0f}) {
+                INFO(sr << " Hz, decay " << decay << " s, Damping " << damping);
+                const auto x = impulse(0.5, sr);
+                ParamValues a = reverbOn(0, 0, damping), b = reverbOn(1, 1, damping);
+                a.set(pid::fx(pid::Fx::ReverbA, 3), decay);
+                b.set(pid::fx(pid::Fx::ReverbB, 3), decay);
+                CHECK(sameBytes(chain(a, Route::Tail, x, sr, RenderQuality::Live),
+                                before(std::make_unique<km::dsp::FdnReverb>(), decay, damping, x, sr)));
+                CHECK(sameBytes(chain(b, Route::Tail, x, sr, RenderQuality::Live),
+                                before(std::make_unique<km::dsp::PlateReverb>(), decay, damping, x, sr)));
+            }
 }
 
 TEST_CASE("damped reverbs before a clipper render the same bits for every host block and after another kick",

@@ -83,7 +83,7 @@ float groupBias(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME 
     return std::clamp(v.get(pid::shaper(group, pid::ShaperSlot::Bias)), -most, most);
 }
 
-/// Reverb Damping (`revX.damping`, D-674): the highs above it decay in decay time x Damping / this. From
+/// Reverb Damping (`revX.damping`, D-674): the loop's shelf at it aims the highs at decay time x Damping / this. From
 /// here up, the default included, they decay as slowly as the lows, which is what every kick had before.
 constexpr float kUndampedHz = 8000.0f;
 
