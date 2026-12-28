@@ -272,7 +272,8 @@ private:
     /// The pitch axis: logarithmic, from a little under the lowest pitch to a little over the highest.
     [[nodiscard]] std::pair<double, double> pitchRange() const {
         double low = 1.0e9, high = 0.0;
-        for (const auto& p : state_.kick.pitch) low = std::min(low, p.hz), high = std::max(high, p.hz);
+        for (const auto& line : state_.kick.pitch)
+            for (const auto& p : line.points) low = std::min(low, p.hz), high = std::max(high, p.hz);
         return {low / 1.35, std::max(high * 1.35, 4.0 * low)};
     }
     [[nodiscard]] float yOf(double hz) const {
@@ -337,10 +338,10 @@ private:
     void drawSections(Graphics& g) const {
         const auto& kick = state_.kick;
         const auto band = plot_.withY(plot_.getY() - 22.0f).withHeight(18.0f);
-        const auto mark = [&](double ms) {
+        const auto mark = [&](double ms, bool throughNames = true) {
             g.setColour(c(Tone::Text));
             const float x = xOf(ms);
-            for (float y = band.getY(); y < plot_.getBottom(); y += 6.0f) g.fillRect(x - 0.5f, y, 1.0f, 3.0f);
+            for (float y = throughNames ? band.getY() : plot_.getY(); y < plot_.getBottom(); y += 6.0f) g.fillRect(x - 0.5f, y, 1.0f, 3.0f);
         };
         const auto name = [&](const char* word, Rectangle<float> area, Justification where = Justification::centredLeft) {
             text(g, word, area, Face::Display, 12.0f, Tone::Text, Tone::Panel, where);
@@ -348,26 +349,33 @@ private:
         const bool tok = kick.tokEndMs > 0.0, punch = kick.punchEndMs > kick.tokEndMs, tail = kick.lengthMs > kick.punchEndMs;
         // The click lasts a few milliseconds: its name stands before the start of the kick.
         if (tok) name("TOK", band.withX(10.0f).withWidth(plot_.getX() - 14.0f), Justification::centredRight), mark(kick.tokEndMs);
-        if (punch) name("PUNCH", band.withX(xOf(kick.tokEndMs) + 6.0f).withWidth(60.0f));
-        if (tail && (tok || punch)) name("TAIL", band.withX(xOf(kick.punchEndMs) + 6.0f).withWidth(60.0f));
-        if (punch && tail) mark(kick.punchEndMs);
+        // A short punch in a narrow display: its name reaches past its end, and TAIL makes room.
+        const float punchName = xOf(kick.tokEndMs) + 6.0f, tailMark = xOf(kick.punchEndMs) + 6.0f;
+        const float punchEnds = punch ? punchName + std::ceil(Theme::widthOf(theme_.font(Face::Display, 12.0f), "PUNCH")) + 6.0f : 0.0f;
+        if (punch) name("PUNCH", band.withX(punchName).withWidth(60.0f));
+        if (tail && (tok || punch)) name("TAIL", band.withX(std::max(tailMark, punchEnds)).withWidth(60.0f));
+        if (punch && tail) mark(kick.punchEndMs, tailMark >= punchEnds);
     }
 
     void drawPitch(Graphics& g) const {
-        Path curve;
-        for (const auto& p : state_.kick.pitch) {
-            if (p.begins) curve.startNewSubPath(xOf(p.ms), yOf(p.hz));
-            else curve.lineTo(xOf(p.ms), yOf(p.hz));
-        }
-        const auto stroke = [&](Tone t, float width) {
+        const auto stroke = [&](const PitchLine& line, Tone t, float width) {
+            Path curve;
+            curve.startNewSubPath(xOf(line.points.front().ms), yOf(line.points.front().hz));
+            for (const auto& p : line.points) curve.lineTo(xOf(p.ms), yOf(p.hz));
             g.setColour(c(t));
             g.strokePath(curve, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         };
-        stroke(Tone::AccentGlow, 8.0f);
-        stroke(Tone::Window, 5.0f);
-        stroke(Tone::Accent, 2.5f);
-
         const auto& kick = state_.kick;
+        // The punch, when it falls in another way: thin and without nodes, under the line of the note.
+        for (std::size_t i = 1; i < kick.pitch.size(); ++i) {
+            stroke(kick.pitch[i], Tone::Window, 4.0f);
+            stroke(kick.pitch[i], Tone::Accent, 1.25f);
+        }
+        const PitchLine& main = kick.pitch.front();
+        stroke(main, Tone::AccentGlow, 8.0f);
+        stroke(main, Tone::Window, 5.0f);
+        stroke(main, Tone::Accent, 2.5f);
+
         const auto node = [&](double ms, double hz) {
             const auto r = Rectangle<float>(11.0f, 11.0f).withCentre({xOf(ms), yOf(hz)});
             g.setColour(c(Tone::Window));
@@ -382,14 +390,14 @@ private:
             g.fillRoundedRectangle(r, 4.0f);
             text(g, s, r.reduced(5.0f, 0.0f), Face::Value, 11.0f, Tone::Accent, Tone::Window, Justification::centred);
         };
-        if (kick.sweepSemitones <= 0.0) return;
-        const double top = kick.noteHz * std::exp2(kick.sweepSemitones / 12.0);
+        if (main.sweepSemitones <= 0.0) return;
+        const double top = main.noteHz * std::exp2(main.sweepSemitones / 12.0);
         node(0.0, top);
-        tag("+" + String(juce::roundToInt(kick.sweepSemitones)) + " st", xOf(0.0) + 12.0f, yOf(top) - 8.0f);
-        if (kick.sweepMs < kick.lengthMs) {
-            node(kick.sweepMs, kick.noteHz);
-            tag(String(juce::roundToInt(kick.sweepMs)) + " ms", xOf(kick.sweepMs) + (kick.sweepMs > 0.85 * kick.lengthMs ? -62.0f : 12.0f),
-                yOf(kick.noteHz) - 22.0f);
+        tag("+" + String(juce::roundToInt(main.sweepSemitones)) + " st", xOf(0.0) + 12.0f, yOf(top) - 8.0f);
+        if (main.sweepMs < kick.lengthMs) {
+            node(main.sweepMs, main.noteHz);
+            tag(String(juce::roundToInt(main.sweepMs)) + " ms", xOf(main.sweepMs) + (main.sweepMs > 0.85 * kick.lengthMs ? -62.0f : 12.0f),
+                yOf(main.noteHz) - 22.0f);
         }
     }
 
@@ -614,7 +622,7 @@ public:
         auto area = getLocalBounds().toFloat();
         Theme::card(g, area, Tone::Panel, Tone::Accent, Theme::kStrongLine);
         area = area.reduced(14.0f, 8.0f).removeFromTop(24.0f).withTrimmedRight(28.0f);
-        drawDot(g, square(area.removeFromLeft(10.0f), 10.0f), true);
+        drawDot(g, square(area.removeFromLeft(10.0f), 10.0f), state_.on);
         area.removeFromLeft(8.0f);
         const float width = std::ceil(Theme::widthOf(theme_.font(Face::Display, 14.0f), state_.title)) + 2.0f;
         text(g, state_.title, area.removeFromLeft(width), Face::Display, 14.0f, Tone::Text, Tone::Panel);

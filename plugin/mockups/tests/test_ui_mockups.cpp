@@ -1,4 +1,5 @@
 // P7-UI-001 to 003: the window as it is drawn (docs/contracts/P7-UI-001.md rows 2, 3, 4, 6, 7).
+#include "../Difference.h"
 #include "../Mockups.h"
 #include "engine/KeyTracking.h"
 #include "engine/ReferenceRenderer.h"
@@ -66,6 +67,21 @@ void checkBounds(const juce::Component& parent) {
     }
 }
 
+/// The colour that fills most of the box of a text.
+juce::Colour paperOf(const Drawn& d, const Text& t) {
+    std::map<juce::uint32, int> colours;
+    const auto box = t.ink.expanded(2.0f, 2.0f).getSmallestIntegerContainer().getIntersection(d.image.getBounds());
+    for (int y = box.getY(); y < box.getBottom(); ++y)
+        for (int x = box.getX(); x < box.getRight(); ++x) ++colours[d.image.getPixelAt(x, y).getARGB()];
+    return juce::Colour(std::ranges::max_element(colours, {}, [](const auto& c) { return c.second; })->first);
+}
+
+bool standsOnItsPaper(const Drawn& d, const Text& t) {
+    const auto most = paperOf(d, t), named = ui::Theme::colour(t.on);
+    return std::max({std::abs(most.getRed() - named.getRed()), std::abs(most.getGreen() - named.getGreen()),
+                     std::abs(most.getBlue() - named.getBlue())}) <= 2;
+}
+
 void checkTexts(const Drawn& d) {
     REQUIRE(d.texts.size() > 20);
     const auto pairs = ui::palette::kPairs;
@@ -82,16 +98,8 @@ void checkTexts(const Drawn& d) {
             INFO("over '" << d.texts[j].words << "' " << d.texts[j].ink.toString());
             CHECK_FALSE(t.ink.intersects(d.texts[j].ink));
         }
-        // The colour that fills most of the box is the background the text named.
-        std::map<juce::uint32, int> colours;
-        const auto box = t.ink.expanded(2.0f, 2.0f).getSmallestIntegerContainer().getIntersection(d.image.getBounds());
-        for (int y = box.getY(); y < box.getBottom(); ++y)
-            for (int x = box.getX(); x < box.getRight(); ++x) ++colours[d.image.getPixelAt(x, y).getARGB()];
-        const juce::Colour most(std::ranges::max_element(colours, {}, [](const auto& c) { return c.second; })->first);
-        const juce::Colour named = ui::Theme::colour(t.on);
-        INFO("stands on " << most.toString());
-        CHECK(std::max({std::abs(most.getRed() - named.getRed()), std::abs(most.getGreen() - named.getGreen()),
-                        std::abs(most.getBlue() - named.getBlue())}) <= 2);
+        INFO("stands on " << paperOf(d, t).toString());
+        CHECK(standsOnItsPaper(d, t));
     }
 }
 
@@ -205,6 +213,15 @@ TEST_CASE("the checks see a text that is cut and one on another colour", "[ui][p
     const auto it = std::ranges::find_if(d.texts, [](const Text& t) { return t.words.starts_with("A name much"); });
     REQUIRE(it != d.texts.end());
     CHECK_FALSE(it->area.contains(it->ink));
+
+    const auto ready = std::ranges::find_if(d.texts, [](const Text& t) { return t.words == "Ready"; });
+    REQUIRE(ready != d.texts.end());
+    CHECK(standsOnItsPaper(d, *ready));
+    for (const Tone other : {Tone::Panel, Tone::Raised, Tone::Accent}) {
+        Text wrong = *ready;
+        wrong.on = other;
+        CHECK_FALSE(standsOnItsPaper(d, wrong));
+    }
 }
 
 TEST_CASE("green is for a state only, and a state shows without colour", "[ui][p7-ui-001]") {
@@ -232,6 +249,104 @@ TEST_CASE("green is for a state only, and a state shows without colour", "[ui][p
     int differ = 0;
     for (std::size_t i = 0; i < full.size(); ++i) differ += full[i] != ring[i] ? 1 : 0;
     CHECK(differ >= 8);
+}
+
+TEST_CASE("the panel shows whether its block is on", "[ui][p7-ui-001]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    int on = 0, off = 0;
+    for (const char* preset : {"raw_01", "init"})
+        for (const char* block : {"shpA", "tail", "noise", "rumble", "fx.widener"}) {
+            INFO(preset << ", " << block);
+            auto view = ui::mockups::state(catalogue(), preset, ui::mockups::kStates[1], block);
+            REQUIRE(view.panel);
+            REQUIRE_FALSE(view.panel->rows.empty());
+            const auto& entry = *catalogue().find(preset);
+            bool enabled = false;
+            for (const auto& spec : engine::ParamRegistry::instance().all())
+                if (spec.group == block && spec.name.ends_with(" On")) enabled = entry.preset.values.getBool(spec.id);
+            CHECK(view.panel->on == enabled);
+            const juce::String title = view.panel->title;
+            const Drawn d(std::move(view));
+            const auto it = std::ranges::find_if(d.texts, [&](const Text& t) { return t.words == title.toStdString() && t.area.getX() > 630.0f; });
+            REQUIRE(it != d.texts.end());
+            // The middle of the dot: filled with green, or the card behind a ring.
+            const auto middle = d.image.getPixelAt(juce::roundToInt(it->area.getX() - 13.0f), juce::roundToInt(it->area.getCentreY()));
+            CHECK((middle == ui::Theme::colour(Tone::State)) == enabled);
+            ++(enabled ? on : off);
+        }
+    CHECK(on >= 2);
+    CHECK(off >= 2);
+}
+
+TEST_CASE("every pitch line is drawn all the way, where the axes say", "[ui][p7-ui-003]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    int seconds = 0;
+    for (const auto& entry : catalogue().entries()) {
+        INFO(entry.id);
+        auto view = ui::mockups::state(catalogue(), entry.id, ui::mockups::kStates[0]);
+        view.display.playheadMs.reset();
+        const auto kick = view.display.kick;
+        const Drawn d(std::move(view));
+        // Both axes, read from two labels each.
+        std::map<double, float> times, pitches;
+        std::vector<juce::Rectangle<float>> covered; // by the tags at the nodes
+        for (const Text& t : d.texts) {
+            const juce::String w(t.words);
+            if (t.area.getY() < 60.0f || t.area.getBottom() > 345.0f) continue;
+            if (t.tone == Tone::Accent && t.on == Tone::Window) covered.push_back(t.area.expanded(7.0f, 3.0f));
+            if (t.tone == Tone::TextDim && w.containsOnly("0123456789")) times[w.getDoubleValue()] = t.area.getCentreX();
+            if (t.tone == Tone::Accent && t.on == Tone::Panel && w.containsOnly("0123456789k"))
+                pitches[w.getDoubleValue() * (w.endsWith("k") ? 1000.0 : 1.0)] = t.area.getCentreY();
+        }
+        REQUIRE(times.size() >= 2);
+        REQUIRE(pitches.size() >= 2);
+        const auto on = [](const std::map<double, float>& axis, double value, const auto& scale) {
+            const auto [a, x] = *axis.begin();
+            const auto [b, y] = *axis.rbegin();
+            return x + (y - x) * static_cast<float>((scale(value) - scale(a)) / (scale(b) - scale(a)));
+        };
+        for (std::size_t n = 0; n < kick.pitch.size(); ++n) {
+            INFO("line " << n);
+            const auto& line = kick.pitch[n];
+            seconds += n > 0 ? 1 : 0;
+            int looked = 0, missing = 0;
+            for (const auto& p : line.points) {
+                const juce::Point<float> at(on(times, p.ms, [](double v) { return v; }), on(pitches, p.hz, [](double v) { return std::log(v); }));
+                // The nodes and their tags stand on the lines; the thick line may cover the thin one.
+                if (std::ranges::any_of(covered, [&](const auto& r) { return r.contains(at); })) continue;
+                ++looked;
+                bool orange = false;
+                for (int dy = -3; dy <= 3; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const auto c = d.image.getPixelAt(static_cast<int>(at.x) + dx, static_cast<int>(at.y) + dy);
+                        orange = orange || (c.getRed() > c.getBlue() + 60 && c.getRed() > c.getGreen() + 30);
+                    }
+                missing += orange ? 0 : 1;
+            }
+            CHECK(looked > 60);
+            CHECK(missing == 0);
+        }
+    }
+    CHECK(seconds >= 3); // kicks whose punch has a line of its own
+}
+
+TEST_CASE("one changed value is seen when the pictures are compared", "[ui][p7-ui-003]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto shot = [](std::string_view name, const auto& change) {
+        auto view = ui::mockups::state(catalogue(), "raw_01", name);
+        change(view);
+        return Drawn(std::move(view)).image;
+    };
+    const auto none = [](ui::ViewState&) {};
+    for (const auto name : ui::mockups::kStates) {
+        INFO(name);
+        const auto before = shot(name, none);
+        CHECK(ui::mockups::worstTile(before, shot(name, none)) == 0.0);
+        CHECK(ui::mockups::worstTile(before, shot(name, [](ui::ViewState& v) { v.header.cpuPercent = 0.3f; })) > ui::mockups::kSameTile);
+        CHECK(ui::mockups::worstTile(before, shot(name, [](ui::ViewState& v) { v.macros[1].value = 0.26f; })) > ui::mockups::kSameTile);
+    }
+    const auto browser = ui::mockups::kStates[2];
+    CHECK(ui::mockups::worstTile(shot(browser, none), shot(browser, [](ui::ViewState& v) { v.browser->approval = {}; })) > ui::mockups::kSameTile);
 }
 
 TEST_CASE("the picture is the kick", "[ui][p7-ui-003]") {
@@ -266,10 +381,18 @@ TEST_CASE("the picture is the kick", "[ui][p7-ui-003]") {
         CHECK(picture.tokEndMs <= picture.punchEndMs);
         CHECK(picture.punchEndMs <= picture.lengthMs);
         REQUIRE_FALSE(picture.pitch.empty());
-        CHECK(picture.pitch.front().begins);
-        const double top = picture.noteHz * std::exp2(picture.sweepSemitones / 12.0);
-        CHECK(std::abs(picture.pitch.front().hz / top - 1.0) < 0.005);
-        for (std::size_t i = 1; i < picture.pitch.size(); ++i) CHECK(picture.pitch[i].ms >= picture.pitch[i - 1].ms);
+        for (const auto& line : picture.pitch) {
+            // Starts at the top of its own sweep, falls without a jump and lands on its own note.
+            CHECK(line.points.front().ms == 0.0);
+            CHECK(std::abs(line.points.front().hz / (line.noteHz * std::exp2(line.sweepSemitones / 12.0)) - 1.0) < 0.005);
+            const double biggest = std::max(1.0, 0.1 * std::abs(line.sweepSemitones));
+            for (std::size_t i = 1; i < line.points.size(); ++i) {
+                CHECK(line.points[i].ms > line.points[i - 1].ms);
+                CHECK(std::abs(12.0 * std::log2(line.points[i].hz / line.points[i - 1].hz)) < biggest);
+            }
+            for (const auto& p : line.points)
+                if (p.ms >= line.sweepMs) CHECK(std::abs(p.hz / line.noteHz - 1.0) < 1e-6);
+        }
     }
 }
 
@@ -279,9 +402,18 @@ TEST_CASE("sections and pitch of a known preset", "[ui][p7-ui-003]") {
     CHECK(std::abs(p.tokEndMs - 3.0) < 1e-3);
     CHECK(std::abs(p.punchEndMs - 170.3) < 1e-3);
     CHECK(std::abs(p.lengthMs - 460.0) < 0.05);
-    CHECK(std::abs(p.noteHz - 43.6535) < 1e-3);
-    CHECK(std::abs(p.pitch.back().hz - 43.6535) < 1e-3);
-    CHECK(std::abs(p.pitch.front().hz - 43.6535 * std::exp2(5.5)) < 0.01);
+    REQUIRE(p.pitch.size() == 1); // punch and tail fall alike
+    CHECK(std::abs(p.pitch[0].noteHz - 43.6535) < 1e-3);
+    CHECK(std::abs(p.pitch[0].points.back().hz - 43.6535) < 1e-3);
+    CHECK(std::abs(p.pitch[0].points.front().hz - 43.6535 * std::exp2(5.5)) < 0.01);
+
+    // zaag_02: the punch falls in 354 ms, the tail in 234: a line and its nodes for each.
+    const auto z = ui::pictureOf(catalogue().find("zaag_02")->preset, 29, 155.0, 100);
+    REQUIRE(z.pitch.size() == 2);
+    CHECK(std::abs(z.pitch[0].sweepMs - 234.0) < 1.0);
+    CHECK(std::abs(z.pitch[0].points.back().ms - z.lengthMs) < 1e-9);
+    CHECK(std::abs(z.pitch[1].sweepMs - 354.0) < 1.0);
+    CHECK(std::abs(z.pitch[1].points.back().ms - z.punchEndMs) < 1e-9);
     // As in Ableton Live (D-685), one octave below render_cli.
     CHECK(ui::noteName(29) == "F0");
     CHECK(ui::noteName(60) == "C3");

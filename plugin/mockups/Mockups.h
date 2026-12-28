@@ -1,7 +1,7 @@
 #pragma once
 // The three states of the mockups (P7-UI-003), for the tool and the tests. The sound, its picture, the
-// layers, the macros and the list are of the bundled preset; the CPU figure, the undo state and the
-// position of the playhead are examples.
+// layers, the macros and the list are of the bundled preset; the CPU figure, the undo state, the
+// playhead, the render state and the quality are examples (D-683).
 
 #include "engine/BundledPresets.h"
 #include "engine/PresetCatalog.h"

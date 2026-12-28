@@ -45,6 +45,9 @@ set_target_properties(km_ui PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 #   km_ui_mockups --compare docs/img/ui        draws them again and compares
 add_executable(km_ui_mockups MockupsMain.cpp)
 target_link_libraries(km_ui_mockups PRIVATE km::ui km::presets)
+if(NOT KM_BUILD_TESTS) # a developer tool: a build of the plugin alone does not need it
+    set_target_properties(km_ui_mockups PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
 
 if(KM_BUILD_TESTS)
     include(Catch)

@@ -3737,7 +3737,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **How they are made:** `plugin/Resources/fonts/README.md`.
 
 ## D-682 Where Tok, Punch and Tail begin in the picture (P7-UI-003)
-- **Decision:** the boundaries come from the envelopes of the layers, not from an analysis of the sound: Tok ends with the last of Tok, Tick and Noise that is at most a click long, Punch with the punch layer. Behind the punch the pitch curve is that of the tail.
+- **Decision:** the boundaries come from the envelopes of the layers, not from an analysis of the sound: Tok ends with the last of Tok, Tick and Noise that is at most a click long, Punch with the punch layer. The pitch line is that of the layer that carries the note (the tail, else the punch); a punch that falls in another way has a thin line of its own beside it, without nodes.
 - **Why:** they are the settings that the user can drag, and they do not jump when a distortion changes the waveform.
 
 ## D-683 The mockups are drawn by the code of the window (P7-UI-003)

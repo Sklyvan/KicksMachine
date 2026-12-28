@@ -62,6 +62,7 @@ struct ParamRow {
 struct PanelState {
     juce::String id, title;
     juce::String subtitle; ///< e.g. "Shaper A on tail"
+    bool on = false; ///< the switch of the block
     std::vector<ParamRow> rows; ///< without the switch of the block itself
 };
 

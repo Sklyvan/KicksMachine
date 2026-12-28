@@ -1,8 +1,7 @@
+#include "Difference.h"
 #include "Mockups.h"
 #include "ui/Views.h"
 
-#include <algorithm>
-#include <cstdlib>
 #include <iostream>
 
 using namespace km;
@@ -13,20 +12,6 @@ juce::Image draw(const ui::Theme& theme, const engine::PresetCatalog& catalogue,
     ui::MainView view(theme, ui::mockups::state(catalogue, preset, name));
     return view.createComponentSnapshot(view.getLocalBounds(), true, static_cast<float>(scale))
         .convertedToFormat(juce::Image::RGB);
-}
-
-/// Part of the pixels in which a channel differs by more than 24 of 255; 1 when the sizes differ.
-double difference(const juce::Image& a, const juce::Image& b) {
-    if (a.getBounds() != b.getBounds()) return 1.0;
-    int differ = 0;
-    for (int y = 0; y < a.getHeight(); ++y)
-        for (int x = 0; x < a.getWidth(); ++x) {
-            const auto p = a.getPixelAt(x, y), q = b.getPixelAt(x, y);
-            const int d = std::max({std::abs(p.getRed() - q.getRed()), std::abs(p.getGreen() - q.getGreen()),
-                                    std::abs(p.getBlue() - q.getBlue())});
-            differ += d > 24 ? 1 : 0;
-        }
-    return static_cast<double>(differ) / (static_cast<double>(a.getWidth()) * a.getHeight());
 }
 
 } // namespace
@@ -53,9 +38,9 @@ int main(int argc, char** argv) {
             const auto image = draw(theme, catalogue, preset, name, scale);
             if (mode == "--compare") {
                 const auto stored = juce::ImageFileFormat::loadFrom(folder.getChildFile(file));
-                const double differs = stored.isValid() ? difference(image, stored) : 1.0;
-                std::cout << file << ": " << 100.0 * differs << " percent of the pixels differ\n";
-                ok = ok && differs <= 0.005;
+                const double differs = stored.isValid() ? ui::mockups::worstTile(image, stored) : 1.0;
+                std::cout << file << ": " << 100.0 * differs << " percent of the worst tile differ\n";
+                ok = ok && differs <= ui::mockups::kSameTile;
                 continue;
             }
             juce::MemoryOutputStream png;

@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
+#include <utility>
 
 namespace km::ui {
 namespace {
@@ -28,19 +28,27 @@ double endMs(const ParamValues& v, Layer l, double bpm) {
     return get(v, l, LayerSlot::AmpAttack) + 1000.0 * engine::layerHoldSeconds(v, l, bpm) + get(v, l, LayerSlot::AmpDecay);
 }
 
-/// The pitch of one layer as the voice plays it, from one time to another.
-void addLine(std::vector<PitchPoint>& out, const ParamValues& v, Layer l, int note, double fromMs, double toMs) {
-    if (toMs <= fromMs) return;
-    const double hz = engine::layerHz(v, l, note);
-    const double start = get(v, l, LayerSlot::PitchStart);
-    const double time = get(v, l, LayerSlot::PitchTime);
+/// The pitch of one layer as the voice plays it, from the start of the kick to `toMs`.
+PitchLine lineOf(const ParamValues& v, Layer l, int note, double toMs) {
+    PitchLine out;
+    out.noteHz = engine::layerHz(v, l, note);
+    out.sweepSemitones = get(v, l, LayerSlot::PitchStart);
+    out.sweepMs = get(v, l, LayerSlot::PitchTime);
     const auto tension = static_cast<float>(get(v, l, LayerSlot::PitchTension));
     for (int i = 0; i <= kPointsPerLine; ++i) {
         const double part = static_cast<double>(i) / kPointsPerLine;
-        const double ms = fromMs + (toMs - fromMs) * part * part; // most points where the sweep is steep
-        const double semitones = start * (1.0 - dsp::Envelope::shape(std::min(ms / time, 1.0), tension));
-        out.push_back({ms, hz * std::exp2(semitones / 12.0), i == 0});
+        const double ms = toMs * part * part; // most points where the sweep is steep
+        const double semitones = out.sweepSemitones * (1.0 - dsp::Envelope::shape(std::min(ms / out.sweepMs, 1.0), tension));
+        out.points.push_back({ms, out.noteHz * std::exp2(semitones / 12.0)});
     }
+    return out;
+}
+
+/// Whether two lines over the same times are ever more than a tenth of a semitone apart.
+bool differ(const PitchLine& a, const PitchLine& b) {
+    for (std::size_t i = 0; i < a.points.size(); ++i)
+        if (std::abs(12.0 * std::log2(a.points[i].hz / b.points[i].hz)) > 0.1) return true;
+    return false;
 }
 
 } // namespace
@@ -78,18 +86,13 @@ KickPicture pictureOf(const engine::Preset& preset, int note, double bpm, std::s
     out.punchEndMs = out.tokEndMs;
     if (isOn(v, Layer::Punch)) out.punchEndMs = std::clamp(endMs(v, Layer::Punch, bpm), out.tokEndMs, out.lengthMs);
 
-    std::optional<Layer> after;
-    for (const Layer l : {Layer::Rumble, Layer::Tail})
-        if (isOn(v, l)) after = l;
-    const bool punch = isOn(v, Layer::Punch);
-    const double change = !punch ? 0.0 : after ? out.punchEndMs : out.lengthMs;
-    if (punch) addLine(out.pitch, v, Layer::Punch, note, 0.0, change);
-    if (after) addLine(out.pitch, v, *after, note, change, out.lengthMs);
-    if (punch || after) {
-        const Layer first = punch ? Layer::Punch : *after;
-        out.sweepSemitones = get(v, first, LayerSlot::PitchStart);
-        out.sweepMs = get(v, first, LayerSlot::PitchTime);
-        out.noteHz = engine::layerHz(v, first, note);
+    for (const Layer l : {Layer::Tail, Layer::Punch, Layer::Rumble}) {
+        if (!isOn(v, l)) continue;
+        out.pitch.push_back(lineOf(v, l, note, out.lengthMs));
+        if (l == Layer::Tail && isOn(v, Layer::Punch) && out.punchEndMs > 0.0)
+            if (auto punch = lineOf(v, Layer::Punch, note, out.punchEndMs); differ(punch, lineOf(v, l, note, out.punchEndMs)))
+                out.pitch.push_back(std::move(punch));
+        break;
     }
     return out;
 }

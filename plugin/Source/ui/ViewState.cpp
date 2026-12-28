@@ -198,6 +198,7 @@ PanelState panelOf(const PresetEntry& entry, std::string_view id) {
         if (label.isEmpty() && spec.type == ParamType::Bool) { // the switch comes first in every group
             label = labelOf(spec);
             out.title = label;
+            out.on = v.getBool(spec.id);
             continue;
         }
         const float value = v.get(spec.id);
