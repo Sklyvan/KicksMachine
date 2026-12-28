@@ -829,3 +829,25 @@ TEST_CASE("phaser Spread fans the stages out: down below 0.5, up above, and 0.5 
             CHECK(sameBytes(chain(v, Route::Tail, x, sr, RenderQuality::Live), want));
         }
 }
+
+TEST_CASE("a waveshaper alone runs at the oversampling of its curve's own type", "[p4-eng-003][fast][wiring]") {
+    // The corner of the hard clip needs 8x from where it starts to clip, well before a tanh does.
+    auto g = std::make_unique<LayerGraph>();
+    g->prepare(48000.0, 32, RenderQuality::Live);
+    const auto factor = [&](int type, float character, float drive) {
+        ParamValues v;
+        group(v, 0, Route::Tail, 0, type, drive);
+        v.set(pid::shaper(0, pid::ShaperSlot::Shape), character);
+        const ParamValues q = v.quantised();
+        g->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+        return g->segmentFactor(Route::Tail);
+    };
+    for (const float drive : {-3.0f, 0.0f, 2.0f, 6.0f, 24.0f}) {
+        INFO("drive " << drive << " dB");
+        CHECK(factor(6, 1.0f, drive) == factor(0, 0.5f, drive));
+        CHECK(factor(6, 0.75f, drive) == factor(2, 0.5f, drive));
+        CHECK(factor(6, 0.5f, drive) == factor(1, 0.5f, drive));
+    }
+    CHECK(factor(6, 1.0f, 2.0f) == 8);
+    CHECK(factor(6, 0.5f, 2.0f) == 4);
+}

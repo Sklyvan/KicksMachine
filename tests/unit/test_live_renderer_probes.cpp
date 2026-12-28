@@ -61,7 +61,7 @@ TEST_CASE("phaser: the graph's level bound holds with the raised loop high-pass"
     const km::dsp::ScopedNoDenormals guard;
     for (const double sr : {44100.0, 192000.0}) {
         for (const int stages : {2, 16}) {
-            for (const float hz : {20.0f, 300.0f, 5000.0f}) {
+            for (const float hz : {20.0f, 40.0f, 300.0f, 5000.0f}) {
                 for (const auto& [r, spread] : {std::pair{0.0f, 0.0f}, {0.9f, 0.0f}, {Phaser::kMaxResonance, 0.0f}, {0.0f, -2.0f},
                                                 {0.0f, 2.0f}, {0.9f, -2.0f}, {0.9f, 2.0f}, {Phaser::kMaxResonance, -2.0f},
                                                 {Phaser::kMaxResonance, 2.0f}}) {

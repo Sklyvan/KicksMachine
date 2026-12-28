@@ -3788,7 +3788,9 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Decision:** the first stage stays at Frequency and the last one goes up to two octaves away, the others at equal steps between them. Spread 0.5 puts all stages at Frequency, which is the phaser every kick had before, bit for bit. Above 0.5 the stages go up, below 0.5 down.
 - **Why both ways:** identical stages already have the closest notches this chain can make. A Spread that only widens would leave half of the knob without effect.
 - **What it does:** at mix 0.5 the notches are still true zeros, where the phases of the stages add up to an odd multiple of half a turn. Resonance is unchanged: each stage still passes every frequency at the same level.
-- **Level bound:** 10.8 / (1 - r) holds at both ends of Spread, 2 and 16 stages, breaks of 20 Hz to 5 kHz, 44.1 and 192 kHz.
+- **Level bound:** 10.8 / (1 - r) holds at both ends of Spread, 2 and 16 stages, breaks of 20 Hz to 5 kHz, 44.1 and 192 kHz. The worst reading is 10.05 (r 0, 16 stages, 40 Hz, Spread 0) against 9.78 before, so the margin is 7.5 percent.
+- **Known, accepted: live DC at a high resonance.** Spread below the middle lowers the resonance peak near the loop's high-pass, as a lower Frequency does. The fixture `effects_all_on` (12 stages, resonance 0.95) without its bus clipper reads 0.67 times the live DC limit at Spread 0.5, 1.02 at 0.2 and 1.20 at worst (0.05). At Spread 0.5 with Frequency at 300 Hz it reads 1.53 already, so this is not a new kind of defect. No bundled preset uses it.
 - **Real time:** one coefficient per stage instead of one for all. 128 samples cost the same as before (2.43 us at 6 stages, 3.83 at 12, 4.91 at 16 against 4.86, on a cloud VM). A pow and a tan per stage at note-on, only with a Spread away from 0.5.
 - **Alternatives:** stages fanned out to both sides of Frequency (0 and 1 would sound the same); second-order stages for closer notches (another block).
+- **Review:** approved in round 1 for D-675 to D-677; the bound's margin and the DC reading come from it.
 - **How to revert:** the `setSpread()` line in `LayerGraph::configure`, and another version step.

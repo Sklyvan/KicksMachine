@@ -303,6 +303,15 @@ TEST_CASE("Phaser: spread 0 is the phaser without it, and a spread moved mid-not
     back->reset();
     CHECK(maxAbsDiff(processChunked(*plain, in, 64), processChunked(*back, in, 64)) == 0.0f);
 
+    // Another number of stages spreads them anew, whatever the order of the setters.
+    auto after = make(48000.0, 4, 700.0f, 0.5f), before = make(48000.0, 9, 700.0f, 0.5f);
+    after->setSpread(1.5f);
+    after->setStages(9);
+    after->reset();
+    before->setSpread(1.5f);
+    before->reset();
+    CHECK(maxAbsDiff(processChunked(*after, in, 64), processChunked(*before, in, 64)) == 0.0f);
+
     // 15 kHz: the last stages sit at the frequency limit before and after, the ones between still move.
     for (const float hz : {500.0f, 15000.0f}) {
         std::vector<std::vector<float>> runs;

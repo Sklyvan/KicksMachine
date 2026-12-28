@@ -30,6 +30,7 @@
 // Spread (D-677): the formulas above are for identical stages, spread 0. Else stage k of N breaks at
 // fb 2^(spread k / (N - 1)): the first at fb, the last `spread` octaves away. The notches then lie where
 // the sum of the stage phases is an odd multiple of -pi, still true zeros at mix 0.5.
+// Downwards the loop's low peak (below) falls too, as with a lower fb, and more of it reaches the subsonic range.
 // The coefficients a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
 // Tails (D-051, D-189, D-444): every loop state is flushed, so it rests on multiples of 2^-90
