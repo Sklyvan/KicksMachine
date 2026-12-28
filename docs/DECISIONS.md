@@ -3730,12 +3730,12 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 
 ## D-673 The bitcrusher stays at 8 bits (updates D-020, P4-ENG-003)
 - **Decision by the lead session, 28 December 2026** (Joan the same day: "implement everything without asking me, you decide"): in a kick the bitcrusher plays 8 bits whatever Character says, as it always has. No sound changes.
-- **Why:** D-020 would give 12 bits at the default Character of 0.5, so wiring it would change every saved kick with a bitcrusher, and make it cleaner.
+- **Why:** D-020 would give 12 bits at the default Character of 0.5, so wiring it would change every saved kick with a bitcrusher whose Character is above 0, and make it cleaner.
 - **Checked:** no bundled preset, on any branch, and no preset fixture uses the type. Tests that name 12 bits check the block and its formula `bitsForCharacter()`, which stay; none of them renders a kick.
 - **How to revert:** a branch for `sh::Bitcrusher` in `setCharacter()` (`LayerGraph.cpp`), with a mapping that gives 8 bits at 0.5 or a version step.
 
 ## D-674 Reverb Damping shortens the highs, KM_DSP_VERSION 10 to 11 (P4-ENG-003)
-- **Found:** `revA.damping` and `revB.damping` did nothing. The graph set the frequency where damping begins, but never how much: `setHfDamping()` stayed at 1, so the highs always rang as long as the lows. On the plate not one sample moved, on the FDN only rounding (-114 dB of the kick). A test that only asks whether samples change could not see it.
+- **Found:** `revA.damping` and `revB.damping` did nothing. The graph set the frequency where damping begins, but never how much: `setHfDamping()` stayed at 1, so the highs always rang as long as the lows. On the plate not one sample moved, on the FDN only rounding (at most -93 dB of the kick's peak). A test that only asks whether samples change could not see it.
 - **Decision:** the graph sets the ratio between the decay of the highs and of the lows to Damping / 8000 Hz, never above 1. The loop's first-order shelf lies at Damping too.
 - **What it gives** at a Decay of 2 s (48 kHz, band at 6 kHz):
 
@@ -3748,11 +3748,11 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 
   - The FDN comes near the aim from about three times Damping up (0.54 s at 2 kHz).
   - The plate stays above it: its half loop lasts 0.38 s, and one first-order shelf per pass can not take more. At 18 kHz it never gets below about 0.55 s, and at a Decay of 0.6 s its highs go from 0.60 to 0.54 s at most. A steeper damper would be a change of the block, not made here.
-  - At a low Damping the shelf reaches the lows of the FDN: at 500 Hz the decay at 100 Hz is 1.72 s of 2, and 6.75 s of 10.
+  - At a low Damping the shelf reaches the lows of the FDN: at 500 Hz the decay at 100 Hz is 1.71 s of 2, and 7.29 s of 10.
 - **At the default, 8 kHz, and above it nothing changes,** bit for bit. The range above has no effect, and the user guide should say so.
 - **Alternatives:** damping over the whole range with none at 20 kHz (every saved kick with a reverb at the default would get darker); a new parameter for the amount (one more knob, a schema step, and Damping alone would still do nothing).
 - **What moves:** kicks with a reverb whose Damping is under 8 kHz. No bundled preset has a reverb on, and the fixtures with one hold the default. Hence the version: stored renders are made again. The golden record holds version 11 with both Windows tags, equal on all 15 renders. None of the 15 moved, and no table or other golden file did.
-- **Real time:** one more setter per reverb at note-on (about 0.2 us per FDN on a cloud VM), nothing per sample. The loop gain only falls. Peaks grow by 0.35 percent at most (plate); a reverb has no level bound to break.
+- **Real time:** one more setter per reverb at note-on (about 0.2 us per FDN on a cloud VM), nothing per sample. The loop gain only falls. The peak of a kick can still grow: by up to 10.8 percent, 0.9 dB (FDN), and 6.8 percent (plate), both on `uptempo_01` with a fully wet reverb on the bus and Damping at 500 Hz (evaluator: live at 48 kHz, bus clipper off, default kick and the eight bundled presets, three notes, Decay 0.1 to 10 s). A reverb has no level bound to break.
 - **Review:** approved in round 1. It found that the first text promised the aim for the plate as well.
 - **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
 - **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
