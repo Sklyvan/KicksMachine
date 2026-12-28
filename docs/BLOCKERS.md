@@ -308,7 +308,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **Sample rate (D-495):** `KickEngine::prepare()` uses `quantiseSampleRate(rate)` for everything (D-535), test "a render at a fractional rate is the render its key names".
 
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
-- Shaper `shape` (Character) on every type but the diode, the inflator and the wavefolder (D-645), the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. Reverb `damping` had no effect either until D-674, and was missing here. The fitter must hold these at their defaults until their mapping lands.
+- Shaper `shape` (Character) on every type but the diode, the inflator, the wavefolder (D-645) and the waveshaper (D-676), the drawn curves of the groups and reverb `size` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. Reverb `damping` had no effect either until D-674, and was missing here. Reverb `mod` and phaser `spread` sound since D-675 and D-677. The fitter must hold these at their defaults until their mapping lands.
 
 
 ## RESOLVED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)

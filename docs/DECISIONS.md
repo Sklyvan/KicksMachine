@@ -3756,3 +3756,39 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Review:** approved in round 1. It found that the first text promised the aim for the plate as well.
 - **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
 - **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
+
+## D-675 Reverb modulation moves the delays, KM_DSP_VERSION 11 to 12 (P4-ENG-003)
+- **Found:** `revA.mod` and `revB.mod` did nothing. The FDN always stood still, the plate always moved by 0.5 ms.
+- **Decision:** Mod sets how far the delays move. At the default of 0.2 it is what every kick had before, bit for bit.
+
+  | Mod | FDN | Plate |
+  |---|---|---|
+  | 0 | still | still |
+  | 0.2 (default) | still | 0.5 ms |
+  | 1 | 2 ms | 1.5 ms |
+
+  Linear in between. The ends are the largest depths of the blocks, the rates are the blocks' own (0.7 and 1 Hz).
+- **The FDN has nothing below 0.2.** Without that the default would have to move it, and every saved kick with an FDN would change. The user guide should say so.
+- **Measured:** the sidebands within 40 Hz of a steady 100 Hz tone, relative to it, at Mod 0, 0.2, 0.4 and 1: FDN -97, -97, -12 and -3 dB, plate -83, -21, -17 and -8 dB (44.1 kHz).
+- **The hold-off** (`kReverbFirstArrivalSeconds`, 250 ms) covers the longer delays; its test now runs Mod 1 too.
+- **The version** steps once for D-675 to D-677.
+- **Alternatives:** Mod as the rate (hardly audible in a kick that lasts half a second); 0 for the default depth (changes saved kicks).
+- **How to revert:** the `setModulation()` line in `LayerGraph::configure`, and another version step.
+
+## D-676 Character of the waveshaper picks its curve (P4-ENG-003)
+- **Decision:** five steps, each a quarter of the range wide around 0, 0.25, 0.5, 0.75 and 1 (half a step at the ends): atan, algebraic, tanh, cubic, hard clip. The middle is the curve every kick had before. They go from the softest knee to the hardest.
+- **"Higher is more overtones" (D-645) holds up to tanh, from about +9 dB of drive.** Below that atan bends the wave earliest. The cubic has a slope of 1.5 at zero, so at the same drive it is louder and has more overtones than the hard clip after it.
+- **Steps, not a blend:** a blend of two curves has no table and no anti-aliasing of its own. The graph reads Character once per note, so no step falls inside a sounding one.
+- **Aliasing holds everywhere measured:** Character 0, 0.25, 0.5, 0.75 and 1 with Bias 0, 0.5 and 1, in 1 dB steps of drive to +48 dB with the layer at 0 dB, and in 2 dB steps behind +6 and +12 dB. Worst -60.09 dBFS live (cubic, Bias 1, layer +12 dB, drive +26 dB) and -87.84 Reference. So the waveshaper adds nothing to the known gap of D-646.
+- **Layout rule:** each curve is judged as itself. With Character at 1 the waveshaper plays like the hard clip type, at 0.75 like the cubic type (within 1e-3).
+- **Golden record:** the fingerprint kicks hold Character at 0.25, so those with a waveshaper now play the algebraic curve and their renders move. No bundled preset and no preset fixture moves.
+- **How to revert:** the waveshaper branch in `setCharacter()`, and another version step.
+
+## D-677 Phaser Spread fans the stages out (P4-ENG-003)
+- **Decision:** the first stage stays at Frequency and the last one goes up to two octaves away, the others at equal steps between them. Spread 0.5 puts all stages at Frequency, which is the phaser every kick had before, bit for bit. Above 0.5 the stages go up, below 0.5 down.
+- **Why both ways:** identical stages already have the closest notches this chain can make. A Spread that only widens would leave half of the knob without effect.
+- **What it does:** at mix 0.5 the notches are still true zeros, where the phases of the stages add up to an odd multiple of half a turn. Resonance is unchanged: each stage still passes every frequency at the same level.
+- **Level bound:** 10.8 / (1 - r) holds at both ends of Spread, 2 and 16 stages, breaks of 20 Hz to 5 kHz, 44.1 and 192 kHz.
+- **Real time:** one coefficient per stage instead of one for all. 128 samples cost the same as before (2.43 us at 6 stages, 3.83 at 12, 4.91 at 16 against 4.86, on a cloud VM). A pow and a tan per stage at note-on, only with a Spread away from 0.5.
+- **Alternatives:** stages fanned out to both sides of Frequency (0 and 1 would sound the same); second-order stages for closer notches (another block).
+- **How to revert:** the `setSpread()` line in `LayerGraph::configure`, and another version step.

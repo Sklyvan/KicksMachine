@@ -978,12 +978,12 @@ TEST_CASE("the fingerprint cases render every shaper type and waveform and quali
         CHECK(maxDiff(renderLive(off, kRate, RenderQuality::LiveHq), renderLive(lin, kRate, RenderQuality::LiveHq)) > kNonlinear);
     }
 
-    // Character reaches the diode, the inflator and the wavefolder (D-645) and no other type; Bias reaches
+    // Character reaches the diode, the inflator, the wavefolder (D-645), the waveshaper (D-676) and no other type; Bias reaches
     // every type (D-646). The kick variants hold Character 0.25 and Bias 0.2, away from the defaults, so a
     // change of either mapping moves the fingerprint itself. This check runs every shaper type (the three
     // kShaperSets variants) at a third value and names the slot: when it fails for a type that does not read
     // Character, that one has landed: add mutants of the parameter mapping (docs/DSP_VERSION.md).
-    const std::set<std::string> readsCharacter{"diode", "inflator", "wavefolder"};
+    const std::set<std::string> readsCharacter{"diode", "waveshaper", "inflator", "wavefolder"};
     for (std::size_t k = 0; k < kShaperSets.size(); ++k) {
         const ParamValues& base = all[k].effective;
         for (std::size_t n = 0; n < std::size(kGroups); ++n) {

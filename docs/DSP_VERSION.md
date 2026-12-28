@@ -91,11 +91,14 @@ does not render, so a change confined to one of these passes it and needs a bump
   per route, so version 10 (D-670) moved none of the 15 renders.
 - Reverb Damping under 8 kHz (D-674): every fingerprint kick with a reverb holds the default, so version 11 moved none
   of the 15 renders. `test_engine_wiring.cpp` holds the decay times.
+- Reverb modulation away from 0.2 (D-675) and phaser spread away from 0.5 (D-677): the kicks hold the defaults.
+  `test_engine_wiring.cpp` compares both with the bare blocks.
 - Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine). Asserted equal to it.
-- Shaper parameters: Character (`shpX.shape`) reaches the diode, the inflator and the wavefolder (D-645); the kicks
-  hold it at 0.25, away from the default. The other types run their defaults whatever it says: the
-  waveshaper's tanh curve only (atan, algebraic, cubic and hard clip are not rendered; the atan and
-  algebraic tables are hashed), the bitcrusher at 8 bits, the inflator at full effect. Bias (0.2 in the
+- Shaper parameters: Character (`shpX.shape`) reaches the diode, the inflator, the wavefolder (D-645) and the
+  waveshaper (D-676); the kicks hold it at 0.25, away from the default, so the waveshaper renders its algebraic
+  curve. Its atan curve is not rendered (the table is hashed); tanh, cubic and hard clip are, as types of their
+  own. The other types run their defaults whatever Character says: the bitcrusher at 8 bits, the inflator at full
+  effect. Bias (0.2 in the
   kicks) reaches every type (D-646). The coverage case renders all eleven types at Character 0.95 and at
   Bias -0.7 and names a type that starts or stops reading one.
 - `kPhrygian`, `kMajorPentatonic` and `kWholeTone` (`dsp/ResonatorBank.cpp`): no registry scale maps
