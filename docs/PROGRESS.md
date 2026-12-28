@@ -1,6 +1,9 @@
 # Progress
 
 ## Now
+- **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
+  - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
+  - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.
 - **Automation inside a block (P5-PAR-002, D-650, D-651, contract `P5-PAR-002.md`, branch feat/cached-playback), both halves built, review approved in round 3, evaluated on Linux; `passes` untouched:** a note plays the host's values of its own sample, whatever the block size. A kick that already sounds follows the host's points for master gain and the width controls: the change begins at its sample and is complete 4/3 ms later.
   - Jumps give the same samples in blocks of 1 to 1024. A full gain jump on a tone at -6 dBFS steps by 0.0123 at the most (limit 0.02).
   - **For Joan at the flip:** the change in a sounding kick begins at its sample and takes 4/3 ms (D-651). A complete change within one sample would click.

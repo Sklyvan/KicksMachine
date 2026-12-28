@@ -3427,7 +3427,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** the buffers of D-651 took one engine at 192 kHz to 59.522 MB, over the 59.5 MB of the test "memory at the highest rate". Main stood at 59.496. The limit stays.
 - **Decision:** a note's key is built in the write slot of the job queue (`InstanceRenders::nextKey()`). Offline the miss stays in that slot, for nothing is posted then. Of the newest job only the key's 64-bit hash is kept: two keys with one hash would put off one request to the next note, never play a wrong kick. The buffers of D-651 hold floats, and all players share the buffers of the moving gain.
 - **Measured (Linux):** 59.488 MB. A miss copies 8 KB less.
-- **There is no room left:** 12 KB under the limit. Whoever adds memory to `KickEngine`, `KickVoice` or anything they hold has to save as much elsewhere first. At 192 kHz a buffer of 1.3 ms per player is 3 KB. Run the case without `-s`: Catch's own output counts as heap then.
+- **Room:** 12 KB under the limit then, 2.98 MB since D-656. Run the case without `-s`: Catch's own output counts as heap then.
 
 ## D-653 The `prepare()` case of the pre-warm stays as it is (P4-CCH-010)
 - **What was tried:** a new form of "pre-warm does not block prepareToPlay" that repeats a slow call before it fails. Not merged.
@@ -3703,3 +3703,26 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
+
+- **Why:** "memory at the highest rate" failed in the Linux Debug job on main b219634e and on the branch of #122, with 59,500,640 of 59,500,000 bytes. The same tree had passed as 3047b72. The limit stays.
+- **Cause of the size:** `ZeroPhaseSubsonic::reserve()` grew its buffer with `resize()` alone, and `std::vector` then takes up to twice the old size: 7.07 MB for the longest cached kick at 192 kHz, where 4.10 are needed. The renderer's scratch could do the same, depending on the order of the kick lengths.
+- **Decision:** both reserve the exact size first. It happens where a render is made, so never in real time (an offline bounce makes its renders on the host's thread, D-596), and changes no sample. A longer kick than any before now always allocates; that is one copy per new longest kick.
+- **Measured (Linux VM):** 56.519 MB with clang and gcc, Debug and Release alike, before 59.488. In the worst order of lengths a renderer held 23.8 MB, now what the longest kick alone takes.
+- **Why the figure differs between machines:** the case reads the C library's heap figures (`mallinfo2`), and those contain its own reserve of freed blocks. With one and the same program, `glibc.malloc.tcache_count=0` moves them by 5 to 13 KB. CI has Ubuntu 26.04, the VM 24.04. That this made the difference on CI was not tested there. Debug or Release, the compiler, the allocation guard and a long environment changed nothing.
+- **Not the engine's own:** the case also counts about 0.5 MB of sinc tables (`SincKernel::live()`, `reference()`), which all engines of a process share. Left as it is.
+
+## D-670 Every run of shapers is band-limited, KM_DSP_VERSION 9 to 10 (P3-DSP-026B)
+- **Decision:** the filter of D-355 runs before every run of shapers in a chain, not only the first. A run leaves content between 20 and 24 kHz; behind an effect or a gain-only group the next run mixed it down into the audible band.
+- **Joan's yes, 27 December 2026,** to the lead session, after hearing before and after of twelve kicks in stored quality (`zaag_02`, `zaag_03`, the Uptempo kicks and three drafts): "All good, use the cleaner sound and ship them". The live DC below and the distance of `zaag_03` were named before.
+- **What moves:** `zaag_02` and `zaag_03`. The other six bundled presets and the fixtures are bit-identical (742 renders at six rates). In a held kick the energy between the partials falls by up to 41 dB. Kicks of users with two runs of shapers change too, so stored renders are made again: hence the version. The golden record holds version 10 with both Windows tags, equal on all 15 renders. None of the 15 moved: every fingerprint kick has one run of shapers per route. No table and no other golden file moved either.
+- **Price, accepted: live DC over the limit of P4-ENG-001 at 48 kHz.** `zaag_02` on notes 34, 37, 44 and 45, up to 1.50 times (0.15 percent of the peak), `zaag_03` on note 28, 1.08 times. Over 44.1, 48, 88.2 and 96 kHz the worst goes from 2.63 to 2.77 times. Newly over at the other rates, by at most a third: `zaag_02` on note 26 at 88.2 kHz (1.33, from 0.995) and note 38 at 96 kHz (1.07), `zaag_03` on note 28 at 44.1 kHz (1.12) and 88.2 kHz (1.07). These notes were not named one by one when Joan was asked. The stored kick has no such offset. The entries hold these notes only; the limit stays.
+- **Price:** live against stored of `zaag_03` 3.4 to 4.2 dB on average. Three caps of the bass in the side, which are pins of readings (D-607), are higher. Under 1 percent of CPU for a live block on a cloud VM; the reported latency stays.
+- **Not solved:** steady tones through the two tail clippers of these kicks, and a clipper into a hard clip at +0 dB, in Eco also in the band of a kick (BLOCKERS, NOTE P3-DSP-026B). The filter raises the peaks that reach a later run, by 0.2 dB live and 2.4 dB in Reference; the tier policy does not see that level, before or after.
+- **Review:** approved in round 1, no change to the engine asked for.
+- **How to revert:** `S.band = routeSeg == 0` in `LayerGraph::configure`, the readings of these two presets, and another version step.
+
+## D-671 The rule on drive plus arriving level is parked (P4-ENG-003)
+- **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
+- **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.
