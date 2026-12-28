@@ -184,19 +184,19 @@ notes 24 to 47:
 | `euphoric_01` | -56 | under -90 | -35 | -49 | -25 | -31 |
 | `raw_01` | -63 | under -90 | -33 | -58 | -24 | -34 |
 | `zaag_01` | -50 | under -90 | -30 | -57 | -22 | -19 |
-| `zaag_02` | -56 | under -90 | -41 | -56 | -33 | -37 |
-| `zaag_03` | -55 | under -90 | -37 | -54 | -32 | -33 |
+| `zaag_02` | -58 | under -90 | -42 | -51 | -33 | -37 |
+| `zaag_03` | -59 | under -90 | -37 | -56 | -33 | -33 |
 | `gabber_01` | under -90 | under -90 | -36 | -85 | -28 | -45 |
 | `frenchcore_01` | -43 | under -90 | -23 | -53 | -18 | -23 |
 | `uptempo_01` | -58 | under -90 | -34 | -84 | -23 | -34 |
-| `uptempo_02` | -53 | under -90 | -33 | -55 | -26 | -30 |
-| `uptempo_03` | -43 | under -90 | -25 | -37 | -18 | -16 |
-| `uptempo_04` | -59 | under -90 | -36 | -60 | -31 | -35 |
-| `uptempo_05` | -55 | under -90 | -35 | -60 | -26 | -35 |
-| `uptempo_06` | -60 | under -90 | -38 | -55 | -28 | -36 |
-| `uptempo_07` | -54 | under -90 | -34 | -57 | -26 | -34 |
-| `uptempo_08` | -54 | under -90 | -32 | -58 | -26 | -31 |
+| `uptempo_02` | -52 | under -90 | -33 | -44 | -27 | -28 |
+| `uptempo_03` | -44 | under -90 | -26 | -33 | -19 | -15 |
+| `uptempo_04` | -57 | under -90 | -37 | -58 | -32 | -36 |
+| `uptempo_05` | -54 | under -90 | -36 | -56 | -28 | -32 |
+| `uptempo_06` | -58 | under -90 | -37 | -53 | -29 | -35 |
+| `uptempo_07` | -52 | under -90 | -34 | -56 | -27 | -30 |
+| `uptempo_08` | -50 | under -90 | -33 | -52 | -30 | -28 |
 
 Note 33 alone is often much better: these are single notes. What mostly helps is `master.gain`: 6 dB less brings a wide
-kick to -49 dB or better and a narrow one under -90 dB. **At width 2 with
+kick to -49 dB or better, but `uptempo_02` only to -44 and `uptempo_03` to -33, and a narrow one under -90 dB. **At width 2 with
 `widener.freq` at 500 Hz it does not help reliably:** `zaag_01` gets worse, from -22 to -19 dB. Take less width there.
