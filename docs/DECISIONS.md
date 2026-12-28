@@ -3777,6 +3777,26 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **150 ms leaves 133 ms to average.** It is not after every slide: the tail of 10 slides for 1004 ms and that of 11 for 726 ms, and that turns the reading. An early start does not make them look better: from 180 ms two of nine readings at 48 kHz are over 5 cents, from 150 ms five.
 - **Controls:** a synthetic kick of that length with 4, 6 and 20 cents planted reads right within 1 cent, and `uptempo_09` tuned 20 cents up or down is over the limit on all three notes. The evaluator judged the rule before it went in and asked for the shared condition and the second control.
 
+## D-666 Uptempo 09 to 11: bundled, with exceptions the lead session decided
+Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard the original, the accepted side and the stored render of the plugin at note 30 on 27 December 2026: "Yes, the width is good enough for all three". The mono sum is bit-identical to the drafts, 84 of 84 renders each. Attacks over 100 ms are held at 100, as in what was heard: the click on all three, the tail on 10 and 11.
+
+**The exceptions were decided by the lead session on 28 December 2026,** under a delegation of that day ("implement everything without asking me, you decide"). Joan has not said yes to these figures. The rule for them is that of 02 to 08 (D-661, D-663).
+
+| | 09 | 10 | 11 |
+|---|---|---|---|
+| Live DC as saved, 48 kHz, percent of the peak (note) | 13.7 (44) | 8.8 (38) | 12.7 (47) |
+| same, highest of four rates | 13.7 | 8.8 | 13.4 |
+| Highest under the macros, of a search at four rates | 14.9 | 12.8 | 15.6 |
+| Cap, at most 5 percent over it | 15.6 | 13.4 | 16.3 |
+| Tail, notes 29, 33, 36, cents at 48 kHz | +1.6, +4.7, +4.1 | +13.4, +10.1, +8.6 | +6.9, -13.0, -4.0 |
+| Live against stored, dB | 3.2 to 4.4 | 3.0 to 4.3 | 3.5 to 4.9 |
+
+- **Live DC** is listed per note and rate in `tests/BundledDcExceptions.h`, 5 percent above its reading. The stored render has none.
+- **Tail on the note:** 10 on 29, 33 and 36 and 11 on 29 and 33 are pinned per rate with their sign, and the sub alone has to be within 5 cents there. The tails of 10 and 11 still slide while the test reads (D-665). That this makes the offset is likely, not proven. 09 on 33 is under the limit by 0.2 cents and is not listed; another compiler may read over it, then the lead session decides.
+- **The lane rule of D-585:** 09 reads 3.687 against 3.662 dB on note 26 and 3.636 against 3.578 on 31. Both are pinned, for this kick and these notes. The rule stays.
+- **Live cost** is over BRIEF 9b, as with 02 to 08. Figures in `plugin/presets/README.md`.
+- **Two tests met more presets than they were made for.** The cache part of the plugin probe reached a stored sound by chance of a fixed seed and no longer did, so it now goes back to stored sounds on purpose. The onset case asked each part for half of all entries, which an odd number does not have; it asks for the exact count.
+
 ## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
 
 - **Why:** "memory at the highest rate" failed in the Linux Debug job on main b219634e and on the branch of #122, with 59,500,640 of 59,500,000 bytes. The same tree had passed as 3047b72. The limit stays.

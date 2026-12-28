@@ -238,26 +238,41 @@ TEST_CASE("a detuned kick too short for 250 ms is off the note (control)", "[p5-
 
 namespace {
 
-/// Readings over the 5 cents that are pinned one by one (D-661). The saw of these kicks slides in pitch while the test reads and
+/// Readings over the 5 cents that are pinned one by one, with their sign (D-661, D-666). The saw of these kicks slides in pitch while the test reads and
 /// turns the phase of the sum; their sub alone has to be on the note. Any other preset, note or rate keeps the plain rule.
 struct PinnedTail {
     std::string_view name;
     int note;
     double sr, cents;
 };
-constexpr std::array<PinnedTail, 12> kPinnedTails{{
+constexpr std::array<PinnedTail, 27> kPinnedTails{{
     {"uptempo_02", 33, 44100.0, 7.176},
     {"uptempo_02", 33, 48000.0, 7.178},
     {"uptempo_02", 33, 96000.0, 7.105},
-    {"uptempo_05", 29, 44100.0, 6.323},
-    {"uptempo_05", 29, 48000.0, 6.278},
-    {"uptempo_05", 29, 96000.0, 5.992},
+    {"uptempo_05", 29, 44100.0, -6.323},
+    {"uptempo_05", 29, 48000.0, -6.278},
+    {"uptempo_05", 29, 96000.0, -5.992},
     {"uptempo_05", 33, 44100.0, 19.353},
     {"uptempo_05", 33, 48000.0, 19.418},
     {"uptempo_05", 33, 96000.0, 18.804},
-    {"uptempo_06", 36, 44100.0, 9.407},
-    {"uptempo_06", 36, 48000.0, 9.474},
-    {"uptempo_06", 36, 96000.0, 9.493},
+    {"uptempo_06", 36, 44100.0, -9.407},
+    {"uptempo_06", 36, 48000.0, -9.474},
+    {"uptempo_06", 36, 96000.0, -9.493},
+    {"uptempo_10", 29, 44100.0, 13.361},
+    {"uptempo_10", 29, 48000.0, 13.437},
+    {"uptempo_10", 29, 96000.0, 13.358},
+    {"uptempo_10", 33, 44100.0, 10.022},
+    {"uptempo_10", 33, 48000.0, 10.059},
+    {"uptempo_10", 33, 96000.0, 9.97},
+    {"uptempo_10", 36, 44100.0, 8.816},
+    {"uptempo_10", 36, 48000.0, 8.638},
+    {"uptempo_10", 36, 96000.0, 8.955},
+    {"uptempo_11", 29, 44100.0, 6.677},
+    {"uptempo_11", 29, 48000.0, 6.894},
+    {"uptempo_11", 29, 96000.0, 6.668},
+    {"uptempo_11", 33, 44100.0, -13.026},
+    {"uptempo_11", 33, 48000.0, -12.951},
+    {"uptempo_11", 33, 96000.0, -13.28},
 }};
 constexpr double kPinnedMargin = 1.05;
 
@@ -303,7 +318,9 @@ void checkTailOnNote(const Part& part) {
                         continue;
                     }
                     ++pinned;
-                    CHECK(off <= kPinnedMargin * pin->cents);
+                    INFO("reads " << cents(got.hz, expected) << ", pinned " << pin->cents);
+                    CHECK(cents(got.hz, expected) * pin->cents > 0.0); // off to the same side
+                    CHECK(off <= kPinnedMargin * std::abs(pin->cents));
                     CHECK(off > 5.0 / kPinnedMargin); // well inside: take the entry out
                     const Preset sub = subAlone(entry->preset);
                     ParamValues subValues;

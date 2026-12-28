@@ -1188,6 +1188,14 @@ const std::vector<OwnLanes> kOwnLanes{
                     4.393, 4.244, 4.245, 4.101, 4.483, 4.318, 4.198, 4.891, 4.095, 4.051, 3.802, 4.564}},
 };
 
+/// Readings over the rule of D-585, for this kick and these notes alone: 3.687 against 3.662 dB on the way, 3.636 against 3.578 (D-666).
+struct PinnedOnTheWay {
+    std::string_view name;
+    int note;
+    double distance;
+};
+constexpr std::array<PinnedOnTheWay, 2> kPinnedOnTheWay{{{"uptempo_09", 26, 3.687}, {"uptempo_09", 31, 3.636}}};
+
 /// Live DC of a kick as saved in times the limit for a shipped kick (P4-ENG-001), 1e-3 x max(1, peak).
 double liveDcOfLimit(const ParamValues& v, int note, double sr) {
     const auto x = render(v, RenderQuality::Live, note, sr);
@@ -1526,6 +1534,7 @@ std::vector<std::string> ownLanesNames() {
 
 void checkAsSaved(const std::string& preset) {
     std::size_t found = 0, over48 = 0;
+    std::ptrdiff_t pinned = 0;
     for (const CorpusEntry& e : corpus()) {
         const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
         INFO(e.name);
@@ -1558,10 +1567,20 @@ void checkAsSaved(const std::string& preset) {
             const bool near = r[kDistance] <= kReadingMargin * listed;
             CHECK(near);
             // The rule of D-585. Up to 97 renders a note, so not for a reading that has failed already.
-            if (near) CHECK(r[kDistance] <= worstOnTheWay(e.effective, note, kDistance, r[kDistance]));
+            if (!near) continue;
+            const double onTheWay = worstOnTheWay(e.effective, note, kDistance, r[kDistance]);
+            const auto pin = std::find_if(kPinnedOnTheWay.begin(), kPinnedOnTheWay.end(), [&](const PinnedOnTheWay& q) { return e.name == q.name && note == q.note; });
+            if (pin == kPinnedOnTheWay.end()) {
+                CHECK(r[kDistance] <= onTheWay);
+                continue;
+            }
+            ++pinned;
+            CHECK(r[kDistance] <= kReadingMargin * pin->distance);
+            CHECK(r[kDistance] > onTheWay); // back inside the rule: take the entry out
         }
     }
     CHECK(found == 1);
+    CHECK(pinned == std::count_if(kPinnedOnTheWay.begin(), kPinnedOnTheWay.end(), [&](const PinnedOnTheWay& q) { return preset == q.name; }));
     CHECK(over48 == static_cast<std::size_t>(std::count_if(kOverAt48.begin(), kOverAt48.end(), [&](const OverAt48& o) { return preset == o.name; })));
 }
 
@@ -1834,6 +1853,11 @@ TEST_CASE("every row of the exception tables of the bundled presets is read", "[
         CHECK(std::count_if(bundledMacroDcCaps().begin(), bundledMacroDcCaps().end(), [&](const BundledMacroDc& o) { return o.name == r.name; }) == 1);
     }
     CHECK(bundledDcExceptions().size() <= 4 * names.size()); // a preset and a rate once each
+    for (const PinnedOnTheWay& q : kPinnedOnTheWay) {
+        INFO(q.name << ", note " << q.note << ", on the way");
+        CHECK(known(std::string(q.name)));
+        CHECK((q.note >= 24 && q.note <= 47));
+    }
 }
 
 TEST_CASE("split cases: km_level_lanes_tests covers every preset once", "[parts]") {

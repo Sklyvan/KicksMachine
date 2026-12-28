@@ -24,6 +24,7 @@ variations and a render-against-target test.
 | `uptempo_01.json` | Uptempo, 200 BPM | D2 to A#2 (tail sounds an octave lower) | sine sub, sine punch and triangle tail layers; maximum bass boost at the kick frequency into a hard clipper; mid bell after it; bus clip last |
 | `uptempo_02.json` to `uptempo_06.json` | Uptempo, 200 BPM | F1 (accepted there), ranges below | the construction of Zaag 02 and 03 around the accepted kicks: keyed saw through two hard clippers in a row, a second saw an octave up, sine sub, square punch; three level lanes; `uptempo_05` is mono, the others have width |
 | `uptempo_07.json`, `uptempo_08.json` | Uptempo, 160 BPM | E1 (accepted there), ranges below | the same construction with more level into the bus clipper |
+| `uptempo_09.json` to `uptempo_11.json` | Uptempo, 180 BPM | F#1 (accepted there), ranges below | the same construction, one beat long, all three with width |
 
 Authoring rules (plan section 4, D-412, D-414, D-415): no automation lanes; no pass-through or
 unwired block (vocoder, formant, multiband, transient, gated or distorted reverb, shaper bias and
@@ -106,12 +107,12 @@ same tests as the other presets.
 
 The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
 
-## Uptempo 02 to 08: where to play them (D-658 to D-661)
+## Uptempo 02 to 11: where to play them (D-658 to D-666)
 
 Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer,
-drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in all seven, and the phaser of 03
+drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in 02 to 08, and the phaser of 03
 (mix 0.001) and the flanger of 07 (0.004) do next to nothing. Their live DC is far over the limit for a shipped kick. Joan
-heard them and accepted that (D-661).
+heard 02 to 08 and accepted that (D-661). For 09 to 11 Joan accepted the sound, and the lead session decided the figures (D-666).
 
 While a kick plays live, a part of it sits off zero. Once its stored render is ready it does not, and an export uses stored
 renders. The offset itself can not be heard, but it takes headroom and can click where a kick is cut or a limiter follows.
@@ -126,12 +127,17 @@ Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
 | `uptempo_06` | F1 | 1.4, E1 | C1 to B2 | C1 to B2 |
 | `uptempo_07` | E1 | 10.3, F#2 | G1, G#1, C#2, E2, G#2, A2, B2 | C1 to B2 |
 | `uptempo_08` | E1 | 20.4, E2 | D#1, F1 to G1, B1 to C#2, G#2 | C1 to B2 |
+| `uptempo_09` | F#1 | 13.7, G#2 | C1 to D1, G1, A#1, B1, F2 | C1 to B2 |
+| `uptempo_10` | F#1 | 8.8, D2 | C1, D#1, E1, G1, A#1 to C#2, D#2, E2, A2, B2 | C1 to B2 |
+| `uptempo_11` | F#1 | 12.7, B2 | C#1, D1, E1, A1, F#2 | C1 to B2 |
 
 - **`uptempo_08`: play it from C1 to C#2.** There it stays at or under 5.6 percent. From D2 to G2 it reads 9 to 20 percent, so
   live and stored differ most there; A#2 reads 11.
 - **`uptempo_07`: no range is clean.** It reads 4 to 8 percent from C1 to F#1 and most at D#2 (8.3) and F#2 (10.3). Leave those two out.
+- **`uptempo_09` to `11`: lower is cleaner.** 09 stays at or under 4.9 percent up to C2 and reads 11.7 to 13.7 from G2 to A2. 10 stays at or under 3.6 up to C#2.
+  11 stays at or under 4.9 up to B1 and climbs from G2 on. The tail of 10 reads 9 to 13 cents sharp, that of 11 up to 13 cents flat on A1; their sub is on the note.
 - **For the final sound listen to the stored kick:** let it play once after a change, or export.
-- **Knobs raise it.** Worst found by a search with several knobs moved: 02 4.3, 03 2.5, 04 3.4, 05 2.4, 06 2.4, 07 13.7, 08 22.0 percent (D-663).
+- **Knobs raise it.** Worst found by a search with several knobs moved: 02 4.3, 03 2.5, 04 3.4, 05 2.4, 06 2.4, 07 13.7, 08 22.0 percent (D-663), 09 14.9, 10 12.8, 11 15.6 (D-666).
 
 **Aliasing and live cost** (D-664), since every run of shapers is band-limited (P3-DSP-026B). Aliasing in dBFS of the kick held
 on its note, median and worst note. The stored figures are at the floor of that measure. Live cost is the p99 of a sounding
@@ -152,7 +158,7 @@ block against `zaag_01` in the same runs:
 All seven are over the budget of BRIEF 9b while they play live, by about as much as Zaag 02 and 03.
 
 ## Stereo width (D-606 to D-610)
-`uptempo_02`, `03`, `04`, `06`, `07` and `08` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
+`uptempo_02`, `03`, `04` and `06` to `11` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left
 plus right is still the mono kick.
 
 | Parameter | Does |
@@ -196,6 +202,9 @@ notes 24 to 47:
 | `uptempo_06` | -60 | under -90 | -38 | -55 | -28 | -36 |
 | `uptempo_07` | -54 | under -90 | -34 | -57 | -26 | -34 |
 | `uptempo_08` | -54 | under -90 | -32 | -58 | -26 | -31 |
+| `uptempo_09` | -57 | under -90 | -37 | -54 | -31 | -38 |
+| `uptempo_10` | -53 | under -90 | -31 | -68 | -23 | -28 |
+| `uptempo_11` | -58 | under -90 | -39 | -77 | -30 | -36 |
 
 Note 33 alone is often much better: these are single notes. What mostly helps is `master.gain`: 6 dB less brings a wide
 kick to -49 dB or better and a narrow one under -90 dB. **At width 2 with
