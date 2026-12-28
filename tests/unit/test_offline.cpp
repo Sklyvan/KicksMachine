@@ -234,7 +234,7 @@ TEST_CASE("offline: the first note is the reference render", "[p4-cch-009][engin
             CHECK(firstDifference(live->play(static_cast<std::int64_t>(total), {noteOn(0, note)}), want) >= 0);
         }
     }
-    CHECK(catalogue().entries().size() == 16);
+    CHECK(catalogue().entries().size() == 19);
 }
 
 // ---- Row 2 ----

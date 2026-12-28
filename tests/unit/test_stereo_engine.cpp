@@ -594,7 +594,7 @@ TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][widt
         REQUIRE(loadPreset(file, is).ok);
         CHECK(was.values == is.values);
         CHECK(stereoSettings(was.values).width == width); // 1, mono, for all but the wide ones
-        CHECK((width > 1.0f) == (b.id.starts_with("uptempo_0") && b.id != "uptempo_01" && b.id != "uptempo_05"));
+        CHECK((width > 1.0f) == (b.id.starts_with("uptempo_") && b.id != "uptempo_01" && b.id != "uptempo_05"));
     }
 }
 

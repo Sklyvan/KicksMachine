@@ -1688,6 +1688,7 @@ int runCache() {
     // The state changes while the render of the state before it is on its way. Every note, stored or live,
     // is the kick of the state it was played in; the late renders are found when their state comes back.
     int changes = 0, changedHits = 0, changedMisses = 0;
+    int returnHits = 0, returnMisses = 0;
     {
         const auto processor = std::make_unique<KicksMachineProcessor>();
         processor->setPlayHead(&head);
@@ -1702,6 +1703,17 @@ int runCache() {
             ++(checkNote(*processor, *current) ? changedHits : changedMisses);
             askForRender(*processor, 40 + changes); // a job of this state is pending when the next one is set
             std::this_thread::sleep_for(std::chrono::milliseconds(random.nextInt(30)));
+        }
+        // The changes above land on a sound that is still stored by chance only, and the more presets there are the less
+        // often. So go back to a stored sound on purpose, with a render of another one asked for in between.
+        for (std::size_t i = 0; i + 1 < expected.size(); i += 4) {
+            setSound(*processor, expected[i].sound);
+            if (cachedKick(*processor, expected[i].samples()) != expected[i].stored)
+                throw std::runtime_error("a stored kick is not the one of its state: " + expected[i].sound.preset);
+            setSound(*processor, expected[i + 1].sound);
+            askForRender(*processor, 40);
+            setSound(*processor, expected[i].sound);
+            ++(checkNote(*processor, expected[i]) ? returnHits : returnMisses);
         }
         for (const Expected& e : expected) {
             setSound(*processor, e.sound);
@@ -1750,7 +1762,9 @@ int runCache() {
                      {{"mode", "cache"},
                       {"presets", list},
                       {"changesDuringRender", changes},
-                      {"hitsAfterChange", changedHits},
+                      {"hitsAfterChange", changedHits + returnHits},
+                      {"returns", returnHits + returnMisses},
+                      {"hitsAfterReturn", returnHits},
                       {"missesAfterChange", changedMisses},
                       {"lifecycleRounds", rounds},
                       {"audioAllocations", static_cast<int>(km::test::audioThreadAllocations() - allocationsBefore)}}))
