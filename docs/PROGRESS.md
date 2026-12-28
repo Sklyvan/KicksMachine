@@ -2,7 +2,7 @@
 
 ## Now
 - **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed once and evaluated on Linux before the engine change; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
-  - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). Needs the band-limit before every run (P3-DSP-026B) on main first.
+  - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). The yes covers the seven final caps by number.
   - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.

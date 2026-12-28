@@ -3427,7 +3427,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Why:** the buffers of D-651 took one engine at 192 kHz to 59.522 MB, over the 59.5 MB of the test "memory at the highest rate". Main stood at 59.496. The limit stays.
 - **Decision:** a note's key is built in the write slot of the job queue (`InstanceRenders::nextKey()`). Offline the miss stays in that slot, for nothing is posted then. Of the newest job only the key's 64-bit hash is kept: two keys with one hash would put off one request to the next note, never play a wrong kick. The buffers of D-651 hold floats, and all players share the buffers of the moving gain.
 - **Measured (Linux):** 59.488 MB. A miss copies 8 KB less.
-- **There is no room left:** 12 KB under the limit. Whoever adds memory to `KickEngine`, `KickVoice` or anything they hold has to save as much elsewhere first. At 192 kHz a buffer of 1.3 ms per player is 3 KB. Run the case without `-s`: Catch's own output counts as heap then.
+- **Room:** 12 KB under the limit then, 2.98 MB since D-656. Run the case without `-s`: Catch's own output counts as heap then.
 
 ## D-653 The `prepare()` case of the pre-warm stays as it is (P4-CCH-010)
 - **What was tried:** a new form of "pre-warm does not block prepareToPlay" that repeats a slow call before it fails. Not merged.
@@ -3721,7 +3721,7 @@ Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono 
 - Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.
 
 ## D-661 Uptempo 02 to 08: exceptions Joan accepted
-On 27 December 2026 Joan heard original and new of each kick in final quality, with every run of shapers band-limited (P3-DSP-026B) and the width of the plugin, and said to ship them with the cleaner sound. The exceptions below were named to Joan before that, with the figures of the engine before. The lead session took the yes to cover them "at about the size" named, asked Joan again where a new kind came up (the stored peak of 03, answered with a yes), and in the same message passed on the new caps, live cost and live against stored. Joan did not object to those. All readings are new ones at DSP version 10. No rule, cap or entry of another preset is changed.
+On 27 December 2026 Joan heard original and new of each kick in final quality, with every run of shapers band-limited (P3-DSP-026B) and the width of the plugin, and said to ship them with the cleaner sound. The exceptions below were named to Joan before that, with the figures of the engine before. The lead session took the yes to cover them "at about the size" named, asked Joan again where a new kind came up (the stored peak of 03, answered with a yes), and in the same message passed on the new caps, live cost and live against stored. Joan did not object to those. Shown a table with the name of each kick, the cap named first and the final cap (D-663), Joan then gave a plain yes the same day: "Yes, ship the seven Uptempo kicks with those limits". All readings are new ones at DSP version 10. No rule, cap or entry of another preset is changed.
 - **Live DC** (P4-ENG-001, 0.1 percent of the peak). Worst note as saved at 48 kHz, percent: 02 2.7, 03 1.2, 04 1.0, 05 1.9, 06 1.4, 07 10.3, 08 20.4; at the other rates up to 11.0 for 07 and 21.0 for 08. The band-limit raised 07 and 08, from 9.5 and 18.1. The stored render has no offset. `tests/BundledDcExceptions.h` lists each note and rate, 5 percent above its reading.
 - **It can not be lowered without a change to the sound.** 26 minutes of search per kick on the engine before, over start phases, levels, attacks, tuning, lane values and the bus clipper drive, with a loss of at most 0.48 against the draft: 08 only came to 17.8 percent. Nothing was adopted.
 - **Live DC under the macros:** caps in D-663.
@@ -3755,7 +3755,7 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 | 07 | 12.68 | 13.31 | 13.68 | **13.69** | 42 | 13.7 | 14.3 |
 | 08 | 21.73 | 21.41 | 21.91 | **21.97** | 40 | 22.1 | 22.1 |
 
-- **Caps:** the ones named to Joan came from the engine before, worst found plus 14 percent. The new worst is up to 5 percent over them on 02, 04 and 05 and just under on 07. The cap is now at most 5 percent over the worst found, and never over the 22.1 percent named for 08.
+- **Caps:** the ones named to Joan came from the engine before, worst found plus 14 percent. The new worst is up to 5 percent over them on 02, 04 and 05 and just under on 07. The cap is now at most 5 percent over the worst found, and never over the 22.1 percent named for 08. Joan said yes to exactly these seven caps on 27 December 2026 (D-661).
 - **08 has only 0.6 percent of room,** because its cap stays at what was named. Another compiler could read over it. Then Joan is asked; the cap is not raised for it.
 - **Not a proof.** Two searches of the same kick on the engine before differed by 2 percent.
 - **Slow cases:** every kick at 48 and 96 kHz, and 03 and 05 at 44.1, 04, 06 and 07 at 88.2 kHz, 19 cases. The highest rate of each kick is among them, or reads the same within 0.01 percent. 44.1 kHz for the other five and 88.2 for 02, 03, 05 and 08 are covered by this search only, not by a test.
@@ -3770,6 +3770,15 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **The evaluator** passed the changed cases on Linux, without a flip. After it: the attack of 04 was held to the whole range until Joan had decided (it had been let off already), the slow cases at the rate that reads highest are asked for by name, and the exception tables have checks for a row that matches no preset and for a cap far above the readings.
 - **Second review, of the exceptions on the new engine,** one round: the readings are right and no other preset is looser. Changed after it: how Joan's yes is recorded, the caps of 03 and 07 (now within 5 percent of the worst found), a note inside the limit that was listed, and the attack of 04, which is held to its three readings.
 - **The live rows also excuse Eco and LiveHq** at notes 29 and 36, where the strict case of P4-ENG-001 plays all three.
+
+## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
+
+- **Why:** "memory at the highest rate" failed in the Linux Debug job on main b219634e and on the branch of #122, with 59,500,640 of 59,500,000 bytes. The same tree had passed as 3047b72. The limit stays.
+- **Cause of the size:** `ZeroPhaseSubsonic::reserve()` grew its buffer with `resize()` alone, and `std::vector` then takes up to twice the old size: 7.07 MB for the longest cached kick at 192 kHz, where 4.10 are needed. The renderer's scratch could do the same, depending on the order of the kick lengths.
+- **Decision:** both reserve the exact size first. It happens where a render is made, so never in real time (an offline bounce makes its renders on the host's thread, D-596), and changes no sample. A longer kick than any before now always allocates; that is one copy per new longest kick.
+- **Measured (Linux VM):** 56.519 MB with clang and gcc, Debug and Release alike, before 59.488. In the worst order of lengths a renderer held 23.8 MB, now what the longest kick alone takes.
+- **Why the figure differs between machines:** the case reads the C library's heap figures (`mallinfo2`), and those contain its own reserve of freed blocks. With one and the same program, `glibc.malloc.tcache_count=0` moves them by 5 to 13 KB. CI has Ubuntu 26.04, the VM 24.04. That this made the difference on CI was not tested there. Debug or Release, the compiler, the allocation guard and a long environment changed nothing.
+- **Not the engine's own:** the case also counts about 0.5 MB of sinc tables (`SincKernel::live()`, `reference()`), which all engines of a process share. Left as it is.
 
 ## D-670 Every run of shapers is band-limited, KM_DSP_VERSION 9 to 10 (P3-DSP-026B)
 - **Decision:** the filter of D-355 runs before every run of shapers in a chain, not only the first. A run leaves content between 20 and 24 kHz; behind an effect or a gain-only group the next run mixed it down into the audible band.
