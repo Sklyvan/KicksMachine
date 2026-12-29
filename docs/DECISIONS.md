@@ -3902,5 +3902,5 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **The limit does not move.** A preset with a reverb that reads over it needs an exception from Joan, with its numbers, as the Uptempo kicks did (D-661).
 - **The DC of the clipper** stays open under P4-ENG-001. Size, cause and why the stored render is clean: `docs/drafts/P4-ENG-001_live_dc_study.md`.
 
-## D-680 Character may do nothing in the shapers that do not read it (lead session, P4-ENG-003)
+## D-695 Character may do nothing in the shapers that do not read it (lead session, P4-ENG-003)
 - Seven shaper types ignore Character. That is fine, if the window hides the knob there. It is in the editor's row in `docs/PLAN_USABLE_PLUGIN.md`.
