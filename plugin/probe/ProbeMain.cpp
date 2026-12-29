@@ -1688,32 +1688,24 @@ int runCache() {
     // The state changes while the render of the state before it is on its way. Every note, stored or live,
     // is the kick of the state it was played in; the late renders are found when their state comes back.
     int changes = 0, changedHits = 0, changedMisses = 0;
-    int returnHits = 0, returnMisses = 0;
     {
         const auto processor = std::make_unique<KicksMachineProcessor>();
         processor->setPlayHead(&head);
         prepare(*processor);
-        const Expected* current = nullptr;
+        const Expected *current = nullptr, *before = nullptr;
         for (; changes < 80; ++changes) {
-            const Expected* next = current;
+            // Every third change goes back to the sound before the last one, whose render was on its way when it was left. A free
+            // choice comes back that soon only by chance, and with a longer list of presets not once in 80 changes.
+            const Expected* next = changes % 3 == 2 ? before : current;
             while (next == current) next = &expected[static_cast<std::size_t>(random.nextInt(static_cast<int>(expected.size())))];
+            before = current;
             current = next;
             if (random.nextBool()) setSound(*processor, current->sound);
             else restore(*processor, current->state);
             ++(checkNote(*processor, *current) ? changedHits : changedMisses);
             askForRender(*processor, 40 + changes); // a job of this state is pending when the next one is set
-            std::this_thread::sleep_for(std::chrono::milliseconds(random.nextInt(30)));
-        }
-        // The changes above land on a sound that is still stored by chance only, and the more presets there are the less
-        // often. So go back to a stored sound on purpose, with a render of another one asked for in between.
-        for (std::size_t i = 0; i + 1 < expected.size(); i += 4) {
-            setSound(*processor, expected[i].sound);
-            if (cachedKick(*processor, expected[i].samples()) != expected[i].stored)
-                throw std::runtime_error("a stored kick is not the one of its state: " + expected[i].sound.preset);
-            setSound(*processor, expected[i + 1].sound);
-            askForRender(*processor, 40);
-            setSound(*processor, expected[i].sound);
-            ++(checkNote(*processor, expected[i]) ? returnHits : returnMisses);
+            // Before a way back the render of the sound left behind gets time to end.
+            std::this_thread::sleep_for(std::chrono::milliseconds(random.nextInt(30) + (changes % 3 == 1 ? 150 : 0)));
         }
         for (const Expected& e : expected) {
             setSound(*processor, e.sound);
@@ -1762,9 +1754,7 @@ int runCache() {
                      {{"mode", "cache"},
                       {"presets", list},
                       {"changesDuringRender", changes},
-                      {"hitsAfterChange", changedHits + returnHits},
-                      {"returns", returnHits + returnMisses},
-                      {"hitsAfterReturn", returnHits},
+                      {"hitsAfterChange", changedHits},
                       {"missesAfterChange", changedMisses},
                       {"lifecycleRounds", rounds},
                       {"audioAllocations", static_cast<int>(km::test::audioThreadAllocations() - allocationsBefore)}}))

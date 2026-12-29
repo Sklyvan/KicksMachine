@@ -1,4 +1,4 @@
-# Contract: seven bundled Uptempo presets (exceptions accepted, D-661)
+# Contract: ten bundled Uptempo presets (exceptions: 02 to 08 accepted by Joan, D-661; 09 to 11 decided by the lead session, D-666)
 
 Joan accepted seven Uptempo kicks by ear on 26 December 2026 ("awesome and perfectly usable"). They heard the live render at the home note with the accepted side below. The decision ids are D-658 to D-669. Three more kicks, 09 to 11, have their own section at the end.
 

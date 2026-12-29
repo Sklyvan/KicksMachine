@@ -110,8 +110,8 @@ The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
 ## Uptempo 02 to 11: where to play them (D-658 to D-666)
 
 Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer,
-drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in 02 to 08, and the phaser of 03
-(mix 0.001) and the flanger of 07 (0.004) do next to nothing. Their live DC is far over the limit for a shipped kick. Joan
+drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in all ten, and the phaser of 03
+(mix 0.001) and the flangers of 07 (0.004) and 09 (0.005) do next to nothing. Their live DC is far over the limit for a shipped kick. Joan
 heard 02 to 08 and accepted that (D-661). For 09 to 11 Joan accepted the sound, and the lead session decided the figures (D-666).
 
 While a kick plays live, a part of it sits off zero. Once its stored render is ready it does not, and an export uses stored
@@ -159,11 +159,11 @@ block against `zaag_01` in the same runs:
 | `zaag_03`, same runs | -69, -65 (E2) | -57, -52 (D#2) | 1.83 |
 
 The cost of 09 to 11 is from later runs on the same kind of machine, with nothing else running; there `zaag_02` read 1.83 and `uptempo_05` 2.02.
-The flanger of `uptempo_10` is an echo of about 14 periods. On a held tone the echoes take over a second to settle, and the measure takes that for
-aliasing: -36 dB live on D1, falling to -57 later in the same tone. On D1 the kick itself is over before the echo comes. So its row is
-without the flanger.
+The flanger of `uptempo_10` is an echo of about 14 periods. On a held tone the echoes take over a second to settle, and the measure takes that
+for aliasing (-36 dB live on D1). So its row is without the flanger. With the flanger on, read once the echoes have settled (2.0 to 3.8 s),
+it is as clean as `uptempo_09` read the same way: worst note -75 dB live and -54 dB reference, against -75 and -51.
 
-All seven are over the budget of BRIEF 9b while they play live, by about as much as Zaag 02 and 03.
+All ten are over the budget of BRIEF 9b while they play live, by about as much as Zaag 02 and 03.
 
 ## Stereo width (D-606 to D-610)
 `uptempo_02`, `03`, `04` and `06` to `11` are wide. All others are mono: `widener.enabled` is off. With it on, a side signal is added after the render, and left

@@ -1,9 +1,10 @@
 #pragma once
-// Live DC of the bundled Uptempo presets over the rule for a shipped kick (P4-ENG-001, 1e-3 x max(1, peak)), D-661.
+// Live DC of the bundled Uptempo presets over the rule for a shipped kick (P4-ENG-001, 1e-3 x max(1, peak)), D-661 and D-666.
 //
-// Joan accepted these kicks with their live DC on 2026-12-27, after hearing them. The stored render has none of it. Nothing
-// here changes the rule, a cap or an entry for any other preset. Readings of 2026-12-27 at DSP version 10, every run of
-// shapers band-limited (P3-DSP-026B), one row per preset and rate.
+// 02 to 08: Joan accepted these kicks with their live DC on 2026-12-27, after hearing them. 09 to 11: Joan accepted the sound and
+// the width; the live DC is a decision of the lead session of 2026-12-28 under Joan's delegation (D-666), not Joan's yes to it.
+// The stored render has none of it. Nothing here changes the rule, a cap or an entry for any other preset. Readings of
+// 2026-12-27 at DSP version 10, every run of shapers band-limited (P3-DSP-026B), one row per preset and rate.
 
 #include "PresetCorpus.h"
 #include "RenderInvariants.h"
@@ -116,7 +117,7 @@ struct BundledMacroDc {
 };
 
 inline const std::vector<BundledMacroDc>& bundledMacroDcCaps() {
-    // The highest reading of a search (D-663) plus 5 percent at most, and none over 22.1 percent of the peak.
+    // The highest reading of a search (D-663, D-666) plus 5 percent at most, and none over 22.1 percent of the peak.
     static const std::vector<BundledMacroDc> rows{
         {"uptempo_02", 45.0}, {"uptempo_03", 26.5},  {"uptempo_04", 35.0}, {"uptempo_05", 25.0},
         {"uptempo_06", 25.0}, {"uptempo_07", 143.0}, {"uptempo_08", 221.0},
