@@ -11,14 +11,15 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 
 | Points in every block | Values move | Values stand |
 |---|---|---|
-| none | | 4.3 us (0.16 %) |
-| `master.gain` | 15.9 us (0.6 %) | 11.7 us (0.44 %) |
-| `widener.width` | 21.0 us (0.8 %) | 11.8 us (0.44 %) |
-| all five that reach a sounding kick | 62.6 us (2.3 %) | 46.9 us (1.8 %) |
-| all 209, four points each | no stored kick fits | 55.9 us (2.1 %) |
+| none | | 4.1 us (0.16 %) |
+| `master.gain` | 14.7 us (0.6 %) | 4.3 us (0.16 %) |
+| `widener.width` | 19 us (0.7 %) | 4.3 us (0.16 %) |
+| all five that reach a sounding kick | 57 us (2.2 %) | 4.7 us (0.18 %) |
+| all 209, four points each | no stored kick fits | 21 us (0.8 %) |
 
-- So points that only repeat a value cost nearly as much: every sample is worked out before it is seen that nothing changed. A block without points costs nothing extra.
-- **Would close part of it:** look through a queue once and leave it out when all its points equal the value before the block. Not built. Not known: which hosts send such points. The moving case needs a cheaper way to work out a value, or a budget row of its own.
+- Points that only repeat a value are left out since D-655; before, the five cost 44 to 50 us standing and all 209 about 55. Best of two to four runs; the VM is at times 1.6 times slower for all rows alike.
+- **Would close the rest:** a cheaper way to work out a moving value, or a budget row of its own. The 209 standing ones cost their reading, 836 points.
+- **What D-655 costs** (reviewer, `clear()`, 209 `addQueue()` and `setLast()` alone, before 4 us): 209 queues that move at the first point 21 us, 209 that repeat a value on all 128 samples 81 to 142 us. With five moving queues under 0.5 us.
 - Not measured on the reference machine.
 
 ## OPEN P5-PAR-002 a note beside a preset load can depend on the block size
@@ -147,6 +148,11 @@ The limiter's latency is 73 samples at 44.1 kHz, 75 at 48 kHz and 125 at 192 kHz
 - **Why the gentle pair is the worse one (review):** the walk says 0 dB reaches the second run, so a clip at +0 dB counts as one that never clips and gets no higher tier. The peaks that arrive are 1.6 times higher: 1.57 to 1.62 behind the decimator already, 1.60 to 1.66 with the filter; in Reference 1.27 becomes 1.63 to 1.69. Choosing the tier of a later run by that level would close it. Not done.
 - **Goes over a limit for it, accepted by Joan (D-670): live DC.** At 48 kHz every note of both kicks was inside; now `zaag_02` is over on notes 34, 37, 44 and 45, up to 1.50 times the limit (0.15 percent of the peak), and `zaag_03` on note 28, 1.08 times. Over all rates the worst goes from 2.63 to 2.77 times. Live only. Listed by note in `test_level_lanes.cpp` (`kOverAt48`, `kOverAtRate`).
 - **New readings:** live against stored of `zaag_03` 3.4 to 4.2 dB on average, `zaag_02` unchanged at 4.7. Bass in the side with a wide setting and 6 dB less gain: `zaag_02` -57.2 dB of the mid instead of about -64 (note 33) and -51.2 at worst, `zaag_03` -68.4 (note 33). Those caps are pins of readings (D-607).
+- **OPEN, so `passes` stays false (evaluator on main 1f09fad2, 28 December 2026; the lead session keeps the acceptance sentence as it is):**
+  1. **"Through a two-shaper group" is not met by two shapers.** In one run the rule refuses the second clipper of the acceptance pair, and what is swept is one hard clip +12 dB, byte for byte. The test now says so and checks the refusal. Two shapers that both sound are swept too: hard clip +6 dB into tanh +6 dB (-73.7 live, -81.5 Reference) and tanh into tanh, both +6 dB (-82.0 / -104.3).
+  2. **Kept pairs over the limits from 1 to 20 kHz:** of the 59 above, Eco 5, Live 2, LiveHq 2, Reference 9. Cause, measured: harmonics that fold at the oversampled rate, as in P3-DSP-026D. The worst pair falls from -53.6 to -71.5 live and from -67.8 to -91.1 Reference at 16x, and does not move when 20 to 28 kHz is taken out between the two shapers. Three of the five in Eco are only its 2x tier.
+  3. **A clipper into a hard clip at +0 dB in two runs** (figures above). Cause, measured: the tier of the second run. -42.6 / -58.6 / -76.6 at 2x / 4x / 8x, the same with everything above 20 kHz taken out before it.
+  - **Next step:** together with P3-DSP-026D: a higher factor for such pairs, and the tier of a later run chosen by the level that arrives. Cost and sound to be measured first.
 - **Redesign options (later, none decided):** one final decimation per voice chain (groups hand over at the high rate); a stage-1 stopband that starts at Nyquist (24 kHz) for groups that feed another nonlinear group; a band-limiter between stages.
 
 ## NOTE P3-DSP-026C (44.1 kHz: the unprotected band moves into the sweep)
@@ -303,7 +309,7 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **Sample rate (D-495):** `KickEngine::prepare()` uses `quantiseSampleRate(rate)` for everything (D-535), test "a render at a fractional rate is the render its key names".
 
 ## NOTE P6 (graph parameters that do not reach the sound yet: do not fit them)
-- Shaper `shape` (Character) on every type but the diode, the inflator and the wavefolder (D-645), the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. The fitter must hold these at their defaults until their mapping lands.
+- Shaper `shape` (Character) on every type but the diode, the inflator and the wavefolder (D-645), the drawn curves of the groups, phaser `spread`, reverb `size` and `mod` (both reverbs) are keyed and saved but not rendered by the layer graph (D-253 item 5). Vocoder, formant, multiband and transient pass through (reserved, `kIssueReservedBlock`). Notch and band-pass bells sound since D-644. Reverb `damping` had no effect either until D-674, and was missing here. The fitter must hold these at their defaults until their mapping lands.
 
 
 ## RESOLVED P1-ENG-008 (DC after 100 ms: the bus clipper makes DC again, and no causal filter after it removes it without reshaping the kick)
@@ -665,3 +671,11 @@ Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps t
 - **Accepted for slice 1,** because no bundled preset uses Bias or a Character other than 0.5, the cause is on main already, and a rule for one knob at a time is the wrong place to fix it. `tests/unit/test_bias_gap.cpp` holds the worst and the first points per shape and layer level with 0.05 dB of margin. It also fails when a bundled preset breaks a limit with a Bias or a Character, as saved or through its macros: each alone at five positions, all at 0 and at 1, and the ones that move a Bias or a Character combined at 0, 0.5 and 1. The limits stay.
 - **What that test does not say:** it judges only presets that use a Bias or a Character, and today none does. The bundled presets are not all inside the limits: on the same tones, at the level of the layer and with effects dry, `zaag_02` reads -11.3 / -12.2 and `zaag_03` -16.9 / -22.8 on the tail, from two hard clips split by a ring modulator (NOTE P3-DSP-026B). The other six are inside both limits.
 - **Close when:** the follow-up in `docs/contracts/P4-ENG-003.md` ("Proposed follow-up") is done. P4-ENG-003 is not passed while this is open.
+
+## OPEN Twenty idle instances are at the limit on Windows (P4-CCH-008, row 12)
+- **Readings of `pool_idle_added`, limit 0.05 percent:** 0.0752 on 1f09fad, red after five attempts (job 162076657703). 0.0312 on f802eb0, green, but on the third of five attempts (job 162128253577). In both runs twenty instances cost 2 to 6 us more per wake than one, in every pair.
+- **So the case can turn red again** without a change to the code. That is a reading of the pool and not of the runner alone: the limit stays.
+- **macOS, red on main 6bc1acc (job 162153224545), not by its CPU limit:** 0.0241 percent at the fourth of five attempts. What failed is that one instance and twenty must be polled equally often, within 10 percent: 149 and 173 passes, 14 percent apart. The two are counted one after the other, in windows of about two seconds.
+- **More instances do not wake it more often:** an earlier macOS run read it the other way round, 171 with one and 160 with twenty. A thread that only sleeps, without a pool, wakes 72 to 75 times a second there instead of 100. So the 10 ms wait itself comes back late, by a varying amount.
+- **Not known:** what makes it late. Grouped timers or a busy runner are guesses. The case tries again when the sleeper woke at another rate than the twenty, but never looks whether the one did. To be measured: pool and sleeper side by side in the same window. If their rates move together, it is the machine. The 10 percent stay as they are until then.
+- **Next:** Amendment 6 of the contract, an idle poll that visits nobody. Until it is in, P4-CCH-008 stays open, and P4-CCH-010 with it.

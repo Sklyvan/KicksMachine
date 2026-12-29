@@ -308,6 +308,54 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  kicklab-slow-grids:
+    # The full probe grids (KICKLAB_RUN_SLOW) take too long for pull requests (D-657).
+    name: kicklab slow grids
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Both files one after the other took about 24 minutes on a busy VM.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - name: Install
+        run: |
+          python -m pip install -r tools/requirements.txt
+          python -m pip install -e tools
+      - name: pytest (full grids)
+        env:
+          KICKLAB_RUN_SLOW: "1"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: >
+          python -m pytest -q -n auto --dist worksteal --durations=25 --junitxml=slow-grids.xml
+          tools/kicklab/tests/test_acc_boundary_grid.py
+          tools/kicklab/tests/test_acc_tok_gate.py
+      - name: Require every case of both grids to have passed
+        shell: python
+        run: |
+          import sys
+          import xml.etree.ElementTree as ET
+
+          # Fewest passes per file: a skipped or uncollected grid must not look green.
+          least = {"test_acc_boundary_grid": 14714, "test_acc_tok_gate": 5059}
+          cases = list(ET.parse("slow-grids.xml").iter("testcase"))
+          bad = False
+          for name, floor in least.items():
+              mine = [c for c in cases if name in c.get("classname", "").split(".")]
+              not_passed = sum(any(c.find(k) is not None for k in ("skipped", "failure", "error")) for c in mine)
+              passed = len(mine) - not_passed
+              print(f"{name}: {passed} passed, {not_passed} not passed, at least {floor} expected")
+              if not_passed or passed < floor:
+                  print(f"::error::{name} did not run in full")
+                  bad = True
+          sys.exit(1 if bad else 0)
+
   ci-result:
     name: ci result
     needs: [changes, dsp-version, build]

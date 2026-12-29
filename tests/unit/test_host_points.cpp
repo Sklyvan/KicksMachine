@@ -21,6 +21,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -192,6 +193,60 @@ TEST_CASE("host points: what a bad host sends stays in range", "[p5-par-002][hos
     points->setLast(last.data());
     CHECK(points->at(127)[slot] == last[slot]);
     CHECK(liar.calls == 2);
+}
+
+TEST_CASE("host points: points that only repeat the value are left out", "[p5-par-002][hostpoints][standing]") {
+    const auto points = std::make_unique<HostPoints>();
+    const auto list = hostParams();
+    struct Counted {
+        Points points;
+        int reads = 0;
+        static bool read(void* host, int index, int& sample, double& value) KM_REALTIME {
+            auto& self = *static_cast<Counted*>(host);
+            ++self.reads;
+            if (index >= static_cast<int>(self.points.size())) return false;
+            std::tie(sample, value) = self.points[static_cast<std::size_t>(index)];
+            return true;
+        }
+    };
+    HostCurve curve;
+    for (std::size_t slot = 0; slot < list.size(); ++slot)
+        for (const double sent : {0.0, 0.123456789, 0.5, 0.777, 1.0}) {
+            INFO(list[slot].id << " at " << sent);
+            // As in the plugin: the value before is what JUCE makes of the plain value, not what the host sent.
+            const float plain = hostFromNormalised(list[slot], static_cast<float>(sent));
+            const float before = hostToNormalised(list[slot], plain);
+            auto last = defaults();
+            last[slot] = plain;
+            Counted same{{{0, sent}, {40, sent}, {41, before}, {127, sent}}};
+            points->clear();
+            points->addQueue(slot, before, {&same, 4, Counted::read});
+            points->setLast(last.data());
+            REQUIRE_FALSE(points->sent());
+            REQUIRE_FALSE(points->curveOf(slot, curve));
+            REQUIRE(same.reads == 4);
+            for (const std::size_t s : {0u, 40u, 126u}) REQUIRE(points->at(s)[slot] == plain);
+            // Any other value at any place keeps it: a dip that comes back too.
+            const double other = sent < 0.5 ? 1.0 : 0.0;
+            for (std::size_t k = 0; k < 4; ++k) {
+                Counted moves{same.points};
+                moves.points[k].second = other;
+                points->clear();
+                points->addQueue(slot, before, {&moves, 4, Counted::read});
+                REQUIRE(points->sent());
+                REQUIRE(points->curveOf(slot, curve));
+            }
+        }
+    // Two queues for one parameter: the later one counts, also when it only repeats the value.
+    const auto slot = hostSlot("tail.level");
+    Points away{{5, 1.0}, {100, 1.0}}, stays{{5, 0.5}, {100, 0.5}};
+    auto last = defaults();
+    last[slot] = hostFromNormalised(list[slot], 0.5f);
+    points->clear();
+    points->addQueue(slot, 0.5f, queueOf(away));
+    points->addQueue(slot, 0.5f, queueOf(stays));
+    points->setLast(last.data());
+    CHECK(points->at(50)[slot] == last[slot]);
 }
 
 TEST_CASE("host points: a value half way between two steps is the one JUCE takes", "[p5-par-002][hostpoints]") {
