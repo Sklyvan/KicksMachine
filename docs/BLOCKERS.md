@@ -680,3 +680,8 @@ Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps t
 - **Not known:** what makes it late. Grouped timers or a busy runner are guesses. On Windows a sleeper beside the pool moves together with it, so there it is the machine (D-690).
 - **Windows too, red on 1dd3a84 (job 162226674850):** 132 passes against 149 at the first attempt, its CPU cost within the limit. Since D-690 the case tries again when two sleepers beside the pools show that the machine changed its pace.
 - **Next:** the new pool (D-691) visits nobody when idle. Close this entry when Windows is green with it, twenty real engines included, and a macOS run has read it. Until then P4-CCH-008 stays open, and P4-CCH-010 with it.
+
+## NOTE "pre-warm does not block prepareToPlay" can be red on a cloud VM (P4-CCH-010)
+- **Readings (29 December 2026, Linux VM, limit 5 ms per call of `prepare()`):** single calls just over the limit, 6.1 ms in one example. Red in 3 of 8 runs with the old pool and 3 of 8 with the new one (D-691) while other suites ran; in 7 of 12 and 5 of 12 with nothing else of this session running.
+- **Not the new pool,** then: the old one does it as often. The same case was green in the Windows run on 2ab22de.
+- **Not known:** whether the VM takes the thread off its core or `prepare()` itself is now and then slow. The limit stays.
