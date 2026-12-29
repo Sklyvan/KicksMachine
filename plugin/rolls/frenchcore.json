@@ -1,0 +1,26 @@
+{
+  "format": "kicksmachine.roll_table",
+  "version": 1,
+  "style": "frenchcore",
+  "start": "frenchcore_01",
+  "source": "hand-set",
+  "draws": [
+    [{"param": "macro1", "at": [0.55, 1]}],
+    [{"param": "macro2", "at": [0.8, 1]}],
+    [{"param": "macro3", "at": [0.73, 1]}],
+    [{"param": "macro4", "at": [0.1, 0.7]}],
+    [{"param": "macro5", "at": [0.64, 1]}],
+    [{"param": "tail.level", "by": [-4, 4]}],
+    [{"param": "tail.ampDecay", "times": [1, 1.231]}],
+    [{"param": "shpB.drive", "by": [-4, 4]}],
+    [{"param": "busClip.drive", "by": [-4, 4]}],
+    [{"param": "punch.ampDecay", "times": [0.812, 1, 1.231]}],
+    [{"param": "punch.pitchTime", "times": [0.812, 1]}],
+    [{"param": "punch.pitchStart", "by": [-5, 5]}],
+    [{"param": "tail.pitchTime", "times": [0.812, 1]}],
+    [{"param": "tail.pitchStart", "by": [-5, 0]}],
+    [{"param": "eq*.gain", "by": [-3, 3]}],
+    [{"param": "eq*.freq", "times": [0.841, 1, 1.189]}],
+    [{"param": "eq*.q", "times": [0.812, 1, 1.231]}]
+  ]
+}

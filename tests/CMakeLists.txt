@@ -463,6 +463,28 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# Roll (docs/contracts/P5-PRE-002.md): the rendered proof over 1000 rolls per style carries [slow].
+add_executable(km_roll_tests
+    unit/test_roll.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_roll_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_roll_tests PRIVATE
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets")
+target_link_libraries(km_roll_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain
+    Threads::Threads)
+if(MINGW)
+    target_link_options(km_roll_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_roll_tests
+    TEST_SPEC "~[slow]"
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+catch_discover_tests(km_roll_tests
+    TEST_SPEC "[slow]"
+    PROPERTIES LABELS "slow" TIMEOUT 3000
+    DISCOVERY_MODE PRE_TEST)
+
 # Stereo width (docs/contracts/stereo-width.md): its own binary while it is written.
 add_executable(km_width_tests
     unit/test_stereo_width.cpp

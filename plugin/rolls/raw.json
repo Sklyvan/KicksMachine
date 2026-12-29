@@ -1,0 +1,26 @@
+{
+  "format": "kicksmachine.roll_table",
+  "version": 1,
+  "style": "raw",
+  "start": "raw_01",
+  "source": "hand-set",
+  "draws": [
+    [{"param": "macro1", "at": [0.75, 1]}],
+    [{"param": "macro2", "at": [0.13, 0.39]}],
+    [{"param": "macro3", "at": [0.5, 1]}],
+    [{"param": "macro4", "at": [0.55, 1]}],
+    [{"param": "macro5", "at": [0.15, 0.55]}],
+    [{"param": "tail.ampHold", "times": [1, 1.2]}, {"param": "tail.ampDecay", "times": [1, 1.2]}, {"param": "voice.length", "by": [0, 0.086]}],
+    [{"param": "tail.level", "by": [-4, 4]}],
+    [{"param": "tick.level", "by": [-4, 4]}],
+    [{"param": "shpB.drive", "by": [-4, 4]}],
+    [{"param": "punch.ampDecay", "times": [0.812, 1, 1.231]}],
+    [{"param": "punch.pitchTime", "times": [0.812, 1]}],
+    [{"param": "punch.pitchStart", "by": [-5, 5]}],
+    [{"param": "tail.pitchTime", "times": [0.812, 1]}],
+    [{"param": "tail.pitchStart", "by": [-5, 0]}],
+    [{"param": "eq*.gain", "by": [-3, 3]}],
+    [{"param": "eq*.freq", "times": [0.841, 1, 1.189]}],
+    [{"param": "eq*.q", "times": [0.812, 1, 1.231]}]
+  ]
+}

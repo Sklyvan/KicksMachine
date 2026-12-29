@@ -28,6 +28,7 @@ add_library(km_engine STATIC
     AudioThreadGuard.cpp # empty without KM_ALLOC_GUARD (P4-CI-001)
     # Preset catalogue, favourites, load plan and atomic load (P5-PRE-001)
     PresetCatalog.cpp
+    Roll.cpp # a new preset from a seed (P5-PRE-002)
     Favourites.cpp
     Session.cpp
     PresetLoader.cpp

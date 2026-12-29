@@ -1,9 +1,14 @@
-# Embeds plugin/presets/*.json as bytes: library km_presets, engine/BundledPresets.h (P5-PRE-001, D-480).
+# Embeds plugin/presets/*.json and the roll tables plugin/rolls/*.json as bytes: library km_presets,
+# engine/BundledPresets.h and engine/Roll.h (P5-PRE-001, D-480, P5-PRE-002).
 # The build runs this same file as a script:
-#   cmake -DOUT=<file.cpp> -DPRESET_DIR=<dir> -P cmake/EmbedPresets.cmake
+#   cmake -DOUT=<file.cpp> -DPRESET_DIR=<dir> [-DFUNCTION=bundledRollTables -DHEADER=engine/Roll.h] -P cmake/EmbedPresets.cmake
 if(CMAKE_SCRIPT_MODE_FILE)
     if(NOT OUT OR NOT PRESET_DIR)
         message(FATAL_ERROR "usage: cmake -DOUT=<file.cpp> -DPRESET_DIR=<dir> -P EmbedPresets.cmake")
+    endif()
+    if(NOT FUNCTION)
+        set(FUNCTION bundledPresets)
+        set(HEADER engine/BundledPresets.h)
     endif()
     get_filename_component(PRESET_DIR "${PRESET_DIR}" ABSOLUTE)
     file(GLOB _files RELATIVE "${PRESET_DIR}" "${PRESET_DIR}/*.json")
@@ -35,7 +40,7 @@ if(CMAKE_SCRIPT_MODE_FILE)
         string(APPEND _entries "        {\"${_id}\", text(k_${_id})},\n")
     endforeach()
     file(WRITE "${OUT}" "// Written by cmake/EmbedPresets.cmake.
-#include \"engine/BundledPresets.h\"
+#include \"${HEADER}\"
 
 #include <cstddef>
 
@@ -47,7 +52,7 @@ template <std::size_t N> std::string_view text(const unsigned char (&bytes)[N]) 
 }
 } // namespace
 
-std::span<const BundledPreset> bundledPresets() noexcept {
+std::span<const BundledPreset> ${FUNCTION}() noexcept {
     static const BundledPreset presets[] = {
 ${_entries}    };
     return presets;
@@ -71,7 +76,18 @@ add_custom_command(
     DEPENDS ${_km_presets} "${_km_presets_out}/files.txt" "${CMAKE_CURRENT_LIST_FILE}"
     COMMENT "Embedding the style presets"
     VERBATIM)
-add_library(km_presets STATIC "${_km_presets_out}/BundledPresets.cpp")
+set(_km_rolls_dir "${PROJECT_SOURCE_DIR}/plugin/rolls")
+file(GLOB _km_rolls CONFIGURE_DEPENDS "${_km_rolls_dir}/*.json")
+list(JOIN _km_rolls "\n" _km_rolls_list)
+file(CONFIGURE OUTPUT "${_km_presets_out}/rolls.txt" CONTENT "${_km_rolls_list}\n" @ONLY)
+add_custom_command(
+    OUTPUT "${_km_presets_out}/BundledRollTables.cpp"
+    COMMAND "${CMAKE_COMMAND}" "-DOUT=${_km_presets_out}/BundledRollTables.cpp" "-DPRESET_DIR=${_km_rolls_dir}"
+            -DFUNCTION=bundledRollTables -DHEADER=engine/Roll.h -P "${CMAKE_CURRENT_LIST_FILE}"
+    DEPENDS ${_km_rolls} "${_km_presets_out}/rolls.txt" "${CMAKE_CURRENT_LIST_FILE}"
+    COMMENT "Embedding the roll tables"
+    VERBATIM)
+add_library(km_presets STATIC "${_km_presets_out}/BundledPresets.cpp" "${_km_presets_out}/BundledRollTables.cpp")
 add_library(km::presets ALIAS km_presets)
 target_include_directories(km_presets PUBLIC "${PROJECT_SOURCE_DIR}/plugin/Source")
 target_link_libraries(km_presets PRIVATE km::options)
