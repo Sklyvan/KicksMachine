@@ -300,7 +300,9 @@ TEST_CASE("Phaser: spread 0 is the phaser without it, and a spread moved mid-not
     auto wide = make(48000.0, 12, 1000.0f, 0.95f, 0.8f);
     wide->setSpread(2.0f);
     wide->reset();
-    back->setSpread(std::nanf("")); // ignored: still 2 octaves
+    back->setSpread(std::nanf("")); // ignored: still 2 octaves, also for the next setter
+    back->setFrequency(1500.0f);
+    wide->setFrequency(1500.0f);
     CHECK(maxAbsDiff(processChunked(*wide, in, 64), processChunked(*back, in, 64)) == 0.0f);
     back->setSpread(0.0f);
     back->reset();
