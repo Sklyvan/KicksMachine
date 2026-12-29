@@ -3,6 +3,9 @@
 // D-532): the render cache, the handoff, the job mailbox and a reference renderer. The
 // pool brings renderers of its own (P4-CCH-008): with it only an offline render makes the one here.
 //
+// A pool visits an instance only after tellWorker() (P4-CCH-008, Amendment 6). So whatever the audio side leaves
+// for the worker, and a render it takes, has to set leftWork_.
+//
 //   audio thread:  request() -> mailbox (newest job wins) -> worker: takeJob() -> finished queue
 //                  -> beginBlock() -> cache -> play()
 //
@@ -87,6 +90,13 @@ public:
     [[nodiscard]] WarmRequest& nextWarmRequest() noexcept KM_REALTIME { return warmRequests_.writeBuffer(); }
     /// Asks for the renders of nextWarmRequest() in place of those asked for before.
     void warm() noexcept KM_REALTIME;
+    /// At the end of every section inside the engine's gate, before it is left: tells the pool when the section
+    /// left something for the worker. One store then, none otherwise.
+    void tellWorker() noexcept KM_REALTIME {
+        if (!leftWork_) return;
+        leftWork_ = false;
+        if (workFlag_ != nullptr) workFlag_->store(true, std::memory_order_release);
+    }
     void giveUpWarming() noexcept KM_REALTIME { warmWanted_.store(0, std::memory_order_relaxed); }
 
     // The processing thread of an offline render, outside the marked code: allocates, frees, and waits for
@@ -102,6 +112,7 @@ private:
     bool takeWarmJob(RenderJob& job) noexcept override;
     void jobDone(bool made) noexcept override;
     const RenderJob* nextJob() noexcept; ///< in the worker's slot until the next call
+    void useWorkFlag(std::atomic<bool>* flag) noexcept override { workFlag_ = flag; }
     RenderHandoff& handoff() noexcept override { return handoff_; }
     RenderCache& cache() noexcept override { return cache_; }
     CachedRender* render(const RenderJob& job) noexcept;
@@ -123,6 +134,8 @@ private:
     std::optional<std::uint64_t> postedHash_;
     std::uint64_t posted_ = 0; ///< its number, 0: none yet
     std::uint64_t warmPosted_ = 0; ///< number of the newest warm request
+    std::atomic<bool>* workFlag_ = nullptr; ///< the pool's, raised by tellWorker(); set while no callback runs
+    bool leftWork_ = false; ///< this section left a job, a request or a render for the worker
     bool dropping_ = false;
     bool offline_ = false;
     bool missed_ = false; ///< the last note found no render, and the write slot of jobs_ is what it needs
