@@ -604,7 +604,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Close when:** P4-ENG-001 (live DC) and P4-ENG-002 (live against Reference) are settled, or the orchestrator accepts the row with a scope.
 
 ## OPEN Eight moving bells inside an oversampled run are over the budget (effect lanes, D-696)
-- **Budget:** 16 us per 128 samples at 48 kHz. `BM_BellLanes`, Linux x64 cloud VM, medians: 9.9 us at the base rate, **32.5 us at 4x, 58 us at 8x**. That is up to 7 us a bell. After their lanes have ended the eight cost 5.3 us at the base rate and 28 us at 8x.
+- **Budget:** 16 us per 128 samples at 48 kHz. `BM_BellLanes`, Linux x64 cloud VM, medians: 12 us at the base rate, **41.5 us at 4x, 73.5 us at 8x**. That is up to 9 us a bell. After their lanes have ended the eight cost 5.3 us at the base rate and 28 us at 8x.
 - **Tried:** working the steps ahead in vectors of two gave the same bits and no gain.
 - **Close when:** coefficients are worked out for fewer samples at high rates with the state still bounded, or the budget is given for the rate the bells run at. Who decides: the orchestrator.
 

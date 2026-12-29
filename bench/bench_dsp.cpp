@@ -571,9 +571,9 @@ static void BM_BellLanes(benchmark::State& state) {
         v.set(pid::lane(b, pid::LaneSlot::Depth), 0.2f);
         v.set(pid::lane(b, pid::LaneSlot::SyncMode), 0.0f);
         v.set(pid::lane(b, pid::LaneSlot::LengthMs), runs ? 2000.0f : 1.0f);
-        v.set(pid::lane(b, pid::LaneSlot::PointCount), 2.0f); // moves on every sample up to its end
-        v.set(pid::lanePoint(b, 0, 1), 0.0f);
-        v.set(pid::lanePoint(b, 1, 1), 1.0f);
+        for (std::uint32_t p = 0; p < 3; ++p) // moves on every sample up to its end
+            for (std::uint32_t field = 0; field < 2; ++field) v.set(pid::lanePoint(b, p, field), 0.5f * static_cast<float>(p));
+        v.set(pid::lane(b, pid::LaneSlot::PointCount), 3.0f);
     }
     auto begin = [&] {
         lanes.start(v, 150.0);
