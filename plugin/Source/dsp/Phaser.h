@@ -1,6 +1,6 @@
 #pragma once
-// Phaser: static high-resonance chain of identical 1st-order allpasses with zero-delay feedback.
-// BRIEF 6.1, DECISIONS D-054, D-058. Used by: piep, tonal, industrial hollowing.
+// Phaser: static high-resonance chain of 1st-order allpasses with zero-delay feedback.
+// BRIEF 6.1, DECISIONS D-054, D-058, D-677. Used by: piep, tonal, industrial hollowing.
 //
 //   A(z) = ((a + z^-1) / (1 + a z^-1))^N,  a = (t - 1) / (t + 1),  t = tan(pi fb / fs)
 //   chain input u = x + r HP(y) (solved without a unit delay),  y = A u
@@ -27,7 +27,12 @@
 // 16 stages and r 0.98 (60 Hz). Designed peaks near or below the corner (a break near 20 Hz) are
 // damped. The notches do not move at all: with the D-164 dry tap they are zeros of 1 + A,
 // whatever the loop filter does to u.
-// The coefficient a and the resonance r are ramped per sample over 32 samples, so frequency and
+// Spread (D-677): the formulas above are for identical stages, spread 0. Else stage k of N breaks at
+// fb 2^(spread (k / (N - 1) - 1/2)): fanned out to both sides of fb, `spread` octaves from the first to the
+// last. The notches then lie where the sum of the stage phases is an odd multiple of -pi, further apart and
+// still true zeros at mix 0.5. Less than 0 does not exist: 1st-order stages have their closest notches when
+// they are identical.
+// The coefficients a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
 // Tails (D-051, D-189, D-444): every loop state is flushed, so it rests on multiples of 2^-90
 // (8.1e-28). The output is a sum of those states with coefficients off that grid, so a tail that
@@ -49,6 +54,7 @@ public:
     // but its tail at 300 Hz and 12 stages is still at -93 dBFS 10 s after a burst (-168 at 0.98),
     // so the D-051 silence check of P3-DSP-027 fails there.
     static constexpr float kMaxResonance = 0.98f;
+    static constexpr float kMaxSpreadOctaves = 6.0f;
     static constexpr double kFeedbackHighPassHz = 6.0; // by measurement, D-444
 
     void prepare(double sampleRate, int maxBlock) noexcept;
@@ -56,6 +62,7 @@ public:
 
     void setStages(int n) noexcept;          // 1 to kMaxStages
     void setFrequency(float hz) noexcept;    // stage break frequency (90 degrees per stage), ramped
+    void setSpread(float octaves) noexcept;  // first stage to last, 0 to 6, ramped; 0: identical
     void setResonance(float r) noexcept;     // 0 to kMaxResonance, ramped
     void setMix(float wet) noexcept;         // 0 to 1, ramped over 32 samples
 
@@ -72,15 +79,20 @@ public:
     void process(float* data, std::size_t n) noexcept; // in place, any n
 
 private:
-    void updateLoop(float a, float r) noexcept;
-    float coefficientFor(float hz) const noexcept;
+    void updateLoop() noexcept;
+    void aimStages() noexcept;
+    double breakHz(int stage) const noexcept;
+    float coefficientFor(double hz) const noexcept;
 
     double sr_ = 48000.0;
     int stages_ = 6;
     float freq_ = 1000.0f;
-    ParamRamp a_{0.0f};
+    float spread_ = 0.0f;                    // octaves from the first stage to the last
+    std::array<ParamRamp, kMaxStages> ramp_; // one per stage
+    int moving_ = 0;                         // samples until every ramp has ended
+    std::array<float, kMaxStages> a_{};      // their current values
     ParamRamp res_{0.0f};
-    float loopScale_ = 1.0f; // 1 / (1 - r c a^N): solves the delay-free feedback loop
+    float loopScale_ = 1.0f; // 1 / (1 - r c a_1 ... a_N): solves the delay-free feedback loop
     float hpG_ = 0.0f;       // one-pole high-pass: G = g / (1 + g), g = tan(pi fc / fs)
     float hpC_ = 1.0f;       // 1 - G: HP(in) = c (in - state)
     float hpS_ = 0.0f;       // high-pass integrator state

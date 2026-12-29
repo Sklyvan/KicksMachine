@@ -30,43 +30,76 @@ constexpr double kInvSqrt8 = 0.35355339059327373;
 
 } // namespace
 
-void FdnCore::prepare(double rate) {
+namespace {
+
+/// The prime of a line is at most this far from its nominal length (gaps between primes below 150000 are
+/// at most 72, and at most 8 lines compete for one).
+constexpr std::size_t kPrimeReach = 64;
+
+} // namespace
+
+std::size_t FdnCore::framesFor(double rate, double maxSize) noexcept {
+    const auto longest = static_cast<std::size_t>(std::lround(kLineMs[kLines - 1] * maxSize * 1e-3 * rate));
+    const auto maxDepth = static_cast<std::size_t>(std::ceil(kMaxModDepthMs * 1e-3 * rate));
+    std::size_t size = 1;
+    while (size < longest + kPrimeReach + maxDepth + 4) size <<= 1;
+    return size;
+}
+
+void FdnCore::prepare(double rate, double maxSize, std::span<simd::FdnFrame> shared) {
     rate_ = rate;
     rampSamples_ = static_cast<std::uint32_t>(std::max(1L, std::lround(kRampSeconds * rate)));
-    int maxLen = 0;
+    maxSize_ = static_cast<float>(maxSize);
+    size_ = sizeTarget_ = std::clamp(sizeTarget_, kMinSize, maxSize_);
+    const std::size_t frames = framesFor(rate, maxSize);
+    shared_ = shared.size() >= frames ? shared.first(frames) : std::span<simd::FdnFrame>{};
+    if (shared_.empty()) ring_.assign(frames, simd::FdnFrame{});
+    else std::vector<simd::FdnFrame>{}.swap(ring_);
+    st_.mask = frames - 1;
+    for (std::size_t i = 0; i < kLines; ++i) {
+        st_.inGain[i] = static_cast<float>(kInSign[i] * kInvSqrt8);
+        st_.outGain[i] = static_cast<float>(kOutSign[i] * kInvSqrt8);
+    }
+    layOutLines();
+    setModulation(depthMs_, rateHz_);
+    reset();
+}
+
+void FdnCore::layOutLines() noexcept {
     for (std::size_t i = 0; i < kLines; ++i) {
         // Nearest prime to the nominal length that no other line uses (searched outwards).
-        const int target = static_cast<int>(std::lround(kLineMs[i] * 1e-3 * rate));
+        const int target = static_cast<int>(std::lround(kLineMs[i] * static_cast<double>(size_) * 1e-3 * rate_));
         int m = target;
         for (int k = 0;; ++k) {
             const int c = (k % 2 == 0) ? target + k / 2 : target - (k + 1) / 2;
-            const bool used = std::find(len_.begin(), len_.begin() + static_cast<std::ptrdiff_t>(i), c) !=
-                              len_.begin() + static_cast<std::ptrdiff_t>(i);
-            if (isPrime(c) && !used) {
+            const auto taken = len_.begin() + static_cast<std::ptrdiff_t>(i);
+            if (isPrime(c) && std::find(len_.begin(), taken, c) == taken) {
                 m = c;
                 break;
             }
         }
         len_[i] = m;
-        maxLen = std::max(maxLen, m);
-    }
-    const auto maxDepth = static_cast<std::size_t>(std::ceil(kMaxModDepthMs * 1e-3 * rate));
-    std::size_t size = 1;
-    while (size < static_cast<std::size_t>(maxLen) + maxDepth + 4) size <<= 1;
-    ring_.assign(size, simd::FdnFrame{});
-    st_.mask = size - 1;
-    for (std::size_t i = 0; i < kLines; ++i) {
-        st_.delay[i] = static_cast<float>(len_[i]);
-        st_.inGain[i] = static_cast<float>(kInSign[i] * kInvSqrt8);
-        st_.outGain[i] = static_cast<float>(kOutSign[i] * kInvSqrt8);
+        st_.delay[i] = static_cast<float>(m);
     }
     updateDamping();
-    setModulation(depthMs_, rateHz_);
-    reset();
+}
+
+void FdnCore::setSize(float factor) noexcept {
+    if (std::isfinite(factor)) sizeTarget_ = std::clamp(factor, kMinSize, maxSize_); // D-058
 }
 
 void FdnCore::reset() noexcept {
-    std::fill(ring_.begin(), ring_.end(), simd::FdnFrame{});
+    if (size_ != sizeTarget_) {
+        size_ = sizeTarget_;
+        layOutLines();
+    }
+    // Only what the lines can read before they write it again: the end of the ring, behind frame 0.
+    if (simd::FdnFrame* const r = ring()) {
+        const std::size_t frames = st_.mask + 1;
+        const auto depth = static_cast<std::size_t>(std::ceil(kMaxModDepthMs * 1e-3 * rate_));
+        const std::size_t reach = std::min(frames, static_cast<std::size_t>(*std::max_element(len_.begin(), len_.end())) + depth + 4);
+        std::fill(r + (frames - reach), r + frames, simd::FdnFrame{});
+    }
     st_.pos = 0;
     st_.tick = 0;
     for (std::size_t i = 0; i < kLines; ++i) {
@@ -110,13 +143,13 @@ void FdnCore::startRamp() noexcept {
 }
 
 void FdnCore::process(const float* in, float* out, std::size_t n) noexcept KM_REALTIME {
-    if (ring_.empty()) { // before prepare(): silence, not a null ring
+    if (ring() == nullptr) { // before prepare(): silence, not a null ring
         std::fill(out, out + n, 0.0f);
         return;
     }
     while (n > 0) {
         const std::size_t k = st_.rampLeft > 0 ? std::min<std::size_t>(n, st_.rampLeft) : n;
-        simd::processFdn(path_, st_, ring_.data(), in, out, k);
+        simd::processFdn(path_, st_, ring(), in, out, k);
         in += k;
         out += k;
         n -= k;
@@ -127,7 +160,7 @@ void FdnCore::process(const float* in, float* out, std::size_t n) noexcept KM_RE
 
 void FdnCore::setDecay(float t60Seconds) noexcept {
     if (!std::isfinite(t60Seconds)) return; // D-058: a non-finite parameter keeps the previous value
-    const float t = std::clamp(t60Seconds, kMinDecay, kMaxDecay);
+    const float t = std::clamp(t60Seconds, kMinDecay * kMinSize, kMaxDecay);
     if (t == t60_) return;
     t60_ = t;
     updateDamping();
@@ -152,10 +185,11 @@ void FdnCore::setDampingFrequency(float hz) noexcept {
 void FdnCore::updateDamping() noexcept {
     // Jot absorption filter per line: gain 10^(-3 m / (T60 fs)) at DC with the LF T60 and at high
     // frequencies with the HF T60 (a first-order shelf, transition at dampingHz_).
+    const auto t60 = static_cast<double>(decay());
     for (std::size_t i = 0; i < kLines; ++i) {
         const double m = len_[i];
-        const double gDc = std::pow(10.0, -3.0 * m / (static_cast<double>(t60_) * rate_));
-        const double gHf = std::pow(10.0, -3.0 * m / (static_cast<double>(t60_) * hfRatio_ * rate_));
+        const double gDc = std::pow(10.0, -3.0 * m / (t60 * rate_));
+        const double gHf = std::pow(10.0, -3.0 * m / (t60 * hfRatio_ * rate_));
         const ShelfCoefs c = dampingShelf(gDc, gHf, dampingHz_, rate_);
         st_.b0Target[i] = static_cast<float>(c.b0);
         st_.b1Target[i] = static_cast<float>(c.b1);
@@ -199,11 +233,11 @@ double FdnCore::designT60(double hz) const noexcept {
     return 60.0 / rate;
 }
 
-void FdnReverb::prepare(double sampleRate, int maxBlock) {
+void FdnReverb::prepare(double sampleRate, int maxBlock, double maxSize, std::span<simd::FdnFrame> shared) {
     maxBlock_ = static_cast<std::size_t>(std::max(maxBlock, 1));
     wet_.assign(maxBlock_, 0.0f);
     pre_.prepare(sampleRate, kMaxPreDelayMs);
-    core_.prepare(sampleRate);
+    core_.prepare(sampleRate, maxSize, shared);
     reset();
 }
 

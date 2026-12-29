@@ -89,13 +89,13 @@ does not render, so a change confined to one of these passes it and needs a bump
   lanes on levels and output gains (D-563, `engine/LevelLanes.h`): rendered, but no fingerprint kick has one.
 - A second run of shapers in one route, split by an effect or a gain-only group: version 10 (D-670) moved no render.
 - Reverb Damping under 8 kHz: version 11 (D-674) moved no render. `test_engine_wiring.cpp` holds the decay times.
+- Reverb Mod (D-675), reverb Size (D-678) and phaser Spread (D-677): the kicks hold the defaults; tests in the same file.
 - Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine). Asserted equal to it.
-- Shaper parameters: Character (`shpX.shape`) reaches the diode, the inflator and the wavefolder (D-645); the kicks
-  hold it at 0.25, away from the default. The other types run their defaults whatever it says: the
-  waveshaper's tanh curve only (atan, algebraic, cubic and hard clip are not rendered; the atan and
-  algebraic tables are hashed), the bitcrusher at 8 bits, the inflator at full effect. Bias (0.2 in the
-  kicks) reaches every type (D-646). The coverage case renders all eleven types at Character 0.95 and at
-  Bias -0.7 and names a type that starts or stops reading one.
+- Shaper parameters: Character (`shpX.shape`) reaches the diode, the inflator, the wavefolder (D-645) and the
+  waveshaper (D-676). The kicks hold it at 0.25, where the waveshaper plays its algebraic curve; atan is not
+  rendered (its table is hashed). The other types ignore it. Bias (0.2 in the kicks) reaches every type (D-646).
+  The coverage case renders all eleven types at Character 0.95 and at Bias -0.7 and names a type that starts or
+  stops reading one.
 - `kPhrygian`, `kMajorPentatonic` and `kWholeTone` (`dsp/ResonatorBank.cpp`): no registry scale maps
   to them (`engine/LayerGraph.cpp`), so a change there moves no render.
 - Continuous parameters at one value per kick variant: code reached only in other ranges is not

@@ -3906,3 +3906,74 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **Review:** approved in round 1. It found that the first text promised the aim for the plate as well.
 - **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
 - **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
+
+## D-675 Reverb modulation moves the delays, KM_DSP_VERSION 11 to 12 (P4-ENG-003)
+- **Found:** `revA.mod` and `revB.mod` did nothing. The FDN always stood still, the plate always moved by 0.5 ms.
+- **Decision:** Mod sets how far the delays move. At the default of 0.2 it is what every kick had before, bit for bit.
+
+  | Mod | FDN | Plate |
+  |---|---|---|
+  | 0 | still | still |
+  | 0.2 (default) | still | 0.5 ms |
+  | 1 | 2 ms | 1.5 ms |
+
+  Linear in between. The ends are the largest depths of the blocks, the rates are the blocks' own (0.7 and 1 Hz).
+- **The FDN has nothing below 0.2.** Without that the default would have to move it, and every saved kick with an FDN would change. The user guide should say so.
+- **Measured:** the sidebands within 40 Hz of a steady 100 Hz tone, relative to it, at Mod 0, 0.2, 0.4 and 1: FDN -97, -97, -12 and -3 dB, plate -83, -21, -17 and -8 dB (44.1 kHz).
+- **The hold-off** (`kReverbFirstArrivalSeconds`, 250 ms) covers the longer delays; its test now runs Mod 1 too.
+- **The version** steps once for D-675 to D-677.
+- **Alternatives:** Mod as the rate (hardly audible in a kick that lasts half a second); 0 for the default depth (changes saved kicks).
+- **How to revert:** the `setModulation()` line in `LayerGraph::configure`, and another version step.
+
+## D-676 Character of the waveshaper picks its curve (P4-ENG-003)
+- **Decision:** five steps, each a quarter of the range wide around 0, 0.25, 0.5, 0.75 and 1 (half a step at the ends): atan, algebraic, tanh, cubic, hard clip. The middle is the curve every kick had before. They go from the softest knee to the hardest.
+- **"Higher is more overtones" (D-645) holds up to tanh, from about +9 dB of drive.** Below that atan bends the wave earliest. The cubic has a slope of 1.5 at zero, so at the same drive it is louder and has more overtones than the hard clip after it.
+- **Steps, not a blend:** a blend of two curves has no table and no anti-aliasing of its own. The graph reads Character once per note, so no step falls inside a sounding one.
+- **Aliasing holds everywhere measured:** Character 0, 0.25, 0.5, 0.75 and 1 with Bias 0, 0.5 and 1, in 1 dB steps of drive to +48 dB with the layer at 0 dB, and in 2 dB steps behind +6 and +12 dB. Worst -60.09 dBFS live (cubic, Bias 1, layer +12 dB, drive +26 dB) and -87.84 Reference. So the waveshaper adds nothing to the known gap of D-646.
+- **Layout rule:** each curve is judged as itself. With Character at 1 the waveshaper plays like the hard clip type, at 0.75 like the cubic type (within 1e-3).
+- **Golden record:** the fingerprint kicks hold Character at 0.25, so those with a waveshaper now play the algebraic curve and their renders move. The record holds version 12 with both Windows tags, equal on all 15 renders: the 11 with a waveshaper moved, the four "shaper types" renders did not, and no table or other golden file did. No bundled preset and no preset fixture moves.
+- **How to revert:** the waveshaper branch in `setCharacter()`, and another version step.
+
+## D-677 Phaser Spread pulls the notches apart (P4-ENG-003)
+- **Decision (with the lead session, 29 December 2026):** from the middle of the knob up, the stages fan out to both sides of Frequency, in equal steps, up to 6 octaves from the first to the last. Frequency stays the centre. At 0.5 all stages lie at Frequency: the phaser every kick had before, bit for bit.
+- **What it gives,** lowest to highest notch at a Frequency of 1 kHz (48 kHz, from the formula):
+
+  | Stages | Spread 0.5 | Spread 1 |
+  |---|---|---|
+  | 4 | 2.53 octaves | 4.49 |
+  | 6 | 3.77 | 5.82 |
+  | 12 | 5.74 | 7.57 |
+
+  With 2 or 3 stages there is one notch and nothing to pull apart.
+- **Below 0.5 nothing happens,** bit for bit. Identical first-order stages already have the closest notches this chain can make. The editor should show the knob from its centre upwards (`docs/PLAN_USABLE_PLUGIN.md`); schema, ID and saved range stay.
+- **Replaced before the merge:** a first version moved the stages to one side, up above 0.5 and down below it, by up to 2 octaves. Its notches moved together by about an octave, much as Frequency does, and the range from first to last hardly grew (3.77 to 3.95 octaves at 6 stages). Found by the evaluator.
+- **At a high Frequency the upper notches of a wide fan depend on the sample rate:** at 5 kHz, 12 stages and Spread 1 the fourth lies at 8844 Hz at 44.1 kHz and at 7850 Hz at 192 kHz. At 1 kHz the shift is about 1 percent. The cause is the warped phase of the stages near half the sample rate, and their limit at 0.45 of it.
+- **What stays:** at mix 0.5 the notches are true zeros, where the phases of the stages add up to an odd multiple of half a turn. Each stage passes every frequency at the same level.
+- **Level bound:** a wide fan can give higher peaks, so the bound that the layout rule and the oversampling tier use grows with Spread: (10.8 + 0.3 per octave) / (1 - r), 10.8 as before at 0.5. Worst readings at r 0 and 16 stages: 9.78 at 0 octaves, 10.05 at 2, 10.64 at 4, 11.26 at 6 (breaks of 20 Hz to 20 kHz, the knob ends at 5 kHz; 2 to 16 stages, r 0 to 0.98, 44.1 to 192 kHz), so at least 10 percent of margin. Because of it a high Spread can make the layout rule refuse a shaper after the phaser that sounds at 0.5: 320 of 40000 random chains of a phaser and two shapers (`kIssueLayoutRejected` says so).
+- **Review:** approved in round 1 (D-675 to D-677) and in a second round for this Spread: no violation of the bound in 28005 settings.
+- **Open: live DC at a high resonance.** A Spread near 1 can take the live voice over its DC limit; readings in `docs/BLOCKERS.md`, OPEN P4-ENG-003 phaser Spread. The limit stays as it is.
+- **Real time:** one coefficient per stage instead of one for all. 128 samples cost the same as before (2.43 us at 6 stages, 3.83 at 12, 4.91 at 16 against 4.86, on a cloud VM). A pow and a tan per stage at note-on, only with a Spread above 0.5.
+- **Alternatives:** second-order stages for closer notches below 0.5 (another block).
+- **How to revert:** the `setSpread()` line in `LayerGraph::configure`, and another version step.
+
+## D-678 Reverb Size scales the delays, KM_DSP_VERSION 12 to 13 (P4-ENG-003)
+- **Found:** `revA.size` and `revB.size` did nothing.
+- **Decision:** Size is one factor on every delay of the reverb: 0.5 at 0, 1 at the default of 0.5, 1.8 at 1, in between (5 + 7 Size + 6 Size^2) / 10. That is a polynomial and no power function, because the factor picks whole delay lengths: a last bit that differs between Windows and Linux could move a delay by a sample (found in review). At the default it is the reverb every kick had before, bit for bit (938 renders of all presets and fixtures). Predelay and the depth of the modulation are not scaled.
+- **Both types share one block of memory.** An FDN and a plate of one reverb never sound together. The plate's twelve delays now lie behind each other in one ring instead of twelve rings, each rounded up to a power of two. At 192 kHz a reverb takes 1024 KiB for both types, against 256 + 800 before. The memory limit stays.
+- **Why 1.8:** it is the largest factor for which the plate fits into those 1024 KiB at 192 kHz; 2 would double them. The FDN could go further and keeps the same law, so that Size means the same for both types.
+- **Decay stays the time in seconds.** Measured T60 against Decay at 48 kHz, factors 0.5 to 1.8: FDN within 6 percent from 0.2 s up, plate within 5 percent from 0.55 s times the factor up. Below that a loop can not fade evenly:
+
+  | Factor | 0.5 | 0.7 | 1 | 1.34 | 1.8 |
+  |---|---|---|---|---|---|
+  | Shortest decay of the plate | 0.28 s | 0.40 s | 0.56 s | 0.72 s | 0.97 s |
+
+  A shorter Decay gives this one. At the default that was so before. The FDN's shortest is 0.2 s, and 0.1 s at the factor 0.5. The user guide should say so.
+- **Loudness:** a small reverb returns more often in the same time, so it is louder: the energy of the impulse response at 1.5 s moves by +3.0 to -2.3 dB (FDN) and +1.9 to -1.0 dB (plate) from Size 0 to 1. Not made up for: it is what a smaller room does, and Mix is there.
+- **While a kick sounds** Size does nothing; it is read at the note like the other reverb parameters. In the bare blocks `setSize()` waits for `reset()`. Moving a sounding delay would glide in pitch.
+- **Real time:** nothing per sample (128 samples cost the same at Size 0.5 and 1). A note with a new Size looks for 8 prime lengths and sets the filters again: with the clearing of the memory at most 11 us (FDN) and 19 us (plate) at 192 kHz, on a cloud VM. A note clears only what the reverb can read back.
+- **Level bound:** the reverbs have none (`kUnboundedLevel`), so nothing changes.
+- **Live DC, open:** a reverb stores the small offset of a hard driven kick and multiplies it, at every Size and before this change too. Readings in `docs/BLOCKERS.md`, OPEN DC in front of the reverbs: its own item, to be decided before a bundled preset has a reverb on. No limit and no test changed for it.
+- **Review:** approved in one round, which also ran type changes in a sounding kick, retriggers with a fade and two voices side by side with opposite types: no reverb ever read what the other type had left. After it: the polynomial, and a test that holds the plate's ring against twelve endless delays.
+- **Golden record:** version 13 with both Windows tags, equal on all 15 renders. None of the 15 moved against version 12, because every fingerprint kick holds Size at its default, and no table or other golden file did. So the record shows that the shared memory changes nothing at the default; a change of the Size law passes it and needs a step of the version by hand.
+- **Alternatives:** Size as a crossfade between two reverbs (twice the cost); rings that are no power of two (a compare per read in the kernels of three SIMD paths).
+- **How to revert:** the `setSize()` line in `LayerGraph::configure`, and another version step.

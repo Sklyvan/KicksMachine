@@ -1,6 +1,13 @@
 # Progress
 
 ## Now
+- **Reverb Size now does something (P4-ENG-003, D-678, branch feat/reverb-size); `passes` untouched:** it scales the delays of both reverbs by 0.5 to 1.8 and leaves the decay time alone. The default is the sound of before: 938 renders of all presets and fixtures are bit-identical. Both reverb types now share their memory, so an engine takes no more than before. `KM_DSP_VERSION` 12 to 13. Open: reverbs multiply the DC of hard driven kicks, at every Size and before this change too (BLOCKERS). Next: the drawn curves.
+  - **Evaluated on Linux, this slice passes** (29 December 2026); the golden record for version 13 is in place with both Windows tags, no render moved. P4-ENG-003 itself stays open.
+- **Three more controls that did nothing now sound (P4-ENG-003, D-675 to D-677, branch feat/inert-params-2); `passes` untouched:** reverb Mod, the waveshaper's Character (five curves) and phaser Spread. Their defaults are the sound of before: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 11 to 12.
+  - **Evaluated on Linux, this slice passes** (29 December 2026); the golden record for version 12 is in place with both Windows tags. P4-ENG-003 itself stays open. Phaser Spread was changed after that (it now pulls the notches apart) and evaluated again on Linux: it passes too, and no render of the record moved.
+- **Reverb Damping now does something (P4-ENG-003, D-674, branch feat/reverb-damping); `passes` untouched:** below 8 kHz the highs of a reverb die sooner than its lows, for a dark reverb before the distortion. At the default and above nothing changes: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 10 to 11.
+  - **Evaluated on Linux, this slice passes** (28 December 2026); the golden record for version 11 is in place with both Windows tags. P4-ENG-003 itself stays open.
+  - P3-DSP-026B is not passed: what is missing is listed in BLOCKERS, NOTE P3-DSP-026B.
 - **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 and 002 pass, 003 waits for Joan to see the pictures:** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.
   - The seven new Uptempo presets have plain descriptions too, written from their stored renders; no value changed.
   - Joan chose this layout, "Design A" (D-684). Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`, without a mascot in the header, with larger knobs and descriptions in plain words.
@@ -13,10 +20,6 @@
   - After a rate change every stored kick is the reference render at the new rate, bit for bit (P5-PLG-005). The feature stays open: a note's first hit plays live and does not match, up to 3.76 dB. It needs P4-ENG-002.
   - The slow kicklab grids run nightly. The job has not run on a CI runner yet.
   - **Idle cost on Windows is at its limit** (P4-CCH-008, row 12): twenty idle instances read 0.0752 percent over a sleeper on 1f09fad (red) and 0.0312 on f802eb0 (green), limit 0.05. Next: Amendment 6 of its contract, a flag per instance.
-- **Reverb Damping now does something (P4-ENG-003, D-674, branch feat/reverb-damping); `passes` untouched:** below 8 kHz the highs of a reverb die sooner than its lows, for a dark reverb before the distortion. At the default and above nothing changes: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 10 to 11.
-  - **Evaluated on Linux, this slice passes** (28 December 2026); the golden record for version 11 is in place with both Windows tags. P4-ENG-003 itself stays open.
-  - P3-DSP-026B is not passed: what is missing is listed in BLOCKERS, NOTE P3-DSP-026B.
-  - Next: reverb modulation, the curves of the waveshaper, phaser spread.
 - **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed twice (D-664) and evaluated on Linux; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
   - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). The yes covers the seven final caps by number.
   - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
@@ -32,7 +35,7 @@
 - **Controls that did nothing now sound, slice 1 (P4-ENG-003, D-644 to D-649, branch feat/inert-params); `passes` untouched:** notch and band-pass bells, Character of the diode, the inflator and the wavefolder, Bias of all shapers. At their defaults every render is bit-identical to main (742 renders).
   - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.
   - **Bias makes live DC,** up to 12.7 percent at full Bias (D-646). Stored kicks stay clean. Full Bias on the worst legal graph: stored render 122 ms on a cloud VM (101 without, budget 150). Not measured on the reference machine.
-  - Still without effect: Character on the other eight types, phaser spread, reverb size and mod. The editor shows them as normal controls (proposal in D-649).
+  - Still without effect: Character on seven of the eight other types (the waveshaper reads it since D-676). The editor shows it as a normal control (proposal in D-649).
   - The bitcrusher keeps its 8 bits (D-673).
   - **Evaluated, slice 1 passes on Linux.** `KM_DSP_VERSION` 8 to 9; the golden record is in place with both Windows tags. Bias is refused only inside one run of shapers: across two runs, split by an effect or a gain-only group, a clipper can alias over the limits, live and in the stored kick; on main it does so without any bias, and Bias makes some chains newly break the stored limit. The pass excludes this gap and the one behind loud layers (BLOCKERS "Bias and Character over the aliasing limits"). **The same for Character** behind loud layers: accepted as well, with a sweep of both and what it leaves out in BLOCKERS, and pinned rows. P4-ENG-003 is not passed while this is open.
 - **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 3, evaluated on Linux; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.

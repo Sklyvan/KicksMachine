@@ -57,8 +57,9 @@ using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
 
 /// Character (`shpX.shape`, 0 to 1, D-645): higher is more overtones, 0.5 is the shape's own default.
 /// Diode: how much further the negative half reaches. Inflator: the curve, -50 to +50 %. Wavefolder:
-/// the corners, round to sharp. The other shapes do not read it: the bitcrusher plays 8 bits and the
-/// waveshaper tanh whatever it says, and the rest have nothing to set. Above +36 dB of drive the diode's
+/// the corners, round to sharp. Waveshaper: the curve, one per quarter from the softest knee to the
+/// hardest: atan, algebraic, tanh, cubic, hard clip (D-676). The other shapes do not read it: the bitcrusher plays 8 bits whatever it says (D-673), and
+/// the rest have nothing to set. Above +36 dB of drive the diode's
 /// upper half closes, from 1 at +36 dB to 0.5 at +44 dB: a more lopsided diode aliases over -60 dBFS there.
 /// The graph reads both once per note, so neither moves under a sounding one.
 template <typename Fn>
@@ -71,7 +72,11 @@ void setCharacter(dsp::ShaperStage<Fn>& stage, const ParamValues& v, std::uint32
         fn.setAsymmetry(std::min(c, std::clamp(1.0 - (driveDb - 36.0) / 16.0, 0.5, 1.0)));
     } else if constexpr (std::is_same_v<Fn, sh::Inflator>) fn.setCurve(c - 0.5);
     else if constexpr (std::is_same_v<Fn, sh::Wavefolder>) fn.setSoftness(c <= 0.5 ? 1.0 - c : 0.75 - 0.5 * c);
-    else return;
+    else if constexpr (std::is_same_v<Fn, sh::Waveshaper>) {
+        using C = sh::Waveshaper::Curve;
+        constexpr std::array<C, 5> kSoftToHard{C::Atan, C::Algebraic, C::Tanh, C::Cubic, C::HardClip};
+        fn.setCurve(kSoftToHard[static_cast<std::size_t>(c * 4.0 + 0.5)]);
+    } else return;
     stage.setShaper(fn);
 }
 
@@ -86,6 +91,24 @@ float groupBias(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME 
 /// Reverb Damping (`revX.damping`, D-674): the loop's shelf at it aims the highs at decay time x Damping / this. From
 /// here up, the default included, they decay as slowly as the lows, which is what every kick had before.
 constexpr float kUndampedHz = 8000.0f;
+
+/// Reverb modulation (`revX.mod`, D-675): how far the delays of the reverb move, in ms. At the default, 0.2,
+/// it is what every kick had before: none in the FDN, 0.5 ms in the plate. The plate goes down to none at 0,
+/// the FDN has nothing below the default. The rates are the blocks' own.
+constexpr float kModDefault = 0.2f, kPlateModMs = 0.5f, kFdnModRateHz = 0.7f, kPlateModRateHz = 1.0f;
+float reverbModMs(float mod, bool plate) noexcept {
+    const float atDefault = plate ? kPlateModMs : 0.0f;
+    if (mod <= kModDefault) return atDefault * (mod / kModDefault);
+    const float most = plate ? dsp::PlateReverb::kMaxModDepthMs : dsp::FdnCore::kMaxModDepthMs;
+    return atDefault + (most - atDefault) * ((mod - kModDefault) / (1.0f - kModDefault));
+}
+
+/// Reverb Size (`revX.size`, D-678): the factor on the reverb's delays, 0.5 at 0, exactly 1 at the default of 0.5,
+/// and at 1 the largest that fits, for the plate at 192 kHz, into the memory that both types of a reverb share.
+/// A polynomial and no pow(): the factor picks whole delay lengths, so its last bit must not depend on the platform.
+constexpr float reverbSize(float size) noexcept { return (5.0f + size * (7.0f + 6.0f * size)) / 10.0f; }
+constexpr float kMaxReverbSize = reverbSize(1.0f);
+static_assert(reverbSize(0.5f) == 1.0f && reverbSize(0.0f) == 0.5f);
 
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
@@ -342,10 +365,11 @@ float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cac
 /// Envelope constants of the measured L1 norms (D-254 round 2; probe over 44.1, 48 and 192 kHz,
 /// every parameter at its ends and between, worst case times a 1.1 margin):
 /// flanger wet part at most kFlangerWetL1 / (1 - g)^1.5 (measured 1.316 at g 0, 0.999 at g 0.95);
-/// phaser at most kPhaserL1 / (1 - r) for any mix above 0 (measured 9.78 at r 0, 5.45 at r 0.98);
+/// phaser at most kPhaserL1 / (1 - r) for any mix above 0 (measured 9.78 at r 0, 5.45 at r 0.98), and
+/// kPhaserSpreadL1 more per octave of spread (measured 10.05 at 2, 10.64 at 4 and 11.26 at 6 octaves, D-677);
 /// disperser wet part at most kDisperserL1 stages^kDisperserExp (measured 3.63 at 1 stage, 12.25
 /// at 16, 32.98 at 128).
-constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kDisperserL1 = 4.0, kDisperserExp = 0.46;
+constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kPhaserSpreadL1 = 0.3, kDisperserL1 = 4.0, kDisperserExp = 0.46;
 
 /// Disperser stages a render runs: the registry value, at most kMaxLiveStages at the live qualities
 /// (BRIEF 6.1, D-415). The one place the cap is applied; the block, its bound and the warning use it.
@@ -361,6 +385,12 @@ double disperserBound(const ParamValues& v, int stages) noexcept {
     const double mix = std::clamp(static_cast<double>(v.get(pid::fx(pid::Fx::Disperser, 5))), 0.0, 1.0);
     if (stages == 0) return 1.0;
     return (1.0 - mix) + mix * kDisperserL1 * std::pow(static_cast<double>(stages), kDisperserExp);
+}
+
+/// Octaves from the phaser's first stage to its last (`phaser.spread`, D-677). None up to the middle of the
+/// knob, the phaser every kick had before: identical stages already have the closest notches.
+float phaserSpread(const ParamValues& v) noexcept {
+    return 2.0f * dsp::Phaser::kMaxSpreadOctaves * std::max(0.0f, v.get(pid::fx(pid::Fx::Phaser, 5)) - 0.5f);
 }
 
 /// Peak bound of a base-rate block other than a bell (bellBoundStored) for any input bounded by 1
@@ -380,7 +410,7 @@ double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
     case BlockKind::Phaser: {
         const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 6))), 0.0, 1.0);
         const double r = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 3))), 0.0, 0.98);
-        return mix > 0.0 ? kPhaserL1 / (1.0 - r) : 1.0;
+        return mix > 0.0 ? (kPhaserL1 + kPhaserSpreadL1 * static_cast<double>(phaserSpread(v))) / (1.0 - r) : 1.0;
     }
     case BlockKind::Disperser: return disperserBound(v, disperserStages(v, disperserCap(RenderQuality::Reference)));
     case BlockKind::RingMod: return 1.0; // (1 - mix) x + mix x cos: |y| <= |x|
@@ -708,6 +738,7 @@ struct LayerGraph::Pool {
     dsp::Phaser phaser;
     dsp::ResonatorBank resonator;
     dsp::ResonatorDesign resonatorDesign{};
+    std::array<std::vector<dsp::simd::FdnFrame>, 2> reverbMemory{}; // of fdn[k] or plate[k], whichever plays
     std::array<dsp::FdnReverb, 2> fdn{};
     std::array<dsp::PlateReverb, 2> plate{};
     std::array<bool, 2> isPlate{};
@@ -756,8 +787,13 @@ void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
     P.phaser.prepare(sampleRate_, sub);
     P.resonator.prepare(sampleRate_, sub);
     for (std::size_t k = 0; k < 2; ++k) {
-        P.fdn[k].prepare(sampleRate_, sub);
-        P.plate[k].prepare(sampleRate_, sub);
+        constexpr double most = kMaxReverbSize;
+        constexpr std::size_t perFrame = sizeof(dsp::simd::FdnFrame) / sizeof(float);
+        static_assert(perFrame == 8 && sizeof(dsp::simd::FdnFrame::v) == sizeof(dsp::simd::FdnFrame)); // the plate reads the frames as one row
+        auto& memory = P.reverbMemory[k];
+        memory.assign(std::max(dsp::FdnCore::framesFor(sampleRate_, most), dsp::PlateReverb::samplesFor(sampleRate_, most) / perFrame), {});
+        P.fdn[k].prepare(sampleRate_, sub, most, memory);
+        P.plate[k].prepare(sampleRate_, sub, most, {memory.data()->v, memory.size() * perFrame});
     }
     for (auto& b : P.alignBuf) b.assign(kMaxAlign, 0.0f);
     desc_ = GraphDesc{};
@@ -1033,6 +1069,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         ph.setFrequency(v.get(fx(Fx::Phaser, 2)));
                         ph.setResonance(v.get(fx(Fx::Phaser, 3)));
                         ph.setStages(v.getInt(fx(Fx::Phaser, 4)));
+                        ph.setSpread(phaserSpread(v));
                         ph.setMix(v.get(fx(Fx::Phaser, 6)));
                         ph.reset();
                         break;
@@ -1065,9 +1102,11 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         const std::size_t k = b.kind == BlockKind::ReverbA ? 0 : 1;
                         P.isPlate[k] = v.getInt(fx(f, 2)) == 1;
                         auto setup = [&](auto& rv) {
+                            rv.setSize(reverbSize(v.get(fx(f, 6))));
                             rv.setDecay(v.get(fx(f, 3)));
                             rv.setDampingFrequency(v.get(fx(f, 4)));
                             rv.setHfDamping(v.get(fx(f, 4)) / kUndampedHz); // the block holds it to at most 1
+                            rv.setModulation(reverbModMs(v.get(fx(f, 7)), P.isPlate[k]), P.isPlate[k] ? kPlateModRateHz : kFdnModRateHz);
                             rv.setPreDelayMs(v.get(fx(f, 5)));
                             rv.setMix(v.get(fx(f, 8)));
                             rv.reset();

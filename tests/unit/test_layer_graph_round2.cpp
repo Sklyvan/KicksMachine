@@ -14,6 +14,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace km::engine;
@@ -140,6 +141,18 @@ TEST_CASE("every block's bound holds for any input: impulse response L1, swept s
                                      v.set(fx(Fx::Phaser, 6), mix);
                                  },
                                  r > 0.9f ? 2.0 : 0.5});
+    for (float r : {0.0f, 0.99f})
+        for (float spread : {0.0f, 0.75f, 1.0f})
+            cases.push_back({"phaser spread " + std::to_string(spread) + " r " + std::to_string(r),
+                             [=](ParamValues& v) {
+                                 fxOn(v, Fx::Phaser);
+                                 v.set(fx(Fx::Phaser, 2), 73.0f);
+                                 v.set(fx(Fx::Phaser, 3), r);
+                                 v.set(fx(Fx::Phaser, 4), 16.0f);
+                                 v.set(fx(Fx::Phaser, 5), spread);
+                                 v.set(fx(Fx::Phaser, 6), 1.0f);
+                             },
+                             2.0});
     for (int st : {1, 16, 128})
         for (float sp : {0.1f, 1.0f, 10.0f})
             for (float mix : {0.5f, 1.0f})
@@ -299,13 +312,16 @@ TEST_CASE("late flanger echoes and reverb tails keep the voice alive", "[p1-eng-
 TEST_CASE("reverb first arrivals stay under kReverbFirstArrivalSeconds", "[p1-eng-003][fast][graph][round2]") {
     // Pins the hold allowance: from an impulse at predelay 0, the first output above kGraphHoldFloor.
     for (int type = 0; type < 2; ++type)
-        for (float damping : {500.0f, 20000.0f})
+        for (const auto& [damping, mod, size] : {std::tuple{500.0f, 0.2f, 0.5f}, {20000.0f, 0.2f, 0.5f}, {500.0f, 1.0f, 0.5f}, {20000.0f, 1.0f, 0.5f},
+                                                 {500.0f, 1.0f, 1.0f}, {20000.0f, 0.2f, 1.0f}, {500.0f, 1.0f, 0.0f}})
             for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
-                INFO("type " << type << " damping " << damping << " at " << sr << " Hz");
+                INFO("type " << type << " damping " << damping << " modulation " << mod << " size " << size << " at " << sr << " Hz");
                 ParamValues v;
                 fxOn(v, Fx::ReverbA);
                 v.set(fx(Fx::ReverbA, 2), static_cast<float>(type));
                 v.set(fx(Fx::ReverbA, 4), damping);
+                v.set(fx(Fx::ReverbA, 6), size);
+                v.set(fx(Fx::ReverbA, 7), mod);
                 v.set(fx(Fx::ReverbA, 8), 1.0f);
                 const ParamValues q = v.quantised();
                 LayerGraph g;

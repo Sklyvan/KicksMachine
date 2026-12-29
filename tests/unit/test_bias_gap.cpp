@@ -31,7 +31,7 @@ namespace {
 constexpr double kSr = 48000.0;
 constexpr std::size_t kFrame = 16384, kSettle = 32768;
 constexpr double kLiveGate = -60.0, kReferenceGate = -80.0;
-constexpr int kSinefold = 3, kOverdrive = 4, kDiode = 5, kInflator = 7, kWavefolder = 9;
+constexpr int kSinefold = 3, kOverdrive = 4, kDiode = 5, kWaveshaper = 6, kInflator = 7, kWavefolder = 9;
 
 struct Reading {
     double live = -400.0, reference = -400.0;
@@ -97,7 +97,7 @@ bool usesEither(const ParamValues& v) {
         if (!v.getBool(pid::shaper(g, pid::ShaperSlot::Enabled))) continue;
         const int type = v.getInt(pid::shaper(g, pid::ShaperSlot::Type));
         if (v.get(pid::shaper(g, pid::ShaperSlot::Bias)) != 0.0f) return true;
-        const bool reads = type == kDiode || type == kInflator || type == kWavefolder;
+        const bool reads = type == kDiode || type == kWaveshaper || type == kInflator || type == kWavefolder;
         if (reads && v.get(pid::shaper(g, pid::ShaperSlot::Shape)) != kPlainCharacter) return true;
     }
     return false;

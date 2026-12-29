@@ -166,7 +166,7 @@ TEST_CASE("Character meets the kick-band gates at every drive up to +48 dB in th
         CHECK(live <= kLiveGate);
         CHECK(ref <= kReferenceGate);
     };
-    for (int type : {5, 7, 9})
+    for (int type : {5, 6, 7, 9})
         for (float character : {0.0f, 0.25f, 0.75f, 1.0f})
             for (float drive : {0.0f, 6.0f, 12.0f, 18.0f, 24.0f, 30.0f, 36.0f, 42.0f, 48.0f})
                 if (type != 5 || character < 0.5f || drive < 36.0f) check(type, drive, character);
@@ -219,7 +219,7 @@ void biasMeetsTheGates(std::initializer_list<int> types) {
         for (float bias : biases)
             for (float drive : {0.0f, 6.0f, 12.0f, 18.0f, 24.0f, 30.0f, 32.0f, 34.0f, 36.0f, 38.0f, 40.0f, 42.0f})
                 check(type, drive, bias, 0.5f);
-        if (type == 5 || type == 7 || type == 9)
+        if (type == 5 || type == 6 || type == 7 || type == 9)
             for (float bias : biases)
                 for (float character : {0.0f, 1.0f})
                     for (float drive : {0.0f, 12.0f, 24.0f, 30.0f, 32.0f, 34.0f, 36.0f, 38.0f, 40.0f, 42.0f, 43.0f})
@@ -250,12 +250,12 @@ TEST_CASE("Bias meets the kick-band gates at every drive: hard, tanh, cubic, sin
     biasMeetsTheGates({0, 1, 2, 3});
 }
 
-TEST_CASE("Bias meets the kick-band gates at every drive: overdrive, waveshaper, half-sine, bitcrusher", "[p4-eng-003][graph][sweep]") {
-    biasMeetsTheGates({4, 6, 8, 10});
+TEST_CASE("Bias meets the kick-band gates at every drive: overdrive, half-sine, bitcrusher", "[p4-eng-003][graph][sweep]") {
+    biasMeetsTheGates({4, 8, 10});
 }
 
-TEST_CASE("Bias and Character meet the kick-band gates at every drive: diode, inflator, wavefolder", "[p4-eng-003][graph][sweep]") {
-    biasMeetsTheGates({5, 7, 9});
+TEST_CASE("Bias and Character meet the kick-band gates at every drive: diode, waveshaper, inflator, wavefolder", "[p4-eng-003][graph][sweep]") {
+    biasMeetsTheGates({5, 6, 7, 9});
 }
 
 TEST_CASE("two biased shapers in one segment meet the kick-band gates at the layout rule's limit", "[p4-eng-003][graph][sweep]") {
