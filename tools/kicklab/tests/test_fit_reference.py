@@ -1066,7 +1066,7 @@ def test_the_best_other_construction_with_lanes_is_polished_beside_a_pinned_one(
 
 
 #: Presets with lanes and all 20 equalisers in use: there is no headroom to take.
-FULL = {"uptempo_02", "uptempo_03", "uptempo_05", "uptempo_07"}
+FULL = {f"uptempo_{n}" for n in ("02", "03", "05", "07", "09", "10", "11")}
 
 
 def test_headroom_takes_free_equalisers_and_only_for_lanes(schema) -> None:
