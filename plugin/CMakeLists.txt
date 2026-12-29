@@ -52,3 +52,6 @@ if(KM_BUILD_TESTS)
     enable_testing() # this directory is added before the root calls it
 endif()
 add_subdirectory(probe)
+
+# The designed window (P7): not linked into the plugin yet.
+add_subdirectory(mockups)

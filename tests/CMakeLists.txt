@@ -1,6 +1,7 @@
 include(Catch)
 
 add_executable(km_tests
+    unit/test_theme_contrast.cpp
     unit/test_fastmath.cpp
     unit/test_fastmath_block.cpp
     unit/test_oscillator.cpp
