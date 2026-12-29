@@ -533,39 +533,52 @@ TEST_CASE("a drive that a lane holds is that drive, for every shaper", "[p4-eng-
             }
 }
 
+namespace {
+
+/// The loudest thing under 20 kHz beside the tone and its harmonics: aliasing. The guard around them takes in the sides
+/// that a slow lane gives them.
+struct Loudest {
+    double db = -200.0, hz = 0.0;
+};
+Loudest aliasing(const std::vector<float>& x) {
+    constexpr std::size_t n = 16384;
+    std::vector<std::complex<double>> a(n);
+    double weight = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+        const double w = 0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2.0 * t) - 0.01168 * std::cos(3.0 * t);
+        weight += w;
+        a[i] = w * static_cast<double>(x[6000 + i]);
+    }
+    fftInPlace(a);
+    Loudest worst;
+    for (std::size_t k = 60; k < n / 2; ++k) {
+        const double hz = static_cast<double>(k) * kSr / static_cast<double>(n);
+        if (hz > 20000.0) break;
+        if (std::abs(hz - kHz * std::round(hz / kHz)) < 120.0) continue;
+        const double db = 20.0 * std::log10(2.0 * std::abs(a[k]) / weight + 1e-12);
+        if (db > worst.db) worst = {db, hz};
+    }
+    return worst;
+}
+
+} // namespace
+
 TEST_CASE("a lane on the drive aliases no more than its limits", "[p4-eng-003][lanes][effect-lanes]") {
-    // The tone and its harmonics are left out; what is left of the spectrum under 20 kHz is aliasing (and the sides of
-    // a lane this slow, which the guard takes in).
-    for (const auto& [q, limit] : {std::pair{RenderQuality::Live, -60.0}, std::pair{RenderQuality::Reference, -80.0}})
-        for (const int type : {0, 1, 4}) {
-            ParamValues v = carrier(0.0f);
-            addShaper(v, 0, 0, type, 0.0f);
-            setLane(v, 0, drive(0), 0.375f, 600.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.0f}, {1.0f, 1.0f, 0.0f}});
-            const auto x = render(v, q);
-            constexpr std::size_t n = 16384;
-            std::vector<std::complex<double>> a(n);
-            double weight = 0.0;
-            for (std::size_t i = 0; i < n; ++i) {
-                const double t = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
-                const double w = 0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2.0 * t) - 0.01168 * std::cos(3.0 * t);
-                weight += w;
-                a[i] = w * static_cast<double>(x[6000 + i]);
+    for (const float base : {0.0f, 30.0f}) // up to 18 and to 48 dB
+        for (const auto& [q, limit] : {std::pair{RenderQuality::Live, -60.0}, std::pair{RenderQuality::Reference, -80.0}})
+            for (int type = 0; type < 11; ++type) {
+                if (type == 10) continue; // the bitcrusher's steps are its sound (D-190)
+                ParamValues v = carrier(0.0f);
+                addShaper(v, 0, 0, type, base);
+                ParamValues top = v;
+                top.set(drive(0), base + 18.0f);
+                setLane(v, 0, drive(0), 0.375f, 600.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.0f}, {1.0f, 1.0f, 0.0f}});
+                const Loudest moving = aliasing(render(v, q)), held = aliasing(render(top, q));
+                INFO("type " << type << " from " << base << " dB at " << qualityName(q) << ": " << moving.db << " dBFS at " << moving.hz
+                             << " Hz, held at the top " << held.db);
+                CHECK(moving.db < limit);
             }
-            fftInPlace(a);
-            double worst = -200.0, at = 0.0;
-            for (std::size_t k = 60; k < n / 2; ++k) {
-                const double hz = static_cast<double>(k) * kSr / static_cast<double>(n);
-                if (hz > 20000.0) break;
-                if (std::abs(hz - kHz * std::round(hz / kHz)) < 120.0) continue;
-                const double db = 20.0 * std::log10(2.0 * std::abs(a[k]) / weight + 1e-12);
-                if (db > worst) {
-                    worst = db;
-                    at = hz;
-                }
-            }
-            INFO("type " << type << " at " << qualityName(q) << ": " << worst << " dBFS at " << at << " Hz");
-            CHECK(worst < limit);
-        }
 }
 
 // ------------------------------------------------------------------------------------- row 5: reverb Mix
