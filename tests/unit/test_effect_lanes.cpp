@@ -802,7 +802,7 @@ TEST_CASE("lanes behind a run of shapers count its latency", "[p4-eng-003][lanes
 
 TEST_CASE("a shaper after a lane on its drive is the one without a lane", "[p4-eng-003][lanes][effect-lanes]") {
     // The shaper runs at the highest drive all the note and its input is turned down: at rest under that top it has to be
-    // the lower drive, for the folders too, whose drive is bent. A diode settles its offset, so it is given more.
+    // the lower drive, for the folders too, whose drive is bent.
     for (const RenderQuality q : {RenderQuality::Live, RenderQuality::Reference})
         for (int type = 0; type < 11; ++type) {
             ParamValues v = carrier(-6.0f);
@@ -810,7 +810,7 @@ TEST_CASE("a shaper after a lane on its drive is the one without a lane", "[p4-e
             const auto want = render(v, q, 45);
             setLane(v, 0, drive(0), 0.25f, 100.0f, {{0.0f, 0.0f, 0.0f}, {0.4f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}});
             INFO("type " << type << " at " << qualityName(q));
-            CHECK(worstDifference(render(v, q, 45), want, 24000) < (type == 3 ? 1e-3 : 1e-4));
+            CHECK(worstDifference(render(v, q, 45), want, 24000) < 1e-5);
         }
 }
 
@@ -841,6 +841,50 @@ TEST_CASE("effect lanes without a sounding target change no bit", "[p4-eng-003][
         CHECK(sameBytes(render(v, q), still));
         CHECK(sameBytes(render(w, q), still));
     }
+}
+
+TEST_CASE("a gain lane on a cut and a lane on a layer that is off change no bit and no length", "[p4-eng-003][lanes][effect-lanes]") {
+    std::mt19937 rng(0x0FF);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    constexpr std::array<int, 4> kNoGain{1, 2, 5, 6}; // low cut, high cut, notch, band-pass
+    const auto play = [](const ParamValues& v, int note) {
+        auto voice = std::make_unique<KickVoice>();
+        voice->prepare(kSr, 64, RenderQuality::Live);
+        voice->setParams(v);
+        voice->setTempo(150.0);
+        voice->noteOn(note, 127);
+        std::vector<float> x;
+        while (voice->isActive() && x.size() < 192000) {
+            x.resize(x.size() + 64);
+            voice->processTimbre(x.data() + x.size() - 64, 64);
+        }
+        return x;
+    };
+    for (const bool layerOff : {false, true})
+        for (int round = 0; round < 40; ++round) {
+            ParamValues v;
+            v.set(pid::kVoiceLengthSec, 0.2f + 0.3f * unit(rng));
+            const Route route = layerOff ? Route::Tail : static_cast<Route>(static_cast<int>(6.99f * unit(rng)));
+            addShaper(v, 0, 3);
+            v.set(pid::shaper(0, ShaperSlot::Route), static_cast<float>(route));
+            for (std::uint32_t b = 0; b < 4; ++b) {
+                const int type = layerOff && b < 2 ? 0 : kNoGain[static_cast<std::size_t>(3.99f * unit(rng))];
+                addBell(v, b, static_cast<int>(7.99f * unit(rng)), type, 20.0 * std::pow(1000.0, static_cast<double>(unit(rng))), 0.0f, 0.3f + 7.0f * unit(rng));
+                v.set(pid::bell(b, BellSlot::Route), static_cast<float>(route));
+                std::vector<Point> points;
+                for (int p = 0; p < 5; ++p) points.push_back({0.25f * static_cast<float>(p), unit(rng), 2.0f * unit(rng) - 1.0f});
+                setLane(v, b, layerOff && b % 2 == 0 ? bellFreq(b) : bellGain(b), 2.0f * unit(rng) - 1.0f, 200.0f + 1800.0f * unit(rng), points);
+            }
+            if (round % 2 == 1) addReverb(v, Fx::ReverbA, false, 0.4f);
+            if (round % 2 == 1) v.set(pid::fx(Fx::ReverbA, pid::kFxRoute), static_cast<float>(Route::Bus));
+            v.set(pid::layer(Layer::Tail, LayerSlot::Enabled), layerOff ? 0.0f : 1.0f);
+            const int note = 26 + round % 24;
+            const auto still = play(lanesOff(v), note), moved = play(v, note);
+            INFO((layerOff ? "layer off" : "gain on a cut") << ", round " << round);
+            REQUIRE_FALSE(still.empty());
+            CHECK(moved.size() == still.size());
+            CHECK(firstDifference(moved, still) == -1);
+        }
 }
 
 TEST_CASE("a lane on a parameter that no lane can move is reported", "[p4-eng-003][lanes][effect-lanes]") {
@@ -1108,16 +1152,20 @@ TEST_CASE("effect lanes go on while their chain sleeps", "[p4-eng-003][lanes][ef
 }
 
 TEST_CASE("a chain does not sleep while its moving bell rings, and the lane goes on while it does", "[p4-eng-003][lanes][effect-lanes]") {
+    // The last way: at exactly 0 dB the bell hands on what comes in, so the shapers behind it are at rest while its band
+    // still rings, and the ring is heard again when the gain goes up.
+    const std::vector<Point> through0{{0.0f, 1.0f, 0.0f}, {0.02f, 1.0f, 0.0f}, {0.021f, 0.0f, 0.0f}, {0.15f, 0.0f, 0.0f}, {0.151f, 1.0f, 0.0f}};
     for (const bool insideRun : {false, true})
-        for (const float sharp : {0.7f, 20.0f}) { // one that is at rest long before the second hit, one that rings
+        for (const int way : {0, 1, 2}) { // one that is at rest long before the second hit, one that rings, one at 0 dB
+            const float sharp = way == 0 ? 0.7f : 20.0f;
             ParamValues v = carrier();
-            addBell(v, 0, 1, 0, 150.0, 6.0f, sharp);
+            addBell(v, 0, 1, 0, 150.0, way == 2 ? 0.0f : 6.0f, sharp);
             if (insideRun) {
                 addShaper(v, 0, 0, 0, -6.0f);
                 addShaper(v, 1, 2, 0, -6.0f);
             }
-            setLane(v, 0, bellGain(0), 0.2f, 900.0f, kFive);
-            setLane(v, 1, bellFreq(0), 0.3f, 900.0f, kFive);
+            setLane(v, 0, bellGain(0), 0.2f, 900.0f, way == 2 ? through0 : kFive);
+            if (way != 2) setLane(v, 1, bellFreq(0), 0.3f, 900.0f, kFive);
             const ParamValues q = v.quantised();
             std::array<std::vector<float>, 2> out;
             std::array<std::uint64_t, 2> skipped{};
@@ -1130,15 +1178,20 @@ TEST_CASE("a chain does not sleep while its moving bell rings, and the lane goes
                 graph->setRestSkip(skip);
                 graph->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 40, &lanes);
                 std::vector<float> x(48000, 0.0f);
-                for (std::size_t i = 0; i < 640; ++i) x[i] = x[28800 + i] = 0.3f * static_cast<float>(std::cos(0.02 * static_cast<double>(i)));
+                for (std::size_t i = 0; i < 640; ++i) x[i] = x[(way == 2 ? 40800 : 28800) + i] = 0.3f * static_cast<float>(std::cos(0.02 * static_cast<double>(i)));
                 std::array<const float*, kNumSources> src{};
                 src[static_cast<std::size_t>(Route::Tail)] = x.data();
                 out[skip ? 1 : 0].resize(x.size());
                 graph->process(src, out[skip ? 1 : 0].data(), x.size());
                 skipped[skip ? 1 : 0] = graph->restSkippedSamples();
             }
-            INFO((insideRun ? "inside a run" : "at the base rate") << ", Q " << sharp);
-            if (sharp < 1.0f) CHECK(skipped[1] > 1000);
+            INFO((insideRun ? "inside a run" : "at the base rate") << ", way " << way);
+            if (way == 0) CHECK(skipped[1] > 1000);
+            if (way == 2) { // the case is only worth something if the ring comes back
+                double lifted = 0.0;
+                for (std::size_t i = 7000; i < 12000; ++i) lifted = std::max(lifted, std::abs(static_cast<double>(out[0][i])));
+                CHECK(lifted > 1e-3);
+            }
             CHECK(firstDifference(out[0], out[1]) == -1);
         }
 }

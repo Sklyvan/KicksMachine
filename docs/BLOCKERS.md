@@ -586,7 +586,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Close when:** macOS has passed with it. A red run now is a real finding.
 
 ## OPEN P4-ENG-003 effect lanes row 11: a moving kick can read worse than the worst constant value on the way
-- **Measured:** 15 bundled presets, notes 24 to 47, live at 48 kHz, one lane each: 2424 kicks (`gabber_01` has no bell on its tail). The rule is that of D-585. No reading in Reference was over its DC limit. Kicks that break it:
+- **Measured:** 15 bundled presets (not `uptempo_09` to `11`, which came later), notes 24 to 47, live at 48 kHz, one lane each: 2424 kicks (`gabber_01` has no bell on its tail). The rule is that of D-585. No reading in Reference was over its DC limit. Kicks that break it:
 
   | Lane on the tail | Distance live against Reference | Live DC | Largest over the worst constant value |
   |---|---|---|---|

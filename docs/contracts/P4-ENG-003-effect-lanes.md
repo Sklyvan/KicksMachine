@@ -47,12 +47,13 @@ Row 7 of the level lanes (D-585) is measured again in the same work, for the lea
 
   | Lanes of five points on the bell | 1 | 2 | 3 | 5 | 8 |
   |---|---|---|---|---|---|
-  | Largest growth | 2.6 | 4.0 | 5.8 | 8.4 | 11.1 |
+  | Largest growth found, lanes on frequency and gain | 2.6 | 4.0 | 5.8 | 8.4 | 11.1 |
   | Largest share of the bound | 0.89 | 0.88 | 0.89 | 0.88 | 0.92 |
 
-  A gain that jumps once by 24 dB on a peak grows it by up to 2.5; the bound allows 8.8 there, and is wider still for several gain lanes, so a chain behind such a bell can go to 8x without need. The first form of the bound did not count the lanes: one lane went over it by 15 percent, eight by 3.4 times. The review found that. The search is no proof. The usual form of the filter grew by up to 63 with one lane and was dropped.
+  A gain that jumps once by 24 dB on a peak grew it by up to 2.7 in a later scan (44.1 kHz, bell at 11.5 kHz, Q 5.6), a little more than the 2.6 of the table; the bound allows 8.8 there, and is wider still for several gain lanes, so a chain behind such a bell can go to 8x without need. The first form of the bound did not count the lanes: one lane went over it by 15 percent, eight by 3.4 times. The review found that. The search is no proof. The usual form of the filter grew by up to 63 with one lane and was dropped.
 - **Row 10:** a moving drive aliases less than the drive held at its top, for ten shapers (the bitcrusher's steps are its sound): at most -71 dBFS live and -98 in Reference, up to 48 dB of drive.
 - **Row 11, open:** see `docs/BLOCKERS.md`, OPEN P4-ENG-003 effect lanes row 11.
 - **Row 12, open at 4x and 8x:** eight moving bells take 12 us per 128 samples at the base rate, 41.5 us inside a run at 4x and 73.5 us at 8x. The budget of 16 us holds for the first only. Two earlier rows of figures (5.5, 15, 28 and 9.9, 32.5, 58) were of lanes that held for a part of the time. `BM_KickVoiceBlock64`, no lanes: -0.5 to +0.9 percent against the base commit, limit 3.
 - **Also measured in the review:** a description with nothing cached costs 22 us instead of 5 with a frequency lane on each of eight bells, paid when such a bell or lane changes. A moving drive costs a folder about 5 us per group and 128 samples at 8x.
-- **Evaluated on Linux** (29 December 2026, f39bd454): rows 1 to 10 pass, 11 and 12 stay open. Of 37 planted defects 19 went unseen. Tests for them came after: all that can change a sound are caught now. Left: a moving bell not asked for rest inside a run (the shapers behind it are awake as long as it rings), a gain lane on a cut and a lane on a layer that is off (time only), and a wider margin for shelves (the bound is an envelope).
+- **Evaluated on Linux** (29 December 2026, f39bd454): rows 1 to 10 pass, 11 and 12 stay open. Of 37 planted defects 17 went unseen.
+- **Evaluated again** (29 December 2026, 820ec784): the engine is right wherever it was probed. Tests had been added for the 17, and three more were still needed: a bell inside a run whose gain rests at 0 dB while its band rings (asleep too early, the ring was lost, up to -40 dBFS), a gain lane on a cut (up to -98.5 dBFS) and a lane on a layer that is off (up to -120 dBFS, and another length). They are in now. Unseen by choice: the wider margin for shelves in the bound, which no search needed.
