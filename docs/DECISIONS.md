@@ -3934,4 +3934,5 @@ Every preset makes the Debug tests longer, and one of three shards ran into its 
 - **What happened:** "idle poll T2: no wake is lost in 100,000 rounds" ran into its own 300 s, then into the 600 s of ctest, on Windows (87baf48, job 162289621343). No wake was lost.
 - **Cause, in the test:** a client that always has a job keeps the passes back to back. Its stand-in render slept for 20 us, and a sleep on Windows can last until the next tick of the clock, up to 15.6 ms. With that tick imitated on Linux, one client made 2975 rounds in 20 s, at 6.7 ms each. The pool itself does not wait between a render and the next pass.
 - **Now** the stand-in yields until its 20 us are over. Rounds, seeds and limits are unchanged. The case prints rounds, time per round and passes per second, also when it gives up.
-- **Not yet shown:** the readings on Windows, which decide whether this was all of it.
+- **Not looser** (evaluator): with three planted faults that lose wakes, the old case was red in 43 of 60 sections and the new one in 47 of 60; the whole case was red in every run of both.
+- **Not yet shown:** the cause on Windows itself. The log of the red run does not say how many rounds it made. The new readings decide whether this was all of it.
