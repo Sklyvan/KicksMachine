@@ -2,7 +2,7 @@
 
 ## Now
 - **Three more controls that did nothing now sound (P4-ENG-003, D-675 to D-677, branch feat/inert-params-2); `passes` untouched:** reverb Mod, the waveshaper's Character (five curves) and phaser Spread. Their defaults are the sound of before: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 11 to 12. Next: reverb Size and the drawn curves are what is left of slice 1 and 2.
-  - **Evaluated on Linux, this slice passes** (29 December 2026); the golden record for version 12 is in place with both Windows tags. P4-ENG-003 itself stays open. Phaser Spread was changed after that (it now pulls the notches apart) and needs its own look.
+  - **Evaluated on Linux, this slice passes** (29 December 2026); the golden record for version 12 is in place with both Windows tags. P4-ENG-003 itself stays open. Phaser Spread was changed after that (it now pulls the notches apart) and evaluated again on Linux: it passes too, and no render of the record moved.
 - **Reverb Damping now does something (P4-ENG-003, D-674, branch feat/reverb-damping); `passes` untouched:** below 8 kHz the highs of a reverb die sooner than its lows, for a dark reverb before the distortion. At the default and above nothing changes: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 10 to 11.
   - **Evaluated on Linux, this slice passes** (28 December 2026); the golden record for version 11 is in place with both Windows tags. P4-ENG-003 itself stays open.
   - P3-DSP-026B is not passed: what is missing is listed in BLOCKERS, NOTE P3-DSP-026B.
