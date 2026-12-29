@@ -601,12 +601,14 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **In 8 of the 178 live DC cases** the kick is inside the limit at every constant value and goes over it only because it moves. In all others a constant value is over it too.
 - **Not the new targets as such, as far as shown:** a lane of the same shape on the tail's level, which acts since D-563, breaks the rule as often: the -24 dB jump in 112 (distance) and 43 (DC) of 360 kicks, a ramp up to 8 dB in 57 and 60.
 - **No preset has such a lane today.** A preset that gets one is judged as saved, like those with level lanes. No limit changed.
-- **Close when:** P4-ENG-001 (live DC) and P4-ENG-002 (live against Reference) are settled, or the orchestrator accepts the row with a scope.
+- **Stays open (orchestrator, 29 December 2026):** it has the root of the level lanes, so it is worked on with live DC as a whole (P4-ENG-001), not by itself.
+- **Close when:** P4-ENG-001 (live DC) and P4-ENG-002 (live against Reference) are settled.
 
 ## OPEN Eight moving bells inside an oversampled run are over the budget (effect lanes, D-696)
 - **Budget:** 16 us per 128 samples at 48 kHz. `BM_BellLanes`, Linux x64 cloud VM, medians: 12 us at the base rate, **41.5 us at 4x, 73.5 us at 8x**. That is up to 9 us a bell. After their lanes have ended the eight cost 5.3 us at the base rate and 28 us at 8x.
 - **Tried:** working the steps ahead in vectors of two gave the same bits and no gain.
-- **Close when:** coefficients are worked out for fewer samples at high rates with the state still bounded, or the budget is given for the rate the bells run at. Who decides: the orchestrator.
+- **Decided (orchestrator, 29 December 2026):** the budget stays and this stays open; no work on the cost now. Until it is closed no bundled preset gets eight moving bells, and the lane editor has to know this entry.
+- **Close when:** coefficients are worked out for fewer samples at high rates with the state still bounded, and the eight bells are inside the budget at 4x and 8x.
 
 ## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: new rule, holds for the lanes of the test only (level lanes, D-585)
 - **Seen by the evaluator** (605619c1, Linux, clang 18, every note from 24 to 47, own lanes): 69 of 4520 readings that are inside a cap without lanes go over it with lanes. Those on bundled presets, all with lifting lanes:
@@ -625,7 +627,10 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Not a fault of the lane code, as far as shown:** in all of these but one a constant lift of the same size reads worse, which fits the known live against reference difference (P4-ENG-002). The exception is `uptempo_01` at 38 (constant 0.00034). Seven planted lane defects were all caught by cases outside row 7.
 - **Since then (D-585):** over notes 24 to 47 a lane may read no worse than the worst constant level on its way. All readings of the table pass this except `uptempo_01` at 38 (live DC 0.00127 against 0.00115), which is on the list of exceptions with 55 readings of other kicks or notes.
 - **Judged again by the evaluator (2ad7097):** passes for the lanes of the test; eleven planted lane defects were all caught. With other lanes the rule breaks on bundled presets, see the next entry.
-- **Close when:** the orchestrator accepts the row with that scope.
+- **What the tests cover:** the lanes of the test only, at 48 kHz, velocity 127, notes 24 to 47, with 56 listed exceptions. Two of those are bundled presets with the test's lanes put on them, `uptempo_01` at 38 (live DC) and `zaag_01` at 24 (clean peak, a close call); both have been on the list since 25 December 2026 (#102). As shipped the two presets have no lanes.
+- **What they do not cover:** other lanes, rates and velocities, and the presets with lanes of their own, which are judged as saved.
+- **Not accepted with that scope (orchestrator, 29 December 2026):** it would make the acceptance smaller. The tests stay as they are and the row stays open.
+- **Close when:** the row holds without the exceptions, or Joan accepts them.
 
 ## OPEN A moving gain makes DC in the live voice, on bundled presets too (level lanes, D-585; related: D-453)
 - **Seen by the evaluator** (random lanes, 2 to 12 dB, 60 to 600 ms, 360 kicks on the bundled presets, notes 24 to 47). Those more than 1 percent over the rule of row 7:

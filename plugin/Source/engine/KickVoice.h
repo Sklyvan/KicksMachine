@@ -64,7 +64,8 @@
 // the clipper's. With an empty description the voice sums the layers directly, exactly as before.
 //
 // Level lanes (P4-ENG-003, D-563, LevelLanes.h): an enabled lane on a layer's `level` or on a shaper
-// group's `outGain` moves it per sample from the note-on; lanes with another target do nothing yet. The
+// group's `outGain` moves it per sample from the note-on. Lanes on a bell's gain or frequency, a shaper's
+// drive and a reverb's Mix act inside the graph (D-696, LayerGraph.h); any other target does nothing. The
 // layer's factor goes onto its output, after the repitch and after the sum of the punch hits, so the curve
 // has the same length at every note and the shared-hit history holds no lane. The clipper tiers and
 // busPeak use the highest value a lane reaches. A core counts as sounding until its lanes have ended.
