@@ -1,4 +1,4 @@
-# Contract: ten bundled Uptempo presets (exceptions: 02 to 08 accepted by Joan, D-661; 09 to 11 decided by the lead session, D-666)
+# Contract: ten bundled Uptempo presets (exceptions: 02 to 08 accepted by Joan, D-661; 09 to 11 on 29 December 2026, D-666)
 
 Joan accepted seven Uptempo kicks by ear on 26 December 2026 ("awesome and perfectly usable"). They heard the live render at the home note with the accepted side below. The decision ids are D-658 to D-669. Three more kicks, 09 to 11, have their own section at the end.
 
@@ -44,7 +44,7 @@ The live DC is far over the rule for a shipped kick (P4-ENG-001, 0.1 percent of 
 Tempo in the tests: 200 BPM for 02 to 06, 160 for 07 and 08.
 
 ## Uptempo 09 to 11
-Home note 30 and 180 BPM for all three. Joan heard them in the width of the plugin and accepted that (D-666). The exceptions are the lead session's decision, not Joan's yes to the figures.
+Home note 30 and 180 BPM for all three. Joan heard them in the width of the plugin and accepted that (D-666). The exceptions were first the lead session's decision; Joan accepted them with the figures on 29 December 2026.
 
 | Preset | `widener.freq` | `widener.width` | `widener.lowBypass` |
 |---|---|---|---|

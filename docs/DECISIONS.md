@@ -3842,6 +3842,37 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
 - **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.
 
+## D-680 Every colour of the window is a named tone (P7-UI-001)
+- **Decision:** `ui/Palette.h` has a list of tones: black, one of the five colours of BRIEF 12, or a tint of one of them over black. Drawing code has no colour of its own. Text goes through `Theme::text()`, which takes the tone of the letters and the tone behind them, and only pairs of a fixed list (at least 4.5:1) are allowed.
+- **Why:** a test can then read every text that is really drawn, its contrast, its background and its box.
+- **Roles:** orange for the pitch curve and what is selected, yellow for hover, selection and hits, on black only, green only for a state. A block that is on also has a filled dot, so the state is never in the colour alone.
+
+## D-681 Archivo Black for names, Inter for text and values (P7-UI-002)
+- **Decision:** both SIL OFL 1.1 without a reserved font name. Subsets for Latin, 137 KB for the three files. Values use the `tnum` digits of Inter, so a number does not move while it changes.
+- **How they are made:** `plugin/Resources/fonts/README.md`.
+
+## D-682 Where Tok, Punch and Tail begin in the picture (P7-UI-003)
+- **Decision:** the boundaries come from the envelopes of the layers, not from an analysis of the sound: Tok ends with the last of Tok, Tick and Noise that is at most a click long, Punch with the punch layer. The pitch line is that of the layer that carries the note (the tail, else the punch); a punch that falls in another way has a thin line of its own beside it, without nodes.
+- **Why:** they are the settings that the user can drag, and they do not jump when a distortion changes the waveform.
+
+## D-683 The mockups are drawn by the code of the window (P7-UI-003)
+- **Decision:** `km_ui_mockups` draws the components to PNG from a real preset and its reference render. The library `km_ui` is not linked by the plugin yet, and the processor may include nothing of `plugin/Source/ui/` (`scripts/check_plugin_glue.py`).
+- **Examples, not measured:** CPU figure, undo state, playhead, render state and quality.
+
+## D-684 Joan chose the layout: Design A (P7-UI-003)
+- **Joan's choice, 28 December 2026, passed on by the lead session:** "We will go with Design A." This is the set of `docs/img/ui/`, drawn by the theme. Two other directions stay on branch wip/ui-concepts as a record; no part of them is used.
+- **Joan's wish:** no mascot in the header ("I think you can get rid of the logo on the top corner"). The name stays as text at the left edge and the preset field takes the room. This departs from BRIEF 12 and from the texts of P7-UI-004 and P7-UI-016, which name a mascot there; those texts are not changed. The browser keeps its mascot.
+- **Changes by the lead session:** "Unverified" stands once, in the details of the chosen kick, and no longer on rows and header. The layer cards have three rows of blocks and up to five only for a kick that needs them (today Zaag 02 and 03); the room goes to the waveform and to larger knobs.
+- **Descriptions of the bundled presets** are written for musicians. Only `description` and the internal tag "milestone" changed, no value.
+
+## D-685 The window names notes as Ableton Live does: C3 is note 60
+- **Decision:** `ui::noteName()` gives F0 for note 29. Joan works in Live, where a clip shows that name.
+- **Not changed:** `render_cli`, the tests and the documents keep C4 = 60 (BRIEF, contracts P1-ENG-008 and P5-PLG-002). What `render_cli --note F1` renders is F0 in the window.
+
+## D-687 Window pictures are not pictures of the analysis report
+- **Decision:** the name and reference checks of P2-DOC-002 leave out `docs/img/ui` (BRIEF 12, P7-UI-003), which has its own check for exactly the six pictures and no other folder; privacy and metadata checks still read all of `docs/img`.
+- **Links:** a symbolic link below `docs/img` is red, and a linked `docs/img/ui` is not left out; the planted link cases skip only where Windows refuses the right to create a link.
+
 ## D-672 Technical decisions and confirmed flips no longer wait for Joan
 - **Joan's word, 28 December 2026,** to the lead session: "I told you that I want you to implement everything without asking me, you decide."
 - **Reading of the lead session:** it decides technical questions and logs them here. A `passes` flag is flipped when the evaluator says PASS, and by the evaluator only. Without a PASS there is no flip.

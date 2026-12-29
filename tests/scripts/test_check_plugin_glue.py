@@ -434,6 +434,9 @@ def test_the_rules_follow_the_block(tmp_path: Path, line: str) -> None:
         '#import "plugin/PluginEditor.h"',
         '#include "plugin/plugineditor.h"',
         '#include "modules/juce_gui_basics/juce_gui_basics.h"',
+        '#include "ui/Theme.h"',
+        '#include "../ui/Views.h"',
+        '#include "UI/ViewState.h"',
         "#include WINDOW_HEADER",
         "void P::a() { getActiveEditor()->repaint(); }",
         "void P::a() { createEditorIfNeeded(); }",
@@ -481,6 +484,17 @@ def test_the_window_behind_another_header_is_found(tmp_path: Path) -> None:
     deeper.write_text('#include "plugin/PluginEditor.h"\n', encoding="utf-8")
     found = glue.check(tmp_path)
     assert any("HostParams.h > Deeper.h > plugin/PluginEditor.h" in v for v in found)
+
+
+def test_a_folder_that_only_ends_in_ui_is_not_the_window(tmp_path: Path) -> None:
+    plant(tmp_path, source=SOURCE + '#include "engine/HostParams.h"\n')
+    engine = tmp_path / "plugin" / "Source" / "engine"
+    engine.mkdir()
+    header = engine / "HostParams.h"
+    header.write_text('#include "gui/Curve.h"\n#include "Ui.h"\n', encoding="utf-8")
+    assert glue.check(tmp_path) == []
+    header.write_text('#include "ui/KickPicture.h"\n', encoding="utf-8")
+    assert any("ui/KickPicture.h" in v for v in glue.check(tmp_path))
 
 
 def test_the_window_may_know_itself_and_the_processor(tmp_path: Path) -> None:

@@ -6,6 +6,12 @@
   - The evaluator passed both acceptance lines. It found uptempo rolls without a fundamental between D2 and A#2; the test reads these notes since, and one fresh roll in 3476 still fails.
   - **Joan heard zaag and gabber rolls and did not accept them** (D-705): all sound the same, and zaag is not usable.
   - Next: rolls from the accepted zaag and uptempo kicks, with changes one can hear. No button and no pull request before that.
+- **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 and 002 pass, 003 waits for Joan to see the pictures:** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.
+  - The seven new Uptempo presets have plain descriptions too, written from their stored renders; no value changed.
+  - Joan chose this layout, "Design A" (D-684). Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`, without a mascot in the header, with larger knobs and descriptions in plain words.
+  - Notes are named as in Ableton Live (C3 = 60, D-685); `render_cli` keeps C4 = 60.
+  - Still to do with the real display (P7-UI-005): with extreme settings no bundled preset has, TAIL can touch "Hz" and pitch labels can meet.
+  - No CI job compares the pictures with the code (Linux ctest `ui_mockups_current` only). Not covered: Windows, macOS.
 - **Repeated automation points, rate change, nightly grids (branch feat/cached-playback, D-655, D-657, D-672):**
   - Points that only repeat a value cost next to nothing (P5-PAR-002).
   - **Evaluator (f802eb0, `passes: true`, 133 of 279):** P5-PAR-002 PASS, with "within 1 sample" for a sounding kick read as in D-651. Windows job 162128253577: all 36 tests of the feature pass, the repeated points (D-655) among them. Not seen: D-655 on macOS (the 35 older tests passed there on b219634e, job 161304418508), points through the wrapper on Windows and macOS, a real host.

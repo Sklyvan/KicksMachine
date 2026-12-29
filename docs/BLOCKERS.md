@@ -625,8 +625,8 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 - **Still true:** the live sound sits off zero, takes headroom and can click where a kick is cut. The stored render and an export do not.
 - **Watch:** `uptempo_08` has 0.6 percent of room under its cap (D-663). The width does not reach the accepted side (D-659).
 
-## DECIDED Uptempo 09 to 11: live DC and other exceptions (D-666)
-- **Decided by the lead session on 28 December 2026** under Joan's delegation, not a yes from Joan to the figures: live DC up to 13.7 percent of the peak as saved and 15.6 under the macros (limit 0.1), the tail pitch of 10 on three notes and of 11 on two, the lane rule of 09 on two notes, live against stored, the live cost.
+## ACCEPTED Uptempo 09 to 11: live DC and other exceptions (D-666)
+- **Joan accepted them on 29 December 2026,** asked with the figures; before that they were the lead session's decision: live DC up to 13.7 percent of the peak as saved and 15.6 under the macros (limit 0.1), the tail pitch of 10 on three notes and of 11 on two, the lane rule of 09 on two notes, live against stored, the live cost.
 - **Watch:** the tail of 09 on note 33 is 0.2 cents under its limit and not listed.
 
 ## OPEN The treble depends on the sample rate (P1-ENG-007, D-630 to D-635)

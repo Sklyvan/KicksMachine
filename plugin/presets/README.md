@@ -112,7 +112,7 @@ The cure and its price are in `docs/BLOCKERS.md` ("Zaag 02 and 03").
 Accepted by ear at the home note. Like Zaag 02 and 03 they break the rules above on lanes, even harmonics, shapers per layer,
 drive and pass-through blocks: the ring modulator stands at mix 0 between the two clippers in all ten, and the phaser of 03
 (mix 0.001) and the flangers of 07 (0.004) and 09 (0.005) do next to nothing. Their live DC is far over the limit for a shipped kick. Joan
-heard 02 to 08 and accepted that (D-661). For 09 to 11 Joan accepted the sound, and the lead session decided the figures (D-666).
+heard 02 to 08 and accepted that (D-661). Joan accepted 09 to 11 too, sound and figures (D-666).
 
 While a kick plays live, a part of it sits off zero. Once its stored render is ready it does not, and an export uses stored
 renders. The offset itself can not be heard, but it takes headroom and can click where a kick is cut or a limiter follows.
