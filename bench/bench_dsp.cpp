@@ -602,6 +602,7 @@ static void BM_BellLanes(benchmark::State& state) {
             benchmark::DoNotOptimize(x.data());
         }
     }
+    state.SetItemsProcessed(state.iterations() * 128);
 }
 BENCHMARK(BM_BellLanes)
     ->Args({8, 0, 1, 1})->Args({8, 1, 1, 1})->Args({8, 0, 4, 1})->Args({8, 1, 4, 1})->Args({8, 0, 8, 1})->Args({8, 1, 8, 1})->Args({8, 0, 1, 0})
