@@ -27,6 +27,17 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
 - **Compare:** the same with `--sr 192000`, where the aliasing is far lower. A haze that is still there is not aliasing: these kicks change from cycle to cycle.
 - **Problem if:** a rough haze stands out that has nothing to do with the note, or one note sounds clearly dirtier than its neighbours.
 
+## Rolls (P5-PRE-002, D-700): before the button ships
+Four rolls per style next to its start preset, zaag and gabber first. Seeds 1, 2, 3 and 4, not picked by ear or by reading.
+- **Judge:** is each roll a usable kick of its style, and do the four differ enough to press the button again?
+- **Know:** euphoric, raw, frenchcore and uptempo roll around presets that are to be replaced, so only the mechanism counts there.
+- **Render,** with BPM and note of the start presets above (F#1; uptempo F#2):
+  ```powershell
+  $env:KM_ROLL_STYLE = "zaag"; $env:KM_ROLL_SEED = "1"; $env:KM_ROLL_OUT = "renders\zaag_roll_1.json"
+  build\tests\km_roll_tests.exe "[.write]"
+  build\render_cli\render_cli.exe --preset renders\zaag_roll_1.json --note F#1 --bpm 160 --quality reference --out renders\zaag_roll_1.wav
+  ```
+
 ## Onset overshoot of the presets through the limiter (D-441)
 - **Claim to check:** the bus clipper holds the tail at its ceiling (-0.3 dBFS in all six presets), but a clipped wide-band onset leaves it above the ceiling, because the decimator removes the harmonics above the base band. The true-peak limiter (-0.1 dBTP) then turns the attack down. Measured at the note and tempo of the list above, velocity 127, 48 kHz, Live (LiveHq reads the same). "Held" is the time the limiter takes off more than 1 dB:
 

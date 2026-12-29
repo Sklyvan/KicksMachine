@@ -15,7 +15,7 @@ namespace km::engine {
 namespace {
 
 constexpr std::string_view kStar = "eq*.";
-constexpr std::int64_t kMaxSteps = std::int64_t{1} << 30; // so that a difference times 32 bits fits 64
+constexpr std::int64_t kMaxSteps = (std::int64_t{1} << 30) - 1; // so that a difference times 32 bits fits 64
 
 std::uint64_t fnv1a(std::string_view text, std::uint64_t h = 14695981039346656037ull) noexcept {
     for (const char c : text) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
@@ -66,6 +66,8 @@ public:
         if (!version || !version->isNumber() || version->asNumber() != 1.0) throw TableError{"has an unknown version"};
         style.id = text(root, "style");
         if (style.id != table.id) throw TableError{"names the style '" + style.id + "'"};
+        style.source = text(root, "source");
+        if (style.source != "hand-set" && style.source != "fitted") throw TableError{"does not say whether it is hand-set or fitted"};
         style.startId = text(root, "start");
         const auto at = std::find_if(presets.begin(), presets.end(), [&](const BundledPreset& p) { return p.id == style.startId; });
         if (at == presets.end()) throw TableError{"starts from '" + style.startId + "', which is no preset"};
@@ -174,6 +176,7 @@ private:
 Roller::Roller(std::span<const BundledPreset> tables, std::span<const BundledPreset> presets) {
     for (const BundledPreset& table : tables) {
         try {
+            if (std::any_of(styles_.begin(), styles_.end(), [&](const Style& s) { return s.id == table.id; })) throw TableError{"is there twice"};
             styles_.push_back(Reader(table, presets).style);
         } catch (const TableError& e) {
             errors_.push_back("roll table '" + std::string(table.id) + "' " + e.why);

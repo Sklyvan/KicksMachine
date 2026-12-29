@@ -3876,16 +3876,18 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
 - **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
 
-## D-700 to D-703: Roll: hand-set tables, the same bytes for a seed everywhere (P5-PRE-002, 2026-12-29)
+## D-700 to D-704: Roll: hand-set tables, the same bytes for a seed everywhere (P5-PRE-002, 2026-12-29)
 - **D-700, decided by the lead session under D-672:**
   - Rolls start from the six presets that keep the plain rules without exceptions, one per style, and use hand-set ranges. There are no fitted distributions in the repository until P6-FIT-008.
-  - The feature description says "fitted", so `passes` stays false until that data replaces the tables. It is then a change of data only.
+  - The feature description says "fitted", so `passes` stays false until that data replaces the tables. The engine then stays as it is, for continuous values; the contract lists what the format does not cover.
   - Joan hears four rolls per style before the button ships, zaag and gabber first.
   - Not settled: whether uptempo rolls may start from `uptempo_02` to `11`. That needs exceptions, so Joan decides.
 - **D-701, no render decides about a roll.** A roll near a limit could pass on one compiler and fail on another, and then one seed would give two presets. The tables are safe by their ranges, and the tests prove it with seeds that were not used to set them.
   - **Alternative:** render and roll again on a failure. Rejected for the reason above, and it would cost a render per press.
 - **D-702, integers only.** SplitMix64 and FNV-1a, values as whole display steps, no `std` distribution and no `pow`, `exp` or `log`. Each draw has a stream of its own, named after its style and first parameter, so a new line in a table leaves the other values of a seed alone. A start preset with a curved knob is refused, because that curve needs `expm1`.
   - A changed table or start preset changes what a seed gives. Fixed hashes in the tests make that visible.
-- **D-703, limits of the tests, set before the test seeds were read:** the plain rules for live DC and tail pitch, the fundamental at 0.2 as for bundled presets, the first 300 ms at most 8 dB quieter or 4 dB louder than the start preset, one knob at an end at most 4.9 times the DC limit (what the start presets reach with several), and 3 dB between two rolls.
+- **D-703, limits of the tests.** Set before any roll existed: the plain rules for live DC and tail pitch, the fundamental at 0.2 as for bundled presets, the first 300 ms at most 8 dB quieter or 4 dB louder than the start preset. Added later: one knob at an end at most 4.9 times the DC limit (what the start presets reach with several), and a median distance of 1.6 dB in half-octave levels.
+  - The first distance test compared bin by bin with a floor of 3 dB. The review showed that 1 percent more pitch time already passed it, so it proved nothing.
   - Uptempo first lost its fundamental in 91 of 600 tuning rolls, because sub and tail cancelled each other. Frenchcore broke the knob limit in at least one of 300. Both tables were narrowed; no limit was moved.
+- **D-704, the 1000-roll renders are not registered in sanitizer builds.** They take 20 minutes of one core in Release and would not fit those jobs. The fast cases run the same code there, and the thread case runs under TSan. Normal builds run all of them.
 - **How to revert:** remove `Roll.*`, `plugin/rolls/` and their lines in CMake. Nothing else uses them yet.

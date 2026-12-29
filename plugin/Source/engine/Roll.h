@@ -3,7 +3,8 @@
 //
 // A roll table (plugin/rolls/<style>.json, embedded) names a start preset and says which of its values move and
 // how far. Everything the table does not name stays: blocks, order, routes, notes and tuning. The tables of today
-// are hand-set. A table of fitted distributions (P6-FIT-008) takes the same form, so it is a change of data only.
+// are hand-set. Fitted distributions (P6-FIT-008) of continuous values take the same form ("source": "fitted").
+// Not covered by it: switches and choices, and a dependence between values beyond "they share one random number".
 //
 //   {"format": "kicksmachine.roll_table", "version": 1, "style": "zaag", "start": "zaag_01", "source": "hand-set",
 //    "draws": [[{"param": "macro2", "at": [0.58, 1]}],
@@ -56,6 +57,7 @@ public:
     struct Style {
         std::string id;
         std::string startId;
+        std::string source; ///< "hand-set" or "fitted", as the table says
         Preset start;
         std::vector<Draw> draws;
     };

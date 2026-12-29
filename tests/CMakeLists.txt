@@ -480,10 +480,20 @@ catch_discover_tests(km_roll_tests
     TEST_SPEC "~[slow]"
     PROPERTIES LABELS "fast"
     DISCOVERY_MODE PRE_TEST)
-catch_discover_tests(km_roll_tests
-    TEST_SPEC "[slow]"
-    PROPERTIES LABELS "slow" TIMEOUT 3000
-    DISCOVERY_MODE PRE_TEST)
+# 20 minutes of one core in Release: too long for a sanitizer job, where the fast cases run the same code (D-704).
+if(NOT KM_SANITIZE)
+    catch_discover_tests(km_roll_tests
+        TEST_SPEC "[slow]"
+        PROPERTIES LABELS "slow" TIMEOUT 3000
+        DISCOVERY_MODE PRE_TEST)
+endif()
+if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
+    catch_discover_tests(km_roll_tests
+        TEST_SPEC "[threads]~[slow]"
+        TEST_PREFIX "threads: "
+        PROPERTIES LABELS "threads"
+        DISCOVERY_MODE PRE_TEST)
+endif()
 
 # Stereo width (docs/contracts/stereo-width.md): its own binary while it is written.
 add_executable(km_width_tests
