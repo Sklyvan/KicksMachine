@@ -87,6 +87,9 @@ recorded tags only, until the other tags are recorded. Tables are exact everywhe
 does not render, so a change confined to one of these passes it and needs a bump by hand:
 - Blocks not rendered yet (asserted): vocoder, formant, multiband, transient, widener, mono below. Automation
   lanes on levels and output gains (D-563, `engine/LevelLanes.h`): rendered, but no fingerprint kick has one.
+- Lanes on bell gain, bell frequency, shaper drive and reverb Mix: version 14 (D-696) moved no render, because no
+  fingerprint kick has a lane on. So a change of `dsp/MovingBell.h`, of the moving drive or of the Mix blend passes it
+  and needs a bump by hand. `test_effect_lanes.cpp` holds the sound.
 - A second run of shapers in one route, split by an effect or a gain-only group: version 10 (D-670) moved no render.
 - Reverb Damping under 8 kHz: version 11 (D-674) moved no render. `test_engine_wiring.cpp` holds the decay times.
 - Reverb Mod (D-675), reverb Size (D-678) and phaser Spread (D-677): the kicks hold the defaults; tests in the same file.

@@ -3988,4 +3988,5 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **A lane on any other parameter** does nothing and sets `kIssueLaneTarget` (D-427).
 - **Without a lane on these targets** every render is bit-identical.
 - **Alternatives:** the biquad with moving coefficients (no promise that it stays bounded); the shapers' own drive glide (it does not allow Bias).
+- **Golden record:** version 14 with both Windows tags. None of the 15 renders moved against version 13, because no fingerprint kick has a lane on: a later change of these lanes needs a step of the version by hand.
 - **How to revert:** `isEffectTarget()` returns false, and another version step.
