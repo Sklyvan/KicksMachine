@@ -579,6 +579,29 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
 - **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
 
+## OPEN P4-ENG-003 effect lanes row 11: a moving kick can read worse than the worst constant value on the way
+- **Measured:** 15 bundled presets, notes 24 to 47, live at 48 kHz, one lane each: 2520 kicks. The rule is that of D-585. No reading in Reference was over its DC limit. Kicks that break it:
+
+  | Lane on the tail | Distance live against Reference | Live DC | Largest over the worst constant value |
+  |---|---|---|---|
+  | bell gain, -24 dB from 5 to 40 ms, jumps | 89 | 64 | 1.63 and 2.3 times |
+  | bell gain, up to 8 dB | 11 | 22 | 1.17 and 3.7 |
+  | bell frequency, up to 1.35 octaves | 2 | 20 | 1.01 and 2.1 |
+  | bell frequency, down to 0.9 octaves | 14 | 19 | 1.08 and 2.8 |
+  | drive, down to -11 dB | 13 | 14 | 1.09 and 1.3 |
+  | drive, up to +5 dB | 21 | 22 | 1.04 and 1.7 |
+  | Mix of a reverb, 0 to 0.27 | 20 | 17 | 1.15 and 1.8 |
+
+  Clean peak: 5 kicks of `zaag_01` at the reading of the worst constant value.
+- **In 8 of the 178 live DC cases** the kick is inside the limit at every constant value and goes over it only because it moves. In all others a constant value is over it too.
+- **Not the new targets as such, as far as shown:** a lane of the same shape on the tail's level, which acts since D-563, breaks the rule as often: the -24 dB jump in 112 (distance) and 43 (DC) of 360 kicks, a ramp up to 8 dB in 57 and 60.
+- **No preset has such a lane today.** A preset that gets one is judged as saved, like those with level lanes. No limit changed.
+- **Close when:** P4-ENG-001 (live DC) and P4-ENG-002 (live against Reference) are settled, or the orchestrator accepts the row with a scope.
+
+## OPEN Eight moving bells in one 8x run cost 28 us per 128 samples (effect lanes, D-681)
+- **Budget:** 16 us at 48 kHz. Met at the base rate (5.5 us) and at 4x (15 us). A bell keeps this cost after its lane has ended.
+- **Close when:** the filter runs on several bells at once, or the budget is given for the rate the bells run at.
+
 ## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: new rule, holds for the lanes of the test only (level lanes, D-585)
 - **Seen by the evaluator** (605619c1, Linux, clang 18, every note from 24 to 47, own lanes): 69 of 4520 readings that are inside a cap without lanes go over it with lanes. Those on bundled presets, all with lifting lanes:
 

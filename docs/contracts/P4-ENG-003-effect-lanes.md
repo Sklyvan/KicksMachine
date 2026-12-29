@@ -39,3 +39,20 @@ Status: ordered by the lead session on 29 December 2026, branch `feat/effect-lan
 
 `KM_DSP_VERSION` 13 to 14: a preset with a lane on one of these targets sounds different.
 Row 7 of the level lanes (D-585) is measured again in the same work, for the lead session to accept or not.
+
+## Measured (29 December 2026, Linux x64, clang 18, cloud VM)
+- **Tests first:** 13 of the 18 first cases failed on the old engine; the other five guard what already held. Two references in the tests changed afterwards, no tolerance: row 5 compares at the graph's output, because the voice's 7 Hz DC blocker behind it does not commute with a moving Mix (2.9e-5 through it), and the still bell is compared at the frequency it was given, which is a float in octaves.
+- **Row 6:** 938 renders of all bundled and fixture presets equal main bit for bit.
+- **Row 8, a moving bell against its worst input:** the largest peak over the one of the still bell at the ends of its way, from a search over ways of five points, all types, Q 0.1 to 40:
+
+  | Moves by | Largest growth | Bound used |
+  |---|---|---|
+  | 1 / 4 / 8 octaves, no gain | 1.25 / 1.9 / 2.2 | 1.5 / 2.1 / 2.9 |
+  | peak, 6 / 12 / 24 dB | 1.8 / 2.6 / 5.9 | 2.1 / 3.3 / 6.8 |
+  | shelf, 24 / 60 dB | 1.4 / 1.4 | 1.6 / 2.1 |
+  | shelf, 60 dB and 4 octaves | 2.6 | 3.4 |
+
+  The search is no proof. The usual form of the filter grew by up to 63 and was dropped.
+- **Row 10:** a moving drive aliases less than the drive held at its top, for ten shapers (the bitcrusher's steps are its sound): at most -71 dBFS live and -98 in Reference, up to 48 dB of drive.
+- **Row 11, open:** see `docs/BLOCKERS.md`, OPEN P4-ENG-003 effect lanes row 11.
+- **Row 12:** eight moving bells take 5.5 us per 128 samples at the base rate, 15 us inside a run at 4x and 28 us at 8x. The budget of 16 us holds for the first two only.
