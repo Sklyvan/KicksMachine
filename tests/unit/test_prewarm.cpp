@@ -568,7 +568,7 @@ struct Named {
   Preset preset;
   double bpm = 150.0;
 };
-/// The eight bundled presets, one kick that holds the tempo and one with drawn
+/// The bundled presets, one kick that holds the tempo and one with drawn
 /// curves.
 std::vector<Named> restoredStates() {
   std::vector<Named> out;
@@ -595,11 +595,11 @@ TEST_CASE(
     "after a restore the cache is empty, then fills with at most 12 entries",
     "[p4-cch-010][threads]") {
   const auto states = restoredStates();
-  REQUIRE(states.size() == 10u);
+  REQUIRE(states.size() == 17u); // the generators below name every index
 #if defined(KM_TEST_TSAN)
-  const std::size_t which = GENERATE(as<std::size_t>{}, 0u, 8u, 9u);
+  const std::size_t which = GENERATE(as<std::size_t>{}, 0u, 15u, 16u);
 #else
-  const std::size_t which = GENERATE(range(std::size_t{0}, std::size_t{10}));
+  const std::size_t which = GENERATE(range(std::size_t{0}, std::size_t{17}));
 #endif
   const Named &s = states[which];
   CAPTURE(s.name);

@@ -3483,6 +3483,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **Not only the weight:** in the last warm stage, where the gap arises, the soft fit differs from the other in two more ways. It also hears the attack, and it gets 40 percent of the steps (12000 against 30000), since each also plays the live notes. How much of the price each part has is not separated. A control with a weight of 0 would show it.
 - **Not shown:** that control, other weights, starts, kicks, and how the fits sound.
 - **Revert:** drop the option and `_soft` in `search.py`.
+- **Control not finished:** the same fits with weight 0, to see how much of the price is the DC term and how much the gate itself, were started on 26 December and stopped after two hours without a result. Dropped for now, so that share is unknown.
 
 ## D-622 Where the live DC of the fits comes from, and why a fixed bias does not remove it
 - **It arises in the live bus clipper.** Without the clipper the six fits of D-620 read at most 0.08 percent at the notes looked at (29 and the worst of each).
@@ -3531,7 +3532,7 @@ CI Windows runners are elevated, so `install_vst3.ps1` treats `KM_INSTALL_ASSUME
 - **The p99 there is mostly the VM.** With the best of 400 passes for each block, the p99 over the blocks is 4.1, now 2.9 us; with one change of settings its worst block 6.3, now 3.4. Under the budget of 4, but the reference machine has the last word.
 
 ## D-626 Proposal: Punch and Length of Zaag 02 and 03 that do something
-**A proposal, not adopted.** The presets in the repo are unchanged. Joan decides after listening. The saved sound would stay bit-identical (20 renders per preset).
+**Rejected by Joan on 26 December 2026:** they prefer the Punch and Length the presets have today, and those stay. The text below is kept as the record of what was tried. The presets in the repo are unchanged. The saved sound would stay bit-identical (20 renders per preset).
 - **Punch** gets other targets. `zaag_02`: drive of the second shaper, attack times of tail and rumble, noise level, one EQ gain; saved at 0.5. `zaag_03`: attack times of rumble and tail; saved at 0.4.
 - **Length** goes from a kick that is 10 dB down at about 280 ms to the full 400 ms: all holds and the flanger mix. The flanger works as an echo of 356 ms on F1, so on a short kick it is a second hit and has to fall too. The saved position is the top.
 - **Three layer decays and tensions change** in each file. They lie after the end of the saved kick, so they are heard only below the top of Length.
@@ -3703,6 +3704,74 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-658 Uptempo 02 to 08 are bundled as accepted
+Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged. Six drafts hold attacks of 118 to 249 ms where 100 is the most; the loader takes them as 100, and that is what was heard and what the files hold. 02 to 06 are kicks for 200 BPM, 07 and 08 for 160, slower than the style's usual 190 to 260. No layer follows the tempo, so this changes no sound; it is the tempo of the tests and of the README.
+
+## D-659 The width is fitted to the accepted side, and it does not reach it
+- **Why it can not:** the accepted side was made outside the plugin with a second-order high-pass and no ceiling. The plugin's side falls 6 dB per octave below `widener.freq` and is turned down where a peak needs it.
+- **Fit:** `widener.freq`, `widener.width` and `widener.lowBypass` at the home note, live and reference, ceiling included. An error counts only where the side is above about -26 dB against the mid, and below 500 Hz too much side costs more than too little. Without that floor the fit gives up 8 to 16 kHz to repair a side at 1 kHz that nobody hears.
+- **Left over:** 02, 07 and 08 miss 5 to 8 dB in the top octave or two; the table is in the contract `uptempo-bundled.md`. All six wide kicks are more than 2 dB off somewhere from 1 to 16 kHz, so Joan hears them again.
+- **Not done:** a second-order slope in the widener (an engine change) and a lower `master.gain`. The gain that would hold the loss of side at 0.5 dB, live: 02 -0.9, 03 -1.2, 04 -0.7, 06 -1.2, 07 -3.0, 08 -0.4 dB.
+
+## D-660 Punch of five Uptempo presets has more targets than in Zaag
+- Crunch, Sub and Length are built as in Zaag 02 and 03. Length runs from 310 ms of hold (285 for 07 and 08) to the saved 420.
+- On 03 and 06 Punch is the output of the punch shaper, as in Zaag. On 02, 04, 05, 07 and 08 the punch layer lies so far under the rest that this alone changes the kick by 0.1 to 0.8 dB. There Punch also opens the punch lane and, on 04 and 07, takes back the cuts of the punch EQ. It is saved at 0 and only adds: 0.9 to 3.2 dB between its ends.
+- `uptempo_08`: the first range of Punch, output 2.07 to 12 dB and lane depth -1 to -0.5, put the output beside a rounding tie at half of all knob positions, where two builds could round apart. It is now 2.07 to 11.07 dB and -1 to -0.4. The saved sound is the same bits.
+- Knobs are stored in steps of 0.001, so each range is laid such that the saved knob gives the saved value exactly.
+
+## D-661 Uptempo 02 to 08: exceptions Joan accepted
+On 27 December 2026 Joan heard original and new of each kick in final quality, with every run of shapers band-limited (P3-DSP-026B) and the width of the plugin, and said to ship them with the cleaner sound. The exceptions below were named to Joan before that, with the figures of the engine before. The lead session took the yes to cover them "at about the size" named, asked Joan again where a new kind came up (the stored peak of 03, answered with a yes), and in the same message passed on the new caps, live cost and live against stored. Joan did not object to those. Shown a table with the name of each kick, the cap named first and the final cap (D-663), Joan then gave a plain yes the same day: "Yes, ship the seven Uptempo kicks with those limits". All readings are new ones at DSP version 10. No rule, cap or entry of another preset is changed.
+- **Live DC** (P4-ENG-001, 0.1 percent of the peak). Worst note as saved at 48 kHz, percent: 02 2.7, 03 1.2, 04 1.0, 05 1.9, 06 1.4, 07 10.3, 08 20.4; at the other rates up to 11.0 for 07 and 21.0 for 08. The band-limit raised 07 and 08, from 9.5 and 18.1. The stored render has no offset. `tests/BundledDcExceptions.h` lists the reading of each note and rate; the test allows 5 percent more.
+- **It can not be lowered without a change to the sound.** 26 minutes of search per kick on the engine before, over start phases, levels, attacks, tuning, lane values and the bus clipper drive, with a loss of at most 0.48 against the draft: 08 only came to 17.8 percent. Nothing was adopted.
+- **Live DC under the macros:** caps in D-663.
+- **Tail on the note** (P5-PLG-002, 5 cents): 02 at note 33 reads 7.2, 05 at 29 6.3 and at 33 19.4, 06 at 36 9.5 cents. The sub alone is on the key; the saw slides in pitch for 0.9 to 1.2 s and turns the phase of the sum. Those four notes are pinned per rate, and there the sub alone has to be within 5 cents.
+- **Live against stored per note** (row 7): 2.4 to 6.1 dB, over the cap on every note, as with Zaag 02 and 03 (D-591). Listed in `kOwnLanes`.
+- **Attack of 04** (the rule of Zaag, notes 24 to 47): it keeps its attack from 27 up. On 24 to 26 the click thins out, the mids are 7.7, 5.8 and 4.1 dB down. The test holds these three readings.
+- **Live cost** over BRIEF 9b, about as far as Zaag 02 and 03 (D-664).
+- **Bass in the side** (D-607): the rows in `test_stereo_engine.cpp` pin readings, plus 1 dB, and are read again. They are for test widths, not for the saved ones.
+- **Stored peak of 03 between sample rates** (D-632, 0.05 dB): up to 0.071 dB on notes 29 to 36, listed at 0.075 for this kick alone. New with the band-limit, asked for by itself and accepted the same day.
+- **Not needed any more:** the lane rule of D-585. 07 at note 24 was over it on the engine before (4.377 against 4.288 dB); now all 168 readings pass.
+
+## D-662 Long tests over all presets run in parts
+Seven more kicks make 14 fast cases long: "judged as saved" takes 397 s in Debug instead of 63, eleven others 60 to 208 s.
+- **Parts:** each case becomes several that ctest can run side by side. "Judged as saved" and the macro corners have one case per preset, the live DC at the other rates five parts, the host simulator modes, the block sizes and the stored sample rate case three, the others two. No note, rate, figure or limit changes, and the assertions are the same but for a count per part.
+- **A part reads what it covers from its own name** (`tests/CaseParts.h`), so name and content can not differ. A guard case per test program reads the registered names and fails when a preset is in no part or in two, or when a split test has no guard.
+- **The onset case** counted 153 fixtures that match bit for bit. It now asks for 72 in one part and 81 in the other, which is what they have.
+- **Finite and bounded** reuses one voice over its entries to show a state left behind. It now does so over half the entries at a time, the slow case at 44.1 and 96 kHz still over all.
+- **The count of two in the corner case** ("a third preset needs its own slow cases") is now a case of its own that asks for the slow cases of every preset with lanes. It is red for the seven until those exist.
+- P5-PAR-004, P5-PLG-003 and P4-ENG-001 quote names without the part.
+
+## D-663 Live DC of Uptempo 02 to 08 under their macros, searched at four rates
+The highest reading per kick and rate, all 24 notes and any knob position, 300 s of climbing each (5,700 to 16,400 readings), DSP version 10, in percent of the peak:
+
+| Kick | 44.1 kHz | 48 kHz | 88.2 kHz | 96 kHz | Note of the worst | Cap named to Joan | Cap |
+|---|---|---|---|---|---|---|---|
+| 02 | 4.01 | 3.98 | 4.28 | **4.31** | 46 | 4.3 | 4.5 |
+| 03 | 2.50 | **2.53** | 2.53 | 2.44 | 34 | 2.7 | 2.65 |
+| 04 | 3.23 | 2.90 | **3.35** | 3.16 | 25 | 3.3 | 3.5 |
+| 05 | **2.41** | 2.28 | 2.25 | 2.41 | 31 | 2.3 | 2.5 |
+| 06 | 2.39 | 2.24 | 2.42 | **2.42** | 39 | 2.5 | 2.5 |
+| 07 | 12.68 | 13.31 | 13.68 | **13.69** | 42 | 13.7 | 14.3 |
+| 08 | 21.73 | 21.41 | 21.91 | **21.97** | 40 | 22.1 | 22.1 |
+
+- **Caps:** the ones named to Joan came from the engine before, worst found plus 14 percent. The new worst is up to 5 percent over them on 02, 04 and 05 and just under on 07. The cap is now at most 5 percent over the worst found, and never over the 22.1 percent named for 08. Joan said yes to exactly these seven caps on 27 December 2026 (D-661).
+- **08 has only 0.6 percent of room,** because its cap stays at what was named. Another compiler could read over it. Then Joan is asked; the cap is not raised for it.
+- **Not a proof.** Two searches of the same kick on the engine before differed by 2 percent.
+- **Slow cases:** every kick at 48 and 96 kHz, and 03 and 05 at 44.1, 04, 06 and 07 at 88.2 kHz, 19 cases. The highest rate of each kick is among them, or reads the same within 0.01 percent. 44.1 kHz for the other five and 88.2 for 02, 03, 05 and 08 are covered by this search only, not by a test.
+
+## D-664 The review of Uptempo 02 to 08, one round, and what it changed
+- **The probe compares both channels.** It played wide presets but read the left channel only, so a wrong right one would have passed. The stored, live, offline and reopened kicks are now compared on both sides.
+- **Aliasing and live cost are measured** and stand in `plugin/presets/README.md`. The aliasing script is a new one after the description of D-590: it gives Zaag 02 and 03 within 3 dB of the published figures, with the same worst notes live.
+- **The home note 28 of 07 and 08** is in the range of the sample rate cases.
+- **Split cases:** a row of `kOverAtRate` that matches no reading of a bundled preset fails again. The guard also fails on an empty part and does not count a hidden or slow one.
+- **The schema 2 case** keeps the width of a wide preset on. Only the edge is newer than schema 2.
+- The drafts stay until Joan has heard the presets in the plugin, as with Zaag.
+- **The evaluator** passed the changed cases on Linux, without a flip. After it: the attack of 04 was held to the whole range until Joan had decided (it had been let off already), the slow cases at the rate that reads highest are asked for by name, and the exception tables have checks for a row that matches no preset and for a cap far above the readings.
+- **Second review, of the exceptions on the new engine,** one round: the readings are right and no other preset is looser. Changed after it: how Joan's yes is recorded, the caps of 03 and 07 (now within 5 percent of the worst found), a note inside the limit that was listed, and the attack of 04, which is held to its three readings.
+- **Evaluated on 28 December 2026** on Linux, without a flip: every limit moved to just under its reading makes its test fail. After it: the bass rows of the README, which were from the engine before, and a check for a DC row far above its reading.
+- **The headroom step of the fit** (D-620) takes free equalisers. 02, 03, 05 and 07 use all 20, so nothing changes there, as its text says. The Python test met such a preset for the first time and has that case as its own expectation, with the four names.
+- **The live rows also excuse Eco and LiveHq** at notes 29 and 36, where the strict case of P4-ENG-001 plays all three.
 
 ## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
 

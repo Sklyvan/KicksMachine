@@ -1,6 +1,7 @@
 // P4-PRF-001 rows 2 and 4 to 7: the host simulator of bench/ (docs/contracts/P4-PRF-001.md). No case
 // judges how long a block takes: shared machines cannot hold such a limit.
 
+#include "CaseParts.h"
 #include "HostSimulator.h"
 
 #include "engine/BundledPresets.h"
@@ -18,6 +19,8 @@
 using km::bench::HostMode;
 using km::bench::HostSimulator;
 using km::bench::NoteTimeline;
+using km::test::Part;
+using km::test::thisPart;
 
 // Row 2. Serial under ctest: it compares the thread clock with wall time.
 TEST_CASE("the host simulator's timer counts running time, not waiting", "[p4-prf-001][timing]") {
@@ -89,9 +92,13 @@ Totals play(HostSimulator& sim, std::int64_t blocks) {
 }
 } // namespace
 
-TEST_CASE("each mode measures what its name says, for every bundled preset", "[p4-prf-001]") {
+namespace {
+
+void checkModes(const Part& part) {
     REQUIRE_FALSE(km::engine::bundledPresets().empty());
+    std::size_t index = 0;
     for (const auto& preset : km::engine::bundledPresets()) {
+        if (!part.has(index++)) continue;
         for (const std::size_t block : {std::size_t{128}, std::size_t{64}}) {
             const auto phrase = static_cast<std::int64_t>(HostSimulator::blocksFor(1, block));
             CHECK(phrase * static_cast<std::int64_t>(block) == 16 * 18000);
@@ -116,6 +123,20 @@ TEST_CASE("each mode measures what its name says, for every bundled preset", "[p
             }
         }
     }
+}
+
+} // namespace
+
+TEST_CASE("each mode measures what its name says, for every bundled preset, part 1 of 3", "[p4-prf-001]") { checkModes(thisPart()); }
+TEST_CASE("each mode measures what its name says, for every bundled preset, part 2 of 3", "[p4-prf-001]") { checkModes(thisPart()); }
+TEST_CASE("each mode measures what its name says, for every bundled preset, part 3 of 3", "[p4-prf-001]") { checkModes(thisPart()); }
+
+TEST_CASE("split cases: the parts in km_host_sim_tests cover every preset once", "[parts]") {
+    const std::string group = "each mode measures what its name says, for every bundled preset";
+    const auto cases = km::test::registeredCases();
+    const std::vector<std::string> none;
+    CHECK(km::test::partProblems(cases, group, km::engine::bundledPresets().size()) == none);
+    CHECK(km::test::unguardedGroups(cases, {group}) == none);
 }
 
 TEST_CASE("a run that does not measure its mode says so", "[p4-prf-001]") {
