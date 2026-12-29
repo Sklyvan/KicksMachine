@@ -2,10 +2,14 @@
 
 ## Now
 - **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 and 002 pass, 003 waits for Joan to see the pictures:** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.
+  - The seven new Uptempo presets have plain descriptions too, written from their stored renders; no value changed.
   - Joan chose this layout, "Design A" (D-684). Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`, without a mascot in the header, with larger knobs and descriptions in plain words.
   - Notes are named as in Ableton Live (C3 = 60, D-685); `render_cli` keeps C4 = 60.
   - Still to do with the real display (P7-UI-005): with extreme settings no bundled preset has, TAIL can touch "Hz" and pitch labels can meet.
   - No CI job compares the pictures with the code (Linux ctest `ui_mockups_current` only). Not covered: Windows, macOS.
+- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed twice (D-664) and evaluated on Linux; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
+  - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). The yes covers the seven final caps by number.
+  - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
   - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.

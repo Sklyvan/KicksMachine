@@ -8,7 +8,9 @@
 // Row 4 against the base commit is a hash comparison of two render_cli binaries, outside this file; here
 // lanes without an acting target are compared with lanes off.
 #include "AllocCounter.h"
+#include "BundledDcExceptions.h"
 #include "CacheHost.h"
+#include "CaseParts.h"
 #include "EngineHost.h"
 #include "Equivalence.h"
 #include "PresetCorpus.h"
@@ -1164,6 +1166,20 @@ const std::vector<OwnLanes> kOwnLanes{
                  4.832, 5.175, 4.632, 4.596, 5.086, 4.853, 4.767, 5.208, 5.418, 5.166, 4.949, 4.537}},
     {"zaag_03", {3.941, 4.018, 4.051, 3.909, 3.889, 4.201, 4.142, 4.345, 4.477, 3.750, 3.996, 3.793,
                  4.034, 4.466, 4.264, 4.479, 4.196, 4.272, 3.908, 3.874, 3.689, 4.617, 4.806, 5.041}},
+    {"uptempo_02", {3.063, 3.159, 3.154, 3.072, 3.434, 3.321, 3.165, 3.017, 3.056, 3.178, 3.235, 3.143,
+                    3.142, 3.498, 3.675, 3.611, 3.545, 3.626, 3.600, 3.440, 3.346, 4.561, 4.649, 4.812}},
+    {"uptempo_03", {3.103, 3.470, 3.165, 3.735, 3.412, 3.962, 3.851, 3.803, 3.516, 3.868, 3.729, 3.940,
+                    3.701, 3.943, 4.490, 3.979, 4.022, 4.056, 4.224, 3.892, 4.357, 3.983, 4.373, 4.508}},
+    {"uptempo_04", {4.794, 4.802, 5.102, 4.871, 4.701, 5.099, 5.568, 5.129, 5.808, 5.318, 5.274, 5.144,
+                    5.702, 5.453, 5.582, 5.295, 5.210, 5.312, 5.700, 5.387, 5.396, 5.267, 6.122, 6.106}},
+    {"uptempo_05", {3.369, 3.357, 3.534, 3.760, 3.471, 3.526, 4.009, 3.931, 4.070, 3.589, 3.489, 4.088,
+                    3.910, 3.509, 3.495, 3.682, 3.621, 3.544, 5.377, 3.785, 3.712, 3.853, 4.304, 4.847}},
+    {"uptempo_06", {2.353, 2.578, 2.570, 2.703, 2.816, 2.794, 2.552, 2.803, 2.852, 2.740, 2.806, 2.915,
+                    2.680, 2.873, 3.211, 2.786, 2.503, 2.858, 3.008, 2.986, 3.232, 3.114, 3.304, 3.087}},
+    {"uptempo_07", {3.121, 3.819, 2.672, 3.231, 4.032, 2.672, 3.320, 2.826, 2.721, 3.881, 2.964, 2.890,
+                    3.602, 2.616, 2.957, 4.036, 4.128, 2.811, 3.330, 3.110, 3.072, 3.965, 4.002, 2.440}},
+    {"uptempo_08", {2.729, 2.469, 2.557, 3.397, 2.387, 2.443, 2.788, 3.775, 3.269, 3.052, 2.823, 3.209,
+                    3.873, 4.314, 4.232, 3.940, 4.130, 4.013, 4.363, 3.734, 3.881, 3.929, 3.857, 4.353}},
 };
 
 /// Live DC of a kick as saved in times the limit for a shipped kick (P4-ENG-001), 1e-3 x max(1, peak).
@@ -1494,13 +1510,20 @@ TEST_CASE("row 7: a lane is no worse than the constant levels on its way, fixtur
     checkRow7Rule(true, 44, 47);
 }
 
-TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[p4-eng-003][lanes][equivalence]") {
+namespace {
+
+std::vector<std::string> ownLanesNames() {
+    std::vector<std::string> names;
+    for (const OwnLanes& o : kOwnLanes) names.push_back(o.name);
+    return names;
+}
+
+void checkAsSaved(const std::string& preset) {
     std::size_t found = 0, over48 = 0;
     for (const CorpusEntry& e : corpus()) {
         const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
         INFO(e.name);
-        CHECK(hasOwnLanes(e) == (own != kOwnLanes.end())); // a preset with lanes has to be named here
-        if (own == kOwnLanes.end()) continue;
+        if (own == kOwnLanes.end() || e.name != preset) continue;
         ++found;
         for (int note = 24; note <= 47; ++note) {
             const Readings r = readings(e.effective, note);
@@ -1517,7 +1540,11 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
             const auto over = std::find_if(kOverAt48.begin(), kOverAt48.end(), [&](const OverAt48& o) { return e.name == o.name && o.note == note; });
             const double ofLimit = r[kLiveDc] / (inv::kDcLimit * std::max(1.0, peak));
             if (over == kOverAt48.end()) {
-                CHECK(ofLimit < 1.0);
+                CHECK(ofLimit < allowedLiveDc(e, note, kSr));
+                if (listedLiveDc(e, note, kSr) > 0.0) {
+                    CHECK(ofLimit > 1.0 / kBundledDcMargin); // well inside: 0 in the list
+                    CHECK(listedLiveDc(e, note, kSr) < 1.3 * ofLimit); // a row far above its reading: enter it again
+                }
             } else {
                 ++over48;
                 CHECK(ofLimit <= kReadingMargin * over->ofLimit);
@@ -1531,9 +1558,38 @@ TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved", "[
             if (near) CHECK(r[kDistance] <= worstOnTheWay(e.effective, note, kDistance, r[kDistance]));
         }
     }
-    CHECK(found == kOwnLanes.size());
-    CHECK(over48 == kOverAt48.size());
+    CHECK(found == 1);
+    CHECK(over48 == static_cast<std::size_t>(std::count_if(kOverAt48.begin(), kOverAt48.end(), [&](const OverAt48& o) { return preset == o.name; })));
 }
+
+} // namespace
+
+TEST_CASE("row 7: every bundled preset with lanes of its own is listed", "[p4-eng-003][lanes]") {
+    std::size_t found = 0;
+    for (const CorpusEntry& e : corpus()) {
+        const auto own = std::find_if(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& o) { return e.name == o.name; });
+        INFO(e.name);
+        CHECK(hasOwnLanes(e) == (own != kOwnLanes.end())); // a preset with lanes has to be named there
+        found += own != kOwnLanes.end() ? 1 : 0;
+    }
+    CHECK(found == kOwnLanes.size());
+    for (const OverAt48& o : kOverAt48) { // else no case reads the entry
+        INFO(o.name << ", note " << o.note);
+        CHECK(std::any_of(kOwnLanes.begin(), kOwnLanes.end(), [&](const OwnLanes& l) { return std::string_view(o.name) == l.name; }));
+        CHECK(std::string_view(o.name).starts_with("zaag_")); // the others are in BundledDcExceptions.h
+        CHECK((o.note >= 24 && o.note <= 47));
+    }
+}
+
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, zaag_02", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, zaag_03", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_02", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_03", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_04", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_05", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_06", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_07", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
+TEST_CASE("row 7: a bundled preset with lanes of its own is judged as saved, uptempo_08", "[p4-eng-003][lanes][equivalence]") { checkAsSaved(thisCaseSuffix()); }
 
 TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003][lanes]") {
     CorpusEntry e = corpusEntry("zaag_01");
@@ -1548,10 +1604,13 @@ TEST_CASE("any acting lane of a bundled preset counts as its own", "[p4-eng-003]
     CHECK_FALSE(hasOwnLanes(e));
 }
 
-TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "[p4-eng-001][lanes][live-dc]") {
-    std::size_t found = 0;
+namespace {
+
+void checkLiveDcAtRates(const Part& part) {
+    std::size_t found = 0, listedHere = 0, index = 0;
     for (const CorpusEntry& e : corpus()) {
-        if (e.fixture) continue;
+        if (e.fixture || !part.has(index++)) continue;
+        for (const OverAtRate& o : kOverAtRate) listedHere += e.name == o.name ? 1 : 0;
         for (const double sr : {44100.0, 88200.0, 96000.0}) {
             for (int note = 24; note <= 47; ++note) {
                 const double r = liveDcOfLimit(e.effective, note, sr);
@@ -1562,7 +1621,12 @@ TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "
                 if (listed || r > 0.95) std::printf("live DC | %s | %.0f Hz | %d | %.4f of the limit%s\n", e.name.c_str(), sr, note, r, listed ? ", listed" : "");
                 INFO(e.name << " at " << sr << " Hz, note " << note << ": " << r << " of the limit");
                 if (!listed) {
-                    CHECK(r < 1.0);
+                    CHECK(r < allowedLiveDc(e, note, sr));
+                    // A listed reading that is well inside by now has to go.
+                    if (listedLiveDc(e, note, sr) > 0.0) {
+                        CHECK(r > 1.0 / kBundledDcMargin);
+                        CHECK(listedLiveDc(e, note, sr) < 1.3 * r); // nor one far above its reading
+                    }
                     continue;
                 }
                 ++found;
@@ -1571,8 +1635,16 @@ TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved", "
             }
         }
     }
-    CHECK(found == kOverAtRate.size());
+    CHECK(found == listedHere);
 }
+
+} // namespace
+
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 1 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 2 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 3 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 4 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
+TEST_CASE("live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved, part 5 of 5", "[p4-eng-001][lanes][live-dc]") { checkLiveDcAtRates(thisPart()); }
 
 namespace {
 
@@ -1600,7 +1672,7 @@ void checkMacroDc(const CorpusEntry& e, double sr, const Knobs& k, const std::ve
     for (const int note : notes) {
         const double r = macroDc(e.preset, k, note, sr);
         INFO(e.name << " at " << sr << " Hz, note " << note << ", knobs " << k[0] << " " << k[1] << " " << k[2] << " " << k[3] << ": " << r << " times the limit");
-        CHECK(r <= kMacroDcCap); // false for NaN
+        CHECK(r <= allowedMacroDc(e, kMacroDcCap)); // false for NaN
         if (r > worst.value) worst = {r, note, k};
     }
 }
@@ -1632,7 +1704,7 @@ struct MacroDcPin {
     int note;
     Knobs at;
 };
-constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
+constexpr std::array<MacroDcPin, 27> kMacroDcPins{{
     {"zaag_03", 48000.0, 38, {0.424f, 1.000f, 0.000f, 0.174f}}, // 6.81
     {"zaag_02", 48000.0, 37, {0.530f, 1.000f, 0.347f, 0.270f}}, // 7.60
     {"zaag_03", 44100.0, 38, {0.180f, 1.000f, 0.000f, 0.067f}}, // 6.46
@@ -1641,6 +1713,26 @@ constexpr std::array<MacroDcPin, 8> kMacroDcPins{{
     {"zaag_02", 96000.0, 45, {0.954f, 1.000f, 1.000f, 0.053f}}, // 7.80
     {"zaag_03", 88200.0, 38, {0.190f, 1.000f, 0.000f, 0.069f}}, // 7.14
     {"zaag_02", 88200.0, 45, {0.907f, 1.000f, 1.000f, 0.560f}}, // 7.61
+    // Uptempo 02 to 08 at 48 and 96 kHz and at one more rate for the kicks that read higher there (D-663)
+    {"uptempo_02", 48000.0, 46, {0.794f, 1.000f, 0.252f, 0.082f}}, // 39.8
+    {"uptempo_02", 96000.0, 46, {0.716f, 1.000f, 0.269f, 0.082f}}, // 43.1
+    {"uptempo_03", 44100.0, 24, {0.548f, 1.000f, 0.121f, 0.000f}}, // 25.1
+    {"uptempo_03", 48000.0, 34, {0.192f, 1.000f, 0.000f, 0.800f}}, // 25.3
+    {"uptempo_03", 96000.0, 43, {0.813f, 1.000f, 0.000f, 0.875f}}, // 24.4
+    {"uptempo_04", 48000.0, 25, {0.749f, 1.000f, 0.000f, 0.903f}}, // 29.0
+    {"uptempo_04", 88200.0, 25, {0.015f, 1.000f, 0.000f, 0.173f}}, // 33.5
+    {"uptempo_04", 96000.0, 25, {0.582f, 1.000f, 0.000f, 0.173f}}, // 31.6
+    {"uptempo_05", 44100.0, 31, {0.765f, 1.000f, 0.901f, 0.037f}}, // 24.1
+    {"uptempo_05", 48000.0, 31, {0.871f, 1.000f, 0.887f, 0.038f}}, // 22.8
+    {"uptempo_05", 96000.0, 31, {0.000f, 1.000f, 0.961f, 0.038f}}, // 24.1
+    {"uptempo_06", 48000.0, 39, {0.795f, 1.000f, 0.226f, 0.528f}}, // 22.4
+    {"uptempo_06", 88200.0, 39, {0.192f, 1.000f, 0.126f, 0.000f}}, // 24.2
+    {"uptempo_06", 96000.0, 39, {0.259f, 1.000f, 0.154f, 0.382f}}, // 24.2
+    {"uptempo_07", 48000.0, 42, {0.354f, 1.000f, 0.921f, 0.289f}}, // 133.1
+    {"uptempo_07", 88200.0, 42, {0.214f, 1.000f, 0.930f, 0.793f}}, // 136.8
+    {"uptempo_07", 96000.0, 42, {0.397f, 1.000f, 0.933f, 0.816f}}, // 136.9
+    {"uptempo_08", 48000.0, 40, {0.115f, 0.892f, 0.984f, 0.780f}}, // 214.1
+    {"uptempo_08", 96000.0, 40, {0.185f, 0.956f, 1.000f, 0.458f}}, // 219.7
 }};
 
 /// One preset, one rate: the corners and 24 fixed positions in between on every note, then Length in 40 steps on the notes
@@ -1668,19 +1760,83 @@ void checkMacroPositions(const char* name, double sr) {
     }
     CHECK(pins == 1);
     printMacroDc(e, sr, worst);
+    // A cap of its own has to stay near what the preset reads (D-664).
+    if (const double cap = allowedMacroDc(e, 0.0); cap > 0.0) CHECK(cap < 1.3 * worst.value);
 }
 
 } // namespace
 
-TEST_CASE("live DC under the macros of Zaag 02 and 03 stays under its cap at the corners", "[p4-eng-001][lanes][live-dc][macros]") {
-    CHECK(kOwnLanes.size() == 2); // a third preset needs its own slow cases below
-    for (const OwnLanes& own : kOwnLanes) {
-        const CorpusEntry& e = fourKnobPreset(own.name);
-        MacroDcWorst worst;
-        checkMacroCorners(e, kSr, {24, 27, 30, 33, 36, 39, 42, 45}, worst);
-        CHECK(worst.value > 1.0); // the reading is not of a dead meter
-        printMacroDc(e, kSr, worst);
+namespace {
+
+void checkCornersOf(const std::string& preset) {
+    const CorpusEntry& e = fourKnobPreset(preset.c_str());
+    MacroDcWorst worst;
+    checkMacroCorners(e, kSr, {24, 27, 30, 33, 36, 39, 42, 45}, worst);
+    CHECK(worst.value > 1.0); // the reading is not of a dead meter
+    printMacroDc(e, kSr, worst);
+}
+
+} // namespace
+
+TEST_CASE("live DC under the macros stays under its cap at the corners, zaag_02", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, zaag_03", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_02", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_03", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_04", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_05", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_06", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_07", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+TEST_CASE("live DC under the macros stays under its cap at the corners, uptempo_08", "[p4-eng-001][lanes][live-dc][macros]") { checkCornersOf(thisCaseSuffix()); }
+
+TEST_CASE("a preset with lanes of its own has slow cases over the macro positions", "[p4-eng-001][lanes][macros]") {
+    const auto cases = registeredCases(true);
+    for (const std::string& name : ownLanesNames())
+        for (const char* rate : {"48 kHz", "96 kHz"}) {
+            INFO(name << ", " << rate);
+            CHECK(std::count(cases.begin(), cases.end(), "live DC over the macro positions, " + name + ", " + rate) == 1);
+        }
+    // One more rate for the kicks that read higher there than at 48 kHz (D-663).
+    for (const char* extra : {"uptempo_03, 44.1 kHz", "uptempo_04, 88.2 kHz", "uptempo_05, 44.1 kHz", "uptempo_06, 88.2 kHz", "uptempo_07, 88.2 kHz"}) {
+        INFO(extra);
+        CHECK(std::count(cases.begin(), cases.end(), std::string("live DC over the macro positions, ") + extra) == 1);
     }
+}
+
+TEST_CASE("every row of the exception tables of the bundled presets is read", "[p4-eng-001][lanes][live-dc]") {
+    const auto names = ownLanesNames();
+    const auto known = [&](const std::string& name) { return std::count(names.begin(), names.end(), name) == 1 && name.starts_with("uptempo_"); };
+    for (const BundledDc& r : bundledDcExceptions()) {
+        INFO(r.name << ", " << r.sr << " Hz");
+        CHECK(known(r.name));
+        CHECK((r.sr == 44100.0 || r.sr == 48000.0 || r.sr == 88200.0 || r.sr == 96000.0));
+        for (const double v : r.ofLimit) CHECK((v == 0.0 || v > 1.0)); // a note inside the limit keeps it
+        CHECK(std::count_if(bundledDcExceptions().begin(), bundledDcExceptions().end(), [&](const BundledDc& o) { return o.name == r.name && o.sr == r.sr; }) == 1);
+    }
+    for (const BundledMacroDc& r : bundledMacroDcCaps()) {
+        INFO(r.name << ", macros");
+        CHECK(known(r.name));
+        CHECK(std::count_if(bundledMacroDcCaps().begin(), bundledMacroDcCaps().end(), [&](const BundledMacroDc& o) { return o.name == r.name; }) == 1);
+    }
+    CHECK(bundledDcExceptions().size() <= 4 * names.size()); // a preset and a rate once each
+}
+
+TEST_CASE("split cases: km_level_lanes_tests covers every preset once", "[parts]") {
+    std::size_t bundled = 0;
+    for (const CorpusEntry& e : corpus()) bundled += e.fixture ? 0 : 1;
+    const std::string rates = "live DC of the bundled presets at 44.1, 88.2 and 96 kHz, as saved";
+    const auto cases = registeredCases();
+    const std::vector<std::string> none;
+    CHECK(partProblems(cases, rates, bundled) == none);
+    CHECK(unguardedGroups(cases, {rates}) == none);
+    for (const OverAtRate& o : kOverAtRate) { // a row that matches no reading of a bundled preset is in no part
+        const CorpusEntry* e = findEntry(o.name);
+        INFO(o.name << ", " << o.sr << " Hz, note " << o.note);
+        CHECK((e != nullptr && !e->fixture));
+        CHECK((o.note >= 24 && o.note <= 47));
+        CHECK((std::abs(o.sr - 44100.0) < 1.0 || std::abs(o.sr - 88200.0) < 1.0 || std::abs(o.sr - 96000.0) < 1.0));
+    }
+    CHECK(suffixProblems(cases, "row 7: a bundled preset with lanes of its own is judged as saved", ownLanesNames()) == none);
+    CHECK(suffixProblems(cases, "live DC under the macros stays under its cap at the corners", ownLanesNames()) == none);
 }
 
 TEST_CASE("control for the macro cap: a Length that stops the kick early is over it", "[p4-eng-001][lanes][live-dc][macros]") {
@@ -1717,6 +1873,25 @@ TEST_CASE("live DC over the macro positions, zaag_03, 44.1 kHz", "[p4-eng-001][l
 TEST_CASE("live DC over the macro positions, zaag_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 48000.0); }
 TEST_CASE("live DC over the macro positions, zaag_03, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 88200.0); }
 TEST_CASE("live DC over the macro positions, zaag_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("zaag_03", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_02, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_02", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_02, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_02", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_03, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 44100.0); }
+TEST_CASE("live DC over the macro positions, uptempo_03, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_03, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_03", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_04, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_04, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 88200.0); }
+TEST_CASE("live DC over the macro positions, uptempo_04, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_04", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_05, 44.1 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 44100.0); }
+TEST_CASE("live DC over the macro positions, uptempo_05, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_05, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_05", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_06, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_06, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 88200.0); }
+TEST_CASE("live DC over the macro positions, uptempo_06, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_06", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_07, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_07", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_07, 88.2 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_07", 88200.0); }
+TEST_CASE("live DC over the macro positions, uptempo_07, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_07", 96000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_08, 48 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_08", 48000.0); }
+TEST_CASE("live DC over the macro positions, uptempo_08, 96 kHz", "[p4-eng-001][lanes][live-dc][macros][slow]") { checkMacroPositions("uptempo_08", 96000.0); }
 
 TEST_CASE("control for row 7: the DC of a moving gain is made by the bus clipper", "[p4-eng-003][lanes][equivalence]") {
     // The kick before its bus clipper, through a tanh outside the engine: the same DC, from a signal that has less than

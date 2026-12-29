@@ -614,6 +614,11 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 - **The real fix:** a DC correction after the live bus clipper. The stored render has one, the live path has not. It would take out the DC of the saved kicks as well and let the three macros and a longer Length range return. It changes the live sound of every preset with that clipper, so it needs its own feature and listening.
 - **Close when:** P4-PRF-002 has decided on the cost, and the live path takes the DC out after the bus clipper or the limit is settled for good.
 
+## ACCEPTED Uptempo 02 to 08: live DC and other exceptions (D-661)
+- **Joan accepted them on 27 December 2026** after hearing the kicks. They were named with the figures of the engine before, 18.1 percent of live DC as saved and a cap of 22.1 under the macros (limit 0.1); it now reads up to 21.0 as saved and 22.0 under the macros. Joan then said yes to the seven final caps (D-663). Also accepted: the pitch reading of the tail on four notes, live against stored, the attack of 04 below D#1, the stored peak of 03 between sample rates (0.071 against 0.05 dB), the live cost.
+- **Still true:** the live sound sits off zero, takes headroom and can click where a kick is cut. The stored render and an export do not.
+- **Watch:** `uptempo_08` has 0.6 percent of room under its cap (D-663). The width does not reach the accepted side (D-659).
+
 ## OPEN The treble depends on the sample rate (P1-ENG-007, D-630 to D-635)
 - **Seen:** against 48 kHz the bundled presets differ by up to 5.9 dB between 8 and 16 kHz at 88.2 kHz and up, and stored kicks are up to 1.8 dB louder there. At 44.1 kHz it is 1.5 dB at most up to 16 kHz.
 - **Cause:** mainly the band-limit before the clippers, whose edge moves with the rate; also the EQ and the noise layer. A prototype (D-635) brings 8 to 16 kHz within 2.3 dB and waits for Joan's ears.
