@@ -16,12 +16,12 @@ KickSource::KickSource(std::size_t columns, std::unique_ptr<engine::RenderExecut
 
 KickSource::~KickSource() { executor_->stop(*this); }
 
-void KickSource::want(const engine::ParamValues& effective, int note, double bpm, double sampleRate, std::uint64_t curvesHash) {
+void KickSource::want(const engine::ParamValues& effective, int note, double bpm, double sampleRate, const engine::CurveSet& curves) {
     engine::RenderRequest request;
     request.note = note;
     request.bpm = engine::quantiseBpm(bpm);
     request.sampleRate = sampleRate >= 44100.0 ? std::min(sampleRate, kShownRate) : kShownRate; // D-257
-    engine::makeRenderKey(effective, {note, request.velocity, request.sampleRate, dsp::RenderQuality::Reference, request.bpm, curvesHash}, key_);
+    engine::makeRenderKey(effective, {note, request.velocity, request.sampleRate, dsp::RenderQuality::Reference, request.bpm, engine::hashCurves(curves)}, key_);
 
     const std::lock_guard lock(mutex_);
     if (key_ == wanted_.key) return;

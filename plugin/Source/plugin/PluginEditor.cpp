@@ -1,6 +1,5 @@
 #include "plugin/PluginEditor.h"
 
-#include "engine/Curves.h"
 #include "engine/HostParams.h"
 #include "engine/ParamRegistry.h"
 #include "engine/Session.h"
@@ -231,7 +230,7 @@ void KicksMachineEditor::showKick() {
         const auto hostParams = km::engine::hostParams();
         for (std::size_t i = 0; i < hostParams.size(); ++i) base.set(registry[hostParams[i].index].id, host[i]);
         km::engine::KickEngine::playedValues(preset.macros, base, played);
-        kicks_.want(played, now.note, now.bpm, now.sampleRate, km::engine::hashCurves(preset.curves));
+        kicks_.want(played, now.note, now.bpm, now.sampleRate, preset.curves);
         kick_.showTempo(now.bpm); // most kicks are the same at every tempo
     }
     if (auto kick = kicks_.take()) {

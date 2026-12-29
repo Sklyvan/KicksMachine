@@ -8,6 +8,7 @@
 // The newest wish wins, one render at a time, with a pause between two while a knob turns. Everything but the
 // constructor and the destructor is cheap enough for each refresh of the display. Never the audio thread.
 
+#include "engine/Curves.h"
 #include "engine/ParamValues.h"
 #include "engine/RenderCache.h"
 #include "engine/RenderExecutor.h"
@@ -17,7 +18,6 @@
 
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -42,8 +42,8 @@ public:
     KickSource& operator=(const KickSource&) = delete;
 
     /// The kick to show: values with the macros applied, as KickEngine::playedValues() makes them. Does
-    /// nothing when it is the one asked for already. curvesHash: of the preset's drawn curves, for the key.
-    void want(const engine::ParamValues& effective, int note, double bpm, double sampleRate, std::uint64_t curvesHash = 0);
+    /// nothing when it is the one asked for already. curves: drawn ones of the preset; they are in the key.
+    void want(const engine::ParamValues& effective, int note, double bpm, double sampleRate, const engine::CurveSet& curves = {});
     /// A picture that has arrived since the last call. A kick over kMaxBytes has a length and no waveform, one
     /// that could not be made has neither: the kick before it must not stay in its place.
     [[nodiscard]] std::optional<KickPicture> take();
