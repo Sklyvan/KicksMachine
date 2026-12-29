@@ -891,3 +891,27 @@ TEST_CASE("a waveshaper alone runs at the oversampling of its curve's own type",
     CHECK(factor(6, 1.0f, 2.0f) == 8);
     CHECK(factor(6, 0.5f, 2.0f) == 4);
 }
+
+TEST_CASE("the graph's level bound of the phaser grows with Spread and is the old one up to the middle", "[p4-eng-003][fast][wiring]") {
+    // Measured peaks of a unit input: 9.78 / (1 - r) without spread, 11.26 / (1 - r) at 6 octaves (D-677).
+    const auto bound = [](float spread, float r) {
+        ParamValues v;
+        v.set(pid::fx(pid::Fx::Phaser, 0), 1.0f);
+        v.set(pid::fx(pid::Fx::Phaser, 1), static_cast<float>(Route::Tail));
+        v.set(pid::fx(pid::Fx::Phaser, 3), r);
+        v.set(pid::fx(pid::Fx::Phaser, 5), spread);
+        v.set(pid::fx(pid::Fx::Phaser, 6), 1.0f);
+        const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
+        REQUIRE(d.size(Route::Tail) == 1);
+        return static_cast<double>(d.at(Route::Tail, 0).bound);
+    };
+    for (const float r : {0.0f, 0.5f, 0.95f}) {
+        INFO("resonance " << r);
+        const double loop = 1.0 - static_cast<double>(r);
+        CHECK(std::abs(bound(0.5f, r) * loop - 10.8) < 1e-4);
+        CHECK(bound(0.0f, r) == bound(0.5f, r));
+        CHECK(bound(0.2f, r) == bound(0.5f, r));
+        CHECK(bound(0.75f, r) * loop >= 11.69);
+        CHECK(bound(1.0f, r) * loop >= 12.59);
+    }
+}

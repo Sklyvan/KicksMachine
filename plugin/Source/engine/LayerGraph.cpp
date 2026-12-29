@@ -359,7 +359,7 @@ float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cac
 /// every parameter at its ends and between, worst case times a 1.1 margin):
 /// flanger wet part at most kFlangerWetL1 / (1 - g)^1.5 (measured 1.316 at g 0, 0.999 at g 0.95);
 /// phaser at most kPhaserL1 / (1 - r) for any mix above 0 (measured 9.78 at r 0, 5.45 at r 0.98), and
-/// kPhaserSpreadL1 more per octave of spread (measured 10.05 at 2, 10.62 at 4 and 11.26 at 6 octaves, D-677);
+/// kPhaserSpreadL1 more per octave of spread (measured 10.05 at 2, 10.64 at 4 and 11.26 at 6 octaves, D-677);
 /// disperser wet part at most kDisperserL1 stages^kDisperserExp (measured 3.63 at 1 stage, 12.25
 /// at 16, 32.98 at 128).
 constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kPhaserSpreadL1 = 0.3, kDisperserL1 = 4.0, kDisperserExp = 0.46;
