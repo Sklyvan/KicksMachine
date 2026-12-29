@@ -135,9 +135,10 @@ Percent of the peak, live at 48 kHz, as saved, notes 24 (C1) to 47 (B2):
   live and stored differ most there; A#2 reads 11.
 - **`uptempo_07`: no range is clean.** It reads 4 to 8 percent from C1 to F#1 and most at D#2 (8.3) and F#2 (10.3). Leave those two out.
 - **`uptempo_09` to `11`: lower is cleaner.** 09 stays at or under 4.9 percent up to C2 and reads 11.7 to 13.7 from G2 to A2. 10 stays at or under 3.6 up to C#2.
-  11 stays at or under 4.9 up to B1 and climbs from G2 on. The tail of 10 reads 9 to 13 cents sharp, that of 11 up to 13 cents flat on A1; their sub is on the note.
+  11 stays at or under 4.9 up to B1 and climbs from G2 on. The tail of 10 reads 9 to 13 cents sharp, that of 11 up to 13 cents flat on A1 and 7 sharp on F1; their sub is on the note.
 - **For the final sound listen to the stored kick:** let it play once after a change, or export.
 - **Knobs raise it.** Worst found by a search with several knobs moved: 02 4.3, 03 2.5, 04 3.4, 05 2.4, 06 2.4, 07 13.7, 08 22.0 percent (D-663), 09 14.9, 10 12.8, 11 15.6 (D-666).
+  At 192 kHz, which no test holds, 09 to 11 read up to 15.1, 13.0 and 15.7.
 
 **Aliasing and live cost** (D-664), since every run of shapers is band-limited (P3-DSP-026B). Aliasing in dBFS of the kick held
 on its note, median and worst note. The stored figures are at the floor of that measure. Live cost is the p99 of a sounding
@@ -153,15 +154,16 @@ block against `zaag_01` in the same runs:
 | `uptempo_07` | -70, -66 (F#2) | -57, -54 (D2) | 1.80 |
 | `uptempo_08` | -67, -54 (F1) | -54, -50 (A1) | 1.75 |
 | `uptempo_09` | -69, -65 (C#1) | -59, -51 (A#2) | 1.83 |
-| `uptempo_10`, flanger off | -69, -66 (A#2) | -56, -55 (G#2) | 1.85 |
+| `uptempo_10` as shipped | -57, -36 (D1) | -55, -38 (D1) | 1.85 |
+| `uptempo_10`, flanger off | -69, -66 (A#2) | -56, -55 (G#2) | not read |
 | `uptempo_11` | -70, -66 (F#2) | -56, -50 (D#1) | 1.87 |
 | `zaag_02`, same runs | -65, -55 (D#1) | -54, -51 (F#2) | 1.77 |
 | `zaag_03`, same runs | -69, -65 (E2) | -57, -52 (D#2) | 1.83 |
 
 The cost of 09 to 11 is from later runs on the same kind of machine, with nothing else running; there `zaag_02` read 1.83 and `uptempo_05` 2.02.
 The flanger of `uptempo_10` is an echo of about 14 periods. On a held tone the echoes take over a second to settle, and the measure takes that
-for aliasing (-36 dB live on D1). So its row is without the flanger. With the flanger on, read once the echoes have settled (2.0 to 3.8 s),
-it is as clean as `uptempo_09` read the same way: worst note -75 dB live and -54 dB reference, against -75 and -51.
+for aliasing: that is the -36 dB on D1 of the row as shipped, and why there is a row without the flanger. With the flanger on, read once the
+echoes have settled (2.0 to 3.8 s), it is as clean as `uptempo_09` read the same way: worst note -75 dB live and -54 dB reference, against -75 and -51.
 
 All ten are over the budget of BRIEF 9b while they play live, by about as much as Zaag 02 and 03.
 

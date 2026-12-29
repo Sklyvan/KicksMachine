@@ -3,8 +3,8 @@
 //
 // 02 to 08: Joan accepted these kicks with their live DC on 2026-12-27, after hearing them. 09 to 11: Joan accepted the sound and
 // the width; the live DC is a decision of the lead session of 2026-12-28 under Joan's delegation (D-666), not Joan's yes to it.
-// The stored render has none of it. Nothing here changes the rule, a cap or an entry for any other preset. Readings of
-// 2026-12-27 at DSP version 10, every run of shapers band-limited (P3-DSP-026B), one row per preset and rate.
+// The stored render has none of it. Nothing here changes the rule, a cap or an entry for any other preset. Readings at
+// DSP version 10, 02 to 08 of 2026-12-27, 09 to 11 entered on 2026-12-28, every run of shapers band-limited (P3-DSP-026B), one row per preset and rate.
 
 #include "PresetCorpus.h"
 #include "RenderInvariants.h"
