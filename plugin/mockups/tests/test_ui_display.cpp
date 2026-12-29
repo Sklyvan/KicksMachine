@@ -261,6 +261,56 @@ TEST_CASE("a kick that could not be made leaves no old one behind and is tried a
     CHECK(late->lengthMs > 0.0);
 }
 
+TEST_CASE("a kick made at the second try stays, also when nobody looked meanwhile", "[ui][p7-ui-005]") {
+    std::atomic<int> begun{0};
+    engine::RenderPool::Options options;
+    options.cores = 4; // one thread
+    options.render = [&](const engine::RenderJob&, std::vector<float>& out, engine::RenderReport&) {
+        out.assign(4800, 0.5f);
+        return ++begun > 1;
+    };
+    const auto pool = std::make_shared<engine::RenderPool>(options);
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool));
+    source.want(played("raw_01"), 29, 155.0, 48000.0);
+    while (begun < 2) std::this_thread::sleep_for(std::chrono::milliseconds(5)); // a hidden window
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto kick = wait(source);
+    REQUIRE(kick);
+    CHECK(kick->lengthMs > 0.0);
+    CHECK_FALSE(wait(source, 300));
+}
+
+TEST_CASE("the waveform has no seams at any scale", "[ui][p7-ui-005]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    ui::Theme theme;
+    for (const float scale : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f})
+        for (const int left : {16, 17, 19}) {
+            INFO(scale << " at " << left);
+            juce::Component window;
+            window.setSize(960, 240);
+            ui::KickDisplay display{theme};
+            window.addAndMakeVisible(display);
+            display.setBounds(left, 4, 928, 230);
+            ui::KickPicture kick; // as loud in every column, so every line of pixels is of one colour
+            kick.lengthMs = 400.0;
+            kick.high.assign(ui::kPictureColumns, 0.7f);
+            kick.low.assign(ui::kPictureColumns, -0.45f);
+            display.show({std::move(kick), "F0", 155.0, 300.0});
+            const auto image = window.createComponentSnapshot(window.getLocalBounds(), true, scale);
+            const auto plot = window.getLocalArea(&display.plot(), display.plot().plot().getSmallestIntegerContainer()).toFloat() * scale;
+            const int from = juce::roundToInt(plot.getX() + 0.05f * plot.getWidth()), to = juce::roundToInt(plot.getX() + 0.7f * plot.getWidth());
+            const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
+            int worst = 0, tones = 0;
+            for (int y = juce::roundToInt(plot.getY()); y < juce::roundToInt(plot.getBottom()); ++y) {
+                const auto first = pixels.getPixelColour(from, y);
+                tones += first.getBrightness() > 0.3f ? 1 : 0;
+                for (int x = from; x < to; ++x) worst = std::max(worst, std::abs(pixels.getPixelColour(x, y).getGreen() - first.getGreen()));
+            }
+            CHECK(tones > 50); // the waveform is there
+            CHECK(worst <= 2); // of 255: rounding is 1 without strips and 2 with them, a seam 36 to 44
+        }
+}
+
 TEST_CASE("a host rate that the renderer refuses still shows the kick", "[ui][p7-ui-005]") {
     Pool pool;
     ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));

@@ -170,9 +170,12 @@ void KickPlot::drawWave(Graphics& g) {
     // In strips as well: the mask becomes such a table too.
     const auto draw = [&](Rectangle<int> area) {
         constexpr int kStrip = 48;
-        for (; !area.isEmpty(); area.removeFromLeft(kStrip)) {
+        // They meet at multiples of 48 in the window, which are between two pixels of the screen at every
+        // quarter of a scale. Within a pixel both would draw it.
+        const int inWindow = getTopLevelComponent()->getLocalPoint(this, juce::Point<int>()).x + area.getX();
+        for (int width = kStrip - inWindow % kStrip; !area.isEmpty(); width = kStrip) {
             const Graphics::ScopedSaveState saved(g);
-            if (g.reduceClipRegion(area.withWidth(std::min(area.getWidth(), kStrip)))) g.drawImageTransformed(wave_, place, true);
+            if (g.reduceClipRegion(area.removeFromLeft(width))) g.drawImageTransformed(wave_, place, true);
         }
     };
     g.setColour(c(Tone::Wave));

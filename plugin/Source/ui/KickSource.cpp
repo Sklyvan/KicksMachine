@@ -79,7 +79,7 @@ void KickSource::jobDone(bool made) noexcept {
     const auto now = std::chrono::steady_clock::now();
     next_ = now + std::max<std::chrono::steady_clock::duration>(kPause, kPauseFactor * (now - begun_));
     if (made) {
-        saidFailed_ = false;
+        failed_ = saidFailed_ = false;
         return;
     }
     underWay_ = false; // nothing will come
