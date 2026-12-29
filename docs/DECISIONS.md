@@ -3929,3 +3929,8 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - The waveform is drawn in strips of 48 pixels. They meet between two pixels of the screen at 100 to 200 percent in steps of 25, also when a host scales the editor inside its own window; otherwise faint lines show there.
 - The time axis is as long as the whole kick, silence at its end included (the coordinator's decision, 29 December 2026, under D-672): the test of the marks reads them on that axis, and changing an acceptance test is not worth it. Init shows 1.5 s of silence that way; the bundled presets at most 0.15 s.
 - Rejected: reading the engine's stored renders (needs a second way out of the audio thread, and a kick that was never played has none); a render on the message thread (blocks the window).
+
+## D-711 Joan approved the design: the six pictures of Design A (P7-UI-003)
+- **Asked by the lead session:** "Is Design A final? Say yes or tell me what to change", with the link to `docs/img/ui` on main. **Joan's answer, 29 December 2026, passed on by the lead session:** "Yes, keep the Uptempo kicks, Design A and stricter check".
+- **Approved:** the six pictures in `docs/img/ui` as they are on main cac662d0. No separate word on single points was asked for or given.
+- The approval covers this design, not later changes of it: a visible departure from the pictures goes to Joan again.
