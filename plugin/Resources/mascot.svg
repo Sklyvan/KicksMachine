@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Placeholder: replace this one file with the real artwork (docs/FOR_JOAN.md, section 5). -->
+  <g stroke="#000000" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#ff6e00" d="M50 36 L24 22 L40 21 L34 4 L48 15 L56 1 L60 16 L75 7 L68 23 L82 25 Z"/>
+    <path fill="#ffe135" d="M31 36 C40 28 62 28 70 36 C82 50 80 76 64 90 C56 98 40 98 30 91 C27 88 28 85 32 84 C24 72 22 50 31 36 Z"/>
+    <path fill="none" stroke-width="2.5" d="M33 78 L46 92 M42 74 L60 91 M57 74 L69 84 M70 74 L52 92 M57 74 L38 92"/>
+    <path fill="#ffffff" d="M33 50 a8 9 0 1 0 16 0 a8 9 0 1 0 -16 0 Z M54 50 a8 9 0 1 0 16 0 a8 9 0 1 0 -16 0 Z"/>
+    <path fill="none" d="M31 40 L47 44 M72 40 L56 44"/>
+    <path fill="#ffffff" stroke-width="3" d="M38 64 L66 64 C64 74 42 74 38 64 Z"/>
+  </g>
+  <path fill="#000000" d="M40 51 a3.5 4 0 1 0 7 0 a3.5 4 0 1 0 -7 0 Z M56 51 a3.5 4 0 1 0 7 0 a3.5 4 0 1 0 -7 0 Z"/>
+</svg>
