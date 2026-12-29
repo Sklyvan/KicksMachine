@@ -295,7 +295,11 @@ private:
   bool render(const RenderJob &job, std::vector<float> &out,
               RenderReport &report) {
     if (job.request.note == kEndlessNote) {
-      std::this_thread::sleep_for(20us);
+      // Not a sleep: Windows ends one at a tick of its clock, up to 15.6 ms
+      // later, and the passes would be no longer back to back.
+      const auto end = Clock::now() + 20us;
+      while (Clock::now() < end)
+        std::this_thread::yield();
       return false;
     }
     {
@@ -1209,7 +1213,9 @@ TEST_CASE("idle poll T2: no wake is lost in 100,000 rounds",
   // It keeps the passes back to back. Without that each round costs a wait of
   // 10 ms, and 100,000 of them outlast any time limit.
   REQUIRE(waitUntil([&] { return endless.done.load() >= 16u; }, kSoon));
-  const auto giveUp = Clock::now() + 300s; // whatever else makes a round slow
+  const auto begun = Clock::now();
+  const auto giveUp = begun + 300s; // whatever else makes a round slow
+  const std::uint64_t passesBefore = passes.count();
   std::atomic<bool> tooSlow{false};
 
   std::atomic<int> lost{0}, tardy{0}, lostRound{-1}, lostClient{-1}, up{0};
@@ -1266,6 +1272,19 @@ TEST_CASE("idle poll T2: no wake is lost in 100,000 rounds",
   }
   for (auto &t : threads)
     t.join();
+  const double seconds =
+      std::chrono::duration<double>(Clock::now() - begun).count();
+  const auto played = static_cast<double>(rounds.load() + churned.load());
+  // How far it came and how fast, also when it gives up.
+  std::cout << "KM_READING pool_idle_rounds_" << clients
+            << (leaving ? "_leaving" : "") << " " << played << " rounds max "
+            << each * clients << "\nKM_READING pool_idle_round_us_" << clients
+            << (leaving ? "_leaving" : "") << " "
+            << seconds * 1e6 / std::max(played, 1.0)
+            << " us none\nKM_READING pool_idle_round_passes_" << clients
+            << (leaving ? "_leaving" : "") << " "
+            << static_cast<double>(passes.count() - passesBefore) / seconds
+            << " per s none" << std::endl;
   CAPTURE(lostRound.load(), lostClient.load(), churned.load());
   REQUIRE_FALSE(tooSlow.load());
   CHECK(lost.load() == 0);
