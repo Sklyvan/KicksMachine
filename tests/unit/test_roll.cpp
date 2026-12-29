@@ -459,7 +459,7 @@ TEST_CASE("rolls are usable kicks: 100 stored renders", "[p5-pre-002][roll][slow
 // Set from tuning seeds. The six start presets reach 4.9 times the DC limit with several knobs at their ends
 // (plugin/presets/README.md). 300 frenchcore rolls first reached 5.1: the table was narrowed, not the cap.
 constexpr double kMaxKnobDc = 4.9;
-// The median distance of 300 tuning rolls is 1.9 to 3.2 dB, one small edit (1 percent of a pitch time, 0.1 semitone, 0.5 dB)
+// The median distance of 300 tuning rolls is 1.9 to 3.9 dB, one small edit (1 percent of a pitch time, 0.1 semitone, 0.5 dB)
 // reads at most 1.3. The median, because two draws may land side by side.
 constexpr double kLeastMedianDb = 1.6;
 

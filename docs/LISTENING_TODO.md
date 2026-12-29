@@ -28,6 +28,8 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
 - **Problem if:** a rough haze stands out that has nothing to do with the note, or one note sounds clearly dirtier than its neighbours.
 
 ## Rolls (P5-PRE-002, D-700): before the button ships
+**Heard on 29 December 2026 (D-705): zaag not usable, gabber more or less, and all rolls of a style sound the same. Not accepted.** The other styles are not to be heard in this form.
+
 Four rolls per style next to its start preset, zaag and gabber first. Seeds 1, 2, 3 and 4, not picked by ear or by reading.
 - **Judge:** is each roll a usable kick of its style, and do the four differ enough to press the button again?
 - **Know:** euphoric, raw, frenchcore and uptempo roll around presets that are to be replaced, so only the mechanism counts there.
