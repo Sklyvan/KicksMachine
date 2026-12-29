@@ -89,7 +89,7 @@ does not render, so a change confined to one of these passes it and needs a bump
   lanes on levels and output gains (D-563, `engine/LevelLanes.h`): rendered, but no fingerprint kick has one.
 - A second run of shapers in one route, split by an effect or a gain-only group: version 10 (D-670) moved no render.
 - Reverb Damping under 8 kHz: version 11 (D-674) moved no render. `test_engine_wiring.cpp` holds the decay times.
-- Reverb Mod (D-675) and phaser Spread (D-677): the kicks hold the defaults; tests in the same file.
+- Reverb Mod (D-675), reverb Size (D-678) and phaser Spread (D-677): the kicks hold the defaults; tests in the same file.
 - Reserved choice values: the `wavetable` and `slice` waveforms (fall back to sine). Asserted equal to it.
 - Shaper parameters: Character (`shpX.shape`) reaches the diode, the inflator, the wavefolder (D-645) and the
   waveshaper (D-676). The kicks hold it at 0.25, where the waveshaper plays its algebraic curve; atan is not

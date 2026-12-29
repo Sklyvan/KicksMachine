@@ -792,6 +792,35 @@ TEST_CASE("reverb Size leaves the decay time at what Decay says", "[p4-eng-003][
                 }
 }
 
+TEST_CASE("a small reverb can fade faster than the shortest decay of the default", "[p4-eng-003][fast][wiring]") {
+    struct Row {
+        int type;
+        float decay;
+    };
+    for (const double sr : {44100.0, 96000.0})
+        for (const Row row : {Row{0, 0.12f}, Row{1, 0.3f}}) { // the default's shortest are 0.2 s and 0.55 s
+            const auto t60 = [&](float size) {
+                return fitDecay(chain(sized(0, row.type, size, row.decay), Route::Tail, impulse(1.5, sr), sr, RenderQuality::Live), sr).t60;
+            };
+            const double small = t60(0.0f), normal = t60(0.5f);
+            INFO(sr << " Hz, type " << row.type << ", Decay " << row.decay << " s: " << small << " s at Size 0, " << normal << " s at 0.5");
+            CHECK(std::abs(small / static_cast<double>(row.decay) - 1.0) < 0.10);
+            CHECK(normal > 1.4 * static_cast<double>(row.decay));
+        }
+}
+
+TEST_CASE("two reverbs in one chain play as one after the other, each with its own memory", "[p4-eng-003][fast][wiring]") {
+    for (const int type : {0, 1}) {
+        const ParamValues a = sized(0, type, 0.8f), b = sized(1, type, 0.3f);
+        ParamValues both = a;
+        for (std::uint32_t slot = 0; slot < 9; ++slot) both.set(pid::fx(pid::Fx::ReverbB, slot), b.get(pid::fx(pid::Fx::ReverbB, slot)));
+        const auto x = impulse(0.5, 48000.0);
+        INFO("type " << type);
+        CHECK(sameBytes(chain(both, Route::Tail, x, 48000.0, RenderQuality::Live),
+                        chain(b, Route::Tail, chain(a, Route::Tail, x, 48000.0, RenderQuality::Live), 48000.0, RenderQuality::Live)));
+    }
+}
+
 TEST_CASE("reverb types and sizes share their memory without a trace from kick to kick", "[p4-eng-003][fast][wiring]") {
     for (const double sr : {44100.0, 48000.0, 192000.0}) {
         // Loud to the end, so that whatever a kick leaves behind would be heard in the next one.

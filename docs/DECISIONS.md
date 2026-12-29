@@ -3884,7 +3884,7 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 
   | Factor | 0.5 | 0.7 | 1 | 1.34 | 1.8 |
   |---|---|---|---|---|---|
-  | Shortest decay of the plate | 0.28 s | 0.40 s | 0.56 s | 0.72 s | 0.96 s |
+  | Shortest decay of the plate | 0.28 s | 0.40 s | 0.56 s | 0.72 s | 0.97 s |
 
   A shorter Decay gives this one. At the default that was so before. The FDN's shortest is 0.2 s, and 0.1 s at the factor 0.5. The user guide should say so.
 - **Loudness:** a small reverb returns more often in the same time, so it is louder: the energy of the impulse response at 1.5 s moves by +3.0 to -2.3 dB (FDN) and +1.9 to -1.0 dB (plate) from Size 0 to 1. Not made up for: it is what a smaller room does, and Mix is there.
