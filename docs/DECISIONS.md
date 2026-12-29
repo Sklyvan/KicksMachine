@@ -3812,6 +3812,7 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **Reviewed and evaluated on 29 December 2026.** The evaluator passed it. The first review blocked it with four findings, on the probe and on texts; the second look approved the fixes. No preset or limit changed.
 - **Live cost** is over BRIEF 9b, as with 02 to 08. Figures in `plugin/presets/README.md`.
 - **Two tests met more presets than they were made for.** The cache part of the plugin probe came back to a sound whose late render was stored only by chance of its seed, and with this list not once in 80 changes. Now every third change goes back to the sound before the last, whose render was on its way when it was left. The count, its limit and the checker are as before. The onset case asked each part for half of all entries, which an odd number does not have; it asks for the exact count.
+- **Correction, 29 December 2026:** these exceptions were not covered by D-672. They are open until Joan says yes or no to the figures; the lead session has asked.
 
 ## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
 
