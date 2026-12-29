@@ -1,6 +1,9 @@
 # Progress
 
 ## Now
+- **Roll engine (P5-PRE-002, D-700 to D-703, contract `P5-PRE-002.md`, branch feat/roll-engine); `passes` stays false:** a style and a seed give a new preset, the same bytes on every system. No button yet, no schema change.
+  - The ranges are hand-set around one preset per style. The feature asks for fitted ones, which come with P6-FIT-008 as a change of data.
+  - Next: Joan hears four rolls per style, zaag and gabber first; then the button.
 - **Repeated automation points, rate change, nightly grids (branch feat/cached-playback, D-655, D-657, D-672):**
   - Points that only repeat a value cost next to nothing (P5-PAR-002).
   - **Evaluator (f802eb0, `passes: true`, 133 of 279):** P5-PAR-002 PASS, with "within 1 sample" for a sounding kick read as in D-651. Windows job 162128253577: all 36 tests of the feature pass, the repeated points (D-655) among them. Not seen: D-655 on macOS (the 35 older tests passed there on b219634e, job 161304418508), points through the wrapper on Windows and macOS, a real host.

@@ -12,9 +12,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <set>
@@ -115,6 +117,35 @@ Reading read(const ParamValues& v, RenderQuality q, double sr, double bpm = kBpm
         out.cents = std::max(out.cents, got.hz > 0.0 ? std::abs(cents(got.hz, expected)) : 1200.0);
     }
     return out;
+}
+
+/// The highest live DC with one knob at an end and the others as saved, in times the limit; -1 for a render that is not finite.
+double worstKnobDc(const Preset& p) {
+    double worst = 0.0;
+    for (std::size_t m = 0; m < p.macros.count; ++m)
+        for (const float end : {0.0f, 1.0f}) {
+            Preset turned = p;
+            turned.values.set(pid::macro(static_cast<std::uint32_t>(m)), end);
+            const Reading r = read(effectiveOf(turned), RenderQuality::Live, 48000.0);
+            if (!r.finite) return -1.0;
+            worst = std::max(worst, r.dc);
+        }
+    return worst;
+}
+
+/// How far two kicks are apart: log-spectral distance on the home note, live, after level matching.
+double apart(const Preset& a, const Preset& b) {
+    auto x = renderLive(effectiveOf(a), RenderQuality::Live, 30, 127, kBpm, 48000.0, 512);
+    auto y = renderLive(effectiveOf(b), RenderQuality::Live, 30, 127, kBpm, 48000.0, 512);
+    const std::size_t n = std::min(x.size(), y.size());
+    x.resize(n);
+    y.resize(n);
+    const auto gain = static_cast<float>(std::pow(10.0, (inv::rmsDb(x) - inv::rmsDb(y)) / 20.0));
+    for (float& s : y) s *= gain;
+    const auto d = equivalence::logSpectralDistance(x, y, 48000.0);
+    INFO(d.error);
+    REQUIRE(d.ok());
+    return d.lsdDb;
 }
 
 // The plain rules, without an exception for any roll. Set before the seeds of this file were rendered.
@@ -233,7 +264,8 @@ TEST_CASE("a seed gives the same bytes on every platform", "[p5-pre-002][roll][a
     // FNV-1a over the JSON of seeds 0 to 99 and the two ends. A change of a table, a start preset or the format changes
     // them, and then the seeds people wrote down give other kicks: say so in docs/DECISIONS.md.
     const std::map<std::string, std::uint64_t> pinned{
-        {"euphoric", 0}, {"frenchcore", 0}, {"gabber", 0}, {"raw", 0}, {"uptempo", 0}, {"zaag", 0},
+        {"euphoric", 0x173e8105d45ee7a2ull}, {"frenchcore", 0x38b739b6ef827ea9ull}, {"gabber", 0xdd0496008062a1bdull},
+        {"raw", 0x25d6864cf1501f91ull},      {"uptempo", 0xe04e01084b6de3e8ull},    {"zaag", 0x5aba93e1c7283f9aull},
     };
     for (const std::string& style : expectedStyles()) {
         std::string all;
@@ -293,6 +325,22 @@ TEST_CASE("roll tables: a broken table is left out with a reason", "[p5-pre-002]
              R"([[{"param": "eq*.gain", "by": [0, 1]}], [{"param": "eq*.gain", "by": [0, 1]}]])",
          })
         refused("euphoric", tableText(draws, "euphoric_01", "euphoric"));
+}
+
+TEST_CASE("roll tables: a start preset with a curved knob is refused", "[p5-pre-002][roll]") {
+    const auto all = bundledPresets();
+    const auto zaag = std::find_if(all.begin(), all.end(), [](const BundledPreset& b) { return b.id == "zaag_01"; });
+    REQUIRE(zaag != all.end());
+    Preset p;
+    REQUIRE(loadPreset(zaag->json, p).ok);
+    const std::string table = tableText(R"([[{"param": "punch.level", "by": [-3, 0]}]])");
+    const BundledPreset one{"zaag", table};
+    for (const float curve : {0.0f, 0.5f}) {
+        p.macros.macros[0].targets[0].curve = curve;
+        const std::string text = savePreset(p);
+        const BundledPreset start{"zaag_01", text};
+        CHECK(Roller({&one, 1}, {&start, 1}).styles().size() == (curve == 0.0f ? 1u : 0u));
+    }
 }
 
 TEST_CASE("a draw follows its list of numbers, uniform or not", "[p5-pre-002][roll]") {
@@ -358,10 +406,137 @@ TEST_CASE("rolls are usable kicks: 100 stored renders", "[p5-pre-002][roll][slow
     for (const std::string& style : expectedStyles()) checkUsable(style, RenderQuality::Reference, 48000.0, 0, 100);
 }
 
-// Not a test: readings to set a table by. KM_ROLL_STYLE=gabber KM_ROLL_COUNT=300 km_roll_tests "[.tune]"
+// The floor and the cap were set from 60 tuning seeds per style: at least 5.8 dB from the start preset and at most 3.3 times the
+// limit. 300 more frenchcore rolls then reached 5.1 times: its table was narrowed, not the cap. The six start presets reach 4.9 times with several knobs at their ends (plugin/presets/README.md).
+constexpr double kLeastApartDb = 3.0;
+constexpr double kMaxKnobDc = 4.9;
+
+void checkKnobsAndDistance(const std::string& style, std::uint64_t from, std::uint64_t count) {
+    const Preset& start = styleOf(style).start;
+    double knob = 0.0, far = 1e9, pair = 1e9;
+    for (std::uint64_t seed = from; seed < from + count; ++seed) {
+        INFO(style << ", seed " << seed);
+        const Preset p = rolled(style, seed);
+        const double dc = worstKnobDc(p), d = apart(start, p), next = apart(p, rolled(style, seed + 1));
+        CHECK(dc >= 0.0);
+        CHECK(dc <= kMaxKnobDc);
+        CHECK(d >= kLeastApartDb);
+        CHECK(next >= kLeastApartDb);
+        knob = std::max(knob, dc);
+        far = std::min(far, d);
+        pair = std::min(pair, next);
+    }
+    std::printf("%s, %llu rolls: a knob at its end %.2f times the DC limit, nearest to the start preset %.1f dB, to the next roll %.1f dB\n",
+                style.c_str(), static_cast<unsigned long long>(count), knob, far, pair);
+}
+
+TEST_CASE("rolls differ, and their knobs may be turned to the ends: 2 per style", "[p5-pre-002][roll]") {
+    for (const std::string& style : expectedStyles()) checkKnobsAndDistance(style, 0, 2);
+}
+TEST_CASE("rolls differ, and their knobs may be turned to the ends: 50 per style", "[p5-pre-002][roll][slow]") {
+    for (const std::string& style : expectedStyles()) checkKnobsAndDistance(style, 0, 50);
+}
+
+// Not a test: writes rolls as presets, to hear them with render_cli.
+//   KM_ROLL_STYLE=zaag KM_ROLL_SEED=1 KM_ROLL_OUT=renders/zaag_roll_1.json km_roll_tests "[.write]"
+TEST_CASE("write one roll as a preset", "[.write]") {
+    const char* style = std::getenv("KM_ROLL_STYLE");
+    const char* seed = std::getenv("KM_ROLL_SEED");
+    const char* out = std::getenv("KM_ROLL_OUT");
+    REQUIRE((style != nullptr && seed != nullptr && out != nullptr));
+    std::ofstream file(out, std::ios::binary);
+    file << savePreset(rolled(style, std::strtoull(seed, nullptr, 10)));
+    REQUIRE(file.good());
+}
+
+// Not a test: readings to set a table by, one line per roll with the values that moved.
+//   KM_ROLL_STYLE=gabber KM_ROLL_COUNT=300 km_roll_tests "[.tune]"
 TEST_CASE("readings of the tuning seeds", "[.tune]") {
     const char* style = std::getenv("KM_ROLL_STYLE");
     const char* count = std::getenv("KM_ROLL_COUNT");
-    for (const std::string& s : expectedStyles())
-        if (style == nullptr || s == style) checkUsable(s, RenderQuality::Live, 48000.0, kFirstTuningSeed, count ? std::strtoull(count, nullptr, 10) : 100);
+    const std::uint64_t n = count ? std::strtoull(count, nullptr, 10) : 100;
+    const auto& reg = ParamRegistry::instance();
+    for (const std::string& s : expectedStyles()) {
+        if (style != nullptr && s != style) continue;
+        const auto line = [&](const char* what, const Preset& p) {
+            const Reading r = read(effectiveOf(p), RenderQuality::Live, 48000.0);
+            std::printf("%s,%s,dc=%.3f,cents=%.3f,presence=%.3f,rms=%.2f", s.c_str(), what, r.dc, r.cents, r.presence, r.rmsLow);
+            for (const auto& d : styleOf(s).draws) std::printf(",%s=%g", reg[d.moves[0].param].key.c_str(), static_cast<double>(p.values.at(d.moves[0].param)));
+            std::printf("\n");
+        };
+        line("start", styleOf(s).start);
+        for (std::uint64_t seed = kFirstTuningSeed; seed < kFirstTuningSeed + n; ++seed) line("roll", rolled(s, seed));
+    }
+}
+
+// One line per roll and knob end: KM_ROLL_STYLE=frenchcore KM_ROLL_COUNT=300 km_roll_tests "[.tune4]"
+TEST_CASE("knob ends of the tuning seeds, one style", "[.tune4]") {
+    const char* style = std::getenv("KM_ROLL_STYLE");
+    const char* count = std::getenv("KM_ROLL_COUNT");
+    REQUIRE(style != nullptr);
+    const std::uint64_t n = count ? std::strtoull(count, nullptr, 10) : 100;
+    const auto& reg = ParamRegistry::instance();
+    for (std::uint64_t seed = kFirstTuningSeed; seed < kFirstTuningSeed + n; ++seed) {
+        const Preset p = rolled(style, seed);
+        std::printf("%s,roll", style);
+        for (std::size_t m = 0; m < p.macros.count; ++m)
+            for (const float end : {0.0f, 1.0f}) {
+                Preset turned = p;
+                turned.values.set(pid::macro(static_cast<std::uint32_t>(m)), end);
+                std::printf(",knob%zu_%d=%.3f", m + 1, static_cast<int>(end), read(effectiveOf(turned), RenderQuality::Live, 48000.0).dc);
+            }
+        for (const auto& d : styleOf(style).draws) std::printf(",%s=%g", reg[d.moves[0].param].key.c_str(), static_cast<double>(p.values.at(d.moves[0].param)));
+        std::printf("\n");
+    }
+}
+
+/// p99 over the 128-sample blocks of the kick on six notes, live at 48 kHz, in microseconds; each block at its fastest of five runs.
+double blockCostUs(const Preset& p) {
+    std::vector<double> all;
+    for (const int note : {24, 29, 33, 36, 41, 47}) {
+        std::vector<double> best;
+        for (int run = 0; run < 5; ++run) {
+            auto voice = makeVoice(effectiveOf(p), RenderQuality::Live, note, 127, kBpm, 48000.0);
+            const auto blocks = static_cast<std::size_t>(voice->lengthSamples()) / 128;
+            best.resize(blocks, 1e9);
+            std::vector<float> x(128);
+            for (std::size_t b = 0; b < blocks; ++b) {
+                const auto t0 = std::chrono::steady_clock::now();
+                voice->process(x.data(), x.size());
+                best[b] = std::min(best[b], std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+            }
+        }
+        all.insert(all.end(), best.begin(), best.end());
+    }
+    std::sort(all.begin(), all.end());
+    return all[all.size() * 99 / 100];
+}
+
+TEST_CASE("live cost of the tuning seeds", "[.tune3]") {
+    for (const std::string& s : expectedStyles()) {
+        std::vector<double> cost;
+        for (std::uint64_t seed = kFirstTuningSeed; seed < kFirstTuningSeed + 100; ++seed) cost.push_back(blockCostUs(rolled(s, seed)));
+        std::sort(cost.begin(), cost.end());
+        const double start = blockCostUs(styleOf(s).start);
+        std::printf("%s: start %.1f us, rolls median %.1f, max %.1f (%.2f times the start)\n", s.c_str(), start, cost[50], cost.back(), cost.back() / start);
+    }
+}
+
+TEST_CASE("knob ends and distances of the tuning seeds", "[.tune2]") {
+    for (const std::string& s : expectedStyles()) {
+        const Preset& start = styleOf(s).start;
+        std::vector<double> knob, far, pair;
+        for (std::uint64_t seed = kFirstTuningSeed; seed < kFirstTuningSeed + 60; ++seed) {
+            const Preset p = rolled(s, seed);
+            knob.push_back(worstKnobDc(p));
+            far.push_back(apart(start, p));
+            pair.push_back(apart(p, rolled(s, seed + 1)));
+        }
+        for (auto* v : {&knob, &far, &pair}) std::sort(v->begin(), v->end());
+        std::printf("%s: knob ends dc start %.2f, rolls min %.2f median %.2f max %.2f | from start %.2f %.2f %.2f | between rolls %.2f %.2f %.2f\n", s.c_str(),
+                    worstKnobDc(start), knob.front(), knob[30], knob.back(), far.front(), far[30], far.back(), pair.front(), pair[30], pair.back());
+    }
+    for (std::size_t i = 0; i < expectedStyles().size(); ++i)
+        for (std::size_t j = i + 1; j < expectedStyles().size(); ++j)
+            std::printf("start presets %s, %s: %.2f\n", expectedStyles()[i].c_str(), expectedStyles()[j].c_str(), apart(styleOf(expectedStyles()[i]).start, styleOf(expectedStyles()[j]).start));
 }

@@ -6,7 +6,7 @@
   "source": "hand-set",
   "draws": [
     [{"param": "macro1", "at": [0.5, 1]}],
-    [{"param": "macro2", "at": [0.55, 0.7]}, {"param": "voice.length", "by": [0, 0.12]}],
+    [{"param": "macro2", "at": [0.65, 0.8]}, {"param": "voice.length", "by": [0.08, 0.2]}],
     [{"param": "macro3", "at": [0.5, 0.78]}],
     [{"param": "macro4", "at": [0.3, 1]}],
     [{"param": "macro5", "at": [0.6, 1]}],
@@ -19,6 +19,7 @@
     [{"param": "punch.pitchStart", "by": [-5, 5]}],
     [{"param": "tail.pitchTime", "times": [0.812, 1]}],
     [{"param": "tail.pitchStart", "by": [-5, 0]}],
+    [{"param": "eq04.freq", "times": [1, 1.189]}],
     [{"param": "eq*.gain", "by": [-3, 3]}],
     [{"param": "eq*.freq", "times": [0.841, 1, 1.189]}],
     [{"param": "eq*.q", "times": [0.812, 1, 1.231]}]
