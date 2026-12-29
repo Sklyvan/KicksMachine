@@ -903,6 +903,7 @@ IdleWindow measureControl() {
 /// seconds: what the machine does meanwhile reaches both. Reported only.
 struct IdleBeside {
   double addedUs = 0.0, addedPercent = 0.0;
+  double poolRate = 0.0, sleeperRate = 0.0; ///< wakes per s
 };
 IdleBeside measureBeside(int instances, ReadAt readAt = ReadAt::Client) {
   IdleWindow control;
@@ -910,7 +911,8 @@ IdleBeside measureBeside(int instances, ReadAt readAt = ReadAt::Client) {
   const IdlePool pool = measureIdle(instances, readAt);
   sleeper.join();
   return {pool.leader.wakeUs() - control.wakeUs(),
-          (pool.leader.share() - control.share()) * 100.0};
+          (pool.leader.share() - control.share()) * 100.0,
+          pool.leader.rate() * 1000.0, control.rate() * 1000.0};
 }
 
 } // namespace
@@ -2285,6 +2287,17 @@ TEST_CASE("what an idle poll may cost, with and without a reference machine",
   }
 }
 
+/// The pool and a sleeper in the same window: when their rates move together,
+/// it is the machine that wakes late and not the pool. Reported only.
+static void printRates(const char *readAt, int instances, int i,
+                       const IdleBeside &beside) {
+  std::cout << "KM_READING pool_idle_" << readAt << "_rate_" << instances << "_"
+            << i << " " << beside.poolRate << " per s none"
+            << "\nKM_READING pool_idle_" << readAt << "_sleeper_rate_"
+            << instances << "_" << i << " " << beside.sleeperRate
+            << " per s none" << std::endl;
+}
+
 TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread
   constexpr int kAttempts = 5;
@@ -2300,6 +2313,12 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
     one = measureIdle(1);
     twenty = measureIdle(20);
     control = measureControl();
+    std::cout << "KM_READING pool_idle_attempt_rate_1_" << attempts << " "
+              << one.leader.rate() * 1000.0 << " per s none"
+              << "\nKM_READING pool_idle_attempt_rate_20_" << attempts << " "
+              << twenty.leader.rate() * 1000.0 << " per s none"
+              << "\nKM_READING pool_idle_attempt_rate_sleeper_" << attempts
+              << " " << control.rate() * 1000.0 << " per s none" << std::endl;
     const double scale =
         control.rate() > 0.0
             ? std::min(1.0, twenty.leader.rate() / control.rate())
@@ -2345,6 +2364,8 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
                 << all.addedUs << " us none"
                 << "\nKM_READING pool_idle_beside_percent_" << i << " "
                 << all.addedPercent << " percent none" << std::endl;
+      printRates("beside", 1, i, single);
+      printRates("beside", 20, i, all);
     }
     // The reading that Amendment 6 of the contract needs, taken on the pool as
     // it is: it has to agree with the one above before the pool is changed.
@@ -2356,6 +2377,8 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
                 << all.addedUs << " us none"
                 << "\nKM_READING pool_idle_pass_percent_" << i << " "
                 << all.addedPercent << " percent none" << std::endl;
+      printRates("pass", 1, i, single);
+      printRates("pass", 20, i, all);
     }
   }
   REQUIRE(one.calls >= 40u);
