@@ -342,24 +342,26 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **What the evaluator regenerates (D-009, `docs/DSP_VERSION.md`):** `reference_renderer_default.json` first, then `dsp_version.json`, which also holds the hash of the first; both Windows tags are required. `layer_graph_default_voice.json`, `param_schema_*` and `tolerances.json` stay as they are.
 - **Why it is not fixed here:** only the evaluator may change an existing golden file (D-009, D-447). The local stop hook stays red on this branch until it does.
 
-## OPEN P4-ENG-003 reverbs and DC: a reverb multiplies the offset of a hard driven kick (D-678)
+## OPEN DC in front of the reverbs: a reverb multiplies the offset of a hard driven kick (own item, found with D-678)
+**To be decided before the first bundled preset has a reverb on** (rumble and raw styles will). Not part of the Size slice (lead session, 29 December 2026). A later change of the sound of a reverb is allowed with a version step, since nothing is released.
+
 Live DC after 100 ms in times the limit, 48 kHz, bus clipper off, Decay 1.5 s, fully wet, worst of the notes 24 to 60 in steps of 3 (`effects_all_on`: every note, its own Decay and Mix). Size 0.5 is the sound from before D-678.
 
 | Kick and place of the reverb | No reverb | Type | Size 0 | 0.25 | 0.5 | 0.75 | 1 |
 |---|---|---|---|---|---|---|---|
-| `uptempo_05`, bus | 1.63 | FDN | 5.48 | 6.78 | 4.20 | 3.52 | 3.58 |
-| `uptempo_05`, bus | 1.63 | plate | 13.66 | 9.30 | 3.57 | 6.80 | 14.50 |
-| `uptempo_05`, tail, before its shapers | 1.63 | FDN | 3.09 | 5.88 | 7.84 | 2.43 | 3.85 |
-| `uptempo_05`, tail, before its shapers | 1.63 | plate | 2.89 | 3.26 | 2.05 | 1.62 | 3.32 |
-| `zaag_02`, bus | 0.65 | FDN | 3.04 | 2.67 | 2.14 | 1.77 | 1.52 |
-| `zaag_02`, bus | 0.65 | plate | 6.03 | 5.67 | 1.42 | 4.48 | 2.14 |
-| `effects_all_on` | 0.59 | FDN | 1.85 | 0.88 | 0.43 | 0.36 | 0.63 |
-| `effects_all_on` | 0.59 | plate | 2.12 | 4.80 | 0.38 | 2.72 | 1.19 |
+| `uptempo_05`, bus | 1.63 | FDN | 5.48 | 6.01 | 4.20 | 3.15 | 3.58 |
+| `uptempo_05`, bus | 1.63 | plate | 13.66 | 9.02 | 3.57 | 8.28 | 14.50 |
+| `uptempo_05`, tail, before its shapers | 1.63 | FDN | 3.09 | 4.12 | 7.84 | 2.93 | 3.85 |
+| `uptempo_05`, tail, before its shapers | 1.63 | plate | 2.89 | 3.15 | 2.05 | 2.30 | 3.32 |
+| `zaag_02`, bus | 0.65 | FDN | 3.04 | 2.57 | 2.14 | 1.44 | 1.52 |
+| `zaag_02`, bus | 0.65 | plate | 6.03 | 5.40 | 1.42 | 4.66 | 2.14 |
+| `effects_all_on` | 0.59 | FDN | 1.85 | 0.89 | 0.43 | 0.44 | 0.63 |
+| `effects_all_on` | 0.59 | plate | 2.12 | 4.84 | 0.38 | 3.21 | 1.19 |
 
-- `uptempo_01`, `raw_01` and the default kick stay under 0.3 of the limit everywhere. 44.1 and 96 kHz read much the same.
+- `uptempo_01`, `raw_01` and the default kick stay under 0.3 of the limit everywhere. 44.1 and 96 kHz read much the same, but for the tail rows of `uptempo_05`: its 7.84 is 2.63 at 44.1 and 1.45 at 96 kHz.
 - **No bundled preset has a reverb on,** no test sweeps these settings, and no limit or test was changed.
 - **Cause:** the loop of a reverb passes an offset many times, so it adds up. Size moves the frequencies of the loop, and with them the reading.
-- **Tried outside the repository:** a first-order high-pass in front of the reverb. At 20 Hz the bus rows fall to at most 2.7 and `zaag_02` to 1.4, at 10 Hz to 5.2 and 2.9. The tail rows of `uptempo_05` stay, up to 4.3: there the shapers behind the reverb make the offset. It would change every saved kick with a reverb, so it needs a decision.
+- **Tried outside the repository:** a first-order high-pass in front of the reverb. At 20 Hz the bus rows fall to at most 2.7 and `zaag_02` to 1.4, at 10 Hz to 5.2 and 2.9. The tail rows of `uptempo_05` stay, up to 4.0: there the shapers behind the reverb make the offset. It would change every saved kick with a reverb.
 
 ## OPEN P4-ENG-003 phaser Spread near 1 goes over the live DC limit on one fixture (D-677)
 - **Reading:** `effects_all_on` (phaser with 12 stages, 1 kHz, resonance 0.95) with its bus clipper off, live voice at 48 kHz, worst over notes 24 to 60 (velocity 127, 150 BPM), as a multiple of the limit (1e-3 x max(1, peak)):

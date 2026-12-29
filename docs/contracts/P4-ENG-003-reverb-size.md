@@ -11,7 +11,7 @@ Status: ordered by the lead session on 29 December 2026, branch `feat/reverb-siz
    | 0.5 (default) | 1 |
    | 1 | 1.8 |
 
-   Exponential on each side of the middle. The predelay and the depth of the modulation (ms) are not scaled.
+   In between (5 + 7 Size + 6 Size^2) / 10: only sums and products, so that every platform picks the same delay lengths. The predelay and the depth of the modulation (ms) are not scaled.
 2. **At 0.5 the reverb is the one every kick had before, bit for bit.**
 3. **Decay stays the decay time in seconds.** The loop gains follow the new delays. A loop can not fade evenly in less time than a few passes take, so there is a shortest exact decay (FDN 0.2 s, plate 0.55 s at the default). It gets shorter with a smaller Size. The plate's grows with the factor, to about 1 s at Size 1; the FDN stays within 6 percent from 0.2 s up at every Size (D-678).
 4. **Size is read once per note, like the other reverb parameters.** Moving it while a kick sounds changes the next kick, not this one: no jump and no pitch glide. In the bare blocks `setSize()` takes effect at the next `reset()`.
@@ -33,7 +33,8 @@ Status: ordered by the lead session on 29 December 2026, branch `feat/reverb-siz
 | 5 | host blocks | the same bits for blocks of 1, 509 and 4096 |
 | 6 | Size while it sounds | nothing before the next `reset()`, then like a fresh block; NaN ignored, range held |
 | 7 | first arrivals | under `kReverbFirstArrivalSeconds` at Size 0 and 1 (existing test, more rows) |
-| 8 | memory | "memory at the highest rate", unchanged |
+| 8 | the plate's one ring | equals twelve endless delays within 1e-5, 5 sizes, modulation off and full, 44.1 to 192 kHz |
+| 9 | memory | "memory at the highest rate", unchanged |
 
 Level bound: the reverbs have none (`kUnboundedLevel`), so Size changes nothing there. Live DC over the range: measured, a reading over the limit goes into `docs/BLOCKERS.md` as open.
 

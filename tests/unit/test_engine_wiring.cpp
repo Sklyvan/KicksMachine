@@ -760,7 +760,7 @@ ParamValues sized(std::uint32_t which, int type, float size, float decay = 2.0f)
     return v;
 }
 
-double sizeFactor(double size) { return size < 0.5 ? std::pow(0.5, 1.0 - 2.0 * size) : std::pow(1.8, 2.0 * size - 1.0); }
+double sizeFactor(double size) { return 0.5 + 0.7 * size + 0.6 * size * size; }
 
 } // namespace
 
@@ -812,6 +812,9 @@ TEST_CASE("reverb types and sizes share their memory without a trace from kick t
             g->processChain(Route::Tail, x.data(), y.data(), x.size());
             INFO(sr << " Hz, kick " << n++ << ", type " << type << ", Size " << size);
             CHECK(sameBytes(y, chain(v, Route::Tail, x, sr, RenderQuality::Live)));
+            // A broken kick in between leaves NaN in all the memory that sounded.
+            std::vector<float> bad(x.size(), std::nanf(""));
+            g->processChain(Route::Tail, bad.data(), y.data(), bad.size());
         }
     }
 }

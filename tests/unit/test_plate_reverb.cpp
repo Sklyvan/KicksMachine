@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -320,4 +321,83 @@ TEST_CASE("Reverb: repeated type switches do not depend on the block size", "[re
         INFO("block " << b);
         CHECK(maxAbsDiff(run(b), ref) == 0.0f);
     }
+}
+
+namespace {
+
+/// Dattorro's plate without any ring: every delay keeps all it was ever given. Slow and plain, to hold the
+/// block's shared ring against. No damping, no predelay, fully wet.
+std::vector<float> plainPlate(const std::vector<float>& x, double sr, double size, double decay, double depthMs, double bandwidthHz) {
+    struct Delay {
+        std::vector<double> past;
+        std::size_t len;
+        double at(std::size_t k) const { return k <= past.size() ? past[past.size() - k] : 0.0; } // before this sample's push
+        double tap(std::size_t k) const { return k < past.size() ? past[past.size() - 1 - k] : 0.0; } // after it
+    };
+    const auto samples = [&](double v) { return static_cast<std::size_t>(std::lround(v * size * sr / 29761.0)); };
+    const auto delay = [&](double v) { return Delay{{}, samples(v)}; };
+    std::array<Delay, 4> in{delay(142), delay(107), delay(379), delay(277)};
+    struct Half {
+        Delay ap1, d1, ap2, d2;
+        double thiran = 0.0;
+    };
+    Half l{delay(672), delay(4453), delay(1800), delay(3720)}, r{delay(908), delay(4217), delay(2656), delay(3163)};
+    const auto allpass = [](Delay& d, double g, double v) {
+        const double out = d.at(d.len), w = v + g * out;
+        d.past.push_back(w);
+        return out - g * w;
+    };
+    // The place of the moving tap in float, as in the block: which two samples it lies between hangs on the last bit.
+    const auto half = [&](Half& h, double v, double lfo) {
+        const float at = static_cast<float>(h.ap1.len) + static_cast<float>(depthMs * 1e-3 * sr) * static_cast<float>(lfo);
+        const double pos = static_cast<double>(at), whole = static_cast<double>(std::floor(at - 0.5f)), frac = pos - whole;
+        const auto m = static_cast<std::size_t>(whole);
+        h.thiran = (1.0 - frac) / (1.0 + frac) * (h.ap1.at(m) - h.thiran) + h.ap1.at(m + 1);
+        const double w = v - 0.7 * h.thiran;
+        h.ap1.past.push_back(w);
+        h.d1.past.push_back(h.thiran + 0.7 * w);
+        h.d2.past.push_back(allpass(h.ap2, 0.5, decay * h.d1.tap(h.d1.len)));
+    };
+    const double bw = 1.0 - std::exp(-2.0 * std::numbers::pi * bandwidthHz / sr);
+    std::vector<float> y(x.size());
+    double low = 0.0;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        low += bw * (static_cast<double>(x[i]) - low);
+        double v = low;
+        for (std::size_t k = 0; k < 4; ++k) v = allpass(in[k], k < 2 ? 0.75 : 0.625, v);
+        const double fromR = decay * r.d2.at(r.d2.len), fromL = decay * l.d2.at(l.d2.len);
+        const double phase = 2.0 * std::numbers::pi * static_cast<double>(i) / sr; // 1 Hz
+        half(l, v + fromR, std::sin(phase));
+        half(r, v + fromL, std::cos(phase));
+        const auto t = [&](const Delay& d, double tap) { return d.tap(samples(tap)); };
+        const double left = t(r.d1, 266) + t(r.d1, 2974) - t(r.ap2, 1913) + t(r.d2, 1996) - t(l.d1, 1990) - t(l.ap2, 187) - t(l.d2, 1066);
+        const double right = t(l.d1, 353) + t(l.d1, 3627) - t(l.ap2, 1228) + t(l.d2, 2673) - t(r.d1, 2111) - t(r.ap2, 335) - t(r.d2, 121);
+        y[i] = static_cast<float>(0.3 * (left + right));
+    }
+    return y;
+}
+
+} // namespace
+
+TEST_CASE("PlateReverb: the shared ring plays what twelve endless delays play, at every size", "[plate][p4-eng-003][fast]") {
+    for (const double sr : {44100.0, 48000.0, 192000.0})
+        for (const float size : {0.5f, 0.77f, 1.0f, 1.34f, 1.8f})
+            for (const float depthMs : {0.0f, 1.5f}) {
+                PlateReverb p;
+                p.prepare(sr, 512, 1.8);
+                p.setSize(size);
+                p.setDecay(3.0f);
+                p.setModulation(depthMs, 1.0f);
+                p.setMix(1.0f);
+                p.reset();
+                // Loud to the end, and longer than the ring, so that an overlap of two delays is heard.
+                const auto x = noise(PlateReverb::samplesFor(sr, 1.8) * 5 / 4, 0.5f, 7u);
+                auto y = x;
+                p.process(y.data(), y.size());
+                const auto want = plainPlate(x, sr, static_cast<double>(size), static_cast<double>(p.decayGain()), static_cast<double>(depthMs), 12000.0);
+                double worst = 0.0;
+                for (std::size_t i = 0; i < y.size(); ++i) worst = std::max(worst, static_cast<double>(std::abs(y[i] - want[i])));
+                INFO(sr << " Hz, size " << size << ", depth " << depthMs << " ms: largest difference " << worst);
+                CHECK(worst < 1e-5);
+            }
 }

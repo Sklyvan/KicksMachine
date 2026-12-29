@@ -3877,10 +3877,10 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 
 ## D-678 Reverb Size scales the delays, KM_DSP_VERSION 12 to 13 (P4-ENG-003)
 - **Found:** `revA.size` and `revB.size` did nothing.
-- **Decision:** Size is one factor on every delay of the reverb: 0.5 at 0, 1 at the default of 0.5, 1.8 at 1, exponential on each side. At the default it is the reverb every kick had before, bit for bit (938 renders of all presets and fixtures). Predelay and the depth of the modulation are not scaled.
+- **Decision:** Size is one factor on every delay of the reverb: 0.5 at 0, 1 at the default of 0.5, 1.8 at 1, in between (5 + 7 Size + 6 Size^2) / 10. That is a polynomial and no power function, because the factor picks whole delay lengths: a last bit that differs between Windows and Linux could move a delay by a sample (found in review). At the default it is the reverb every kick had before, bit for bit (938 renders of all presets and fixtures). Predelay and the depth of the modulation are not scaled.
 - **Both types share one block of memory.** An FDN and a plate of one reverb never sound together. The plate's twelve delays now lie behind each other in one ring instead of twelve rings, each rounded up to a power of two. At 192 kHz a reverb takes 1024 KiB for both types, against 256 + 800 before. The memory limit stays.
 - **Why 1.8:** it is the largest factor for which the plate fits into those 1024 KiB at 192 kHz; 2 would double them. The FDN could go further and keeps the same law, so that Size means the same for both types.
-- **Decay stays the time in seconds.** Measured T60 against Decay at 48 kHz, factors 0.5 to 1.8: FDN within 6 percent from 0.2 s up, plate within 4 percent from 0.55 s times the factor up. Below that a loop can not fade evenly:
+- **Decay stays the time in seconds.** Measured T60 against Decay at 48 kHz, factors 0.5 to 1.8: FDN within 6 percent from 0.2 s up, plate within 5 percent from 0.55 s times the factor up. Below that a loop can not fade evenly:
 
   | Factor | 0.5 | 0.7 | 1 | 1.34 | 1.8 |
   |---|---|---|---|---|---|
@@ -3891,6 +3891,7 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **While a kick sounds** Size does nothing; it is read at the note like the other reverb parameters. In the bare blocks `setSize()` waits for `reset()`. Moving a sounding delay would glide in pitch.
 - **Real time:** nothing per sample (128 samples cost the same at Size 0.5 and 1). A note with a new Size looks for 8 prime lengths and sets the filters again: with the clearing of the memory at most 11 us (FDN) and 19 us (plate) at 192 kHz, on a cloud VM. A note clears only what the reverb can read back.
 - **Level bound:** the reverbs have none (`kUnboundedLevel`), so nothing changes.
-- **Live DC, open:** a reverb stores the small offset of a hard driven kick and multiplies it, at every Size and before this change too. Readings in `docs/BLOCKERS.md`, OPEN P4-ENG-003 reverbs and DC. No limit and no test changed for it.
+- **Live DC, open:** a reverb stores the small offset of a hard driven kick and multiplies it, at every Size and before this change too. Readings in `docs/BLOCKERS.md`, OPEN DC in front of the reverbs: its own item, to be decided before a bundled preset has a reverb on. No limit and no test changed for it.
+- **Review:** approved in one round, which also ran type changes in a sounding kick, retriggers with a fade and two voices side by side with opposite types: no reverb ever read what the other type had left. After it: the polynomial, and a test that holds the plate's ring against twelve endless delays.
 - **Alternatives:** Size as a crossfade between two reverbs (twice the cost); rings that are no power of two (a compare per read in the kernels of three SIMD paths).
 - **How to revert:** the `setSize()` line in `LayerGraph::configure`, and another version step.

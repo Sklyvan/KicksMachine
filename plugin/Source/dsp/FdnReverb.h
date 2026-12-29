@@ -89,7 +89,7 @@ public:
 
     int lineLength(int i) const noexcept { return len_[static_cast<std::size_t>(i)]; }
     double rate() const noexcept { return rate_; }
-    /// The decay the loop gives: the shortest exact one falls with a size below 1.
+    /// The decay the loop gives: the shortest exact one falls with a size below 1 (the size as of the last reset()).
     float decay() const noexcept { return std::max(t60_, kMinDecay * std::min(size_, 1.0f)); }
     /// T60 the damping filters give at `hz` (mean decay rate over the lines) once any running
     /// ramp has ended, for tests and UI.

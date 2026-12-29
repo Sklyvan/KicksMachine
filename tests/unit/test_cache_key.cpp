@@ -303,9 +303,6 @@ std::set<std::string> expectedInert() {
     };
     // Shaper bias and Character sound (D-645, D-646): each group is a diode, an inflator or a wavefolder,
     // the types that read Character, in one of the bases.
-    // Reverb size (both reverbs).
-    add("revA", {".size"});
-    add("revB", {".size"});
     // Reserved blocks: bit-exact pass-through.
     add("vocoder", {".enabled", ".route", ".position", ".bands", ".carrier", ".release", ".mix"});
     add("formant", {".enabled", ".route", ".position", ".shift", ".mix"});

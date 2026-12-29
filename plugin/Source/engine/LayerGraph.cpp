@@ -103,12 +103,12 @@ float reverbModMs(float mod, bool plate) noexcept {
     return atDefault + (most - atDefault) * ((mod - kModDefault) / (1.0f - kModDefault));
 }
 
-/// Reverb Size (`revX.size`, D-678): the factor on the reverb's delays, 1 at the default. The largest is
-/// what fits, for the plate at 192 kHz, into the memory that both types of a reverb share.
-constexpr float kMinReverbSize = 0.5f, kMaxReverbSize = 1.8f;
-float reverbSize(float size) noexcept {
-    return size < 0.5f ? std::pow(kMinReverbSize, 1.0f - 2.0f * size) : std::pow(kMaxReverbSize, 2.0f * size - 1.0f);
-}
+/// Reverb Size (`revX.size`, D-678): the factor on the reverb's delays, 0.5 at 0, exactly 1 at the default of 0.5,
+/// and at 1 the largest that fits, for the plate at 192 kHz, into the memory that both types of a reverb share.
+/// A polynomial and no pow(): the factor picks whole delay lengths, so its last bit must not depend on the platform.
+constexpr float reverbSize(float size) noexcept { return (5.0f + size * (7.0f + 6.0f * size)) / 10.0f; }
+constexpr float kMaxReverbSize = reverbSize(1.0f);
+static_assert(reverbSize(0.5f) == 1.0f && reverbSize(0.0f) == 0.5f);
 
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
@@ -789,6 +789,7 @@ void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
     for (std::size_t k = 0; k < 2; ++k) {
         constexpr double most = kMaxReverbSize;
         constexpr std::size_t perFrame = sizeof(dsp::simd::FdnFrame) / sizeof(float);
+        static_assert(perFrame == 8 && sizeof(dsp::simd::FdnFrame::v) == sizeof(dsp::simd::FdnFrame)); // the plate reads the frames as one row
         auto& memory = P.reverbMemory[k];
         memory.assign(std::max(dsp::FdnCore::framesFor(sampleRate_, most), dsp::PlateReverb::samplesFor(sampleRate_, most) / perFrame), {});
         P.fdn[k].prepare(sampleRate_, sub, most, memory);
