@@ -20,7 +20,8 @@ Checks every source file under ``plugin/Source/plugin/`` and ``plugin/CMakeLists
   listeners on the audio thread when the host automates (D-580). ``km_automation_host`` measures it;
 - the plugin does not link ``juce_dsp``;
 - only the window's own files (``WINDOW_FILES``) know the window (P5-PLG-006): every other glue file
-  reaches none of their headers, not even through another header, and no JUCE GUI module header,
+  reaches none of their headers, not even through another header, nothing in ``plugin/Source/ui/`` and
+  no JUCE GUI module header,
   has none of the names of ``WINDOW_NAME`` (their classes, JUCE's window classes, what starts the message
   thread or waits for it), and the audio callbacks are not in a window file. It is a list of names, so an
   unusual one can pass; ``km_plugin_probe --no-editor`` looks at run time.
@@ -100,6 +101,8 @@ UI_CALL = re.compile(
 # The files the window is made of, by stem. A new one is added here on purpose.
 WINDOW_FILES = {"PluginEditor", "ParameterBinding"}
 WINDOW_STEMS = {name.lower() for name in WINDOW_FILES}  # Windows and macOS ignore case
+# Theme, drawing and view state (P7-UI-001): all of plugin/Source/ui/ belongs to the window.
+UI_FOLDER = re.compile(r"(?:^|/)ui/", re.IGNORECASE)
 GUI_HEADER = re.compile(
     r"(?:^|/)juce_(?:gui_\w+|audio_utils|opengl|animation|graphics)(?:/|\.h|$)|(?:^|/)JuceHeader\.h$",
     re.IGNORECASE,
@@ -187,7 +190,11 @@ def window_reached(root: Path, start: Path) -> list[str]:
                 (p for p in (path.parent / header, source / header) if p.is_file()),
                 None,
             )
-            if GUI_HEADER.search(header) or Path(header).stem.lower() in WINDOW_STEMS:
+            if (
+                GUI_HEADER.search(header)
+                or UI_FOLDER.search(header)
+                or Path(header).stem.lower() in WINDOW_STEMS
+            ):
                 found.append(step)
             elif target is not None and target.resolve() not in seen:
                 seen.add(target.resolve())

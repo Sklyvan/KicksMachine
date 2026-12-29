@@ -7,8 +7,8 @@
     "family": "rawstyle",
     "verified": false,
     "author": "KicksMachine",
-    "description": "Triangle tail with a long pitch drop, a boost near 450 Hz before an overdrive shaper, low-passed; a loud sine punch on the same drop through a hard clipper and a static flanger used as a filter; bus clip last. Growl moves the boost bell from 300 to 900 Hz.",
-    "tags": ["rawstyle", "raw", "milestone"]
+    "description": "Hard punch and a long drop into a distorted tail. Growl moves the bite from dark to bright.",
+    "tags": ["rawstyle", "raw"]
   },
   "macros": [
     {
