@@ -342,6 +342,20 @@ All in `docs/contracts/P4-CCH-003.md`, Amendment 1, and in the code:
 - **What the evaluator regenerates (D-009, `docs/DSP_VERSION.md`):** `reference_renderer_default.json` first, then `dsp_version.json`, which also holds the hash of the first; both Windows tags are required. `layer_graph_default_voice.json`, `param_schema_*` and `tolerances.json` stay as they are.
 - **Why it is not fixed here:** only the evaluator may change an existing golden file (D-009, D-447). The local stop hook stays red on this branch until it does.
 
+## OPEN P4-ENG-003 phaser Spread below about 0.2 goes over the live DC limit on one fixture (D-677)
+- **Reading:** `effects_all_on` (phaser with 12 stages, 1 kHz, resonance 0.95) with its bus clipper off, live voice, worst over notes 24 to 48 (velocity 127, 150 BPM, 44.1 to 96 kHz), as a multiple of the limit (1e-3 x max(1, peak)):
+
+  | Setting | x limit |
+  |---|---|
+  | Spread 0.5 (default) | 0.67 |
+  | Spread 0.2 | 1.02 |
+  | Spread 0.05 (worst) | 1.20 |
+  | Spread 0.5, Frequency 300 Hz (possible before D-677 too) | 1.53 |
+
+- **Cause:** with lower stages the resonance peak near the loop's high-pass falls, and more of it reaches the subsonic range. A lower Frequency does the same.
+- **Not affected:** every bundled preset (none uses it), and the fixture itself, which holds Spread 0.5. No test sweeps this range.
+- **State:** open. No limit, test or fixture was changed for it, and the knob is not limited for now.
+
 ## ACCEPTED LIMITATION P4-ENG-001 live voice DC after the bus clipper (D-453)
 - **Status: accepted for now by Joan (2026-12-23, D-453).** The project reads this as valid for the usable-plugin milestone. Older documents cite this entry as "BLOCKED P4-ENG-001". The limitation is still there: the listed combinations break the DC rule and stay listed and guarded. They no longer block the feature; the evaluator judges the other rows and decides the flip. Everything else in the contract is in place (D-440 to D-447). Readings per row, 48 kHz unless noted:
   - Row 1: finite, under the safety ceiling, exactly silent after the end; sine tail peak at most the bus ceiling x 1.001. Overshoot of wide-band onsets, reported only: up to 1.52 x (`heavy_drive_chain`), 1.50 x among the presets (`frenchcore_01`, G2).
