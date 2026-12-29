@@ -1266,7 +1266,7 @@ void checkKickDisplay() {
         require(!km::test::allocCounterActive() || window < 4.2, "the open window holds too much memory");
     }
 
-    // The most it holds on the way: the longest kick, from the arrival of its samples to its picture, in a
+    // The most it holds on the way: the longest kick (9.5 s), from the arrival of its samples to its picture, in a
     // host at 192 kHz and on a screen with twice the pixels. The image that is drawn into is the screen's.
     {
         const auto big = std::make_unique<KicksMachineProcessor>();
@@ -1274,7 +1274,11 @@ void checkKickDisplay() {
         big->getStateInformation(saved);
         km::engine::PluginState state;
         require(km::engine::loadState({static_cast<const char*>(saved.getData()), saved.getSize()}, state).ok, "no state");
-        state.preset.values.set(km::engine::pid::kVoiceLengthSec, 8.0f);
+        using km::engine::pid::LayerSlot;
+        const auto tail = [&](LayerSlot s, float v) { state.preset.values.set(km::engine::pid::layer(km::engine::pid::Layer::Tail, s), v); };
+        tail(LayerSlot::LengthMode, 1.0f);
+        tail(LayerSlot::AmpHoldBeats, 4.0f); // 2 s, the tempo of a host without one is 120
+        tail(LayerSlot::AmpDecay, 7500.0f);
         const std::string longest = km::engine::saveState(state);
         big->setStateInformation(longest.data(), static_cast<int>(longest.size()));
         big->setRateAndBufferSizeDetails(192000.0, kBlock);
@@ -1315,7 +1319,7 @@ void checkKickDisplay() {
             }
             done = true;
             reader.join();
-            require(std::abs(shown().kick().lengthMs - 8000.0) < 1.0, "the longest kick is not on show");
+            require(std::abs(shown().kick().lengthMs - 9502.0) < 1.0, "the longest kick is not on show");
             editor.reset();
             peak = std::max(peak, most - held());
         }

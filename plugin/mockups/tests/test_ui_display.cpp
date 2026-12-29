@@ -16,11 +16,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace km;
@@ -223,6 +226,126 @@ TEST_CASE("back at the kick that shows, nothing is drawn again", "[ui][p7-ui-005
         const auto last = wait(source);
         REQUIRE(last);
         CHECK(std::abs(last->lengthMs - 460.0) < 0.05);
+    }
+}
+
+TEST_CASE("a kick that could not be made leaves no old one behind and is tried again", "[ui][p7-ui-005]") {
+    std::atomic<bool> fails{false};
+    std::atomic<int> begun{0};
+    engine::RenderPool::Options options;
+    options.cores = 4; // one thread
+    options.render = [&](const engine::RenderJob&, std::vector<float>& out, engine::RenderReport&) {
+        ++begun;
+        if (fails) return false;
+        out.assign(4800, 0.5f);
+        return true;
+    };
+    const auto pool = std::make_shared<engine::RenderPool>(options);
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool));
+    source.want(played("raw_01"), 29, 155.0, 48000.0);
+    const auto first = wait(source);
+    REQUIRE(first);
+    CHECK(first->lengthMs > 0.0);
+    fails = true;
+    source.want(played("raw_01"), 30, 155.0, 48000.0);
+    const auto none = wait(source);
+    REQUIRE(none); // the kick of note 29 must not stay as if it were this one
+    CHECK(none->lengthMs == 0.0);
+    CHECK(none->high.empty());
+    CHECK_FALSE(wait(source, 300)); // said once
+    CHECK(begun <= 4); // not without a pause
+    fails = false;
+    const auto late = wait(source);
+    REQUIRE(late);
+    CHECK(late->note == 30);
+    CHECK(late->lengthMs > 0.0);
+}
+
+TEST_CASE("a host rate that the renderer refuses still shows the kick", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    int note = 29;
+    for (const double rate : {22050.0, 32000.0, 0.0, 44100.0, 96000.0, 192000.0}) {
+        INFO(rate);
+        source.want(played("raw_01"), ++note, 155.0, rate);
+        const auto kick = wait(source, 3000);
+        REQUIRE(kick);
+        CHECK(std::abs(kick->lengthMs - 460.0) < 0.05);
+    }
+}
+
+TEST_CASE("a kick that is dear to make leaves the pool to others", "[ui][p7-ui-005]") {
+    using Clock = std::chrono::steady_clock;
+    std::mutex mutex;
+    std::vector<std::pair<Clock::time_point, Clock::time_point>> renders;
+    engine::RenderPool::Options options;
+    options.cores = 4; // one thread
+    options.render = [&](const engine::RenderJob&, std::vector<float>& out, engine::RenderReport&) {
+        const auto begin = Clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        out.assign(4800, 0.5f);
+        const std::lock_guard lock(mutex);
+        renders.emplace_back(begin, Clock::now());
+        return true;
+    };
+    const auto pool = std::make_shared<engine::RenderPool>(options);
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool));
+    ParamValues v = played("raw_01");
+    const auto end = Clock::now() + std::chrono::milliseconds(1500);
+    for (int i = 0; Clock::now() < end; ++i) { // a value that never rests
+        v.set(engine::pid::kVoiceLengthSec, 0.5f + 0.001f * static_cast<float>(i % 400));
+        source.want(v, 29, 155.0, 48000.0);
+        (void)source.take();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const std::lock_guard lock(mutex);
+    REQUIRE(renders.size() >= 2);
+    for (std::size_t i = 1; i < renders.size(); ++i) // a quarter of one thread at most
+        CHECK(renders[i].first - renders[i - 1].second >= 3 * std::chrono::milliseconds(80));
+}
+
+TEST_CASE("a kick that another instance holds needs no render", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource one(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    ui::KickSource two(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    pool.hold = true; // both ask while it is made
+    one.want(played("raw_01"), 29, 155.0, 48000.0);
+    two.want(played("raw_01"), 29, 155.0, 48000.0);
+    while (pool.begun == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    pool.hold = false;
+    const auto a = wait(one), b = wait(two);
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(a->high == b->high);
+    CHECK(a->low == b->low);
+    CHECK(pool.begun == 1);
+}
+
+TEST_CASE("marks of values between two steps are those of the render", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    ParamValues v = played("raw_01");
+    v.set(engine::pid::layer(Layer::Punch, LayerSlot::LengthMode), 1.0f);
+    v.set(engine::pid::layer(Layer::Punch, LayerSlot::AmpHoldBeats), 0.0504f); // the engine plays 0.05
+    source.want(v, 29, 20.0, 48000.0);
+    const auto kick = wait(source);
+    REQUIRE(kick);
+    CHECK(std::abs(kick->punchEndMs - envelopeEnd(v.quantised(), Layer::Punch, 20.0)) < 0.1);
+}
+
+TEST_CASE("the line shows the tempo the kick is made for", "[ui][p7-ui-005]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    Shown shown(936, 230);
+    shown.draw(ui::pictureOf(played("raw_01"), 29, 155.0, 300));
+    for (const auto& [host, words] : {std::pair{0.0, "20 BPM"}, {-3.0, "20 BPM"}, {1.0e6, "999 BPM"},
+                                      {std::numeric_limits<double>::infinity(), " BPM"}, {174.6, "175 BPM"}}) {
+        INFO(host);
+        shown.display.showTempo(host);
+        CHECK(shown.display.line().contains(words));
+        const int bpm = shown.display.line().fromFirstOccurrenceOf("   ", false, false).getIntValue();
+        CHECK(bpm >= 20);
+        CHECK(bpm <= 999);
     }
 }
 

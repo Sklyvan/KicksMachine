@@ -1,5 +1,7 @@
 #include "ui/KickDisplay.h"
 
+#include "engine/TempoTime.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -122,14 +124,42 @@ void KickPlot::makeWave(float scale) {
     const auto x = [&](std::size_t i) {
         return plot_.getX() + plot_.getWidth() * (static_cast<float>(i) + 0.5f) / static_cast<float>(kick_.high.size());
     };
-    Path wave; // between the zero line and the samples
-    wave.startNewSubPath(plot_.getX(), middle);
-    for (std::size_t i = 0; i < kick_.high.size(); ++i) wave.lineTo(x(i), middle - gain * std::max(kick_.high[i], 0.0f));
-    wave.lineTo(plot_.getRight(), middle);
-    for (std::size_t i = kick_.low.size(); i-- > 0;) wave.lineTo(x(i), middle - gain * std::min(kick_.low[i], 0.0f));
-    wave.closeSubPath();
+    // Filled in strips that end between two pixels. The table of a path has room for the edges of its fullest
+    // line of pixels in every line: with a loud tail over the whole width several MB for a moment (D-688).
+    constexpr int kStrip = 48; // pixels of the screen
+    const std::size_t count = kick_.high.size();
+    const auto column = [&](float at) { return (at - plot_.getX()) / plot_.getWidth() * static_cast<float>(count) - 0.5f; };
+    // The outline at any place: from the zero line at both ends of the plot, straight between two columns.
+    const auto level = [&](const std::vector<float>& values, float sign, float at) {
+        const auto of = [&](std::ptrdiff_t k) {
+            return k < 0 || k >= static_cast<std::ptrdiff_t>(count) ? 0.0f : sign * std::max(sign * values[static_cast<std::size_t>(k)], 0.0f);
+        };
+        const float place = column(at);
+        const auto left = static_cast<std::ptrdiff_t>(std::floor(place));
+        float part = place - static_cast<float>(left);
+        if (left < 0) part = juce::jlimit(0.0f, 1.0f, 2.0f * place + 1.0f); // half a column wide, as at the end
+        else if (left + 1 >= static_cast<std::ptrdiff_t>(count)) part = juce::jlimit(0.0f, 1.0f, 2.0f * part);
+        return middle - gain * (of(left) + part * (of(left + 1) - of(left)));
+    };
     g.setColour(juce::Colours::white);
-    g.fillPath(wave);
+    for (int pixel = 0; pixel < wave_.getWidth(); pixel += kStrip) {
+        const float from = std::max((area.getX() + static_cast<float>(pixel)) / scale, plot_.getX());
+        const float to = std::min((area.getX() + static_cast<float>(pixel + kStrip)) / scale, plot_.getRight());
+        if (to <= from) continue;
+        const auto first = static_cast<std::size_t>(std::max(std::floor(column(from)) + 1.0f, 0.0f));
+        std::size_t last = first; // the first column behind the strip
+        while (last < count && x(last) < to) ++last;
+        Path wave; // between the zero line and the samples
+        wave.startNewSubPath(from, middle);
+        wave.lineTo(from, level(kick_.high, 1.0f, from));
+        for (std::size_t k = first; k < last; ++k) wave.lineTo(x(k), middle - gain * std::max(kick_.high[k], 0.0f));
+        wave.lineTo(to, level(kick_.high, 1.0f, to));
+        wave.lineTo(to, level(kick_.low, -1.0f, to));
+        for (std::size_t k = last; k-- > first;) wave.lineTo(x(k), middle - gain * std::min(kick_.low[k], 0.0f));
+        wave.lineTo(from, level(kick_.low, -1.0f, from));
+        wave.closeSubPath();
+        g.fillPath(wave);
+    }
 }
 
 void KickPlot::drawWave(Graphics& g) {
@@ -137,14 +167,20 @@ void KickPlot::drawWave(Graphics& g) {
     if (wave_.isNull() || !juce::exactlyEqual(scale, waveScale_)) makeWave(scale);
     const auto corner = plot_.getSmallestIntegerContainer().getPosition().toFloat();
     const auto place = juce::AffineTransform::scale(1.0f / scale).translated(corner);
+    // In strips as well: the mask becomes such a table too.
+    const auto draw = [&](Rectangle<int> area) {
+        constexpr int kStrip = 48;
+        for (; !area.isEmpty(); area.removeFromLeft(kStrip)) {
+            const Graphics::ScopedSaveState saved(g);
+            if (g.reduceClipRegion(area.withWidth(std::min(area.getWidth(), kStrip)))) g.drawImageTransformed(wave_, place, true);
+        }
+    };
     g.setColour(c(Tone::Wave));
-    g.drawImageTransformed(wave_, place, true);
+    draw(plot_.getSmallestIntegerContainer());
     g.fillRect(plot_.getX(), plot_.getCentreY() - 0.5f, plot_.getWidth(), 1.0f);
     if (playheadMs_) {
-        const Graphics::ScopedSaveState saved(g);
-        g.reduceClipRegion(plot_.withRight(xOf(*playheadMs_)).toNearestInt());
         g.setColour(c(Tone::WavePlayed));
-        g.drawImageTransformed(wave_, place, true);
+        draw(plot_.withRight(xOf(*playheadMs_)).toNearestInt());
     }
 }
 
@@ -228,7 +264,7 @@ KickDisplay::KickDisplay(const Theme& theme) : View(theme, "Kick display"), plot
 
 void KickDisplay::show(DisplayState state) {
     note_ = state.note;
-    bpm_ = state.bpm;
+    bpm_ = engine::quantiseBpm(state.bpm); // as the kick is made
     playing_ = state.playheadMs.has_value();
     plot_.show(std::move(state.kick), state.playheadMs);
     repaint();
@@ -236,7 +272,7 @@ void KickDisplay::show(DisplayState state) {
 
 void KickDisplay::showTempo(double bpm) {
     const String before = line();
-    bpm_ = bpm;
+    bpm_ = engine::quantiseBpm(bpm);
     if (line() != before) repaint(line_.getSmallestIntegerContainer());
 }
 

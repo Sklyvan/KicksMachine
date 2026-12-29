@@ -16,12 +16,12 @@ KickSource::KickSource(std::size_t columns, std::unique_ptr<engine::RenderExecut
 
 KickSource::~KickSource() { executor_->stop(*this); }
 
-void KickSource::want(const engine::ParamValues& effective, int note, double bpm, double sampleRate) {
+void KickSource::want(const engine::ParamValues& effective, int note, double bpm, double sampleRate, std::uint64_t curvesHash) {
     engine::RenderRequest request;
     request.note = note;
     request.bpm = engine::quantiseBpm(bpm);
-    request.sampleRate = sampleRate > 0.0 ? std::min(sampleRate, kShownRate) : kShownRate;
-    engine::makeRenderKey(effective, {note, request.velocity, request.sampleRate, dsp::RenderQuality::Reference, request.bpm, 0}, key_);
+    request.sampleRate = sampleRate >= 44100.0 ? std::min(sampleRate, kShownRate) : kShownRate; // D-257
+    engine::makeRenderKey(effective, {note, request.velocity, request.sampleRate, dsp::RenderQuality::Reference, request.bpm, curvesHash}, key_);
 
     const std::lock_guard lock(mutex_);
     if (key_ == wanted_.key) return;
@@ -31,6 +31,7 @@ void KickSource::want(const engine::ParamValues& effective, int note, double bpm
     const auto frames = engine::kickLengthSamples(effective.quantised(), request.bpm, request.sampleRate);
     waiting_ = engine::CachedRender::bytesFor(static_cast<std::size_t>(frames), 1) <= kMaxBytes;
     tooLong_.reset();
+    failed_ = saidFailed_ = false;
     if (waiting_) return;
     tooLong_.emplace();
     tooLong_->note = note;
@@ -39,11 +40,17 @@ void KickSource::want(const engine::ParamValues& effective, int note, double bpm
 
 std::optional<KickPicture> KickSource::take() {
     if (tooLong_) return std::exchange(tooLong_, std::nullopt);
-    if (handoff_.drain(cache_) == 0) return {};
+    if (handoff_.drain(cache_) == 0) {
+        const std::lock_guard lock(mutex_);
+        if (!std::exchange(failed_, false)) return {};
+        std::optional<KickPicture> nothing(std::in_place);
+        nothing->note = wanted_.request.note;
+        return nothing;
+    }
     std::optional<KickPicture> picture;
     // made_ is this thread's until underWay_ is false.
     if (const auto* render = cache_.find(made_.key))
-        picture = pictureOf(made_.effective, made_.request.note, made_.request.bpm, columns_, render->samples(), render->frames(),
+        picture = pictureOf(made_.effective.quantised(), made_.request.note, made_.request.bpm, columns_, render->samples(), render->frames(),
                             render->sampleRate());
     // Freed here, not by the pool at its next look: the window would draw with the samples still there.
     engine::RetiredList done;
@@ -62,14 +69,26 @@ bool KickSource::takeWarmJob(engine::RenderJob& job) noexcept {
     made_ = wanted_;
     waiting_ = false;
     underWay_ = true;
+    begun_ = std::chrono::steady_clock::now();
     job = made_;
     return true;
 }
 
 void KickSource::jobDone(bool made) noexcept {
     const std::lock_guard lock(mutex_);
-    next_ = std::chrono::steady_clock::now() + kPause;
-    if (!made) underWay_ = false; // nothing will come
+    const auto now = std::chrono::steady_clock::now();
+    next_ = now + std::max<std::chrono::steady_clock::duration>(kPause, kPauseFactor * (now - begun_));
+    if (made) {
+        saidFailed_ = false;
+        return;
+    }
+    underWay_ = false; // nothing will come
+    if (waiting_) return; // and something else is wanted by now
+    if (wanted_.key == made_.key) {
+        waiting_ = true;
+        next_ = now + kRetry;
+        failed_ = !std::exchange(saidFailed_, true);
+    }
 }
 
 } // namespace km::ui

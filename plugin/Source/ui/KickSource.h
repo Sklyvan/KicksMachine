@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -27,8 +28,12 @@ class KickSource final : private engine::RenderClient {
 public:
     /// The most a kick may take in memory; the same as for the stored renders of the engine: 9.5 s at 48 kHz.
     static constexpr std::size_t kMaxBytes = std::size_t{7} * 256 * 1024;
-    static constexpr double kShownRate = 48000.0; ///< for hosts above it
-    static constexpr std::chrono::milliseconds kPause{100};
+    static constexpr double kShownRate = 48000.0; ///< for hosts above it, and for those below what can be rendered
+    static constexpr std::chrono::milliseconds kPause{100}; ///< after a render, at least
+    /// And at least this many times as long as the render took. The pool does not interrupt one, so a kick that
+    /// is played waits for it: with this at most a quarter of one thread goes into the display.
+    static constexpr int kPauseFactor = 3;
+    static constexpr std::chrono::seconds kRetry{1}; ///< after a render that failed
 
     /// columns: of the pictures.
     explicit KickSource(std::size_t columns, std::unique_ptr<engine::RenderExecutor>);
@@ -37,9 +42,10 @@ public:
     KickSource& operator=(const KickSource&) = delete;
 
     /// The kick to show: values with the macros applied, as KickEngine::playedValues() makes them. Does
-    /// nothing when it is the one asked for already.
-    void want(const engine::ParamValues& effective, int note, double bpm, double sampleRate);
-    /// A picture that has arrived since the last call. A kick over kMaxBytes has a length and no waveform.
+    /// nothing when it is the one asked for already. curvesHash: of the preset's drawn curves, for the key.
+    void want(const engine::ParamValues& effective, int note, double bpm, double sampleRate, std::uint64_t curvesHash = 0);
+    /// A picture that has arrived since the last call. A kick over kMaxBytes has a length and no waveform, one
+    /// that could not be made has neither: the kick before it must not stay in its place.
     [[nodiscard]] std::optional<KickPicture> take();
 
 private:
@@ -60,7 +66,10 @@ private:
     engine::RenderJob wanted_, made_;
     bool waiting_ = false;  ///< wanted_ was not taken yet
     bool underWay_ = false; ///< made_ is with the pool or has not been fetched
-    std::chrono::steady_clock::time_point next_{}; ///< no job before
+    bool failed_ = false;   ///< to be said by take()
+    bool saidFailed_ = false; ///< once for a wish, though it is tried again
+    std::chrono::steady_clock::time_point begun_{}; ///< of the job under way
+    std::chrono::steady_clock::time_point next_{};  ///< no job before
 };
 
 } // namespace km::ui
