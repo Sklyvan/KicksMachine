@@ -1,5 +1,7 @@
 #include "ui/Views.h"
 
+#include "ui/MacroRow.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -508,75 +510,6 @@ public:
 
 private:
     std::vector<juce::Component*> cards_;
-};
-
-class MacroKnob final : public View {
-public:
-    MacroKnob(const Theme& theme, const MacroState& state, int number)
-        : View(theme, "Macro " + String(number) + ": " + state.name), state_(state), number_(number) {}
-    void paint(Graphics& g) override {
-        auto area = getLocalBounds().toFloat();
-        const auto words = area.removeFromBottom(20.0f);
-        const auto knob = square(area.withTrimmedTop(4.0f), 96.0f);
-        const auto centre = knob.getCentre();
-        const float radius = 0.5f * knob.getWidth() - 5.0f;
-        constexpr float from = -0.75f * std::numbers::pi_v<float>, to = -from;
-        const float at = from + (to - from) * state_.value;
-        const auto arc = [&](float a, float b, Tone tone, float width) {
-            Path p;
-            p.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, a, b, true);
-            g.setColour(c(tone));
-            g.strokePath(p, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        };
-        arc(from, to, Tone::Track, 6.0f);
-        if (state_.value > 0.0f) {
-            arc(from, at, Tone::AccentGlow, 10.0f);
-            arc(from, at, Tone::Accent, 6.0f);
-        }
-        const auto face = Rectangle<float>(70.0f, 70.0f).withCentre(centre);
-        g.setColour(c(Tone::Raised));
-        g.fillEllipse(face);
-        g.setColour(c(Tone::Rim));
-        g.drawEllipse(face.reduced(1.0f), 2.0f);
-        const auto tip = centre.getPointOnCircumference(32.0f, at), foot = centre.getPointOnCircumference(24.0f, at);
-        g.setColour(c(Tone::Text));
-        Path pointer;
-        pointer.startNewSubPath(foot);
-        pointer.lineTo(tip);
-        g.strokePath(pointer, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        text(g, String(juce::roundToInt(100.0f * state_.value)), Rectangle<float>(40.0f, 22.0f).withCentre(centre), Face::Value, 17.0f, Tone::Text,
-             Tone::Raised, Justification::centred);
-        // The number links the knob to the "M2" in a block's panel.
-        const float nameWidth = Theme::widthOf(theme_.font(Face::Strong, 14.0f), state_.name);
-        const float numberWidth = Theme::widthOf(theme_.font(Face::Value, 12.0f), "M" + String(number_));
-        auto line = words.withSizeKeepingCentre(std::ceil(nameWidth + numberWidth) + 9.0f, words.getHeight());
-        text(g, "M" + String(number_), line.removeFromLeft(std::ceil(numberWidth) + 1.0f), Face::Value, 12.0f, Tone::TextDim, Tone::Panel);
-        text(g, state_.name, line.withTrimmedLeft(6.0f), Face::Strong, 14.0f, Tone::Text, Tone::Panel);
-    }
-
-private:
-    const MacroState& state_;
-    int number_;
-};
-
-class MacroRow final : public View {
-public:
-    MacroRow(const Theme& theme, const std::vector<MacroState>& macros) : View(theme, "Macros") {
-        for (std::size_t i = 0; i < macros.size(); ++i) knobs_.push_back(&add<MacroKnob>(macros[i], static_cast<int>(i) + 1));
-    }
-    void paint(Graphics& g) override { Theme::card(g, getLocalBounds().toFloat(), Tone::Panel, Tone::Outline); }
-    void resized() override {
-        if (knobs_.empty()) return;
-        const auto area = getLocalBounds().reduced(8, 6);
-        const int n = static_cast<int>(knobs_.size());
-        for (int i = 0; i < n; ++i) {
-            const int x = i * area.getWidth() / n;
-            knobs_[static_cast<std::size_t>(i)]->setBounds(area.getX() + x, area.getY(), (i + 1) * area.getWidth() / n - x, area.getHeight());
-        }
-    }
-
-private:
-    std::vector<juce::Component*> knobs_;
 };
 
 class ParamLine final : public View {

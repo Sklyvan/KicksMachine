@@ -867,6 +867,39 @@ bool showsMapping(juce::Component& editor, const km::engine::PresetEntry& entry)
     return right;
 }
 
+/// The macro row of a new window that stays open while every preset is loaded (P7-UI-010): the knobs of the
+/// preset, 4 to 8, named by it, and a double click goes back to the value of the preset.
+void checkMacroRow() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    const Editor editor = openEditor(*processor);
+    const juce::StringArray ids = idsOf(*processor);
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        if (!processor->loadPreset(entry.id)) throw std::runtime_error("a preset does not load");
+        const auto fail = [&](const std::string& what) { throw std::runtime_error("the macro row of " + entry.id + ": " + what); };
+        const auto& macros = entry.preset.macros;
+        std::size_t shown = 0;
+        for (std::size_t m = 0; m < km::engine::kMaxMacros; ++m) {
+            auto& knob = control<juce::Slider>(*editor, "macroKnob" + juce::String(m + 1));
+            if (knob.isVisible() != (m < macros.count)) fail("a knob without a macro shows, or one with a macro does not");
+            if (!knob.isVisible()) continue;
+            ++shown;
+            if (knob.getTitle() != juce::String(m + 1) + " " + juce::String(std::string(macros.macros[m].name()))) fail("a wrong name");
+            auto& parameter = processor->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m + 1))));
+            const float saved = parameter.getValue();
+            parameter.setValueNotifyingHost(saved > 0.5f ? 0.1f : 0.9f);
+            dynamic_cast<KicksMachineEditor&>(*editor).showParameters();
+            const auto middle = knob.getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            knob.mouseDoubleClick({juce::Desktop::getInstance().getMainMouseSource(), middle, juce::ModifierKeys::leftButtonModifier, 0.0f,
+                                   0.0f, 0.0f, 0.0f, 0.0f, &knob, &knob, now, middle, now, 2, false});
+            if (std::abs(parameter.getValue() - saved) > 1e-3f) fail("a double click does not lead back to the preset");
+            if (knob.getTextFromValue(knob.getValue()) != juce::String(juce::roundToInt(100.0f * saved))) fail("a wrong number");
+        }
+        const bool blank = entry.id == km::engine::kInitPresetId;
+        if (blank ? shown != 0 : shown < 4 || shown > 8) fail("not 4 to 8 knobs");
+    }
+}
+
 /// Every label has room for its text.
 void checkLabelsFit(juce::Component& editor) {
     visitAll(editor, [](juce::Component& c) {
@@ -1417,6 +1450,7 @@ juce::Array<juce::var> checkHeadless() {
 
 /// Whether the refresh could be tried.
 bool checkControls() {
+    checkMacroRow();
     checkControlsFollow();
     checkControlsInUse();
     return checkWindowRefreshes();

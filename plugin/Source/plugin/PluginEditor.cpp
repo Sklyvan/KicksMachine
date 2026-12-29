@@ -131,8 +131,7 @@ KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
     presets_.onChange = [this] { choosePreset(); };
     addAndMakeVisible(presets_);
 
-    macroGroup_.setText("Macro knobs");
-    addAndMakeVisible(macroGroup_);
+    addAndMakeVisible(macroRow_);
     setUp(listLabel_, "All parameters", 16.0f, true);
     addAndMakeVisible(listLabel_);
 
@@ -145,17 +144,9 @@ KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
 
         const auto knob = registry[hostParams[i].index].id - km::engine::pid::macro(0); // wraps below macro1
         if (knob >= knobs_.size()) continue;
-        MacroKnob& k = knobs_[knob];
-        k.slider.setComponentID("macroKnob" + juce::String(knob + 1));
-        k.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        k.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 22);
-        k.slot = i;
-        k.binding.emplace(parameter, k.slider);
-        macroGroup_.addAndMakeVisible(k.slider);
-        setUp(k.label, {}, 16.0f);
-        k.label.setJustificationType(juce::Justification::centred);
-        k.label.attachToComponent(&k.slider, false);
-        macroGroup_.addAndMakeVisible(k.label);
+        knobs_[knob].slot = i;
+        knobs_[knob].binding.emplace(parameter, macroRow_.knob(knob));
+        macroRow_.knob(knob).showPercent();
     }
     shown_.fill(std::numeric_limits<float>::quiet_NaN()); // equal to no value: the first tick looks at all
     list_.setComponentID("paramList");
@@ -201,14 +192,13 @@ void KicksMachineEditor::showPreset() {
         presets_.setText(text(session.current().preset.meta.name) + " (as saved)", juce::dontSendNotification);
     else
         presets_.setSelectedItemIndex(static_cast<int>(&session.current() - entries.data()), juce::dontSendNotification);
-    for (std::size_t i = 0; i < knobs_.size(); ++i) {
-        const bool used = i < session.macroCount();
-        const juce::String label = juce::String(i + 1) + " " + (used ? text(session.macroName(i)) : juce::String("unused"));
-        knobs_[i].label.setText(label, juce::dontSendNotification);
-        knobs_[i].slider.setTitle(label);
-        knobs_[i].slider.setEnabled(used);
-        knobs_[i].label.setEnabled(used);
+    juce::StringArray names;
+    const auto& values = session.current().preset.values;
+    for (std::size_t i = 0; i < session.macroCount(); ++i) {
+        names.add(text(session.macroName(i)));
+        macroRow_.knob(i).setResetValue(static_cast<double>(values.get(km::engine::pid::macro(static_cast<std::uint32_t>(i)))));
     }
+    macroRow_.setNames(names);
     for (const auto& row : rows_) row->showMacro(session);
     showParameters();
 }
@@ -243,12 +233,9 @@ void KicksMachineEditor::resized() {
     presets_.setBounds(top.removeFromLeft(360));
     area.removeFromTop(12);
 
-    macroGroup_.setBounds(area.removeFromTop(168));
-    auto knobs = macroGroup_.getLocalBounds().reduced(10, 0).withTrimmedTop(44).withTrimmedBottom(10);
-    const int width = knobs.getWidth() / static_cast<int>(knobs_.size());
-    for (auto& k : knobs_) k.slider.setBounds(knobs.removeFromLeft(width).reduced(4, 0)); // the label follows
+    macroRow_.setBounds(area.removeFromBottom(138));
+    area.removeFromBottom(12);
 
-    area.removeFromTop(12);
     listLabel_.setBounds(area.removeFromTop(24));
     list_.setBounds(area);
     int y = 0;

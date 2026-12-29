@@ -3822,3 +3822,10 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 ## D-685 The window names notes as Ableton Live does: C3 is note 60
 - **Decision:** `ui::noteName()` gives F0 for note 29. Joan works in Live, where a clip shows that name.
 - **Not changed:** `render_cli`, the tests and the documents keep C4 = 60 (BRIEF, contracts P1-ENG-008 and P5-PLG-002). What `render_cli --note F1` renders is F0 in the window.
+
+## D-686 A macro knob resets to the value of its preset, and shows percent (P7-UI-010, P7-UI-011)
+- Context: the host default of every macro parameter is 0. A double click on Punch would switch the punch off, which nobody means by reset.
+- Decision: double click and "Reset" lead to the value the loaded preset was made with. The host's own default stays 0. The parameter list keeps the host default, as before.
+- The knob shows 0 to 100, as in the design Joan chose. Typed: "25", "25%" and "0.25" are all a quarter; the last is how the host writes it.
+- A click takes no keyboard focus, so the space bar still starts the host. Typing a number starts from the right click menu, or with Return or a digit when the knob has the focus by Tab. A click on the number would clash with the double click.
+- MIDI learn is not in the menu: nothing behind it exists yet.

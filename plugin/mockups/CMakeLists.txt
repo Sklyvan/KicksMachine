@@ -1,27 +1,13 @@
-# km_ui: theme, fonts and components of the window (P7-UI-001 to 003, plugin/Source/ui). The plugin does not
-# link it yet; the tests and the mockup tool do. Never part of the processor (P5-PLG-006).
+# km_ui: theme, fonts and components of the window (P7-UI-001 to 003, plugin/Source/ui). The tests and the
+# mockup tool link it; the plugin compiles the same files itself, with its own JUCE. Never part of the
+# processor (P5-PLG-006).
 set(_km_ui "${PROJECT_SOURCE_DIR}/plugin/Source/ui")
-set(_km_resources "${PROJECT_SOURCE_DIR}/plugin/Resources")
-set(_km_assets "${CMAKE_CURRENT_BINARY_DIR}/Assets.cpp")
-add_custom_command(
-    OUTPUT "${_km_assets}"
-    COMMAND "${CMAKE_COMMAND}" "-DOUT=${_km_assets}" "-DASSET_DIR=${_km_resources}"
-            -P "${PROJECT_SOURCE_DIR}/cmake/EmbedAssets.cmake"
-    DEPENDS
-        "${_km_resources}/fonts/ArchivoBlack-Regular.ttf"
-        "${_km_resources}/fonts/Inter-Regular.ttf"
-        "${_km_resources}/fonts/Inter-SemiBold.ttf"
-        "${_km_resources}/mascot.svg"
-        "${PROJECT_SOURCE_DIR}/cmake/EmbedAssets.cmake"
-    COMMENT "Embedding the fonts of the window"
-    VERBATIM)
-
 add_library(km_ui STATIC EXCLUDE_FROM_ALL
     "${_km_ui}/Theme.cpp"
     "${_km_ui}/KickPicture.cpp"
     "${_km_ui}/ViewState.cpp"
-    "${_km_ui}/Views.cpp"
-    "${_km_assets}")
+    "${_km_ui}/MacroRow.cpp"
+    "${_km_ui}/Views.cpp")
 add_library(km::ui ALIAS km_ui)
 # The JUCE modules are compiled into this library once; its users take the definitions and the headers.
 target_compile_definitions(km_ui
@@ -37,7 +23,7 @@ target_include_directories(km_ui
     INTERFACE $<TARGET_PROPERTY:km_ui,INCLUDE_DIRECTORIES>)
 target_link_libraries(km_ui
     PUBLIC km::engine
-    PRIVATE juce::juce_gui_basics juce::juce_recommended_config_flags)
+    PRIVATE km::ui_assets juce::juce_gui_basics juce::juce_recommended_config_flags)
 set_target_properties(km_ui PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 # km_ui_mockups (P7-UI-003): draws the window into PNGs without a display.
@@ -55,6 +41,7 @@ if(KM_BUILD_TESTS)
     add_executable(km_ui_tests
         tests/test_ui_fonts.cpp
         tests/test_ui_mockups.cpp
+        tests/test_ui_controls.cpp
         "${PROJECT_SOURCE_DIR}/tests/unit/no_error_dialogs.cpp")
     target_link_libraries(km_ui_tests PRIVATE km::ui km::presets Catch2::Catch2WithMain)
     catch_discover_tests(km_ui_tests PROPERTIES LABELS "fast" DISCOVERY_MODE PRE_TEST)
