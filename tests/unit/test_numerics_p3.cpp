@@ -198,29 +198,72 @@ TEST_CASE("the allocation counter sees plain and over-aligned allocations", "[nu
     CHECK(km::test::audioThreadAllocations() - before == 4);
 }
 
+namespace {
+
+/// Time of a lane's 2 s and the 8 s behind it over the same with denormals impossible. `pairs`
+/// measurements of each in turn, each over 40 notes, so that a pause of the machine cannot decide it.
+template <typename Lane>
+double laneCost(const char* name, Lane& lane, int pairs) {
+    std::array<float, 128> buf{};
+    auto run = [&] {
+        for (int note = 0; note < 40; ++note) {
+            lane.noteOn();
+            for (int b = 0; b < 3750; ++b)
+                if (!lane.process(buf.data(), buf.size())) buf[0] = lane.value();
+        }
+    };
+    run();
+    double own = 1e30, flushed = 1e30;
+    for (int i = 0; i < pairs; ++i) {
+        own = std::min(own, timeIt(run, false, 1));
+        flushed = std::min(flushed, timeIt(run, true, 1));
+    }
+    WARN(name << ": " << own * 1e3 << " ms vs " << flushed * 1e3 << " ms, ratio " << own / flushed);
+    return own / flushed;
+}
+
+/// A lane with the planted defect: its recursion runs in float, stays among the subnormal numbers, and nothing
+/// flushes them.
+struct SubnormalLane {
+    float u = 0.0f;
+    int left = 0;
+    void noteOn() noexcept {
+        u = 4.0e-39f;
+        left = 750;
+    }
+    bool process(float* out, std::size_t n) noexcept {
+        if (left == 0) return false;
+        --left;
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = u;
+            u = u * 0.999f + 4.0e-42f;
+        }
+        return true;
+    }
+    [[nodiscard]] float value() const noexcept { return u; }
+};
+
+} // namespace
+
 // Runs serially under ctest (D-392): it compares timings.
 TEST_CASE("automation lane tail has no denormal cost", "[numerics][p3][denormal][timing]") {
-    // Lanes carry no feedback state; the envelope recursion decays at most to e^-10 of its range.
+    // Lanes carry no feedback state; the envelope recursion decays at most to e^-10 of its range. It runs in double, so
+    // breakpoints, which are floats, cannot take it to a subnormal number.
     const std::array<LaneBreakpoint, 3> bps{{{0.0f, 1.0f, 1.0f}, {0.5f, 1.0e-30f, -1.0f}, {1.0f, 0.0f, 0.0f}}};
     AutomationLane lane;
     lane.prepare(48000.0, 128);
     REQUIRE(lane.setBreakpoints(bps));
     lane.setLengthSeconds(2.0);
-    std::array<float, 128> buf{};
-    auto run = [&] {
-        lane.noteOn();
-        for (int b = 0; b < 3750; ++b)
-            if (!lane.process(buf.data(), buf.size())) buf[0] = lane.value();
-    };
-    run();
-    double own = 1e30, flushed = 1e30;
-    for (int i = 0; i < 3; ++i) {
-        own = std::min(own, timeIt(run, false, 1));
-        flushed = std::min(flushed, timeIt(run, true, 1));
-    }
-    INFO("lane: " << own * 1e3 << " ms vs " << flushed * 1e3 << " ms");
-    CHECK(own / flushed < 1.5);
+    CHECK(laneCost("lane", lane, 100) < 1.5);
 }
+
+#if defined(__x86_64__) || defined(_M_X64)
+// The measurement above does see denormals. Only on x86-64: other processors may take no longer for them.
+TEST_CASE("the denormal cost of a lane is measured: a lane with subnormal state is over the bound", "[numerics][p3][denormal][timing]") {
+    SubnormalLane lane;
+    CHECK(laneCost("lane with subnormal state", lane, 5) > 1.5);
+}
+#endif
 
 TEST_CASE("the DC blocker runs before a following clipper: the clip ceiling holds", "[numerics][p3][dc]") {
     // BRIEF 6.3: DC blocker after the asymmetric stage and BEFORE the final clipper. A diode at

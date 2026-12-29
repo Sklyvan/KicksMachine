@@ -579,6 +579,11 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Not fixed by the level lanes:** they let an enabled lane act on layer levels and shaper output gains. The lane still has to be set up.
 - **Close when:** the presets of these styles carry an enabled lane with a target and breakpoints, and a test shows that each of the three macros changes the render through its lane.
 
+## OPEN macOS: "automation lane tail has no denormal cost" was red once
+- **Seen:** `ci.yml` job 162191052576, main 57cea799: 0.439 ms against 0.245 ms, ratio 1.79, bound 1.5. Green on macOS one commit earlier and on Windows; the commit does not touch lanes. Taken for noise, not proven: each measurement was a quarter of a millisecond, best of three.
+- **Changed since:** each measurement takes 40 times as long, and 100 of each kind alternate instead of 3. The bound stays. On x86-64 a planted lane whose state is subnormal has to go over it, so the measurement can see denormals. A real lane cannot get there: its recursion is in double, and without its own flush guard it still reads 1.00 (Linux x64).
+- **Close when:** macOS has passed with it. A red run now is a real finding.
+
 ## OPEN P4-ENG-003 effect lanes row 11: a moving kick can read worse than the worst constant value on the way
 - **Measured:** 15 bundled presets, notes 24 to 47, live at 48 kHz, one lane each: 2520 kicks. The rule is that of D-585. No reading in Reference was over its DC limit. Kicks that break it:
 
