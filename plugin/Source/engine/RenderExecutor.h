@@ -30,9 +30,9 @@ public:
     /// rules: jobDone() follows.
     virtual bool takeWarmJob(RenderJob& /*job*/) noexcept { return false; }
     /// The pool calls it when it starts to serve the client, and with nullptr when it ends, while no audio
-    /// callback runs. True: the audio side raises `flag` (one release store, after the data) whenever it has
-    /// left something for the worker, and is not visited otherwise. False: visited in every pass.
-    virtual bool useWorkFlag(std::atomic<bool>* /*flag*/) noexcept { return false; }
+    /// callback runs. The audio side raises `flag` (one release store, after the data) whenever it has left
+    /// something for the worker. The pool visits the client only then, and until it finds nothing more.
+    virtual void useWorkFlag(std::atomic<bool>* flag) noexcept = 0;
     virtual RenderHandoff& handoff() noexcept = 0;
     virtual RenderCache& cache() noexcept = 0; ///< touched by the worker only during stop()
 };
