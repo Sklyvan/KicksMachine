@@ -45,8 +45,10 @@ std::optional<KickPicture> KickSource::take() {
     if (const auto* render = cache_.find(made_.key))
         picture = pictureOf(made_.effective, made_.request.note, made_.request.bpm, columns_, render->samples(), render->frames(),
                             render->sampleRate());
-    handoff_.retireStored(cache_);
-    (void)handoff_.drain(cache_); // to the pool, which frees it
+    // Freed here, not by the pool at its next look: the window would draw with the samples still there.
+    engine::RetiredList done;
+    cache_.clear(done);
+    while (auto* render = done.popFront()) engine::CachedRender::destroy(render);
     const std::lock_guard lock(mutex_);
     underWay_ = false;
     // Too long meanwhile: what the display says about it must not be painted over.

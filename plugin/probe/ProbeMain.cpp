@@ -1265,6 +1265,63 @@ void checkKickDisplay() {
         std::cerr << "the open window holds " << window << " MB at " << scale << "\n";
         require(!km::test::allocCounterActive() || window < 4.2, "the open window holds too much memory");
     }
+
+    // The most it holds on the way: the longest kick, from the arrival of its samples to its picture, in a
+    // host at 192 kHz and on a screen with twice the pixels. The image that is drawn into is the screen's.
+    {
+        const auto big = std::make_unique<KicksMachineProcessor>();
+        juce::MemoryBlock saved;
+        big->getStateInformation(saved);
+        km::engine::PluginState state;
+        require(km::engine::loadState({static_cast<const char*>(saved.getData()), saved.getSize()}, state).ok, "no state");
+        state.preset.values.set(km::engine::pid::kVoiceLengthSec, 8.0f);
+        const std::string longest = km::engine::saveState(state);
+        big->setStateInformation(longest.data(), static_cast<int>(longest.size()));
+        big->setRateAndBufferSizeDetails(192000.0, kBlock);
+        big->prepareToPlay(192000.0, kBlock);
+        juce::Image screen(juce::Image::ARGB, 2 * 960, 2 * 620, true, juce::SoftwareImageType());
+        const auto paint = [&] {
+            juce::Graphics g(screen);
+            g.addTransform(juce::AffineTransform::scale(2.0f));
+            editor->paintEntireComponent(g, false);
+        };
+        const auto shown = [&]() -> const km::ui::KickPlot& { return control<km::ui::KickDisplay>(*editor, "kickDisplay").plot(); };
+        const auto refresh = [&] {
+            tick(*editor);
+            dynamic_cast<KicksMachineEditor&>(*editor).showKick();
+        };
+        double peak = 0.0;
+        std::size_t readings = 0;
+        for (int round = 0; round < 5; ++round) {
+            editor = openEditor(*big);
+            paint();
+            // The render is made while nobody looks; then everything until the picture is on the screen.
+            refresh();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            std::atomic<bool> done{false};
+            std::atomic<int> started{0};
+            double most = held();
+            std::thread reader([&] {
+                do {
+                    most = std::max(most, held());
+                    ++readings;
+                    started = 1;
+                } while (!done);
+            });
+            while (started == 0) std::this_thread::yield();
+            for (int i = 0; i < 5; ++i) {
+                refresh();
+                paint();
+            }
+            done = true;
+            reader.join();
+            require(std::abs(shown().kick().lengthMs - 8000.0) < 1.0, "the longest kick is not on show");
+            editor.reset();
+            peak = std::max(peak, most - held());
+        }
+        std::cerr << "the window holds at most " << peak << " MB while the longest kick arrives (" << readings << " readings)\n";
+        require(!km::test::allocCounterActive() || peak < 4.2, "the open window holds too much memory while a kick arrives");
+    }
     editor = openEditor(*processor);
 #endif
 
