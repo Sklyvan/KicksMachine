@@ -171,8 +171,11 @@ void KickPlot::drawWave(Graphics& g) {
     const auto draw = [&](Rectangle<int> area) {
         constexpr int kStrip = 48;
         // They meet at multiples of 48 in the window, which are between two pixels of the screen at every
-        // quarter of a scale. Within a pixel both would draw it.
-        const int inWindow = getTopLevelComponent()->getLocalPoint(this, juce::Point<int>()).x + area.getX();
+        // quarter of a scale. Within a pixel both would draw it. A host may scale the editor inside its own
+        // window: what counts is the place in the editor, before that.
+        int inWindow = area.getX();
+        for (const juce::Component* at = this; at->getParentComponent() != nullptr && !at->isTransformed(); at = at->getParentComponent())
+            inWindow += at->getX();
         for (int width = kStrip - inWindow % kStrip; !area.isEmpty(); width = kStrip) {
             const Graphics::ScopedSaveState saved(g);
             if (g.reduceClipRegion(area.removeFromLeft(width))) g.drawImageTransformed(wave_, place, true);
@@ -249,7 +252,7 @@ void KickPlot::drawPitch(Graphics& g) const {
     node(0.0, top);
     const String fall = "+" + String(juce::roundToInt(main.sweepSemitones)) + " st";
     const Rectangle<float> first(xOf(0.0) + 12.0f, yOf(top) - 8.0f, widthOf(fall), 17.0f);
-    tag(fall, first);
+    if (juce::roundToInt(main.sweepSemitones) > 0) tag(fall, first); // "+0 st" says nothing
     if (main.sweepMs < kick.lengthMs) {
         node(main.sweepMs, main.noteHz);
         const String time = String(juce::roundToInt(main.sweepMs)) + " ms";

@@ -11,6 +11,7 @@
 #include "ui/KickSource.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -283,21 +284,25 @@ TEST_CASE("a kick made at the second try stays, also when nobody looked meanwhil
 TEST_CASE("the waveform has no seams at any scale", "[ui][p7-ui-005]") {
     const juce::ScopedJuceInitialiser_GUI juce;
     ui::Theme theme;
+    const bool byHost = GENERATE(false, true); // the screen scales the window, or the host the editor inside its own
     for (const float scale : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f})
-        for (const int left : {16, 17, 19}) {
-            INFO(scale << " at " << left);
-            juce::Component window;
-            window.setSize(960, 240);
+        for (const int left : {16, 17, 18, 19, 20}) {
+            INFO(scale << " at " << left << (byHost ? " by the host" : ""));
+            juce::Component window, editor;
+            editor.setSize(960, 240);
+            window.setSize(1920, 480);
+            window.addAndMakeVisible(editor);
+            if (byHost) editor.setTransform(juce::AffineTransform::scale(scale));
             ui::KickDisplay display{theme};
-            window.addAndMakeVisible(display);
+            editor.addAndMakeVisible(display);
             display.setBounds(left, 4, 928, 230);
             ui::KickPicture kick; // as loud in every column, so every line of pixels is of one colour
             kick.lengthMs = 400.0;
             kick.high.assign(ui::kPictureColumns, 0.7f);
             kick.low.assign(ui::kPictureColumns, -0.45f);
             display.show({std::move(kick), "F0", 155.0, 300.0});
-            const auto image = window.createComponentSnapshot(window.getLocalBounds(), true, scale);
-            const auto plot = window.getLocalArea(&display.plot(), display.plot().plot().getSmallestIntegerContainer()).toFloat() * scale;
+            const auto image = window.createComponentSnapshot(window.getLocalBounds(), true, byHost ? 1.0f : scale);
+            const auto plot = editor.getLocalArea(&display.plot(), display.plot().plot().getSmallestIntegerContainer()).toFloat() * scale;
             const int from = juce::roundToInt(plot.getX() + 0.05f * plot.getWidth()), to = juce::roundToInt(plot.getX() + 0.7f * plot.getWidth());
             const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
             int worst = 0, tones = 0;
@@ -538,6 +543,21 @@ TEST_CASE("no label of the display meets another at any setting", "[ui][p7-ui-00
                             }
     }
     SUCCEED();
+}
+
+TEST_CASE("a pitch that hardly falls has no label that says +0", "[ui][p7-ui-005]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    Shown shown(936, 230);
+    for (const auto [semitones, label] : {std::pair{0.0, false}, {0.3, false}, {0.6, true}, {12.0, true}}) {
+        INFO(semitones);
+        ParamValues v = played("raw_01");
+        v.set(engine::pid::layer(Layer::Tail, LayerSlot::PitchStart), static_cast<float>(semitones));
+        shown.draw(ui::pictureOf(v, 29, 155.0, 500));
+        int labels = 0, zero = 0;
+        for (const auto& t : shown.texts) labels += t.words.endsWith(" st") ? 1 : 0, zero += t.words == "+0 st" ? 1 : 0;
+        CHECK(zero == 0);
+        CHECK(labels == (label ? 1 : 0));
+    }
 }
 
 TEST_CASE("the waveform is drawn when a kick is shown and at no other time", "[ui][p7-ui-005]") {

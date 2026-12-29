@@ -1187,6 +1187,7 @@ void checkKickDisplay() {
         draw();
     };
     require(comes([](const auto& k) { return std::abs(k.lengthMs - 460.0) < 0.1; }), "a new window shows no kick");
+    require(plot.kick().note == 29, "before the first note the display does not show F0");
 
     FixedTempo head;
     processor->setPlayHead(&head);
@@ -1196,8 +1197,10 @@ void checkKickDisplay() {
         midi.addEvent(juce::MidiMessage::noteOn(1, note, juce::uint8{127}), 0);
         processor->processBlock(buffer, midi);
     };
-    play(29);
-    require(comes([](const auto& k) { return k.note == 29; }), "the display does not follow the note");
+    for (const int note : {33, 29}) {
+        play(note);
+        require(comes([note](const auto& k) { return k.note == note; }), "the display does not follow the note");
+    }
     settle();
 
     int waves = plot.wavesDrawn();

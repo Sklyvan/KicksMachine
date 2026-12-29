@@ -26,7 +26,7 @@ const juce::Colour kYellow(0xffffe135);
 constexpr int kMargin = 16;
 constexpr int kRowHeight = 30;
 constexpr double kRefreshSeconds = 0.03; ///< at least, between two looks at the host values
-constexpr int kFirstNote = 41; ///< F, in the middle of the usual kicks; shown until a note is played
+constexpr int kFirstNote = 29; ///< F0, as in the design; shown until a note is played
 
 juce::String text(std::string_view s) { return juce::String::fromUTF8(s.data(), static_cast<int>(s.size())); }
 
