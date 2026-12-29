@@ -14,15 +14,20 @@
 // Parameter changes never step (D-087): the decay gain, the damping shelf, the modulation depth and
 // the input bandwidth move to their new values over kRampSeconds (10 ms), per sample; reset() and
 // prepare() land on the targets at once.
+// All delays lie one behind the other in a single ring, each at its own offset from the write
+// position. Size (D-678) scales them, the decay time stays; it takes effect at the next reset(). The
+// memory can come from the owner, so that two reverbs that never sound together share it.
 
 #include "dsp/ParamRamp.h"
 #include "dsp/PreDelay.h"
 #include "dsp/Realtime.h"
 #include "dsp/ReverbDamping.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace km::dsp {
@@ -32,16 +37,22 @@ public:
     static constexpr float kMinDecay = 0.55f; // shortest T60 within 10% for every modulation setting (D-073)
     static constexpr float kMaxDecay = 20.0f;
     static constexpr float kMinHfRatio = 0.05f;
+    static constexpr float kMinSize = 0.5f;
     static constexpr float kMaxModDepthMs = 1.5f;
     static constexpr float kMaxModRateHz = 4.0f;
     static constexpr float kMaxPreDelayMs = 100.0f;
     static constexpr float kDefaultDampingHz = 3000.0f;
     static constexpr double kRampSeconds = 0.010; // parameter ramp (D-087)
 
-    /// Allocates; call off the audio thread.
-    void prepare(double sampleRate, int maxBlock);
+    /// Allocates the delay memory for sizes up to maxSize, or takes `shared`, which holds at least
+    /// samplesFor() floats and outlives this object. Call off the audio thread. With shared memory a
+    /// copy is no independent reverb, and reset() must precede every use after another owner wrote to it.
+    void prepare(double sampleRate, int maxBlock, double maxSize = 1.0, std::span<float> shared = {});
+    static std::size_t samplesFor(double sampleRate, double maxSize) noexcept; // a power of two
     void reset() noexcept;
 
+    /// Factor on every delay, kMinSize to prepare()'s maxSize, from the next reset() on.
+    void setSize(float factor) noexcept;
     void setDecay(float t60Seconds) noexcept;
     void setHfDamping(float ratio) noexcept;           // high-frequency T60 / T60 at DC
     void setDampingFrequency(float hz) noexcept;       // shelf transition, 500 Hz to 16 kHz
@@ -57,21 +68,27 @@ public:
     float decayGain() const noexcept { return decay_.target; }
 
 private:
-    /// Ring buffer delay with power-of-two size; read(k) is the sample written k steps ago.
+    /// The delays in the order they lie in the ring.
+    enum : std::size_t { kDiff0, kApL = 4, kDlL1, kApL2, kDlL2, kApR, kDlR1, kApR2, kDlR2, kNumLines };
+    using Lengths = std::array<std::size_t, kNumLines>;
+    static Lengths lengthsFor(double sampleRate, double size) noexcept;
+    /// Samples a delay needs in the ring beyond its length: the interpolator's second tap, and the
+    /// excursion of the modulated allpasses.
+    static std::size_t spare(std::size_t line, double sampleRate) noexcept;
+    void layOutLines() noexcept;
+
+    /// One delay for the current sample: read(k) is the sample written k steps ago.
     struct Line {
-        std::vector<float> buf = std::vector<float>(1, 0.0f);
-        std::size_t mask = 0, pos = 0;
-        void allocate(std::size_t maxDelay);
-        void clear() noexcept;
-        void write(float v) noexcept { buf[pos] = v; }
-        float read(std::size_t k) const noexcept { return buf[(pos - k) & mask]; }
-        void advance() noexcept { pos = (pos + 1) & mask; }
+        float* ring;
+        std::size_t mask, at;
+        void write(float v) const noexcept { ring[at & mask] = v; }
+        float read(std::size_t k) const noexcept { return ring[(at - k) & mask]; }
     };
 
     /// Allpass (-g + z^-M) / (1 - g z^-M): w = x + g d, y = d - g w.
-    float allpass(Line& l, std::size_t m, float g, float x) noexcept;
+    float allpass(const Line& l, std::size_t m, float g, float x) noexcept;
     /// Same with a modulated fractional delay (first-order Thiran allpass interpolation).
-    float allpassModulated(Line& l, float delay, float g, float x, float& thiran) noexcept;
+    float allpassModulated(const Line& l, float delay, float g, float x, float& thiran) noexcept;
     void updateDecay() noexcept;
 
     /// A value that moves linearly to its target over the shared ramp (D-087).
@@ -91,11 +108,12 @@ private:
     PreDelay pre_;
     std::vector<float> wet_;
 
-    std::array<Line, 4> diff_;
-    std::array<std::size_t, 4> diffLen_{};
-    Line apL_, dlL1_, apL2_, dlL2_, apR_, dlR1_, apR2_, dlR2_;
-    std::size_t apLLen_ = 0, dlL1Len_ = 0, apL2Len_ = 0, dlL2Len_ = 0;
-    std::size_t apRLen_ = 0, dlR1Len_ = 0, apR2Len_ = 0, dlR2Len_ = 0;
+    std::vector<float> ring_ = std::vector<float>(1, 0.0f);
+    std::span<float> shared_{};
+    float* ring() noexcept { return shared_.empty() ? ring_.data() : shared_.data(); }
+    std::size_t mask_ = 0, pos_ = 0, used_ = 1; // used_: samples of the ring that the delays take
+    Lengths len_{}, base_{};
+    float size_ = 1.0f, sizeTarget_ = 1.0f, maxSize_ = 1.0f;
     std::array<std::size_t, 14> taps_{};
 
     Smoothed bw_{0.8f, 0.8f}, decay_{0.5f, 0.5f}, db0_{1.0f, 1.0f}, db1_, da1_, depth_;

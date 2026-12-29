@@ -19,6 +19,10 @@
 // drive and the loop shape move to their new values over kRampSeconds (10 ms), per sample, on
 // every path; the modulation rate turns the LFO phasor, so it changes without a jump anyway.
 // reset() and prepare() land on the targets at once.
+//
+// Size (D-678) scales the line lengths, the decay time stays. It takes effect at the next reset():
+// moving a sounding line would glide in pitch. The memory can come from the owner, so that two
+// reverbs that never sound together share it.
 
 #include "dsp/FdnKernels.h"
 #include "dsp/FeedbackShaper.h"
@@ -28,9 +32,11 @@
 #include "dsp/ReverbDamping.h"
 #include "dsp/Simd.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace km::dsp {
@@ -44,6 +50,7 @@ public:
     // decay slope: 0.05 s measured 8 to 10% long with the EDC 7.8 dB off a straight line (D-073).
     static constexpr float kMinDecay = 0.2f;
     static constexpr float kMaxDecay = 20.0f;
+    static constexpr float kMinSize = 0.5f;
     static constexpr float kMinHfRatio = 0.05f;  // HF T60 / LF T60
     static constexpr float kMaxModDepthMs = 2.0f;
     static constexpr float kMaxModRateHz = 8.0f;
@@ -53,9 +60,16 @@ public:
     /// Nominal line lengths; prepare() rounds each to a distinct prime number of samples.
     static constexpr std::array<double, kLines> kLineMs = {7.1, 9.3, 11.9, 14.6, 18.1, 23.3, 29.6, 37.9};
 
-    /// Allocates the delay memory for `rate` (Hz). Call off the audio thread.
-    void prepare(double rate);
+    /// Allocates the delay memory for `rate` (Hz) and sizes up to maxSize, or takes `shared`, which
+    /// holds at least framesFor() frames and outlives this object. Call off the audio thread.
+    /// With shared memory a copy is no independent network, and reset() must precede every use
+    /// after another owner wrote to it.
+    void prepare(double rate, double maxSize = 1.0, std::span<simd::FdnFrame> shared = {});
+    static std::size_t framesFor(double rate, double maxSize) noexcept; // a power of two
     void reset() noexcept;
+
+    /// Factor on the line lengths, kMinSize to prepare()'s maxSize, from the next reset() on.
+    void setSize(float factor) noexcept;
 
     void setDecay(float t60Seconds) noexcept;            // low-frequency T60, kMinDecay to kMaxDecay
     void setHfDamping(float ratio) noexcept;             // high-frequency T60 / T60 at DC, kMinHfRatio to 1
@@ -75,12 +89,14 @@ public:
 
     int lineLength(int i) const noexcept { return len_[static_cast<std::size_t>(i)]; }
     double rate() const noexcept { return rate_; }
-    float decay() const noexcept { return t60_; }
+    /// The decay the loop gives: the shortest exact one falls with a size below 1.
+    float decay() const noexcept { return std::max(t60_, kMinDecay * std::min(size_, 1.0f)); }
     /// T60 the damping filters give at `hz` (mean decay rate over the lines) once any running
     /// ramp has ended, for tests and UI.
     double designT60(double hz) const noexcept;
 
 private:
+    void layOutLines() noexcept;
     void updateDamping() noexcept;
     /// Starts (or restarts) the ramp from the current values to the targets (D-087).
     void startRamp() noexcept;
@@ -88,6 +104,9 @@ private:
     double rate_ = 48000.0;
     std::array<int, kLines> len_{};
     std::vector<simd::FdnFrame> ring_;
+    std::span<simd::FdnFrame> shared_{};
+    simd::FdnFrame* ring() noexcept { return shared_.empty() ? ring_.data() : shared_.data(); }
+    float size_ = 1.0f, sizeTarget_ = 1.0f, maxSize_ = 1.0f;
     simd::FdnState st_{};
     simd::Path path_ = simd::best();
     float t60_ = 1.0f, hfRatio_ = 1.0f, dampingHz_ = kDefaultDampingHz, depthMs_ = 0.0f, rateHz_ = 0.7f;
@@ -99,10 +118,11 @@ class FdnReverb {
 public:
     static constexpr float kMaxPreDelayMs = 100.0f;
 
-    /// Allocates; call off the audio thread.
-    void prepare(double sampleRate, int maxBlock);
+    /// Allocates; call off the audio thread. maxSize and shared: see FdnCore::prepare().
+    void prepare(double sampleRate, int maxBlock, double maxSize = 1.0, std::span<simd::FdnFrame> shared = {});
     void reset() noexcept;
 
+    void setSize(float factor) noexcept { core_.setSize(factor); } // from the next reset() on
     void setDecay(float t60Seconds) noexcept { core_.setDecay(t60Seconds); }
     void setHfDamping(float ratio) noexcept { core_.setHfDamping(ratio); }
     void setDampingFrequency(float hz) noexcept { core_.setDampingFrequency(hz); }

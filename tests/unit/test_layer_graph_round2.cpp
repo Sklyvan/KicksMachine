@@ -14,6 +14,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace km::engine;
@@ -311,13 +312,15 @@ TEST_CASE("late flanger echoes and reverb tails keep the voice alive", "[p1-eng-
 TEST_CASE("reverb first arrivals stay under kReverbFirstArrivalSeconds", "[p1-eng-003][fast][graph][round2]") {
     // Pins the hold allowance: from an impulse at predelay 0, the first output above kGraphHoldFloor.
     for (int type = 0; type < 2; ++type)
-        for (const auto& [damping, mod] : {std::pair{500.0f, 0.2f}, {20000.0f, 0.2f}, {500.0f, 1.0f}, {20000.0f, 1.0f}})
+        for (const auto& [damping, mod, size] : {std::tuple{500.0f, 0.2f, 0.5f}, {20000.0f, 0.2f, 0.5f}, {500.0f, 1.0f, 0.5f}, {20000.0f, 1.0f, 0.5f},
+                                                 {500.0f, 1.0f, 1.0f}, {20000.0f, 0.2f, 1.0f}, {500.0f, 1.0f, 0.0f}})
             for (double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
-                INFO("type " << type << " damping " << damping << " modulation " << mod << " at " << sr << " Hz");
+                INFO("type " << type << " damping " << damping << " modulation " << mod << " size " << size << " at " << sr << " Hz");
                 ParamValues v;
                 fxOn(v, Fx::ReverbA);
                 v.set(fx(Fx::ReverbA, 2), static_cast<float>(type));
                 v.set(fx(Fx::ReverbA, 4), damping);
+                v.set(fx(Fx::ReverbA, 6), size);
                 v.set(fx(Fx::ReverbA, 7), mod);
                 v.set(fx(Fx::ReverbA, 8), 1.0f);
                 const ParamValues q = v.quantised();

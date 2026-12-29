@@ -103,6 +103,13 @@ float reverbModMs(float mod, bool plate) noexcept {
     return atDefault + (most - atDefault) * ((mod - kModDefault) / (1.0f - kModDefault));
 }
 
+/// Reverb Size (`revX.size`, D-678): the factor on the reverb's delays, 1 at the default. The largest is
+/// what fits, for the plate at 192 kHz, into the memory that both types of a reverb share.
+constexpr float kMinReverbSize = 0.5f, kMaxReverbSize = 1.8f;
+float reverbSize(float size) noexcept {
+    return size < 0.5f ? std::pow(kMinReverbSize, 1.0f - 2.0f * size) : std::pow(kMaxReverbSize, 2.0f * size - 1.0f);
+}
+
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
 /// Linear drive of a shaper group for its drive in dB, with the voice clipper's tie rule at the
@@ -731,6 +738,7 @@ struct LayerGraph::Pool {
     dsp::Phaser phaser;
     dsp::ResonatorBank resonator;
     dsp::ResonatorDesign resonatorDesign{};
+    std::array<std::vector<dsp::simd::FdnFrame>, 2> reverbMemory{}; // of fdn[k] or plate[k], whichever plays
     std::array<dsp::FdnReverb, 2> fdn{};
     std::array<dsp::PlateReverb, 2> plate{};
     std::array<bool, 2> isPlate{};
@@ -779,8 +787,12 @@ void LayerGraph::prepare(double sampleRate, int, dsp::RenderQuality quality) {
     P.phaser.prepare(sampleRate_, sub);
     P.resonator.prepare(sampleRate_, sub);
     for (std::size_t k = 0; k < 2; ++k) {
-        P.fdn[k].prepare(sampleRate_, sub);
-        P.plate[k].prepare(sampleRate_, sub);
+        constexpr double most = kMaxReverbSize;
+        constexpr std::size_t perFrame = sizeof(dsp::simd::FdnFrame) / sizeof(float);
+        auto& memory = P.reverbMemory[k];
+        memory.assign(std::max(dsp::FdnCore::framesFor(sampleRate_, most), dsp::PlateReverb::samplesFor(sampleRate_, most) / perFrame), {});
+        P.fdn[k].prepare(sampleRate_, sub, most, memory);
+        P.plate[k].prepare(sampleRate_, sub, most, {memory.data()->v, memory.size() * perFrame});
     }
     for (auto& b : P.alignBuf) b.assign(kMaxAlign, 0.0f);
     desc_ = GraphDesc{};
@@ -1089,6 +1101,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         const std::size_t k = b.kind == BlockKind::ReverbA ? 0 : 1;
                         P.isPlate[k] = v.getInt(fx(f, 2)) == 1;
                         auto setup = [&](auto& rv) {
+                            rv.setSize(reverbSize(v.get(fx(f, 6))));
                             rv.setDecay(v.get(fx(f, 3)));
                             rv.setDampingFrequency(v.get(fx(f, 4)));
                             rv.setHfDamping(v.get(fx(f, 4)) / kUndampedHz); // the block holds it to at most 1

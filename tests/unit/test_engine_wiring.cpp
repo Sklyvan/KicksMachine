@@ -748,6 +748,141 @@ TEST_CASE("modulated reverbs render the same bits for every host block and note 
     }
 }
 
+// Reverb Size: one factor on every delay of the reverb, 0.5 at 0, 1 at the default, 1.8 at 1 (D-678).
+
+namespace {
+
+ParamValues sized(std::uint32_t which, int type, float size, float decay = 2.0f) {
+    ParamValues v = reverbOn(which, type, 8000.0f);
+    const pid::Fx f = which == 0 ? pid::Fx::ReverbA : pid::Fx::ReverbB;
+    v.set(pid::fx(f, 3), decay);
+    v.set(pid::fx(f, 6), size);
+    return v;
+}
+
+double sizeFactor(double size) { return size < 0.5 ? std::pow(0.5, 1.0 - 2.0 * size) : std::pow(1.8, 2.0 * size - 1.0); }
+
+} // namespace
+
+TEST_CASE("reverb Size moves the first echo as documented", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 48000.0, 192000.0})
+        for (const std::uint32_t which : {0u, 1u})
+            for (const int type : {0, 1})
+                for (const float size : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+                    const auto h = chain(sized(which, type, size), Route::Tail, impulse(0.1, sr), sr, RenderQuality::Live);
+                    // The shortest line of the FDN; the plate's nearest output tap.
+                    const double want = (type == 0 ? 7.1e-3 : 266.0 / 29761.0) * sizeFactor(static_cast<double>(size));
+                    std::size_t first = 0;
+                    while (first < h.size() && std::abs(h[first]) < 1e-5f) ++first;
+                    INFO(sr << " Hz, reverb " << which << ", type " << type << ", Size " << size << ": first echo at "
+                            << static_cast<double>(first) / sr * 1e3 << " ms, wanted " << want * 1e3);
+                    CHECK(std::abs(static_cast<double>(first) / sr / want - 1.0) < 0.03);
+                }
+}
+
+TEST_CASE("reverb Size leaves the decay time at what Decay says", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 96000.0})
+        for (const int type : {0, 1})
+            for (const float decay : {1.5f, 3.0f})
+                for (const float size : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+                    const auto h = chain(sized(0, type, size, decay), Route::Tail, impulse(1.5 * static_cast<double>(decay) + 0.3, sr), sr, RenderQuality::Live);
+                    const double t60 = fitDecay(h, sr).t60;
+                    INFO(sr << " Hz, type " << type << ", Decay " << decay << " s, Size " << size << ": " << t60 << " s");
+                    CHECK(std::abs(t60 / static_cast<double>(decay) - 1.0) < 0.10);
+                }
+}
+
+TEST_CASE("reverb types and sizes share their memory without a trace from kick to kick", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 48000.0, 192000.0}) {
+        // Loud to the end, so that whatever a kick leaves behind would be heard in the next one.
+        std::vector<float> x(static_cast<std::size_t>(0.3 * sr));
+        for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(0.05f * static_cast<float>(i));
+        auto g = std::make_unique<LayerGraph>();
+        g->prepare(sr, 32, RenderQuality::Live);
+        int n = 0;
+        for (const auto& [type, size] : {std::pair{1, 1.0f}, {0, 0.5f}, {1, 0.5f}, {0, 1.0f}, {1, 0.0f}, {0, 0.0f}, {1, 1.0f}, {1, 0.7f}, {0, 1.0f}}) {
+            ParamValues v = sized(0, type, size, 5.0f);
+            v.set(pid::fx(pid::Fx::ReverbB, 0), 1.0f);
+            v.set(pid::fx(pid::Fx::ReverbB, 2), static_cast<float>(1 - type));
+            v.set(pid::fx(pid::Fx::ReverbB, 6), 1.0f - size);
+            v.set(pid::fx(pid::Fx::ReverbB, 7), 1.0f); // the largest modulation reads the furthest back
+            const ParamValues q = v.quantised();
+            g->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 41);
+            std::vector<float> y(x.size());
+            g->processChain(Route::Tail, x.data(), y.data(), x.size());
+            INFO(sr << " Hz, kick " << n++ << ", type " << type << ", Size " << size);
+            CHECK(sameBytes(y, chain(v, Route::Tail, x, sr, RenderQuality::Live)));
+        }
+    }
+}
+
+TEST_CASE("sized reverbs render the same bits for every host block", "[p4-eng-003][fast][wiring]") {
+    ParamValues v = sized(0, 0, 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 0), 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 2), 1.0f);
+    v.set(pid::fx(pid::Fx::ReverbB, 6), 0.1f);
+    group(v, 0, Route::Tail, 7, 1, 18.0f);
+    for (const double sr : {44100.0, 192000.0}) {
+        const auto whole = liveInBlocks(v, sr, 512);
+        for (const std::size_t block : {std::size_t{1}, std::size_t{509}, std::size_t{4096}}) {
+            INFO(sr << " Hz, blocks of " << block);
+            CHECK(sameBytes(whole, liveInBlocks(v, sr, block)));
+        }
+    }
+}
+
+TEST_CASE("a Size moved while the reverb sounds waits for the next reset", "[p4-eng-003][fast][wiring]") {
+    const auto check = [](auto make) {
+        const double sr = 48000.0;
+        std::vector<float> in(9600);
+        for (std::size_t i = 0; i < in.size(); ++i) in[i] = std::sin(0.03f * static_cast<float>(i));
+        const auto run = [&](auto& r) {
+            std::vector<float> y = in;
+            for (std::size_t i = 0; i < y.size(); i += 64) r.process(y.data() + i, std::min<std::size_t>(64, y.size() - i));
+            return y;
+        };
+        const auto fresh = [&](float size) {
+            auto r = make();
+            r->prepare(sr, 64, 1.8);
+            r->setSize(size);
+            r->reset();
+            return run(*r);
+        };
+        auto r = make();
+        r->prepare(sr, 64, 1.8);
+        r->reset();
+        r->setSize(1.8f);
+        CHECK(sameBytes(run(*r), fresh(1.0f)));
+        r->reset();
+        CHECK(sameBytes(run(*r), fresh(1.8f)));
+        r->setSize(std::nanf("")); // ignored
+        r->reset();
+        CHECK(sameBytes(run(*r), fresh(1.8f)));
+        r->setSize(50.0f);
+        r->reset();
+        CHECK(sameBytes(run(*r), fresh(1.8f)));
+        r->setSize(-1.0f);
+        r->reset();
+        CHECK(sameBytes(run(*r), fresh(0.5f)));
+        CHECK_FALSE(sameBytes(fresh(0.5f), fresh(1.0f)));
+        // Without a largest size in prepare there is no room to grow.
+        auto plain = make();
+        plain->prepare(sr, 64);
+        plain->setSize(1.8f);
+        plain->reset();
+        CHECK(sameBytes(run(*plain), fresh(1.0f)));
+        // A copy with its own memory is independent of the original.
+        auto copy = make();
+        *copy = *r;
+        r->reset();
+        copy->reset();
+        (void)run(*copy);
+        CHECK(sameBytes(run(*r), fresh(0.5f)));
+    };
+    check([] { return std::make_unique<km::dsp::FdnReverb>(); });
+    check([] { return std::make_unique<km::dsp::PlateReverb>(); });
+}
+
 // The waveshaper's Character picks its curve (D-676); the phaser's Spread fans its stages out (D-677).
 
 TEST_CASE("Character picks the waveshaper's curve, from the softest knee to the hardest", "[p4-eng-003][fast][wiring]") {
