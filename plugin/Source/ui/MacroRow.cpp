@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <utility>
 
 namespace km::ui {
@@ -15,6 +16,10 @@ using juce::Rectangle;
 using juce::String;
 
 constexpr int kNameHeight = 20;
+constexpr double kStep = 0.001;        ///< of the host parameter
+constexpr double kPercent = 0.01;      ///< of the arrows and of a screen reader
+constexpr double kWheelTravel = 0.15;  ///< JUCE's: of the range, for a wheel movement of 1
+const char* const kNoMacros = "This preset has no macro knobs.";
 
 juce::Colour c(Tone t) { return Theme::colour(t); }
 
@@ -50,6 +55,40 @@ private:
     const Theme& theme_;
 };
 
+/// A typed percentage as 0 to 1, or nothing when the text is no number.
+std::optional<double> fractionOf(const String& text) {
+    String number = text.trim();
+    const bool percent = number.endsWithChar('%');
+    if (percent) number = number.dropLastCharacters(1).trimEnd();
+    number = number.replaceCharacter(',', '.');
+    const String digits = number.startsWithChar('-') || number.startsWithChar('+') ? number.substring(1) : number;
+    if (!digits.containsAnyOf("0123456789") || !digits.containsOnly("0123456789.") ||
+        digits.indexOfChar('.') != digits.lastIndexOfChar('.'))
+        return {};
+    const double typed = number.getDoubleValue();
+    // "0.25" is how the host writes a quarter; nobody means a quarter of a percent.
+    const bool fraction = digits.containsChar('.') && !percent && typed >= 0.0 && typed <= 1.0;
+    return fraction ? typed : typed / 100.0;
+}
+
+/// Whole percent for a screen reader, spoken with the sign.
+class PercentValue final : public juce::AccessibilityValueInterface {
+public:
+    PercentValue(juce::Slider& knob, std::function<void(double)> turn) : knob_(knob), turn_(std::move(turn)) {}
+    bool isReadOnly() const override { return !knob_.isEnabled(); }
+    double getCurrentValue() const override { return knob_.getValue(); }
+    void setValue(double value) override { turn_(value); }
+    String getCurrentValueAsString() const override { return String(juce::roundToInt(100.0 * knob_.getValue())) + "%"; }
+    void setValueAsString(const String& text) override {
+        if (const auto value = fractionOf(text)) turn_(*value);
+    }
+    AccessibleValueRange getRange() const override { return {{0.0, 1.0}, kPercent}; }
+
+private:
+    juce::Slider& knob_;
+    std::function<void(double)> turn_;
+};
+
 } // namespace
 
 // ---- Look
@@ -80,9 +119,10 @@ MacroKnob::MacroKnob(const Theme& theme, Look& look, int number)
     setRepaintsOnMouseActivity(true);
     setWantsKeyboardFocus(true);
     setMouseClickGrabsKeyboardFocus(false); // the space bar stays with the host
-    setRange(0.0, 1.0, 0.001);
+    setRange(0.0, 1.0, kStep);
     setResetValue(0.0);
     showPercent();
+    enablementChanged();
     showMenu = [this](juce::PopupMenu& menu) { menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition()); };
 }
 
@@ -90,31 +130,51 @@ MacroKnob::~MacroKnob() { setLookAndFeel(nullptr); }
 
 void MacroKnob::showPercent() {
     textFromValueFunction = [](double v) { return String(juce::roundToInt(100.0 * v)); };
-    valueFromTextFunction = [this](const String& text) {
-        const String number = text.replaceCharacter(',', '.').retainCharacters("0123456789.-");
-        if (!number.containsAnyOf("0123456789")) return getValue();
-        const double typed = number.getDoubleValue();
-        // "0.25" is how the host writes a quarter; nobody means a quarter of a percent.
-        const bool fraction = number.containsChar('.') && !text.containsChar('%') && typed >= 0.0 && typed <= 1.0;
-        return fraction ? typed : typed / 100.0;
-    };
+    valueFromTextFunction = [this](const String& text) { return fractionOf(text).value_or(getValue()); };
     updateText();
 }
 
 void MacroKnob::setResetValue(double value) { setDoubleClickReturnValue(true, value); }
 
-void MacroKnob::reset() {
-    const ScopedDragNotification gesture(*this);
-    setValue(getDoubleClickReturnValue(), juce::sendNotificationSync);
+juce::Label* MacroKnob::number() const {
+    for (auto* child : getChildren())
+        if (auto* box = dynamic_cast<juce::Label*>(child)) return box;
+    return nullptr;
 }
 
-void MacroKnob::type(const String& start) {
+void MacroKnob::enablementChanged() {
+    Slider::enablementChanged(); // makes the number editable, and with it a stop of its own for Tab
+    if (auto* box = number()) {
+        box->setWantsKeyboardFocus(false);
+        box->setFocusContainerType(FocusContainerType::none);
+    }
+}
+
+void MacroKnob::focusGained(FocusChangeType) {
+    repaint();
+    // The keyboard comes here from the number that was typed. The menu took it from the host.
+    if (std::exchange(returnsKeyboard_, false)) giveAwayKeyboardFocus();
+}
+
+void MacroKnob::turnTo(double value) {
+    const ScopedDragNotification gesture(*this);
+    setValue(value, juce::sendNotificationSync);
+}
+
+// Both may come from a menu that was open while another preset took the knob away.
+void MacroKnob::reset() {
+    if (isEnabled()) turnTo(getDoubleClickReturnValue());
+}
+
+void MacroKnob::type(const String& start, bool fromKeyboard) {
+    if (!isEnabled()) return;
+    returnsKeyboard_ = false;
     showTextBox();
-    for (auto* child : getChildren())
-        if (auto* box = dynamic_cast<juce::Label*>(child); box != nullptr && box->getCurrentTextEditor() != nullptr && start.isNotEmpty()) {
-            box->getCurrentTextEditor()->setText(start, false);
-            box->getCurrentTextEditor()->moveCaretToEnd();
-        }
+    returnsKeyboard_ = !fromKeyboard;
+    if (auto* editor = number()->getCurrentTextEditor(); editor != nullptr && start.isNotEmpty()) {
+        editor->setText(start, false);
+        editor->moveCaretToEnd();
+    }
 }
 
 void MacroKnob::openMenu() {
@@ -122,7 +182,7 @@ void MacroKnob::openMenu() {
     juce::PopupMenu menu;
     menu.setLookAndFeel(&getLookAndFeel());
     menu.addItem("Reset to " + getTextFromValue(getDoubleClickReturnValue()), [knob] { if (knob != nullptr) knob->reset(); });
-    menu.addItem("Type a value", [knob] { if (knob != nullptr) knob->type({}); });
+    menu.addItem("Type a value", [knob] { if (knob != nullptr) knob->type({}, false); });
     showMenu(menu);
 }
 
@@ -132,13 +192,20 @@ void MacroKnob::mouseDown(const juce::MouseEvent& e) {
         if (isEnabled()) openMenu();
         return;
     }
-    last_ = virtual_ = e.position;
+    start_ = last_ = virtual_ = e.position;
+    startValue_ = getValue();
     Slider::mouseDown(e);
 }
 
 void MacroKnob::mouseDrag(const juce::MouseEvent& e) {
     if (!held_) return;
-    virtual_ += (e.position - last_) * (e.mods.isCommandDown() ? kFine : 1.0f);
+    const bool fine = e.mods.isCommandDown();
+    if (fine) { // what a plain drag went past an end would take ten times as long to come back
+        const auto full = static_cast<double>(getMouseDragSensitivity());
+        const auto up = static_cast<double>((virtual_.x - start_.x) + (start_.y - virtual_.y));
+        virtual_.y += static_cast<float>(up - std::clamp(up, -startValue_ * full, (1.0 - startValue_) * full));
+    }
+    virtual_ += (e.position - last_) * (fine ? kFine : 1.0f);
     last_ = e.position;
     Slider::mouseDrag(e.withNewPosition(virtual_));
 }
@@ -148,24 +215,46 @@ void MacroKnob::mouseUp(const juce::MouseEvent& e) {
 }
 
 void MacroKnob::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
-    auto slower = wheel;
-    if (e.mods.isCommandDown()) slower.deltaX *= kFine, slower.deltaY *= kFine;
-    Slider::mouseWheelMove(e, slower);
+    if (!e.mods.isCommandDown() || !isEnabled()) {
+        fineWheel_ = 0.0;
+        Slider::mouseWheelMove(e, wheel);
+        return;
+    }
+    if (e.eventTime == lastWheel_ || e.mods.isAnyMouseButtonDown()) return; // some systems send an event twice
+    lastWheel_ = e.eventTime;
+    // A trackpad sends moves far smaller than a step: they are collected.
+    const float amount = (std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? -wheel.deltaX : wheel.deltaY) * (wheel.isReversed ? -1.0f : 1.0f);
+    fineWheel_ += static_cast<double>(amount * kFine) * kWheelTravel;
+    const double steps = std::trunc(fineWheel_ / kStep + (fineWheel_ < 0.0 ? -1e-6 : 1e-6));
+    if (juce::exactlyEqual(steps, 0.0)) return;
+    fineWheel_ -= steps * kStep;
+    hideTextBox(false);
+    turnTo(getValue() + steps * kStep);
 }
 
 bool MacroKnob::keyPressed(const juce::KeyPress& key) {
-    if (!isEnabled() || key.getModifiers().isAnyModifierKeyDown()) return false;
-    const bool up = key == juce::KeyPress::upKey || key == juce::KeyPress::rightKey;
-    if (up || key == juce::KeyPress::downKey || key == juce::KeyPress::leftKey) {
-        const ScopedDragNotification gesture(*this);
-        setValue(getValue() + (up ? 0.01 : -0.01), juce::sendNotificationSync);
+    if (!isEnabled()) return false;
+    const auto mods = key.getModifiers();
+    const auto character = key.getTextCharacter();
+    if (character >= '0' && character <= '9' && !mods.isCtrlDown() && !mods.isAltDown() && !mods.isCommandDown()) {
+        type(String::charToString(character), true); // with Shift too: a French keyboard
         return true;
     }
-    const auto character = key.getTextCharacter();
-    const bool digit = character >= '0' && character <= '9';
-    if (!digit && key != juce::KeyPress::returnKey) return false;
-    type(digit ? String::charToString(character) : String());
+    if (mods.isAnyModifierKeyDown()) return false;
+    const bool up = key == juce::KeyPress::upKey || key == juce::KeyPress::rightKey;
+    if (up || key == juce::KeyPress::downKey || key == juce::KeyPress::leftKey) {
+        turnTo(getValue() + (up ? kPercent : -kPercent));
+        return true;
+    }
+    if (key != juce::KeyPress::returnKey) return false;
+    type({}, true);
     return true;
+}
+
+std::unique_ptr<juce::AccessibilityHandler> MacroKnob::createAccessibilityHandler() {
+    return std::make_unique<juce::AccessibilityHandler>(
+        *this, juce::AccessibilityRole::slider, juce::AccessibilityActions(),
+        juce::AccessibilityHandler::Interfaces(std::make_unique<PercentValue>(*this, [this](double v) { turnTo(v); })));
 }
 
 void MacroKnob::paint(Graphics& g) {
@@ -251,12 +340,14 @@ void MacroRow::setNames(const juce::StringArray& names) {
         auto& knob = *knobs_[static_cast<std::size_t>(i)];
         auto& name = *names_[static_cast<std::size_t>(i)];
         const bool used = i < used_;
+        knob.hideTextBox(true); // a number half typed was meant for the kick before
         name.setText(String(i + 1) + " " + (used ? names[i] : String("unused")), juce::dontSendNotification);
         knob.setTitle(name.getText());
         knob.setEnabled(used);
         knob.setVisible(used);
         name.setVisible(used);
     }
+    setDescription(used_ == 0 ? kNoMacros : "");
     resized();
     repaint();
 }
@@ -266,7 +357,7 @@ MacroKnob& MacroRow::knob(std::size_t i) { return *knobs_.at(i); }
 void MacroRow::paint(Graphics& g) {
     Theme::card(g, getLocalBounds().toFloat(), Tone::Panel, Tone::Outline);
     if (used_ == 0)
-        theme_.text(g, *this, "This preset has no macro knobs.", getLocalBounds().toFloat().reduced(16.0f), Face::Body, 14.0f, Tone::TextDim,
+        theme_.text(g, *this, kNoMacros, getLocalBounds().toFloat().reduced(16.0f), Face::Body, 14.0f, Tone::TextDim,
                     Tone::Panel, Justification::centred);
 }
 

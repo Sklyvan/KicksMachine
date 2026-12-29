@@ -7,6 +7,12 @@
 #include <optional>
 #include <vector>
 
+#if JUCE_LINUX
+namespace juce::detail {
+bool dispatchNextMessageOnSystemQueue(bool returnIfNoPendingMessages);
+}
+#endif
+
 using namespace km;
 
 namespace {
@@ -128,6 +134,49 @@ TEST_CASE("the wheel turns a knob, finely with Ctrl", "[ui][p7-ui-011]") {
     r.knob.setValue(0.4, juce::dontSendNotification);
     CHECK(std::abs(r.wheel(0.5f, kFine) - 0.1 * up) <= 0.0011);
     CHECK(r.wheel(-0.5f, 0) < 0.0);
+
+    // A trackpad sends many small moves: together they go a tenth of the way as well.
+    for (const float small : {0.05f, 0.01f, 0.002f}) {
+        INFO(small);
+        r.knob.setValue(0.4, juce::dontSendNotification);
+        double moved = 0.0;
+        for (int i = 0; i < juce::roundToInt(2.0f / small); ++i) moved += r.wheel(small, kFine);
+        CHECK(std::abs(moved - 0.4 * up) <= 0.0015);
+    }
+}
+
+TEST_CASE("a fine drag leaves the end at once", "[ui][p7-ui-011]") {
+    Row r;
+    r.knob.setValue(0.63, juce::dontSendNotification);
+    const auto from = r.middle();
+    r.knob.mouseDown(r.at(from, from, kLeft));
+    r.knob.mouseDrag(r.at(from.translated(0.0f, -260.0f), from, kLeft)); // far over the end
+    REQUIRE(r.knob.getValue() == 1.0);
+    r.knob.mouseDrag(r.at(from.translated(0.0f, -260.0f), from, kLeft | kFine));
+    r.knob.mouseDrag(r.at(from.translated(0.0f, -160.0f), from, kLeft | kFine));
+    CHECK(std::abs(r.knob.getValue() - 0.96) <= 0.0011);
+    r.knob.mouseUp(r.at(from.translated(0.0f, -160.0f), from, kLeft | kFine));
+}
+
+TEST_CASE("another preset ends what a hand was doing", "[ui][p7-ui-011]") {
+    Row r;
+    r.knob.showTextBox();
+    r.number().getCurrentTextEditor()->setText("77", false);
+    r.row.setNames({});
+    CHECK_FALSE(r.number().isBeingEdited());
+    CHECK(std::abs(r.knob.getValue() - 0.4) < 1e-6);
+
+    // The menu was open while it came.
+    r.row.setNames({"Punch"});
+    std::optional<juce::PopupMenu> menu;
+    r.knob.showMenu = [&](juce::PopupMenu& m) { menu = m; };
+    r.drag(80.0f, kRight);
+    REQUIRE(menu);
+    r.row.setNames({});
+    r.knob.setValue(0.9, juce::dontSendNotification);
+    for (juce::PopupMenu::MenuItemIterator it(*menu); it.next();) it.getItem().action();
+    CHECK(std::abs(r.knob.getValue() - 0.9) < 1e-6);
+    CHECK_FALSE(r.number().isBeingEdited());
 }
 
 TEST_CASE("a double click goes back to the value of the kick", "[ui][p7-ui-011]") {
@@ -158,7 +207,7 @@ TEST_CASE("numbers can be typed", "[ui][p7-ui-011]") {
     CHECK(r.number().getText() == "100");
     CHECK(typed("-5") == 0.0);
     CHECK(r.number().getText() == "0");
-    for (const char* nonsense : {"", "loud", "-", "%"}) {
+    for (const char* nonsense : {"", "loud", "-", "%", "1/2", "3x4", "1e1", "5-10", "1.2.3", "20 30"}) {
         INFO(nonsense);
         CHECK(std::abs(typed(nonsense) - 0.4) < 1e-6);
         CHECK(r.number().getText() == "40");
@@ -198,6 +247,11 @@ TEST_CASE("a right click opens the menu and moves nothing", "[ui][p7-ui-011]") {
 TEST_CASE("a knob works from the keyboard, and a click leaves the keyboard to the host", "[ui][p7-ui-011]") {
     Row r;
     CHECK(r.knob.getWantsKeyboardFocus());
+    // One stop for Tab at each knob: the number is none, also after the knob was off.
+    CHECK_FALSE(r.number().getWantsKeyboardFocus());
+    r.knob.setEnabled(false);
+    r.knob.setEnabled(true);
+    CHECK_FALSE(r.number().getWantsKeyboardFocus());
     CHECK_FALSE(r.knob.getMouseClickGrabsKeyboardFocus());
     CHECK(r.knob.keyPressed(juce::KeyPress(juce::KeyPress::upKey)));
     CHECK(r.knob.getValue() > 0.4);
@@ -209,8 +263,67 @@ TEST_CASE("a knob works from the keyboard, and a click leaves the keyboard to th
     REQUIRE(r.number().isBeingEdited());
     CHECK(r.number().getCurrentTextEditor()->getText() == "7");
     r.number().hideEditor(true);
+    CHECK(r.knob.keyPressed(juce::KeyPress('1', juce::ModifierKeys::shiftModifier, '1'))); // a French keyboard
+    CHECK(r.number().isBeingEdited());
+    r.number().hideEditor(true);
+    CHECK_FALSE(r.knob.keyPressed(juce::KeyPress('1', juce::ModifierKeys::commandModifier, '1')));
     CHECK(r.knob.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
     CHECK(r.number().isBeingEdited());
     r.number().hideEditor(true);
     CHECK_FALSE(r.knob.keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
 }
+
+TEST_CASE("a screen reader hears percent and moves in percent", "[ui][p7-ui-011]") {
+    Row r;
+    const auto handler = r.knob.createAccessibilityHandler();
+    REQUIRE(handler != nullptr);
+    auto* value = handler->getValueInterface();
+    REQUIRE(value != nullptr);
+    CHECK(value->getCurrentValueAsString() == "40%");
+    CHECK(std::abs(value->getRange().getInterval() - 0.01) < 1e-9);
+    value->setValue(0.5);
+    CHECK(std::abs(r.knob.getValue() - 0.5) < 1e-6);
+    CHECK(r.begun == 1);
+    CHECK(r.ended == 1);
+    CHECK(r.row.getDescription().isEmpty());
+    r.row.setNames({});
+    CHECK(r.row.getDescription() == "This preset has no macro knobs.");
+}
+
+#if JUCE_LINUX // the focus of a real window; a build machine without a screen has none
+TEST_CASE("typing gives the keyboard back", "[ui][p7-ui-011]") {
+    Row r;
+    if (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) SKIP("no screen");
+    r.row.addToDesktop(0);
+    r.row.setVisible(true);
+    r.row.toFront(true);
+    const auto pump = [&](const auto& done) {
+        for (int i = 0; i < 300 && !done(); ++i)
+            if (!juce::detail::dispatchNextMessageOnSystemQueue(true)) juce::Thread::sleep(5);
+        return done();
+    };
+    if (!pump([&] { return r.row.getPeer()->isFocused(); })) SKIP("the window gets no focus");
+    const auto focused = [] { return juce::Component::getCurrentlyFocusedComponent(); };
+
+    // From the menu: the keyboard was the host's and is again.
+    r.knob.giveAwayKeyboardFocus();
+    std::optional<juce::PopupMenu> menu;
+    r.knob.showMenu = [&](juce::PopupMenu& m) { menu = m; };
+    r.drag(80.0f, kRight);
+    for (juce::PopupMenu::MenuItemIterator it(*menu); it.next();)
+        if (it.getItem().text == "Type a value") it.getItem().action();
+    REQUIRE(r.number().isBeingEdited());
+    CHECK(focused() == r.number().getCurrentTextEditor());
+    r.number().hideEditor(false);
+    CHECK_FALSE(r.knob.hasKeyboardFocus(true));
+
+    // From the keyboard: back to the knob, which shows it.
+    r.knob.grabKeyboardFocus();
+    REQUIRE(focused() == &r.knob);
+    CHECK(r.knob.keyPressed(juce::KeyPress('7', {}, '7')));
+    r.number().hideEditor(false);
+    CHECK(focused() == &r.knob);
+    r.knob.moveKeyboardFocusToSibling(true);
+    CHECK(focused() == &r.row.knob(1));
+}
+#endif

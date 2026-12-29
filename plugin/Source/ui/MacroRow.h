@@ -45,19 +45,27 @@ public:
     void mouseUp(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed(const juce::KeyPress&) override;
-    void focusGained(FocusChangeType) override { repaint(); }
+    void enablementChanged() override;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+    void focusGained(FocusChangeType) override;
     void focusLost(FocusChangeType) override { repaint(); }
 
     static constexpr float kFine = 0.1f; ///< of a plain drag
 
 private:
+    juce::Label* number() const;
     void openMenu();
     void reset();
-    void type(const juce::String& start);
+    void type(const juce::String& start, bool fromKeyboard);
+    void turnTo(double value); ///< as one gesture
 
     const Theme& theme_;
-    juce::Point<float> last_, virtual_; ///< the mouse, and where it would be had it moved slower
+    juce::Point<float> start_, last_, virtual_; ///< the mouse, and where it would be had it moved slower
+    double startValue_ = 0.0;
     bool held_ = false;
+    bool returnsKeyboard_ = false; ///< typing began from the menu: the keyboard goes back to the host after it
+    double fineWheel_ = 0.0;       ///< turned with Ctrl, less than a step so far
+    juce::Time lastWheel_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MacroKnob)
 };

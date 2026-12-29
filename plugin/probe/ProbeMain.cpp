@@ -894,6 +894,28 @@ void checkMacroRow() {
                                    0.0f, 0.0f, 0.0f, 0.0f, &knob, &knob, now, middle, now, 2, false});
             if (std::abs(parameter.getValue() - saved) > 1e-3f) fail("a double click does not lead back to the preset");
             if (knob.getTextFromValue(knob.getValue()) != juce::String(juce::roundToInt(100.0f * saved))) fail("a wrong number");
+            // The same knob bound to its parameter: Ctrl for a tenth, a trackpad's small moves, a number out of range.
+            constexpr int fine = juce::ModifierKeys::commandModifier;
+            parameter.setValueNotifyingHost(0.4f);
+            dynamic_cast<KicksMachineEditor&>(*editor).showParameters();
+            const auto event = [&](juce::Point<float> at, int mods, juce::Time when) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f,
+                                        0.0f, 0.0f, &knob, &knob, when, middle, now, 1, at != middle);
+            };
+            knob.mouseDown(event(middle, juce::ModifierKeys::leftButtonModifier | fine, now));
+            knob.mouseDrag(event(middle.translated(0.0f, -100.0f), juce::ModifierKeys::leftButtonModifier | fine, now));
+            knob.mouseUp(event(middle.translated(0.0f, -100.0f), juce::ModifierKeys::leftButtonModifier | fine, now));
+            if (std::abs(parameter.getValue() - 0.44f) > 1.1e-3f) fail("a fine drag is not a tenth");
+            for (int i = 1; i <= 100; ++i)
+                knob.mouseWheelMove(event(middle, fine, now + juce::RelativeTime::milliseconds(i)), {0.0f, 0.01f, false, false, false});
+            if (std::abs(parameter.getValue() - 0.455f) > 1.1e-3f) fail("small fine wheel moves are lost");
+            knob.showTextBox();
+            for (auto* child : knob.getChildren())
+                if (auto* number = dynamic_cast<juce::Label*>(child); number != nullptr && number->getCurrentTextEditor() != nullptr) {
+                    number->getCurrentTextEditor()->setText("150", false);
+                    number->hideEditor(false);
+                    if (!juce::exactlyEqual(parameter.getValue(), 1.0f) || number->getText() != "100") fail("150 is not shown as 100");
+                }
         }
         const bool blank = entry.id == km::engine::kInitPresetId;
         if (blank ? shown != 0 : shown < 4 || shown > 8) fail("not 4 to 8 knobs");
