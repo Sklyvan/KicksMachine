@@ -83,3 +83,21 @@ The distance used so far (D-703) called rolls different that Joan heard as the s
 | Wide rolls, `gabber_01` | 1.7 to 5.7 |
 
 **This is not proven.** It was picked after seeing the answers, from few pairs, and nobody said "different" about pairs of Uptempo 02 to 08 in so many words. The wide rolls are its first real test. It expects all zaag and uptempo rolls to sound different, and gabber 1, 2 and 3 to sound close (1 and 3: 2.3, 2 and 3: 1.7). If Joan hears it otherwise, the measure is wrong. No test uses it.
+
+## Can a roll be kept inside the accepted offset?
+Analysis only, 29 December 2026. 250 new seeds per start (from 2000000), live at 48 kHz on notes 24 to 47, knobs as rolled. "Inside" is the offset of the start preset as saved (`gabber_01`: the general limit), and a tail within 5 cents or what the start preset itself reads. Time is for one core of a cloud machine, 17.5 ms a note, stopping at the first note that fails.
+
+| Start | Inside | Draws until one fits | Time, about | Middle distance of pairs, all rolls | Of those inside |
+|---|---|---|---|---|---|
+| `zaag_02` | 2 of 250 | 125 | 4 s | 8.2 | only one pair |
+| `zaag_03` | 1 of 250 | 250, a guess from one hit | 7 s | 8.5 | no pair |
+| `uptempo_04` | 94 of 250 | 3 | 1 s | 8.0 | 7.5 |
+| `uptempo_09` | 147 of 250 | 2 | 1 s | 8.3 | 8.3 |
+| `gabber_01` | 116 of 250 | 2 | 1 s | 5.1 | 4.2 |
+
+- **Uptempo:** redrawing is enough and the variety stays.
+- **Gabber:** redrawing works, but the rhythms "two" and "pulse" never fit, and close pairs go from 9 to 17 percent.
+- **Zaag:** redrawing alone does not work. With a square wave instead of the saw in the crunch and that crunch 6 dB lower, 46 (`zaag_02`) and 50 (`zaag_03`) of 100 rolls fit, 37 and 49 of them inside the general limit; their distance stays at 7.3 and 8.1. Nobody has heard that, and the saw is what BRIEF names for zaag.
+- **What does not help:** the drive of the bus clipper, the flanger off, other start phases. Without the bus clipper most of the offset is gone, but so is its sound.
+
+These counts say nothing about turned knobs, other sample rates or other machines.
