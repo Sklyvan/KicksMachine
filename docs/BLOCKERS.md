@@ -677,5 +677,11 @@ Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps t
 - **So the case can turn red again** without a change to the code. That is a reading of the pool and not of the runner alone: the limit stays.
 - **macOS, red on main 6bc1acc (job 162153224545), not by its CPU limit:** 0.0241 percent at the fourth of five attempts. What failed is that one instance and twenty must be polled equally often, within 10 percent: 149 and 173 passes, 14 percent apart. The two are counted one after the other, in windows of about two seconds.
 - **More instances do not wake it more often:** an earlier macOS run read it the other way round, 171 with one and 160 with twenty. A thread that only sleeps, without a pool, wakes 72 to 75 times a second there instead of 100. So the 10 ms wait itself comes back late, by a varying amount.
-- **Not known:** what makes it late. Grouped timers or a busy runner are guesses. The case tries again when the sleeper woke at another rate than the twenty, but never looks whether the one did. To be measured: pool and sleeper side by side in the same window. If their rates move together, it is the machine. The 10 percent stay as they are until then.
-- **Next:** Amendment 6 of the contract, an idle poll that visits nobody. Until it is in, P4-CCH-008 stays open, and P4-CCH-010 with it.
+- **Not known:** what makes it late. Grouped timers or a busy runner are guesses. On Windows a sleeper beside the pool woke at the same rate as the pool, near 64 per s, in every pair (D-690). That is one wake per clock tick of 15.6 ms, so the neighbour may cause it as well as the machine.
+- **Windows too, red on 1dd3a84 (job 162226674850):** 132 passes against 149 at the first attempt, its CPU cost within the limit. Since D-690 the case tries again when two sleepers beside the pools show that the machine changed its pace.
+- **Next:** the new pool (D-691) visits nobody when idle. Close this entry when Windows is green with it, twenty real engines included, and a macOS run has read it. Until then P4-CCH-008 stays open, and P4-CCH-010 with it.
+
+## NOTE "pre-warm does not block prepareToPlay" can be red on a cloud VM (P4-CCH-010)
+- **Readings (29 December 2026, Linux VM, limit 5 ms per call of `prepare()`):** single calls just over the limit, 6.1 ms in one example. Red in 3 of 8 runs with the old pool and 3 of 8 with the new one (D-691) while other suites ran; in 7 of 12 and 5 of 12 with nothing else of this session running.
+- **Not the new pool,** then: the old one does it as often. The same case was green in the Windows run on 2ab22de.
+- **Not known:** whether the VM takes the thread off its core or `prepare()` itself is now and then slow. The limit stays.

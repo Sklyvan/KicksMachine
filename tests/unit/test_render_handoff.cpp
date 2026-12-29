@@ -247,6 +247,8 @@ public:
         inside.fetch_sub(1);
         return result;
     }
+    /// No pool serves this double: InstanceRenderThread polls it and raises nothing.
+    void useWorkFlag(std::atomic<bool>*) noexcept override {}
     RenderHandoff& handoff() noexcept override { return handoff_; }
     RenderCache& cache() noexcept override { return cache_; }
 

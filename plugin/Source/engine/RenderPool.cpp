@@ -4,6 +4,9 @@
 #include "engine/IdleWait.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cassert>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -57,14 +60,28 @@ struct RenderPool::Impl {
         const Worker* waitsFor = nullptr; ///< the worker that renders the job taken last
         bool asked = false;               ///< that render was begun for this client
         CachedRender* held = nullptr;     ///< finished, until the queue has room for it
+        std::atomic<bool>* flag; ///< raised by the audio side alone
+        /// To be visited. The pool's own mark: with a second writer the flag would order nobody's data.
+        bool due = true;
+        bool noJob = false; ///< the first round of this pass found none
 
         [[nodiscard]] bool idle() const noexcept { return held == nullptr && waitsFor == nullptr; }
     };
+
+    /// Flags side by side, so an idle pass reads one cache line for 64 clients. A block never moves.
+    struct FlagBlock {
+        std::array<std::atomic<bool>, 64> up{};
+        std::array<bool, 64> used{};
+    };
+    static_assert(std::atomic<bool>::is_always_lock_free);
 
     explicit Impl(Options o) : options(std::move(o)), table(std::make_shared<SampleTable>()) {}
 
     void run(Worker& me) noexcept;
     bool pass(Worker& me) noexcept;
+    [[nodiscard]] bool takeFlags() noexcept;
+    [[nodiscard]] std::atomic<bool>* newFlag();
+    void giveBack(const std::atomic<bool>* flag) noexcept;
     bool answered(Worker& me, Registration& r) noexcept;
     void deliver(Registration& to, SharedSamples* samples) noexcept;
     [[nodiscard]] SharedSamples* render(Worker& me) noexcept;
@@ -78,6 +95,8 @@ struct RenderPool::Impl {
     std::mutex mutex; ///< never taken on the audio thread, never held during a render
     std::condition_variable wake; ///< threads that neither render nor lead sleep here
     std::vector<Registration> clients;
+    std::vector<std::unique_ptr<FlagBlock>> flags; ///< as long as the pool, which outlives its clients
+    bool attention = false; ///< a client is due, or may be
     std::size_t next = 0;     ///< the client whose turn it is
     std::size_t nextWarm = 0; ///< the same for pre-warm
     bool leading = false; ///< a thread waits for the next poll
@@ -127,28 +146,74 @@ void RenderPool::Impl::run(Worker& me) noexcept {
     lock.unlock();
 }
 
-/// Looks after every client once, in turn, up to the first job that needs a render: that one is in me.job.
-/// Notes nobody has played yet come after all others.
+/// Marks the clients whose flag is up. False: nobody is due.
+bool RenderPool::Impl::takeFlags() noexcept {
+    bool up = false;
+    for (const auto& block : flags)
+        for (const auto& flag : block->up) up = up || flag.load(std::memory_order_relaxed);
+    if (!up && !attention) return false;
+    for (Registration& r : clients) {
+        // Down before the visit: what is left after this look raises it again.
+        if (r.flag->load(std::memory_order_relaxed) && r.flag->exchange(false, std::memory_order_acquire)) r.due = true;
+    }
+    return true;
+}
+
+std::atomic<bool>* RenderPool::Impl::newFlag() {
+    for (;;) {
+        for (const auto& block : flags) {
+            const auto free = std::find(block->used.begin(), block->used.end(), false);
+            if (free == block->used.end()) continue;
+            *free = true;
+            return &block->up[static_cast<std::size_t>(free - block->used.begin())];
+        }
+        flags.push_back(std::make_unique<FlagBlock>());
+    }
+}
+
+void RenderPool::Impl::giveBack(const std::atomic<bool>* flag) noexcept {
+    for (const auto& block : flags)
+        for (std::size_t i = 0; i < block->up.size(); ++i) {
+            if (&block->up[i] != flag) continue;
+            block->up[i].store(false, std::memory_order_relaxed);
+            block->used[i] = false;
+        }
+}
+
+/// Looks after every client that is due, in turn, up to the first job that needs a render: that one is in
+/// me.job. Notes nobody has played yet come after all others. A client is due until both rounds of one pass
+/// have found nothing: a pass that ends before the second must not lose its pre-warm (contract, Amendment 6).
 bool RenderPool::Impl::pass(Worker& me) noexcept {
     ++polls;
+    if (options.onPass) options.onPass();
+    if (!takeFlags()) return false;
+    attention = true;
     for (std::size_t left = clients.size(); left > 0; --left) {
         Registration& r = clients[next];
         next = (next + 1) % clients.size();
+        if (!r.due) continue;
         RenderHandoff& handoff = r.client->handoff();
         (void)handoff.freeRetired();
         if (r.held != nullptr) {
             pace.work();
             if (handoff.tryDeliver(r.held)) r.held = nullptr;
         }
-        if (r.idle() && r.client->takeJob(me.job) && !answered(me, r)) return true;
+        r.noJob = r.idle() && !r.client->takeJob(me.job);
+        if (r.idle() && !r.noJob && !answered(me, r)) return true;
     }
     for (std::size_t left = clients.size(); left > 0; --left) {
         Registration& r = clients[nextWarm];
         nextWarm = (nextWarm + 1) % clients.size();
-        if (!r.idle() || !r.client->takeWarmJob(me.job) || answered(me, r)) continue;
+        if (!r.due || !r.idle()) continue;
+        if (!r.client->takeWarmJob(me.job)) {
+            r.due = !r.noJob;
+            continue;
+        }
+        if (answered(me, r)) continue;
         ++warmed;
         return true;
     }
+    attention = std::any_of(clients.begin(), clients.end(), [](const Registration& r) { return r.due; });
     return false;
 }
 
@@ -211,7 +276,7 @@ void RenderPool::Impl::finish(Worker& me, SharedSamples* samples) noexcept {
     if (samples != nullptr) table->share(*samples);
     for (Registration& r : clients) {
         if (r.waitsFor != &me) continue;
-        r.waitsFor = nullptr;
+        r.waitsFor = nullptr; // still due: pass() clears nobody who waits
         if (samples != nullptr && !r.asked) ++shared;
         deliver(r, samples);
     }
@@ -253,6 +318,7 @@ RenderPool::RenderPool(Options options) : impl_(std::make_unique<Impl>(std::move
 RenderPool::~RenderPool() {
     {
         const std::lock_guard lock(impl_->mutex);
+        assert(impl_->clients.empty()); // else a client would raise a flag that is gone
         impl_->stopping = true;
     }
     impl_->wake.notify_all();
@@ -283,7 +349,11 @@ bool RenderPool::add(RenderClient& client) noexcept {
     for (const auto& r : p.clients)
         if (r.client == &client) return false;
     try {
-        p.clients.push_back({&client});
+        p.clients.reserve(p.clients.size() + 1);
+        std::atomic<bool>* const flag = p.newFlag();
+        p.clients.push_back({.client = &client, .flag = flag}); // no throw: there is room
+        client.useWorkFlag(flag);
+        p.attention = true;
     } catch (...) {
         return false;
     }
@@ -300,6 +370,8 @@ void RenderPool::remove(RenderClient& client) noexcept {
                                     [&client](const auto& c) { return c.client == &client; });
         if (r == p.clients.end()) return;
         held = r->held;
+        client.useWorkFlag(nullptr);
+        p.giveBack(r->flag);
         const auto index = static_cast<std::size_t>(r - p.clients.begin());
         p.clients.erase(r);
         for (std::size_t* turn : {&p.next, &p.nextWarm}) {

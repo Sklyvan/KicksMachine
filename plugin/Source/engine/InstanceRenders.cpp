@@ -22,6 +22,7 @@ void InstanceRenders::stop() noexcept {
     taken_.store(0, std::memory_order_relaxed);
     settled_.store(0, std::memory_order_relaxed);
     giveUpWarming();
+    leftWork_ = false;
     dropping_ = false;
     // A deactivated plugin keeps neither the renderer (23 MB at 192 kHz) nor its output.
     renderer_.reset();
@@ -31,9 +32,11 @@ void InstanceRenders::stop() noexcept {
 // ---- Audio thread ----
 
 void InstanceRenders::beginBlock() noexcept KM_REALTIME {
+    leftWork_ = leftWork_ || handoff_.retiredWaiting() > 0; // drain() hands them back
     const std::size_t arrivals = handoff_.drain(cache_);
     if (dropping()) dropStored();
     if (arrivals == 0) return;
+    leftWork_ = true; // room for the next render, and perhaps evicted ones
     // The render was popped, so its epoch can be read; the worker writes the next one only after taken_.
     if (arrivalEpoch_.load(std::memory_order_relaxed) != epoch_.load(std::memory_order_relaxed))
         handoff_.retireStored(cache_);
@@ -45,6 +48,7 @@ void InstanceRenders::dropAll() noexcept KM_REALTIME {
     giveUpWarming(); // but missed_ stays: a note may have started with the new state already (PresetLoader)
     postedHash_.reset(); // the same render may be asked for again
     dropping_ = true;
+    leftWork_ = true;
     dropStored();
 }
 
@@ -64,6 +68,7 @@ void InstanceRenders::warm() noexcept KM_REALTIME {
     request.epoch = epoch_.load(std::memory_order_relaxed);
     warmRequests_.publish();
     warmWanted_.store(warmPosted_, std::memory_order_release);
+    leftWork_ = true;
 }
 
 CachedRender* InstanceRenders::play(const RenderKey& key) noexcept KM_REALTIME {
@@ -90,6 +95,7 @@ void InstanceRenders::moveToSpent(CachedRender*& oversized) noexcept KM_REALTIME
         if (spent.load(std::memory_order_relaxed) != nullptr) continue;
         spent.store(oversized, std::memory_order_release);
         oversized = nullptr;
+        leftWork_ = true;
         return;
     }
 }
@@ -115,6 +121,7 @@ bool InstanceRenders::request(const RenderKey& key, const ParamValues& effective
     job.request = request;
     job.epoch = epoch_.load(std::memory_order_relaxed);
     jobs_.publish();
+    leftWork_ = true;
     return true;
 }
 

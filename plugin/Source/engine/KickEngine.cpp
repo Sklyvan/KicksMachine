@@ -84,7 +84,7 @@ void KickEngine::reset() noexcept KM_REALTIME {
     if (!gate_.enter()) return;
     silence();
     if (prepared_) verification_.reset(); // the players' stages are reset by their next note
-    gate_.leave();
+    leaveGate();
 }
 
 void KickEngine::silence() noexcept KM_REALTIME {
@@ -165,7 +165,7 @@ bool KickEngine::renderMissed() noexcept {
     if (!gate_.enter()) return false; // prepare(), release() or a reset() is at work: the note is gone
     const bool stored = prepared_ && renders_.renderMissed();
     if (stored) --cacheMisses_; // the note is started again and hits
-    gate_.leave();
+    leaveGate();
     return stored;
 }
 
@@ -568,7 +568,7 @@ void KickEngine::processBlock(AudioOut out, std::size_t numSamples, const float*
     }
     if (prepared_) playBlock(out, numSamples, hostValues, bpm, events, numEvents, moves);
     else silent(out, numSamples);
-    gate_.leave();
+    leaveGate();
 }
 
 void KickEngine::playBlock(AudioOut out, std::size_t numSamples, const float* hostValues, double bpm,
@@ -639,7 +639,7 @@ bool KickEngine::forgetRenders(const RecentNotes& recent) noexcept KM_REALTIME {
         recentVelocities_[i] = 127; // a state does not hold them
     }
     renders_.dropAll();
-    gate_.leave();
+    leaveGate();
     return true;
 }
 
@@ -647,7 +647,7 @@ bool KickEngine::prewarm(bool now) noexcept KM_REALTIME {
     KM_AUDIO_SCOPE;
     if (!gate_.enter()) return false;
     if (prepared_ && renders_.serving()) updateWarming(now);
-    gate_.leave();
+    leaveGate();
     return true;
 }
 

@@ -42,6 +42,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -433,8 +434,6 @@ public:
     if (!served.load())
       ++touchedWhileOut;
     ++polled;
-    if (onPoll)
-      onPoll();
     if (!pending_)
       return false;
     if (outstanding_)
@@ -478,23 +477,43 @@ public:
       ++touchedWhileOut;
     return cache_;
   }
+  void useWorkFlag(std::atomic<bool> *flag) noexcept override {
+    flag_.store(flag);
+  }
 
-  // The test's side.
+  // The test's side. It raises the flag for the reasons of Amendment 6 (F2) and
+  // no other: a stand-in that always raises would hide a lost wake.
+  void raise() noexcept {
+    if (auto *const flag = flag_.load())
+      flag->store(true, std::memory_order_release);
+  }
   void ask(const RenderJob &job) {
-    const std::lock_guard lock(mutex_);
-    next_ = job;
-    pending_ = true;
+    {
+      const std::lock_guard lock(mutex_);
+      next_ = job;
+      pending_ = true;
+    }
+    raise(); // after the data
   }
   void askWarm(const RenderJob &job) {
-    const std::lock_guard lock(mutex_);
-    warm_ = job;
+    {
+      const std::lock_guard lock(mutex_);
+      warm_ = job;
+    }
+    raise();
   }
   /// After stop(): the job taken gets no jobDone(), and none waits.
   void forget() {
     const std::lock_guard lock(mutex_);
     pending_ = outstanding_ = false;
   }
-  std::size_t drain() { return handoff_.drain(cache_); }
+  std::size_t drain() {
+    const bool handsBack = handoff_.retiredWaiting() > 0;
+    const std::size_t took = handoff_.drain(cache_);
+    if (took > 0 || handsBack)
+      raise();
+    return took;
+  }
   CachedRender *find(const RenderKey &key) { return cache_.find(key); }
   bool has(const RenderKey &key) {
     drain();
@@ -522,7 +541,6 @@ public:
       CachedRender::destroy(entry);
   }
 
-  std::function<void()> onPoll; ///< set before start()
   std::atomic<bool> served{false};
   std::atomic<std::uint64_t> polled{0}, taken{0}, made{0}, failed{0};
   std::atomic<std::uint64_t> strayDone{0}, takenWhileOutstanding{0},
@@ -533,6 +551,7 @@ private:
   RenderJob next_;
   std::optional<RenderJob> warm_;
   bool pending_ = false, outstanding_ = false;
+  std::atomic<std::atomic<bool> *> flag_{nullptr};
   RenderHandoff handoff_;
   RenderCache cache_;
 };
@@ -560,13 +579,15 @@ struct Member {
 std::shared_ptr<RenderPool>
 makePool(RenderControl *control, unsigned cores = 8,
          std::chrono::milliseconds keepRenderer = 30s,
-         std::function<void()> beforeThread = {}) {
+         std::function<void()> beforeThread = {},
+         std::function<void()> onPass = {}) {
   RenderPool::Options options;
   options.cores = cores;
   options.keepRenderer = keepRenderer;
   if (control != nullptr)
     options.render = control->function();
   options.beforeThread = std::move(beforeThread);
+  options.onPass = std::move(onPass);
   return std::make_shared<RenderPool>(std::move(options));
 }
 
@@ -574,7 +595,9 @@ makePool(RenderControl *control, unsigned cores = 8,
 // -----------------------------------------------------------------------
 
 /// Passes everything on to another executor and keeps the client, to look into
-/// its cache between blocks and to count the jobs the worker took.
+/// its cache between blocks, to count the jobs the worker took and every call
+/// it makes. The whole of the client's side, takeWarmJob and useWorkFlag too:
+/// else an engine behind it would not run as it does in the plugin.
 class Probe final : public RenderExecutor {
 public:
   explicit Probe(RenderExecutor &inner) noexcept : inner_(inner) {}
@@ -589,22 +612,58 @@ public:
   }
   [[nodiscard]] RenderCache &cache() { return forward_.real->cache(); }
   [[nodiscard]] int taken() const { return forward_.taken.load(); }
+  /// Calls of any kind from the pool, handoff() included.
+  [[nodiscard]] std::uint64_t calls() const { return forward_.calls.load(); }
+  /// Read at each job taken: takenAt() is its value at the last one. Set while
+  /// nothing is asked of the client.
+  void clock(const std::atomic<std::uint64_t> &passes) {
+    forward_.clock = &passes;
+  }
+  [[nodiscard]] std::uint64_t takenAt() const {
+    return forward_.takenAt.load();
+  }
   bool served = false;
 
 private:
   struct Forward final : RenderClient {
-    CachedRender *renderNext() noexcept override { return real->renderNext(); }
+    CachedRender *renderNext() noexcept override {
+      ++calls;
+      return real->renderNext();
+    }
     bool takeJob(RenderJob &job) noexcept override {
+      ++calls;
       const bool got = real->takeJob(job);
-      if (got)
+      if (got) {
+        if (clock != nullptr)
+          takenAt.store(clock->load());
         ++taken;
+      }
       return got;
     }
-    void jobDone(bool made) noexcept override { real->jobDone(made); }
-    RenderHandoff &handoff() noexcept override { return real->handoff(); }
-    RenderCache &cache() noexcept override { return real->cache(); }
+    bool takeWarmJob(RenderJob &job) noexcept override {
+      ++calls;
+      return real->takeWarmJob(job);
+    }
+    void jobDone(bool made) noexcept override {
+      ++calls;
+      real->jobDone(made);
+    }
+    void useWorkFlag(std::atomic<bool> *flag) noexcept override {
+      ++calls;
+      real->useWorkFlag(flag);
+    }
+    RenderHandoff &handoff() noexcept override {
+      ++calls;
+      return real->handoff();
+    }
+    RenderCache &cache() noexcept override {
+      ++calls;
+      return real->cache();
+    }
     RenderClient *real = nullptr;
+    const std::atomic<std::uint64_t> *clock = nullptr;
     std::atomic<int> taken{0};
+    std::atomic<std::uint64_t> calls{0}, takenAt{0};
   };
   Forward forward_;
   RenderExecutor &inner_;
@@ -797,48 +856,41 @@ struct IdleWindow {
 };
 
 struct IdlePool {
-  std::uint64_t calls = 0;  ///< takeJob calls of one client in the window
-  std::uint64_t fewest = 0; ///< the same for the client asked least often
-  std::uint64_t polls = 0;  ///< Stats::polls in the window
-  std::uint64_t otherCalls =
-      0; ///< takeJob calls from another thread than the first one seen
+  std::uint64_t polls = 0; ///< Stats::polls in the window
+  std::uint64_t otherPasses =
+      0; ///< passes begun on another thread than the first one seen
   double processShare = 0.0;
-  IdleWindow leader;
+  IdleWindow leader; ///< one sample per pass of that thread, at its start
 };
 
-/// `instances` idle clients on a pool of four threads for two seconds.
+/// `instances` idle clients on a pool of four threads for two seconds. An idle
+/// client is not asked, so the leader's time is read in the hook of the pass.
 IdlePool measureIdle(int instances) {
   IdlePool result;
-  // Cheap on purpose: what the callback costs is counted against the pool. Only
-  // the sampled client locks.
+  // Cheap on purpose: what the callback costs is counted against the pool.
   std::mutex mutex;
   std::atomic<std::thread::id> leader{};
   std::atomic<bool> counting{false};
-  std::atomic<std::uint64_t> otherCalls{0};
-  auto pool = makePool(nullptr, 16);
+  std::atomic<std::uint64_t> otherPasses{0};
+  auto pool = makePool(nullptr, 16, 30s, {}, [&] {
+    if (!counting.load(std::memory_order_acquire))
+      return;
+    const auto me = std::this_thread::get_id();
+    std::thread::id seen{};
+    if (!leader.compare_exchange_strong(seen, me) && seen != me) {
+      ++otherPasses;
+      return;
+    }
+    const std::lock_guard lock(mutex);
+    if (counting.load())
+      result.leader.sample();
+  });
   std::vector<std::unique_ptr<Member>> members;
   for (int i = 0; i < instances; ++i) {
     members.push_back(std::make_unique<Member>(pool));
-    const bool first = i == 0;
-    members.back()->client.onPoll = [&, first] {
-      if (!counting.load(std::memory_order_acquire))
-        return;
-      const auto me = std::this_thread::get_id();
-      std::thread::id seen{};
-      if (!leader.compare_exchange_strong(seen, me) && seen != me) {
-        ++otherCalls;
-      } else if (first) {
-        const std::lock_guard lock(mutex);
-        if (counting.load())
-          result.leader.sample();
-      }
-    };
     REQUIRE(members.back()->start());
   }
   std::this_thread::sleep_for(200ms);
-  std::vector<std::uint64_t> before;
-  for (const auto &m : members)
-    before.push_back(m->client.polled.load());
   const std::uint64_t polls = pool->stats().polls;
   const double cpu = processCpuMs();
   const auto begin = Clock::now();
@@ -849,13 +901,8 @@ IdlePool measureIdle(int instances) {
     const std::lock_guard lock(mutex); // no sample is written after this
     counting = false;
   }
-  result.otherCalls = otherCalls.load();
+  result.otherPasses = otherPasses.load();
   result.polls = pool->stats().polls - polls;
-  result.calls = members.front()->client.polled.load() - before.front();
-  result.fewest = result.calls;
-  for (std::size_t i = 0; i < members.size(); ++i)
-    result.fewest =
-        std::min(result.fewest, members[i]->client.polled.load() - before[i]);
   // Without clients nobody polls.
   for (auto &m : members)
     stopOn(m->executor, m->client);
@@ -884,19 +931,43 @@ IdleWindow measureControl() {
   return window;
 }
 
-/// The added cost per wake with the sleeper beside the pool, in the same two
-/// seconds: what the machine does meanwhile reaches both. Reported only.
+/// The pool with a sleeper beside it, in the same two seconds: what the machine
+/// does meanwhile reaches both.
 struct IdleBeside {
-  double addedUs = 0.0, addedPercent = 0.0;
+  IdlePool pool;
+  IdleWindow sleeper;
+  [[nodiscard]] double addedUs() const {
+    return pool.leader.wakeUs() - sleeper.wakeUs();
+  }
+  [[nodiscard]] double addedPercent() const {
+    return (pool.leader.share() - sleeper.share()) * 100.0;
+  }
 };
 IdleBeside measureBeside(int instances) {
-  IdleWindow control;
-  std::thread sleeper([&control] { control = measureControl(); });
-  const IdlePool pool = measureIdle(instances);
-  sleeper.join();
-  return {pool.leader.wakeUs() - control.wakeUs(),
-          (pool.leader.share() - control.share()) * 100.0};
+  IdleBeside result;
+  auto sleeper = std::async(std::launch::async, measureControl);
+  result.pool = measureIdle(instances);
+  result.sleeper = sleeper.get();
+  return result;
 }
+
+/// Wakes per ms of one attempt of row 12: twenty and a sleeper, each alone, and
+/// the sleepers beside the two pools whose counts are compared.
+struct IdleRates {
+  double twenty, alone, besideOne, besideTwenty;
+  /// As in P4-CCH-007: a sleeper that woke at another rate says nothing. The
+  /// same goes for two windows in which the machine itself woke at different
+  /// rates. A pool that differs from its sleeper is no excuse: the counts judge
+  /// it.
+  [[nodiscard]] bool comparable() const {
+    return same(twenty, alone) && same(besideOne, besideTwenty);
+  }
+
+private:
+  static bool same(double a, double b) {
+    return a > 0.0 && b > 0.0 && std::abs(a - b) <= 0.1 * std::max(a, b);
+  }
+};
 
 } // namespace
 
@@ -1280,8 +1351,13 @@ TEST_CASE("one instance has one render at a time, also with threads to spare",
   a.client.ask(fakeJob(41));
   REQUIRE(waitUntil([&] { return control.began(fakeJob(41).key); }));
   a.client.ask(fakeJob(42)); // three threads could take it
-  const auto polled = b.client.polled.load();
-  REQUIRE(waitUntil([&] { return b.client.polled.load() >= polled + 5; }));
+  // An idle client is asked when its flag is up: b's is raised five times, with
+  // no job behind it.
+  for (int k = 0; k < 5; ++k) {
+    const auto polled = b.client.polled.load();
+    b.client.raise();
+    REQUIRE(waitUntil([&] { return b.client.polled.load() > polled; }));
+  }
   CHECK(a.client.taken.load() == 1u);
   CHECK(control.running() == 1);
   CHECK_FALSE(control.began(fakeJob(42).key));
@@ -1691,24 +1767,37 @@ TEST_CASE("a render that fails may be asked for again: no memory at each step "
     SKIP("allocation failures cannot be injected under the sanitizers");
   RenderControl control;
   std::atomic<int> skip{-1};
+  // The failure armed after the render: whether its thread has yet to start its
+  // next pass, and how many of the armed failures happened.
+  std::atomic<bool> pending{false};
+  std::atomic<int> injected{0};
+  static thread_local bool armed = false;
   control.inRender = [](const RenderJob &) { km::test::failAllocation(0); };
   control.atEnd = [&] { // on the pool thread: the allocation after `skip` more
                         // ones fails, once
     const int n = skip.exchange(-1);
     km::test::failAllocation(n >= 0 ? 1u : 0u, n >= 0 ? n : 0);
+    armed = n >= 0;
   };
-  auto pool = makePool(&control, 8);
+  // An armed failure that did not fire ends when its thread next starts a pass,
+  // or renders: row 6 is about the steps from a render to its delivery, not
+  // about memory that is missing later. Not when a client is asked: with work
+  // flags another thread may be the one that asks.
+  const auto disarm = [&] {
+    if (armed) {
+      armed = false;
+      if (km::test::allocationFailed())
+        ++injected;
+      pending = false;
+    }
+    km::test::failAllocation(0);
+  };
+  auto pool = makePool(&control, 8, 30s, {}, disarm);
   Member a(pool), b(pool);
   const Opener opener{control};
-  // An armed failure that did not fire ends when its thread next asks a client
-  // for a job, or renders: row 6 is about the steps from a render to its
-  // delivery, not about memory that is missing later.
-  const auto disarm = [] { km::test::failAllocation(0); };
-  a.client.onPoll = disarm;
-  b.client.onPoll = disarm;
   REQUIRE(a.start());
   REQUIRE(b.start());
-  int roundsWithFailure = 0;
+  int roundsWithFailure = 0, steps = 0;
   for (int n = 0; n < 16; ++n) {
     CAPTURE(n);
     const RenderJob job = fakeJob(700 + static_cast<std::uint64_t>(n));
@@ -1716,6 +1805,8 @@ TEST_CASE("a render that fails may be asked for again: no memory at each step "
     const std::uint64_t doneB = b.client.made.load() + b.client.failed.load();
     const std::uint64_t failedBefore =
         a.client.failed.load() + b.client.failed.load();
+    const int injectedBefore = injected.load();
+    pending = true;
     skip = n;
     control.hold();
     a.client.ask(job);
@@ -1750,8 +1841,19 @@ TEST_CASE("a render that fails may be asked for again: no memory at each step "
     a.client.emptyCache();
     b.client.emptyCache();
     CHECK(waitUntil([&] { return pool->stats().blocks == 0u; }, 5s));
+    // The n-th allocation after the render has failed, or there is no n-th one,
+    // and then none after it either.
+    REQUIRE(waitUntil([&] { return !pending.load(); }));
+    if (injected.load() > injectedBefore) {
+      CHECK(steps == n); // no step left out
+      ++steps;
+    }
   }
   CHECK(roundsWithFailure >= 2); // the block of samples and an entry at least
+  CAPTURE(steps);
+  CHECK(injected.load() == steps);
+  CHECK(steps >= 3); // the block of samples and an entry for each of the two
+  CHECK(steps < 16); // the rounds reach past the last step
 }
 
 // ---- row 7: lifetime
@@ -2270,6 +2372,31 @@ TEST_CASE("what an idle poll may cost, with and without a reference machine",
   }
 }
 
+TEST_CASE("which attempts of the idle case compare one instance with twenty",
+          "[p4-cch-008]") {
+  // Wakes per s: twenty, a sleeper alone, the sleepers beside one and twenty.
+  CHECK(IdleRates{74, 74, 74, 75}.comparable());
+  CHECK(IdleRates{99, 90, 99, 90}.comparable()); // just under 10 percent
+  // The machine woke late in one of the two windows. Windows on 1dd3a84 counted
+  // 132 passes against 149, macOS on 6bc1acc 149 against 173. The sleepers'
+  // rates are assumed to be those of the pools: neither run had a sleeper there.
+  CHECK_FALSE(IdleRates{74.4, 74.1, 66, 74.4}.comparable());
+  CHECK_FALSE(IdleRates{82, 75.4, 71, 82}.comparable());
+  CHECK_FALSE(IdleRates{75, 75, 75, 60}.comparable());
+  // As before: the twenty or the sleeper alone woke at another rate.
+  CHECK_FALSE(IdleRates{90, 75, 75, 75}.comparable());
+  CHECK_FALSE(IdleRates{75, 90, 75, 75}.comparable());
+  // Nobody woke, or no reading.
+  CHECK_FALSE(IdleRates{0, 0, 0, 0}.comparable());
+  CHECK_FALSE(IdleRates{75, 75, 75, 0}.comparable());
+  CHECK_FALSE(IdleRates{75, 75, std::nan(""), 75}.comparable());
+}
+
+// The CPU time is read at the start of a pass, so a window spans whole wakes,
+// from the start of one pass to the start of a later one: the work of every
+// pass between them is inside. An idle client is not asked any more (Amendment
+// 6): what a pass does with each client is judged by count in T3 and T3b
+// (test_render_pool_idle.cpp).
 TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread
   constexpr int kAttempts = 5;
@@ -2278,11 +2405,14 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   double judged = 1.0; // of its limit, the best attempt
   IdleCost cost;
   int attempts = 0, compared = 0;
-  IdlePool one, twenty;
+  IdleBeside single, all; // for the counts
+  const IdlePool &one = single.pool, &many = all.pool;
+  IdlePool twenty; // for the cost: nobody beside it
   IdleWindow control;
   while (attempts < kAttempts && !(judged < 1.0)) {
     ++attempts;
-    one = measureIdle(1);
+    single = measureBeside(1);
+    all = measureBeside(20);
     twenty = measureIdle(20);
     control = measureControl();
     const double scale =
@@ -2290,24 +2420,35 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             ? std::min(1.0, twenty.leader.rate() / control.rate())
             : 1.0;
     cost = idleCost(twenty.leader.share(), control.share() * scale, reportOnly);
-    // As in P4-CCH-007: a sleeper that woke at another rate says nothing.
-    const bool comparable =
-        std::abs(twenty.leader.rate() - control.rate()) <=
-        0.1 * std::max(twenty.leader.rate(), control.rate());
+    const IdleRates rates{twenty.leader.rate(), control.rate(),
+                          single.sleeper.rate(), all.sleeper.rate()};
+    const bool comparable = rates.comparable();
+    const auto print = [&](const char *name, double rate) {
+      std::cout << "KM_READING pool_idle_attempt_" << name << "_" << attempts
+                << " " << rate * 1000.0 << " per s none" << std::endl;
+    };
+    print("one", one.leader.rate());
+    print("beside_one", rates.besideOne);
+    print("twenty", many.leader.rate());
+    print("beside_twenty", rates.besideTwenty);
+    print("twenty_alone", rates.twenty);
+    print("sleeper_alone", rates.alone);
     compared += comparable ? 1 : 0;
     if (comparable && cost.used() < judged)
       judged = cost.used();
     if (!plainBuild())
       break;
   }
-  std::cout << "KM_READING pool_idle_calls_1 " << one.calls << " calls min 40"
-            << "\nKM_READING pool_idle_calls_20 " << twenty.calls
-            << " calls min 40" << "\nKM_READING pool_idle_leader_1 "
-            << one.leader.share() * 100.0 << " percent none"
-            << "\nKM_READING pool_idle_leader " << twenty.leader.share() * 100.0
-            << " percent " << (reportOnly ? "reported, on the reference machine max " : "max ")
-            << kIdleShare * 100.0 << "\nKM_READING pool_idle_added " << cost.added * 100.0
-            << " percent max " << cost.addedLimit * 100.0
+  // calls_1 and calls_20: passes of the leader, counted at their start.
+  std::cout << "KM_READING pool_idle_calls_1 " << one.leader.calls
+            << " calls min 40" << "\nKM_READING pool_idle_calls_20 "
+            << many.leader.calls << " calls min 40"
+            << "\nKM_READING pool_idle_leader_1 " << one.leader.share() * 100.0
+            << " percent none" << "\nKM_READING pool_idle_leader "
+            << twenty.leader.share() * 100.0 << " percent "
+            << (reportOnly ? "reported, on the reference machine max " : "max ")
+            << kIdleShare * 100.0 << "\nKM_READING pool_idle_added "
+            << cost.added * 100.0 << " percent max " << cost.addedLimit * 100.0
             << "\nKM_READING pool_idle_sleeper " << control.share() * 100.0
             << " percent none" << "\nKM_READING pool_idle_wake_1 "
             << one.leader.wakeUs() << " us none"
@@ -2315,43 +2456,233 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             << " us none" << "\nKM_READING pool_idle_sleeper_wake "
             << control.wakeUs() << " us none" << "\nKM_READING pool_idle_rate "
             << twenty.leader.rate() * 1000.0 << " per s max "
-            << kMostPollsPerMs * 1000.0 << "\nKM_READING pool_idle_sleeper_rate "
-            << control.rate() * 1000.0 << " per s none"
-            << "\nKM_READING pool_idle_compared " << compared
+            << kMostPollsPerMs * 1000.0
+            << "\nKM_READING pool_idle_sleeper_rate " << control.rate() * 1000.0
+            << " per s none" << "\nKM_READING pool_idle_compared " << compared
             << " attempts min 1" << "\nKM_READING pool_idle_process "
             << twenty.processShare * 100.0 << " percent none"
             << "\nKM_READING pool_idle_attempts " << attempts
             << " attempts max " << kAttempts << std::endl;
   if (plainBuild()) { // not judged: whether this scatters less is to be seen in CI
     for (int i = 1; i <= 3; ++i) {
-      const IdleBeside single = measureBeside(1), all = measureBeside(20);
-      std::cout << "KM_READING pool_idle_beside_1_" << i << " " << single.addedUs
-                << " us none" << "\nKM_READING pool_idle_beside_20_" << i << " "
-                << all.addedUs << " us none"
-                << "\nKM_READING pool_idle_beside_percent_" << i << " "
-                << all.addedPercent << " percent none" << std::endl;
+      const IdleBeside a = measureBeside(1), b = measureBeside(20);
+      std::cout << "KM_READING pool_idle_pass_1_" << i << " " << a.addedUs()
+                << " us none" << "\nKM_READING pool_idle_pass_20_" << i << " "
+                << b.addedUs() << " us none"
+                << "\nKM_READING pool_idle_pass_percent_" << i << " "
+                << b.addedPercent() << " percent none" << std::endl;
     }
   }
-  REQUIRE(one.calls >= 40u);
-  REQUIRE(twenty.calls >= 40u);
   const auto alike = [](std::uint64_t a, std::uint64_t b) {
     const auto x = static_cast<double>(a), y = static_cast<double>(b);
     return std::abs(x - y) <= 0.1 * std::max(x, y);
   };
-  CHECK(alike(one.calls, twenty.calls));
-  CHECK(alike(one.polls, twenty.polls));
-  CHECK(alike(twenty.polls, twenty.calls)); // one pass asks every client once
-  CHECK(alike(twenty.fewest, twenty.calls));
-  CHECK(one.otherCalls == 0u); // one thread polls, the other three sleep
-  CHECK(twenty.otherCalls == 0u);
-  CHECK(one.leader.rate() <= kMostPollsPerMs);
-  CHECK(twenty.leader.rate() <= kMostPollsPerMs);
+  for (const IdlePool *pool :
+       std::initializer_list<const IdlePool *>{&one, &many, &twenty}) {
+    REQUIRE(pool->leader.calls >= 40u);
+    CHECK(alike(pool->polls, pool->leader.calls));
+    CHECK(pool->otherPasses == 0u); // one thread polls, the other three sleep
+    CHECK(pool->leader.rate() <= kMostPollsPerMs);
+  }
+  CHECK(alike(one.leader.calls, many.leader.calls));
+  CHECK(alike(one.polls, many.polls));
   if (plainBuild()) {
     CHECK(compared >= 1);
     CHECK(judged < 1.0);
     CHECK(twenty.processShare - twenty.leader.share() <
           0.01); // nobody else spins
   }
+}
+
+// T5 of Amendment 6: row 12 with engines. The stand-ins of the case above cost
+// less than an engine does; this is the case that counts.
+namespace {
+
+/// The host's audio thread: a silent block for every engine each 10 ms, then
+/// the pre-warm step that the preset loader takes after a block.
+class SilentHost {
+public:
+  explicit SilentHost(std::vector<std::unique_ptr<Instance>> &instances)
+      : instances_(instances), stored_(instances.size()),
+        thread_([this] { run(); }) {}
+  ~SilentHost() { stop(); }
+  /// From here on the caller is the audio thread.
+  void stop() {
+    run_ = false;
+    if (thread_.joinable())
+      thread_.join();
+  }
+  SilentHost(const SilentHost &) = delete;
+  SilentHost &operator=(const SilentHost &) = delete;
+  [[nodiscard]] std::size_t fewestStored() const {
+    std::size_t fewest = stored_.empty() ? 0 : stored_.front().load();
+    for (const auto &n : stored_)
+      fewest = std::min(fewest, n.load());
+    return fewest;
+  }
+  /// What this thread has spent, as of its last round.
+  [[nodiscard]] double cpuMs() const { return cpu_.load(); }
+  [[nodiscard]] std::uint64_t rounds() const { return rounds_.load(); }
+
+private:
+  void run() {
+    (void)km::bench::threadCpuMs();
+    while (run_.load()) {
+      for (std::size_t i = 0; i < instances_.size(); ++i) {
+        EngineHost &h = instances_[i]->host;
+        h.block(64);
+        {
+          const km::test::AudioThreadScope audio;
+          (void)h.engine->prewarm(false);
+        }
+        stored_[i].store(instances_[i]->probe.cache().size());
+      }
+      cpu_.store(km::bench::threadCpuMs());
+      ++rounds_;
+      std::this_thread::sleep_for(10ms);
+    }
+  }
+
+  std::vector<std::unique_ptr<Instance>> &instances_;
+  std::vector<std::atomic<std::size_t>> stored_;
+  std::atomic<double> cpu_{0.0};
+  std::atomic<std::uint64_t> rounds_{0};
+  std::atomic<bool> run_{true};
+  std::thread thread_;
+};
+
+} // namespace
+
+TEST_CASE("twenty idle engines cost one poll", "[p4-cch-008][perf]") {
+  (void)km::bench::threadCpuMs();
+  constexpr int kEngines = 20, kAttempts = 5;
+  const bool reportOnly =
+      km::bench::reportOnly(km::test::envValue("KM_BENCH_REPORT_ONLY").c_str());
+
+  std::mutex mutex;
+  std::atomic<bool> counting{false};
+  std::atomic<std::thread::id> leader{};
+  std::atomic<std::uint64_t> passes{0}, otherPasses{0};
+  IdleWindow window;
+  auto pool = makePool(nullptr, 16, 30s, {}, [&] {
+    ++passes;
+    if (!counting.load(std::memory_order_acquire))
+      return;
+    const auto me = std::this_thread::get_id();
+    std::thread::id seen{};
+    if (!leader.compare_exchange_strong(seen, me) && seen != me) {
+      ++otherPasses;
+      return;
+    }
+    const std::lock_guard lock(mutex);
+    if (counting.load())
+      window.sample();
+  });
+  std::vector<std::unique_ptr<Instance>> engines;
+  for (int i = 0; i < kEngines; ++i) {
+    engines.push_back(std::make_unique<Instance>(pool));
+    REQUIRE(engines.back()->probe.served);
+    engines.back()->probe.clock(passes);
+    engines.back()->host.setInternal("voice.length", 0.25f);
+  }
+  REQUIRE(pool->threads() == 4);
+  const auto calls = [&] {
+    std::uint64_t sum = 0;
+    for (const auto &i : engines)
+      sum += i->probe.calls();
+    return sum;
+  };
+  SilentHost host(engines);
+  // The pre-warm of every engine is done.
+  REQUIRE(waitUntil([&] { return host.fewestStored() >= 12u; }));
+  // Past the punctual waits: 120 of them, about 1.3 s.
+  const std::uint64_t done = passes.load();
+  REQUIRE(waitUntil([&] { return passes.load() >= done + 160u; }));
+
+  double judged = 1.0;
+  IdleCost cost;
+  int attempts = 0, compared = 0;
+  std::uint64_t asked = 0, fewestPasses = 0, blocks = 0;
+  double processShare = 0.0, hostShare = 0.0;
+  IdleWindow leading, control;
+  while (attempts < kAttempts && !(judged < 1.0)) {
+    ++attempts;
+    {
+      const std::lock_guard lock(mutex);
+      window = IdleWindow{};
+      leader = std::thread::id{};
+    }
+    const std::uint64_t before = calls(), roundsBefore = host.rounds();
+    const double hostCpu = host.cpuMs(), cpu = processCpuMs();
+    const auto begin = Clock::now();
+    counting = true;
+    std::this_thread::sleep_for(2000ms);
+    const double elapsed = millisecondsSince(begin);
+    processShare = (processCpuMs() - cpu) / elapsed;
+    hostShare = (host.cpuMs() - hostCpu) / elapsed;
+    {
+      const std::lock_guard lock(mutex);
+      counting = false;
+      leading = window;
+    }
+    asked += calls() - before;
+    blocks = host.rounds() - roundsBefore;
+    fewestPasses =
+        attempts == 1 ? leading.calls : std::min(fewestPasses, leading.calls);
+    control = measureControl();
+    const double scale = control.rate() > 0.0
+                             ? std::min(1.0, leading.rate() / control.rate())
+                             : 1.0;
+    cost = idleCost(leading.share(), control.share() * scale, reportOnly);
+    const bool comparable = std::abs(leading.rate() - control.rate()) <=
+                            0.1 * std::max(leading.rate(), control.rate());
+    compared += comparable ? 1 : 0;
+    if (comparable && cost.used() < judged)
+      judged = cost.used();
+    if (!plainBuild())
+      break;
+  }
+  std::cout << "KM_READING pool_idle_engines_calls " << asked << " calls max 0"
+            << "\nKM_READING pool_idle_engines_passes " << fewestPasses
+            << " passes min 40" << "\nKM_READING pool_idle_engines_leader "
+            << leading.share() * 100.0 << " percent "
+            << (reportOnly ? "reported, on the reference machine max " : "max ")
+            << kIdleShare * 100.0 << "\nKM_READING pool_idle_engines_added "
+            << cost.added * 100.0 << " percent max " << cost.addedLimit * 100.0
+            << "\nKM_READING pool_idle_engines_sleeper "
+            << control.share() * 100.0 << " percent none"
+            << "\nKM_READING pool_idle_engines_wake " << leading.wakeUs()
+            << " us none" << "\nKM_READING pool_idle_engines_rate "
+            << leading.rate() * 1000.0 << " per s max "
+            << kMostPollsPerMs * 1000.0
+            << "\nKM_READING pool_idle_engines_compared " << compared
+            << " attempts min 1" << "\nKM_READING pool_idle_engines_process "
+            << processShare * 100.0 << " percent none"
+            << "\nKM_READING pool_idle_engines_host " << hostShare * 100.0
+            << " percent none" << "\nKM_READING pool_idle_engines_attempts "
+            << attempts << " attempts max " << kAttempts << std::endl;
+  CHECK(asked == 0u);   // no call of any kind in the windows
+  CHECK(blocks >= 40u); // the blocks went on
+  CHECK(fewestPasses >= 40u);
+  CHECK(otherPasses.load() == 0u); // one thread polls
+  CHECK(leading.rate() <= kMostPollsPerMs);
+  if (plainBuild()) {
+    CHECK(compared >= 1);
+    CHECK(judged < 1.0);
+    CHECK(processShare - leading.share() - hostShare <
+          0.01); // nobody else spins
+  }
+  // One note played after the windows, one that no pre-warm made, is taken in
+  // the next pass.
+  host.stop();
+  Instance &first = *engines.front();
+  const std::uint64_t posted = first.host.engine->jobsPosted();
+  const int taken = first.probe.taken();
+  first.host.block(64, {noteAt(0, 40)});
+  const std::uint64_t stored = passes.load();
+  REQUIRE(first.host.engine->jobsPosted() == posted + 1);
+  REQUIRE(waitUntil([&] { return first.probe.taken() == taken + 1; }, 5s));
+  CHECK(first.probe.takenAt() <= stored + 1);
 }
 
 // ---- row 13: the audio thread

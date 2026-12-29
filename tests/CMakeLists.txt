@@ -402,6 +402,7 @@ add_library(km_pool_module MODULE pool_module/PoolModule.cpp)
 target_link_libraries(km_pool_module PRIVATE km::engine km::dsp km::options)
 add_executable(km_render_pool_tests
     unit/test_render_pool.cpp
+    unit/test_render_pool_idle.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 add_dependencies(km_render_pool_tests km_pool_module)
@@ -681,7 +682,9 @@ set(_km_serial_cases
     "the pool ends with its last instance and starts again"
     "the built plugin can be unloaded"
     "an idle thread keeps no renderer"
-    "a render that nobody takes blocks nobody")
+    "a render that nobody takes blocks nobody"
+    "idle poll T2: no wake is lost in 100,000 rounds"
+    "idle poll T3b: twenty flags before one pass: each client is asked once, and not in the next")
 set(_km_test_properties "set_tests_properties([==[${_km_slow_case}]==] PROPERTIES TIMEOUT 1200)\n")
 foreach(_km_case IN LISTS _km_serial_cases)
     string(APPEND _km_test_properties "set_tests_properties([==[${_km_case}]==] PROPERTIES RUN_SERIAL TRUE)\n")

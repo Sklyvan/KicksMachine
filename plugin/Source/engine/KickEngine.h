@@ -298,6 +298,12 @@ private:
     InstanceRenders renders_;
     RenderKeyMemo keyMemo_;
     std::uint64_t curvesHash_ = 0; ///< of the current snapshot's drawn curves
+    /// The end of every section between gate_.enter() and here. The worker hears first: once the gate is open,
+    /// prepare() may take its flag back.
+    void leaveGate() noexcept KM_REALTIME {
+        renders_.tellWorker();
+        gate_.leave();
+    }
     CallbackGate gate_;            ///< processBlock(), reset(), and prepare() with release(): one at a time
     std::atomic<bool> resetDue_{false}; ///< a reset() that met a block: the next block starts with it
 
