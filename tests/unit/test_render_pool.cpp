@@ -42,6 +42,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -899,21 +900,43 @@ IdleWindow measureControl() {
   return window;
 }
 
-/// The added cost per wake with the sleeper beside the pool, in the same two
-/// seconds: what the machine does meanwhile reaches both. Reported only.
+/// The pool with a sleeper beside it, in the same two seconds: what the machine
+/// does meanwhile reaches both.
 struct IdleBeside {
-  double addedUs = 0.0, addedPercent = 0.0;
-  double poolRate = 0.0, sleeperRate = 0.0; ///< wakes per s
+  IdlePool pool;
+  IdleWindow sleeper;
+  [[nodiscard]] double addedUs() const {
+    return pool.leader.wakeUs() - sleeper.wakeUs();
+  }
+  [[nodiscard]] double addedPercent() const {
+    return (pool.leader.share() - sleeper.share()) * 100.0;
+  }
 };
 IdleBeside measureBeside(int instances, ReadAt readAt = ReadAt::Client) {
-  IdleWindow control;
-  std::thread sleeper([&control] { control = measureControl(); });
-  const IdlePool pool = measureIdle(instances, readAt);
-  sleeper.join();
-  return {pool.leader.wakeUs() - control.wakeUs(),
-          (pool.leader.share() - control.share()) * 100.0,
-          pool.leader.rate() * 1000.0, control.rate() * 1000.0};
+  IdleBeside result;
+  auto sleeper = std::async(std::launch::async, measureControl);
+  result.pool = measureIdle(instances, readAt);
+  result.sleeper = sleeper.get();
+  return result;
 }
+
+/// Wakes per ms of one attempt of row 12: twenty and a sleeper, each alone, and
+/// the sleepers beside the two pools whose counts are compared.
+struct IdleRates {
+  double twenty, alone, besideOne, besideTwenty;
+  /// As in P4-CCH-007: a sleeper that woke at another rate says nothing. The
+  /// same goes for two windows in which the machine itself woke at different
+  /// rates. A pool that differs from its sleeper is no excuse: the counts judge
+  /// it.
+  [[nodiscard]] bool comparable() const {
+    return same(twenty, alone) && same(besideOne, besideTwenty);
+  }
+
+private:
+  static bool same(double a, double b) {
+    return a > 0.0 && b > 0.0 && std::abs(a - b) <= 0.1 * std::max(a, b);
+  }
+};
 
 } // namespace
 
@@ -2287,15 +2310,24 @@ TEST_CASE("what an idle poll may cost, with and without a reference machine",
   }
 }
 
-/// The pool and a sleeper in the same window: when their rates move together,
-/// it is the machine that wakes late and not the pool. Reported only.
-static void printRates(const char *readAt, int instances, int i,
-                       const IdleBeside &beside) {
-  std::cout << "KM_READING pool_idle_" << readAt << "_rate_" << instances << "_"
-            << i << " " << beside.poolRate << " per s none"
-            << "\nKM_READING pool_idle_" << readAt << "_sleeper_rate_"
-            << instances << "_" << i << " " << beside.sleeperRate
-            << " per s none" << std::endl;
+TEST_CASE("which attempts of the idle case compare one instance with twenty",
+          "[p4-cch-008]") {
+  // Wakes per s: twenty, a sleeper alone, the sleepers beside one and twenty.
+  CHECK(IdleRates{74, 74, 74, 75}.comparable());
+  CHECK(IdleRates{99, 90, 99, 90}.comparable()); // just under 10 percent
+  // The machine woke late in one of the two windows. Windows on 1dd3a84 counted
+  // 132 passes against 149, macOS on 6bc1acc 149 against 173. The sleepers'
+  // rates are assumed to be those of the pools: neither run had a sleeper there.
+  CHECK_FALSE(IdleRates{74.4, 74.1, 66, 74.4}.comparable());
+  CHECK_FALSE(IdleRates{82, 75.4, 71, 82}.comparable());
+  CHECK_FALSE(IdleRates{75, 75, 75, 60}.comparable());
+  // As before: the twenty or the sleeper alone woke at another rate.
+  CHECK_FALSE(IdleRates{90, 75, 75, 75}.comparable());
+  CHECK_FALSE(IdleRates{75, 90, 75, 75}.comparable());
+  // Nobody woke, or no reading.
+  CHECK_FALSE(IdleRates{0, 0, 0, 0}.comparable());
+  CHECK_FALSE(IdleRates{75, 75, 75, 0}.comparable());
+  CHECK_FALSE(IdleRates{75, 75, std::nan(""), 75}.comparable());
 }
 
 TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
@@ -2306,28 +2338,34 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   double judged = 1.0; // of its limit, the best attempt
   IdleCost cost;
   int attempts = 0, compared = 0;
-  IdlePool one, twenty;
+  IdleBeside single, all; // for the counts
+  const IdlePool &one = single.pool, &many = all.pool;
+  IdlePool twenty; // for the cost: nobody beside it
   IdleWindow control;
   while (attempts < kAttempts && !(judged < 1.0)) {
     ++attempts;
-    one = measureIdle(1);
+    single = measureBeside(1);
+    all = measureBeside(20);
     twenty = measureIdle(20);
     control = measureControl();
-    std::cout << "KM_READING pool_idle_attempt_rate_1_" << attempts << " "
-              << one.leader.rate() * 1000.0 << " per s none"
-              << "\nKM_READING pool_idle_attempt_rate_20_" << attempts << " "
-              << twenty.leader.rate() * 1000.0 << " per s none"
-              << "\nKM_READING pool_idle_attempt_rate_sleeper_" << attempts
-              << " " << control.rate() * 1000.0 << " per s none" << std::endl;
     const double scale =
         control.rate() > 0.0
             ? std::min(1.0, twenty.leader.rate() / control.rate())
             : 1.0;
     cost = idleCost(twenty.leader.share(), control.share() * scale, reportOnly);
-    // As in P4-CCH-007: a sleeper that woke at another rate says nothing.
-    const bool comparable =
-        std::abs(twenty.leader.rate() - control.rate()) <=
-        0.1 * std::max(twenty.leader.rate(), control.rate());
+    const IdleRates rates{twenty.leader.rate(), control.rate(),
+                          single.sleeper.rate(), all.sleeper.rate()};
+    const bool comparable = rates.comparable();
+    const auto print = [&](const char *name, double rate) {
+      std::cout << "KM_READING pool_idle_attempt_" << name << "_" << attempts
+                << " " << rate * 1000.0 << " per s none" << std::endl;
+    };
+    print("one", one.leader.rate());
+    print("beside_one", rates.besideOne);
+    print("twenty", many.leader.rate());
+    print("beside_twenty", rates.besideTwenty);
+    print("twenty_alone", rates.twenty);
+    print("sleeper_alone", rates.alone);
     compared += comparable ? 1 : 0;
     if (comparable && cost.used() < judged)
       judged = cost.used();
@@ -2335,7 +2373,7 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
       break;
   }
   std::cout << "KM_READING pool_idle_calls_1 " << one.calls << " calls min 40"
-            << "\nKM_READING pool_idle_calls_20 " << twenty.calls
+            << "\nKM_READING pool_idle_calls_20 " << many.calls
             << " calls min 40" << "\nKM_READING pool_idle_leader_1 "
             << one.leader.share() * 100.0 << " percent none"
             << "\nKM_READING pool_idle_leader " << twenty.leader.share() * 100.0
@@ -2358,43 +2396,39 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             << " attempts max " << kAttempts << std::endl;
   if (plainBuild()) { // not judged: whether this scatters less is to be seen in CI
     for (int i = 1; i <= 3; ++i) {
-      const IdleBeside single = measureBeside(1), all = measureBeside(20);
-      std::cout << "KM_READING pool_idle_beside_1_" << i << " " << single.addedUs
+      const IdleBeside a = measureBeside(1), b = measureBeside(20);
+      std::cout << "KM_READING pool_idle_beside_1_" << i << " " << a.addedUs()
                 << " us none" << "\nKM_READING pool_idle_beside_20_" << i << " "
-                << all.addedUs << " us none"
+                << b.addedUs() << " us none"
                 << "\nKM_READING pool_idle_beside_percent_" << i << " "
-                << all.addedPercent << " percent none" << std::endl;
-      printRates("beside", 1, i, single);
-      printRates("beside", 20, i, all);
+                << b.addedPercent() << " percent none" << std::endl;
     }
     // The reading that Amendment 6 of the contract needs, taken on the pool as
     // it is: it has to agree with the one above before the pool is changed.
     for (int i = 1; i <= 3; ++i) {
-      const IdleBeside single = measureBeside(1, ReadAt::Pass),
-                       all = measureBeside(20, ReadAt::Pass);
-      std::cout << "KM_READING pool_idle_pass_1_" << i << " " << single.addedUs
+      const IdleBeside a = measureBeside(1, ReadAt::Pass),
+                       b = measureBeside(20, ReadAt::Pass);
+      std::cout << "KM_READING pool_idle_pass_1_" << i << " " << a.addedUs()
                 << " us none" << "\nKM_READING pool_idle_pass_20_" << i << " "
-                << all.addedUs << " us none"
+                << b.addedUs() << " us none"
                 << "\nKM_READING pool_idle_pass_percent_" << i << " "
-                << all.addedPercent << " percent none" << std::endl;
-      printRates("pass", 1, i, single);
-      printRates("pass", 20, i, all);
+                << b.addedPercent() << " percent none" << std::endl;
     }
   }
-  REQUIRE(one.calls >= 40u);
-  REQUIRE(twenty.calls >= 40u);
   const auto alike = [](std::uint64_t a, std::uint64_t b) {
     const auto x = static_cast<double>(a), y = static_cast<double>(b);
     return std::abs(x - y) <= 0.1 * std::max(x, y);
   };
-  CHECK(alike(one.calls, twenty.calls));
-  CHECK(alike(one.polls, twenty.polls));
-  CHECK(alike(twenty.polls, twenty.calls)); // one pass asks every client once
-  CHECK(alike(twenty.fewest, twenty.calls));
-  CHECK(one.otherCalls == 0u); // one thread polls, the other three sleep
-  CHECK(twenty.otherCalls == 0u);
-  CHECK(one.leader.rate() <= kMostPollsPerMs);
-  CHECK(twenty.leader.rate() <= kMostPollsPerMs);
+  for (const IdlePool *pool :
+       std::initializer_list<const IdlePool *>{&one, &many, &twenty}) {
+    REQUIRE(pool->calls >= 40u);
+    CHECK(alike(pool->polls, pool->calls)); // one pass asks every client once
+    CHECK(alike(pool->fewest, pool->calls));
+    CHECK(pool->otherCalls == 0u); // one thread polls, the other three sleep
+    CHECK(pool->leader.rate() <= kMostPollsPerMs);
+  }
+  CHECK(alike(one.calls, many.calls));
+  CHECK(alike(one.polls, many.polls));
   if (plainBuild()) {
     CHECK(compared >= 1);
     CHECK(judged < 1.0);
