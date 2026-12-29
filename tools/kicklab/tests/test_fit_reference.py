@@ -1065,13 +1065,22 @@ def test_the_best_other_construction_with_lanes_is_polished_beside_a_pinned_one(
     assert set(fit.polished) == {"plain", "saw", "pinned"}
 
 
+#: Presets with lanes and all 20 equalisers in use: there is no headroom to take.
+FULL = {"uptempo_02", "uptempo_03", "uptempo_05", "uptempo_07"}
+
+
 def test_headroom_takes_free_equalisers_and_only_for_lanes(schema) -> None:
+    full = set()
     for path in PRESETS:
         c = constructions.from_preset(json.loads(path.read_text(encoding="utf-8")), schema)
         more = constructions.add_headroom(c, schema)
         before, after = c.values({}), more.values({})
         added = [k for k in schema if k.endswith(".enabled") and after[k] and not before[k]]
         lanes = sum(p.key.endswith(".depth") and p.key.startswith("lane") for p in c.params)
+        if lanes and all(before[f"eq{i:02d}.enabled"] for i in range(1, 21)):
+            full.add(path.stem)
+            assert more == c, path.stem  # no equaliser is free: nothing changes, not even a gain
+            continue
         assert len(added) == lanes, path.stem
         if not lanes:
             assert before == after
@@ -1081,6 +1090,23 @@ def test_headroom_takes_free_equalisers_and_only_for_lanes(schema) -> None:
         raised = sum(after[f"{s}.outGain"] - before[f"{s}.outGain"] for s in constructions.SHAPERS)
         assert raised == pytest.approx(-shelves)
         assert (raised > 0) == (lanes > 0)
+    assert full == FULL
+
+
+def test_headroom_goes_to_the_first_lanes_when_too_few_equalisers_are_free(schema) -> None:
+    preset = json.loads(next(p for p in PRESETS if p.stem == "zaag_02").read_text(encoding="utf-8"))
+    c = constructions.from_preset(preset, schema)
+    free = [f"eq{i:02d}.enabled" for i in range(1, 21) if not c.fixed.get(f"eq{i:02d}.enabled")]
+    assert len(free) == 3
+    for left in range(4):
+        taken = replace(c, fixed={**c.fixed, **dict.fromkeys(free[left:], True)})
+        before = taken.values({})
+        more = constructions.add_headroom(taken, schema)
+        after = more.values({})
+        assert [k for k in free if after[k] and not before[k]] == free[:left]
+        gains = [f"{s}.outGain" for s in constructions.SHAPERS]
+        assert sum(after[k] > before[k] for k in gains) == left
+        assert (more == taken) == (left == 0)
 
 
 def test_the_price_of_the_dc_gate_is_said_when_both_are_run(

@@ -155,6 +155,12 @@ float largestStep(const std::vector<float>& x, std::size_t from, std::size_t to)
     return m;
 }
 
+/// The preset with its width switched off. Uptempo 02 to 08 are saved with it on.
+Preset widthOff(Preset p) {
+    put(p, "widener.enabled", 0.0f);
+    return p;
+}
+
 } // namespace
 
 TEST_CASE("width off: both channels are today's output, every bundled preset", "[p3-dsp-019][width][engine]") {
@@ -164,7 +170,7 @@ TEST_CASE("width off: both channels are today's output, every bundled preset", "
             CAPTURE(e.id, sr);
             const auto a = std::make_unique<Wide>(sr), b = std::make_unique<Wide>(sr);
             a->load(e.preset);
-            b->load(e.preset);
+            b->load(widthOff(e.preset));
             const auto total = static_cast<std::int64_t>(0.6 * sr);
             const auto mono = a->play(total, kRoll, 256, true);
             const auto two = b->play(total, kRoll);
@@ -179,7 +185,7 @@ TEST_CASE("width off: both channels are today's output, stored kicks", "[p3-dsp-
     for (const auto& e : catalogue().entries()) {
         CAPTURE(e.id);
         const auto p = std::make_unique<Wide>(48000.0, true);
-        p->load(e.preset);
+        p->load(widthOff(e.preset));
         for (const auto& note : kRoll) { // one by one, so that each is stored
             p->play(3000, {{0, note.status, note.data1, note.data2}});
             p->serve();
@@ -292,7 +298,7 @@ double bassInSide(const Preset& saved, const Kind& kind, float lower, int note) 
 // The side starts above 200 Hz. Turning it down for the peaks follows the bass period and so puts some bass back; the mono sum
 // has none of it. Accepted by the lead session (D-607, BLOCKERS "Stereo width"). Caps: the readings of 2026-12-26 at 48 kHz
 // plus 1 dB, at least -90; narrow, wide, most, each as saved and 6 dB lower.
-// Three caps of zaag_02 and zaag_03 (wide, 6 dB lower) are newer: every run of shapers is band-limited (P3-DSP-026B).
+// Three caps of zaag_02 and zaag_03 (wide, 6 dB lower) and the rows of uptempo_02 to 08 are of 2026-12-27: every run of shapers is band-limited (P3-DSP-026B).
 struct BassCaps {
     std::string_view id;
     std::array<double, 6> note33, worst; // worst: notes 24 to 47
@@ -307,6 +313,13 @@ constexpr BassCaps kBassCaps[] = {
     {"gabber_01", {-90.0, -90.0, -42.7, -90.0, -34.6, -44.2}, {-90.0, -90.0, -35.2, -83.8, -26.6, -44.2}},
     {"frenchcore_01", {-53.0, -90.0, -32.3, -57.5, -27.0, -31.4}, {-41.7, -90.0, -22.1, -52.2, -16.6, -22.4}},
     {"uptempo_01", {-60.8, -90.0, -37.6, -87.8, -28.4, -37.6}, {-56.5, -90.0, -33.4, -83.0, -21.8, -32.6}},
+    {"uptempo_02", {-58.0, -90.0, -36.7, -74.0, -28.9, -35.0}, {-50.9, -90.0, -32.3, -43.2, -25.8, -27.5}},
+    {"uptempo_03", {-56.0, -90.0, -38.6, -50.5, -31.3, -29.7}, {-43.0, -90.0, -24.9, -31.9, -18.4, -14.4}},
+    {"uptempo_04", {-64.5, -90.0, -49.8, -67.5, -43.4, -47.8}, {-56.2, -90.0, -35.8, -57.5, -30.6, -34.5}},
+    {"uptempo_05", {-56.0, -90.0, -37.8, -61.3, -31.4, -33.4}, {-53.1, -90.0, -34.8, -55.1, -26.6, -30.5}},
+    {"uptempo_06", {-58.2, -90.0, -40.6, -60.0, -33.5, -35.1}, {-57.1, -90.0, -35.9, -52.1, -27.9, -33.7}},
+    {"uptempo_07", {-57.4, -90.0, -33.0, -90.0, -30.8, -31.4}, {-51.1, -90.0, -33.0, -55.3, -25.6, -28.5}},
+    {"uptempo_08", {-54.8, -90.0, -35.7, -65.4, -30.7, -30.2}, {-49.5, -90.0, -32.0, -50.8, -28.5, -26.9}},
 };
 
 void checkBass(std::string_view id, const std::vector<int>& notes, std::array<double, 6> BassCaps::*caps) {
@@ -555,7 +568,17 @@ TEST_CASE("width: the frequency is a parameter of schema 3, the others stay as t
 TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][width][engine][schema]") {
     for (const auto& b : bundledPresets()) {
         CAPTURE(std::string(b.id));
-        std::string old(b.json);
+        // A file of schema 2 has no edge of its own. A preset saved with another one takes part with the default edge, and
+        // keeps its width: that parameter is older.
+        Preset p;
+        REQUIRE(loadPreset(b.json, p).ok);
+        const float width = stereoSettings(p.values).width;
+        std::string file(b.json);
+        if (width > 1.0f) {
+            put(p, "widener.freq", 4000.0f);
+            file = savePreset(p);
+        }
+        std::string old = file;
         for (const auto& [now, then] : std::vector<std::pair<std::string, std::string>>{{"\"schema_version\": 3", "\"schema_version\": 2"},
                                                                                         {"    \"widener.freq\": 4000,\n", ""}}) {
             REQUIRE(old.find(now) != std::string::npos);
@@ -565,9 +588,10 @@ TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][widt
         const auto loaded = loadPreset(old, was);
         REQUIRE(loaded.ok);
         CHECK(loaded.warnings.empty());
-        REQUIRE(loadPreset(b.json, is).ok);
+        REQUIRE(loadPreset(file, is).ok);
         CHECK(was.values == is.values);
-        CHECK(stereoSettings(was.values).width == 1.0f); // mono
+        CHECK(stereoSettings(was.values).width == width); // 1, mono, for all but the wide ones
+        CHECK((width > 1.0f) == (b.id.starts_with("uptempo_0") && b.id != "uptempo_01" && b.id != "uptempo_05"));
     }
 }
 
