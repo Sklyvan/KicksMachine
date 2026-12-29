@@ -358,7 +358,8 @@ Live DC after 100 ms in times the limit, 48 kHz, bus clipper off, Decay 1.5 s, f
 | `effects_all_on` | 0.59 | FDN | 1.85 | 0.89 | 0.43 | 0.44 | 0.63 |
 | `effects_all_on` | 0.59 | plate | 2.12 | 4.84 | 0.38 | 3.21 | 1.19 |
 
-- `uptempo_01`, `raw_01` and the default kick stay under 0.3 of the limit everywhere. 44.1 and 96 kHz read much the same, but for the tail rows of `uptempo_05`: its 7.84 is 2.63 at 44.1 and 1.45 at 96 kHz.
+- **Study of 29 December 2026: `docs/contracts/P4-ENG-003-reverb-dc.md`. No candidate reaches the limit.** With the bus clipper as saved, more than half of the kicks with a wet reverb on the bus are over it whatever the filter, because the clipper makes the DC again (P4-ENG-001). A high-pass at 25 Hz in front removes nearly all of the reverb's own part. The stored render is inside the limit in all 768 checked cases. Waits for a decision.
+- **With the bus clipper off** `uptempo_01`, `raw_01` and the default kick stay under 0.3 of the limit everywhere. As saved, `raw_01` reads up to 48 with a wet reverb on the tail. 44.1 and 96 kHz read much the same, but for the tail rows of `uptempo_05`: its 7.84 is 2.63 at 44.1 and 1.45 at 96 kHz.
 - **No bundled preset has a reverb on,** no test sweeps these settings, and no limit or test was changed.
 - **Cause:** the loop of a reverb passes an offset many times, so it adds up. Size moves the frequencies of the loop, and with them the reading.
 - **Tried outside the repository:** a first-order high-pass in front of the reverb. At 20 Hz the bus rows fall to at most 2.7 and `zaag_02` to 1.4, at 10 Hz to 5.2 and 2.9. The tail rows of `uptempo_05` stay, up to 4.0: there the shapers behind the reverb make the offset. It would change every saved kick with a reverb.
