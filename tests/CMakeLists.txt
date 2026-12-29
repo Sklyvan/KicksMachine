@@ -628,6 +628,7 @@ catch_discover_tests(km_equivalence_tests
 # without building the rest. Long grids carry [slow].
 add_executable(km_level_lanes_tests
     unit/test_level_lanes.cpp
+    unit/test_effect_lanes.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 target_include_directories(km_level_lanes_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

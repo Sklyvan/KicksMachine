@@ -74,7 +74,8 @@ struct GraphBlock {
     /// Peak bound of the block for ANY input bounded by 1 (D-254 round 2): the L1 norm of its
     /// impulse response, or an upper envelope of it. Gain-only group: its output gain, with
     /// lanes the highest one they reach (D-563). Bell: the L1
-    /// norm of its biquad, the largest over kBoundRates. Flanger, phaser, disperser: envelopes
+    /// norm of its biquad, the largest over kBoundRates; with lanes, the largest on their way and a margin for
+    /// the movement (D-681). Flanger, phaser, disperser: envelopes
     /// fitted to the measured L1 norm with a margin. Resonator and reverbs: kUnboundedLevel (no
     /// finite bound is claimed). Ring modulator: 1. Shaper groups that run are bounded by the
     /// segment walk instead. 1 for an inactive block. Rounded up when narrowed to float, so it is
@@ -95,6 +96,7 @@ enum GraphIssue : std::uint32_t {
     /// A bias would make a clipper clip that does not without it, and the layout rule would not take that one
     /// more shaper (D-646): the whole kick plays as at Bias 0. Every block keeps its place.
     kIssueBiasRejected = 1u << 3,
+    kIssueLaneTarget = 1u << 4, ///< an enabled lane points at a parameter that no lane can move (D-427); it does nothing
 };
 
 /// Bit set in GraphDesc::warnings: notes on how a render runs the chain. Unlike an issue, a warning
@@ -149,7 +151,7 @@ struct GraphDesc {
 [[nodiscard]] GraphDesc describeGraph(const ParamValues& values, const CurveSet& curves) noexcept KM_REALTIME;
 
 /// Bell bounds of the last snapshots a describeGraph caller passed (D-417, D-445). A bell's bound is
-/// a function of four fields (type, frequency, gain, Q) and costs a walk over eleven sample rates;
+/// a function of type, Q and the reach of frequency and gain (D-681), and costs a walk over eleven sample rates;
 /// everything else in a description is cheap. Caller owned, no heap, trivially copyable: a copy is an
 /// independent cache. A default constructed cache is empty.
 struct BellBoundCache {
@@ -158,6 +160,7 @@ struct BellBoundCache {
     struct Entry {
         std::int32_t type = 0;
         std::uint32_t freq = 0, gain = 0, q = 0; ///< bits of the floats: an exact key
+        std::array<std::uint32_t, 4> reach{};    ///< the same of what lanes reach (0 without)
         float bound = 1.0f;                      ///< GraphBlock::bound, already rounded up
     };
     std::array<Entry, pid::kNumEqBells> entries{};
@@ -202,7 +205,8 @@ public:
     /// from a snapshot already quantised to display resolution (ParamValues::quantised()).
     /// Allocation-free. Blocks whose membership or settings changed restart from a zero state.
     /// `lanes`: the started lanes of the note, which must outlive its processing. The graph takes those of
-    /// the output gains of the groups that run (D-563). Without them the gains stay where they are.
+    /// the output gains and drives of the groups that run (D-563, D-681), of the bells and of the reverbs' Mix.
+    /// Without them the parameters stay where they are.
     void configure(const ParamValues& quantised, const CurveSet& curves, const GraphDesc& desc, int midiNote,
                    LevelLanes* lanes = nullptr) noexcept KM_REALTIME;
 

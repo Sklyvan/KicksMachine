@@ -1,0 +1,830 @@
+// P4-ENG-003, effect lanes (docs/contracts/P4-ENG-003-effect-lanes.md, D-681): automation lanes on the gain and
+// frequency of a bell, the drive of a shaper and the Mix of a reverb. Row numbers are those of the contract.
+//
+// What a lane should give is worked out here from the parameters and the contract, never with engine code. The
+// response of a bell comes from the cookbook coefficients, which the static bells are tested against.
+//
+// Row 6 against the base commit is a hash comparison of two render_cli binaries, outside this file.
+#include "AllocCounter.h"
+#include "PresetCorpus.h"
+#include "RenderHelpers.h"
+#include "RenderInvariants.h"
+#include "TestUtils.h"
+
+#include "dsp/MovingBell.h"
+#include "dsp/RbjBiquad.h"
+#include "engine/KickVoice.h"
+#include "engine/LayerGraph.h"
+#include "engine/LevelLanes.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <memory>
+#include <numbers>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace km::engine;
+using namespace km::test;
+using pid::BellSlot;
+using pid::Fx;
+using pid::LaneSlot;
+using pid::Layer;
+using pid::LayerSlot;
+using pid::ShaperSlot;
+
+namespace {
+
+constexpr double kSr = 48000.0;
+constexpr int kNote = 96; // 2093 Hz
+const double kHz = 440.0 * std::exp2((kNote - 69) / 12.0);
+constexpr std::array<RenderQuality, 4> kAll{RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference};
+constexpr std::size_t kMixSlot = 8;
+
+struct Point {
+    float time, value, tension;
+};
+const std::vector<Point> kFive{{0.0f, 0.3f, 0.4f}, {0.2f, 0.9f, -0.4f}, {0.45f, 0.1f, 0.3f}, {0.8f, 0.7f, -0.2f}, {1.0f, 0.4f, 0.0f}};
+const std::vector<Point> kHold{{0.0f, 1.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.0f, 1.0f, 0.0f}};
+
+constexpr ParamId bellGain(std::uint32_t b) { return pid::bell(b, BellSlot::Gain); }
+constexpr ParamId bellFreq(std::uint32_t b) { return pid::bell(b, BellSlot::Freq); }
+constexpr ParamId drive(std::uint32_t g) { return pid::shaper(g, ShaperSlot::Drive); }
+constexpr ParamId reverbMix(Fx f) { return pid::fx(f, kMixSlot); }
+
+void setLane(ParamValues& v, std::uint32_t i, ParamId target, float depth, float ms, const std::vector<Point>& points) {
+    v.set(pid::lane(i, LaneSlot::Enabled), 1.0f);
+    v.set(pid::lane(i, LaneSlot::Target), static_cast<float>(target));
+    v.set(pid::lane(i, LaneSlot::Depth), depth);
+    v.set(pid::lane(i, LaneSlot::SyncMode), 0.0f);
+    v.set(pid::lane(i, LaneSlot::LengthMs), ms);
+    v.set(pid::lane(i, LaneSlot::PointCount), static_cast<float>(points.size()));
+    for (std::uint32_t p = 0; p < points.size(); ++p) {
+        v.set(pid::lanePoint(i, p, 0), points[p].time);
+        v.set(pid::lanePoint(i, p, 1), points[p].value);
+        v.set(pid::lanePoint(i, p, 2), points[p].tension);
+    }
+}
+
+ParamValues lanesOff(ParamValues v) {
+    for (std::uint32_t i = 0; i < pid::kNumLanes; ++i) v.set(pid::lane(i, LaneSlot::Enabled), 0.0f);
+    return v;
+}
+
+double laneValue(const ParamValues& v, std::uint32_t i, double seconds) {
+    const double length = 0.001 * static_cast<double>(v.get(pid::lane(i, LaneSlot::LengthMs)));
+    const auto n = static_cast<std::uint32_t>(v.getInt(pid::lane(i, LaneSlot::PointCount)));
+    auto at = [&](std::uint32_t p, std::uint32_t field) { return static_cast<double>(v.get(pid::lanePoint(i, p, field))); };
+    if (seconds < at(0, 0) * length) return at(0, 1);
+    for (std::uint32_t p = 1; p < n; ++p) {
+        const double a = at(p - 1, 0) * length, b = at(p, 0) * length;
+        if (seconds >= b) continue;
+        const double x = (seconds - a) / (b - a), k = -10.0 * at(p - 1, 2);
+        const double shaped = std::abs(k) < 1e-9 ? x : (std::exp(k * x) - 1.0) / (std::exp(k) - 1.0);
+        return at(p - 1, 1) + (at(p, 1) - at(p - 1, 1)) * shaped;
+    }
+    return at(n - 1, 1);
+}
+
+/// The value of the target at a moment, in its own unit: dB, Hz or Mix.
+double expected(const ParamValues& q, ParamId target, double seconds) {
+    const ParamSpec& spec = *ParamRegistry::instance().find(target);
+    const bool octaves = spec.scale == ParamScale::Log;
+    auto unit = [&](double x) { return octaves ? std::log2(x) : x; };
+    const double lo = unit(spec.min), hi = unit(spec.max);
+    double x = unit(q.get(target));
+    for (std::uint32_t i = 0; i < pid::kNumLanes; ++i)
+        if (q.getBool(pid::lane(i, LaneSlot::Enabled)) && q.getInt(pid::lane(i, LaneSlot::Target)) == static_cast<int>(target))
+            x += static_cast<double>(q.get(pid::lane(i, LaneSlot::Depth))) * (hi - lo) * laneValue(q, i, seconds);
+    x = std::clamp(x, lo, hi);
+    return octaves ? std::exp2(x) : x;
+}
+
+/// One steady tone of 0.6 s on the tail, bus clipper off, nothing else on.
+ParamValues carrier(float db = -20.0f) {
+    ParamValues v;
+    for (std::uint32_t l = 0; l < pid::kNumLayers; ++l) v.set(pid::layer(static_cast<Layer>(l), LayerSlot::Enabled), 0.0f);
+    v.set(pid::fx(Fx::BusClip, pid::kFxEnabled), 0.0f);
+    v.set(pid::kVoiceLengthSec, 0.6f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::Enabled), 1.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::Level), db);
+    v.set(pid::layer(Layer::Tail, LayerSlot::Waveform), 0.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::KeyTrack), 1.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::PitchStart), 0.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpAttack), 0.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::AmpHold), 1000.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::LengthMode), 0.0f);
+    v.set(pid::layer(Layer::Tail, LayerSlot::Repitch), 0.0f);
+    return v;
+}
+
+void addShaper(ParamValues& v, std::uint32_t g, int position, int type = 0, float driveDb = 0.0f, float mix = 1.0f) {
+    v.set(pid::shaper(g, ShaperSlot::Enabled), 1.0f);
+    v.set(pid::shaper(g, ShaperSlot::Route), static_cast<float>(Route::Tail));
+    v.set(pid::shaper(g, ShaperSlot::Position), static_cast<float>(position));
+    v.set(pid::shaper(g, ShaperSlot::Type), static_cast<float>(type));
+    v.set(drive(g), driveDb);
+    v.set(pid::shaper(g, ShaperSlot::Mix), mix);
+}
+
+void addBell(ParamValues& v, std::uint32_t b, int position, int type, double hz, float db, float q = 0.707f) {
+    v.set(pid::bell(b, BellSlot::Enabled), 1.0f);
+    v.set(pid::bell(b, BellSlot::Route), static_cast<float>(Route::Tail));
+    v.set(pid::bell(b, BellSlot::Position), static_cast<float>(position));
+    v.set(pid::bell(b, BellSlot::Type), static_cast<float>(type));
+    v.set(bellFreq(b), static_cast<float>(hz));
+    v.set(bellGain(b), db);
+    v.set(pid::bell(b, BellSlot::Q), q);
+}
+
+void addReverb(ParamValues& v, Fx f, bool plate, float mix) {
+    v.set(pid::fx(f, pid::kFxEnabled), 1.0f);
+    v.set(pid::fx(f, pid::kFxRoute), static_cast<float>(Route::Tail));
+    v.set(pid::fx(f, 2), plate ? 1.0f : 0.0f);
+    v.set(pid::fx(f, 3), 1.0f);
+    v.set(reverbMix(f), mix);
+}
+
+std::vector<float> render(const ParamValues& v, RenderQuality q = RenderQuality::Live, int note = kNote, double sr = kSr,
+                          std::size_t block = 64) {
+    return renderLive(v, q, note, 127, 150.0, sr, block);
+}
+
+/// The graph alone, `in` on the tail: without the voice's DC blocker, which does not commute with a moving Mix.
+std::vector<float> throughGraph(const ParamValues& v, const std::vector<float>& in, RenderQuality quality) {
+    const ParamValues q = v.quantised();
+    LevelLanes lanes;
+    lanes.prepare(kSr);
+    lanes.start(q, 150.0);
+    auto graph = std::make_unique<LayerGraph>();
+    graph->prepare(kSr, 32, quality);
+    graph->configure(q, CurveSet{}, describeGraph(q, CurveSet{}), 40, &lanes);
+    std::vector<float> out(in.size());
+    std::array<const float*, kNumSources> src{};
+    for (std::size_t i = 0; i < in.size(); i += 64) {
+        src[static_cast<std::size_t>(Route::Tail)] = in.data() + i;
+        graph->process(src, out.data() + i, std::min<std::size_t>(64, in.size() - i));
+    }
+    return out;
+}
+
+/// Level of the tone at `hz` around sample `at`, from a raised cosine window over about 2 ms.
+double toneAt(const std::vector<float>& x, std::size_t at, double hz, double sr) {
+    const auto half = static_cast<std::size_t>(2.0 * sr / hz);
+    std::complex<double> sum{};
+    for (std::size_t i = at - half; i <= at + half; ++i) {
+        const double w = 0.5 + 0.5 * std::cos(std::numbers::pi * (static_cast<double>(i) - static_cast<double>(at)) / static_cast<double>(half));
+        sum += w * static_cast<double>(x[i]) * std::polar(1.0, -2.0 * std::numbers::pi * hz * static_cast<double>(i) / sr);
+    }
+    return std::abs(sum);
+}
+
+/// Response of a still bell at `at` Hz, in dB. `rate`: the one the bell runs at.
+double responseDb(int type, double hz, double db, double q, double at, double rate) {
+    using T = km::dsp::RbjType;
+    constexpr std::array<T, 7> kTypes{T::Peak, T::LowCut, T::HighCut, T::LowShelf, T::HighShelf, T::Notch, T::BandPass};
+    const auto c = km::dsp::rbjCoefs(kTypes[static_cast<std::size_t>(type)], rate, hz, db, q);
+    const auto z = std::polar(1.0, -2.0 * std::numbers::pi * at / rate);
+    return 20.0 * std::log10(std::max(1e-9, std::abs((c.b0 + z * (c.b1 + z * c.b2)) / (1.0 + z * (c.a1 + z * c.a2)))));
+}
+
+double worstDifference(const std::vector<float>& a, const std::vector<float>& b, std::size_t from = 0) {
+    REQUIRE(a.size() == b.size());
+    double worst = 0.0;
+    for (std::size_t i = from; i < a.size(); ++i) worst = std::max(worst, std::abs(static_cast<double>(a[i]) - static_cast<double>(b[i])));
+    return worst;
+}
+
+/// Largest change from one sample to the next.
+double steepest(const std::vector<float>& x) {
+    double worst = 0.0;
+    for (std::size_t i = 1; i < x.size(); ++i) worst = std::max(worst, std::abs(static_cast<double>(x[i]) - static_cast<double>(x[i - 1])));
+    return worst;
+}
+
+/// Largest distance in dB between the tone of a render with a moving bell 0 and the still response of the moment.
+double bellError(const ParamValues& v, RenderQuality q, double sr, double bellRate) {
+    const ParamValues used = v.quantised();
+    ParamValues without = lanesOff(v);
+    without.set(pid::bell(0, BellSlot::Enabled), 0.0f);
+    const auto moved = render(v, q, kNote, sr), dry = render(without, q, kNote, sr);
+    REQUIRE(allFinite(moved));
+    const int type = used.getInt(pid::bell(0, BellSlot::Type));
+    double worst = 0.0;
+    std::size_t read = 0;
+    for (double t = 0.02; t < 0.58; t += 0.0031) {
+        const double want = responseDb(type, expected(used, bellFreq(0), t), type == 0 || type == 3 || type == 4 ? expected(used, bellGain(0), t) : 0.0,
+                                       used.get(pid::bell(0, BellSlot::Q)), kHz, bellRate);
+        if (want < -30.0) continue; // the middle of a notch
+        const auto at = static_cast<std::size_t>(t * sr);
+        worst = std::max(worst, std::abs(20.0 * std::log10(toneAt(moved, at, kHz, sr) / toneAt(dry, at, kHz, sr)) - want));
+        ++read;
+    }
+    REQUIRE(read > 60);
+    return worst;
+}
+
+/// A kick with a moving lane on every kind of target, alone and inside a run of shapers, on a layer and on the bus.
+ParamValues busyKick() {
+    ParamValues v;
+    v.set(pid::kVoiceLengthSec, 0.5f);
+    addShaper(v, 0, 1, 1, 9.0f);
+    addBell(v, 0, 2, 0, 400.0, 3.0f, 2.0f);
+    addShaper(v, 1, 3, 0, 3.0f, 0.7f);
+    addBell(v, 1, 5, 3, 120.0, 2.0f);
+    addReverb(v, Fx::ReverbA, false, 0.2f);
+    addReverb(v, Fx::ReverbB, true, 0.1f);
+    v.set(pid::fx(Fx::ReverbB, pid::kFxRoute), static_cast<float>(Route::Bus));
+    setLane(v, 0, bellGain(0), 0.15f, 333.0f, kFive);
+    setLane(v, 1, bellFreq(0), 0.2f, 210.0f, kFive);
+    setLane(v, 2, drive(0), 0.2f, 171.0f, kFive);
+    setLane(v, 3, drive(1), 0.1f, 290.0f, kFive);
+    setLane(v, 4, bellFreq(1), -0.1f, 90.0f, kFive);
+    setLane(v, 5, reverbMix(Fx::ReverbA), 0.5f, 250.0f, kFive);
+    setLane(v, 6, reverbMix(Fx::ReverbB), 0.3f, 400.0f, kFive);
+    setLane(v, 7, bellGain(1), -0.1f, 400.0f, kFive);
+    return v;
+}
+
+} // namespace
+
+// ------------------------------------------------------------------------------------- rows 1 to 3: bells
+
+namespace {
+
+using Type = km::dsp::RbjType;
+constexpr std::array<Type, 7> kBellTypes{Type::Peak, Type::LowShelf, Type::HighShelf, Type::LowCut, Type::HighCut, Type::Notch, Type::BandPass};
+
+/// A path of the bell over n base-rate samples: frequency in octaves, gain in dB.
+struct Way {
+    std::vector<float> octaves, db;
+    std::vector<float> through(Type type, double q, std::vector<float> x, std::size_t factor = 1, std::size_t block = 32) const {
+        km::dsp::MovingBell bell;
+        bell.start(kSr * static_cast<double>(factor), type, q);
+        for (std::size_t i = 0; i < octaves.size(); i += block)
+            bell.process(x.data() + i * factor, octaves.data() + i, db.data() + i, std::min(block, octaves.size() - i), factor);
+        return x;
+    }
+};
+Way hold(std::size_t n, double hz, double db) {
+    return {std::vector<float>(n, static_cast<float>(std::log2(hz))), std::vector<float>(n, static_cast<float>(db))};
+}
+
+} // namespace
+
+TEST_CASE("a moving bell that holds still is the cookbook's bell", "[p4-eng-003][lanes][effect-lanes][moving-bell]") {
+    for (const std::size_t factor : {std::size_t{1}, std::size_t{8}})
+        for (const Type type : kBellTypes)
+            for (const double hz : {20.0, 700.0, 15000.0, 20000.0})
+                for (const double q : {0.1, 0.707, 40.0})
+                    for (const double db : {-30.0, 13.0}) {
+                        constexpr std::size_t n = 1024;
+                        std::vector<float> x(n * factor, 0.0f);
+                        x[0] = 1.0f;
+                        const auto got = hold(n, hz, db).through(type, q, x, factor);
+                        // The frequency the bell was given: octaves in a float.
+                        const double given = std::exp2(static_cast<double>(static_cast<float>(std::log2(hz))));
+                        const auto c = km::dsp::rbjCoefs(type, kSr * static_cast<double>(factor), given, db, q);
+                        double s1 = 0.0, s2 = 0.0, worst = 0.0;
+                        for (std::size_t i = 0; i < x.size(); ++i) {
+                            const double in = i == 0 ? 1.0 : 0.0, y = c.b0 * in + s1;
+                            s1 = c.b1 * in - c.a1 * y + s2;
+                            s2 = c.b2 * in - c.a2 * y;
+                            worst = std::max(worst, std::abs(y - static_cast<double>(got[i])));
+                        }
+                        INFO("type " << static_cast<int>(type) << ", " << hz << " Hz, Q " << q << ", " << db << " dB, rate x " << factor);
+                        CHECK(worst < 2e-5);
+                    }
+}
+
+TEST_CASE("a moving bell stays under its bound for the worst input", "[p4-eng-003][lanes][effect-lanes][moving-bell]") {
+    // The peak for the worst input bounded by 1 is the sum over k of |response at m to an impulse at k|. The ways: the
+    // worst found by the search behind peakGrowth(), and random ones with jumps.
+    struct Case {
+        std::size_t type;
+        double q, hzA, hzB, dbA, dbB;
+        std::size_t over; ///< samples from A to B
+    };
+    std::vector<Case> cases{{0, 0.1, 12000, 12000, -30, -6, 1}, {0, 0.1, 12000, 12000, -6, -30, 1}, {0, 0.1, 20000, 1250, 0, 0, 1},
+                            {0, 40.0, 6000, 6000, -30, -6, 1},  {0, 40.0, 6000, 6000, -6, -30, 1}, {1, 0.36, 20000, 78, 0, 0, 1},
+                            {1, 0.6, 1250, 20000, -30, 30, 1},  {2, 0.37, 78, 20000, 0, 0, 1},     {3, 0.1, 20000, 78, 0, 0, 1},
+                            {4, 1.4, 20000, 1250, 0, 0, 1},     {5, 0.1, 20000, 78, 0, 0, 1},      {6, 0.1, 20000, 78, 0, 0, 1}};
+    std::mt19937 rng(0xBE11);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    for (std::size_t i = 0; i < 70; ++i) {
+        const bool gain = i % 7 < 3;
+        cases.push_back({i % 7, 0.1 * std::pow(400.0, unit(rng)), 300.0 * std::pow(66.0, unit(rng)), 300.0 * std::pow(66.0, unit(rng)),
+                         gain ? 60.0 * unit(rng) - 30.0 : 0.0, gain ? 60.0 * unit(rng) - 30.0 : 0.0,
+                         1 + static_cast<std::size_t>(300.0 * unit(rng) * unit(rng))});
+    }
+    double closest = 0.0, most = 0.0;
+    for (const Case& c : cases) {
+        constexpr std::size_t n = 900, kJump = 700;
+        Way way = hold(n, c.hzA, c.dbA);
+        const double a = std::log2(c.hzA), b = std::log2(c.hzB);
+        for (std::size_t i = kJump; i < n; ++i) {
+            const double p = std::min(1.0, static_cast<double>(i - kJump + 1) / static_cast<double>(c.over));
+            way.octaves[i] = static_cast<float>(a + p * (b - a));
+            way.db[i] = static_cast<float>(c.dbA + p * (c.dbB - c.dbA));
+        }
+        const Type type = kBellTypes[c.type];
+        std::vector<double> sum(n, 0.0);
+        for (std::size_t k = 0; k < n; ++k) {
+            std::vector<float> x(n, 0.0f);
+            x[k] = 1.0f;
+            const auto y = way.through(type, c.q, x);
+            for (std::size_t i = 0; i < n; ++i) sum[i] += std::abs(static_cast<double>(y[i]));
+        }
+        double still = 1.0;
+        for (const double hz : {c.hzA, c.hzB})
+            for (const double db : {c.dbA, c.dbB}) {
+                std::vector<float> x(48000, 0.0f);
+                x[0] = 1.0f;
+                double l1 = 0.0;
+                for (const float y : hold(x.size(), hz, db).through(type, c.q, x)) l1 += std::abs(static_cast<double>(y));
+                still = std::max(still, l1);
+            }
+        const double growth = *std::max_element(sum.begin(), sum.end()) / still;
+        const double bound = km::dsp::MovingBell::peakGrowth(type, std::abs(b - a), std::abs(c.dbB - c.dbA));
+        INFO("type " << c.type << ", Q " << c.q << ", " << c.hzA << " to " << c.hzB << " Hz, " << c.dbA << " to " << c.dbB << " dB in "
+                     << c.over << ": " << growth << " times the still bell, bound " << bound);
+        CHECK(growth < bound);
+        closest = std::max(closest, growth / bound);
+        most = std::max(most, growth);
+    }
+    INFO("largest growth " << most << ", closest to its bound " << closest);
+    CHECK(most > 2.0);    // the cases do test something
+    CHECK(closest > 0.5); // and the bound is not idle
+}
+
+TEST_CASE("a moving bell gives the same bits for every block split and comes to rest", "[p4-eng-003][lanes][effect-lanes][moving-bell]") {
+    for (const Type type : kBellTypes) {
+        constexpr std::size_t n = 960, factor = 4;
+        Way way = hold(n, 1000.0, 0.0);
+        for (std::size_t i = 100; i < n; ++i) {
+            const double t = static_cast<double>(std::min<std::size_t>(i, 700));
+            way.octaves[i] = static_cast<float>(10.0 + 2.0 * std::sin(0.02 * t));
+            way.db[i] = static_cast<float>(24.0 * std::sin(0.05 * t));
+        }
+        const auto x = sine(997.0, kSr * 4.0, n * factor);
+        const auto whole = way.through(type, 3.0, x, factor);
+        for (const std::size_t block : {1u, 7u, 31u}) CHECK(firstDifference(way.through(type, 3.0, x, factor, block), whole) == -1);
+        km::dsp::MovingBell bell;
+        bell.start(kSr, type, 3.0);
+        std::vector<float> y(32, 1.0f);
+        bell.process(y.data(), way.octaves.data(), way.db.data(), 32, 1);
+        CHECK_FALSE(bell.atRest());
+        for (int i = 0; i < 3000 && !bell.atRest(); ++i) {
+            std::fill(y.begin(), y.end(), 0.0f);
+            bell.process(y.data(), way.octaves.data(), way.db.data(), 32, 1);
+        }
+        CHECK(bell.atRest());
+    }
+}
+
+TEST_CASE("a lane on a bell's gain follows its breakpoints", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const RenderQuality q : kAll)
+        for (const int type : {0, 3, 4}) {
+            ParamValues v = carrier();
+            addBell(v, 0, 0, type, type == 0 ? kHz : type == 3 ? 12000.0 : 300.0, -3.0f);
+            setLane(v, 0, bellGain(0), 0.25f, 500.0f, kFive);
+            INFO("type " << type << " at " << qualityName(q));
+            CHECK(bellError(v, q, kSr, kSr) < 0.1);
+        }
+}
+
+TEST_CASE("a lane on a bell between two shapers follows its breakpoints", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const RenderQuality q : kAll)
+        for (const int type : {0, 3, 4}) {
+            ParamValues v = carrier(-30.0f);
+            addShaper(v, 0, 0);
+            addBell(v, 0, 1, type, type == 0 ? kHz : type == 3 ? 12000.0 : 300.0, -3.0f);
+            addShaper(v, 1, 2);
+            setLane(v, 0, bellGain(0), 0.25f, 500.0f, kFive);
+            INFO("type " << type << " at " << qualityName(q));
+            CHECK(bellError(v, q, kSr, 4.0 * kSr) < 0.1);
+        }
+}
+
+TEST_CASE("a lane on a bell is right at every rate and adds no step", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const double sr : {44100.0, 88200.0, 192000.0}) {
+        ParamValues v = carrier();
+        addBell(v, 0, 0, 0, kHz, 0.0f);
+        setLane(v, 0, bellGain(0), -0.3f, 500.0f, kFive);
+        INFO(sr << " Hz");
+        CHECK(bellError(v, RenderQuality::Live, sr, sr) < 0.1);
+    }
+    ParamValues v = carrier();
+    addBell(v, 0, 0, 0, kHz, 0.0f);
+    setLane(v, 0, bellGain(0), -0.4f, 60.0f, kFive);
+    const auto moved = render(v), still = render(lanesOff(v));
+    double before = 0.0, step = 0.0;
+    bool had = false;
+    for (std::size_t i = 100; i < 28000; ++i) {
+        const bool loud = std::abs(still[i]) > 0.5f * peakAbs(still);
+        const double gain = loud ? static_cast<double>(moved[i]) / static_cast<double>(still[i]) : 0.0;
+        if (loud && had) step = std::max(step, std::abs(gain - before));
+        before = gain;
+        had = loud;
+    }
+    INFO("largest step of the gain " << step);
+    CHECK(step < 0.01);
+}
+
+TEST_CASE("the knock: a band falls by 24 dB from 5 to 40 ms and comes back", "[p4-eng-003][lanes][effect-lanes]") {
+    ParamValues v = carrier();
+    addBell(v, 0, 0, 0, kHz, 0.0f);
+    setLane(v, 0, bellGain(0), -0.4f, 100.0f, {{0.05f, 0.0f, 0.0f}, {0.05f, 1.0f, 0.0f}, {0.4f, 1.0f, 0.0f}, {0.4f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}});
+    const auto moved = render(v), still = render(lanesOff(v));
+    auto db = [&](double ms) {
+        const auto at = static_cast<std::size_t>(ms * 48.0);
+        return 20.0 * std::log10(toneAt(moved, at, kHz, kSr) / toneAt(still, at, kHz, kSr));
+    };
+    CHECK(std::abs(db(20.0) + 24.0) < 0.2);
+    CHECK(std::abs(db(60.0)) < 0.1);
+    double down = 0.0, up = 0.0;
+    for (double ms = 2.0; ms < 60.0; ms += 0.05) {
+        if (down <= 0.0 && db(ms) < -6.0) down = ms;
+        if (down > 0.0 && ms > 20.0 && up <= 0.0 && db(ms) > -6.0) up = ms;
+    }
+    INFO("falls at " << down << " ms, comes back at " << up << " ms");
+    CHECK(std::abs(down - 5.0) < 1.0);
+    CHECK(std::abs(up - 40.0) < 1.0);
+}
+
+TEST_CASE("a lane on a bell's frequency gives the still response of every moment, all types", "[p4-eng-003][lanes][effect-lanes]") {
+    for (int type = 0; type < 7; ++type)
+        for (const bool inside : {false, true}) {
+            ParamValues v = carrier(-30.0f);
+            addBell(v, 0, 1, type, 1100.0, 9.0f);
+            if (inside) {
+                addShaper(v, 0, 0);
+                addShaper(v, 1, 2);
+            }
+            setLane(v, 0, bellFreq(0), 0.2f, 600.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.0f}, {1.0f, 1.0f, 0.0f}}); // two octaves up
+            INFO("type " << type << (inside ? " between shapers" : " alone"));
+            CHECK(bellError(v, RenderQuality::Live, kSr, inside ? 4.0 * kSr : kSr) < 0.2);
+        }
+}
+
+TEST_CASE("a bell that glides from 200 to 900 Hz in 50 ms adds no step", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const int type : {0, 2, 6}) {
+        ParamValues v = carrier();
+        addBell(v, 0, 0, type, 200.0, 12.0f, 2.0f);
+        setLane(v, 0, bellFreq(0), 0.2177f, 50.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.0f}, {1.0f, 1.0f, 0.0f}});
+        const auto moved = render(v, RenderQuality::Live, 57);
+        double still = 0.0;
+        for (const double hz : {200.0, 220.0, 300.0, 500.0, 900.0}) {
+            ParamValues w = lanesOff(v);
+            w.set(bellFreq(0), static_cast<float>(hz));
+            still = std::max(still, steepest(render(w, RenderQuality::Live, 57)));
+        }
+        INFO("type " << type << ": " << steepest(moved) << " moving, at most " << still << " still");
+        CHECK(steepest(moved) < still + 0.02);
+        CHECK(worstDifference(moved, render(lanesOff(v), RenderQuality::Live, 57), 4800) > 0.01); // it did move
+    }
+}
+
+// ------------------------------------------------------------------------------------- row 4: drive
+
+TEST_CASE("a small signal follows a lane on the drive", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const RenderQuality q : kAll) {
+        ParamValues v = carrier(-55.0f);
+        addShaper(v, 0, 0, 0, 0.0f);
+        setLane(v, 0, drive(0), 0.8f, 500.0f, kFive); // up to 35 dB: 0.1 of full scale, the hard clip stays linear
+        const ParamValues used = v.quantised();
+        const auto moved = render(v, q), still = render(lanesOff(v), q);
+        double worst = 0.0;
+        for (double t = 0.02; t < 0.58; t += 0.0031) {
+            const auto at = static_cast<std::size_t>(t * kSr);
+            const double db = 20.0 * std::log10(toneAt(moved, at, kHz, kSr) / toneAt(still, at, kHz, kSr));
+            worst = std::max(worst, std::abs(db - expected(used, drive(0), t)));
+        }
+        INFO(qualityName(q) << ": " << worst << " dB off");
+        CHECK(worst < 0.1);
+    }
+}
+
+TEST_CASE("a drive that a lane holds is that drive, for every shaper", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const RenderQuality q : {RenderQuality::Live, RenderQuality::Reference})
+        for (int type = 0; type < 11; ++type)
+            for (const bool set : {false, true}) {
+                ParamValues v = carrier(-6.0f);
+                addShaper(v, 0, 0, type, 6.0f, 0.8f);
+                v.set(pid::shaper(0, ShaperSlot::Passes), 2.0f);
+                if (set) {
+                    v.set(pid::shaper(0, ShaperSlot::Shape), 0.8f);
+                    v.set(pid::shaper(0, ShaperSlot::Bias), 0.4f);
+                }
+                ParamValues still = v;
+                still.set(drive(0), 18.0f);
+                INFO("type " << type << (set ? " with Bias and Character" : "") << " at " << qualityName(q));
+                const auto want = render(still, q, 45);
+                setLane(v, 0, drive(0), 0.25f, 200.0f, kHold);
+                CHECK(worstDifference(render(v, q, 45), want) < 1e-5);
+                // Arrived there: only what the filters remember of the way is left.
+                setLane(v, 0, drive(0), 0.25f, 100.0f, {{0.0f, 1.0f, 0.0f}, {0.5f, 0.6f, 0.0f}, {1.0f, 1.0f, 0.0f}});
+                CHECK(worstDifference(render(v, q, 45), want, 24000) < 1e-4);
+            }
+}
+
+TEST_CASE("a lane on the drive aliases no more than its limits", "[p4-eng-003][lanes][effect-lanes]") {
+    // The tone and its harmonics are left out; what is left of the spectrum under 20 kHz is aliasing (and the sides of
+    // a lane this slow, which the guard takes in).
+    for (const auto& [q, limit] : {std::pair{RenderQuality::Live, -60.0}, std::pair{RenderQuality::Reference, -80.0}})
+        for (const int type : {0, 1, 4}) {
+            ParamValues v = carrier(0.0f);
+            addShaper(v, 0, 0, type, 0.0f);
+            setLane(v, 0, drive(0), 0.375f, 600.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.0f}, {1.0f, 1.0f, 0.0f}});
+            const auto x = render(v, q);
+            constexpr std::size_t n = 16384;
+            std::vector<std::complex<double>> a(n);
+            double weight = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double t = 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+                const double w = 0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2.0 * t) - 0.01168 * std::cos(3.0 * t);
+                weight += w;
+                a[i] = w * static_cast<double>(x[6000 + i]);
+            }
+            fftInPlace(a);
+            double worst = -200.0, at = 0.0;
+            for (std::size_t k = 60; k < n / 2; ++k) {
+                const double hz = static_cast<double>(k) * kSr / static_cast<double>(n);
+                if (hz > 20000.0) break;
+                if (std::abs(hz - kHz * std::round(hz / kHz)) < 120.0) continue;
+                const double db = 20.0 * std::log10(2.0 * std::abs(a[k]) / weight + 1e-12);
+                if (db > worst) {
+                    worst = db;
+                    at = hz;
+                }
+            }
+            INFO("type " << type << " at " << qualityName(q) << ": " << worst << " dBFS at " << at << " Hz");
+            CHECK(worst < limit);
+        }
+}
+
+// ------------------------------------------------------------------------------------- row 5: reverb Mix
+
+TEST_CASE("a lane on the Mix of a reverb blends dry and wet", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const Fx f : {Fx::ReverbA, Fx::ReverbB})
+        for (const bool plate : {false, true})
+            for (const float base : {0.0f, 0.3f}) {
+                ParamValues v = carrier();
+                addReverb(v, f, plate, base);
+                ParamValues dry = v, wet = v;
+                dry.set(reverbMix(f), 0.0f);
+                wet.set(reverbMix(f), 1.0f);
+                setLane(v, 0, reverbMix(f), 0.6f, 500.0f, kFive);
+                const ParamValues used = v.quantised();
+                const auto in = sine(110.0, kSr, 28800, 0.5);
+                const auto x = throughGraph(v, in, RenderQuality::Live), d = throughGraph(dry, in, RenderQuality::Live),
+                           w = throughGraph(wet, in, RenderQuality::Live);
+                double worst = 0.0;
+                for (std::size_t i = 0; i < x.size(); ++i) {
+                    const double m = expected(used, reverbMix(f), static_cast<double>(i) / kSr);
+                    worst = std::max(worst, std::abs(static_cast<double>(x[i]) - ((1.0 - m) * static_cast<double>(d[i]) + m * static_cast<double>(w[i]))));
+                }
+                INFO((plate ? "plate" : "FDN") << ", Mix " << base << ": " << worst);
+                CHECK(worst < 1e-5);
+            }
+}
+
+// ------------------------------------------------------------------------------------- row 7: what does nothing
+
+TEST_CASE("effect lanes without a sounding target change no bit", "[p4-eng-003][lanes][effect-lanes]") {
+    ParamValues v = carrier();
+    addBell(v, 0, 0, 5, 700.0, 6.0f);  // a notch has no gain
+    addBell(v, 1, 1, 0, 700.0, 6.0f);  // on a layer that is off
+    v.set(pid::bell(1, BellSlot::Route), static_cast<float>(Route::Punch));
+    addShaper(v, 0, 2, 1, 6.0f, 0.0f); // Mix 0
+    addShaper(v, 1, 3, 1, 6.0f);
+    addReverb(v, Fx::ReverbA, false, 0.4f);
+    setLane(v, 0, bellGain(0), 0.5f, 400.0f, kFive);
+    setLane(v, 1, bellGain(1), 0.5f, 400.0f, kFive);
+    setLane(v, 2, bellFreq(7), 0.5f, 400.0f, kFive); // off
+    setLane(v, 3, drive(0), 0.5f, 400.0f, kFive);
+    setLane(v, 4, drive(3), 0.5f, 400.0f, kFive); // off
+    setLane(v, 5, reverbMix(Fx::ReverbB), 0.5f, 400.0f, kFive); // off
+    setLane(v, 6, drive(1), 0.0f, 400.0f, kFive); // never leaves the base value
+    setLane(v, 7, bellFreq(0), 1.0f, 400.0f, {{0.0f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.3f}, {1.0f, 0.0f, 0.0f}});
+    ParamValues w = v;
+    setLane(w, 0, reverbMix(Fx::ReverbA), 0.0f, 400.0f, kFive);
+    setLane(w, 1, bellFreq(0), 0.0f, 400.0f, kFive);
+    for (const RenderQuality q : kAll) {
+        INFO(qualityName(q));
+        const auto still = render(lanesOff(v), q);
+        CHECK(sameBytes(render(v, q), still));
+        CHECK(sameBytes(render(w, q), still));
+    }
+}
+
+TEST_CASE("a lane on a parameter that no lane can move is reported", "[p4-eng-003][lanes][effect-lanes]") {
+    auto reported = [](ParamId target, bool on = true) {
+        ParamValues v = carrier();
+        setLane(v, 2, target, 0.5f, 400.0f, kFive);
+        if (!on) v.set(pid::lane(2, LaneSlot::Enabled), 0.0f);
+        return (describeGraph(v.quantised(), CurveSet{}).issues & kIssueLaneTarget) != 0u;
+    };
+    for (const ParamId other : {pid::bell(3, BellSlot::Q), pid::shaper(1, ShaperSlot::Mix), pid::shaper(1, ShaperSlot::Bias), pid::kMasterGain,
+                                pid::fx(Fx::BusClip, pid::kBusClipDrive), pid::fx(Fx::Phaser, 6), ParamId{16383u}}) {
+        INFO("ID " << other);
+        CHECK(reported(other));
+        CHECK_FALSE(reported(other, false));
+    }
+    for (const ParamId known : {ParamId{0u}, pid::layer(Layer::Tok, LayerSlot::Level), pid::layer(Layer::Noise, LayerSlot::Level),
+                                pid::shaper(3, ShaperSlot::OutGain), bellGain(0), bellGain(19), bellFreq(0), bellFreq(19), drive(0), drive(3),
+                                reverbMix(Fx::ReverbA), reverbMix(Fx::ReverbB)}) {
+        INFO("ID " << known);
+        CHECK_FALSE(reported(known));
+    }
+}
+
+// ------------------------------------------------------------------------------------- row 8: judged at the top
+
+TEST_CASE("the graph is judged at the highest drive, bell and Mix a lane reaches", "[p4-eng-003][lanes][effect-lanes][walk]") {
+    std::mt19937 rng(0xE1A4);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    std::size_t rejected = 0, high = 0;
+    auto graph = [](const ParamValues& q, const GraphDesc& d) {
+        auto g = std::make_unique<LayerGraph>();
+        g->prepare(kSr, 32, RenderQuality::Live);
+        g->configure(q, CurveSet{}, d, 40);
+        return g;
+    };
+    for (int round = 0; round < 200; ++round) {
+        ParamValues v = carrier(-6.0f * unit(rng));
+        for (std::uint32_t g = 0; g < 3; ++g) {
+            addShaper(v, g, 2 * static_cast<int>(g), static_cast<int>(11.0f * unit(rng)), 6.0f * unit(rng));
+            v.set(pid::shaper(g, ShaperSlot::Bias), round % 3 == 0 ? unit(rng) : 0.0f);
+            v.set(pid::shaper(g, ShaperSlot::Shape), unit(rng));
+        }
+        addBell(v, 0, 1, 0, 100.0 + 3000.0 * static_cast<double>(unit(rng)), 6.0f * unit(rng));
+        const ParamId target = round % 2 ? drive(static_cast<std::uint32_t>(round / 2 % 3)) : bellGain(0);
+        const std::vector<Point> points{{0.0f, unit(rng), 0.7f}, {0.4f, unit(rng), -1.0f}, {0.4f, unit(rng), 1.0f}, {1.0f, unit(rng), 0.0f}};
+        setLane(v, 5, target, (round % 5 == 0 ? -0.5f : 0.5f) * unit(rng), 1000.0f, points);
+        const ParamValues q = v.quantised();
+        double top = -1000.0;
+        for (std::uint32_t p = 0; p < 4; ++p) top = std::max(top, expected(q, target, static_cast<double>(q.get(pid::lanePoint(5, p, 0)))));
+        // Two points share a time: the first of them is a value the lane reaches too.
+        const ParamSpec& spec = *ParamRegistry::instance().find(target);
+        top = std::max(top, std::clamp(static_cast<double>(q.get(target)) + static_cast<double>(q.get(pid::lane(5, LaneSlot::Depth))) *
+                                                                                 static_cast<double>(spec.max - spec.min) *
+                                                                                 static_cast<double>(q.get(pid::lanePoint(5, 1, 1))),
+                                       static_cast<double>(spec.min), static_cast<double>(spec.max)));
+        ParamValues still = lanesOff(q);
+        still.set(target, static_cast<float>(top));
+        const GraphDesc a = describeGraph(q, CurveSet{}), b = describeGraph(still, CurveSet{});
+        INFO("round " << round << ", highest " << top);
+        const auto moved = graph(q, a), fixed = graph(still, b);
+        if (round % 2) { // a drive: exactly the judgement of its top
+            CHECK(a.issues == b.issues);
+            CHECK(a.warnings == b.warnings);
+            CHECK(a.activeCount(Route::Tail) == b.activeCount(Route::Tail));
+            CHECK(moved->segmentFactor(Route::Tail) == fixed->segmentFactor(Route::Tail));
+            CHECK(std::abs(moved->outputBound() - fixed->outputBound()) <= 1e-4 * fixed->outputBound());
+        } else { // a bell: at least that of its top (a deep cut can have the larger bound)
+            CHECK(a.activeCount(Route::Tail) <= b.activeCount(Route::Tail));
+            if (a.activeCount(Route::Tail) == b.activeCount(Route::Tail)) {
+                CHECK(moved->segmentFactor(Route::Tail) >= fixed->segmentFactor(Route::Tail));
+                CHECK(moved->outputBound() >= (1.0 - 1e-4) * fixed->outputBound());
+            }
+        }
+        rejected += (a.issues & kIssueLayoutRejected) != 0 ? 1u : 0u;
+        high += moved->segmentFactor(Route::Tail) == 8 ? 1u : 0u;
+    }
+    CHECK(rejected > 10);
+    CHECK(high > 10);
+    // A reverb that only a lane opens is as unbounded as an open one.
+    ParamValues v = carrier();
+    addReverb(v, Fx::ReverbA, false, 0.0f);
+    ParamValues open = v;
+    open.set(reverbMix(Fx::ReverbA), 0.5f);
+    const double shut = graph(v, describeGraph(v, CurveSet{}))->outputBound(), wide = graph(open, describeGraph(open, CurveSet{}))->outputBound();
+    setLane(v, 0, reverbMix(Fx::ReverbA), 0.5f, 300.0f, kFive);
+    REQUIRE(wide > shut);
+    CHECK(graph(v, describeGraph(v, CurveSet{}))->outputBound() >= 0.999 * wide);
+}
+
+TEST_CASE("the bounds of moving bells come out of the cache as they went in", "[p4-eng-003][lanes][effect-lanes][walk]") {
+    ParamValues v = carrier();
+    addBell(v, 0, 0, 0, 500.0, 3.0f, 3.0f);
+    BellBoundCache cache;
+    auto same = [&] {
+        const GraphDesc a = describeGraph(v, CurveSet{}, cache), b = describeGraph(v, CurveSet{});
+        return a.blocks[static_cast<std::size_t>(Route::Tail)][0].bound == b.blocks[static_cast<std::size_t>(Route::Tail)][0].bound;
+    };
+    CHECK(same());
+    for (const float depth : {0.3f, 0.1f, -0.5f, 0.3f}) {
+        setLane(v, 0, bellGain(0), depth, 300.0f, kFive);
+        CHECK(same());
+        CHECK(cache.lastEvaluated == 1u);
+        CHECK(same());
+        CHECK(cache.lastEvaluated == 0u); // nothing changed
+    }
+    v = lanesOff(v);
+    CHECK(same());
+}
+
+// ------------------------------------------------------------------------------------- row 9
+
+TEST_CASE("moving effect lanes give the same render at every block size", "[p4-eng-003][lanes][effect-lanes][blocksize]") {
+    const ParamValues v = busyKick();
+    REQUIRE_FALSE(sameBytes(render(v, RenderQuality::Live, 33), render(lanesOff(v), RenderQuality::Live, 33)));
+    for (const RenderQuality q : {RenderQuality::Live, RenderQuality::Reference}) {
+        const auto whole = render(v, q, 33, kSr, 1024);
+        REQUIRE(allFinite(whole));
+        for (const std::size_t block : {1u, 17u, 64u, 333u}) {
+            INFO(qualityName(q) << ", blocks of " << block);
+            CHECK(firstDifference(render(v, q, 33, kSr, block), whole) == -1);
+        }
+    }
+}
+
+TEST_CASE("a voice plays effect lanes note after note as a new one does", "[p4-eng-003][lanes][effect-lanes][retrigger]") {
+    const ParamValues v = busyKick(), still = lanesOff(v);
+    const auto first = render(v, RenderQuality::Live, 33), plain = render(still, RenderQuality::Live, 33);
+    auto voice = std::make_unique<KickVoice>();
+    voice->prepare(kSr, 512, RenderQuality::Live);
+    voice->setTempo(150.0);
+    for (const bool lanes : {true, false, true, true, false}) {
+        const auto& want = lanes ? first : plain;
+        voice->reset();
+        voice->setParams(lanes ? v : still);
+        voice->noteOn(33, 127);
+        std::vector<float> x(want.size());
+        voice->process(x.data(), 7000); // stopped in the middle once, then whole
+        voice->reset();
+        voice->noteOn(33, 127);
+        voice->process(x.data(), x.size());
+        CHECK(firstDifference(x, want) == -1);
+    }
+}
+
+TEST_CASE("effect lanes go on while their chain sleeps", "[p4-eng-003][lanes][effect-lanes]") {
+    // Silence between two hits of the punch, long enough for its chain to rest; the graph with and without the
+    // shortcut for resting chains has to agree.
+    ParamValues v = carrier();
+    addShaper(v, 0, 0, 0, 0.0f);
+    addBell(v, 0, 1, 0, 900.0, 3.0f);
+    addShaper(v, 1, 2, 0, 0.0f);
+    addBell(v, 1, 4, 3, 300.0, 3.0f);
+    const std::array<ParamId, 4> targets{drive(0), bellGain(0), bellFreq(0), bellGain(1)};
+    for (std::uint32_t i = 0; i < 4; ++i) setLane(v, i, targets[i], 0.2f, 900.0f, kFive);
+    const ParamValues q = v.quantised();
+    const GraphDesc d = describeGraph(q, CurveSet{});
+    std::array<std::vector<float>, 2> out;
+    std::array<std::uint64_t, 2> skipped{};
+    for (const bool skip : {false, true}) {
+        auto graph = std::make_unique<LayerGraph>();
+        LevelLanes lanes;
+        lanes.prepare(kSr);
+        lanes.start(q, 150.0);
+        graph->prepare(kSr, 32, RenderQuality::Live);
+        graph->setRestSkip(skip);
+        graph->configure(q, CurveSet{}, d, 40, &lanes);
+        auto& x = out[skip ? 1 : 0];
+        x.resize(48000);
+        std::array<float, 32> in{};
+        for (std::size_t i = 0; i < x.size(); i += 32) {
+            for (std::size_t k = 0; k < 32; ++k) {
+                const std::size_t t = i + k;
+                in[k] = t < 400 || (t >= 30000 && t < 34000) ? 0.05f * static_cast<float>(std::sin(0.1 * static_cast<double>(t))) : 0.0f;
+            }
+            std::array<const float*, kNumSources> src{};
+            src[static_cast<std::size_t>(Route::Tail)] = in.data();
+            graph->process(src, x.data() + i, 32);
+        }
+        skipped[skip ? 1 : 0] = graph->restSkippedSamples();
+    }
+    CHECK(skipped[1] > 1000);
+    CHECK(firstDifference(out[0], out[1]) == -1);
+}
+
+// ------------------------------------------------------------------------------------- row 12
+
+TEST_CASE("effect lanes allocate nothing on the audio thread", "[p4-eng-003][lanes][effect-lanes][realtime]") {
+    if (!allocCounterActive()) SKIP("the allocation counter is compiled out");
+    const ParamValues v = busyKick(), other = lanesOff(v);
+    for (const RenderQuality q : kAll) {
+        auto voice = std::make_unique<KickVoice>();
+        voice->prepare(kSr, 512, q);
+        std::vector<float> x(512);
+        const long before = audioThreadAllocations(), freed = audioThreadDeallocations();
+        {
+            const AudioThreadScope scope;
+            for (int note = 0; note < 6; ++note) {
+                voice->setParams(note % 2 ? v : other);
+                voice->noteOn(30 + note, 100);
+                for (int i = 0; i < 8; ++i) voice->process(x.data(), x.size());
+            }
+            voice->reset();
+        }
+        CHECK(audioThreadAllocations() == before);
+        CHECK(audioThreadDeallocations() == freed);
+    }
+}

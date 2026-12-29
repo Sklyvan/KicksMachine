@@ -13,6 +13,7 @@
 #include "dsp/FastMath.h"
 #include "dsp/FormantShifter.h"
 #include "dsp/Loudness.h"
+#include "dsp/MovingBell.h"
 #include "dsp/NonlinearStage.h"
 #include "dsp/Oscillator.h"
 #include "dsp/Oversampler.h"
@@ -30,6 +31,7 @@
 #include "engine/KickEngine.h"
 #include "engine/KickRenderer.h"
 #include "engine/KickVoice.h"
+#include "engine/LevelLanes.h"
 #include "engine/Macros.h"
 #include "engine/Preset.h"
 #include "engine/PresetLoader.h"
@@ -550,6 +552,59 @@ static void BM_KickVoiceLevelLanes(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 64);
 }
 BENCHMARK(BM_KickVoiceLevelLanes)->Arg(0)->Arg(1)->Arg(6);
+
+// Bells with lanes (P4-ENG-003, D-681), 128 samples. Args: how many, 0 their frequency and 1 their gain moves, rate factor of the
+// segment they sit in, 1 while the lanes run and 0 behind their end. Budget (BRIEF 9b): 8 running at most 16 us at 48 kHz.
+static void BM_BellLanes(benchmark::State& state) {
+    using namespace km::engine;
+    const auto bells = static_cast<std::uint32_t>(state.range(0));
+    const bool gain = state.range(1) == 1, runs = state.range(3) == 1;
+    const auto factor = static_cast<std::size_t>(state.range(2));
+    std::array<km::dsp::MovingBell, 8> bell;
+    LevelLanes lanes;
+    lanes.prepare(48000.0);
+    ParamValues v;
+    auto target = [&](std::uint32_t b) { return pid::bell(b, gain ? pid::BellSlot::Gain : pid::BellSlot::Freq); };
+    for (std::uint32_t b = 0; b < bells; ++b) {
+        v.set(pid::lane(b, pid::LaneSlot::Enabled), 1.0f);
+        v.set(pid::lane(b, pid::LaneSlot::Target), static_cast<float>(target(b)));
+        v.set(pid::lane(b, pid::LaneSlot::Depth), 0.2f);
+        v.set(pid::lane(b, pid::LaneSlot::SyncMode), 0.0f);
+        v.set(pid::lane(b, pid::LaneSlot::LengthMs), runs ? 2000.0f : 1.0f);
+        v.set(pid::lanePoint(b, 1, 1), 1.0f);
+    }
+    auto begin = [&] {
+        lanes.start(v, 150.0);
+        for (std::uint32_t b = 0; b < bells; ++b) {
+            lanes.use(target(b), 0.0);
+            bell[b].start(48000.0 * static_cast<double>(factor), km::dsp::RbjType::Peak, 1.0);
+        }
+    };
+    std::vector<float> x(32 * factor);
+    std::array<float, 32> moving{}, fixed;
+    fixed.fill(gain ? 10.0f : 6.0f);
+    int blocks = 0;
+    for (auto _ : state) {
+        if (blocks-- == 0) {
+            state.PauseTiming();
+            begin();
+            blocks = 600;
+            state.ResumeTiming();
+        }
+        for (int part = 0; part < 4; ++part) {
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(i % 7) * 0.1f - 0.3f;
+            for (std::uint32_t b = 0; b < bells; ++b) {
+                lanes.values(target(b), moving.data(), 32);
+                bell[b].process(x.data(), gain ? fixed.data() : moving.data(), gain ? moving.data() : fixed.data(), 32, factor);
+            }
+            benchmark::DoNotOptimize(x.data());
+        }
+    }
+}
+BENCHMARK(BM_BellLanes)
+    ->Args({8, 0, 1, 1})->Args({8, 1, 1, 1})->Args({8, 0, 4, 1})->Args({8, 1, 4, 1})->Args({8, 0, 8, 1})->Args({8, 1, 8, 1})->Args({8, 0, 1, 0})
+    ->Args({8, 0, 8, 0})
+    ->Unit(benchmark::kMicrosecond);
 
 // The engine facade as a host drives it (P5-PLG-001): host values copied and compared, voice, limiter.
 // Arg: block size; budgets at 48 kHz: 133 us live and 1.33 us idle per 128 samples (BRIEF 9b).

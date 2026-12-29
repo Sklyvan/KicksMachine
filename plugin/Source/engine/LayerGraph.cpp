@@ -7,6 +7,7 @@
 #include "dsp/CombFilter.h"
 #include "dsp/Denormals.h"
 #include "dsp/FdnReverb.h"
+#include "dsp/MovingBell.h"
 #include "dsp/Oversampler.h"
 #include "dsp/Phaser.h"
 #include "dsp/PlateReverb.h"
@@ -55,6 +56,11 @@ void withShaperType(std::size_t type, F&& f) noexcept {
 template <std::size_t I>
 using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
 
+/// Drive of a group in dB, with lanes the highest one they reach (D-681). What is judged by the drive takes this one.
+float highestDriveDb(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME {
+    return highestLevelDb(v, pid::shaper(group, pid::ShaperSlot::Drive));
+}
+
 /// Character (`shpX.shape`, 0 to 1, D-645): higher is more overtones, 0.5 is the shape's own default.
 /// Diode: how much further the negative half reaches. Inflator: the curve, -50 to +50 %. Wavefolder:
 /// the corners, round to sharp. Waveshaper: the curve, one per quarter from the softest knee to the
@@ -68,7 +74,7 @@ void setCharacter(dsp::ShaperStage<Fn>& stage, const ParamValues& v, std::uint32
     const double c = std::clamp(static_cast<double>(character), 0.0, 1.0);
     Fn fn = stage.shaper();
     if constexpr (std::is_same_v<Fn, sh::Diode>) {
-        const double driveDb = static_cast<double>(v.get(pid::shaper(group, pid::ShaperSlot::Drive)));
+        const double driveDb = static_cast<double>(highestDriveDb(v, group));
         fn.setAsymmetry(std::min(c, std::clamp(1.0 - (driveDb - 36.0) / 16.0, 0.5, 1.0)));
     } else if constexpr (std::is_same_v<Fn, sh::Inflator>) fn.setCurve(c - 0.5);
     else if constexpr (std::is_same_v<Fn, sh::Wavefolder>) fn.setSoftness(c <= 0.5 ? 1.0 - c : 0.75 - 0.5 * c);
@@ -84,7 +90,7 @@ void setCharacter(dsp::ShaperStage<Fn>& stage, const ParamValues& v, std::uint32
 /// Its range closes from 1 at +30 dB of drive to 0 at +44 dB: beyond, a live overdrive, diode or inflator
 /// would alias over -60 dBFS, and a loud signal hardly feels an offset of 1 on an argument of 60 anyway.
 float groupBias(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME {
-    const float most = std::clamp(1.0f - (v.get(pid::shaper(group, pid::ShaperSlot::Drive)) - 30.0f) / 14.0f, 0.0f, 1.0f);
+    const float most = std::clamp(1.0f - (highestDriveDb(v, group) - 30.0f) / 14.0f, 0.0f, 1.0f);
     return std::clamp(v.get(pid::shaper(group, pid::ShaperSlot::Bias)), -most, most);
 }
 
@@ -331,7 +337,7 @@ float roundUp(double x) noexcept {
 }
 
 /// A bell's bound: its biquad's L1 norm with StaticEq's sanitising, the largest over kBoundRates.
-/// The bound depends on these four fields only (BellBoundCache).
+/// The bound depends on these four fields only.
 double bellBound(int type, float freqHz, float gainDb, float qValue) noexcept {
     const dsp::RbjType t = rbjTypeFor(type);
     const bool hasGain = t == dsp::RbjType::Peak || t == dsp::RbjType::LowShelf || t == dsp::RbjType::HighShelf;
@@ -344,19 +350,50 @@ double bellBound(int type, float freqHz, float gainDb, float qValue) noexcept {
     return worstL1(c);
 }
 
-/// Bell b's stored bound, from the cache when the four fields are the ones it was computed for.
+/// True for a type that reads the gain (the cuts, the notch and the band-pass do not).
+bool bellHasGain(int type) noexcept {
+    const dsp::RbjType t = rbjTypeFor(type);
+    return t == dsp::RbjType::Peak || t == dsp::RbjType::LowShelf || t == dsp::RbjType::HighShelf;
+}
+
+/// Bell b's stored bound, from the cache when all it was computed for is the same.
 float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cache) noexcept {
+    const ParamId freqId = pid::bell(b, pid::BellSlot::Freq), gainId = pid::bell(b, pid::BellSlot::Gain);
     const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
-    const float freq = v.get(pid::bell(b, pid::BellSlot::Freq)), gain = v.get(pid::bell(b, pid::BellSlot::Gain)),
-                q = v.get(pid::bell(b, pid::BellSlot::Q));
-    if (cache == nullptr) return roundUp(bellBound(type, freq, gain, q));
+    const float freq = v.get(freqId), gain = v.get(gainId), q = v.get(pid::bell(b, pid::BellSlot::Q));
+    // What lanes reach: octaves for the frequency, dB for the gain.
+    bool freqLane = false, gainLane = false;
+    for (std::uint32_t i = 0; i < pid::kNumLanes; ++i) {
+        freqLane = freqLane || laneMoves(v, i, freqId);
+        gainLane = gainLane || (bellHasGain(type) && laneMoves(v, i, gainId));
+    }
+    std::array<float, 4> reach{};
+    bool moves = false;
+    if (freqLane || gainLane) {
+        const LaneReach f = laneReach(v, freqId), g = gainLane ? laneReach(v, gainId) : LaneReach{gain, gain};
+        const float base = std::log2(freq);
+        moves = f.lowest != base || f.highest != base || g.lowest != gain || g.highest != gain;
+        if (moves) reach = {f.lowest, f.highest, g.lowest, g.highest};
+    }
+    const auto evaluate = [&]() noexcept {
+        double worst = bellBound(type, freq, gain, q);
+        if (!moves) return roundUp(worst);
+        for (const float f : {reach[0], reach[1]})
+            for (const float g : {reach[2], reach[3]}) worst = std::max(worst, bellBound(type, std::exp2(f), g, q));
+        const double octaves = static_cast<double>(std::max(reach[1], std::log2(freq)) - std::min(reach[0], std::log2(freq)));
+        const double db = static_cast<double>(std::max(reach[3], gain) - std::min(reach[2], gain));
+        return roundUp(dsp::MovingBell::peakGrowth(rbjTypeFor(type), octaves, db) * worst);
+    };
+    if (cache == nullptr) return evaluate();
     // The key is the bits of the fields, so equal keys mean equal arguments whatever the values are.
-    const auto freqBits = std::bit_cast<std::uint32_t>(freq), gainBits = std::bit_cast<std::uint32_t>(gain),
-               qBits = std::bit_cast<std::uint32_t>(q);
+    BellBoundCache::Entry now{type, std::bit_cast<std::uint32_t>(freq), std::bit_cast<std::uint32_t>(gain), std::bit_cast<std::uint32_t>(q),
+                              std::bit_cast<std::array<std::uint32_t, 4>>(reach)};
     const std::uint32_t bit = 1u << b;
     BellBoundCache::Entry& e = cache->entries[b];
-    if ((cache->valid & bit) != 0u && e.type == type && e.freq == freqBits && e.gain == gainBits && e.q == qBits) return e.bound;
-    e = BellBoundCache::Entry{type, freqBits, gainBits, qBits, roundUp(bellBound(type, freq, gain, q))};
+    if ((cache->valid & bit) != 0u && e.type == now.type && e.freq == now.freq && e.gain == now.gain && e.q == now.q && e.reach == now.reach)
+        return e.bound;
+    now.bound = evaluate();
+    e = now;
     cache->valid |= bit;
     cache->lastEvaluated |= bit;
     return e.bound;
@@ -415,8 +452,8 @@ double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
     case BlockKind::Disperser: return disperserBound(v, disperserStages(v, disperserCap(RenderQuality::Reference)));
     case BlockKind::RingMod: return 1.0; // (1 - mix) x + mix x cos: |y| <= |x|
     case BlockKind::Resonator: return v.get(fx(Fx::Resonator, 7)) > 0.0f ? kUnboundedLevel : 1.0;
-    case BlockKind::ReverbA: return v.get(fx(Fx::ReverbA, 8)) > 0.0f ? kUnboundedLevel : 1.0;
-    case BlockKind::ReverbB: return v.get(fx(Fx::ReverbB, 8)) > 0.0f ? kUnboundedLevel : 1.0;
+    case BlockKind::ReverbA: return laneReach(v, fx(Fx::ReverbA, 8)).highest > 0.0f ? kUnboundedLevel : 1.0;
+    case BlockKind::ReverbB: return laneReach(v, fx(Fx::ReverbB, 8)).highest > 0.0f ? kUnboundedLevel : 1.0;
     default: return 1.0;
     }
 }
@@ -438,7 +475,7 @@ Walk walkSegment(const ParamValues& v, const GraphBlock* blocks, std::size_t fir
         }
         if (!runShaper(v, b)) continue;
         const std::uint32_t g = b.index;
-        const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
+        const float drive = groupDrive(highestDriveDb(v, g));
         const int passes = std::clamp(static_cast<int>(b.passes), 1, static_cast<int>(kMaxPasses));
         const double mix = std::clamp(static_cast<double>(v.get(pid::shaper(g, pid::ShaperSlot::Mix))), 0.0, 1.0);
         const double out = static_cast<double>(dbToGain(highestLevelDb(v, pid::shaper(g, pid::ShaperSlot::OutGain))));
@@ -593,6 +630,10 @@ GraphDesc describeWith(const ParamValues& v, BellBoundCache* cache) noexcept KM_
         d.count[r] = static_cast<std::uint8_t>(take);
         for (std::size_t i = 0; i < take; ++i) d.blocks[r][i] = c[i].block;
     }
+    for (std::uint32_t i = 0; i < pid::kNumLanes; ++i) {
+        const auto target = static_cast<ParamId>(v.getInt(pid::lane(i, pid::LaneSlot::Target)));
+        if (target != 0 && laneMoves(v, i, target) && !isLevelTarget(target) && !isEffectTarget(target)) d.issues |= kIssueLaneTarget; // D-427
+    }
     // Layout rule (D-233, D-254) at the level that reaches each segment: layers from their source
     // gains, the bus from the summed output bounds of the layer chains.
     const auto src = sourceLevels(v);
@@ -677,6 +718,11 @@ struct GroupState {
     float bias = 0.0f;
     std::array<dsp::BiasDcBlocker, kMaxPasses> dc{}; ///< one per pass, used with a bias
     float lastFactor = -1.0f; ///< its factor on the previous base-rate sample; below 0: none yet
+    /// A lane moves the drive (D-681): the stages run at the highest drive it reaches, `topDb`, and their input is
+    /// turned down by what is missing to it. So nothing in them moves, and Bias and Character stay with that drive.
+    bool driveMoved = false;
+    float topDb = 0.0f;
+    float lastDrive = -1.0f; ///< as lastFactor
     std::array<float, 16> dryHist{};
     std::uint32_t dryPos = 0;
 };
@@ -704,6 +750,14 @@ struct Segment {
     std::uint8_t first = 0, last = 0;
 };
 
+/// A bell with lanes (D-681): it runs in `filter` in place of its StaticEq.
+struct BellLanes {
+    bool freq = false, gain = false;
+    float log2Hz = 0.0f, gainDb = 0.0f; ///< the values without a lane
+    dsp::MovingBell filter;
+    [[nodiscard]] bool moved() const noexcept { return freq || gain; }
+};
+
 struct Align {
     bool on = false;
     std::size_t whole = 0, pos = 0;
@@ -727,6 +781,7 @@ struct LayerGraph::Pool {
     std::array<GroupState, pid::kNumShaperGroups> groups{};
     std::array<dsp::StaticEq, pid::kNumEqBells> bellBase{};
     std::array<std::array<dsp::StaticEq, pid::kNumEqBells>, kNumTiers> bellHi{};
+    std::array<BellLanes, pid::kNumEqBells> bellLanes{};
     std::array<std::array<dsp::Oversampler, kMaxSegments>, kNumTiers> os{};
     std::array<dsp::BusBandLimit, kMaxSegments> band{}; ///< per segment slot, used when Segment::band
     std::array<Segment, kMaxSegments> segs{};
@@ -742,6 +797,7 @@ struct LayerGraph::Pool {
     std::array<dsp::FdnReverb, 2> fdn{};
     std::array<dsp::PlateReverb, 2> plate{};
     std::array<bool, 2> isPlate{};
+    std::array<bool, 2> mixMoved{}; ///< a lane moves the Mix (D-681): the reverb runs fully wet and is mixed behind it
     std::array<std::array<Op, kMaxChainBlocks>, kNumRoutes> ops{};
     std::array<std::size_t, kNumRoutes> numOps{};
     std::array<double, kNumRoutes> latency{};
@@ -750,7 +806,7 @@ struct LayerGraph::Pool {
     std::array<Align, kNumSources> align{};
     std::array<std::vector<float>, kNumSources> alignBuf{};
     std::array<float, kChunk> layerBuf{}, dryBuf{};
-    std::array<float, kChunk * 8> hiDry{};
+    std::array<float, kChunk * 8> hiDry{}, hiGain{};
     std::array<bool, kNumSources> asleep{}; ///< the chain was found at rest and nothing has come in since
     std::uint64_t pos = 0;
     double holdSamples = 0.0;
@@ -821,7 +877,10 @@ void LayerGraph::reset() noexcept KM_REALTIME {
             const Op& op = P.ops[r][i];
             switch (op.kind) {
             case Op::Kind::Gain: break;
-            case Op::Kind::Bell: P.bellBase[op.index].reset(); break;
+            case Op::Kind::Bell:
+                P.bellBase[op.index].reset();
+                P.bellLanes[op.index].filter.reset();
+                break;
             case Op::Kind::Segment: {
                 const Segment& s = P.segs[op.index];
                 P.os[s.tier][op.index].reset();
@@ -829,8 +888,10 @@ void LayerGraph::reset() noexcept KM_REALTIME {
                 for (std::size_t k = s.first; k <= s.last; ++k) {
                     const GraphBlock& b = desc_.blocks[r][k];
                     if (!b.active) continue;
-                    if (b.kind == BlockKind::EqBell) P.bellHi[s.tier][b.index].reset();
-                    else {
+                    if (b.kind == BlockKind::EqBell) {
+                        P.bellHi[s.tier][b.index].reset();
+                        P.bellLanes[b.index].filter.reset();
+                    } else {
                         GroupState& G = P.groups[b.index];
                         G.dryHist.fill(0.0f);
                         G.dryPos = 0;
@@ -918,6 +979,18 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
         G.moved = lanes != nullptr && sounds && lanes->use(pid::shaper(g, pid::ShaperSlot::OutGain), delay);
         G.lastFactor = -1.0f;
     };
+    // The same for bell e, which runs at `rate`.
+    const auto useBellLanes = [&](std::uint32_t e, bool sounds, double delay, double rate) {
+        BellLanes& B = P.bellLanes[e];
+        const int type = v.getInt(pid::bell(e, pid::BellSlot::Type));
+        const ParamId freq = pid::bell(e, pid::BellSlot::Freq), gain = pid::bell(e, pid::BellSlot::Gain);
+        B.freq = lanes != nullptr && sounds && lanes->use(freq, delay);
+        B.gain = lanes != nullptr && sounds && bellHasGain(type) && lanes->use(gain, delay);
+        if (!B.moved()) return;
+        B.log2Hz = std::log2(v.get(freq));
+        B.gainDb = v.get(gain);
+        B.filter.start(rate, rbjTypeFor(type), static_cast<double>(v.get(pid::bell(e, pid::BellSlot::Q))));
+    };
 
     for (std::size_t r = 0; r < kNumRoutes; ++r) {
         const auto* blocks = desc_.blocks[r].data();
@@ -949,6 +1022,12 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                 S.last = static_cast<std::uint8_t>(last);
                 const dsp::QualitySettings& q = P.tierQ[S.tier];
                 int halves = 0;
+                // Up to here: the band-limit, half the round trip and the passes so far. A value is
+                // interpolated towards the next base-rate one, which is one sample more (moveGain, MovingBell).
+                const auto delayHere = [&] {
+                    return before + lat + (S.band ? dsp::BusBandLimit::latencyExact() : 0.0) + 0.5 * P.os[S.tier][s].latencyExact() +
+                           0.5 * static_cast<double>(halves) / static_cast<double>(q.factor) - 1.0;
+                };
                 for (std::size_t j = i; j <= last; ++j) {
                     const GraphBlock& x = blocks[j];
                     if (!x.active) continue;
@@ -960,6 +1039,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         auto& eq = P.bellHi[S.tier][e];
                         eq.setBand(0, bs);
                         eq.reset();
+                        useBellLanes(e, holds, delayHere(), sampleRate_ * q.factor);
                         continue;
                     }
                     if (!runShaper(v, x)) continue;
@@ -972,7 +1052,11 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     G.gain = dbToGain(v.get(pid::shaper(g, pid::ShaperSlot::OutGain)));
                     G.dryHist.fill(0.0f);
                     G.dryPos = 0;
-                    const float drive = groupDrive(v.get(pid::shaper(g, pid::ShaperSlot::Drive)));
+                    const ParamId driveId = pid::shaper(g, pid::ShaperSlot::Drive);
+                    G.driveMoved = lanes != nullptr && holds && lanes->use(driveId, delayHere());
+                    G.topDb = highestDriveDb(v, g);
+                    G.lastDrive = -1.0f;
+                    const float drive = groupDrive(G.driveMoved ? G.topDb : v.get(driveId));
                     ShaperBank& bank = P.shp[S.tier][g];
                     G.bias = biasOn ? groupBias(v, g) : 0.0f;
                     G.dc.fill({});
@@ -990,12 +1074,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                     });
                     G.halves = gh;
                     halves += gh;
-                    // Up to here: the band-limit, half the round trip and the passes so far. The gain is
-                    // interpolated towards the next base-rate value, which is one sample more (moveGain).
-                    useLanes(g, holds,
-                             before + lat + (S.band ? dsp::BusBandLimit::latencyExact() : 0.0) +
-                                 0.5 * P.os[S.tier][s].latencyExact() +
-                                 0.5 * static_cast<double>(halves) / static_cast<double>(q.factor) - 1.0);
+                    useLanes(g, holds, delayHere());
                 }
                 auto& os = P.os[S.tier][s];
                 os.reset();
@@ -1014,6 +1093,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         continue;
                     }
                     P.groups[b.index].gain = dbToGain(v.get(pid::shaper(b.index, pid::ShaperSlot::OutGain)));
+                    P.groups[b.index].driveMoved = false; // Mix 0: nothing hears the drive
                     useLanes(b.index, holds, before + lat);
                     P.ops[r][nOps++] = Op{Op::Kind::Gain, b.index, 0, 0};
                 } else if (b.kind == BlockKind::EqBell) {
@@ -1023,6 +1103,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                                          v.get(pid::bell(e, pid::BellSlot::Q))};
                     P.bellBase[e].setBand(0, bs);
                     P.bellBase[e].reset();
+                    useBellLanes(e, holds, before + lat, sampleRate_);
                     P.ops[r][nOps++] = Op{Op::Kind::Bell, b.index, 0, 0};
                 } else {
                     using pid::Fx;
@@ -1101,6 +1182,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         const Fx f = b.kind == BlockKind::ReverbA ? Fx::ReverbA : Fx::ReverbB;
                         const std::size_t k = b.kind == BlockKind::ReverbA ? 0 : 1;
                         P.isPlate[k] = v.getInt(fx(f, 2)) == 1;
+                        P.mixMoved[k] = lanes != nullptr && holds && lanes->use(fx(f, 8), before + lat);
                         auto setup = [&](auto& rv) {
                             rv.setSize(reverbSize(v.get(fx(f, 6))));
                             rv.setDecay(v.get(fx(f, 3)));
@@ -1108,7 +1190,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                             rv.setHfDamping(v.get(fx(f, 4)) / kUndampedHz); // the block holds it to at most 1
                             rv.setModulation(reverbModMs(v.get(fx(f, 7)), P.isPlate[k]), P.isPlate[k] ? kPlateModRateHz : kFdnModRateHz);
                             rv.setPreDelayMs(v.get(fx(f, 5)));
-                            rv.setMix(v.get(fx(f, 8)));
+                            rv.setMix(P.mixMoved[k] ? 1.0f : v.get(fx(f, 8)));
                             rv.reset();
                         };
                         if (P.isPlate[k]) setup(P.plate[k]);
@@ -1185,20 +1267,54 @@ int LayerGraph::segmentFactor(Route r) const noexcept {
     return 0;
 }
 
-/// Applies the lanes of a group's output gain to m high-rate samples: n base-rate factors, joined by lines
-/// so that the gain has no steps at the high rate.
+/// Joins n base-rate values by lines so that they have no steps at the high rate: `each(sample, value)` for every
+/// high-rate sample. `last` is the value before, below 0 when there is none yet.
+template <typename F>
+static void joinByLines(const float* f, std::size_t n, std::size_t factor, float& last, F&& each) noexcept KM_REALTIME {
+    float from = last < 0.0f ? f[0] : last;
+    const float inv = 1.0f / static_cast<float>(factor);
+    for (std::size_t i = 0; i < n; ++i) {
+        const float step = (f[i] - from) * inv;
+        for (std::size_t k = 0; k < factor; ++k) each(i * factor + k, from + step * static_cast<float>(k));
+        from = f[i];
+    }
+    last = from;
+}
+
+/// Applies the lanes of a group's output gain to m high-rate samples.
 static void moveGain(LevelLanes& lanes, std::uint8_t group, GroupState& G, float* h, std::size_t m, std::size_t factor) noexcept KM_REALTIME {
     std::array<float, LayerGraph::kChunk> f;
     const std::size_t n = m / factor;
     lanes.factors(pid::shaper(group, pid::ShaperSlot::OutGain), f.data(), n);
-    float last = G.lastFactor < 0.0f ? f[0] : G.lastFactor;
-    const float inv = 1.0f / static_cast<float>(factor);
-    for (std::size_t i = 0; i < n; ++i) {
-        const float step = (f[i] - last) * inv;
-        for (std::size_t k = 0; k < factor; ++k) h[i * factor + k] *= last + step * static_cast<float>(k);
-        last = f[i];
+    joinByLines(f.data(), n, factor, G.lastFactor, [h](std::size_t i, float g) { h[i] *= g; });
+}
+
+/// n base-rate values of a moving drive as factors on the highest one, which the stages run at (GroupState::topDb).
+static void driveFactors(LevelLanes& lanes, std::uint8_t group, const GroupState& G, float* f, std::size_t n) noexcept KM_REALTIME {
+    constexpr float kOctavesPerDb = 0.166096404744368f; // log2(10) / 20
+    lanes.values(pid::shaper(group, pid::ShaperSlot::Drive), f, n);
+    for (std::size_t i = 0; i < n; ++i) f[i] = (f[i] - G.topDb) * kOctavesPerDb;
+    dsp::fastmath::exp2(f, f, n);
+    withShaperType(G.type, [&](auto I) { // a folder's effective drive bends (D-019): the factor is between effective drives
+        using Fn = std::tuple_element_t<decltype(I)::value, ShaperTypes>;
+        const double top = static_cast<double>(groupDrive(G.topDb)), whole = dsp::effectiveDrive<Fn>(top);
+        for (std::size_t i = 0; i < n; ++i) f[i] = static_cast<float>(dsp::effectiveDrive<Fn>(top * static_cast<double>(f[i])) / whole);
+    });
+}
+
+/// n base-rate values of bell e's frequency (octaves) and gain (dB).
+struct BellValues {
+    std::array<float, LayerGraph::kChunk> log2Hz, gainDb;
+    BellValues(LevelLanes& lanes, std::uint8_t e, const BellLanes& B, std::size_t n) noexcept KM_REALTIME {
+        if (B.freq) lanes.values(pid::bell(e, pid::BellSlot::Freq), log2Hz.data(), n);
+        else std::fill_n(log2Hz.data(), n, B.log2Hz);
+        if (B.gain) lanes.values(pid::bell(e, pid::BellSlot::Gain), gainDb.data(), n);
+        else std::fill_n(gainDb.data(), n, B.gainDb);
     }
-    G.lastFactor = last;
+};
+static void moveBell(LevelLanes& lanes, std::uint8_t e, BellLanes& B, float* x, std::size_t n, std::size_t factor) noexcept KM_REALTIME {
+    const BellValues to(lanes, e, B, n);
+    B.filter.process(x, to.log2Hz.data(), to.gainDb.data(), n, factor);
 }
 
 void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM_REALTIME {
@@ -1216,7 +1332,10 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
             }
             break;
         }
-        case Op::Kind::Bell: P.bellBase[op.index].process(data, n); break;
+        case Op::Kind::Bell:
+            if (P.bellLanes[op.index].moved()) moveBell(*P.lanes, op.index, P.bellLanes[op.index], data, n, 1);
+            else P.bellBase[op.index].process(data, n);
+            break;
         case Op::Kind::Segment: {
             const Segment& S = P.segs[op.index];
             auto& os = P.os[S.tier][op.index];
@@ -1229,7 +1348,9 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
                     const GraphBlock& b = blocks[j];
                     if (!b.active) continue;
                     if (b.kind == BlockKind::EqBell) {
-                        P.bellHi[S.tier][b.index].process(h, m);
+                        const auto factor = static_cast<std::size_t>(P.tierQ[S.tier].factor);
+                        if (P.bellLanes[b.index].moved()) moveBell(*P.lanes, b.index, P.bellLanes[b.index], h, m / factor, factor);
+                        else P.bellHi[S.tier][b.index].process(h, m);
                         continue;
                     }
                     GroupState& G = P.groups[b.index];
@@ -1247,11 +1368,19 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
                             ++G.dryPos;
                         }
                     }
+                    if (G.driveMoved) {
+                        const auto factor = static_cast<std::size_t>(P.tierQ[S.tier].factor);
+                        std::array<float, kChunk> f;
+                        driveFactors(*P.lanes, b.index, G, f.data(), m / factor);
+                        joinByLines(f.data(), m / factor, factor, G.lastDrive, [&](std::size_t k, float x) { P.hiGain[k] = x; });
+                    }
                     ShaperBank& bank = P.shp[S.tier][b.index];
                     const double bias = static_cast<double>(G.bias), dcShare = P.dcShare[S.tier];
                     withShaperType(G.type, [&](auto I) {
                         auto& arr = bank.template passes<decltype(I)::value>();
                         for (std::size_t p = 0; p < static_cast<std::size_t>(G.passes); ++p) {
+                            if (G.driveMoved)
+                                for (std::size_t k = 0; k < m; ++k) h[k] *= P.hiGain[k];
                             if (bias != 0.0) arr[p].processBiased(h, m, bias, G.dc[p], dcShare);
                             else arr[p].process(h, m);
                         }
@@ -1289,8 +1418,14 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
             case BlockKind::ReverbA:
             case BlockKind::ReverbB: {
                 const std::size_t k = op.index == static_cast<std::uint8_t>(BlockKind::ReverbA) ? 0 : 1;
+                if (P.mixMoved[k]) std::copy_n(data, n, P.dryBuf.data());
                 if (P.isPlate[k]) P.plate[k].process(data, n);
                 else P.fdn[k].process(data, n);
+                if (P.mixMoved[k]) {
+                    std::array<float, kChunk> mix;
+                    P.lanes->values(pid::fx(k == 0 ? pid::Fx::ReverbA : pid::Fx::ReverbB, 8), mix.data(), n);
+                    for (std::size_t j = 0; j < n; ++j) data[j] = (1.0f - mix[j]) * P.dryBuf[j] + mix[j] * data[j];
+                }
                 break;
             }
             default: break;
@@ -1300,13 +1435,23 @@ void LayerGraph::runRoute(std::size_t r, float* data, std::size_t n) noexcept KM
     }
 }
 
-/// The lanes of a group's output gain go on while its chain sleeps: n (at most kChunk) samples, as moveGain()
-/// or the Gain step would take them.
-static void skipGain(LevelLanes* lanes, std::uint8_t group, GroupState& G, std::size_t n) noexcept KM_REALTIME {
-    if (!G.moved) return;
+/// The lanes of a group go on while its chain sleeps: n (at most kChunk) samples, as the running group or the Gain
+/// step would take them.
+static void skipGroup(LevelLanes* lanes, std::uint8_t group, GroupState& G, std::size_t n) noexcept KM_REALTIME {
     std::array<float, LayerGraph::kChunk> f;
+    if (G.driveMoved) {
+        driveFactors(*lanes, group, G, f.data(), n);
+        G.lastDrive = f[n - 1];
+    }
+    if (!G.moved) return;
     lanes->factors(pid::shaper(group, pid::ShaperSlot::OutGain), f.data(), n);
     G.lastFactor = f[n - 1];
+}
+
+static void skipBell(LevelLanes* lanes, std::uint8_t e, BellLanes& B, std::size_t n) noexcept KM_REALTIME {
+    if (!B.moved()) return;
+    const BellValues to(*lanes, e, B, n);
+    B.filter.skip(to.log2Hz.data(), to.gainDb.data(), n);
 }
 
 bool LayerGraph::routeAtRest(std::size_t r) const noexcept KM_REALTIME {
@@ -1317,7 +1462,7 @@ bool LayerGraph::routeAtRest(std::size_t r) const noexcept KM_REALTIME {
         switch (op.kind) {
         case Op::Kind::Gain: break;
         case Op::Kind::Bell:
-            if (!P.bellBase[op.index].atRest()) return false;
+            if (!P.bellBase[op.index].atRest() || !P.bellLanes[op.index].filter.atRest()) return false;
             break;
         case Op::Kind::Segment: {
             const Segment& S = P.segs[op.index];
@@ -1326,7 +1471,7 @@ bool LayerGraph::routeAtRest(std::size_t r) const noexcept KM_REALTIME {
                 const GraphBlock& b = desc_.blocks[r][j];
                 if (!b.active) continue;
                 if (b.kind == BlockKind::EqBell) {
-                    if (!P.bellHi[S.tier][b.index].atRest()) return false;
+                    if (!P.bellHi[S.tier][b.index].atRest() || !P.bellLanes[b.index].filter.atRest()) return false;
                     continue;
                 }
                 const GroupState& G = P.groups[b.index];
@@ -1352,14 +1497,16 @@ void LayerGraph::skipRoute(std::size_t r, std::size_t n) noexcept KM_REALTIME {
     Pool& P = *pool_;
     for (std::size_t i = 0; i < P.numOps[r]; ++i) {
         const Op& op = P.ops[r][i];
-        if (op.kind == Op::Kind::Gain) skipGain(P.lanes, op.index, P.groups[op.index], n);
-        if (op.kind != Op::Kind::Segment) continue; // the bells keep no time
+        if (op.kind == Op::Kind::Gain) skipGroup(P.lanes, op.index, P.groups[op.index], n);
+        if (op.kind == Op::Kind::Bell) skipBell(P.lanes, op.index, P.bellLanes[op.index], n);
+        if (op.kind != Op::Kind::Segment) continue;
         const Segment& S = P.segs[op.index];
         if (S.band) P.band[op.index].skip(n);
         P.os[S.tier][op.index].skip(n);
         for (std::size_t j = S.first; j <= S.last; ++j) {
             const GraphBlock& b = desc_.blocks[r][j];
-            if (b.active && b.kind == BlockKind::ShaperGroup) skipGain(P.lanes, b.index, P.groups[b.index], n);
+            if (b.active && b.kind == BlockKind::ShaperGroup) skipGroup(P.lanes, b.index, P.groups[b.index], n);
+            if (b.active && b.kind == BlockKind::EqBell) skipBell(P.lanes, b.index, P.bellLanes[b.index], n);
         }
     }
 }
