@@ -401,6 +401,7 @@ add_library(km_pool_module MODULE pool_module/PoolModule.cpp)
 target_link_libraries(km_pool_module PRIVATE km::engine km::dsp km::options)
 add_executable(km_render_pool_tests
     unit/test_render_pool.cpp
+    unit/test_render_pool_idle.cpp
     unit/alloc_counter.cpp
     unit/no_error_dialogs.cpp)
 add_dependencies(km_render_pool_tests km_pool_module)

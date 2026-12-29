@@ -343,6 +343,9 @@ private:
       return real->takeJob(job);
     }
     void jobDone(bool made) noexcept override { real->jobDone(made); }
+    void useWorkFlag(std::atomic<bool> *flag) noexcept override {
+      real->useWorkFlag(flag);
+    }
     bool takeWarmJob(RenderJob &job) noexcept override {
       const bool got = real->takeWarmJob(job);
       if (got)

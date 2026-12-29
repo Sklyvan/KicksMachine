@@ -351,6 +351,12 @@ private:
       enteredNs.store(0);
       return result;
     }
+    bool takeWarmJob(km::engine::RenderJob &job) noexcept override {
+      return real->takeWarmJob(job);
+    }
+    void useWorkFlag(std::atomic<bool> *flag) noexcept override {
+      real->useWorkFlag(flag);
+    }
     km::engine::RenderHandoff &handoff() noexcept override {
       return real->handoff();
     }
