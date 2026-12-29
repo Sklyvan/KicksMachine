@@ -3829,3 +3829,13 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - The knob shows 0 to 100, as in the design Joan chose. Typed: "25", "25%" and "0.25" are all a quarter; the last is how the host writes it.
 - A click takes no keyboard focus, so the space bar still starts the host. Typing a number starts from the right click menu, or with Return or a digit when the knob has the focus by Tab. A click on the number would clash with the double click.
 - MIDI learn is not in the menu: nothing behind it exists yet.
+
+## D-688 The window gets its kick from the shared render pool (P7-UI-005)
+- Context: the centre display shows the kick that the next note plays, and nothing may be drawn again before a new render lands. The renders of the engine belong to the audio thread, and the plugin has less than 1 MB left of its 64 MB at 192 kHz (D-539), so a renderer of the window's own (over 5 MB) is out.
+- Decision: the open window is a second client of the pool (P4-CCH-008), served only when nobody waits for a kick that is played. The render key decides whether there is anything new. A kick that an instance holds under that key comes without a render.
+- Shown: the note played last, F until then; the host's tempo; velocity 127. Rendered at the host's rate up to 48 kHz, else at 48 kHz. Over 9.5 s the display says that the kick is too long, as the engine does not store it either.
+- While a knob turns: the newest state wins, at most one render at a time and 100 ms between two.
+- With punch retriggers, the punch ends where its last hit ends (D-682 left that open). Its pitch line is that of the first hit.
+- Memory: the window has 4.2 MB (64 less 59.5 for the engine and 0.3 for the processor, D-539), checked by the probe at 100 and 200 percent. The display as a cached image took it to 4.6 MB at 200 percent, so only the shape of the waveform is kept, one byte per pixel.
+- TAIL is not written when there is no room for the word before the end of the kick; the mark stays.
+- Rejected: reading the engine's stored renders (needs a second way out of the audio thread, and a kick that was never played has none); a render on the message thread (blocks the window).

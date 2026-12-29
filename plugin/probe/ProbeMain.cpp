@@ -28,6 +28,7 @@
 #include "Sha256.h"
 #include "dsp/TruePeak.h"
 #include "engine/BundledPresets.h"
+#include "engine/HostParams.h"
 #include "engine/Json.h"
 #include "engine/KickEngine.h"
 #include "engine/Macros.h"
@@ -58,6 +59,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if JUCE_LINUX
+#include <malloc.h>
+#endif
 
 #if JUCE_LINUX || JUCE_WINDOWS
 namespace juce::detail {
@@ -1147,6 +1152,130 @@ void checkControlsFollow() {
     require(wrongControl(*editor, *processor).isEmpty(), "an undone load does not show");
 }
 
+/// The kick in the middle of the window (P7-UI-005): the one that the next note plays, and no work for it
+/// while nothing about it changes.
+void checkKickDisplay() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    require(processor->loadPreset("raw_01"), "raw_01 does not load");
+    prepare(*processor);
+    Editor editor = openEditor(*processor);
+    auto& display = control<km::ui::KickDisplay>(*editor, "kickDisplay");
+    const auto& plot = display.plot();
+    const auto draw = [&] { (void)editor->createComponentSnapshot(editor->getLocalBounds()); };
+    const auto look = [&] {
+        tick(*editor);
+        dynamic_cast<KicksMachineEditor&>(*editor).showKick();
+    };
+    /// Refreshes until the kick on show is this one.
+    const auto comes = [&](const auto& right) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < end) {
+            look();
+            if (right(plot.kick())) {
+                draw();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    const auto settle = [&] { // whatever is still on its way
+        for (int i = 0; i < 150; ++i) {
+            look();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        draw();
+    };
+    require(comes([](const auto& k) { return std::abs(k.lengthMs - 460.0) < 0.1; }), "a new window shows no kick");
+
+    FixedTempo head;
+    processor->setPlayHead(&head);
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    const auto play = [&](int note) {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, note, juce::uint8{127}), 0);
+        processor->processBlock(buffer, midi);
+    };
+    play(29);
+    require(comes([](const auto& k) { return k.note == 29; }), "the display does not follow the note");
+    settle();
+
+    int waves = plot.wavesDrawn();
+    for (int i = 0; i < 100; ++i) {
+        play(29);
+        look();
+        draw();
+    }
+    settle();
+    require(plot.wavesDrawn() == waves, "a note without a new render draws the waveform again");
+    const auto slotOf = [&](const char* id) { return static_cast<std::size_t>(idsOf(*processor).indexOf(id)); };
+    processor->hostParameter(slotOf("master.gain")).setValueNotifyingHost(0.3f);
+    settle();
+    require(plot.wavesDrawn() == waves, "the master gain draws the waveform again");
+
+    // What a note plays, macros and host values included.
+    juce::Random random(505);
+    for (const char* id : {"zaag_02", "raw_01"}) {
+        require(processor->loadPreset(id), "a preset does not load");
+        randomise(*processor, random);
+        settle();
+        std::vector<float> host(km::engine::hostParams().size());
+        processor->readHostParameters(host.data());
+        const auto session = processor->session();
+        km::engine::ParamValues base = session.current().preset.values, played;
+        for (std::size_t i = 0; i < host.size(); ++i)
+            base.set(km::engine::ParamRegistry::instance()[km::engine::hostParams()[i].index].id, host[i]);
+        km::engine::KickEngine::playedValues(session.current().preset.macros, base, played);
+        const auto right = km::ui::pictureOf(played, 29, processor->hostBpm(), plot.kick().high.size());
+        const auto& shown = plot.kick();
+        require(std::abs(shown.lengthMs - right.lengthMs) < 1e-6 && shown.high == right.high && shown.low == right.low &&
+                    std::abs(shown.punchEndMs - right.punchEndMs) < 1e-6,
+                "the display shows another kick than the next note plays");
+        require(plot.wavesDrawn() > waves, "a new kick is not drawn");
+        waves = plot.wavesDrawn();
+    }
+
+    const long before = km::test::audioThreadAllocations();
+    {
+        const km::test::AudioThreadScope scope;
+        for (int i = 0; i < 200; ++i) look();
+    }
+    require(km::test::audioThreadAllocations() == before, "looking for a new kick allocates");
+
+#if JUCE_LINUX
+    // What the open window holds, seen as what closing it gives back; the pool keeps its renderer meanwhile.
+    // The engine may take 59.5 of the 64 MB (D-539), the processor 0.3: the rest is for the window, also on
+    // a screen with twice the pixels.
+    const auto held = [] {
+        const auto info = mallinfo2();
+        return static_cast<double>(info.uordblks + info.hblkhd) / 1.0e6;
+    };
+    for (const float scale : {1.0f, 2.0f}) {
+        if (editor == nullptr) editor = openEditor(*processor);
+        auto& plotNow = control<km::ui::KickDisplay>(*editor, "kickDisplay").plot();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (plotNow.kick().lengthMs <= 0.0 && std::chrono::steady_clock::now() < end) {
+            look();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        (void)editor->createComponentSnapshot(editor->getLocalBounds(), true, scale);
+        const double open = held();
+        editor.reset();
+        const double window = open - held();
+        std::cerr << "the open window holds " << window << " MB at " << scale << "\n";
+        require(!km::test::allocCounterActive() || window < 4.2, "the open window holds too much memory");
+    }
+    editor = openEditor(*processor);
+#endif
+
+    // Closed while its kick is being made.
+    randomise(*processor, random);
+    look();
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    editor.reset();
+    processor->setPlayHead(nullptr);
+}
+
 /// The window on a screen shows automation with nobody calling it, and nothing of it runs on once it is
 /// closed. False when there is no screen: a Linux build machine. Windows always has one here.
 bool checkWindowRefreshes() {
@@ -1475,6 +1604,7 @@ bool checkControls() {
     checkMacroRow();
     checkControlsFollow();
     checkControlsInUse();
+    checkKickDisplay();
     return checkWindowRefreshes();
 }
 

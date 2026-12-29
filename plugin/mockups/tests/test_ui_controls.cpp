@@ -285,6 +285,10 @@ TEST_CASE("a screen reader hears percent and moves in percent", "[ui][p7-ui-011]
     CHECK(std::abs(r.knob.getValue() - 0.5) < 1e-6);
     CHECK(r.begun == 1);
     CHECK(r.ended == 1);
+    r.knob.setEnabled(false); // a reader may still hold it
+    value->setValue(0.7);
+    CHECK(std::abs(r.knob.getValue() - 0.5) < 1e-6);
+    r.knob.setEnabled(true);
     CHECK(r.row.getDescription().isEmpty());
     r.row.setNames({});
     CHECK(r.row.getDescription() == "This preset has no macro knobs.");
@@ -316,6 +320,14 @@ TEST_CASE("typing gives the keyboard back", "[ui][p7-ui-011]") {
     CHECK(focused() == r.number().getCurrentTextEditor());
     r.number().hideEditor(false);
     CHECK_FALSE(r.knob.hasKeyboardFocus(true));
+
+    // Another knob takes the keyboard while the number is open: the first one can have it again later.
+    for (juce::PopupMenu::MenuItemIterator it(*menu); it.next();)
+        if (it.getItem().text == "Type a value") it.getItem().action();
+    r.row.knob(1).grabKeyboardFocus();
+    CHECK(pump([&] { return !r.number().isBeingEdited(); }));
+    r.knob.grabKeyboardFocus();
+    CHECK(focused() == &r.knob);
 
     // From the keyboard: back to the knob, which shows it.
     r.knob.grabKeyboardFocus();

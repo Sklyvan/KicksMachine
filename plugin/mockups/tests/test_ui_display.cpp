@@ -1,0 +1,395 @@
+// P7-UI-005: the centre display with the kick that plays (docs/contracts/P7-UI-005.md).
+#include "dsp/Envelope.h"
+#include "engine/BundledPresets.h"
+#include "engine/HostParams.h"
+#include "engine/KickEngine.h"
+#include "engine/PresetCatalog.h"
+#include "engine/ReferenceRenderer.h"
+#include "engine/RenderPool.h"
+#include "engine/TempoTime.h"
+#include "ui/KickDisplay.h"
+#include "ui/KickSource.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace km;
+using engine::ParamValues;
+using engine::pid::Layer;
+using engine::pid::LayerSlot;
+
+namespace {
+
+const engine::PresetCatalog& catalogue() {
+    static const engine::PresetCatalog c(engine::bundledPresets());
+    return c;
+}
+
+ParamValues played(const std::string& id) {
+    const auto& preset = catalogue().find(id)->preset;
+    ParamValues v;
+    engine::KickEngine::playedValues(preset.macros, preset.values, v);
+    return v;
+}
+
+/// A pool whose renders can be counted and held back.
+struct Pool {
+    std::atomic<bool> hold{false};
+    std::atomic<int> begun{0};
+    std::shared_ptr<engine::RenderPool> pool;
+
+    Pool() {
+        engine::RenderPool::Options options;
+        options.cores = 4; // one thread
+        options.render = [this](const engine::RenderJob& job, std::vector<float>& out, engine::RenderReport& report) {
+            ++begun;
+            while (hold) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            engine::ReferenceRenderer renderer;
+            return renderer.render(job.effective, job.request, out, &report);
+        };
+        pool = std::make_shared<engine::RenderPool>(options);
+    }
+    ~Pool() { hold = false; }
+};
+
+/// What the window does at each refresh of the display, until a picture has come.
+std::optional<ui::KickPicture> wait(ui::KickSource& source, int milliseconds = 10000) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+    while (std::chrono::steady_clock::now() < end) {
+        if (auto picture = source.take()) return picture;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return {};
+}
+
+/// When the envelope of a layer has ended, as the voice sets it up and runs it, in ms.
+double envelopeEnd(const ParamValues& v, Layer l, double bpm) {
+    const auto value = [&](LayerSlot s) { return static_cast<double>(v.get(engine::pid::layer(l, s))); };
+    const dsp::EnvSegment segments[] = {{0.001 * value(LayerSlot::AmpAttack), 1.0f, 0.0f},
+                                        {engine::layerHoldSeconds(v, l, bpm), 1.0f, 0.0f},
+                                        {0.001 * value(LayerSlot::AmpDecay), 0.0f, v.get(engine::pid::layer(l, LayerSlot::AmpTension))}};
+    dsp::Envelope envelope;
+    envelope.prepare(48000.0, 64);
+    envelope.setSegments(segments, 3);
+    envelope.noteOn();
+    float sample = 0.0f;
+    int n = 0;
+    for (; !envelope.finished(); ++n) envelope.process(&sample, 1);
+    return n / 48.0;
+}
+
+/// The layer alone, without any effect.
+std::vector<float> solo(ParamValues v, Layer l, double bpm) {
+    for (const auto& spec : engine::ParamRegistry::instance().all()) // every switch off, layers and effects
+        if (spec.type == engine::ParamType::Bool && spec.name.ends_with(" On")) v.set(spec.id, 0.0f);
+    v.set(engine::pid::layer(l, LayerSlot::Enabled), 1.0f);
+    std::vector<float> out;
+    engine::ReferenceRenderer renderer;
+    engine::RenderRequest request;
+    request.note = 29;
+    request.bpm = bpm;
+    REQUIRE(renderer.render(v, request, out));
+    return out;
+}
+
+/// After a layer has ended, the DC filter of the output still swings out, each sample the same part of the
+/// one before. How far the sound is from that: just before `ms`, and from there on.
+struct Around {
+    double before = 0.0, after = 0.0;
+};
+Around soundAround(const std::vector<float>& x, double ms) {
+    const auto at = [&](double t) { return std::min(static_cast<std::size_t>(std::max(48.0 * t, 1.0)), x.size()); };
+    double up = 0.0, down = 0.0;
+    for (std::size_t i = at(ms + 0.5); i < at(ms + 5.5); ++i) {
+        up += static_cast<double>(x[i]) * static_cast<double>(x[i - 1]);
+        down += static_cast<double>(x[i - 1]) * static_cast<double>(x[i - 1]);
+    }
+    const double part = down > 0.0 ? up / down : 0.0;
+    const auto most = [&](double from, double to) {
+        double out = 0.0;
+        for (std::size_t i = at(from); i < at(to); ++i) out = std::max(out, std::abs(static_cast<double>(x[i]) - part * static_cast<double>(x[i - 1])));
+        return out;
+    };
+    return {most(ms - 1.0, ms - 0.1), most(ms + 0.5, ms + 5.5)};
+}
+
+struct Text {
+    juce::String words;
+    juce::Rectangle<float> area, ink;
+};
+
+struct Shown {
+    ui::Theme theme;
+    ui::KickDisplay display{theme};
+    std::vector<Text> texts;
+
+    Shown(int width, int height) {
+        theme.onText = [this](const ui::DrawnText& t) {
+            const auto at = display.getLocalPoint(t.owner, juce::Point<float>());
+            texts.push_back({t.text, t.area + at, t.ink + at});
+        };
+        display.setSize(width, height);
+    }
+    void draw(ui::KickPicture kick) {
+        display.show({std::move(kick), "F0", 155.0, {}});
+        texts.clear();
+        (void)display.createComponentSnapshot(display.getLocalBounds());
+    }
+};
+
+} // namespace
+
+TEST_CASE("the display asks for a kick once and gets the one that plays", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    CHECK_FALSE(source.take());
+    source.want(played("raw_01"), 29, 155.0, 48000.0);
+    const auto first = wait(source);
+    REQUIRE(first);
+
+    ParamValues v = played("raw_01");
+    std::vector<float> kick;
+    engine::ReferenceRenderer renderer;
+    engine::RenderRequest request;
+    request.note = 29;
+    request.bpm = 155.0;
+    REQUIRE(renderer.render(v, request, kick));
+    CHECK(std::abs(first->lengthMs - static_cast<double>(kick.size()) / 48.0) < 1e-9);
+    CHECK(*std::ranges::max_element(first->high) == *std::ranges::max_element(kick));
+    CHECK(*std::ranges::min_element(first->low) == *std::ranges::min_element(kick));
+    CHECK(first->high.size() == 300);
+
+    // The same kick again and again, also with a value that no render depends on: nothing new.
+    for (int i = 0; i < 100; ++i) {
+        v.set(engine::pid::kMasterGain, i % 2 == 0 ? -6.0f : 0.0f);
+        source.want(v, 29, 155.0, 48000.0);
+        CHECK_FALSE(source.take());
+    }
+    CHECK_FALSE(wait(source, 200));
+    CHECK(pool.begun == 1);
+
+    source.want(v, 30, 155.0, 48000.0); // another note
+    REQUIRE(wait(source));
+    CHECK(pool.begun == 2);
+}
+
+TEST_CASE("while a knob turns, the newest kick wins", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    ParamValues v = played("raw_01");
+    pool.hold = true;
+    source.want(v, 29, 155.0, 48000.0);
+    while (pool.begun == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    for (int i = 1; i <= 50; ++i) {
+        v.set(engine::pid::kVoiceLengthSec, 0.5f + 0.01f * static_cast<float>(i));
+        source.want(v, 29, 155.0, 48000.0);
+    }
+    pool.hold = false;
+    // The one under way shows that something moves, then comes the last one, and none in between.
+    const auto old = wait(source), last = wait(source);
+    REQUIRE(old);
+    REQUIRE(last);
+    CHECK(std::abs(old->lengthMs - 460.0) < 0.05);
+    CHECK(std::abs(last->lengthMs - 1000.0) < 0.05);
+    CHECK_FALSE(wait(source, 200));
+    CHECK(pool.begun == 2);
+}
+
+TEST_CASE("back at the kick that shows, nothing is drawn again", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    ParamValues v = played("raw_01");
+    source.want(v, 29, 155.0, 48000.0);
+    REQUIRE(wait(source));
+    pool.hold = true;
+    ParamValues other = v;
+    other.set(engine::pid::kVoiceLengthSec, 0.9f);
+    source.want(other, 29, 155.0, 48000.0);
+    while (pool.begun < 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    source.want(v, 29, 155.0, 48000.0); // an undo while the other one is made
+    pool.hold = false;
+    const auto next = wait(source, 500);
+    if (next) { // it may show for a moment, but the kick that is set has to be the last to come
+        const auto last = wait(source);
+        REQUIRE(last);
+        CHECK(std::abs(last->lengthMs - 460.0) < 0.05);
+    }
+}
+
+TEST_CASE("a window can close while its kick is made", "[ui][p7-ui-005]") {
+    Pool pool;
+    pool.hold = true;
+    {
+        ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+        source.want(played("raw_01"), 29, 155.0, 48000.0);
+        while (pool.begun == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } // must not wait for the render
+    pool.hold = false;
+    ui::KickSource again(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    again.want(played("zaag_02"), 29, 155.0, 96000.0); // shown at a rate that costs little
+    REQUIRE(wait(again));
+}
+
+TEST_CASE("a kick over the limit is not made, and the display says so", "[ui][p7-ui-005]") {
+    Pool pool;
+    ui::KickSource source(300, std::make_unique<engine::PooledExecutor>(pool.pool));
+    ParamValues v = played("raw_01");
+    v.set(engine::pid::layer(Layer::Tail, LayerSlot::LengthMode), 1.0f);
+    v.set(engine::pid::layer(Layer::Tail, LayerSlot::AmpHoldBeats), 4.0f);
+    source.want(v, 29, 20.0, 48000.0); // four beats at 20 BPM are 12 seconds
+    const auto picture = wait(source);
+    REQUIRE(picture);
+    CHECK(picture->high.empty());
+    CHECK(picture->lengthMs > 9500.0);
+    CHECK(pool.begun == 0);
+
+    const juce::ScopedJuceInitialiser_GUI juce;
+    Shown shown(936, 230);
+    shown.draw(*picture);
+    CHECK(std::ranges::any_of(shown.texts, [](const Text& t) { return t.words == "This kick is too long to draw."; }));
+}
+
+TEST_CASE("the marks stand where the layers of the engine end", "[ui][p7-ui-005]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    Shown shown(936, 230);
+    std::mt19937 random(5);
+    const auto between = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(random); };
+    int toks = 0, punches = 0, hitsLater = 0, listened = 0, heard = 0;
+    for (const auto& entry : catalogue().entries())
+        for (int round = 0; round < 3; ++round) {
+            INFO(entry.id << " round " << round);
+            ParamValues v = played(entry.id);
+            const double bpm = round == 0 ? 155.0 : static_cast<double>(between(120.0f, 220.0f));
+            if (round > 0) { // the punch as somebody may set it
+                v.set(engine::pid::layer(Layer::Punch, LayerSlot::Enabled), 1.0f);
+                v.set(engine::pid::layer(Layer::Punch, LayerSlot::AmpAttack), between(0.0f, 5.0f));
+                v.set(engine::pid::layer(Layer::Punch, LayerSlot::AmpDecay), between(20.0f, 150.0f));
+            }
+            if (round == 2) {
+                v.set(engine::pid::retrig(engine::pid::RetrigSlot::Enabled), 1.0f);
+                v.set(engine::pid::retrig(engine::pid::RetrigSlot::Count), 2.0f);
+                v.set(engine::pid::retrig(engine::pid::RetrigSlot::OffsetBeats), 0.25f);
+            }
+            const auto kick = ui::pictureOf(v, 29, bpm, 1000);
+            REQUIRE(kick.lengthMs > 0.0);
+            shown.draw(kick);
+            const auto on = [&](Layer l) { return v.getBool(engine::pid::layer(l, LayerSlot::Enabled)); };
+            for (const auto& mark : shown.display.plot().marks()) {
+                INFO(mark.name << " at " << mark.ms);
+                // Where it is drawn, read back from its place in the window.
+                const auto plot = shown.display.plot().plot();
+                const double drawn = static_cast<double>((mark.x - plot.getX()) / plot.getWidth()) * kick.lengthMs;
+                double end = 0.0;
+                Layer last = Layer::Punch;
+                if (mark.name == "TOK") {
+                    ++toks;
+                    for (const Layer l : {Layer::Tok, Layer::Tick, Layer::Noise})
+                        if (on(l))
+                            if (const double e = envelopeEnd(v, l, bpm); e <= 30.1 && e > end) end = e, last = l;
+                } else {
+                    ++punches;
+                    end = envelopeEnd(v, Layer::Punch, bpm);
+                }
+                if (round == 0 && end + 6.0 < kick.lengthMs) { // and heard
+                    const auto [before, after] = soundAround(solo(v, last, bpm), drawn);
+                    INFO("before " << before << ", after " << after);
+                    CHECK(after < 1.0e-4);
+                    heard += before > 5.0 * after ? 1 : 0;
+                    ++listened;
+                }
+                if (last == Layer::Punch && v.getBool(engine::pid::retrig(engine::pid::RetrigSlot::Enabled))) {
+                    ++hitsLater;
+                    end += v.getInt(engine::pid::retrig(engine::pid::RetrigSlot::Count)) *
+                           static_cast<double>(v.get(engine::pid::retrig(engine::pid::RetrigSlot::OffsetBeats))) * 60000.0 / bpm;
+                }
+                CHECK(std::abs(drawn - std::min(end, kick.lengthMs)) <= 1.0);
+            }
+        }
+    CHECK(toks > 10);
+    CHECK(punches > 30);
+    CHECK(hitsLater > 10);
+    INFO(heard << " of " << listened);
+    CHECK(heard >= 10); // some layers are too quiet at their end to hear when it is
+}
+
+TEST_CASE("no label of the display meets another at any setting", "[ui][p7-ui-005]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    for (const auto [width, height] : {std::pair{936, 230}, {608, 290}, {936, 290}}) {
+        Shown shown(width, height);
+        for (const double length : {250.0, 460.0, 2000.0, 8000.0})
+            for (const double tok : {0.0, 0.5, 30.0})
+                for (const double punchPart : {0.0, 0.01, 0.2, 0.9, 0.97, 1.0})
+                    for (const double sweep : {0.0, 1.0, 4.0, 12.0, 96.0})
+                        for (const double sweepMs : {1.0, 30.0, 0.5 * length, 0.9 * length, 0.999 * length, 2000.0})
+                            for (const double noteHz : {8.2, 43.65, 12543.0}) {
+                                ui::KickPicture k;
+                                k.lengthMs = length;
+                                k.low.assign(200, -0.5f);
+                                k.high.assign(200, 0.5f);
+                                k.tokEndMs = tok;
+                                k.punchEndMs = std::max(tok, punchPart * length);
+                                const auto line = [&](double semitones, double ms) {
+                                    ui::PitchLine l;
+                                    l.sweepSemitones = semitones;
+                                    l.sweepMs = ms;
+                                    l.noteHz = noteHz;
+                                    for (int i = 0; i <= 20; ++i) {
+                                        const double at = length * i / 20.0;
+                                        l.points.push_back({at, noteHz * std::exp2(semitones * std::max(0.0, 1.0 - at / ms) / 12.0)});
+                                    }
+                                    return l;
+                                };
+                                k.pitch.push_back(line(sweep, sweepMs));
+                                if (sweepMs < 100.0) k.pitch.push_back(line(96.0, 200.0)); // a wide axis over a flat line
+                                shown.draw(std::move(k));
+                                const auto room = shown.display.getLocalBounds().toFloat();
+                                for (std::size_t i = 0; i < shown.texts.size(); ++i) {
+                                    const auto& a = shown.texts[i];
+                                    if (!room.contains(a.ink) || !a.area.expanded(0.01f).contains(a.ink))
+                                        FAIL(a.words << " is cut: " << width << " " << length << " " << tok << " " << punchPart << " " << sweep << " " << sweepMs << " " << noteHz);
+                                    for (std::size_t j = 0; j < i; ++j)
+                                        if (a.ink.intersects(shown.texts[j].ink))
+                                            FAIL(a.words << " over " << shown.texts[j].words << ": " << width << " " << length << " " << tok << " " << punchPart
+                                                         << " " << sweep << " " << sweepMs << " " << noteHz);
+                                }
+                            }
+    }
+    SUCCEED();
+}
+
+TEST_CASE("the waveform is drawn when a kick is shown and at no other time", "[ui][p7-ui-005]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    struct Window final : juce::Component { // what is around the display draws itself again and again
+        void paint(juce::Graphics& g) override { g.fillAll(juce::Colours::black); }
+    } window;
+    Shown shown(936, 230);
+    window.setSize(960, 620);
+    window.addAndMakeVisible(shown.display);
+    const auto look = [&] { (void)window.createComponentSnapshot(window.getLocalBounds()); };
+    shown.display.show({ui::pictureOf(played("raw_01"), 29, 155.0, 500), "F0", 155.0, {}});
+    look();
+    const int before = shown.display.plot().wavesDrawn();
+    CHECK(before >= 1);
+    for (int i = 0; i < 100; ++i) look();
+    CHECK(shown.display.plot().wavesDrawn() == before);
+    shown.display.show({ui::pictureOf(played("zaag_02"), 29, 155.0, 500), "F0", 155.0, {}});
+    look();
+    CHECK(shown.display.plot().wavesDrawn() == before + 1);
+    // Another tempo with the same kick: the line changes, the waveform stays.
+    CHECK(shown.display.line().contains("155 BPM"));
+    shown.display.showTempo(200.0);
+    look();
+    CHECK(shown.display.line().contains("200 BPM"));
+    CHECK(shown.display.plot().wavesDrawn() == before + 1);
+    window.removeAllChildren();
+}

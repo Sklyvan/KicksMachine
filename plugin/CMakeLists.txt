@@ -50,7 +50,11 @@ target_sources(KicksMachine PRIVATE
     Source/plugin/ParameterBinding.cpp
     Source/plugin/HostPointReader.cpp
     Source/ui/Theme.cpp
-    Source/ui/MacroRow.cpp)
+    Source/ui/MacroRow.cpp
+    Source/ui/KickPicture.cpp
+    Source/ui/KickSource.cpp
+    Source/ui/KickDisplay.cpp
+    Source/ui/ViewState.cpp)
 
 target_compile_definitions(KicksMachine PUBLIC
     JUCE_WEB_BROWSER=0

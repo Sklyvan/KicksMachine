@@ -1,5 +1,6 @@
 #include "ui/Views.h"
 
+#include "ui/KickDisplay.h"
 #include "ui/MacroRow.h"
 
 #include <algorithm>
@@ -221,13 +222,15 @@ private:
     juce::Component *preset_, *roll_, *a_, *b_, *undo_, *redo_, *quality_, *status_, *cpu_;
 };
 
-/// The kick: waveform, pitch, sections, playhead.
-class KickDisplay final : public View {
+/// The display with the buttons of the design. The plugin shows none before it does something.
+class DesignDisplay final : public KickDisplay {
 public:
-    KickDisplay(const Theme& theme, const DisplayState& state) : View(theme, "Kick display"), state_(state) {
+    DesignDisplay(const Theme& theme, const DisplayState& state) : KickDisplay(theme) {
         pitch_ = &add<Button>("Pitch curve", Button::Look{"Pitch", Icon::None, true, true});
         lanes_ = &add<Button>("Automation lanes", Button::Look{"Lanes"});
         drag_ = &add<Button>("Drag the kick out as a WAV", Button::Look{"Drag WAV", Icon::DragOut});
+        setLineMargins(134.0f, 122.0f);
+        show(state);
     }
 
     void resized() override {
@@ -236,178 +239,11 @@ public:
         top.removeFromLeft(4);
         lanes_->setBounds(top.removeFromLeft(58));
         drag_->setBounds(top.removeFromRight(108));
-        info_ = top.reduced(14, 0).toFloat();
-        plot_ = getLocalBounds().toFloat().withTrimmedLeft(46.0f).withTrimmedRight(54.0f).withTrimmedTop(62.0f).withTrimmedBottom(26.0f);
-    }
-
-    void paint(Graphics& g) override {
-        const bool playing = state_.playheadMs.has_value();
-        Theme::card(g, getLocalBounds().toFloat(), Tone::Panel, playing ? Tone::Highlight : Tone::Outline);
-        const auto& kick = state_.kick;
-        String info = state_.note + "   " + String(juce::roundToInt(state_.bpm)) + " BPM   " + String(juce::roundToInt(kick.lengthMs)) + " ms";
-        auto infoArea = info_;
-        if (playing) {
-            Path triangle;
-            triangle.addTriangle(0.0f, 0.0f, 0.0f, 10.0f, 9.0f, 5.0f);
-            g.setColour(c(Tone::Highlight));
-            g.fillPath(triangle, juce::AffineTransform::translation(infoArea.getX(), infoArea.getCentreY() - 5.0f));
-            infoArea.removeFromLeft(15.0f);
-            info = "Playing   " + info;
-        }
-        text(g, info, infoArea, Face::Value, 13.0f, playing ? Tone::Highlight : Tone::TextDim, Tone::Panel);
-        if (kick.high.empty() || kick.lengthMs <= 0.0) return;
-        drawGrid(g);
-        drawWave(g);
-        drawSections(g);
-        if (!kick.pitch.empty()) drawPitch(g);
-        if (playing) {
-            const float x = xOf(*state_.playheadMs);
-            g.setColour(c(Tone::Window)); // yellow stands on black only, and the played wave is light
-            g.fillRect(x - 3.0f, plot_.getY(), 6.0f, plot_.getHeight());
-            g.setColour(c(Tone::Highlight));
-            g.fillRect(x - 1.0f, plot_.getY(), 2.0f, plot_.getHeight());
-        }
+        KickDisplay::resized();
     }
 
 private:
-    [[nodiscard]] float xOf(double ms) const {
-        return plot_.getX() + plot_.getWidth() * static_cast<float>(ms / state_.kick.lengthMs);
-    }
-    /// The pitch axis: logarithmic, from a little under the lowest pitch to a little over the highest.
-    [[nodiscard]] std::pair<double, double> pitchRange() const {
-        double low = 1.0e9, high = 0.0;
-        for (const auto& line : state_.kick.pitch)
-            for (const auto& p : line.points) low = std::min(low, p.hz), high = std::max(high, p.hz);
-        return {low / 1.35, std::max(high * 1.35, 4.0 * low)};
-    }
-    [[nodiscard]] float yOf(double hz) const {
-        const auto [low, high] = pitchRange();
-        return plot_.getBottom() - plot_.getHeight() * static_cast<float>(std::log(hz / low) / std::log(high / low));
-    }
-
-    void drawGrid(Graphics& g) const {
-        const float width = plot_.getWidth();
-        const double length = state_.kick.lengthMs;
-        double step = 10.0;
-        for (const double s : {20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0})
-            if (static_cast<float>(step / length) * width < 60.0f) step = s;
-        for (double t = 0.0; t <= length; t += step) {
-            const float x = xOf(t);
-            g.setColour(c(Tone::Track));
-            g.fillRect(x, plot_.getBottom(), 1.0f, 4.0f);
-            if (x + 25.0f > static_cast<float>(getWidth()) - 34.0f) continue; // room for the unit
-            text(g, String(juce::roundToInt(t)), {x - 25.0f, plot_.getBottom() + 4.0f, 50.0f, 16.0f}, Face::Value, 11.0f, Tone::TextDim,
-                 Tone::Panel, Justification::centred);
-        }
-        text(g, "ms", {static_cast<float>(getWidth()) - 32.0f, plot_.getBottom() + 4.0f, 22.0f, 16.0f}, Face::Body, 11.0f,
-             Tone::TextDim, Tone::Panel, Justification::centredRight);
-        const auto [low, high] = pitchRange();
-        for (const double hz : {20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0}) {
-            if (hz < low * 1.1 || hz > high / 1.1) continue;
-            const float y = yOf(hz);
-            g.setColour(c(Tone::Track));
-            g.fillRect(plot_.getX(), y - 0.5f, width, 1.0f);
-            text(g, hz < 1000.0 ? String(juce::roundToInt(hz)) : String(juce::roundToInt(0.001 * hz)) + "k", {plot_.getRight() + 6.0f, y - 8.0f, 24.0f, 16.0f},
-                 Face::Value, 11.0f, Tone::Accent, Tone::Panel);
-        }
-        text(g, "Hz", {plot_.getRight() + 6.0f, plot_.getY() - 20.0f, 24.0f, 16.0f}, Face::Body, 11.0f, Tone::Accent, Tone::Panel);
-    }
-
-    void drawWave(Graphics& g) const {
-        const auto& kick = state_.kick;
-        float peak = 1.0e-6f;
-        for (std::size_t i = 0; i < kick.high.size(); ++i) peak = std::max({peak, kick.high[i], -kick.low[i]});
-        const float middle = plot_.getCentreY();
-        const float gain = 0.47f * plot_.getHeight() / peak;
-        const auto x = [&](std::size_t i) {
-            return plot_.getX() + plot_.getWidth() * (static_cast<float>(i) + 0.5f) / static_cast<float>(kick.high.size());
-        };
-        Path wave; // between the zero line and the samples
-        wave.startNewSubPath(plot_.getX(), middle);
-        for (std::size_t i = 0; i < kick.high.size(); ++i) wave.lineTo(x(i), middle - gain * std::max(kick.high[i], 0.0f));
-        wave.lineTo(plot_.getRight(), middle);
-        for (std::size_t i = kick.low.size(); i-- > 0;) wave.lineTo(x(i), middle - gain * std::min(kick.low[i], 0.0f));
-        wave.closeSubPath();
-        g.setColour(c(Tone::Wave));
-        g.fillPath(wave);
-        g.fillRect(plot_.getX(), middle - 0.5f, plot_.getWidth(), 1.0f);
-        if (state_.playheadMs) {
-            const Graphics::ScopedSaveState saved(g);
-            g.reduceClipRegion(plot_.withRight(xOf(*state_.playheadMs)).toNearestInt());
-            g.setColour(c(Tone::WavePlayed));
-            g.fillPath(wave);
-        }
-    }
-
-    void drawSections(Graphics& g) const {
-        const auto& kick = state_.kick;
-        const auto band = plot_.withY(plot_.getY() - 22.0f).withHeight(18.0f);
-        const auto mark = [&](double ms, bool throughNames = true) {
-            g.setColour(c(Tone::Text));
-            const float x = xOf(ms);
-            for (float y = throughNames ? band.getY() : plot_.getY(); y < plot_.getBottom(); y += 6.0f) g.fillRect(x - 0.5f, y, 1.0f, 3.0f);
-        };
-        const auto name = [&](const char* word, Rectangle<float> area, Justification where = Justification::centredLeft) {
-            text(g, word, area, Face::Display, 12.0f, Tone::Text, Tone::Panel, where);
-        };
-        const bool tok = kick.tokEndMs > 0.0, punch = kick.punchEndMs > kick.tokEndMs, tail = kick.lengthMs > kick.punchEndMs;
-        // The click lasts a few milliseconds: its name stands before the start of the kick.
-        if (tok) name("TOK", band.withX(10.0f).withWidth(plot_.getX() - 14.0f), Justification::centredRight), mark(kick.tokEndMs);
-        // A short punch in a narrow display: its name reaches past its end, and TAIL makes room.
-        const float punchName = xOf(kick.tokEndMs) + 6.0f, tailMark = xOf(kick.punchEndMs) + 6.0f;
-        const float punchEnds = punch ? punchName + std::ceil(Theme::widthOf(theme_.font(Face::Display, 12.0f), "PUNCH")) + 6.0f : 0.0f;
-        if (punch) name("PUNCH", band.withX(punchName).withWidth(60.0f));
-        if (tail && (tok || punch)) name("TAIL", band.withX(std::max(tailMark, punchEnds)).withWidth(60.0f));
-        if (punch && tail) mark(kick.punchEndMs, tailMark >= punchEnds);
-    }
-
-    void drawPitch(Graphics& g) const {
-        const auto stroke = [&](const PitchLine& line, Tone t, float width) {
-            Path curve;
-            curve.startNewSubPath(xOf(line.points.front().ms), yOf(line.points.front().hz));
-            for (const auto& p : line.points) curve.lineTo(xOf(p.ms), yOf(p.hz));
-            g.setColour(c(t));
-            g.strokePath(curve, juce::PathStrokeType(width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        };
-        const auto& kick = state_.kick;
-        // The punch, when it falls in another way: thin and without nodes, under the line of the note.
-        for (std::size_t i = 1; i < kick.pitch.size(); ++i) {
-            stroke(kick.pitch[i], Tone::Window, 4.0f);
-            stroke(kick.pitch[i], Tone::Accent, 1.25f);
-        }
-        const PitchLine& main = kick.pitch.front();
-        stroke(main, Tone::AccentGlow, 8.0f);
-        stroke(main, Tone::Window, 5.0f);
-        stroke(main, Tone::Accent, 2.5f);
-
-        const auto node = [&](double ms, double hz) {
-            const auto r = Rectangle<float>(11.0f, 11.0f).withCentre({xOf(ms), yOf(hz)});
-            g.setColour(c(Tone::Window));
-            g.fillEllipse(r.expanded(1.5f));
-            g.setColour(c(Tone::Accent));
-            g.drawEllipse(r.reduced(1.25f), 2.5f);
-        };
-        const auto tag = [&](const String& s, float x, float y) {
-            const auto f = theme_.font(Face::Value, 11.0f);
-            const auto r = Rectangle<float>(x, y, std::ceil(Theme::widthOf(f, s)) + 12.0f, 17.0f);
-            g.setColour(c(Tone::Window));
-            g.fillRoundedRectangle(r, 4.0f);
-            text(g, s, r.reduced(5.0f, 0.0f), Face::Value, 11.0f, Tone::Accent, Tone::Window, Justification::centred);
-        };
-        if (main.sweepSemitones <= 0.0) return;
-        const double top = main.noteHz * std::exp2(main.sweepSemitones / 12.0);
-        node(0.0, top);
-        tag("+" + String(juce::roundToInt(main.sweepSemitones)) + " st", xOf(0.0) + 12.0f, yOf(top) - 8.0f);
-        if (main.sweepMs < kick.lengthMs) {
-            node(main.sweepMs, main.noteHz);
-            tag(String(juce::roundToInt(main.sweepMs)) + " ms", xOf(main.sweepMs) + (main.sweepMs > 0.85 * kick.lengthMs ? -62.0f : 12.0f),
-                yOf(main.noteHz) - 22.0f);
-        }
-    }
-
-    const DisplayState& state_;
     juce::Component *pitch_, *lanes_, *drag_;
-    Rectangle<float> info_, plot_;
 };
 
 class BlockChip final : public View {
@@ -731,7 +567,7 @@ MainView::MainView(const Theme& theme, ViewState state) : View(theme, "KicksMach
     if (state_.browser) {
         browser_ = &add<PresetBrowser>(*state_.browser);
     } else {
-        display_ = &add<KickDisplay>(state_.display);
+        display_ = &add<DesignDisplay>(state_.display);
         if (state_.panel) panel_ = &add<BlockPanel>(*state_.panel);
         layers_ = &add<LayerStrip>(state_.layers, state_.panel ? state_.panel->id : String());
     }

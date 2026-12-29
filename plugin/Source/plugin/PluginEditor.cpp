@@ -7,6 +7,7 @@
 
 #include <limits>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -25,6 +26,7 @@ const juce::Colour kYellow(0xffffe135);
 constexpr int kMargin = 16;
 constexpr int kRowHeight = 30;
 constexpr double kRefreshSeconds = 0.03; ///< at least, between two looks at the host values
+constexpr int kFirstNote = 41; ///< F, in the middle of the usual kicks; shown until a note is played
 
 juce::String text(std::string_view s) { return juce::String::fromUTF8(s.data(), static_cast<int>(s.size())); }
 
@@ -108,7 +110,8 @@ private:
 };
 
 KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
-    : AudioProcessorEditor(&p), processor_(p), look_(scheme()) {
+    : AudioProcessorEditor(&p), processor_(p), look_(scheme()), session_(p.session()),
+      kicks_(km::ui::kPictureColumns, std::make_unique<km::engine::PooledExecutor>()) {
     look_.setColour(juce::Slider::trackColourId, kOrange);
     look_.setColour(juce::Slider::thumbColourId, kText);
     look_.setColour(juce::Slider::backgroundColourId, kOutline);
@@ -131,6 +134,8 @@ KicksMachineEditor::KicksMachineEditor(KicksMachineProcessor& p)
     presets_.onChange = [this] { choosePreset(); };
     addAndMakeVisible(presets_);
 
+    kick_.setComponentID("kickDisplay");
+    addAndMakeVisible(kick_);
     addAndMakeVisible(macroRow_);
     setUp(listLabel_, "All parameters", 16.0f, true);
     addAndMakeVisible(listLabel_);
@@ -184,7 +189,9 @@ void KicksMachineEditor::choosePreset() {
 }
 
 void KicksMachineEditor::showPreset() {
-    const km::engine::Session session = processor_.session();
+    session_ = processor_.session();
+    const km::engine::Session& session = session_;
+    newValues_ = true; // the preset also holds values and macros that no host parameter shows
     const auto entries = KicksMachineProcessor::catalogue().entries();
     // A set can hold a preset that this release has changed or does not have. It is named, not selected:
     // choosing the entry in the list then loads the one of this release.
@@ -207,6 +214,29 @@ void KicksMachineEditor::refresh(double seconds) {
     if (seconds >= refreshed_ && seconds < refreshed_ + kRefreshSeconds) return; // also when that clock jumps back
     refreshed_ = seconds;
     showParameters();
+    showKick();
+}
+
+void KicksMachineEditor::showKick() {
+    const Wanted now{processor_.lastNote().value_or(kFirstNote), processor_.hostBpm(), processor_.getSampleRate()};
+    if (newValues_ || now != wanted_) {
+        newValues_ = false;
+        wanted_ = now;
+        const auto& preset = session_.current().preset;
+        std::array<float, km::engine::kMaxAutomatable> host;
+        processor_.readHostParameters(host.data());
+        km::engine::ParamValues base = preset.values, played;
+        const auto& registry = km::engine::ParamRegistry::instance();
+        const auto hostParams = km::engine::hostParams();
+        for (std::size_t i = 0; i < hostParams.size(); ++i) base.set(registry[hostParams[i].index].id, host[i]);
+        km::engine::KickEngine::playedValues(preset.macros, base, played);
+        kicks_.want(played, now.note, now.bpm, now.sampleRate);
+        kick_.showTempo(now.bpm); // most kicks are the same at every tempo
+    }
+    if (auto kick = kicks_.take()) {
+        const auto note = km::ui::noteName(kick->note);
+        kick_.show({std::move(*kick), note, wanted_.bpm, {}});
+    }
 }
 
 void KicksMachineEditor::showParameters() {
@@ -215,6 +245,7 @@ void KicksMachineEditor::showParameters() {
     processor_.readHostParameters(now.data());
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         if (juce::exactlyEqual(now[i], shown_[i])) continue;
+        newValues_ = true;
         bool shown = rows_[i]->showParameter();
         for (auto& k : knobs_)
             if (k.binding && k.slot == i) shown = k.binding->show() && shown;
@@ -236,6 +267,8 @@ void KicksMachineEditor::resized() {
     macroRow_.setBounds(area.removeFromBottom(138));
     area.removeFromBottom(12);
 
+    kick_.setBounds(area.removeFromTop(230));
+    area.removeFromTop(8);
     listLabel_.setBounds(area.removeFromTop(24));
     list_.setBounds(area);
     int y = 0;

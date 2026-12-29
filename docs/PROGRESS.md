@@ -1,6 +1,8 @@
 # Progress
 
 ## Now
+- **The centre display in the running window (P7-UI-005, D-688, contract `P7-UI-005.md`, branch feat/ui-window); `passes` untouched:** waveform, pitch line and the ends of tok and punch of the kick that the next note plays. The render comes from the shared pool; 100 notes draw the waveform 0 times. The open window holds 2.1 MB at 200 percent (its share is 4.2).
+  - Not there: playhead, the buttons Pitch, Lanes and Drag WAV, nodes that can be dragged. Not covered: Windows, macOS, a real host, the slow tests.
 - **The macro row of the design in the running window (P7-UI-010, P7-UI-011, D-686, contract `P7-UI-010.md`, branch feat/ui-window); `passes` untouched:** 4 to 8 knobs named by the preset, in percent, with fine drag, wheel, reset to the preset's value, typing, right click menu and keyboard. Plugin and mockups use the same class. Preset drop-down and parameter list are still the interim ones.
   - Not there: MIDI learn (no feature behind it yet). Not covered: Windows, macOS, a real host.
 - **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 and 002 pass, 003 waits for Joan to see the pictures:** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.

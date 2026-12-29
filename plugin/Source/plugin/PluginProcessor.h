@@ -72,6 +72,14 @@ public:
     /// The host values as the next block reads them, plain, in hostParams() order. Any thread.
     void readHostParameters(float* values) const noexcept;
 
+    /// The note played last, also that of a restored set; nothing before the first. Any thread but the audio thread.
+    [[nodiscard]] std::optional<int> lastNote() {
+        const auto recent = loader_.recentNotes();
+        return recent.count > 0 ? std::optional<int>(recent.notes[0]) : std::nullopt;
+    }
+    /// The tempo the host gave last, 120 before any. Any thread.
+    [[nodiscard]] double hostBpm() const noexcept { return hostBpm_.load(std::memory_order_relaxed); }
+
     void addHostPoints(const juce::AudioProcessorParameter& parameter, const km::engine::PointQueue& queue) noexcept KM_REALTIME override;
     void clearHostPoints() noexcept KM_REALTIME override { points_.clear(); }
 
@@ -128,6 +136,8 @@ private:
     std::array<std::size_t, km::engine::kMaxAutomatable> slotOf_{}; ///< by JUCE's parameter index
     std::array<float, km::engine::kMaxAutomatable> values_{};
     km::engine::HostPoints points_;
+    std::atomic<double> hostBpm_{120.0}; ///< for the window; the engine keeps its own
+    static_assert(std::atomic<double>::is_always_lock_free);
     std::array<km::engine::MidiEvent, kMaxEvents> events_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(KicksMachineProcessor)

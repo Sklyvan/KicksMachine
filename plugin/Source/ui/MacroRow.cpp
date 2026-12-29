@@ -40,6 +40,11 @@ public:
         setColour(backgroundWhenEditingColourId, c(Tone::Window));
         setColour(outlineWhenEditingColourId, c(Tone::Highlight));
     }
+    std::function<void()> onLostKeyboard; ///< the editor closes, and something else has the keyboard already
+    void editorAboutToBeHidden(juce::TextEditor* editor) override {
+        if (onLostKeyboard && !editor->hasKeyboardFocus(true)) onLostKeyboard();
+        Label::editorAboutToBeHidden(editor);
+    }
     void paint(Graphics& g) override {
         if (!isBeingEdited())
             theme_.text(g, *this, getText(), getLocalBounds().toFloat(), Face::Value, 17.0f, Tone::Text, Tone::Raised, Justification::centred);
@@ -157,13 +162,14 @@ void MacroKnob::focusGained(FocusChangeType) {
 }
 
 void MacroKnob::turnTo(double value) {
+    if (!isEnabled()) return;
     const ScopedDragNotification gesture(*this);
     setValue(value, juce::sendNotificationSync);
 }
 
 // Both may come from a menu that was open while another preset took the knob away.
 void MacroKnob::reset() {
-    if (isEnabled()) turnTo(getDoubleClickReturnValue());
+    turnTo(getDoubleClickReturnValue());
 }
 
 void MacroKnob::type(const String& start, bool fromKeyboard) {
@@ -171,6 +177,7 @@ void MacroKnob::type(const String& start, bool fromKeyboard) {
     returnsKeyboard_ = false;
     showTextBox();
     returnsKeyboard_ = !fromKeyboard;
+    static_cast<NumberBox*>(number())->onLostKeyboard = [this] { returnsKeyboard_ = false; };
     if (auto* editor = number()->getCurrentTextEditor(); editor != nullptr && start.isNotEmpty()) {
         editor->setText(start, false);
         editor->moveCaretToEnd();

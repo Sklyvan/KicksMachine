@@ -5,6 +5,8 @@ set(_km_ui "${PROJECT_SOURCE_DIR}/plugin/Source/ui")
 add_library(km_ui STATIC EXCLUDE_FROM_ALL
     "${_km_ui}/Theme.cpp"
     "${_km_ui}/KickPicture.cpp"
+    "${_km_ui}/KickSource.cpp"
+    "${_km_ui}/KickDisplay.cpp"
     "${_km_ui}/ViewState.cpp"
     "${_km_ui}/MacroRow.cpp"
     "${_km_ui}/Views.cpp")
@@ -42,6 +44,7 @@ if(KM_BUILD_TESTS)
         tests/test_ui_fonts.cpp
         tests/test_ui_mockups.cpp
         tests/test_ui_controls.cpp
+        tests/test_ui_display.cpp
         "${PROJECT_SOURCE_DIR}/tests/unit/no_error_dialogs.cpp")
     target_link_libraries(km_ui_tests PRIVATE km::ui km::presets Catch2::Catch2WithMain)
     catch_discover_tests(km_ui_tests PROPERTIES LABELS "fast" DISCOVERY_MODE PRE_TEST)
