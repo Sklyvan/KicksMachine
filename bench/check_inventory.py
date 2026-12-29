@@ -35,6 +35,7 @@ BENCHMARKS: dict[str, tuple[str, ...]] = {
     "GatedReverb.h": ("BM_GatedReverb",),
     "LiveFormant.h": ("BM_LiveFormant",),
     "Loudness.h": ("BM_LoudnessNormaliserMeasure",),
+    "MovingBell.h": ("BM_BellLanes",),
     "NonlinearStage.h": ("BM_NonlinearStageTanh",),
     "Oscillator.h": ("BM_OscillatorSaw",),
     "Oversampler.h": ("BM_OversamplerRoundTrip",),
