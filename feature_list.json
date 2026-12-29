@@ -3892,7 +3892,7 @@
         "Unit test lists theme colours and asserts each is in the allowed palette set or a tint/opacity of it",
         "Contrast test: all text/background pairs at least 4.5:1 (computed in tests/unit/test_theme_contrast.cpp)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P7-UI-002",
@@ -3907,7 +3907,7 @@
         "LICENSES.md has a row per font with SIL OFL or similar",
         "Value readouts use tabular figures (screenshot width test: digits 0 to 9 equal advance)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P7-UI-003",

@@ -260,6 +260,8 @@ public:
         if (!kick.pitch.empty()) drawPitch(g);
         if (playing) {
             const float x = xOf(*state_.playheadMs);
+            g.setColour(c(Tone::Window)); // yellow stands on black only, and the played wave is light
+            g.fillRect(x - 3.0f, plot_.getY(), 6.0f, plot_.getHeight());
             g.setColour(c(Tone::Highlight));
             g.fillRect(x - 1.0f, plot_.getY(), 2.0f, plot_.getHeight());
         }

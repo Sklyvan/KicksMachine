@@ -251,6 +251,31 @@ TEST_CASE("green is for a state only, and a state shows without colour", "[ui][p
     CHECK(differ >= 8);
 }
 
+TEST_CASE("yellow lines stand on black", "[ui][p7-ui-001]") {
+    const juce::ScopedJuceInitialiser_GUI juce;
+    for (const auto& entry : catalogue().entries()) {
+        INFO(entry.id);
+        const Drawn d(ui::mockups::state(catalogue(), entry.id, ui::mockups::kStates[0]));
+        const auto yellow = ui::Theme::colour(Tone::Highlight);
+        // The playhead: the longest upright run of yellow away from the frame.
+        int column = 0, top = 0, longest = 0;
+        for (int x = 60; x < 880; ++x)
+            for (int y = 90, run = 0; y < 330; ++y) {
+                run = d.image.getPixelAt(x, y) == yellow ? run + 1 : 0;
+                if (run > longest) longest = run, column = x, top = y - run + 1;
+            }
+        REQUIRE(longest > 60);
+        for (const int side : {-1, 1}) {
+            int x = column;
+            while (d.image.getPixelAt(x, top + longest / 2) == yellow) x += side;
+            x += side; // past a column that yellow and its ground share
+            int light = 0;
+            for (int y = top; y < top + longest; ++y) light += d.image.getPixelAt(x, y).getPerceivedBrightness() > 0.3f ? 1 : 0;
+            CHECK(light == 0);
+        }
+    }
+}
+
 TEST_CASE("the panel shows whether its block is on", "[ui][p7-ui-001]") {
     const juce::ScopedJuceInitialiser_GUI juce;
     int on = 0, off = 0;
