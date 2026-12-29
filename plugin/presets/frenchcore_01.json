@@ -7,8 +7,8 @@
     "family": "hardcore",
     "verified": false,
     "author": "KicksMachine",
-    "description": "Sine punch with a fast drop into a tanh saturator; buzzy square tail held for a tempo-relative length (1.25 beats), a high shelf and a low cut before a hard clipper, then a mid bell, a static resonant sub bell and a cut near 300 Hz; bus clip last.",
-    "tags": ["hardcore", "frenchcore", "milestone"]
+    "description": "Fast, hard punch and a buzzy tail that holds for a bit more than a beat at any tempo, with a deep sub underneath.",
+    "tags": ["hardcore", "frenchcore"]
   },
   "macros": [
     {

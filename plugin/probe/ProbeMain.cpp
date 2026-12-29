@@ -1692,16 +1692,20 @@ int runCache() {
         const auto processor = std::make_unique<KicksMachineProcessor>();
         processor->setPlayHead(&head);
         prepare(*processor);
-        const Expected* current = nullptr;
+        const Expected *current = nullptr, *before = nullptr;
         for (; changes < 80; ++changes) {
-            const Expected* next = current;
+            // Every third change goes back to the sound before the last one, whose render was on its way when it was left. A free
+            // choice comes back that soon only by chance, and with a longer list of presets not once in 80 changes.
+            const Expected* next = changes % 3 == 2 ? before : current;
             while (next == current) next = &expected[static_cast<std::size_t>(random.nextInt(static_cast<int>(expected.size())))];
+            before = current;
             current = next;
             if (random.nextBool()) setSound(*processor, current->sound);
             else restore(*processor, current->state);
             ++(checkNote(*processor, *current) ? changedHits : changedMisses);
             askForRender(*processor, 40 + changes); // a job of this state is pending when the next one is set
-            std::this_thread::sleep_for(std::chrono::milliseconds(random.nextInt(30)));
+            // Before a way back the render of the sound left behind gets time to end.
+            std::this_thread::sleep_for(std::chrono::milliseconds(random.nextInt(30) + (changes % 3 == 1 ? 150 : 0)));
         }
         for (const Expected& e : expected) {
             setSound(*processor, e.sound);

@@ -32,8 +32,10 @@ KicksMachine is AGPL-3.0-only (see `LICENSE`). Every third-party component is li
 | pesto-pitch | 2.0.1 | LGPL-3.0 | pitch tracking | no |
 | panns-inference | 0.1.1 | MIT | clustering embeddings | no |
 | torchlibrosa | 0.1.0 | MIT | clustering embeddings | no |
+| Archivo Black | 1.006 (npm `@expo-google-fonts/archivo-black` 0.4.1) | SIL OFL 1.1 | display font, subset: `ArchivoBlack-Regular.ttf` | yes |
+| Inter | 4.001 (npm `@expo-google-fonts/inter` 0.4.3) | SIL OFL 1.1 | text and value font, subsets: `Inter-Regular.ttf`, `Inter-SemiBold.ttf` | yes |
 
-Fonts (added in P7) and any other data must be added to this table first.
+Any other font or data must be added to this table first. The licence text of each font is next to it in `plugin/Resources/fonts/`, and how the subsets are made is in the README there. "Shipped" holds from the first release whose window uses them; the plugin does not link the fonts yet.
 
 JUCE is built with one change: `cmake/JuceWithoutNetwork.cmake` compiles a copy of `juce_core.cpp` whose network source files are replaced by `cmake/juce/NoNetwork.cpp` (D-522). The fetched JUCE sources stay as they are.
 

@@ -11,14 +11,15 @@ Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), f
 
 | Points in every block | Values move | Values stand |
 |---|---|---|
-| none | | 4.3 us (0.16 %) |
-| `master.gain` | 15.9 us (0.6 %) | 11.7 us (0.44 %) |
-| `widener.width` | 21.0 us (0.8 %) | 11.8 us (0.44 %) |
-| all five that reach a sounding kick | 62.6 us (2.3 %) | 46.9 us (1.8 %) |
-| all 209, four points each | no stored kick fits | 55.9 us (2.1 %) |
+| none | | 4.1 us (0.16 %) |
+| `master.gain` | 14.7 us (0.6 %) | 4.3 us (0.16 %) |
+| `widener.width` | 19 us (0.7 %) | 4.3 us (0.16 %) |
+| all five that reach a sounding kick | 57 us (2.2 %) | 4.7 us (0.18 %) |
+| all 209, four points each | no stored kick fits | 21 us (0.8 %) |
 
-- So points that only repeat a value cost nearly as much: every sample is worked out before it is seen that nothing changed. A block without points costs nothing extra.
-- **Would close part of it:** look through a queue once and leave it out when all its points equal the value before the block. Not built. Not known: which hosts send such points. The moving case needs a cheaper way to work out a value, or a budget row of its own.
+- Points that only repeat a value are left out since D-655; before, the five cost 44 to 50 us standing and all 209 about 55. Best of two to four runs; the VM is at times 1.6 times slower for all rows alike.
+- **Would close the rest:** a cheaper way to work out a moving value, or a budget row of its own. The 209 standing ones cost their reading, 836 points.
+- **What D-655 costs** (reviewer, `clear()`, 209 `addQueue()` and `setLast()` alone, before 4 us): 209 queues that move at the first point 21 us, 209 that repeat a value on all 128 samples 81 to 142 us. With five moving queues under 0.5 us.
 - Not measured on the reference machine.
 
 ## OPEN P5-PAR-002 a note beside a preset load can depend on the block size
@@ -694,6 +695,10 @@ Shared cloud VM, clang 18 Release, 48 kHz, notes 24 to 47. No test has a limit f
 - **Still true:** the live sound sits off zero, takes headroom and can click where a kick is cut. The stored render and an export do not.
 - **Watch:** `uptempo_08` has 0.6 percent of room under its cap (D-663). The width does not reach the accepted side (D-659).
 
+## DECIDED Uptempo 09 to 11: live DC and other exceptions (D-666)
+- **Decided by the lead session on 28 December 2026** under Joan's delegation, not a yes from Joan to the figures: live DC up to 13.7 percent of the peak as saved and 15.6 under the macros (limit 0.1), the tail pitch of 10 on three notes and of 11 on two, the lane rule of 09 on two notes, live against stored, the live cost.
+- **Watch:** the tail of 09 on note 33 is 0.2 cents under its limit and not listed.
+
 ## OPEN The treble depends on the sample rate (P1-ENG-007, D-630 to D-635)
 - **Seen:** against 48 kHz the bundled presets differ by up to 5.9 dB between 8 and 16 kHz at 88.2 kHz and up, and stored kicks are up to 1.8 dB louder there. At 44.1 kHz it is 1.5 dB at most up to 16 kHz.
 - **Cause:** mainly the band-limit before the clippers, whose edge moves with the rate; also the EQ and the noise layer. A prototype (D-635) brings 8 to 16 kHz within 2.3 dB and waits for Joan's ears.
@@ -736,3 +741,11 @@ Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps t
 - **Accepted for slice 1,** because no bundled preset uses Bias or a Character other than 0.5, the cause is on main already, and a rule for one knob at a time is the wrong place to fix it. `tests/unit/test_bias_gap.cpp` holds the worst and the first points per shape and layer level with 0.05 dB of margin. It also fails when a bundled preset breaks a limit with a Bias or a Character, as saved or through its macros: each alone at five positions, all at 0 and at 1, and the ones that move a Bias or a Character combined at 0, 0.5 and 1. The limits stay.
 - **What that test does not say:** it judges only presets that use a Bias or a Character, and today none does. The bundled presets are not all inside the limits: on the same tones, at the level of the layer and with effects dry, `zaag_02` reads -11.3 / -12.2 and `zaag_03` -16.9 / -22.8 on the tail, from two hard clips split by a ring modulator (NOTE P3-DSP-026B). The other six are inside both limits.
 - **Close when:** the follow-up in `docs/contracts/P4-ENG-003.md` ("Proposed follow-up") is done. P4-ENG-003 is not passed while this is open.
+
+## OPEN Twenty idle instances are at the limit on Windows (P4-CCH-008, row 12)
+- **Readings of `pool_idle_added`, limit 0.05 percent:** 0.0752 on 1f09fad, red after five attempts (job 162076657703). 0.0312 on f802eb0, green, but on the third of five attempts (job 162128253577). In both runs twenty instances cost 2 to 6 us more per wake than one, in every pair.
+- **So the case can turn red again** without a change to the code. That is a reading of the pool and not of the runner alone: the limit stays.
+- **macOS, red on main 6bc1acc (job 162153224545), not by its CPU limit:** 0.0241 percent at the fourth of five attempts. What failed is that one instance and twenty must be polled equally often, within 10 percent: 149 and 173 passes, 14 percent apart. The two are counted one after the other, in windows of about two seconds.
+- **More instances do not wake it more often:** an earlier macOS run read it the other way round, 171 with one and 160 with twenty. A thread that only sleeps, without a pool, wakes 72 to 75 times a second there instead of 100. So the 10 ms wait itself comes back late, by a varying amount.
+- **Not known:** what makes it late. Grouped timers or a busy runner are guesses. The case tries again when the sleeper woke at another rate than the twenty, but never looks whether the one did. To be measured: pool and sleeper side by side in the same window. If their rates move together, it is the machine. The 10 percent stay as they are until then.
+- **Next:** Amendment 6 of the contract, an idle poll that visits nobody. Until it is in, P4-CCH-008 stays open, and P4-CCH-010 with it.
