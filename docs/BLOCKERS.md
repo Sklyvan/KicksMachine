@@ -675,4 +675,4 @@ Limits: -60 dBFS live, -80 Reference, tones from 25 Hz to 4.56 kHz. The sweeps t
 - **More instances do not wake it more often:** an earlier macOS run read it the other way round, 171 with one and 160 with twenty. A thread that only sleeps, without a pool, wakes 72 to 75 times a second there instead of 100. So the 10 ms wait itself comes back late, by a varying amount.
 - **Not known:** what makes it late. Grouped timers or a busy runner are guesses. On Windows a sleeper beside the pool moves together with it, so there it is the machine (D-690).
 - **Windows too, red on 1dd3a84 (job 162226674850):** 132 passes against 149 at the first attempt, its CPU cost within the limit. Since D-690 the case tries again when two sleepers beside the pools show that the machine changed its pace.
-- **Next:** Amendment 6 of the contract, an idle poll that visits nobody. Until it is in, P4-CCH-008 stays open, and P4-CCH-010 with it.
+- **Next:** the new pool (D-691) visits nobody when idle. Close this entry when Windows is green with it, twenty real engines included, and a macOS run has read it. Until then P4-CCH-008 stays open, and P4-CCH-010 with it.

@@ -3857,3 +3857,16 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Evidence from Windows (2ab22de, job 162237854052):** in 12 pairs the pool and the sleeper beside it woke at the same rate, within 3 percent, near 64 per s. Minutes before, the same machine woke both at 72 to 76. macOS had no free runner. The rates of the sleepers in the two red runs are assumed, nobody measured them.
 - **Shown to bite,** each run here: 30 percent more wakes with twenty and 15 percent fewer with one, always, are red. The irregular fault above: 5 of 12 on a busy machine. No attempt there was repeated because of the sleepers; the repeats came from the cost, as before.
 - **Not known:** what makes a machine late. Each attempt prints its rates.
+
+## D-691 An idle pass of the render pool visits nobody (P4-CCH-008, Amendment 6)
+- **Why:** the pool asked every instance in every pass, under two locks each. Twenty idle instances cost 2 to 4 us more per wake than one on Windows, 0.0467 percent of a core with a limit of 0.05 (2ab22de).
+- **What:** every instance has a flag of its own. The audio side raises it, one release store at the end of a gated section that left work. The pool visits only instances whose flag was up, until it finds nothing more.
+- **No wake is lost:** the audio side alone raises the flag; what the pool still owes an instance is a mark of its own, under its mutex. A visit ends only when both rounds of one pass found nothing.
+- **There is no path without a flag.** `RenderClient::useWorkFlag()` is pure virtual, so a client that forgets it does not compile.
+- **Three existing tests changed,** limits kept, agreed by the evaluator and by the lead session under D-672: "twenty idle instances cost one poll" counts passes, and the calls per client moved to two cases with exact counts; "one instance has one render at a time, also with threads to spare" raises the flag of the idle client it waits for; "a render that fails may be asked for again: no memory at each step after the render" disarms its failure at the start of a pass.
+- **A line of the contract is gone:** `finish()` need not mark the instance as due, for one that waits is never cleared.
+- **Review:** approved in round 1, 16 planted faults. One of them no case saw; "two jobs behind one flag" does now.
+- **How to revert:** the last product commit alone; its tests then fail.
+
+## D-692 Four shards for the Linux Debug tests
+Every preset makes the Debug tests longer, and one of three shards ran into its 30 minutes on a slow runner (9ef181fe, 493 of 495 cases passed). Now four shards, the same time limits. `tests/scripts/test_ctest_shards.py` proves that all are listed and every test runs once.
