@@ -1,6 +1,6 @@
 # Contract and study: DC in front of the reverbs
 
-Status: **stopped, no candidate reaches the goal** (29 December 2026, branch `feat/reverb-dc`). Nothing in the engine, the tests or the limits was changed. Ordered by the lead session with this rule: if nothing reaches the limit, report the best and stop. This file was written together with the measurements, not before them.
+Status: **closed without a change, no candidate reaches the goal** (29 December 2026, branch `feat/reverb-dc`). Nothing in the engine, the tests or the limits was changed. Ordered by the lead session with this rule: if nothing reaches the limit, report the best and stop. This file was written together with the measurements, not before them.
 
 ## Goal
 With a reverb on, live DC after 100 ms within the existing limit, 1e-3 x max(1, peak): every bundled preset and fixture, fully wet, all Sizes, both types, bus and tail, all notes and rates. Latency 0. Without a reverb every render stays bit-identical.
@@ -58,7 +58,9 @@ What is left on the bus with the 3rd order is `eq_stack_extreme` alone. So the l
 - Bit equality with a real implementation, real-time checks, and the aliasing sweep.
 - "Live against rendered" only as DC. The distance between the two was not measured.
 
-## To decide (lead session)
+## Decided: way 2 (lead session, 29 December 2026, D-679)
+The filters stay here as a measured candidate. A follow-up study of the clipper's DC is in `docs/drafts/P4-ENG-001_live_dc_study.md`. The three ways as they were put:
+
 1. **Take the filters for the reverb's own part,** with version 14, and leave the clipper's DC in P4-ENG-001. Rule for the test: with the bus clipper off, a reverb does not take a kick over the limit that is inside it without one. `eq_stack_extreme` and `heavy_drive_chain` break that rule today and would have to be solved or named.
 2. **Leave it,** and judge each new preset with a reverb by its own live reading, as was done for Uptempo.
 3. **Reopen the DC of the clipper.** That is the only way to the goal as it was set.

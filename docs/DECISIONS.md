@@ -3896,3 +3896,11 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Golden record:** version 13 with both Windows tags, equal on all 15 renders. None of the 15 moved against version 12, because every fingerprint kick holds Size at its default, and no table or other golden file did. So the record shows that the shared memory changes nothing at the default; a change of the Size law passes it and needs a step of the version by hand.
 - **Alternatives:** Size as a crossfade between two reverbs (twice the cost); rings that are no power of two (a compare per read in the kernels of three SIMD paths).
 - **How to revert:** the `setSize()` line in `LayerGraph::configure`, and another version step.
+
+## D-679 The reverbs keep their DC for now (lead session, P4-ENG-003)
+- **Why:** no filter reaches the live DC limit, because the bus clipper makes the DC again (`docs/contracts/P4-ENG-003-reverb-dc.md`). The filters also move the lows of the wet signal against the dry one, by up to 5.7 dB under 100 Hz at Mix 0.3, and the lows are what a rumble or raw kick is made of. No bundled preset has a reverb on.
+- **The limit does not move.** A preset with a reverb that reads over it needs an exception from Joan, with its numbers, as the Uptempo kicks did (D-661).
+- **The DC of the clipper** stays open under P4-ENG-001. Size, cause and why the stored render is clean: `docs/drafts/P4-ENG-001_live_dc_study.md`.
+
+## D-680 Character may do nothing in the shapers that do not read it (lead session, P4-ENG-003)
+- Seven shaper types ignore Character. That is fine, if the window hides the knob there. It is in the editor's row in `docs/PLAN_USABLE_PLUGIN.md`.
