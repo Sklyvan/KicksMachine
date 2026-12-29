@@ -18,7 +18,8 @@ at most 256 KiB (checked before parsing); JSON with no duplicate key, no NaN or 
 number and at most 32 levels of nesting; the structure of tools/config/preset.schema.json (JSON Schema
 draft 2020-12); the parameter table of the frozen snapshot tests/golden/param_schema_v<N>.json (key,
 type, range compared as float32 like the C++ loader, choice names, `since` at most the preset's version);
-macro targets on automatable, non-macro parameters inside their range; curve x non-decreasing; the
+macro targets on automatable, non-macro parameters inside their range; the second format name when a
+macro target adds; curve x non-decreasing; the
 family of the style; and the text rules on every string, after NFKC: no path separator, drive, home,
 URL, data URL, control character, audio file extension or a base64-like run of 48 or more characters.
 
@@ -371,6 +372,23 @@ def check_macros(doc: dict[str, Any], problems: list) -> None:
                     )
 
 
+def check_format(doc: dict[str, Any], problems: list) -> None:
+    """Older builds take an adding target for a setting one; the second name makes them refuse the file."""
+    macros = doc.get("macros")
+    targets = [
+        target
+        for macro in (macros if isinstance(macros, list) else [])
+        if isinstance(macro, dict) and isinstance(macro.get("targets"), list)
+        for target in macro["targets"]
+        if isinstance(target, dict)
+    ]
+    adds = any(target.get("mode") == "add" for target in targets)
+    if doc.get("format") == "kicksmachine.preset" and adds:
+        problems.append(
+            (["format"], "a target that adds needs the format kicksmachine.preset.2")
+        )
+
+
 def check_curves(doc: dict[str, Any], problems: list) -> None:
     curves = doc.get("curves")
     if not isinstance(curves, dict):
@@ -434,6 +452,7 @@ def check_document(doc: Any) -> list[tuple[list[Any], str]]:
     )
     check_params(doc, version, problems)
     check_macros(doc, problems)
+    check_format(doc, problems)
     check_curves(doc, problems)
     check_family(doc, problems)
     return problems

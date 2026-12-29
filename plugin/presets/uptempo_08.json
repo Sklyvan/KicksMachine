@@ -8,7 +8,8 @@
     "verified": false,
     "author": "KicksMachine",
     "description": "Made for about 160 BPM. Like Uptempo 07 with a thicker, rougher tail. Play it from C0 to C#1 (names as in Ableton Live).",
-    "tags": ["uptempo"]
+    "tags": ["uptempo"],
+    "home_note": 28
   },
   "macros": [
     {

@@ -26,7 +26,7 @@ const juce::Colour kYellow(0xffffe135);
 constexpr int kMargin = 16;
 constexpr int kRowHeight = 30;
 constexpr double kRefreshSeconds = 0.03; ///< at least, between two looks at the host values
-constexpr int kFirstNote = 29; ///< F0, as in the design; shown until a note is played
+constexpr int kFirstNote = 29; ///< F0, as in the design; shown until a note is played when the preset has no home note
 
 juce::String text(std::string_view s) { return juce::String::fromUTF8(s.data(), static_cast<int>(s.size())); }
 
@@ -198,7 +198,8 @@ void KicksMachineEditor::showPreset() {
     if (session.isOwnCopy())
         presets_.setText(text(session.current().preset.meta.name) + " (as saved)", juce::dontSendNotification);
     else
-        presets_.setSelectedItemIndex(static_cast<int>(&session.current() - entries.data()), juce::dontSendNotification);
+        for (std::size_t i = 0; i < entries.size(); ++i) // by its id: the Init of older sets is not one of the entries
+            if (entries[i].id == session.current().id) presets_.setSelectedItemIndex(static_cast<int>(i), juce::dontSendNotification);
     juce::StringArray names;
     const auto& values = session.current().preset.values;
     for (std::size_t i = 0; i < session.macroCount(); ++i) {
@@ -218,7 +219,8 @@ void KicksMachineEditor::refresh(double seconds) {
 }
 
 void KicksMachineEditor::showKick() {
-    const Wanted now{processor_.lastNote().value_or(kFirstNote), processor_.hostBpm(), processor_.getSampleRate()};
+    const int before = session_.current().preset.meta.homeNote.value_or(kFirstNote);
+    const Wanted now{processor_.lastNote().value_or(before), processor_.hostBpm(), processor_.getSampleRate()};
     if (newValues_ || now != wanted_) {
         newValues_ = false;
         wanted_ = now;

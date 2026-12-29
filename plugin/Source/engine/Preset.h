@@ -31,6 +31,7 @@
 
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,6 +39,9 @@
 namespace km::engine {
 
 inline constexpr const char* kPresetFormat = "kicksmachine.preset";
+/// Of a preset with a macro target that adds (P5-PAR-006). Builds that do not know them would take the target for
+/// one that sets; they load a newer schema_version with a warning, but refuse another name.
+inline constexpr const char* kPresetFormatAdding = "kicksmachine.preset.2";
 
 struct PresetMetadata {
     std::string name = "Init";
@@ -47,6 +51,8 @@ struct PresetMetadata {
     std::string author;
     std::string description;
     std::vector<std::string> tags;
+    /// MIDI note the kick was made on. Display only: what the window shows before a note is played. No render depends on it.
+    std::optional<int> homeNote;
 
     friend bool operator==(const PresetMetadata&, const PresetMetadata&) = default;
 };

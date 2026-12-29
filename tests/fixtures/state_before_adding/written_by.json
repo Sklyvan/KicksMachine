@@ -1,0 +1,309 @@
+{
+  "engine": "main 7e8de7e",
+  "platform": "linux x86_64 clang 18.1 glibc 2.39",
+  "dsp_version": 11,
+  "schema_version": 3,
+  "parameters": 581,
+  "saved": {
+    "init": {
+      "input": "",
+      "saved": "eb106d82769d14a40297215d6e391cbb6cf56dfd6ac32ef90cebb0d981142a39"
+    },
+    "file euphoric_01": {
+      "input": "54494ff8c7b7ce10da8eec1742981505edc850d7d47c8e40999bb19e9c70263c",
+      "saved": "54494ff8c7b7ce10da8eec1742981505edc850d7d47c8e40999bb19e9c70263c"
+    },
+    "file frenchcore_01": {
+      "input": "7da806bd2445d91f633dde000722d22f882568c3f002b7c3ac3e7b51b5fb87a5",
+      "saved": "7da806bd2445d91f633dde000722d22f882568c3f002b7c3ac3e7b51b5fb87a5"
+    },
+    "file gabber_01": {
+      "input": "ad998ca00e2e84df4e34ead24a52de57838b557b6aa8649cf918271e3da3127a",
+      "saved": "ad998ca00e2e84df4e34ead24a52de57838b557b6aa8649cf918271e3da3127a"
+    },
+    "file raw_01": {
+      "input": "85fa51f41f6ac63b2e278024fb7a8ba5fe9524a9d568f383db85ee267438e35b",
+      "saved": "85fa51f41f6ac63b2e278024fb7a8ba5fe9524a9d568f383db85ee267438e35b"
+    },
+    "file uptempo_01": {
+      "input": "2bcf8fe7dd9fe346e34b791ba1d5a10a0f64dc8be579f81f28f7e231e631c3f6",
+      "saved": "2bcf8fe7dd9fe346e34b791ba1d5a10a0f64dc8be579f81f28f7e231e631c3f6"
+    },
+    "file uptempo_02": {
+      "input": "011dabca81906423dcd63650789d6ff16760e9a004177970c59c81c9b03c6e41",
+      "saved": "011dabca81906423dcd63650789d6ff16760e9a004177970c59c81c9b03c6e41"
+    },
+    "file uptempo_03": {
+      "input": "9283dfbc8f3c131bdbaf61a5c85f8164a98144375dc93f97cc6e32e4aae770ca",
+      "saved": "9283dfbc8f3c131bdbaf61a5c85f8164a98144375dc93f97cc6e32e4aae770ca"
+    },
+    "file uptempo_04": {
+      "input": "92289ca647c6da31a1ee1f526d59352f0cb0d8544a34d9b2ab63ada020679009",
+      "saved": "92289ca647c6da31a1ee1f526d59352f0cb0d8544a34d9b2ab63ada020679009"
+    },
+    "file uptempo_05": {
+      "input": "c30b1f9c0fb4c4d3025e76649410731b09457a5250c7da1d273f57b406fb367e",
+      "saved": "c30b1f9c0fb4c4d3025e76649410731b09457a5250c7da1d273f57b406fb367e"
+    },
+    "file uptempo_06": {
+      "input": "27d3e612aa3d7381b79dd83282d972282fe5db6f9a17f1946bf52fcbc4ca6cde",
+      "saved": "27d3e612aa3d7381b79dd83282d972282fe5db6f9a17f1946bf52fcbc4ca6cde"
+    },
+    "file uptempo_07": {
+      "input": "9a3429ef051ea686f023d3334622a8138af1bda4007c231b7f4eb44339f1976d",
+      "saved": "9a3429ef051ea686f023d3334622a8138af1bda4007c231b7f4eb44339f1976d"
+    },
+    "file uptempo_08": {
+      "input": "51ab27e59f94c473527481130a5d1f3553081fd76c2d50d29f9920b7900665a6",
+      "saved": "51ab27e59f94c473527481130a5d1f3553081fd76c2d50d29f9920b7900665a6"
+    },
+    "file uptempo_09": {
+      "input": "0c21081ccc2a3219203f4d2c44b8ce5b770655889fc40ea90a35d10bbc717f4b",
+      "saved": "0c21081ccc2a3219203f4d2c44b8ce5b770655889fc40ea90a35d10bbc717f4b"
+    },
+    "file uptempo_10": {
+      "input": "8f4fb83d5bfeb23a790de58c03ff43452a06c0fae9cbad3ee361a2d713ba8012",
+      "saved": "8f4fb83d5bfeb23a790de58c03ff43452a06c0fae9cbad3ee361a2d713ba8012"
+    },
+    "file uptempo_11": {
+      "input": "7f6f1a4123bf319e526cded027f10e3f9e0ae4b20209e3d5805d6c9dd8cc1917",
+      "saved": "7f6f1a4123bf319e526cded027f10e3f9e0ae4b20209e3d5805d6c9dd8cc1917"
+    },
+    "file zaag_01": {
+      "input": "855a8359d6b14a9ed27c0732beedaef2c4b656d527d5ab9cacffbe1f87dcd613",
+      "saved": "855a8359d6b14a9ed27c0732beedaef2c4b656d527d5ab9cacffbe1f87dcd613"
+    },
+    "file zaag_02": {
+      "input": "6a27e40024308752efd5d11d77579277647c06bdb06d5f00bf8340cfdca7dabf",
+      "saved": "6a27e40024308752efd5d11d77579277647c06bdb06d5f00bf8340cfdca7dabf"
+    },
+    "file zaag_03": {
+      "input": "d0ba3bfcec9ae85a7de939803c5d1a10acb7b12cab64d0d85197f269d95c8bd5",
+      "saved": "d0ba3bfcec9ae85a7de939803c5d1a10acb7b12cab64d0d85197f269d95c8bd5"
+    },
+    "file all_layers_default": {
+      "input": "2b863966c29e44e20c46f6bf552463f11e970dbf6a06242b68ff37014dc952a7",
+      "saved": "8b8104bddaebd448ed5a1ed07e48c11eef950baad253de54fb4f0bc53d68f1d0"
+    },
+    "file asym_diode_dc": {
+      "input": "68703c261ea77a7907f5b77d9b49ffd57d84ea5ff69e09b051336a52e5a9bd82",
+      "saved": "d682480cb68c299f51a5ee07e222a9ad2a5767e4194fb667c5b2c80207670748"
+    },
+    "file decay_short_clipped": {
+      "input": "1a250feaf6c7039da03614f0934651367e2ea6421061560fa728354b9a5c13c3",
+      "saved": "0596a201d3ff542d3963910fd3df9328fe43a49678ffca5b2ce024859fdc2e31"
+    },
+    "file decay_short_sine": {
+      "input": "4fb16763d3b2ae5abe31a188c053a7deba819ddf4acfbca2e2b1bba43c899716",
+      "saved": "19b65916d810511756011151cbe1f43e6387fe8759957d64a086f1e6d6a0647f"
+    },
+    "file effects_all_on": {
+      "input": "fac5b01f48cc57d9f11e833a076a990b569fb6148ccb519af9907b44ca837434",
+      "saved": "efc658cb4695151ed21face888f4e108e9fb8628ee45517e5e3a5a97ab1209de"
+    },
+    "file eq_stack_extreme": {
+      "input": "bf3672bd374019135dcdd698fe070bd54f2984ce7bdf11046dd253da92183903",
+      "saved": "28b2cdd92d0e8af2b8547fdbd61b1798f4ce64c30a64c5269875e61cb629e99a"
+    },
+    "file heavy_drive_chain": {
+      "input": "7050ca4232b69323b5a6cebe11ec77f355622d1125bbae4ea049cd84b7191577",
+      "saved": "f45fe335e6d5c71c428fc2f47866ace9e123594a03dbd8355650f3aee596d156"
+    },
+    "file layer_noise_seeded": {
+      "input": "0133bf7817303fded30cbff79bdb56f41d9bab03eda3ecc24baf13541d0d1a1b",
+      "saved": "7f78990139a15cdb44cb0fc3679954e4c930e1e31dcd0990fe77eb510c7498ca"
+    },
+    "file layer_punch_triangle_repitch": {
+      "input": "ef4d3038771db236fe30275498a17874348d980708b7733d726cd944b9cc2c37",
+      "saved": "7ab2bfb6e24f64c3d3634ded2ee6fd7dad7bc2f40f5c5371b866fd5208e1579d"
+    },
+    "file layer_rumble_fixed_c1": {
+      "input": "ef60b7ce115f0cb8d553132b62bbd74969c2692f3b039aec8904f348bf8826be",
+      "saved": "2285bc460e58d656aee62d562452a6071c19d1f7a4ad0039eb5dcaeeeb14e9b9"
+    },
+    "file layer_tail_sine_beats": {
+      "input": "352b19fdbd6a27f90e5f23d0033eaa467a43b5c30d8272be8a65de701deb4c9a",
+      "saved": "1cdaa21a03a20c67565ef9373789e6292e60bd14040de626aa2cd6cb54049d36"
+    },
+    "file layer_tick_saw": {
+      "input": "2fb2f5fb06addf0f22ffcf9605119a37525c14e6983c83b8dc5478501f5413d5",
+      "saved": "55a7bb31a0682bc95c285aaefdd029a49702df3d328c74a08825a239736ac588"
+    },
+    "file layer_tok_square": {
+      "input": "aba70f27d57b9ea787d1ea1eab91321e2d916f64928ceda2c3d956a25b44b3ed",
+      "saved": "ba938a77bac66e541b28899eabd20204431627b74a543dd108a335803d1106ea"
+    },
+    "file normalise_boost": {
+      "input": "d983c5850e72188e1f78a6edd1d1cda5b0d269945fd7f0d9e12eadf4c2e60339",
+      "saved": "5471736f4f39ee7392ae59bdfd4baf47506fe33170f24cc323bab3edb8891d59"
+    },
+    "file normalise_silent": {
+      "input": "5efdbb203e54544041b53683636ff2e999cbf3ca87e952b9ab75273998ba9ba0",
+      "saved": "e74c4331290d4eda06b20ad0534079e00363a519b980a20d84670c691e772a51"
+    },
+    "file retrig_hits_repitch": {
+      "input": "6aa7a75efd32a439e75c2c1ebd7fd4da9cf4f74635dbd642e2c70738b26eeccb",
+      "saved": "ed8dcc6beb8f3f54064a4584f145dacf8ed76aad68ba2b2112d37d139aa24231"
+    },
+    "file reverb_fdn_long": {
+      "input": "3286c584a4f3418907c789d37b8f11f0512c6c5259ea0519d3b11443df44b6f9",
+      "saved": "2e0eae55c63d2b62d20994dd75d666c9441be31701fe8edc169dbcc85de79edf"
+    },
+    "file reverb_plate_wet": {
+      "input": "c56aefdd02b7dae1e31e8673f0e3edc410df25a4800562aeb005963b899b74a6",
+      "saved": "bc98a122ea10aa87d170c1740ff0f61ae6c152aaea843e93d92c7891e977aaba"
+    },
+    "file silent_layers_off": {
+      "input": "23b39b93c6d5b8427aa8a0251ece867d23a5ddbc0970d925744d4d04deeb6105",
+      "saved": "0cec82a1334231b3cdb0681e27173d82757514c6d5bb30ae5770fdb822911d77"
+    },
+    "macros of euphoric": {
+      "input": "",
+      "saved": "eb85e8cf8cac400fef25b6a6bfd20dc9502eeda1afda2c7c0810c13a0a614b4a"
+    },
+    "macros of reversebass": {
+      "input": "",
+      "saved": "e48c3321a23d64322363387cebec67eeca2a38e7061716b25c5ff68c7ab5ccbc"
+    },
+    "macros of midintro": {
+      "input": "",
+      "saved": "608d95ba31dd4b3ef78d763ef180c8372f91a276e25981c24890fc59712458e6"
+    },
+    "macros of laser": {
+      "input": "",
+      "saved": "5086237142ee4be30e0ebc01db11949ca91395cab6c1d1be3c3b3398d8931592"
+    },
+    "macros of hardpsy": {
+      "input": "",
+      "saved": "8683e3937de5dbb4a17cecfffa95fb0eeb11fcc85564c7fcee854316fa8fa3eb"
+    },
+    "macros of screech": {
+      "input": "",
+      "saved": "57246ff9f190c086a33c3d851369a9801a62cbf53b869dce5131b8f5aef4ec30"
+    },
+    "macros of earlyhard": {
+      "input": "",
+      "saved": "e3b327eebedd4971fbff99ae38f847952dae1710282e7450004fc4655e5e761a"
+    },
+    "macros of raw": {
+      "input": "",
+      "saved": "7be43848ffb28f7a2cf48706b4eda12d6ac4639fea84d4971d9557870108ea7f"
+    },
+    "macros of gated": {
+      "input": "",
+      "saved": "a6b6b3cf31c2973488b388617ca0b26e86db0ebd374e1a328ed6de09cb26a10b"
+    },
+    "macros of industrial": {
+      "input": "",
+      "saved": "a9389373c05bdd38189f266287e5b39b915a28adf0ade8057b7a7558005a4549"
+    },
+    "macros of kloenk": {
+      "input": "",
+      "saved": "ae6499b89a0342be647af43049f52ecdaa0d5b9dc9985c4199a4dcd824dbf70e"
+    },
+    "macros of zaag": {
+      "input": "",
+      "saved": "4084724feaa3357367f130757d819122310254c84836df6214efbfff19f668c8"
+    },
+    "macros of color": {
+      "input": "",
+      "saved": "df426b8a8c6d94d591446dd9852d188d37e9c56caf20f43921e5347569ee946b"
+    },
+    "macros of tonal": {
+      "input": "",
+      "saved": "3648c3d3b4b507254b35b6bee6e284355d5e7079fd0abdf5cef3939432cd75b7"
+    },
+    "macros of klaplong": {
+      "input": "",
+      "saved": "0604c7174c20a35ce3431a0e4da10ed395bfc164c70466f3d16d795ccfb2893a"
+    },
+    "macros of barrel": {
+      "input": "",
+      "saved": "d2ccc06287c7441840967b331f39b040c6c973119980787a673bb76633e36de6"
+    },
+    "macros of gabber": {
+      "input": "",
+      "saved": "588a40c1adaea3b0edbdf730ecf72ba7e988b9ea405b17d78f4a3fcca74a0b58"
+    },
+    "macros of millennium": {
+      "input": "",
+      "saved": "48f796e556729efc441f2e2bab996c36a4f4dbac0f29142808283c4158fdc701"
+    },
+    "macros of mainstream": {
+      "input": "",
+      "saved": "0d41489ef97adf7020cd2a3b862d784d8a0895cf5fdc89fa6404cb0e1c59402e"
+    },
+    "macros of frenchcore": {
+      "input": "",
+      "saved": "45cf973f06b5f7513d37f9fca136843a580626f790b4475de587e19b35fed519"
+    },
+    "macros of terrorcore": {
+      "input": "",
+      "saved": "7d54dad4271386edde7f0847de3166db5fe53087df4e4acc80bb5089048fcb83"
+    },
+    "macros of crossbreed": {
+      "input": "",
+      "saved": "4131665e8bf6e80339b0db1e7b50edee38f82eb619dbbefd5a850469bfdb58ea"
+    },
+    "macros of indhardcore": {
+      "input": "",
+      "saved": "d7b7cb3a54a220a15621715a9e54ed631265be5da51caf3d4dcfd2a920f54563"
+    },
+    "macros of uptempo": {
+      "input": "",
+      "saved": "8ac450c821042fb05c3c872f62c52aa399f5fde123a02b42ba2e1a8aa589a662"
+    },
+    "macros of bounce": {
+      "input": "",
+      "saved": "2b7346c7db0a8d499139fa592379c47e5bcb2d13032b0e45bd77cc5b20a83c01"
+    },
+    "macros of upzaag": {
+      "input": "",
+      "saved": "794a82030858a653c0ae1fedec78033d318fe8a1095682b1de3cdc6860d15f5c"
+    },
+    "macros of piep": {
+      "input": "",
+      "saved": "8a83298540d15624d4745880eefd39b16793e41743beb7575558f0bd74fa2ba2"
+    },
+    "macros of helicopter": {
+      "input": "",
+      "saved": "b0d3c90ca2c4de7d77681e0e64e1fd1bab56abe0bcf971db4836b08ab8d3904b"
+    },
+    "macros of krach": {
+      "input": "",
+      "saved": "e6f30c432cf337f1ff4389f602f13d81b4b1d7b66359b162dc5b29bcd46ddb5c"
+    },
+    "macros of microwave": {
+      "input": "",
+      "saved": "aedcf22e2217310a82352e775ab95c0320fd9287b5f5bf74ffcadc670bec2013"
+    },
+    "macros of downtempo": {
+      "input": "",
+      "saved": "36d5df8c36cc0eebe27621629b6dcbfdfd99f3bc32ffc18f0d86b58a7a7e7ac6"
+    },
+    "macros of hardtechno": {
+      "input": "",
+      "saved": "4c98aab0f4e0634b483e2b24ffd13ca904388483ab9e6ed1ed0f510c5f74b2a5"
+    },
+    "macros of revtechno": {
+      "input": "",
+      "saved": "2b218fc94933777cece308277610da32914f10995a429e824b6a9f682f165dfd"
+    },
+    "macros of schranz": {
+      "input": "",
+      "saved": "f7a5d94b09d56ee617561d7aa95371bfe1e4385b07dec1ce02840ec4b4c142de"
+    },
+    "macros of hardtek": {
+      "input": "",
+      "saved": "d793f8962f99ff53ade535b1e9d972f37b3a5be0aa229b16acb66aa6d0ef1c8c"
+    },
+    "macros of hardtekk": {
+      "input": "",
+      "saved": "80a4eb39a842aa92d6b0a5d860c05f30a29365117fa13e76a1168ccdd10ecf38"
+    },
+    "macros of jumpstyle": {
+      "input": "",
+      "saved": "95ba1e9a94a7171dd60ea18d815aab80acae906a919d086a75eb6500bdb6a2b8"
+    }
+  }
+}

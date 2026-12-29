@@ -50,12 +50,29 @@ float macroTargetValue(const MacroTarget& t, float m) noexcept {
         std::clamp(static_cast<double>(t.from) + static_cast<double>(t.to - t.from) * s, -kLimit, kLimit));
 }
 
+double macroTargetOffset(const MacroTarget& t, float m) noexcept {
+    return (static_cast<double>(t.to) - static_cast<double>(t.from)) *
+           dsp::Envelope::shape(static_cast<double>(std::clamp(m, 0.0f, 1.0f)), t.curve);
+}
+
+float withOffsets(float value, double offsets) noexcept {
+    constexpr double kLimit = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(static_cast<double>(value) + offsets, -kLimit, kLimit));
+}
+
+// MovingParam (RunningOutput.cpp) is the same rule for one parameter, sample by sample.
 void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effective) noexcept KM_REALTIME {
     effective = base;
     const auto& reg = ParamRegistry::instance();
     // Parameters that already received a mapping in this pass (the first sets, later ones add).
     std::array<ParamId, kMaxMacros * kMaxMacroTargets> seenIds{};
     std::size_t seenCount = 0;
+    struct Sum {
+        std::size_t index = 0;
+        double offsets = 0.0;
+    };
+    std::array<Sum, kMaxMacros * kMaxMacroTargets> sums{}; // of the adding mappings, one per parameter
+    std::size_t sumCount = 0;
     for (std::size_t m = 0; m < set.count && m < kMaxMacros; ++m) {
         const float knob = base.get(pid::macro(static_cast<std::uint32_t>(m)));
         const Macro& macro = set.macros[m];
@@ -63,6 +80,13 @@ void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effe
             const MacroTarget& tg = macro.targets[t];
             const auto idx = reg.indexOf(tg.param);
             if (!idx || isMacroParam(tg.param) || !isFinite(tg)) continue;
+            if (tg.mode == MacroMode::Add) {
+                std::size_t s = 0;
+                while (s < sumCount && sums[s].index != *idx) ++s;
+                if (s == sumCount) sums[sumCount++].index = *idx;
+                sums[s].offsets += macroTargetOffset(tg, knob);
+                continue;
+            }
             bool first = true;
             for (std::size_t s = 0; s < seenCount; ++s)
                 if (seenIds[s] == tg.param) first = false;
@@ -72,6 +96,8 @@ void applyMacros(const MacroSet& set, const ParamValues& base, ParamValues& effe
             effective.setAt(*idx, value);
         }
     }
+    for (std::size_t s = 0; s < sumCount; ++s)
+        effective.setAt(sums[s].index, withOffsets(effective.at(sums[s].index), sums[s].offsets));
 }
 
 std::vector<std::string> validateMacros(const MacroSet& set) {

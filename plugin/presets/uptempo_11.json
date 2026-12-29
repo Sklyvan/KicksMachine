@@ -8,7 +8,8 @@
     "verified": false,
     "author": "KicksMachine",
     "description": "Made for about 180 BPM. Punchy start, then the sub leads and the crunch stays a little behind it. Very wide.",
-    "tags": ["uptempo"]
+    "tags": ["uptempo"],
+    "home_note": 30
   },
   "macros": [
     {

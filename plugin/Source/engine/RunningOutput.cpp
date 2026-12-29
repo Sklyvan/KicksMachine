@@ -49,21 +49,21 @@ void MovingParam::begin(const HostPoints& points, const MacroSet& macros, const 
     if (block_ != points.block()) left_ = false;
     block_ = points.block();
     std::array<bool, kMaxMacros> used{};
-    for (std::size_t m = 0; m < macros.count && m < kMaxMacros; ++m)
-        for (std::size_t t = 0; t < macros.macros[m].targetCount && t < kMaxMacroTargets; ++t) {
-            const MacroTarget& target = macros.macros[m].targets[t];
-            if (target.param != id_ || !std::isfinite(target.from) || !std::isfinite(target.to) || !std::isfinite(target.curve))
-                continue; // as applyMacros()
-            terms_[termCount_++] = {static_cast<std::uint8_t>(m), static_cast<std::uint8_t>(t)};
-            used[m] = true;
-        }
-    if (termCount_ == 0) {
-        own_.begin(points, base);
-        moves_ = own_.curved;
-        if (moves_) before_ = valueAt(-1);
-        return;
+    for (const MacroMode mode : {MacroMode::Set, MacroMode::Add}) {
+        for (std::size_t m = 0; m < macros.count && m < kMaxMacros; ++m)
+            for (std::size_t t = 0; t < macros.macros[m].targetCount && t < kMaxMacroTargets; ++t) {
+                const MacroTarget& target = macros.macros[m].targets[t];
+                if (target.param != id_ || target.mode != mode || !std::isfinite(target.from) || !std::isfinite(target.to) ||
+                    !std::isfinite(target.curve))
+                    continue; // as applyMacros()
+                terms_[termCount_++] = {static_cast<std::uint8_t>(m), static_cast<std::uint8_t>(t)};
+                used[m] = true;
+            }
+        if (mode == MacroMode::Set) setCount_ = termCount_;
     }
-    moves_ = false; // a mapped parameter has the macros' value, whatever the host sends for itself
+    // With a setting mapping the parameter has the macros' value, whatever the host sends for itself.
+    if (setCount_ == 0) own_.begin(points, base);
+    moves_ = setCount_ == 0 && own_.curved;
     for (std::size_t m = 0; m < kMaxMacros; ++m) {
         if (!used[m]) continue;
         knobs_[m].begin(points, base);
@@ -81,17 +81,24 @@ float MovingParam::at(std::size_t sample) noexcept KM_REALTIME {
 float MovingParam::valueAt(std::int64_t now) noexcept KM_REALTIME {
     float v = 0.0f;
     still_ = true;
-    if (termCount_ == 0) {
+    if (setCount_ == 0) {
         v = own_.at(now);
         still_ = own_.done();
     }
-    for (std::size_t i = 0; i < termCount_; ++i) { // the first mapping sets, the others add, as in applyMacros()
+    double offsets = 0.0;
+    for (std::size_t i = 0; i < termCount_; ++i) { // the first setting mapping sets, the others add, as in applyMacros()
         Source& knob = knobs_[terms_[i].macro];
         const MacroTarget& target = macros_->macros[terms_[i].macro].targets[terms_[i].target];
-        const float mapped = macroTargetValue(target, knob.at(now));
-        v = sanitise(*spec_, i == 0 ? mapped : v + (mapped - target.from));
+        const float position = knob.at(now);
         still_ = still_ && knob.done();
+        if (i >= setCount_) {
+            offsets += macroTargetOffset(target, position);
+            continue;
+        }
+        const float mapped = macroTargetValue(target, position);
+        v = sanitise(*spec_, i == 0 ? mapped : v + (mapped - target.from));
     }
+    if (termCount_ > setCount_) v = sanitise(*spec_, withOffsets(v, offsets));
     return quantise(*spec_, v);
 }
 

@@ -1152,9 +1152,74 @@ void checkControlsFollow() {
     require(wrongControl(*editor, *processor).isEmpty(), "an undone load does not show");
 }
 
+/// P5-PAR-006 row 17 (D-710): until a note is played the display shows the kick on the home note of its preset,
+/// on F0 (29) without one, and on the played note after that.
+void checkHomeNote() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    require(processor->loadPreset("raw_01"), "raw_01 does not load");
+    prepare(*processor);
+    Editor editor = openEditor(*processor);
+    /// Whether the display comes to this note and is still there once nothing is on its way any more.
+    const auto shows = [&](int note) {
+        auto& plot = control<km::ui::KickDisplay>(*editor, "kickDisplay").plot();
+        const auto look = [&] {
+            tick(*editor);
+            dynamic_cast<KicksMachineEditor&>(*editor).showKick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        };
+        for (int i = 0; i < 150; ++i) look();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while ((plot.kick().lengthMs <= 0.0 || plot.kick().note != note) && std::chrono::steady_clock::now() < end) look();
+        return plot.kick().lengthMs > 0.0 && plot.kick().note == note;
+    };
+    require(!processor->session().current().preset.meta.homeNote.has_value(), "raw_01 has a home note");
+    require(shows(29), "a preset without a home note is not shown on F0");
+
+    // States made before any note: a set of the user's own, with and without a home note.
+    const auto stateWith = [&](std::optional<int> note) {
+        const juce::MemoryBlock saved = stateOf(*processor);
+        km::engine::PluginState state;
+        require(km::engine::loadState({static_cast<const char*>(saved.getData()), saved.getSize()}, state).ok, "no state");
+        state.preset.meta.name = "Mine"; // not the preset of the list: the set brings its own note
+        state.preset.meta.homeNote = note;
+        const std::string bytes = km::engine::saveState(state);
+        return juce::MemoryBlock(bytes.data(), bytes.size());
+    };
+    const juce::MemoryBlock high = stateWith(40), none = stateWith(std::nullopt);
+
+    const km::engine::PresetEntry* listed = nullptr;
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries())
+        if (listed == nullptr && entry.preset.meta.homeNote && *entry.preset.meta.homeNote != 29) listed = &entry;
+    require(listed != nullptr, "no bundled preset has a home note other than F0");
+    const int home = *listed->preset.meta.homeNote;
+
+    require(processor->loadPreset(listed->id), "a preset does not load");
+    require(shows(home), "a preset with a home note is not shown on it");
+    require(processor->loadPreset("raw_01"), "raw_01 does not load");
+    require(shows(29), "after a preset with a home note, one without is not shown on F0");
+    restore(*processor, high);
+    require(shows(40), "a restored set is not shown on its home note");
+    editor.reset();
+    editor = openEditor(*processor);
+    require(shows(40), "a new window does not show the home note");
+    restore(*processor, none);
+    require(shows(29), "a restored set without a home note is not shown on F0");
+
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    juce::MidiBuffer midi;
+    midi.addEvent(juce::MidiMessage::noteOn(1, 33, juce::uint8{127}), 0);
+    processor->processBlock(buffer, midi);
+    require(shows(33), "the display does not follow the first note");
+    require(processor->loadPreset(listed->id), "a preset does not load");
+    require(shows(33), "a home note takes the place of the played note");
+    require(processor->loadPreset("raw_01"), "raw_01 does not load");
+    require(shows(33), "a preset without a home note takes the place of the played note");
+}
+
 /// The kick in the middle of the window (P7-UI-005): the one that the next note plays, and no work for it
 /// while nothing about it changes.
 void checkKickDisplay() {
+    checkHomeNote();
     const auto processor = std::make_unique<KicksMachineProcessor>();
     require(processor->loadPreset("raw_01"), "raw_01 does not load");
     prepare(*processor);

@@ -329,6 +329,35 @@ if(KM_SANITIZE STREQUAL "tsan" OR KM_REGISTER_THREADS_TESTS)
         DISCOVERY_MODE PRE_TEST)
 endif()
 
+# P5-PAR-006 (macro mappings that add, four knobs for Init, a home note). Their own binary: until MacroMode,
+# kPresetFormatAdding and PresetCatalog::plainInit() exist the build fails here and not in the binaries above.
+add_executable(km_macro_add_tests
+    unit/test_macro_add_rule.cpp
+    unit/test_macro_add_format.cpp
+    unit/test_macro_add_init.cpp
+    unit/test_macro_add_state.cpp
+    unit/test_macro_add_rt.cpp
+    unit/test_home_note.cpp
+    unit/alloc_counter.cpp
+    unit/no_error_dialogs.cpp)
+target_include_directories(km_macro_add_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(km_macro_add_tests PRIVATE
+    KM_COUNT_MALLOC=1 # the C allocator is counted too (glibc)
+    KM_FROZEN_DIR="${KM_FROZEN_DIR}"
+    KM_PRESET_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/presets"
+    KM_PLUGIN_PRESET_DIR="${PROJECT_SOURCE_DIR}/plugin/presets"
+    KM_BEFORE_ADDING_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/state_before_adding"
+    KM_RENDER_CLI_PATH="$<TARGET_FILE:render_cli>")
+add_dependencies(km_macro_add_tests render_cli)
+target_link_libraries(km_macro_add_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain
+    Threads::Threads)
+if(MINGW)
+    target_link_options(km_macro_add_tests PRIVATE -static)
+endif()
+catch_discover_tests(km_macro_add_tests
+    PROPERTIES LABELS "fast"
+    DISCOVERY_MODE PRE_TEST)
+
 # The host simulator of bench/ (docs/contracts/P4-PRF-001.md): header only, no Google Benchmark. Its timer
 # case compares the thread clock with wall time, so it runs alone (D-128).
 add_executable(km_host_sim_tests

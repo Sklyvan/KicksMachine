@@ -1,5 +1,8 @@
 // P7-UI-010, P7-UI-011: the knobs of the macro row under the hand (docs/contracts/P7-UI-010.md rows 3 to 8).
+#include "engine/BundledPresets.h"
+#include "engine/PresetCatalog.h"
 #include "ui/MacroRow.h"
+#include "ui/ViewState.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -339,3 +342,24 @@ TEST_CASE("typing gives the keyboard back", "[ui][p7-ui-011]") {
     CHECK(focused() == &r.row.knob(1));
 }
 #endif
+
+// P5-PAR-006 row 10, P7-UI-010 acceptance: "Knob count between 4 and 8 for every preset", Init included.
+TEST_CASE("every preset of the list shows 4 to 8 macro knobs", "[ui][p7-ui-010][p5-par-006]") {
+    const engine::PresetCatalog catalogue(engine::bundledPresets());
+    REQUIRE(catalogue.rejected() == 0u);
+    REQUIRE(catalogue.entries().size() > 1u);
+    REQUIRE(catalogue.entries().front().id == engine::kInitPresetId);
+    Row r;
+    for (const engine::PresetEntry& entry : catalogue.entries()) {
+        INFO(entry.id);
+        const ui::ViewState view = ui::viewOf(entry, 29, 150.0);
+        juce::StringArray names;
+        for (const auto& macro : view.macros) names.add(macro.name);
+        r.row.setNames(names);
+        std::size_t shown = 0;
+        for (std::size_t i = 0; i < ui::MacroRow::kKnobs; ++i) shown += r.row.knob(i).isVisible() ? 1u : 0u;
+        CHECK(shown >= 4u);
+        CHECK(shown <= 8u);
+        CHECK(shown == view.macros.size());
+    }
+}

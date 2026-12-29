@@ -11,6 +11,11 @@ namespace km::engine {
 SessionController::SessionController(PresetLoader& loader, const PresetCatalog& catalogue, Host host)
     : loader_(loader), host_(std::move(host)), session_(catalogue) {
     underway_.reserve(hostParams().size()); // so that nothing in apply() can throw half way
+    // The engine starts with the values of the first preset, but knows nothing of its knobs. The host has these
+    // values already and is told nothing.
+    if (loader_.loaded()) return;
+    if (const auto plan = session_.planFor(session_.current().id); plan && loader_.load(plan->snapshot, plan->hostValues.data()))
+        loader_.hostValuesWritten();
 }
 
 bool SessionController::loadPreset(std::string_view id) {

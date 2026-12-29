@@ -46,6 +46,27 @@ std::size_t styleRank(std::string_view id) noexcept {
         std::distance(list.begin(), std::find_if(list.begin(), list.end(), [id](const StyleInfo& s) { return s.id == id; })));
 }
 
+/// The knobs add to the default values: at 0 Init is the default kick, and the list still reaches every value.
+MacroSet initMacros() {
+    using pid::Layer, pid::LayerSlot;
+    const struct {
+        const char* name;
+        MacroTarget target;
+    } knobs[] = {
+        {"Punch", {pid::layer(Layer::Punch, LayerSlot::PitchStart), 36.0f, 60.0f, 0.0f, MacroMode::Add}},
+        {"Tail", {pid::layer(Layer::Tail, LayerSlot::Level), -3.0f, 6.0f, 0.0f, MacroMode::Add}},
+        {"Drive", {pid::fx(pid::Fx::BusClip, pid::kBusClipDrive), 6.0f, 24.0f, 0.0f, MacroMode::Add}},
+        {"Length", {pid::layer(Layer::Tail, LayerSlot::AmpHold), 150.0f, 900.0f, 0.0f, MacroMode::Add}},
+    };
+    MacroSet set;
+    for (const auto& knob : knobs) {
+        Macro macro(knob.name);
+        macro.addTarget(knob.target);
+        set.add(macro);
+    }
+    return set;
+}
+
 } // namespace
 
 bool isPresetId(std::string_view id) noexcept {
@@ -57,6 +78,8 @@ bool isPresetId(std::string_view id) noexcept {
 PresetCatalog::PresetCatalog(std::span<const BundledPreset> presets) {
     PresetEntry& init = entries_.emplace_back();
     init.id = kInitPresetId;
+    plainInit_ = init;
+    init.preset.macros = initMacros();
     for (const BundledPreset& bundled : presets) {
         PresetEntry e;
         PresetResult result;

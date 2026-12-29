@@ -61,6 +61,8 @@ public:
     /// write the host parameters and call hostValuesWritten(). Waits for the running block to end;
     /// false, with nothing changed, when that takes over a second, not counting offline blocks.
     bool load(const EngineSnapshot& snapshot, const float* hostValuesNow);
+    /// Whether anything was loaded yet. Off the audio thread.
+    [[nodiscard]] bool loaded();
     /// load() for a saved state (P4-CCH-010): the stored renders are dropped with the first block that has
     /// it, also when another load comes before that block.
     bool restore(const EngineSnapshot& snapshot, const float* hostValuesNow, const RecentNotes& recent);

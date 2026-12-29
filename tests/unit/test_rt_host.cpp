@@ -186,6 +186,29 @@ CorpusEntry withLevelLanes(CorpusEntry entry) {
     return entry;
 }
 
+/// The entry with eight macros of eight mappings that add (P5-PAR-006), on the two parameters play()
+/// automates and on two others, the knobs half way.
+CorpusEntry withAddingMacros(CorpusEntry entry) {
+    static constexpr const char* kKeys[] = {"master.gain", "tail.level", "punch.fine", "busClip.drive"};
+    const auto& registry = ParamRegistry::instance();
+    entry.preset.macros = MacroSet{};
+    for (std::uint32_t m = 0; m < kMaxMacros; ++m) {
+        Macro knob("Adds");
+        for (std::size_t t = 0; t < kMaxMacroTargets; ++t) {
+            MacroTarget target;
+            target.param = registry[*registry.indexOf(std::string_view(kKeys[t % 4]))].id;
+            target.from = 0.0f;
+            target.to = t < 4 ? 0.5f : -0.25f;
+            target.mode = MacroMode::Add;
+            REQUIRE(knob.addTarget(target));
+        }
+        REQUIRE(entry.preset.macros.add(knob));
+        entry.preset.values.set(pid::macro(m), 0.5f);
+    }
+    entry.name += " with adding macros";
+    return entry;
+}
+
 /// One kick of the live voice, 0.4 s.
 std::vector<float> oneKick(const CorpusEntry& entry) {
     EngineHost host(48000.0, 64);
@@ -254,6 +277,23 @@ TEST_CASE("the host simulator keeps the real-time rules: on the render pool",
 TEST_CASE("the host simulator keeps the real-time rules: level lanes", "[p4-ci-001][p4-eng-003][engine][threads][realtime]") {
     playLanes(64);
     playLanes(128);
+}
+
+TEST_CASE("the host simulator keeps the real-time rules: macros that add",
+          "[p4-ci-001][p5-par-006][engine][threads][realtime]") {
+    Totals totals;
+    const CorpusEntry* base = findEntry("heavy_drive_chain");
+    REQUIRE(base != nullptr);
+    const CorpusEntry adds = withAddingMacros(*base);
+    CorpusEntry none = adds;
+    none.preset.macros = MacroSet{};
+    CHECK(oneKick(adds) != oneKick(none)); // the mappings are heard
+    play(adds, 64, totals);
+    play(adds, 128, totals);
+    INFO(totals.hits << " hits, " << totals.misses << " misses");
+    CHECK(totals.misses > 100u);
+    CHECK(totals.allocations == 0);
+    CHECK(totals.frees == 0);
 }
 
 TEST_CASE("the counter of this program sees the C allocator", "[p4-ci-001][realtime]") {

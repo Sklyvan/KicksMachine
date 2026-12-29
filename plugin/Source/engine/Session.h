@@ -48,6 +48,7 @@ public:
     /// Name of a macro knob (0 to 7); empty from macroCount() on.
     [[nodiscard]] std::string_view macroName(std::size_t macro) const noexcept;
     /// The macro that sets a parameter (the first that maps it), if any: its own value is then ignored.
+    /// The macro that sets this parameter, whose own value then does not count. One that only adds is not meant.
     [[nodiscard]] std::optional<std::size_t> macroOf(ParamId param) const noexcept;
 
 private:

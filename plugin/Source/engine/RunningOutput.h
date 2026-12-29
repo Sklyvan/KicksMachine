@@ -68,7 +68,7 @@ private:
     Source own_;
     std::array<Source, kMaxMacros> knobs_;
     std::array<Term, kMaxMacros * kMaxMacroTargets> terms_{};
-    std::size_t termCount_ = 0;
+    std::size_t termCount_ = 0, setCount_ = 0; ///< the setting mappings come first in terms_, then the adding ones
     const MacroSet* macros_ = nullptr;
     bool moves_ = false;
     bool still_ = false; ///< behind the last point of everything: value_ stays

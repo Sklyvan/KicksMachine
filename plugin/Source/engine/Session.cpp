@@ -11,7 +11,7 @@ namespace {
 
 bool sameMacros(const MacroSet& a, const MacroSet& b) {
     auto sameTarget = [](const MacroTarget& x, const MacroTarget& y) {
-        return x.param == y.param && x.from == y.from && x.to == y.to && x.curve == y.curve;
+        return x.param == y.param && x.from == y.from && x.to == y.to && x.curve == y.curve && x.mode == y.mode;
     };
     auto sameMacro = [&](const Macro& x, const Macro& y) {
         return x.name() == y.name() && x.targetCount == y.targetCount &&
@@ -80,6 +80,11 @@ void Session::restore(const PluginState& state) {
         copy_.reset();
         return;
     }
+    if (state.presetId == kInitPresetId && samePreset(catalogue_->plainInit().preset, asLoaded)) {
+        current_ = &catalogue_->plainInit(); // a set from before Init had knobs: they would change its sound (D-689)
+        copy_.reset();
+        return;
+    }
     auto copy = std::make_shared<PresetEntry>();
     copy->id = state.presetId;
     copy->preset = std::move(asLoaded);
@@ -108,7 +113,7 @@ std::optional<std::size_t> Session::macroOf(ParamId param) const noexcept {
     for (std::size_t m = 0; m < macroCount(); ++m) {
         const Macro& macro = current_->preset.macros.macros[m];
         for (std::size_t t = 0; t < macro.targetCount; ++t)
-            if (macro.targets[t].param == param) return m;
+            if (macro.targets[t].param == param && macro.targets[t].mode == MacroMode::Set) return m;
     }
     return std::nullopt;
 }

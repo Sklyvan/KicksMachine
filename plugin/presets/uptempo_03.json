@@ -8,7 +8,8 @@
     "verified": false,
     "author": "KicksMachine",
     "description": "The brightest of the Uptempo kicks. It starts with a sharp, clipped hit, the gap is short, and the crunch is back early. Wide.",
-    "tags": ["uptempo"]
+    "tags": ["uptempo"],
+    "home_note": 29
   },
   "macros": [
     {

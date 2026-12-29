@@ -3929,3 +3929,19 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - The waveform is drawn in strips of 48 pixels. They meet between two pixels of the screen at 100 to 200 percent in steps of 25, also when a host scales the editor inside its own window; otherwise faint lines show there.
 - The time axis is as long as the whole kick, silence at its end included: the test of the marks reads them on that axis. Init shows 1.5 s of silence that way; the bundled presets at most 0.15 s.
 - Rejected: reading the engine's stored renders (needs a second way out of the audio thread, and a kick that was never played has none); a render on the message thread (blocks the window).
+
+## D-689 Macro mappings that add, and four knobs for Init (P5-PAR-006, P7-UI-010)
+- Ordered by the coordinator, 29 December 2026, under D-672: Init had no knobs, while P7-UI-010 asks for 4 to 8 on every preset.
+- **Why a new kind of mapping:** a mapped parameter ignores its own value (D-035). With such knobs on Init the list, the host and automation could no longer reach values below the default.
+- **Rule:** a target with `"mode": "add"` gives `(to - from) * shape(knob, curve)`. The sum of these offsets goes on top of the parameter's own value, or of what its setting mappings give, and is clamped once. `applyMacros()` and `MovingParam` are the two places that know it. A missing mode means "set", as before.
+- **Format name:** a preset or saved set with an adding mapping is written as `kicksmachine.preset.2`. Builds from before refuse that name; a newer `schema_version` they would load with a warning, and play the mapping as a setting one. Everything else keeps its name and its bytes. An unknown later name is refused as made by a newer version.
+- **Init:** Punch (`punch.pitchStart` 36 to 60), Tail (`tail.level` -3 to 6 dB), Drive (`busClip.drive` 6 to 24 dB), Length (`tail.ampHold` 150 to 900 ms), all adding, all at 0. No default moved: with the knobs at 0 it is the same kick, bit for bit.
+- **Sets saved on Init before** open as Init without knobs (`PresetCatalog::plainInit`): the host may have stored any value for the macros, which did nothing then and would change the sound now. Choosing Init from the list gives the knobs.
+- A new instance hands Init to the engine once, so that its knobs work before anything is loaded.
+- The window locks the row of a parameter only when a mapping sets it. How the panel marks what a knob adds comes with P7-UI-009.
+- Rejected: knobs without a mapping (they do nothing); setting mappings (above); moving defaults (changes every preset that relies on them).
+
+## D-710 A preset can name the note its kick was made on
+- Ordered by the coordinator, 29 December 2026: optional `metadata.home_note`, a MIDI note. Before a note is played the window shows the kick on it, without it on F0. Display only: no value, seed, key or sound depends on it.
+- Filled where the table in `plugin/presets/README.md` states one: Uptempo 02 to 06 on 29, 07 and 08 on 28, 09 to 11 on 30.
+- It does not need the new format name: older builds warn about an unknown field and play the same (confirmed by the coordinator).

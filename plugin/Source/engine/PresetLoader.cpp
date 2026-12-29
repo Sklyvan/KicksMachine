@@ -31,6 +31,11 @@ bool PresetLoader::restore(const EngineSnapshot& snapshot, const float* hostValu
     return handOver(snapshot, hostValuesNow, &recent);
 }
 
+bool PresetLoader::loaded() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return lastLoad_.generation > 0;
+}
+
 RecentNotes PresetLoader::recentNotes() {
     const std::lock_guard<std::mutex> lock(recentMutex_);
     return forgotten_.load(std::memory_order_acquire) < restores_ ? restored_ : engine_.recentNotes();

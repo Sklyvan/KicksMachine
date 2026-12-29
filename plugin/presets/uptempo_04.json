@@ -8,7 +8,8 @@
     "verified": false,
     "author": "KicksMachine",
     "description": "Short, tight hit with a quick gap: the sub stands alone early, then the crunch builds up to the end. The deepest of the set, and wide.",
-    "tags": ["uptempo"]
+    "tags": ["uptempo"],
+    "home_note": 29
   },
   "macros": [
     {

@@ -13,7 +13,11 @@
   "properties": {
     "format": {
       "type": "string",
-      "const": "kicksmachine.preset"
+      "enum": [
+        "kicksmachine.preset",
+        "kicksmachine.preset.2"
+      ],
+      "description": "The second name when a macro target adds."
     },
     "schema_version": {
       "type": "integer",
@@ -143,6 +147,12 @@
             "maxLength": 24,
             "pattern": "^[a-z0-9 _+.-]+$"
           }
+        },
+        "home_note": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127,
+          "description": "MIDI note the kick was made on. Display only."
         }
       }
     },
@@ -194,6 +204,14 @@
           "type": "number",
           "minimum": -1,
           "maximum": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "set",
+            "add"
+          ],
+          "description": "set, also when missing: the parameter's own value does not count. add: on top of it."
         }
       }
     },

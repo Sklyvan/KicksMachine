@@ -38,6 +38,8 @@ public:
     explicit PresetCatalog(std::span<const BundledPreset> presets);
 
     [[nodiscard]] std::span<const PresetEntry> entries() const noexcept { return entries_; }
+    /// Init as it was before it had knobs (P5-PAR-006), for the sets that were saved with it. Not in entries().
+    [[nodiscard]] const PresetEntry& plainInit() const noexcept { return plainInit_; }
     /// How many presets were left out.
     [[nodiscard]] std::size_t rejected() const noexcept { return rejected_; }
     /// nullptr for an unknown id.
@@ -56,6 +58,7 @@ public:
 
 private:
     std::vector<PresetEntry> entries_;
+    PresetEntry plainInit_;
     std::size_t rejected_ = 0;
 };
 

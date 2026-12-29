@@ -213,7 +213,8 @@ PanelState panelOf(const PresetEntry& entry, std::string_view id) {
         row.centred = spec.scale == ParamScale::Linear && spec.min == -spec.max;
         for (int m = entry.preset.macros.count; m-- > 0;)
             for (int t = 0; t < entry.preset.macros.macros[static_cast<std::size_t>(m)].targetCount; ++t)
-                if (entry.preset.macros.macros[static_cast<std::size_t>(m)].targets[static_cast<std::size_t>(t)].param == spec.id)
+                if (const auto& target = entry.preset.macros.macros[static_cast<std::size_t>(m)].targets[static_cast<std::size_t>(t)];
+                    target.param == spec.id && target.mode == engine::MacroMode::Set) // one that adds leaves the row free
                     row.macro = m + 1;
         if (spec.key.ends_with(".route")) layer = row.value;
         // A shaper is called after what it does, as on its chip.

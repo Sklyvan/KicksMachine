@@ -64,7 +64,7 @@ std::string pathLikeReason(std::string_view s) {
 
 const char* kTopLevel[] = {"format", "schema_version", "metadata", "macros", "params", "curves"};
 const char* kCurveGroups[] = {"shpA", "shpB", "shpC", "shpD"};
-const char* kMetaFields[] = {"name", "style", "family", "verified", "author", "description", "tags"};
+const char* kMetaFields[] = {"name", "style", "family", "verified", "author", "description", "tags", "home_note"};
 
 template <std::size_t N>
 bool known(const char* const (&list)[N], const std::string& key) {
@@ -95,6 +95,15 @@ void readMetadata(const Value& meta, PresetMetadata& out, std::vector<std::strin
                 if (v->at(i).isString()) out.tags.push_back(v->at(i).asString());
                 else warnings.push_back("metadata.tags holds a non-string; skipped");
             }
+        }
+    }
+    if (const auto* v = meta.get("home_note")) {
+        const double note = v->isNumber() ? v->asNumber() : 0.5;
+        if (note != std::floor(note)) {
+            warnings.push_back("metadata.home_note is not a whole number; ignored");
+        } else {
+            out.homeNote = static_cast<int>(std::clamp(note, 0.0, 127.0));
+            if (*out.homeNote != note) warnings.push_back("metadata.home_note out of range; clamped");
         }
     }
     for (std::size_t i = 0; i < meta.size(); ++i)
@@ -180,10 +189,16 @@ void readMacros(const Value& arr, MacroSet& out, std::vector<std::string>& warni
                     return x && x->isNumber() ? toFloatSaturating(x->asNumber()) : def;
                 };
                 MacroTarget target{spec->id, num("from", spec->min, "the lowest value of the parameter"),
-                                   num("to", spec->max, "the highest value of the parameter"), num("curve", 0.0f, "0")};
-                const MacroTarget clamped{target.param, std::clamp(target.from, spec->min, spec->max),
+                                   num("to", spec->max, "the highest value of the parameter"), num("curve", 0.0f, "0"), MacroMode::Set};
+                MacroTarget clamped{target.param, std::clamp(target.from, spec->min, spec->max),
                                           std::clamp(target.to, spec->min, spec->max),
-                                          std::clamp(target.curve, -1.0f, 1.0f)};
+                                          std::clamp(target.curve, -1.0f, 1.0f), MacroMode::Set};
+                if (const auto* mode = tv.get("mode"); mode != nullptr) {
+                    if (mode->isString() && mode->asString() == "add") clamped.mode = MacroMode::Add;
+                    else if (!mode->isString() || mode->asString() != "set")
+                        warnings.push_back("macros[" + std::to_string(m) + "].targets[" + std::to_string(t) +
+                                           "].mode is not \"set\" or \"add\"; \"set\" used");
+                }
                 if (clamped.from != target.from || clamped.to != target.to || clamped.curve != target.curve)
                     warnings.push_back("macro '" + std::string(macro.name()) + "' target '" + spec->key +
                                        "' clamped to the parameter range");
@@ -241,6 +256,13 @@ Value writeParamValue(const ParamSpec& spec, float v) {
     return Value::fromFloat(v);
 }
 
+bool hasAdding(const MacroSet& set) {
+    for (std::size_t m = 0; m < set.count && m < kMaxMacros; ++m)
+        for (std::size_t t = 0; t < set.macros[m].targetCount && t < kMaxMacroTargets; ++t)
+            if (set.macros[m].targets[t].mode == MacroMode::Add) return true;
+    return false;
+}
+
 } // namespace
 
 bool validatePresetText(const Preset& preset, std::string& error) {
@@ -291,8 +313,13 @@ PresetResult presetFromJson(const json::Value& root, Preset& out) {
     }
     auto& w = r.warnings;
 
-    if (const auto* f = root.get("format")) {
-        if (!f->isString() || f->asString() != kPresetFormat) {
+    const auto* f = root.get("format");
+    if (f != nullptr) {
+        if (f->isString() && f->asString() != kPresetFormatAdding && f->asString().starts_with(std::string(kPresetFormat) + ".")) {
+            r.error = "this preset was made by a newer version of KicksMachine";
+            return r;
+        }
+        if (!f->isString() || (f->asString() != kPresetFormat && f->asString() != kPresetFormatAdding)) {
             r.error = std::string("not a KicksMachine preset (format must be \"") + kPresetFormat + "\")";
             return r;
         }
@@ -347,6 +374,8 @@ PresetResult presetFromJson(const json::Value& root, Preset& out) {
     } else {
         tmp.macros = styleMacros(tmp.meta.style);
     }
+    if (f != nullptr && f->asString() == kPresetFormat && hasAdding(tmp.macros))
+        w.push_back(std::string("a macro target with \"mode\": \"add\" belongs in a preset of the format \"") + kPresetFormatAdding + "\"");
 
     if (const auto* curves = root.get("curves")) {
         if (curves->isObject()) readCurves(*curves, tmp.curves, w);
@@ -369,7 +398,7 @@ std::string savePreset(const Preset& preset) { return json::write(presetToJson(p
 json::Value presetToJson(const Preset& preset) {
     const auto& reg = ParamRegistry::instance();
     Value root = Value::object();
-    root.set("format", kPresetFormat);
+    root.set("format", hasAdding(preset.macros) ? kPresetFormatAdding : kPresetFormat);
     root.set("schema_version", static_cast<int>(kParamSchemaVersion));
 
     Value meta = Value::object();
@@ -382,6 +411,7 @@ json::Value presetToJson(const Preset& preset) {
     Value tags = Value::array();
     for (const auto& t : preset.meta.tags) tags.push(t);
     meta.set("tags", std::move(tags));
+    if (preset.meta.homeNote) meta.set("home_note", *preset.meta.homeNote);
     root.set("metadata", std::move(meta));
 
     Value macros = Value::array();
@@ -399,6 +429,7 @@ json::Value presetToJson(const Preset& preset) {
             tv.set("from", Value::fromFloat(tg.from));
             tv.set("to", Value::fromFloat(tg.to));
             tv.set("curve", Value::fromFloat(tg.curve));
+            if (tg.mode == MacroMode::Add) tv.set("mode", "add");
             targets.push(std::move(tv));
         }
         e.set("targets", std::move(targets));

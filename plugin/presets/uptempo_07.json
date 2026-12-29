@@ -8,7 +8,8 @@
     "verified": false,
     "author": "KicksMachine",
     "description": "Made for about 160 BPM. Short hit, a deep gap, then the crunch comes back at full force for the second half. Very wide.",
-    "tags": ["uptempo"]
+    "tags": ["uptempo"],
+    "home_note": 28
   },
   "macros": [
     {

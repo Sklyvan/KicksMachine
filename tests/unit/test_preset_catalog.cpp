@@ -806,7 +806,13 @@ TEST_CASE("the first entry is init and the bundled presets are unverified", "[p5
     const auto& init = catalogue.entries().front();
     CHECK(init.id == kInitPresetId);
     CHECK(init.preset.meta.name == "Init");
-    CHECK(init.preset.macros.count == 0);
+    REQUIRE(init.preset.macros.count == 4);
+    const char* const knobs[] = {"Punch", "Tail", "Drive", "Length"};
+    for (std::size_t m = 0; m < 4; ++m) {
+        CHECK(init.preset.macros.macros[m].name() == knobs[m]);
+        CHECK(init.preset.macros.macros[m].targetCount >= 1);
+    }
+    for (std::uint32_t m = 0; m < pid::kNumMacros; ++m) CHECK(init.preset.values.get(pid::macro(m)) == 0.0f);
     CHECK(init.preset.values == ParamValues{});
     CHECK(init.preset.curves.empty());
     CHECK(init.family.empty());

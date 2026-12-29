@@ -8,7 +8,8 @@
     "verified": false,
     "author": "KicksMachine",
     "description": "Made for about 180 BPM. A longer, harder hit than Uptempo 09 and a brighter crunch that is back early. Very wide.",
-    "tags": ["uptempo"]
+    "tags": ["uptempo"],
+    "home_note": 30
   },
   "macros": [
     {
