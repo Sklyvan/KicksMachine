@@ -2699,7 +2699,7 @@
         "Test with a change at sample 77 of a 128 block shows the new value from sample 77 within 1 sample",
         "Output independent of block split points within the sub-block tolerance"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P5-PAR-003",
