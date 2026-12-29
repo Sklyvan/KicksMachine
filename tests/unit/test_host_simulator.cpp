@@ -3,8 +3,7 @@
 
 #include "CaseParts.h"
 #include "HostSimulator.h"
-
-#include "engine/BundledPresets.h"
+#include "RetiredPresets.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -95,9 +94,9 @@ Totals play(HostSimulator& sim, std::int64_t blocks) {
 namespace {
 
 void checkModes(const Part& part) {
-    REQUIRE_FALSE(km::engine::bundledPresets().empty());
+    REQUIRE_FALSE(km::test::testPresets().empty());
     std::size_t index = 0;
-    for (const auto& preset : km::engine::bundledPresets()) {
+    for (const auto& preset : km::test::testPresets()) {
         if (!part.has(index++)) continue;
         for (const std::size_t block : {std::size_t{128}, std::size_t{64}}) {
             const auto phrase = static_cast<std::int64_t>(HostSimulator::blocksFor(1, block));
@@ -135,12 +134,12 @@ TEST_CASE("split cases: the parts in km_host_sim_tests cover every preset once",
     const std::string group = "each mode measures what its name says, for every bundled preset";
     const auto cases = km::test::registeredCases();
     const std::vector<std::string> none;
-    CHECK(km::test::partProblems(cases, group, km::engine::bundledPresets().size()) == none);
+    CHECK(km::test::partProblems(cases, group, km::test::testPresets().size()) == none);
     CHECK(km::test::unguardedGroups(cases, {group}) == none);
 }
 
 TEST_CASE("a run that does not measure its mode says so", "[p4-prf-001]") {
-    const auto id = km::engine::bundledPresets().front().id;
+    const auto id = km::test::testPresets().front().id;
     HostSimulator cold(id, HostMode::Cached, 128, HostSimulator::Warmup::WithoutRenders);
     play(cold, 200);
     CHECK_FALSE(cold.problem().empty());

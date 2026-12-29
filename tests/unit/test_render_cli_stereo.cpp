@@ -107,7 +107,7 @@ TEST_CASE("render_cli --stereo writes left and right around the mono kick", "[p3
 TEST_CASE("render_cli --stereo lets the side ring out after a kick that is cut", "[p3-dsp-019][width][cli]") {
     const Presets p;
     km::engine::Preset cut;
-    REQUIRE(km::engine::loadPresetFile(pluginPresetDir() / "zaag_01.json", cut).ok);
+    REQUIRE(km::engine::loadPresetFile(presetFile("zaag_01"), cut).ok);
     const auto& reg = km::engine::ParamRegistry::instance();
     cut.values.setAt(*reg.indexOf("widener.enabled"), 1.0f);
     cut.values.setAt(*reg.indexOf("widener.width"), 2.0f);

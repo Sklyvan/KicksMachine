@@ -69,7 +69,7 @@ void hostSim(benchmark::State& state, std::string_view preset, HostMode mode, st
 
 [[maybe_unused]] const bool registered = [] {
     for (const HostMode mode : {HostMode::Live, HostMode::Cached, HostMode::Idle})
-        for (const auto& preset : km::engine::bundledPresets())
+        for (const auto& preset : km::test::testPresets())
             for (const std::size_t block : {std::size_t{128}, std::size_t{64}}) {
                 const std::string name = "BM_HostSim/" + std::string(km::bench::modeName(mode)) + "/" +
                                          std::string(preset.id) + "/" + std::to_string(block);

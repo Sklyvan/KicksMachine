@@ -46,6 +46,7 @@ def test_docs_and_python_only_changes_skip_cpp(paths):
         "plugin/Source/dsp/Oscillator.cpp",
         "plugin/Source/dsp/Oscillator.h",
         "plugin/presets/zaag_01.json",
+        "tests/fixtures/retired/zaag_01.json",
         "render_cli/main.cpp",
         "tests/unit/test_adaa2.cpp",
         "tests/golden/param_schema_v2.json",

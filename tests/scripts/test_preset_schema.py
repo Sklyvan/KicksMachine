@@ -33,6 +33,7 @@ from preset_oracle import (
     FIXTURES,
     PLUGIN_PRESETS,
     REPO,
+    RETIRED_PRESETS,
     SCHEMA_FILE,
     SCRIPT,
     base,
@@ -135,7 +136,12 @@ def test_the_cli_exits_zero_on_a_good_preset_and_prints_nothing(tmp_path: Path) 
 
 
 def test_every_fixture_and_plugin_preset_validates() -> None:
-    files = sorted(FIXTURES.glob("*.json")) + sorted(PLUGIN_PRESETS.glob("*.json"))
+    files = [
+        path
+        for folder in (FIXTURES, PLUGIN_PRESETS, RETIRED_PRESETS)
+        for path in sorted(folder.glob("*.json"))
+    ]
+    assert [f for f in files if f.parent == RETIRED_PRESETS]
     assert len([f for f in files if f.parent == FIXTURES]) == 19
     code, out = run_validator([str(f) for f in files])
     assert code == 0, out[:1500]

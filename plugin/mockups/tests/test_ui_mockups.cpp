@@ -1,6 +1,7 @@
 // P7-UI-001 to 003: the window as it is drawn (docs/contracts/P7-UI-001.md rows 2, 3, 4, 6, 7).
 #include "../Difference.h"
 #include "../Mockups.h"
+#include "RetiredPresets.h"
 #include "engine/KeyTracking.h"
 #include "engine/ReferenceRenderer.h"
 #include "ui/Views.h"
@@ -21,7 +22,7 @@ using ui::Tone;
 namespace {
 
 const engine::PresetCatalog& catalogue() {
-    static const engine::PresetCatalog c(engine::bundledPresets());
+    static const engine::PresetCatalog c(test::testPresets());
     return c;
 }
 

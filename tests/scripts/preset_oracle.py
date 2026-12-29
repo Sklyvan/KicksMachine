@@ -25,6 +25,9 @@ SCRIPT = REPO / "scripts" / "validate_presets.py"
 SCHEMA_FILE = REPO / "tools" / "config" / "preset.schema.json"
 FIXTURES = REPO / "tests" / "fixtures" / "presets"
 PLUGIN_PRESETS = REPO / "plugin" / "presets"
+RETIRED_PRESETS = (
+    REPO / "tests" / "fixtures" / "retired"
+)  # off the list, still tested (D-697)
 MACROS_CPP = REPO / "plugin" / "Source" / "engine" / "Macros.cpp"
 FORMAT = "kicksmachine.preset"
 

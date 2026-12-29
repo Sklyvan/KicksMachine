@@ -37,10 +37,14 @@ MIN_DISTINCT = 0.4
 
 
 def preset_files(root: Path = REPO) -> list[Path]:
-    """The bundled and the fixture presets."""
+    """The bundled, the retired and the fixture presets."""
     return [
         p
-        for folder in ("plugin/presets", "tests/fixtures/presets")
+        for folder in (
+            "plugin/presets",
+            "tests/fixtures/retired",
+            "tests/fixtures/presets",
+        )
         for p in sorted((root / folder).glob("*.json"))
     ]
 

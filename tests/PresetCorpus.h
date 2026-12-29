@@ -1,6 +1,7 @@
 #pragma once
 // The shared engine test corpus (P1-ENG-005, D-259): every tests/fixtures/presets/*.json plus every
-// *.json under plugin/presets/ found at run time. The determinism, block-size independence and
+// *.json under plugin/presets/ found at run time, and the retired presets (tests/fixtures/retired/, D-697),
+// which count as presets of the plugin here. The determinism, block-size independence and
 // render-invariant tests all run over it, so a real preset added later joins all three with no test edit.
 //
 // The fixtures are parameter JSON written by tests/fixtures/presets/generate_presets.py: no audio,
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,13 +30,16 @@
 #ifndef KM_PLUGIN_PRESET_DIR
 #error "KM_PLUGIN_PRESET_DIR is defined by tests/CMakeLists.txt"
 #endif
+#ifndef KM_RETIRED_PRESET_DIR
+#error "KM_RETIRED_PRESET_DIR is defined by tests/CMakeLists.txt"
+#endif
 
 namespace km::test {
 
 struct CorpusEntry {
     std::string name;                 ///< file stem, unique across both directories
     std::filesystem::path path;
-    bool fixture = false;             ///< from tests/fixtures/presets (else plugin/presets)
+    bool fixture = false;             ///< from tests/fixtures/presets (else plugin/presets or tests/fixtures/retired)
     km::engine::PresetResult load;    ///< ok and warnings of the load
     km::engine::Preset preset;
     km::engine::ParamValues effective; ///< macros applied: what render_cli and the renderers use
@@ -58,6 +63,22 @@ inline std::vector<std::filesystem::path> listJson(const std::filesystem::path& 
     return files;
 }
 
+/// The presets of the plugin and the retired ones, sorted by file name.
+inline std::vector<std::filesystem::path> presetFiles() {
+    auto files = listJson(pluginPresetDir());
+    const auto retired = listJson(KM_RETIRED_PRESET_DIR);
+    if (files.empty() || retired.empty()) throw std::runtime_error("a preset folder is empty");
+    files.insert(files.end(), retired.begin(), retired.end());
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.filename() < b.filename(); });
+    return files;
+}
+
+/// The file of a preset, bundled or retired.
+inline std::filesystem::path presetFile(const std::string& id) {
+    const auto bundled = pluginPresetDir() / (id + ".json");
+    return std::filesystem::exists(bundled) ? bundled : std::filesystem::path(KM_RETIRED_PRESET_DIR) / (id + ".json");
+}
+
 inline CorpusEntry loadCorpusEntry(const std::filesystem::path& path, bool fixture) {
     CorpusEntry e;
     e.name = path.stem().string();
@@ -68,12 +89,12 @@ inline CorpusEntry loadCorpusEntry(const std::filesystem::path& path, bool fixtu
     return e;
 }
 
-/// Fixtures first (sorted by file name), then plugin presets (sorted). Loaded once per process.
+/// Fixtures first (sorted by file name), then the presets of presetFiles(). Loaded once per process.
 inline const std::vector<CorpusEntry>& corpus() {
     static const std::vector<CorpusEntry> all = [] {
         std::vector<CorpusEntry> v;
         for (const auto& p : listJson(fixtureDir())) v.push_back(loadCorpusEntry(p, true));
-        for (const auto& p : listJson(pluginPresetDir())) v.push_back(loadCorpusEntry(p, false));
+        for (const auto& p : presetFiles()) v.push_back(loadCorpusEntry(p, false));
         return v;
     }();
     return all;

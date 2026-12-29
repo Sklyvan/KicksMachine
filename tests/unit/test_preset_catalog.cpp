@@ -4,6 +4,7 @@
 // of PresetCatalog.
 
 #include "PresetCorpus.h"
+#include "RetiredPresets.h"
 #include "Sha256.h"
 #include "TestScratch.h"
 
@@ -356,7 +357,7 @@ void requireSameMacros(const MacroSet& got, const MacroSet& want) {
 TEST_CASE("search zaag returns every zaag-family preset", "[p5-pre-001][presets]") {
     const auto made = synthetic();
     const std::vector<BundledPreset> synth = bundle(made);
-    const std::vector<BundledPreset> real{bundledPresets().begin(), bundledPresets().end()};
+    const std::vector<BundledPreset> real{testPresets().begin(), testPresets().end()};
     for (const auto* presets : {&real, &synth}) {
         INFO((presets == &real ? "bundled" : "synthetic"));
         const PresetCatalog catalogue(*presets);
@@ -519,13 +520,13 @@ TEST_CASE("favourites survive a new store", "[p5-pre-001][favourites]") {
 
 TEST_CASE("a favourite never touches a preset", "[p5-pre-001][favourites]") {
     const ScratchDir scratch("fav");
-    const PresetCatalog catalogue(bundledPresets());
+    const PresetCatalog catalogue(testPresets());
     REQUIRE(catalogue.entries().size() >= 7);
     const auto saved = [&] {
         std::vector<std::string> out;
         for (const auto& e : catalogue.entries())
             out.push_back(savePreset(e.preset));
-        for (const auto& b : bundledPresets())
+        for (const auto& b : testPresets())
             out.emplace_back(b.json);
         return out;
     };
@@ -567,7 +568,7 @@ TEST_CASE("a broken or shared settings file", "[p5-pre-001][favourites]") {
             {"4097 ids", favouritesJson(over)},
             {"foreign format", R"({"format":"other.favourites","version":1,"ids":["raw_01"]})"},
             {"no format", R"({"ids":["raw_01"]})"},
-            {"a preset", std::string(bundledPresets().front().json)},
+            {"a preset", std::string(testPresets().front().json)},
             {"an array", R"(["raw_01"])"},
             {"ids not an array", R"({"format":"kicksmachine.favourites","version":1,"ids":"raw_01"})"},
             {"deep nesting", std::string(200'000, '[')},
@@ -709,6 +710,32 @@ TEST_CASE("the embedded presets are the files", "[p5-pre-001][presets]") {
     CHECK(asSet(ids).size() == ids.size());
 }
 
+TEST_CASE("a retired preset is not embedded and cannot be found in the list", "[p5-pre-001][presets]") {
+    const PresetCatalog today(bundledPresets());
+    const ScratchDir scratch("retired");
+    Favourites store(scratch.path());
+    for (const RetiredPreset& retired : retiredPresets()) {
+        INFO(retired.id);
+        Preset p;
+        REQUIRE(loadPreset(retired.json, p).ok);
+        CHECK(savePreset(p) == retired.json); // canonical, as every bundled file is
+        CHECK_FALSE(contains(idsOf(today), retired.id));
+        CHECK(today.find(retired.id) == nullptr);
+        for (const std::string& words : {retired.id, p.meta.name, p.meta.style, p.meta.description})
+            CHECK_FALSE(contains(idsOf(today.search(words)), retired.id));
+        for (const auto* entry : today.withStyle(p.meta.style)) CHECK(entry->id != retired.id);
+        CHECK_FALSE(Session(today).planFor(retired.id).has_value());
+        // A favourite from before stays in the file and points at nothing; the others work on.
+        REQUIRE(store.toggle(retired.id));
+        REQUIRE(store.toggle("raw_01"));
+        Favourites again(scratch.path());
+        CHECK(again.contains(retired.id));
+        CHECK(again.contains("raw_01"));
+        CHECK(std::ranges::count_if(today.entries(), [&](const PresetEntry& e) { return again.contains(e.id); }) == 1);
+        REQUIRE(store.toggle("raw_01"));
+    }
+}
+
 // ---- Row 7: browse and badge data ----
 
 TEST_CASE("only [a-z0-9_] of 1 to 64 is a preset id", "[p5-pre-001][presets]") {
@@ -800,9 +827,9 @@ TEST_CASE("catalogue by family and style", "[p5-pre-001][presets]") {
 }
 
 TEST_CASE("the first entry is init and the bundled presets are unverified", "[p5-pre-001][presets]") {
-    const PresetCatalog catalogue(bundledPresets());
+    const PresetCatalog catalogue(testPresets());
     CHECK(catalogue.rejected() == 0);
-    REQUIRE(catalogue.entries().size() == bundledPresets().size() + 1);
+    REQUIRE(catalogue.entries().size() == testPresets().size() + 1);
     const auto& init = catalogue.entries().front();
     CHECK(init.id == kInitPresetId);
     CHECK(init.preset.meta.name == "Init");
@@ -853,7 +880,7 @@ TEST_CASE("a preset that cannot be listed is left out and counted", "[p5-pre-001
 TEST_CASE("a session plan holds the preset on the host's steps", "[p5-pre-001][session]") {
     const auto made = std::vector<Made>{{"off_step", savePreset(offStep())}};
     std::vector<BundledPreset> presets = bundle(made);
-    for (const auto& b : bundledPresets())
+    for (const auto& b : testPresets())
         presets.push_back(b);
     const PresetCatalog catalogue(presets);
     REQUIRE(catalogue.rejected() == 0);

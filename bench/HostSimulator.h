@@ -4,9 +4,9 @@
 // free of Google Benchmark. Everything runs on the calling thread: the background render of a cached
 // run is made before the first measured block.
 
+#include "RetiredPresets.h"
 #include "ThreadTime.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/HostParams.h"
 #include "engine/KickEngine.h"
 #include "engine/ParamRegistry.h"
@@ -193,7 +193,7 @@ private:
     }
 
     static const km::engine::PresetCatalog& catalogue() {
-        static const km::engine::PresetCatalog shared(km::engine::bundledPresets());
+        static const km::engine::PresetCatalog shared(km::test::testPresets());
         return shared;
     }
 

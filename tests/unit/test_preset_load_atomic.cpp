@@ -13,8 +13,8 @@
 #include "EngineHost.h"
 #include "HalfLoad.h"
 #include "PresetCorpus.h"
+#include "RetiredPresets.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/InstanceRenderThread.h"
 #include "engine/Macros.h"
 #include "engine/ParamIds.h"
@@ -578,7 +578,7 @@ TEST_CASE("a macro moved while a preset loads uses the new mapping only", "[p5-p
 
 TEST_CASE("load equals a fresh engine", "[p5-pre-001][engine]") {
     const Clean clean;
-    const PresetCatalog catalogue(bundledPresets());
+    const PresetCatalog catalogue(testPresets());
     const Session session(catalogue);
     REQUIRE(catalogue.entries().size() >= 7); // init and six presets
 
@@ -588,7 +588,7 @@ TEST_CASE("load equals a fresh engine", "[p5-pre-001][engine]") {
         EngineHost host;
         if (id != kInitPresetId) {
             Preset p;
-            REQUIRE(loadPresetFile(pluginPresetDir() / (id + ".json"), p).ok);
+            REQUIRE(loadPresetFile(presetFile(id), p).ok);
             host.load(p);
         }
         return host.render(total, {noteOn(0, note)}, Chunking::of(128));
@@ -808,7 +808,7 @@ TEST_CASE("a reset() on a third thread loses a note at most: none mixes two pres
         live[i].store(plans[0].hostValues[i]);
     REQUIRE(loader->load(plans[0].snapshot, plans[0].hostValues.data()));
     loader->hostValuesWritten();
-    const PresetCatalog catalogue(bundledPresets());
+    const PresetCatalog catalogue(testPresets());
     SessionController controller(*loader, catalogue,
                                  {[&](float* v) {
                                       for (std::size_t j = 0; j < count; ++j)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """From nothing to the first audible block within 200 ms (P5-PRF-001, BRIEF 9b), in the real processor.
 
-Runs ``km_plugin_probe --startup`` for every bundled preset and a heavy state, at 48 and 192 kHz, in both
+Runs ``km_plugin_probe --startup`` for every bundled and retired preset and a heavy state, at 48 and 192 kHz, in both
 orders a host may use (state first, or prepareToPlay first). Each state has a process of its own, so its
 first run is a cold start; the second in the same process is a warm one. Every run is judged, none is
 repeated.
@@ -16,7 +16,7 @@ Not in the time: the system loading the binary, and the host.
 
 Usage
 -----
-    python scripts/check_plugin_startup.py --probe build/.../km_plugin_probe --out DIR [--preset-dir plugin/presets]
+    python scripts/check_plugin_startup.py --probe build/.../km_plugin_probe --out DIR [--preset-dir plugin/presets] [--retired-dir tests/fixtures/retired]
 
 Exit code 0 when everything holds; 1 with one line per violation otherwise.
 """
@@ -165,12 +165,18 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=Path(__file__).resolve().parents[1] / "plugin" / "presets",
     )
+    parser.add_argument(
+        "--retired-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "retired",
+    )
     args = parser.parse_args(argv)
     folder = args.out.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.state"):
         old.unlink()
-    states = {p.stem for p in args.preset_dir.glob("*.json")} | {HEAVY, INIT}
+    folders = (args.preset_dir, args.retired_dir)
+    states = {p.stem for d in folders for p in d.glob("*.json")} | {HEAVY, INIT}
     try:
         probe(args.probe, "--startup-states", str(folder))
         reports = measure(args.probe, sorted(folder.glob("*.state")))

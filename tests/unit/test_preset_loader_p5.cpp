@@ -1,7 +1,8 @@
 // P5-PLG-004 row 13 (docs/contracts/P5-PLG-004.md, D-486, D-551): preset files edited by hand. A key that
 // stands twice is named, a broken macro entry keeps its knob, and no macro value is NaN or infinite.
 
-#include "engine/BundledPresets.h"
+#include "RetiredPresets.h"
+
 #include "engine/Json.h"
 #include "engine/Macros.h"
 #include "engine/ParamRegistry.h"
@@ -95,7 +96,7 @@ TEST_CASE("a key that stands twice is named and the last one counts", "[p5-plg-0
     const auto twoTargets = presetWith(std::string(R"("params": {}, "macros": [{"name": "M", "targets": [)") + kTarget + ", " +
                                        kTarget + "]}]");
     CHECK(mentions(loadPreset(twoTargets, p).warnings, "duplicate") == 0u);
-    for (const auto& bundled : bundledPresets()) {
+    for (const auto& bundled : km::test::testPresets()) {
         const auto r = loadPreset(bundled.json, p);
         REQUIRE(r.ok);
         INFO(joined(r.warnings));

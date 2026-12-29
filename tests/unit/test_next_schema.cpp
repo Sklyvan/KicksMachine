@@ -5,7 +5,8 @@
 // stand before, between and after the present ones, so every dense index and
 // host slot moves.
 
-#include "engine/BundledPresets.h"
+#include "RetiredPresets.h"
+
 #include "engine/HostParams.h"
 #include "engine/Json.h"
 #include "engine/ParamRegistry.h"
@@ -85,7 +86,7 @@ std::vector<Saved> savedStates() {
         all.push_back(std::move(s));
     }
     REQUIRE(all.size() >= 2u);
-    for (const auto& bundled : bundledPresets()) {
+    for (const auto& bundled : km::test::testPresets()) {
         const std::string id(bundled.id), text(bundled.json);
         Saved s{id,
                 R"({"format": "kicksmachine.state", "state_version": 2, "preset_id": ")" + id + R"(", "preset": )" +

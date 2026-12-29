@@ -24,5 +24,5 @@ km_run(COMMAND "${PROBE}" --rt-midi --plant alloc STDOUT "${OUT}/rt-midi-plant.j
 km_run(COMMAND "${PROBE}" --editor STDOUT "${OUT}/editor.json")
 km_run(COMMAND "${PYTHON}" "${CHECKER}" --schema "${OUT}/schema.json"
     --params "${OUT}/params.json" --host-params "${HOST_PARAMS}" --state "${OUT}/state.json"
-    --presets "${OUT}/presets.json" --preset-dir "${PRESET_DIR}" --editor "${OUT}/editor.json"
+    --presets "${OUT}/presets.json" --preset-dir "${PRESET_DIR}" --retired-dir "${RETIRED_DIR}" --editor "${OUT}/editor.json"
     --cache "${OUT}/cache.json" --latency "${OUT}/latency.json")

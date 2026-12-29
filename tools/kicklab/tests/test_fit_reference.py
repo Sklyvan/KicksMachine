@@ -957,7 +957,7 @@ def test_the_uptempo_kick_has_the_measured_build() -> None:
 
 # ---- warm start from a preset (D-620)
 
-PRESETS = sorted((REPO / "plugin" / "presets").glob("*.json"))
+PRESETS = [p for d in ("plugin/presets", "tests/fixtures/retired") for p in sorted((REPO / d).glob("*.json"))]
 
 
 @pytest.mark.parametrize("path", PRESETS, ids=lambda p: p.stem)

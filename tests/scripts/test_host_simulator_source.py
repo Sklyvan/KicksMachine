@@ -54,4 +54,4 @@ def test_the_benchmark_iterates_by_block() -> None:
     text = code("bench_host_sim.cpp")
     assert "UseManualTime()" in text
     assert "SetIterationTime(" in text
-    assert "bundledPresets()" in text
+    assert "testPresets()" in text  # the bundled and the retired presets

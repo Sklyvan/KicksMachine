@@ -19,6 +19,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "cmake" / "EmbedPresets.cmake"
 PRESETS = REPO / "plugin" / "presets"
+RETIRED = REPO / "tests" / "fixtures" / "retired"
 
 _spec = importlib.util.spec_from_file_location(
     "check_plugin_glue", REPO / "scripts" / "check_plugin_glue.py"
@@ -127,6 +128,13 @@ def synthetic(tmp_path: Path) -> Path:
 def test_the_shipped_presets_round_trip(tmp_path: Path) -> None:
     assert len(files_of(PRESETS)) >= 6
     check_round_trip(PRESETS, tmp_path)
+    check_round_trip(RETIRED, tmp_path)
+
+
+def test_a_retired_preset_is_not_shipped() -> None:
+    retired = files_of(RETIRED)
+    assert "zaag_01" in retired
+    assert not set(retired) & set(files_of(PRESETS))
 
 
 def test_any_bytes_round_trip(tmp_path: Path) -> None:
@@ -251,7 +259,7 @@ def keys_of(value: object) -> list[str]:
 
 
 def test_no_preset_has_a_favourite_key() -> None:
-    files = sorted(PRESETS.rglob("*.json"))
+    files = sorted([*PRESETS.rglob("*.json"), *RETIRED.glob("*.json")])
     assert files
     for path in files:
         keys = keys_of(json.loads(path.read_text(encoding="utf-8")))

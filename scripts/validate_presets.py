@@ -4,7 +4,7 @@
 Usage:
     python scripts/validate_presets.py [paths...]
 
-With no path it checks plugin/presets and tests/fixtures/presets. A directory is a flat preset folder:
+With no path it checks plugin/presets, tests/fixtures/presets and tests/fixtures/retired. A directory is a flat preset folder:
 every *.json in it is a preset, a nested folder is a problem, other files are ignored. The one exception
 is a `__pycache__` folder that holds no JSON at any depth: Python writes it next to the fixture generator,
 git ignores it and the corpus loader never descends into folders.
@@ -42,7 +42,11 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 SCHEMA_FILE = REPO / "tools" / "config" / "preset.schema.json"
 GOLDEN = REPO / "tests" / "golden"
-DEFAULT_PATHS = (REPO / "plugin" / "presets", REPO / "tests" / "fixtures" / "presets")
+DEFAULT_PATHS = (
+    REPO / "plugin" / "presets",
+    REPO / "tests" / "fixtures" / "presets",
+    REPO / "tests" / "fixtures" / "retired",
+)
 
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 32

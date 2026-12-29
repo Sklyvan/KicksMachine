@@ -2,7 +2,7 @@
 
 Parameter JSON files, one per style preset (BRIEF 4 and 7). Presets hold synth parameters only,
 never audio (BRIEF 0, rule 1). Every file here joins the engine test corpus automatically
-(`tests/PresetCorpus.h`): clean load, no graph issue, determinism, block-size independence and the
+(`tests/PresetCorpus.h`, which adds the retired presets of `tests/fixtures/retired/`): clean load, no graph issue, determinism, block-size independence and the
 render invariants, including the live-voice DC rule.
 
 ## Milestone presets (D-412)
@@ -16,7 +16,6 @@ variations and a render-against-target test.
 |---|---|---|---|
 | `euphoric_01.json` | Euphoric, 150 BPM | F1 to C2 | sine tail carrying the pitch drop, gentle boost near 420 Hz into one tanh saturator, repitched per note; sine punch through overdrive and a tick; body bell and low cut after the saturator; bus clip |
 | `raw_01.json` | Raw, 160 BPM | F1 to C2 | triangle tail, boost near 450 Hz into overdrive, low-passed; sine punch on the same long drop through a hard clipper and a static flanger used as a filter; Growl moves the boost bell 300 to 900 Hz |
-| `zaag_01.json` | Zaag, 160 BPM | F1 to C2 | square tail into a hard clipper, eleven static bells and a high shelf after it, little sub; short sine punch as its own layer; hard cut at one beat |
 | `zaag_02.json` | Zaag, 150 BPM | F1 to C2 | keyed saw tail through two hard clippers in a row, a second saw an octave up through a third, sine sub, square punch through its own clipper; three level lanes shape the crunch and the punch |
 | `zaag_03.json` | Zaag, 150 BPM | F1 to C2 | the same construction; the crunch starts with the kick and dips later, the punch layer is about 44 dB under the kick until the Punch knob is turned up |
 | `gabber_01.json` | Gabber, 175 BPM | F1 to C2 | one long 909-style sine with a pitch drop, driven through overdrive towards a square and low-passed |
@@ -25,6 +24,11 @@ variations and a render-against-target test.
 | `uptempo_02.json` to `uptempo_06.json` | Uptempo, 200 BPM | F1 (accepted there), ranges below | the construction of Zaag 02 and 03 around the accepted kicks: keyed saw through two hard clippers in a row, a second saw an octave up, sine sub, square punch; three level lanes; `uptempo_05` is mono, the others have width |
 | `uptempo_07.json`, `uptempo_08.json` | Uptempo, 160 BPM | E1 (accepted there), ranges below | the same construction with more level into the bus clipper |
 | `uptempo_09.json` to `uptempo_11.json` | Uptempo, 180 BPM | F#1 (accepted there), ranges below | the same construction, one beat long, all three with width |
+
+17 kicks, 18 entries in the list with Init. `zaag_01` was taken off the list on 29 December 2026 (D-697): it is
+older than the references and does not sound like a zaag kick. Its file is in `tests/fixtures/retired/`, where
+every check still runs on it, and projects saved with it open and sound as before. Its figures stay in the
+tables below, because others are compared with them.
 
 Authoring rules (plan section 4, D-412, D-414, D-415): no automation lanes; no pass-through or
 unwired block (vocoder, formant, multiband, transient, gated or distorted reverb, shaper bias and

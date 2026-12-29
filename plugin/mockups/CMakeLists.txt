@@ -56,6 +56,8 @@ if(KM_BUILD_TESTS)
         tests/test_ui_fonts.cpp
         tests/test_ui_mockups.cpp
         "${PROJECT_SOURCE_DIR}/tests/unit/no_error_dialogs.cpp")
+    target_include_directories(km_ui_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+    target_compile_definitions(km_ui_tests PRIVATE KM_RETIRED_PRESET_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/retired")
     target_link_libraries(km_ui_tests PRIVATE km::ui km::presets Catch2::Catch2WithMain)
     catch_discover_tests(km_ui_tests PROPERTIES LABELS "fast" DISCOVERY_MODE PRE_TEST)
     # Letters are rasterised by each system in its own way: only the system that drew the PNGs compares.

@@ -416,6 +416,7 @@ def check(
     presets: dict | str | None = None,
     editor: dict | str | None = None,
     directory: Path | None = None,
+    retired: Path | None = None,
 ) -> tuple[int, str]:
     (tmp_path / "schema.json").write_text(json.dumps(schema(208)), encoding="utf-8")
     args = [sys.executable, str(SCRIPT), "--schema", str(tmp_path / "schema.json")]
@@ -434,8 +435,25 @@ def check(
         args += [flag, str(path)]
     if directory is not None:
         args += ["--preset-dir", str(directory)]
+    if retired is not None:
+        args += ["--retired-dir", str(retired)]
     done = subprocess.run(args, capture_output=True, text=True, timeout=60, check=False)
     return done.returncode, done.stdout + done.stderr
+
+
+def test_a_retired_preset_is_played_and_not_listed(tmp_path: Path) -> None:
+    directory = preset_dir(tmp_path)
+    retired = REPO / "tests" / "fixtures" / "retired"
+    cache = cache_report()
+    code, out = check(tmp_path, cache=cache, directory=directory, retired=retired)
+    assert code == 1 and "zaag_01 is missing" in out
+    cache["presets"].append(cache["presets"][-1] | {"id": "zaag_01"})
+    code, out = check(tmp_path, cache=cache, directory=directory, retired=retired)
+    assert code == 0, out
+    presets = presets_report(directory)
+    presets["presets"].append(presets["presets"][-1] | {"id": "zaag_01"})
+    code, out = check(tmp_path, presets=presets, directory=directory, retired=retired)
+    assert code == 1 and "zaag_01 has no file" in out
 
 
 def test_good_preset_and_editor_reports_pass(tmp_path: Path) -> None:

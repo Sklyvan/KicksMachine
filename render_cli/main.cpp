@@ -1,6 +1,6 @@
 // render_cli: offline renderer.
 // Target interface (BRIEF 6.4):
-//   render_cli --preset presets/zaag_01.json --note F#1 --bpm 160 --quality reference --out renders/x.wav
+//   render_cli --preset presets/zaag_02.json --note F#1 --bpm 160 --quality reference --out renders/x.wav
 //   render_cli --batch list.json
 // With --preset (or --voice) it renders the registry-driven KickVoice (macros applied, tempo and
 // velocity honoured); without, the P0 skeleton kick. --quality reference (the default) renders through

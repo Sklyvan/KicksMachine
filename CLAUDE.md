@@ -22,7 +22,7 @@ VST3 instrument that **synthesizes** hard dance kicks (hardstyle, rawstyle, hard
 .\scripts\bench.ps1                     # Google Benchmark, writes build/bench.json
 tools\.venv\Scripts\python.exe -m kicklab --help
 tools\.venv\Scripts\python.exe scripts\privacy_scan.py --all
-build\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav
+build\render_cli\render_cli.exe --preset plugin\presets\zaag_02.json --note F#1 --bpm 150 --quality reference --out renders\zaag_02_F#1.wav
 ```
 MSVC (Build Tools 2022, cl 19.44) is installed: `build.ps1` builds the plugin locally. The portable clang in `.toolchains/` stays for quick DSP-only builds and benchmarks (skill `juce-cmake-build`):
 ```powershell

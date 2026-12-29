@@ -9,6 +9,7 @@
 #include "EngineHost.h"
 #include "LimiterSplitStages.h"
 #include "PresetCorpus.h"
+#include "RetiredPresets.h"
 #include "Sha256.h"
 
 #include "engine/BundledPresets.h"
@@ -53,8 +54,9 @@ namespace {
 
 const ParamRegistry& reg() { return ParamRegistry::instance(); }
 
+/// The bundled presets and the retired ones.
 const PresetCatalog& shipped() {
-    static const PresetCatalog catalogue(bundledPresets());
+    static const PresetCatalog catalogue(testPresets());
     return catalogue;
 }
 
@@ -138,6 +140,17 @@ std::string differing(const ParamValues& got, const ParamValues& want) {
     return out;
 }
 
+/// One note from silence.
+std::vector<float> hit(Instance& x) {
+    x.engine->reset();
+    std::vector<float> out;
+    for (int i = 0; i < 40; ++i) {
+        const auto part = x.block(256, i == 0 ? std::vector<MidiEvent>{noteAt(0, 29, 127)} : std::vector<MidiEvent>{});
+        out.insert(out.end(), part.begin(), part.end());
+    }
+    return out;
+}
+
 /// Any preset, whatever the catalogue holds.
 void put(Instance& instance, const Preset& preset, std::string id = "some_preset") {
     REQUIRE(instance.controller.restore(saveState({std::move(id), preset})).ok);
@@ -151,8 +164,8 @@ struct Named {
 /// Init, the fixtures, the shipped presets and the starter macros of every style.
 std::vector<Named> namedPresets() {
     std::vector<Named> out{{"init", Preset{}}};
-    for (const auto& dir : {fixtureDir(), pluginPresetDir()})
-        for (const auto& path : listJson(dir)) {
+    for (const auto& files : {listJson(fixtureDir()), presetFiles()})
+        for (const auto& path : files) {
             Named n{path.stem().string(), {}};
             REQUIRE(loadPresetFile(path, n.preset).ok);
             out.push_back(std::move(n));
@@ -309,7 +322,7 @@ TEST_CASE("a restored instance renders the same samples", "[p5-plg-004][engine]"
 }
 
 TEST_CASE("a reopened set keeps its sound when the bundled preset is revised", "[p5-plg-004][engine]") {
-    for (const BundledPreset& bundled : bundledPresets()) {
+    for (const BundledPreset& bundled : testPresets()) {
         INFO(bundled.id);
         const PresetCatalog old(std::span(&bundled, 1));
         Instance before(old);
@@ -360,7 +373,7 @@ TEST_CASE("a reopened set keeps its sound when the bundled preset is revised", "
 
 TEST_CASE("one revised host value is enough to be named as saved, a moved knob is not", "[p5-plg-004][engine]") {
     const auto level = *reg().indexOf("tail.level");
-    for (const BundledPreset& bundled : bundledPresets()) {
+    for (const BundledPreset& bundled : testPresets()) {
         INFO(bundled.id);
         Preset revised;
         REQUIRE(loadPreset(bundled.json, revised).ok);
@@ -508,7 +521,7 @@ TEST_CASE("a preset revised in one internal value only is named and kept as save
 }
 
 TEST_CASE("a preset marked verified or described anew is still the same preset", "[p5-plg-004][engine]") {
-    for (const BundledPreset& bundled : bundledPresets()) {
+    for (const BundledPreset& bundled : testPresets()) {
         INFO(bundled.id);
         Preset revised;
         REQUIRE(loadPreset(bundled.json, revised).ok);
@@ -577,6 +590,73 @@ TEST_CASE("a preset this release does not have keeps its name and sound", "[p5-p
     CHECK(hashOf(after.kicks()) == hashOf(before.kicks()));
     REQUIRE(after.controller.loadPreset(kInitPresetId));
     CHECK(session.current().id == "raw_01"); // a copy, not a view
+}
+
+TEST_CASE("a project saved with a retired preset opens and sounds as before", "[p5-plg-004][engine]") {
+    const PresetCatalog today(bundledPresets());
+    for (const RetiredPreset& retired : retiredPresets()) {
+        REQUIRE(today.find(retired.id) == nullptr);
+        for (const bool moved : {false, true}) {
+            INFO(retired.id << (moved ? ", knobs moved" : ""));
+            cached::ManualExecutor beforeRenders, afterRenders;
+            Instance before(shipped(), 48000.0, 1024, &beforeRenders), after(today, 48000.0, 1024, &afterRenders);
+            REQUIRE(before.controller.loadPreset(retired.id));
+            if (moved) {
+                before.set("macro1", 0.9f);
+                before.set("master.gain", -7.0f);
+            }
+            const std::string saved = before.controller.save();
+            const auto result = after.controller.restore(saved);
+            REQUIRE(result.ok);
+            CHECK(result.warnings.empty());
+            CHECK(after.gestures == 0);
+            const Session session = after.controller.session();
+            CHECK(session.current().id == retired.id);
+            CHECK(session.current().preset.meta.name == shipped().find(retired.id)->preset.meta.name);
+            CHECK(session.isOwnCopy()); // nothing in the list is selected
+            CHECK(session.macroCount() == before.controller.session().macroCount());
+            CHECK(after.controller.save() == saved);
+            CHECK(differing(after.effective(), before.effective()) == "");
+
+            const auto live = hit(before);
+            CHECK(largest(live) > 0.1f);
+            CHECK(hit(after) == live);
+            for (auto* x : {&beforeRenders, &afterRenders}) REQUIRE(x->serve());
+            for (Instance* x : {&before, &after}) x->block(64);
+            const auto stored = hit(before);
+            CHECK(stored != live);
+            CHECK(hit(after) == stored);
+            CHECK(after.engine->cacheHits() == 1u);
+
+            CHECK_FALSE(after.controller.loadPreset(retired.id)); // not to be had from the list
+            CHECK(after.controller.save() == saved);
+        }
+    }
+}
+
+TEST_CASE("a project of the release that still had zaag_01 opens unchanged", "[p5-plg-004][engine]") {
+    // Written by the plugin of cac662d, the last one with zaag_01 in its list.
+    const std::string bytes = bytesOf(std::filesystem::path(KM_RETIRED_PRESET_DIR) / "zaag_01.state");
+    const PresetCatalog today(bundledPresets());
+    cached::ManualExecutor beforeRenders, afterRenders;
+    Instance before(shipped(), 48000.0, 1024, &beforeRenders), after(today, 48000.0, 1024, &afterRenders);
+    REQUIRE(before.controller.loadPreset("zaag_01"));
+    const auto result = after.controller.restore(bytes);
+    REQUIRE(result.ok);
+    CHECK(result.warnings.empty());
+    CHECK(after.controller.session().current().id == "zaag_01");
+    CHECK(after.controller.session().current().preset.meta.name == "Zaag 01");
+    CHECK(after.controller.session().isOwnCopy());
+    for (std::size_t i = 0; i < hostParams().size(); ++i) CHECK(after.host[i].load() == before.host[i].load());
+    CHECK(differing(after.effective(), before.effective()) == "");
+    const auto live = hit(before);
+    CHECK(largest(live) > 0.1f);
+    CHECK(hit(after) == live);
+    for (auto* x : {&beforeRenders, &afterRenders}) REQUIRE(x->serve());
+    for (Instance* x : {&before, &after}) x->block(64);
+    const auto stored = hit(before);
+    CHECK(stored != live);
+    CHECK(hit(after) == stored);
 }
 
 TEST_CASE("values under a macro come back, without gestures", "[p5-plg-004][engine]") {
@@ -725,7 +805,7 @@ TEST_CASE("bad state changes nothing", "[p5-plg-004][engine]") {
     refuse("magic only", "VC2!");
     for (std::size_t cut = 0; cut + 2 < good.size(); cut += 97) refuse("cut", good.substr(0, cut)); // the end is "}\n"
     for (std::size_t cut = 0; cut < old.size(); cut += 97) refuse("cut, version 1", old.substr(0, cut));
-    refuse("a preset file", std::string(bundledPresets()[0].json));
+    refuse("a preset file", std::string(testPresets()[0].json));
     for (const char* version : {"0", "-1", "1", "2.5", "\"2\"", "null", "1e300"})
         refuse(std::string("version ") + version, replaced("\"state_version\": 2", std::string("\"state_version\": ") + version));
     refuse("another format", replaced(kStateFormat, "other.state"));
@@ -864,7 +944,7 @@ TEST_CASE("a restored state never plays a stored kick of the old state", "[p5-pl
     // The hard neighbours of a preset: the same name with one value, one macro mapping or one drawn curve
     // changed, as a later release or a moved knob leaves them; then another preset.
     Preset base;
-    REQUIRE(loadPresetFile(pluginPresetDir() / "zaag_01.json", base).ok);
+    REQUIRE(loadPresetFile(presetFile("zaag_01"), base).ok);
     Preset value = base, macros = base, curve = base, other;
     value.values.setAt(*reg().indexOf("punch.fine"), 40.0f); // no macro of the preset drives it
     Macro louder("Louder");
@@ -878,15 +958,6 @@ TEST_CASE("a restored state never plays a stored kick of the old state", "[p5-pl
     struct State {
         std::string bytes;
         std::vector<float> live, stored;
-    };
-    const auto hit = [](Instance& x) { // one note from silence
-        x.engine->reset();
-        std::vector<float> out;
-        for (int i = 0; i < 40; ++i) {
-            const auto part = x.block(256, i == 0 ? std::vector<MidiEvent>{noteAt(0, 29, 127)} : std::vector<MidiEvent>{});
-            out.insert(out.end(), part.begin(), part.end());
-        }
-        return out;
     };
     // As a preset load does it: the cache keeps its renders.
     const auto load = [](Instance& x, const Preset& p) {

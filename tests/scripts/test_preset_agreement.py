@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from preset_oracle import FIXTURES, PLUGIN_PRESETS, REPO, run_validator
+from preset_oracle import FIXTURES, PLUGIN_PRESETS, REPO, RETIRED_PRESETS, run_validator
 
 CASES_FILE = REPO / "tests" / "fixtures" / "preset_cases.json"
 GENERATOR = REPO / "tests" / "fixtures" / "generate_preset_cases.py"
@@ -219,7 +219,12 @@ def test_what_the_loader_rejects_the_validator_rejects(
 
 
 def repository_files() -> list[Path]:
-    files = sorted(FIXTURES.glob("*.json")) + sorted(PLUGIN_PRESETS.glob("*.json"))
+    files = [
+        path
+        for folder in (FIXTURES, PLUGIN_PRESETS, RETIRED_PRESETS)
+        for path in sorted(folder.glob("*.json"))
+    ]
+    assert [f for f in files if f.parent == RETIRED_PRESETS]
     assert len([f for f in files if f.parent == FIXTURES]) == 19
     return files
 

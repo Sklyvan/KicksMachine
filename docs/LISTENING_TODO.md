@@ -11,8 +11,7 @@ Six hand-written presets in `plugin/presets/`, all `"verified": false`. Each one
    `build\render_cli\render_cli.exe --preset plugin\presets\euphoric_01.json --note F#1 --bpm 150 --quality reference --out renders\euphoric_01_F#1.wav`
 2. **Raw** (`raw_01.json`, 160 BPM). Listen for a heavier, darker tail after a long pitch drop; turn the Growl macro (300 to 900 Hz bell) in the plugin.
    `build\render_cli\render_cli.exe --preset plugin\presets\raw_01.json --note F#1 --bpm 160 --quality reference --out renders\raw_01_F#1.wav`
-3. **Zaag** (`zaag_01.json`, 160 BPM). Listen for a saturated, "cutting metal" tail with little sub and a hard cut at one beat. The tail source is a square (a hard-clipped saw is close to one); judge whether it lacks the saw's edge.
-   `build\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav`
+3. **Zaag** (`zaag_01.json`): nothing to listen to any more, Joan took it off the list on 29 December 2026 (D-697). `zaag_02` and `zaag_03` are below.
 4. **Gabber** (`gabber_01.json`, 175 BPM). Listen for one long 909-style kick overdriven towards a square, mono and bouncy.
    `build\render_cli\render_cli.exe --preset plugin\presets\gabber_01.json --note F#1 --bpm 175 --quality reference --out renders\gabber_01_F#1.wav`
 5. **Frenchcore** (`frenchcore_01.json`, 200 BPM). Listen for half punch, half buzzing bass; the tail is held 1.25 beats, so it gets shorter at higher tempo (try `--bpm 190` and `--bpm 210`).

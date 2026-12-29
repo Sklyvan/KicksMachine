@@ -38,9 +38,9 @@ Probe output (JSON on stdout):
 
     {"mode": "editor",
      "presetItems": [{"id": "init", "text": "Init", "heading": ""},
-                     {"id": "zaag_01", "text": "Zaag 01 (unverified)", "heading": "rawstyle"}, ...],
+                     {"id": "zaag_02", "text": "Zaag 02 (unverified)", "heading": "rawstyle"}, ...],
      "selectSetsPreset": true, "maxHostError": 0.0, "presetSelectIsTopMost": true,
-     "paramControls": 208, "macroPreset": "zaag_01",
+     "paramControls": 208, "macroPreset": "raw_01",
      "macroKnobs": [{"component": "macroKnob1", "parameter": "macro1", "label": "1 Tail",
                      "enabled": true}, ... 8 entries],
      "macroCount": 6, "macroGroup": "Macro knobs", "gestureBegin": 1, "gestureEnd": 1,
@@ -64,12 +64,14 @@ preset, after a restore and after the editor was open)::
 still hold it, entry by entry and in that order, with new ones anywhere between (P5-PAR-005 row 3).
 ``--preset-dir`` (``plugin/presets``) adds the files as the reference for ids, hashes, the
 unverified badge and the macro names; ``--presets`` is the reference for the editor's list.
+``--retired-dir`` (``tests/fixtures/retired``) names the presets that ``--cache`` must hold as well, opened as
+saved projects, and that no list may show (D-697).
 
 Usage
 -----
     python scripts/check_plugin_probe.py --schema schema.json
         [--params params.json [--host-params host_params_v2.json]] [--state state.json] [--presets presets.json]
-        [--editor editor.json] [--cache cache.json] [--latency latency.json] [--preset-dir plugin/presets] [--pluginval-log log.txt]
+        [--editor editor.json] [--cache cache.json] [--latency latency.json] [--preset-dir plugin/presets] [--retired-dir tests/fixtures/retired] [--pluginval-log log.txt]
 
 ``schema.json`` is ``render_cli --param-schema``. Exit code 0 when everything holds; 1 with one line
 per violation otherwise (an unreadable or incomplete file is a violation).
@@ -557,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--latency", type=Path)
     parser.add_argument("--preset-dir", type=Path)
+    parser.add_argument("--retired-dir", type=Path)
     parser.add_argument("--pluginval-log", type=Path)
     args = parser.parse_args(argv)
     if not (
@@ -593,7 +596,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.editor:
             violations += check_editor(load(args.editor), len(keys), files, presets)
         if args.cache:
-            violations += check_cache(load(args.cache), files)
+            retired = read_presets(args.retired_dir) if args.retired_dir else {}
+            played = None if files is None else files | retired
+            violations += check_cache(load(args.cache), played)
         if args.latency:
             violations += check_latency(load(args.latency))
         if args.pluginval_log:

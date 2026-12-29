@@ -1,4 +1,5 @@
 include(Catch)
+add_compile_definitions(KM_RETIRED_PRESET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/retired") # RetiredPresets.h, PresetCorpus.h
 
 add_executable(km_tests
     unit/test_theme_contrast.cpp
@@ -355,6 +356,7 @@ add_executable(km_next_schema_tests
     unit/test_next_schema.cpp
     ${PROJECT_SOURCE_DIR}/plugin/Source/engine/ParamRegistry.cpp
     unit/no_error_dialogs.cpp)
+target_include_directories(km_next_schema_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(km_next_schema_tests PRIVATE KM_NEXT_SCHEMA_PARAMS KM_FROZEN_DIR="${KM_FROZEN_DIR}")
 target_link_libraries(km_next_schema_tests PRIVATE km::engine km::dsp km::presets km::options Catch2::Catch2WithMain)
 if(MINGW)

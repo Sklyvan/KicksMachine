@@ -6,7 +6,7 @@ description: How to render presets with render_cli and compare them with style t
 
 ## Render
 ```powershell
-build-clang\render_cli\render_cli.exe --preset plugin\presets\zaag_01.json --note F#1 --bpm 160 --quality reference --out renders\zaag_01_F#1.wav
+build-clang\render_cli\render_cli.exe --preset plugin\presets\zaag_02.json --note F#1 --bpm 150 --quality reference --out renders\zaag_02_F#1.wav
 ```
 Batch mode and the pybind11 module (`-DKM_BUILD_PYTHON=ON`, `import km_render`) arrive with P1/P6. Renders go to `renders/` (git-ignored). Never commit audio.
 

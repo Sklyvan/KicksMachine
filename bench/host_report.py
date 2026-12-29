@@ -1,6 +1,6 @@
 """Prints the host simulator's figures out of a Google Benchmark JSON (P4-PRF-001).
 
-    python bench/host_report.py build/bench.json [--presets DIR]
+    python bench/host_report.py build/bench.json [--presets DIR...]
 
 Of several repetitions the median counts, for "max" the largest block of all. The shares
 of one core (p99 of all blocks, p99 of the blocks in which a note starts) stand next to
@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+# The retired presets are measured too: the figures of zaag_01 are what others are compared with (D-697).
+PRESETS = [ROOT / "plugin" / "presets", ROOT / "tests" / "fixtures" / "retired"]
 PREFIX = "BM_HostSim/"
 BUDGET_PCT = {"live": 5.0, "cached": 0.3, "idle": 0.05}  # of one core, BRIEF 9b
 BLOCKS = ("128", "64")
@@ -98,7 +100,7 @@ def line(key: str, runs: list[Run], budget: float) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Host simulator figures (P4-PRF-001)")
     parser.add_argument("json", type=Path)
-    parser.add_argument("--presets", type=Path, default=ROOT / "plugin" / "presets")
+    parser.add_argument("--presets", type=Path, nargs="+", default=PRESETS)
     args = parser.parse_args(argv)
     by_key: dict[str, list[Run]] = {}
     try:
@@ -110,7 +112,7 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"{args.json.name}: not a benchmark JSON ({type(error).__name__})")
         return 2
-    presets = sorted(p.stem for p in args.presets.glob("*.json"))
+    presets = sorted(p.stem for folder in args.presets for p in folder.glob("*.json"))
     if not presets:
         print("no preset files found")
         return 2

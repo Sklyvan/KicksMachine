@@ -1,6 +1,7 @@
 # Progress
 
 ## Now
+- **Zaag 01 is off the kick list (D-697, branch feat/retire-zaag-01), Joan's wish of 29 December 2026:** 17 kicks, 18 entries with Init. Projects saved with it open and sound the same; the window then says "Zaag 01 (as saved)". It stays a test preset in `tests/fixtures/retired/`, and every check still runs on it.
 - **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 and 002 pass, 003 waits for Joan to see the pictures:** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.
   - The seven new Uptempo presets have plain descriptions too, written from their stored renders; no value changed.
   - Joan chose this layout, "Design A" (D-684). Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`, without a mascot in the header, with larger knobs and descriptions in plain words.

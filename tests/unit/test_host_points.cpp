@@ -6,8 +6,8 @@
 #include "EngineHost.h"
 #include "HalfLoad.h"
 #include "PointsHost.h"
+#include "RetiredPresets.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/HostPoints.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
@@ -378,7 +378,7 @@ TEST_CASE("host points: notes over the cap are counted and nothing else takes th
 
 TEST_CASE("host points: a host that sends none gets the block as before", "[p5-par-002][hostpoints][engine]") {
     const std::vector<int> notes{100, 5000, 5300, 11000};
-    const PresetCatalog catalogue(bundledPresets());
+    const PresetCatalog catalogue(testPresets());
     for (const char* id : {"zaag_01", "uptempo_01"}) {
         const auto* entry = catalogue.find(id);
         REQUIRE(entry != nullptr);
@@ -414,7 +414,7 @@ TEST_CASE("host points: a host that sends none gets the block as before", "[p5-p
 }
 
 TEST_CASE("host points: a note next to a preset load plays one complete state", "[p5-par-002][hostpoints][engine]") {
-    const PresetCatalog catalogue(bundledPresets());
+    const PresetCatalog catalogue(testPresets());
     const auto* entry = catalogue.find("zaag_01");
     REQUIRE(entry != nullptr);
     const auto slot = hostSlot("tail.level");

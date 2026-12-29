@@ -617,7 +617,7 @@ TEST_CASE("pitch envelope form: hold stays within 1 cent after the fall", "[p1-d
 // ---- Row 6 ----
 
 TEST_CASE("pitch envelope form: pitch settings of every shipped preset", "[p1-dsp-008]") {
-    const auto files = km::test::listJson(km::test::pluginPresetDir());
+    const auto files = km::test::presetFiles();
     REQUIRE(files.size() >= 6);
     Worst start, end, hold, flatStart, flatHold;
     for (const auto& file : files) {

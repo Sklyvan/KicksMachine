@@ -3,10 +3,10 @@
 
 #include "CacheHost.h"
 #include "EngineHost.h"
+#include "RetiredPresets.h"
 #include "ResponseUtils.h"
 #include "TestUtils.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/ParamIds.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
@@ -34,7 +34,7 @@ using km::test::cached::ManualExecutor;
 namespace {
 
 const PresetCatalog& catalogue() {
-    static const PresetCatalog c(bundledPresets());
+    static const PresetCatalog c(testPresets());
     return c;
 }
 
@@ -569,7 +569,7 @@ TEST_CASE("width: the frequency is a parameter of schema 3, the others stay as t
 }
 
 TEST_CASE("width: a preset file of schema 2 loads as before", "[p3-dsp-019][width][engine][schema]") {
-    for (const auto& b : bundledPresets()) {
+    for (const auto& b : testPresets()) {
         CAPTURE(std::string(b.id));
         // A file of schema 2 has no edge of its own. A preset saved with another one takes part with the default edge, and
         // keeps its width: that parameter is older.

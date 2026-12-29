@@ -165,7 +165,7 @@ inline double levelDifferenceDb(const std::vector<float>& a, const std::vector<f
     return 10.0 * std::log10(pa / pb);
 }
 
-/// Every file of plugin/presets, found at run time.
+/// Every file of plugin/presets and the retired presets, found at run time.
 inline std::vector<const CorpusEntry*> committedPresets() {
     std::vector<const CorpusEntry*> out;
     for (const auto& e : corpus())

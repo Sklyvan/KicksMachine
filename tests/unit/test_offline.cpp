@@ -6,8 +6,8 @@
 #include "CacheHost.h"
 #include "EngineHost.h"
 #include "HalfLoad.h"
+#include "RetiredPresets.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/InstanceRenderThread.h"
 #include "engine/LayerGraph.h"
 #include "engine/Macros.h"
@@ -40,7 +40,7 @@ using km::test::cached::ManualExecutor;
 namespace {
 
 const PresetCatalog& catalogue() {
-    static const PresetCatalog c(bundledPresets());
+    static const PresetCatalog c(testPresets());
     return c;
 }
 

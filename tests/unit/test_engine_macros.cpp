@@ -53,7 +53,7 @@ const std::vector<Case>& cases() {
             c.preset.macros = styleMacros(s.id);
             v.push_back(c);
         }
-        for (const auto& path : listJson(pluginPresetDir())) {
+        for (const auto& path : presetFiles()) {
             const auto e = loadCorpusEntry(path, false);
             if (e.load.ok)
                 v.push_back({"preset " + e.name, e.preset});

@@ -50,7 +50,8 @@ def test_every_free_parameter_changes_the_render() -> None:
 
 def test_a_start_preset_sounds_like_the_preset() -> None:
     schema = space.index_schema(engine.read_schema())
-    for path in sorted((REPO_ROOT / "plugin" / "presets").glob("*.json")):
+    folders = [REPO_ROOT / "plugin" / "presets", REPO_ROOT / "tests" / "fixtures" / "retired"]
+    for path in sorted(p for folder in folders for p in folder.glob("*.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
         with engine.Engine(note=31) as eng:
             real = eng.render([doc["params"]], [doc["macros"]])[0]

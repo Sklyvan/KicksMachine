@@ -7,9 +7,9 @@
 #include "EngineHost.h"
 #include "HalfLoad.h"
 #include "PointsHost.h"
+#include "RetiredPresets.h"
 #include "TestUtils.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/PresetCatalog.h"
 #include "engine/PresetLoader.h"
 #include "engine/Session.h"
@@ -34,7 +34,7 @@ using km::test::cached::ManualExecutor;
 namespace {
 
 Preset entry(std::string_view id) {
-    static const PresetCatalog catalogue(bundledPresets());
+    static const PresetCatalog catalogue(testPresets());
     const auto* e = catalogue.find(id);
     REQUIRE(e != nullptr);
     return e->preset;

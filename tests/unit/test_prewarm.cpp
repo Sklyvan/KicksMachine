@@ -18,8 +18,8 @@
 #include "EngineHost.h"
 #include "HalfLoad.h"
 #include "PresetCorpus.h"
+#include "RetiredPresets.h"
 
-#include "engine/BundledPresets.h"
 #include "engine/InstanceRenders.h"
 #include "engine/Json.h"
 #include "engine/KickLength.h"
@@ -1634,7 +1634,7 @@ TEST_CASE("unusable recent notes are skipped with a warning, never a refusal",
 TEST_CASE(
     "a restored state warms its notes first, through the session controller",
     "[p4-cch-010][threads]") {
-  const PresetCatalog catalogue(km::engine::bundledPresets());
+  const PresetCatalog catalogue(km::test::testPresets());
   Renders renders;
   Rig r(makePool(&renders, 4));
   SessionController controller(

@@ -25,9 +25,9 @@
 // code 1 when the glue itself misbehaves (a line on stderr says how), 2 for a bad command line.
 
 #include "AllocCounter.h"
+#include "RetiredPresets.h"
 #include "Sha256.h"
 #include "dsp/TruePeak.h"
-#include "engine/BundledPresets.h"
 #include "engine/Json.h"
 #include "engine/KickEngine.h"
 #include "engine/Macros.h"
@@ -70,7 +70,7 @@ namespace {
 constexpr double kSampleRate = 48000.0;
 constexpr int kBlock = 128;
 constexpr int kBlocks = 100;
-constexpr const char* kMacroPreset = "zaag_01";
+constexpr const char* kMacroPreset = "raw_01";
 
 using Values = std::vector<float>;
 
@@ -103,6 +103,7 @@ bool isWide(const juce::MemoryBlock& state) {
 }
 
 juce::MemoryBlock stateOf(KicksMachineProcessor& p);
+void openPreset(KicksMachineProcessor& processor, const std::string& id);
 
 /// total samples of one kick through a prepared processor, blocks of `block` samples, note at `noteAt`.
 /// The left channel, and the right one behind `right`. Throws when they differ without the width on, or a sample is not finite.
@@ -425,7 +426,7 @@ int runStateRoundtrip() {
     KicksMachineProcessor& fresh = *freshOwner;
     const auto usedOwner = std::make_unique<KicksMachineProcessor>();
     KicksMachineProcessor& used = *usedOwner;
-    if (!used.loadPreset("zaag_01")) throw std::runtime_error("the preset to keep does not load");
+    openPreset(used, "zaag_01");
     randomise(used, random);
     const Values usedValues = valuesOf(used);
     const juce::MemoryBlock usedState = stateOf(used);
@@ -507,10 +508,30 @@ int runStateRoundtrip() {
 
 // ---- Presets ----
 
+/// What the plugin lists, and the retired presets, which only a saved project holds (D-697).
+const km::engine::PresetCatalog& testedPresets() {
+    static const km::engine::PresetCatalog all(km::test::testPresets());
+    return all;
+}
+
 const km::engine::PresetEntry& entryOf(std::string_view id) {
-    const auto* entry = KicksMachineProcessor::catalogue().find(id);
+    const auto* entry = testedPresets().find(id);
     if (entry == nullptr) throw std::runtime_error("no such preset: " + std::string(id));
     return *entry;
+}
+
+/// Loads a listed preset, and opens a project saved with a retired one.
+void openPreset(KicksMachineProcessor& processor, const std::string& id) {
+    if (KicksMachineProcessor::catalogue().find(id) != nullptr) {
+        if (!processor.loadPreset(id)) throw std::runtime_error("a preset does not load: " + id);
+        return;
+    }
+    const auto all = km::test::testPresets();
+    const auto preset = std::ranges::find(all, id, &km::engine::BundledPreset::id);
+    if (preset == all.end()) throw std::runtime_error("no such preset: " + id);
+    const std::string state = km::test::savedWith(*preset);
+    restore(processor, juce::MemoryBlock(state.data(), state.size()));
+    if (processor.session().current().id != id) throw std::runtime_error("a project with a retired preset does not open: " + id);
 }
 
 /// Largest normalised distance of the host parameters from a preset's own values on their display step.
@@ -561,7 +582,7 @@ Values kickAfterUndo(bool blocksInBetween) {
     processor->loadPreset("raw_01");
     playKick(*processor, kBlock, kBlock, kBlock); // no note yet
     const juce::MemoryBlock state = stateOf(*processor);
-    processor->loadPreset("zaag_01");
+    processor->loadPreset("uptempo_01");
     if (blocksInBetween) playKick(*processor, 4 * kBlock, kBlock, 4 * kBlock);
     restore(*processor, state);
     return playKick(*processor, static_cast<int>(kSampleRate));
@@ -622,9 +643,9 @@ void checkReopenedSets() {
     const Values otherHit = playBoth(*moved, kHit);
     if (peak(otherHit) <= 0.1f) throw std::runtime_error("the moved preset is silent");
     Values init;
-    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+    for (const auto& entry : testedPresets().entries()) {
         auto saving = std::make_unique<KicksMachineProcessor>();
-        if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
+        openPreset(*saving, entry.id);
         const juce::StringArray ids = idsOf(*saving);
         for (int m = 1; m <= 8; ++m)
             saving->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m))))
@@ -742,6 +763,12 @@ int runPresets() {
                          {"unverified", entry.unverified}}));
     }
 
+    // A retired preset is in no list, and a project that holds it has its values.
+    for (const auto& retired : km::test::retiredPresets()) {
+        randomise(processor, random);
+        openPreset(processor, retired.id);
+        if (!(hostError(processor, entryOf(retired.id)) <= 1e-6)) throw std::runtime_error("a retired preset has other values: " + retired.id);
+    }
     if (kickAfterUndo(false) != kickAfterUndo(true))
         throw std::runtime_error("a load undone while the host is stopped still plays in the first block (beginBlock)");
 
@@ -749,7 +776,7 @@ int runPresets() {
     const Values before = valuesOf(processor);
     const std::string current = processor.session().current().id;
     bool ignored = true;
-    for (const char* id : {"no_such_preset", "", "../zaag_01", "ZAAG_01"})
+    for (const char* id : {"no_such_preset", "", "../raw_01", "RAW_01", "zaag_01"})
         ignored = !processor.loadPreset(id) && valuesOf(processor) == before && processor.session().current().id == current && ignored;
 
     const std::string tempoPreset = beatPreset();
@@ -901,13 +928,14 @@ Cycles openAndClose(KicksMachineProcessor& processor, int cycles) {
             ++blocks;
         }
     });
-    const auto entries = KicksMachineProcessor::catalogue().entries();
+    const auto entries = testedPresets().entries();
     bool fine = true;
     Cycles result;
     for (int i = 0; i < cycles; ++i) {
         const Editor editor = openEditor(processor);
         const auto& entry = entries[static_cast<std::size_t>(i) % entries.size()];
-        fine = processor.loadPreset(entry.id) && showsMapping(*editor, entry) && fine;
+        openPreset(processor, entry.id);
+        fine = showsMapping(*editor, entry) && fine;
         if (i % 10 == 0) fine = editor->createComponentSnapshot(editor->getLocalBounds()).isValid() && fine;
         const int seen = blocks;
         while (blocks < seen + 2) std::this_thread::yield(); // blocks run in every cycle
@@ -973,6 +1001,38 @@ void checkEditorFollowsRestore() {
     if (!pumpUntil([&] { return select.getText() == listed; }) || !showsMapping(*editor, entryOf(kMacroPreset)))
         throw std::runtime_error("the editor does not follow a restore on another thread");
 #endif
+}
+
+/// A project with a retired preset (D-697): named and not selected, an arrow key goes to the first entry of
+/// the list, and a host's program number changes nothing.
+void checkRetiredPreset() {
+    for (const auto& retired : km::test::retiredPresets()) {
+        const auto processor = std::make_unique<KicksMachineProcessor>();
+        const Editor editor = openEditor(*processor);
+        auto& select = control<juce::ComboBox>(*editor, "presetSelect");
+        const auto& entry = entryOf(retired.id);
+        const juce::String name(entry.preset.meta.name);
+        for (int i = 0; i < select.getNumItems(); ++i)
+            if (select.getItemText(i).startsWith(name)) throw std::runtime_error("a retired preset is in the list: " + retired.id);
+        openPreset(*processor, retired.id);
+        const auto named = [&] {
+            return select.getText() == name + " (as saved)" && select.getSelectedItemIndex() == -1 && showsMapping(*editor, entry);
+        };
+        if (!named()) throw std::runtime_error("the editor does not show a retired preset: " + retired.id);
+        checkLabelsFit(*editor);
+        const juce::MemoryBlock state = stateOf(*processor);
+        if (processor->getNumPrograms() != 1) throw std::runtime_error("the host sees programs");
+        processor->setCurrentProgram(0);
+        if (!named() || stateOf(*processor) != state) throw std::runtime_error("a program number changes a retired preset");
+        select.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+        if (!named() || stateOf(*processor) != state) throw std::runtime_error("the up key leaves a retired preset for nothing");
+        select.keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+        bool first = select.getSelectedItemIndex() == 0 && select.getText() == "Init";
+#if JUCE_LINUX || JUCE_WINDOWS // the choice arrives as a message
+        first = first && pumpUntil([&] { return processor->session().current().id == km::engine::kInitPresetId; });
+#endif
+        if (!first) throw std::runtime_error("the down key does not go from a retired preset to the first entry");
+    }
 }
 
 // ---- The controls and the host parameters (P5-PAR-004 rows 12 to 17, D-580) ----
@@ -1084,8 +1144,8 @@ void checkControlsFollow() {
     std::cerr << "a tick of the idle window: " << best << " us\n";
     // Loads and restores show at once, without a tick.
     const juce::MemoryBlock undo = stateOf(*processor);
-    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
-        require(processor->loadPreset(entry.id), "a preset does not load");
+    for (const auto& entry : testedPresets().entries()) {
+        openPreset(*processor, entry.id);
         require(wrongControl(*editor, *processor).isEmpty(), "a loaded preset does not show");
     }
     restore(*processor, undo);
@@ -1374,9 +1434,9 @@ struct HeadlessSet {
 /// Every preset with its knobs moved, and the frozen states.
 std::vector<HeadlessSet> headlessSets() {
     std::vector<HeadlessSet> sets;
-    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+    for (const auto& entry : testedPresets().entries()) {
         const auto saving = std::make_unique<KicksMachineProcessor>();
-        if (!saving->loadPreset(entry.id)) throw std::runtime_error("the preset to save does not load");
+        openPreset(*saving, entry.id);
         const juce::StringArray ids = idsOf(*saving);
         for (int m = 1; m <= 8; ++m)
             saving->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m))))
@@ -1515,6 +1575,7 @@ int runEditor() {
 
     const Cycles cycles = openAndClose(processor, 50);
     checkEditorFollowsRestore();
+    checkRetiredPreset();
     const bool refreshes = checkControls();
     std::cout << juce::JSON::toString(object({{"mode", "editor"},
                                               {"presetItems", items},
@@ -1548,7 +1609,7 @@ struct Sound {
 };
 
 void setSound(KicksMachineProcessor& processor, const Sound& sound) {
-    if (!processor.loadPreset(sound.preset)) throw std::runtime_error("a preset does not load: " + sound.preset);
+    openPreset(processor, sound.preset);
     if (sound.macro < 0.0f) return;
     processor.hostParameter(static_cast<std::size_t>(idsOf(processor).indexOf("macro1"))).setValueNotifyingHost(sound.macro);
 }
@@ -1665,7 +1726,7 @@ int runCache() {
     std::vector<Expected> expected;
     juce::Array<juce::var> list;
     FixedTempo head;
-    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+    for (const auto& entry : testedPresets().entries()) {
         expected.push_back(expect({entry.id}));
         if (entry.preset.macros.count > 0) expected.push_back(expect({entry.id, 0.25f}));
     }
@@ -1789,7 +1850,7 @@ int runOffline() {
         if (!right) throw std::runtime_error("offline: " + what);
     };
     std::vector<Expected> expected;
-    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) expected.push_back(expect({entry.id}));
+    for (const auto& entry : testedPresets().entries()) expected.push_back(expect({entry.id}));
     for (const Expected& e : expected) {
         const std::string& id = e.sound.preset;
         const int total = e.samples();
@@ -1870,8 +1931,8 @@ int runLatency() {
         }
         reported.add(processor->getLatencySamples());
         const juce::MemoryBlock state = stateOf(*processor);
-        for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
-            if (!processor->loadPreset(entry.id)) throw std::runtime_error("a bundled preset does not load");
+        for (const auto& entry : testedPresets().entries()) {
+            openPreset(*processor, entry.id);
             reported.add(processor->getLatencySamples());
         }
         restore(*processor, state);
@@ -1967,12 +2028,12 @@ int runRtMidi(const juce::String& plant) {
             }
             done = true;
         });
-        const auto entries = KicksMachineProcessor::catalogue().entries();
+        const auto entries = testedPresets().entries();
         juce::Random random(size + 1);
         int changes = 0;
         for (; !done; ++changes) {
             if (changes % 40 == 13) restore(*processor, state);
-            else if (changes % 40 == 27) processor->loadPreset(entries[static_cast<std::size_t>(random.nextInt(static_cast<int>(entries.size())))].id);
+            else if (changes % 40 == 27) openPreset(*processor, entries[static_cast<std::size_t>(random.nextInt(static_cast<int>(entries.size())))].id);
             else processor->hostParameter(static_cast<std::size_t>(random.nextInt(static_cast<int>(idsOf(*processor).size())))).setValueNotifyingHost(random.nextFloat());
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -2019,9 +2080,9 @@ int writeStartupStates(const juce::String& path) {
         if (!folder.getChildFile(name + ".state").replaceWithData(state.getData(), state.getSize()))
             throw std::runtime_error("a state cannot be written");
     };
-    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+    for (const auto& entry : testedPresets().entries()) {
         const auto processor = std::make_unique<KicksMachineProcessor>();
-        if (!processor->loadPreset(entry.id)) throw std::runtime_error("a bundled preset does not load");
+        openPreset(*processor, entry.id);
         write(juce::String(entry.id), *processor);
     }
     // Everything a host value can switch on is on, and no value is the preset's.
