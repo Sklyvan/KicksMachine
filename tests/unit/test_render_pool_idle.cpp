@@ -945,6 +945,35 @@ TEST_CASE("idle poll T2: work left at any point of a pass is taken by the next",
   CHECK(waitUntil([&] { return a.client.has(late.key); }, kSoon));
 }
 
+// F3: a job answered from the table ends the visit without a render, so the
+// pass goes on to its second round. It found a job, so the client stays due.
+TEST_CASE("idle poll T2: two jobs behind one flag, the first of them answered "
+          "without a render",
+          "[p4-cch-008][threads]") {
+  Passes passes;
+  Fake fake;
+  auto pool = makePool(passes, fake, 4);
+  Member a(passes, pool), b(passes, pool);
+  const Opener opener{fake};
+  const Released released{passes};
+  REQUIRE(a.start());
+  REQUIRE(b.start());
+  const RenderJob shared = fakeJob(111), own = fakeJob(112);
+  b.client.post(shared);
+  REQUIRE(waitUntil([&] { return b.client.has(shared.key); }, kSoon));
+  REQUIRE(quiet(a.client.log, passes));
+
+  REQUIRE(passes.hold());
+  a.client.leave(shared);
+  a.client.leave(own);
+  a.client.raise(); // once, and drain() must not raise it again before the end
+  passes.release();
+  CHECK(waitUntil([&] { return a.client.taken.load() == 2u; }, kSoon));
+  CHECK(fake.countOf(shared.key) == 1);
+  CHECK(waitUntil([&] { return a.client.has(own.key); }, kSoon));
+  CHECK(a.client.has(shared.key));
+}
+
 TEST_CASE("idle poll T2: a client that leaves with its flag up costs the next "
           "one nothing but its first visit",
           "[p4-cch-008][threads]") {

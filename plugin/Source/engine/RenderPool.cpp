@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -317,6 +318,7 @@ RenderPool::RenderPool(Options options) : impl_(std::make_unique<Impl>(std::move
 RenderPool::~RenderPool() {
     {
         const std::lock_guard lock(impl_->mutex);
+        assert(impl_->clients.empty()); // else a client would raise a flag that is gone
         impl_->stopping = true;
     }
     impl_->wake.notify_all();
