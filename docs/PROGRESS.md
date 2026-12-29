@@ -2,11 +2,11 @@
 
 ## Now
 - **Repeated automation points, rate change, nightly grids (branch feat/cached-playback, D-655, D-657, D-672):**
-  - Points that only repeat a value cost next to nothing (P5-PAR-002). Never run on Windows or macOS before this branch's CI: the evaluator passes the feature, the flip waits for green Windows.
+  - Points that only repeat a value cost next to nothing (P5-PAR-002).
   - **Evaluator (f802eb0, `passes: true`, 133 of 279):** P5-PAR-002 PASS, with "within 1 sample" for a sounding kick read as in D-651. Windows job 162128253577: all 36 tests of the feature pass, the repeated points (D-655) among them. Not seen: D-655 on macOS (the 35 older tests passed there on b219634e, job 161304418508), points through the wrapper on Windows and macOS, a real host.
   - After a rate change every stored kick is the reference render at the new rate, bit for bit (P5-PLG-005). The feature stays open: a note's first hit plays live and does not match, up to 3.76 dB. It needs P4-ENG-002.
   - The slow kicklab grids run nightly. The job has not run on a CI runner yet.
-  - **Red on main, Windows:** twenty idle instances cost 0.0752 percent more than a sleeper, limit 0.05 (P4-CCH-008, row 12). Next: Amendment 6 of its contract, a flag per instance.
+  - **Idle cost on Windows is at its limit** (P4-CCH-008, row 12): twenty idle instances read 0.0752 percent over a sleeper on 1f09fad (red) and 0.0312 on f802eb0 (green), limit 0.05. Next: Amendment 6 of its contract, a flag per instance.
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
   - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.
