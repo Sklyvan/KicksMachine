@@ -3923,7 +3923,7 @@
         "Six PNGs exist (3 states x 2 scales) and a script checks no component bounds exceed the window",
         "docs/img/ui contains no text with paths (privacy scan, incl. PNG metadata)"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P7-UI-004",
@@ -3955,7 +3955,7 @@
         "Redraw counter test: 100 note-ons without a new render cause 0 waveform repaints",
         "Boundary markers positions match engine segmentation within 1 ms"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "P7-UI-006",

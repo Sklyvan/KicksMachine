@@ -1,11 +1,11 @@
 # Progress
 
 ## Now
-- **The centre display in the running window (P7-UI-005, D-688, contract `P7-UI-005.md`, branch feat/ui-window); `passes` untouched:** waveform, pitch line and the ends of tok and punch of the kick that the next note plays. The render comes from the shared pool; 100 notes draw the waveform 0 times. The open window holds 2.1 MB at 200 percent (its share is 4.2).
+- **The centre display in the running window (P7-UI-005, D-688, contract `P7-UI-005.md`, branch feat/ui-window); `passes: true` (evaluator, Linux):** waveform, pitch line and the ends of tok and punch of the kick that the next note plays. The render comes from the shared pool; 100 notes draw the waveform 0 times. The open window holds 2.1 MB at 200 percent (its share is 4.2).
   - Not there: playhead, the buttons Pitch, Lanes and Drag WAV, nodes that can be dragged. Not covered: Windows, macOS, a real host, the slow tests.
 - **The macro row of the design in the running window (P7-UI-010, P7-UI-011, D-686, contract `P7-UI-010.md`, branch feat/ui-window); `passes` untouched:** 4 to 8 knobs named by the preset, in percent, with fine drag, wheel, reset to the preset's value, typing, right click menu and keyboard. Plugin and mockups use the same class. Preset drop-down and parameter list are still the interim ones.
   - Not there: MIDI learn (no feature behind it yet). Not covered: Windows, macOS, a real host.
-- **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 and 002 pass; Joan approved the pictures of 003 on 29 December 2026 (D-711):** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the plugin does not use yet. The interim window is unchanged.
+- **Theme, fonts and first mockups of the new window (P7-UI-001 to 003, D-680 to D-685, contract `P7-UI-001.md`, branch feat/ui-theme); reviewed, evaluated on Linux, P7-UI-001 to 003 pass; Joan approved Design A on 29 December 2026 (D-711):** colours, bundled fonts and the drawing code are in `plugin/Source/ui/`, which the macro row and the centre display of the plugin use. The interim window is unchanged.
   - The seven new Uptempo presets have plain descriptions too, written from their stored renders; no value changed.
   - Joan chose this layout, "Design A" (D-684). Six pictures in `docs/img/ui/`, drawn by that code from `raw_01`, without a mascot in the header, with larger knobs and descriptions in plain words.
   - Notes are named as in Ableton Live (C3 = 60, D-685); `render_cli` keeps C4 = 60.

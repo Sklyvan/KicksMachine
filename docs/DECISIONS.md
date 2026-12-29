@@ -3932,5 +3932,5 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 
 ## D-711 Joan approved the design: the six pictures of Design A (P7-UI-003)
 - **Asked by the lead session:** "Is Design A final? Say yes or tell me what to change", with the link to `docs/img/ui` on main. **Joan's answer, 29 December 2026, passed on by the lead session:** "Yes, keep the Uptempo kicks, Design A and stricter check".
-- **Approved:** the six pictures in `docs/img/ui` as they are on main cac662d0. No separate word on single points was asked for or given.
+- **Read as:** yes to Design A as the pictures behind that link show it, then the six files of main cac662d0. Joan named neither files nor commit, and no separate word on single points was asked for or given.
 - The approval covers this design, not later changes of it: a visible departure from the pictures goes to Joan again.
