@@ -152,8 +152,16 @@ block against `zaag_01` in the same runs:
 | `uptempo_06` | -69, -67 (F1) | -56, -53 (A1) | 1.87 |
 | `uptempo_07` | -70, -66 (F#2) | -57, -54 (D2) | 1.80 |
 | `uptempo_08` | -67, -54 (F1) | -54, -50 (A1) | 1.75 |
+| `uptempo_09` | -69, -65 (C#1) | -59, -51 (A#2) | 1.83 |
+| `uptempo_10`, flanger off | -69, -66 (A#2) | -56, -55 (G#2) | 1.85 |
+| `uptempo_11` | -70, -66 (F#2) | -56, -50 (D#1) | 1.87 |
 | `zaag_02`, same runs | -65, -55 (D#1) | -54, -51 (F#2) | 1.77 |
 | `zaag_03`, same runs | -69, -65 (E2) | -57, -52 (D#2) | 1.83 |
+
+The cost of 09 to 11 is from later runs on the same kind of machine, with nothing else running; there `zaag_02` read 1.83 and `uptempo_05` 2.02.
+The flanger of `uptempo_10` is an echo of about 14 periods. On a held tone the echoes take over a second to settle, and the measure takes that for
+aliasing: -36 dB live on D1, falling to -57 later in the same tone. On D1 the kick itself is over before the echo comes. So its row is
+without the flanger.
 
 All seven are over the budget of BRIEF 9b while they play live, by about as much as Zaag 02 and 03.
 
