@@ -304,6 +304,7 @@ TEST_CASE("Phaser: spread 0 is the phaser without it, and a spread moved mid-not
     back->setFrequency(1500.0f);
     wide->setFrequency(1500.0f);
     CHECK(maxAbsDiff(processChunked(*wide, in, 64), processChunked(*back, in, 64)) == 0.0f);
+    back->setFrequency(1000.0f);
     back->setSpread(0.0f);
     back->reset();
     CHECK(maxAbsDiff(processChunked(*plain, in, 64), processChunked(*back, in, 64)) == 0.0f);
