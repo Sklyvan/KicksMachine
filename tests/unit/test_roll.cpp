@@ -1,5 +1,6 @@
 // P5-PRE-002: rolls (docs/contracts/P5-PRE-002.md, D-700 to D-702). The seeds here are 0 to 999. The tables were set with
-// seeds from 1000000 on (case "[.tune]"), so the rendered rows are read on rolls nobody looked at before.
+// seeds from 1000000 on (case "[.tune]"), so the rendered rows are read on other rolls than those. The contract lists where a
+// reading of 0 to 999 has led to a change after all.
 
 #include "Equivalence.h"
 #include "RenderHelpers.h"
@@ -90,15 +91,26 @@ std::string tableText(const std::string& draws, const std::string& start = "zaag
 /// What a kick reads, the worst over its notes.
 struct Reading {
     double dc = 0.0;       ///< times the limit for a shipped kick
-    double cents = 0.0;    ///< of the tail, notes 29, 33 and 36
+    double cents = 0.0;    ///< of the tail, on tailNotes()
     double presence = 1.0; ///< of the fundamental, the lowest
     double rmsLow = 200.0, rmsHigh = -200.0; ///< first 300 ms, dBFS
     bool finite = true;
 };
 
-Reading read(const ParamValues& v, RenderQuality q, double sr, double bpm = kBpm) {
+/// The notes on which tail and fundamental are read: F1 to F2, and for uptempo also D2 to A#2, where it is played
+/// (docs/LISTENING_TODO.md). Its sub and its tail can cancel each other on single notes, so there every note is read.
+std::set<int> tailNotes(const std::string& style) {
+    std::set<int> notes{29, 33, 36, 41};
+    if (style == "uptempo")
+        for (int note = 38; note <= 46; ++note) notes.insert(note);
+    return notes;
+}
+
+Reading read(const ParamValues& v, RenderQuality q, double sr, const std::set<int>& tail, double bpm = kBpm) {
     Reading out;
-    for (const int note : {24, 29, 33, 36, 41, 47}) {
+    std::set<int> notes{24, 29, 33, 36, 41, 47};
+    notes.insert(tail.begin(), tail.end());
+    for (const int note : notes) {
         std::vector<float> x;
         if (q == RenderQuality::Reference) {
             const Delivered d = renderReference(v, note, 127, bpm, sr, false);
@@ -114,7 +126,7 @@ Reading read(const ParamValues& v, RenderQuality q, double sr, double bpm = kBpm
         const double rms = inv::rmsDb(std::span<const float>(x).first(std::min(x.size(), static_cast<std::size_t>(0.3 * sr))));
         out.rmsLow = std::min(out.rmsLow, rms);
         out.rmsHigh = std::max(out.rmsHigh, rms);
-        if (note != 29 && note != 33 && note != 36) continue;
+        if (tail.count(note) == 0) continue;
         const double expected = tailHz(v, note);
         const auto to = std::min(x.size(), static_cast<std::size_t>(readEndSeconds(v, kickLengthSamples(v.quantised(), bpm, sr), sr) * sr));
         const Pitch got = readPitch(x, sr, expected, readStart(sr, expected, to), to);
@@ -131,7 +143,7 @@ double worstKnobDc(const Preset& p) {
         for (const float end : {0.0f, 1.0f}) {
             Preset turned = p;
             turned.values.set(pid::macro(static_cast<std::uint32_t>(m)), end);
-            const Reading r = read(effectiveOf(turned), RenderQuality::Live, 48000.0);
+            const Reading r = read(effectiveOf(turned), RenderQuality::Live, 48000.0, {});
             if (!r.finite) return -1.0;
             worst = std::max(worst, r.dc);
         }
@@ -176,12 +188,12 @@ constexpr double kMinPresence = 0.2;
 constexpr double kMaxQuieterDb = 8.0, kMaxLouderDb = 4.0; ///< against the start preset
 
 void checkUsable(const std::string& style, RenderQuality q, double sr, std::uint64_t from, std::uint64_t count) {
-    const Reading start = read(effectiveOf(styleOf(style).start), q, sr);
+    const Reading start = read(effectiveOf(styleOf(style).start), q, sr, tailNotes(style));
     CHECK(start.dc < kMaxDc);
     CHECK(start.cents < kMaxCents);
     Reading worst;
     for (std::uint64_t seed = from; seed < from + count; ++seed) {
-        const Reading r = read(effectiveOf(rolled(style, seed)), q, sr);
+        const Reading r = read(effectiveOf(rolled(style, seed)), q, sr, tailNotes(style));
         INFO(style << ", seed " << seed << ", " << sr << " Hz: dc " << r.dc << ", " << r.cents << " cents, presence " << r.presence
                    << ", rms " << r.rmsLow << " to " << r.rmsHigh);
         CHECK(r.finite);
@@ -290,7 +302,7 @@ TEST_CASE("a seed gives the same bytes on every platform", "[p5-pre-002][roll][a
     // them, and then the seeds people wrote down give other kicks: say so in docs/DECISIONS.md.
     const std::map<std::string, std::uint64_t> pinned{
         {"euphoric", 0x173e8105d45ee7a2ull}, {"frenchcore", 0x38b739b6ef827ea9ull}, {"gabber", 0xdd0496008062a1bdull},
-        {"raw", 0x25d6864cf1501f91ull},      {"uptempo", 0xe04e01084b6de3e8ull},    {"zaag", 0x5aba93e1c7283f9aull},
+        {"raw", 0x25d6864cf1501f91ull},      {"uptempo", 0x5e38f351b9d211afull},    {"zaag", 0x5aba93e1c7283f9aull},
     };
     for (const std::string& style : expectedStyles()) {
         std::string all;
@@ -347,6 +359,7 @@ TEST_CASE("roll tables: a broken table is left out with a reason", "[p5-pre-002]
              R"([[{"param": "tail.nothing", "by": [0, 1]}]])",
              R"([[{"param": "tail.level"}]])",
              R"([[{"param": "tail.level", "by": [1]}]])",
+             R"([[{"param": "tail.level", "by": [0, 1], "tiems": [1, 2]}]])",
              R"([[{"param": "tail.level", "by": ["a", "b"]}]])",
              R"([[{"param": "tail.level", "by": [0, 1], "times": [1, 2]}]])",
              R"([[{"param": "tail.level", "by": [0, 500]}]])",                                         // leaves the range
@@ -508,7 +521,7 @@ TEST_CASE("readings of the tuning seeds", "[.tune]") {
     for (const std::string& s : expectedStyles()) {
         if (style != nullptr && s != style) continue;
         const auto line = [&](const char* what, const Preset& p) {
-            const Reading r = read(effectiveOf(p), RenderQuality::Live, 48000.0);
+            const Reading r = read(effectiveOf(p), RenderQuality::Live, 48000.0, tailNotes(s));
             std::printf("%s,%s,dc=%.3f,cents=%.3f,presence=%.3f,rms=%.2f", s.c_str(), what, r.dc, r.cents, r.presence, r.rmsLow);
             for (const auto& d : styleOf(s).draws) std::printf(",%s=%g", reg[d.moves[0].param].key.c_str(), static_cast<double>(p.values.at(d.moves[0].param)));
             std::printf("\n");
@@ -532,7 +545,7 @@ TEST_CASE("knob ends of the tuning seeds, one style", "[.tune4]") {
             for (const float end : {0.0f, 1.0f}) {
                 Preset turned = p;
                 turned.values.set(pid::macro(static_cast<std::uint32_t>(m)), end);
-                std::printf(",knob%zu_%d=%.3f", m + 1, static_cast<int>(end), read(effectiveOf(turned), RenderQuality::Live, 48000.0).dc);
+                std::printf(",knob%zu_%d=%.3f", m + 1, static_cast<int>(end), read(effectiveOf(turned), RenderQuality::Live, 48000.0, {}).dc);
             }
         for (const auto& d : styleOf(style).draws) std::printf(",%s=%g", reg[d.moves[0].param].key.c_str(), static_cast<double>(p.values.at(d.moves[0].param)));
         std::printf("\n");

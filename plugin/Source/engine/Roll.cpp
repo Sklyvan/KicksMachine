@@ -111,6 +111,8 @@ private:
         if (driven_.count(spec.id) != 0) throw TableError{"moves " + key + ", which a knob drives"};
         if (!used_.insert(*index).second) throw TableError{"moves " + key + " twice"};
 
+        for (std::size_t i = 0; i < entry.size(); ++i) // a misspelt "times" would do nothing
+            if (const std::string& k = entry.keyAt(i); k != "param" && k != "at" && k != "by" && k != "times") throw TableError{"gives " + key + " the unknown '" + k + "'"};
         const json::Value* numbers = nullptr;
         std::string kind;
         for (const char* k : {"at", "by", "times"})

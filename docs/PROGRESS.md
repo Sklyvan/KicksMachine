@@ -3,6 +3,7 @@
 ## Now
 - **Roll engine (P5-PRE-002, D-700 to D-704, contract `P5-PRE-002.md`, branch feat/roll-engine); `passes` stays false:** a style and a seed give a new preset, the same bytes each time (shown on Linux; Windows and macOS wait for a CI run). No button yet, no schema change.
   - The ranges are hand-set around one preset per style. The feature asks for fitted ones, which come with P6-FIT-008.
+  - The evaluator passed both acceptance lines. It found uptempo rolls without a fundamental between D2 and A#2; test and table are fixed since. `uptempo_01` itself is weak on D2.
   - Next: Joan hears four rolls per style, zaag and gabber first; then the button.
 - **Repeated automation points, rate change, nightly grids (branch feat/cached-playback, D-655, D-657, D-672):**
   - Points that only repeat a value cost next to nothing (P5-PAR-002).
