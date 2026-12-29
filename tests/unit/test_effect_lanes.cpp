@@ -1,4 +1,4 @@
-// P4-ENG-003, effect lanes (docs/contracts/P4-ENG-003-effect-lanes.md, D-681): automation lanes on the gain and
+// P4-ENG-003, effect lanes (docs/contracts/P4-ENG-003-effect-lanes.md, D-696): automation lanes on the gain and
 // frequency of a bell, the drive of a shaper and the Mix of a reverb. Row numbers are those of the contract.
 //
 // What a lane should give is worked out here from the parameters and the contract, never with engine code. The
@@ -308,12 +308,21 @@ TEST_CASE("a moving bell stays under its bound for the worst input", "[p4-eng-00
     struct Case {
         std::size_t type;
         double q, hzA, hzB, dbA, dbB;
-        std::size_t over; ///< samples from A to B
+        std::size_t over;        ///< samples from A to B
+        std::uint32_t lanes = 0; ///< more than 0: four jumps back and forth for each, on consecutive samples
     };
     std::vector<Case> cases{{0, 0.1, 12000, 12000, -30, -6, 1}, {0, 0.1, 12000, 12000, -6, -30, 1}, {0, 0.1, 20000, 1250, 0, 0, 1},
                             {0, 40.0, 6000, 6000, -30, -6, 1},  {0, 40.0, 6000, 6000, -6, -30, 1}, {1, 0.36, 20000, 78, 0, 0, 1},
                             {1, 0.6, 1250, 20000, -30, 30, 1},  {2, 0.37, 78, 20000, 0, 0, 1},     {3, 0.1, 20000, 78, 0, 0, 1},
                             {4, 1.4, 20000, 1250, 0, 0, 1},     {5, 0.1, 20000, 78, 0, 0, 1},      {6, 0.1, 20000, 78, 0, 0, 1}};
+    // The worst of the zigzags, 48 kHz here.
+    for (const std::uint32_t lanes : {1u, 2u, 4u, 8u})
+        for (const Case& c : std::vector<Case>{{0, 0.11, 20000, 339, 30, 30, 1}, {1, 0.39, 20000, 77, -30, -30, 1}, {2, 0.36, 20000, 34, 30, 30, 1},
+                                               {3, 0.1, 20000, 20, 0, 0, 1}, {4, 1.26, 20000, 2945, 0, 0, 1}, {5, 0.2, 20000, 48, 0, 0, 1},
+                                               {6, 0.82, 20000, 4608, 0, 0, 1}, {6, 0.17, 20000, 20, 0, 0, 1}}) {
+            cases.push_back(c);
+            cases.back().lanes = lanes;
+        }
     std::mt19937 rng(0xBE11);
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     for (std::size_t i = 0; i < 70; ++i) {
@@ -328,7 +337,8 @@ TEST_CASE("a moving bell stays under its bound for the worst input", "[p4-eng-00
         Way way = hold(n, c.hzA, c.dbA);
         const double a = std::log2(c.hzA), b = std::log2(c.hzB);
         for (std::size_t i = kJump; i < n; ++i) {
-            const double p = std::min(1.0, static_cast<double>(i - kJump + 1) / static_cast<double>(c.over));
+            const double p = c.lanes > 0 ? (i - kJump < 4 * c.lanes && (i - kJump) % 2 == 0 ? 1.0 : 0.0)
+                                       : std::min(1.0, static_cast<double>(i - kJump + 1) / static_cast<double>(c.over));
             way.octaves[i] = static_cast<float>(a + p * (b - a));
             way.db[i] = static_cast<float>(c.dbA + p * (c.dbB - c.dbA));
         }
@@ -350,9 +360,9 @@ TEST_CASE("a moving bell stays under its bound for the worst input", "[p4-eng-00
                 still = std::max(still, l1);
             }
         const double growth = *std::max_element(sum.begin(), sum.end()) / still;
-        const double bound = km::dsp::MovingBell::peakGrowth(type, std::abs(b - a), std::abs(c.dbB - c.dbA));
+        const double bound = km::dsp::MovingBell::peakGrowth(type, std::abs(b - a), std::abs(c.dbB - c.dbA), std::max(1u, c.lanes));
         INFO("type " << c.type << ", Q " << c.q << ", " << c.hzA << " to " << c.hzB << " Hz, " << c.dbA << " to " << c.dbB << " dB in "
-                     << c.over << ": " << growth << " times the still bell, bound " << bound);
+                     << c.over << ", zigzag of " << c.lanes << " lanes" << ": " << growth << " times the still bell, bound " << bound);
         CHECK(growth < bound);
         closest = std::max(closest, growth / bound);
         most = std::max(most, growth);
@@ -360,6 +370,96 @@ TEST_CASE("a moving bell stays under its bound for the worst input", "[p4-eng-00
     INFO("largest growth " << most << ", closest to its bound " << closest);
     CHECK(most > 2.0);    // the cases do test something
     CHECK(closest > 0.5); // and the bound is not idle
+}
+
+TEST_CASE("lanes that jump back and forth on one bell stay under its bound", "[p4-eng-003][lanes][effect-lanes]") {
+    // Every lane adds four jumps, on consecutive samples: the worst rhythm of the search behind peakGrowth(). The peak
+    // for the worst input bounded by 1, through the graph, against the bound its level walk uses.
+    struct Case {
+        int type; ///< of the parameter: peak, low cut, high cut, low shelf, high shelf, notch, band-pass
+        float q, db;
+        double low;
+    };
+    const std::vector<Case> cases{{0, 0.11f, 30.0f, 339.0},  {1, 0.1f, 0.0f, 20.0},    {1, 0.19f, 0.0f, 76.0}, {2, 1.26f, 0.0f, 2945.0},
+                                  {3, 0.39f, -30.0f, 77.0}, {4, 0.36f, 30.0f, 34.0}, {5, 0.61f, 0.0f, 535.0}, {6, 0.82f, 0.0f, 4608.0},
+                                  {6, 0.17f, 0.0f, 20.0},   {6, 0.63f, 0.0f, 339.0}};
+    constexpr std::size_t n = 400, kFrom = 300;
+    constexpr double sr = 44100.0; // the lowest rate has the largest growth
+    auto graph = std::make_unique<LayerGraph>();
+    graph->prepare(sr, 32, RenderQuality::Live);
+    double closest = 0.0;
+    for (const Case& c : cases)
+        for (const std::uint32_t count : {1u, 2u, 4u, 8u}) {
+            ParamValues v = carrier();
+            addBell(v, 0, 0, c.type, 20000.0, c.db, c.q);
+            const auto depth = static_cast<float>(std::log2(c.low / 20000.0) / std::log2(1000.0));
+            for (std::uint32_t i = 0; i < count; ++i) {
+                std::vector<Point> jumps;
+                for (std::uint32_t p = 0; p < 5; ++p)
+                    jumps.push_back({0.001f * static_cast<float>(kFrom + 4 * i + p), p % 2 == 1 ? 1.0f : 0.0f, 0.0f});
+                setLane(v, i, bellFreq(0), depth, static_cast<float>(1.0e6 / sr), jumps); // 1000 samples
+            }
+            v = v.quantised();
+            const GraphDesc d = describeGraph(v, CurveSet{});
+            const auto& chain = d.blocks[static_cast<std::size_t>(Route::Tail)];
+            REQUIRE(chain[0].kind == BlockKind::EqBell);
+            LevelLanes lanes;
+            lanes.prepare(sr);
+            std::vector<double> sum(n, 0.0);
+            std::vector<float> x(n), y(n);
+            for (std::size_t k = 0; k < n; ++k) {
+                std::fill(x.begin(), x.end(), 0.0f);
+                x[k] = 1.0f;
+                lanes.start(v, 150.0);
+                graph->configure(v, CurveSet{}, d, 40, &lanes);
+                graph->processChain(Route::Tail, x.data(), y.data(), n);
+                for (std::size_t i = 0; i < n; ++i) sum[i] += std::abs(static_cast<double>(y[i]));
+            }
+            const double peak = *std::max_element(sum.begin(), sum.end()), bound = static_cast<double>(chain[0].bound);
+            INFO("type " << c.type << ", Q " << c.q << ", down to " << c.low << " Hz, " << count << " lanes: " << peak << ", bound " << bound);
+            CHECK(peak <= bound);
+            closest = std::max(closest, peak / bound);
+        }
+    CHECK(closest > 0.6); // the bound is not idle
+}
+
+TEST_CASE("a bell that had a lane lets its chain rest in the next note without one", "[p4-eng-003][lanes][effect-lanes]") {
+    for (const bool insideRun : {false, true}) {
+        ParamValues still = carrier();
+        addBell(still, 0, 1, 0, 1000.0, 0.0f, 2.0f);
+        still.set(bellGain(0), 6.0f);
+        if (insideRun) {
+            addShaper(still, 0, 0);
+            addShaper(still, 1, 2);
+        }
+        ParamValues moving = still;
+        setLane(moving, 0, bellGain(0), 0.25f, 500.0f, kFive);
+        std::array<std::uint64_t, 2> skipped{};
+        for (const bool before : {false, true}) {
+            auto graph = std::make_unique<LayerGraph>();
+            graph->prepare(kSr, 32, RenderQuality::Live);
+            LevelLanes lanes;
+            lanes.prepare(kSr);
+            std::vector<float> x(3200), y(3200);
+            std::array<const float*, kNumSources> src{};
+            src[static_cast<std::size_t>(Route::Tail)] = x.data();
+            std::mt19937 rng(5);
+            for (float& s : x) s = std::uniform_real_distribution<float>(-0.5f, 0.5f)(rng);
+            const ParamValues first = (before ? moving : still).quantised(), second = still.quantised();
+            lanes.start(first, 150.0);
+            graph->configure(first, CurveSet{}, describeGraph(first, CurveSet{}), 40, &lanes);
+            graph->process(src, y.data(), y.size());
+            const std::uint64_t until = graph->restSkippedSamples();
+            lanes.start(second, 150.0);
+            graph->configure(second, CurveSet{}, describeGraph(second, CurveSet{}), 40, &lanes);
+            std::fill(x.begin(), x.end(), 0.0f);
+            for (int i = 0; i < 30; ++i) graph->process(src, y.data(), y.size());
+            skipped[before ? 1 : 0] = graph->restSkippedSamples() - until;
+        }
+        INFO((insideRun ? "between two shapers" : "at the base rate"));
+        CHECK(skipped[0] > 1000);
+        CHECK(skipped[1] == skipped[0]);
+    }
 }
 
 TEST_CASE("a moving bell gives the same bits for every block split and comes to rest", "[p4-eng-003][lanes][effect-lanes][moving-bell]") {

@@ -585,7 +585,7 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **Close when:** macOS has passed with it. A red run now is a real finding.
 
 ## OPEN P4-ENG-003 effect lanes row 11: a moving kick can read worse than the worst constant value on the way
-- **Measured:** 15 bundled presets, notes 24 to 47, live at 48 kHz, one lane each: 2520 kicks. The rule is that of D-585. No reading in Reference was over its DC limit. Kicks that break it:
+- **Measured:** 15 bundled presets, notes 24 to 47, live at 48 kHz, one lane each: 2424 kicks (`gabber_01` has no bell on its tail). The rule is that of D-585. No reading in Reference was over its DC limit. Kicks that break it:
 
   | Lane on the tail | Distance live against Reference | Live DC | Largest over the worst constant value |
   |---|---|---|---|
@@ -603,9 +603,10 @@ Linux x86_64, clang 18 Release, `KM_DSP_VERSION` 7, 48 kHz, velocity 127, 150 BP
 - **No preset has such a lane today.** A preset that gets one is judged as saved, like those with level lanes. No limit changed.
 - **Close when:** P4-ENG-001 (live DC) and P4-ENG-002 (live against Reference) are settled, or the orchestrator accepts the row with a scope.
 
-## OPEN Eight moving bells in one 8x run cost 28 us per 128 samples (effect lanes, D-681)
-- **Budget:** 16 us at 48 kHz. Met at the base rate (5.5 us) and at 4x (15 us). A bell keeps this cost after its lane has ended.
-- **Close when:** the filter runs on several bells at once, or the budget is given for the rate the bells run at.
+## OPEN Eight moving bells inside an oversampled run are over the budget (effect lanes, D-696)
+- **Budget:** 16 us per 128 samples at 48 kHz. `BM_BellLanes`, Linux x64 cloud VM, medians: 9.9 us at the base rate, **32.5 us at 4x, 58 us at 8x**. That is up to 7 us a bell. After their lanes have ended the eight cost 5.3 us at the base rate and 28 us at 8x.
+- **Tried:** working the steps ahead in vectors of two gave the same bits and no gain.
+- **Close when:** coefficients are worked out for fewer samples at high rates with the state still bounded, or the budget is given for the rate the bells run at. Who decides: the orchestrator.
 
 ## OPEN P4-ENG-003 contract row 7 outside notes 29 and 36: new rule, holds for the lanes of the test only (level lanes, D-585)
 - **Seen by the evaluator** (605619c1, Linux, clang 18, every note from 24 to 47, own lanes): 69 of 4520 readings that are inside a cap without lanes go over it with lanes. Those on bundled presets, all with lifting lanes:

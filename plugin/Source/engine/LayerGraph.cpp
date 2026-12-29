@@ -56,7 +56,7 @@ void withShaperType(std::size_t type, F&& f) noexcept {
 template <std::size_t I>
 using StageOf = dsp::ShaperStage<std::tuple_element_t<I, ShaperTypes>>;
 
-/// Drive of a group in dB, with lanes the highest one they reach (D-681). What is judged by the drive takes this one.
+/// Drive of a group in dB, with lanes the highest one they reach (D-696). What is judged by the drive takes this one.
 float highestDriveDb(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME {
     return highestLevelDb(v, pid::shaper(group, pid::ShaperSlot::Drive));
 }
@@ -362,18 +362,22 @@ float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cac
     const int type = v.getInt(pid::bell(b, pid::BellSlot::Type));
     const float freq = v.get(freqId), gain = v.get(gainId), q = v.get(pid::bell(b, pid::BellSlot::Q));
     // What lanes reach: octaves for the frequency, dB for the gain.
-    bool freqLane = false, gainLane = false;
+    std::uint32_t freqLanes = 0, gainLanes = 0;
     for (std::uint32_t i = 0; i < pid::kNumLanes; ++i) {
-        freqLane = freqLane || laneMoves(v, i, freqId);
-        gainLane = gainLane || (bellHasGain(type) && laneMoves(v, i, gainId));
+        if (laneMoves(v, i, freqId)) ++freqLanes;
+        else if (bellHasGain(type) && laneMoves(v, i, gainId)) ++gainLanes;
     }
+    std::uint32_t lanes = 0; // that move this bell
     std::array<float, 4> reach{};
     bool moves = false;
-    if (freqLane || gainLane) {
-        const LaneReach f = laneReach(v, freqId), g = gainLane ? laneReach(v, gainId) : LaneReach{gain, gain};
+    if (freqLanes + gainLanes > 0) {
+        const LaneReach f = laneReach(v, freqId), g = gainLanes > 0 ? laneReach(v, gainId) : LaneReach{gain, gain};
         const float base = std::log2(freq);
         moves = f.lowest != base || f.highest != base || g.lowest != gain || g.highest != gain;
-        if (moves) reach = {f.lowest, f.highest, g.lowest, g.highest};
+        if (moves) {
+            reach = {f.lowest, f.highest, g.lowest, g.highest};
+            lanes = freqLanes + gainLanes;
+        }
     }
     const auto evaluate = [&]() noexcept {
         double worst = bellBound(type, freq, gain, q);
@@ -382,15 +386,15 @@ float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cac
             for (const float g : {reach[2], reach[3]}) worst = std::max(worst, bellBound(type, std::exp2(f), g, q));
         const double octaves = static_cast<double>(std::max(reach[1], std::log2(freq)) - std::min(reach[0], std::log2(freq)));
         const double db = static_cast<double>(std::max(reach[3], gain) - std::min(reach[2], gain));
-        return roundUp(dsp::MovingBell::peakGrowth(rbjTypeFor(type), octaves, db) * worst);
+        return roundUp(dsp::MovingBell::peakGrowth(rbjTypeFor(type), octaves, db, lanes) * worst);
     };
     if (cache == nullptr) return evaluate();
     // The key is the bits of the fields, so equal keys mean equal arguments whatever the values are.
     BellBoundCache::Entry now{type, std::bit_cast<std::uint32_t>(freq), std::bit_cast<std::uint32_t>(gain), std::bit_cast<std::uint32_t>(q),
-                              std::bit_cast<std::array<std::uint32_t, 4>>(reach)};
+                              std::bit_cast<std::array<std::uint32_t, 4>>(reach), lanes};
     const std::uint32_t bit = 1u << b;
     BellBoundCache::Entry& e = cache->entries[b];
-    if ((cache->valid & bit) != 0u && e.type == now.type && e.freq == now.freq && e.gain == now.gain && e.q == now.q && e.reach == now.reach)
+    if ((cache->valid & bit) != 0u && e.type == now.type && e.freq == now.freq && e.gain == now.gain && e.q == now.q && e.reach == now.reach && e.lanes == now.lanes)
         return e.bound;
     now.bound = evaluate();
     e = now;
@@ -718,7 +722,7 @@ struct GroupState {
     float bias = 0.0f;
     std::array<dsp::BiasDcBlocker, kMaxPasses> dc{}; ///< one per pass, used with a bias
     float lastFactor = -1.0f; ///< its factor on the previous base-rate sample; below 0: none yet
-    /// A lane moves the drive (D-681): the stages run at the highest drive it reaches, `topDb`, and their input is
+    /// A lane moves the drive (D-696): the stages run at the highest drive it reaches, `topDb`, and their input is
     /// turned down by what is missing to it. So nothing in them moves, and Bias and Character stay with that drive.
     bool driveMoved = false;
     float topDb = 0.0f;
@@ -750,7 +754,7 @@ struct Segment {
     std::uint8_t first = 0, last = 0;
 };
 
-/// A bell with lanes (D-681): it runs in `filter` in place of its StaticEq.
+/// A bell with lanes (D-696): it runs in `filter` in place of its StaticEq.
 struct BellLanes {
     bool freq = false, gain = false;
     float log2Hz = 0.0f, gainDb = 0.0f; ///< the values without a lane
@@ -797,7 +801,7 @@ struct LayerGraph::Pool {
     std::array<dsp::FdnReverb, 2> fdn{};
     std::array<dsp::PlateReverb, 2> plate{};
     std::array<bool, 2> isPlate{};
-    std::array<bool, 2> mixMoved{}; ///< a lane moves the Mix (D-681): the reverb runs fully wet and is mixed behind it
+    std::array<bool, 2> mixMoved{}; ///< a lane moves the Mix (D-696): the reverb runs fully wet and is mixed behind it
     std::array<std::array<Op, kMaxChainBlocks>, kNumRoutes> ops{};
     std::array<std::size_t, kNumRoutes> numOps{};
     std::array<double, kNumRoutes> latency{};
@@ -986,7 +990,10 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
         const ParamId freq = pid::bell(e, pid::BellSlot::Freq), gain = pid::bell(e, pid::BellSlot::Gain);
         B.freq = lanes != nullptr && sounds && lanes->use(freq, delay);
         B.gain = lanes != nullptr && sounds && bellHasGain(type) && lanes->use(gain, delay);
-        if (!B.moved()) return;
+        if (!B.moved()) {
+            B.filter.reset(); // the last note may have moved it: routeAtRest() asks every bell
+            return;
+        }
         B.log2Hz = std::log2(v.get(freq));
         B.gainDb = v.get(gain);
         B.filter.start(rate, rbjTypeFor(type), static_cast<double>(v.get(pid::bell(e, pid::BellSlot::Q))));

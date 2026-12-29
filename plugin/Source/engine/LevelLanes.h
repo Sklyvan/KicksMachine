@@ -1,6 +1,6 @@
 #pragma once
 // LevelLanes: the automation lanes of one note (P4-ENG-003). Level targets (D-563): the `level` of the six
-// layers and the `outGain` of the four shaper groups. Effect targets (D-681): `gain` and `freq` of the bells, `drive`
+// layers and the `outGain` of the four shaper groups. Effect targets (D-696): `gain` and `freq` of the bells, `drive`
 // of the shaper groups, `mix` of the two reverbs. A lane with any other target does nothing and is reported
 // (kIssueLaneTarget, LayerGraph.h).
 //

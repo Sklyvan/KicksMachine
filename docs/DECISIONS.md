@@ -3897,13 +3897,13 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Alternatives:** Size as a crossfade between two reverbs (twice the cost); rings that are no power of two (a compare per read in the kernels of three SIMD paths).
 - **How to revert:** the `setSize()` line in `LayerGraph::configure`, and another version step.
 
-## D-681 Lanes on bell gain and frequency, shaper drive and reverb Mix, KM_DSP_VERSION 13 to 14 (P4-ENG-003)
-- **Decision:** the lane targets that D-427 left open now act. Contract: `docs/contracts/P4-ENG-003-effect-lanes.md`. D-679 and D-680 are on another branch.
+## D-696 Lanes on bell gain and frequency, shaper drive and reverb Mix, KM_DSP_VERSION 13 to 14 (P4-ENG-003)
+- **Decision:** the lane targets that D-427 left open now act. Contract: `docs/contracts/P4-ENG-003-effect-lanes.md`. D-679 and D-695 are on another branch.
 - **The frequency counts in octaves,** because its parameter has a logarithmic scale: a straight lane is an even glide.
 - **A moving bell is a filter of its own** (`MovingBell.h`), used only while a lane moves the bell. Its states are the filter's own signals and the last input. Without input they cannot grow, however fast frequency and gain move.
 - **A moving drive** turns the input of the shaper down from the highest drive the lane reaches; the shaper itself runs at that drive. So Bias and Character, whose range closes at a high drive, stay as they are at the top for the whole note, and nothing in the shaper moves.
 - **A moving Mix** runs the reverb fully wet and blends behind it.
-- **Judged at the top:** oversampling, layout rule and output bound take the highest drive, the largest bell bound with a margin for the movement, and an open reverb. So a lane on a bell or a drive can switch the run it sits in to 8x, or make the layout rule drop a shaper that a still kick keeps.
+- **Judged at the top:** oversampling, layout rule and output bound take the highest drive, the largest bell bound times a margin that grows with the reach and with the root of the number of lanes, and an open reverb. So a lane on a bell or a drive can switch the run it sits in to 8x, make the layout rule drop a shaper that a still kick keeps, or lower the passes of a group for the whole kick.
 - **A lane on any other parameter** does nothing and sets `kIssueLaneTarget` (D-427).
 - **Without a lane on these targets** every render is bit-identical.
 - **Alternatives:** the biquad with moving coefficients (no promise that it stays bounded); the shapers' own drive glide (it does not allow Bias).

@@ -1,5 +1,5 @@
 #pragma once
-// MovingBell: one EQ bell whose frequency and gain move per sample (P4-ENG-003, D-681). All seven types of
+// MovingBell: one EQ bell whose frequency and gain move per sample (P4-ENG-003, D-696). All seven types of
 // StaticEq, with the response of rbjCoefs() at every moment, ranges clamped as there.
 // Used by: automation lanes on eqNN.freq and eqNN.gain (the krach knock, sweeps, notches that travel).
 //
@@ -8,7 +8,8 @@
 // input it is then the Cayley transform of a dissipative matrix, so v1^2 + v2^2 cannot grow however fast g and k move, which
 // a biquad with moving coefficients does not promise. When the damping of a peak rises, v1 shrinks in proportion,
 // which keeps the band signal k v1 the output is made of. The usual form, with the integrators' own states, gets up
-// to 63 times louder than the still filter when the frequency falls from near the top; this one 6 (peakGrowth()).
+// to 63 times louder than the still filter when the frequency falls from near the top; for the same ways this one gets
+// to 6 (peakGrowth()).
 //
 // Frequency and gain come once per base-rate sample. At a higher rate g, k and the output mix are joined by lines, so
 // sample `factor` after a value is the first that has it in full.
@@ -22,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <numbers>
 
 namespace km::dsp {
@@ -43,11 +45,12 @@ public:
     [[nodiscard]] bool atRest() const noexcept KM_REALTIME { return v1_ == 0.0 && v2_ == 0.0 && x_ == 0.0; }
 
     /// The most the peak bound of a bell can grow because it moves, over the largest one at the ends of its way, for any
-    /// input: `octaves` and `db` are how far it moves. An envelope over a search for the worst lane of five points,
-    /// jumps included, all types and Q (docs/contracts/P4-ENG-003-effect-lanes.md).
-    static double peakGrowth(RbjType type, double octaves, double db) noexcept KM_REALTIME {
+    /// input: `octaves` and `db` are how far it moves, `lanes` (at least 1) how many lanes of five points move it. Every
+    /// jump adds to it near the top of the band; the worst way jumps back and forth on every sample. An envelope
+    /// over a search, all types and Q, 44.1 and 48 kHz, no proof (docs/contracts/P4-ENG-003-effect-lanes.md).
+    static double peakGrowth(RbjType type, double octaves, double db, std::uint32_t lanes) noexcept KM_REALTIME {
         const double gain = type == RbjType::Peak ? std::min(5.2, std::pow(10.0, db / 30.0)) : 1.0 + 0.01 * db;
-        return (1.3 + 0.2 * octaves) * gain;
+        return 1.3 * std::sqrt(static_cast<double>(lanes)) * (1.3 + 0.2 * octaves) * gain;
     }
 
     /// n (at most kMaxBlock) base-rate values, n x factor samples in place.

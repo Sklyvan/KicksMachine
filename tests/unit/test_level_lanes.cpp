@@ -588,7 +588,7 @@ namespace {
 
 /// Lanes on that must do nothing: no target, parameters no lane can move, IDs nobody has, and acting targets
 /// behind a lane that is off. The gain of a bell and the drive of a shaper stood here until lanes could move them
-/// (D-681); their neighbours Q and Bias, which no lane can, took their place.
+/// (D-696); their neighbours Q and Bias, which no lane can, took their place.
 std::vector<ParamValues> idleLanes(const ParamValues& base) {
     const std::array<ParamId, 8> others{0u, pid::bell(3, pid::BellSlot::Q), pid::shaper(0, ShaperSlot::Bias),
                                         pid::shaper(1, ShaperSlot::Mix), pid::kMasterGain, pid::fx(pid::Fx::BusClip, pid::kBusClipDrive),

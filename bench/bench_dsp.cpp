@@ -553,7 +553,7 @@ static void BM_KickVoiceLevelLanes(benchmark::State& state) {
 }
 BENCHMARK(BM_KickVoiceLevelLanes)->Arg(0)->Arg(1)->Arg(6);
 
-// Bells with lanes (P4-ENG-003, D-681), 128 samples. Args: how many, 0 their frequency and 1 their gain moves, rate factor of the
+// Bells with lanes (P4-ENG-003, D-696), 128 samples. Args: how many, 0 their frequency and 1 their gain moves, rate factor of the
 // segment they sit in, 1 while the lanes run and 0 behind their end. Budget (BRIEF 9b): 8 running at most 16 us at 48 kHz.
 static void BM_BellLanes(benchmark::State& state) {
     using namespace km::engine;
@@ -571,6 +571,8 @@ static void BM_BellLanes(benchmark::State& state) {
         v.set(pid::lane(b, pid::LaneSlot::Depth), 0.2f);
         v.set(pid::lane(b, pid::LaneSlot::SyncMode), 0.0f);
         v.set(pid::lane(b, pid::LaneSlot::LengthMs), runs ? 2000.0f : 1.0f);
+        v.set(pid::lane(b, pid::LaneSlot::PointCount), 2.0f); // moves on every sample up to its end
+        v.set(pid::lanePoint(b, 0, 1), 0.0f);
         v.set(pid::lanePoint(b, 1, 1), 1.0f);
     }
     auto begin = [&] {
