@@ -289,26 +289,31 @@ def run_privacy(*args: str, stdin: str | None = None) -> None:
         block("privacy scan failed:\n" + (proc.stdout + proc.stderr)[-2000:])
 
 
-# Global options between "git" and the command, such as "git -c user.name=x commit" (D-720): the checks
-# of pre_bash read the command without them. The three alternatives of _VALUE start differently, so
-# the match cannot backtrack for long.
-_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
+# Global options between "git" and the command, such as "git -c user.name=x commit" (D-720). The
+# possessive repeats (Python 3.11) and the limit of 64 options keep the time in proportion to the length.
+_VALUE = r"""(?:"[^"]*"|'[^']*'|\\.|\$\([^()]*\)|\$(?!\()|[^\s"'\\$])++"""
 GIT_OPTIONS = re.compile(
-    r"\bgit(?:\.exe)?(?:\s+(?:"
-    rf"-c\s+{_VALUE}|--(?:git-dir|work-tree|namespace|config-env|super-prefix|attr-source)\s+{_VALUE}|"
-    rf"-p\b|--[a-z][a-z-]*(?:={_VALUE})?))+(?=\s)",
+    r"""\bgit(?:\.exe)?["']?(?:\s+(?:"""
+    rf"""["']?(?:-c|--(?:git-dir|work-tree|namespace|config-env|super-prefix|attr-source))["']?\s+{_VALUE}|"""
+    r""""-[^"]*"|'-[^']*'|"""
+    rf"""-p\b|--[a-z][a-z-]*(?:={_VALUE})?)){{0,64}}+(?=\s+(?:commit|push)\b)""",
     re.IGNORECASE,
 )
 LINE_CONTINUATION = re.compile(r"[\\`]\r?\n")
 
 
-def without_git_options(cmd: str) -> str:
-    return GIT_OPTIONS.sub("git", LINE_CONTINUATION.sub(" ", cmd))
+def git_forms(cmd: str) -> str:
+    """The command as written and, on a line of its own, without git's global options.
+
+    The checks read both, so whatever they find in the command as written they still find.
+    """
+    joined = LINE_CONTINUATION.sub(" ", cmd)
+    return f"{cmd}\n{GIT_OPTIONS.sub('git', joined)}".lower()
 
 
 def pre_bash(payload: dict) -> None:
     cmd = (payload.get("tool_input", {}) or {}).get("command", "")
-    low = re.sub(r"\bgit\.exe\b", "git", without_git_options(cmd).lower())
+    low = git_forms(cmd)
     if re.search(
         r"git\s+push\b[^\n]*(--force\b|--force-with-lease|\s-f\b|\s\+\S)", low
     ):

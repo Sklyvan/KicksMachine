@@ -80,8 +80,14 @@ GIT_OPTIONS = [
     '-c user.name="A B"',
     "-C sub/dir",
     '-C "a dir"',
-    "--git-dir=.git",
-    "--git-dir .git --work-tree .",
+    "--git-dir=x",
+    "--git-dir x --work-tree .",
+    "-c user.name=A\\ B",
+    "-C a\\ b",
+    "-C $(git rev-parse --show-toplevel)",
+    '-C "$(git rev-parse --show-toplevel)"',
+    '"--no-pager"',
+    "'-c' a.b=c",
     "--no-pager",
     "-P -c a.b=c --literal-pathspecs",
     "\\\n  -c user.name=x \\\n ",
@@ -110,9 +116,34 @@ def test_git_options_do_not_hide_a_forbidden_command(
     assert bash(f"git {options} {command}") == 2
 
 
-@pytest.mark.parametrize("git", ["git.exe", "/usr/bin/git", "cd x && git", "A=b git"])
+@pytest.mark.parametrize(
+    "git",
+    [
+        "git.exe",
+        "/usr/bin/git",
+        "cd x && git",
+        "A=b git",
+        '"git"',
+        '& "C:\\Program Files\\Git\\cmd\\git.exe"',
+    ],
+)
 def test_other_spellings_of_git_are_seen(git: str) -> None:
+    assert bash(f"{git} commit --no-verify -m x") == 2
     assert bash(f"{git} -c user.name=x commit --no-verify -m x") == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git push https://example.invalid/o/r.git --force feat/x",
+        "git push git@example.invalid:o/r.git --force-with-lease feat/x",
+        "git commit .git --no-verify -m x",
+        "git commit -m git --no-verify -a",
+        "git commit -m git -p --no-verify",
+    ],
+)
+def test_a_git_that_is_an_argument_hides_nothing(cmd: str) -> None:
+    assert bash(cmd) == 2
 
 
 @pytest.mark.parametrize(
