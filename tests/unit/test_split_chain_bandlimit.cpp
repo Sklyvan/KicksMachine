@@ -200,9 +200,33 @@ TEST_CASE("aliasing sweep: two clippers in one run and in two runs", "[p3-dsp-02
         group(v, 0, Route::Tok, kHard, 12.0f, 0);
         if (split) splitAt(v, Split::Ring, Route::Tok, 1);
         group(v, 1, Route::Tok, kHard, 6.0f, 2);
+        // In one run the rule refuses the second clipper, so that half measures one clipper (docs/BLOCKERS.md).
+        const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
+        CHECK(((d.issues & kIssueLayoutRejected) != 0u) == !split);
+        CHECK(d.activeCount(Route::Tok) == (split ? 3 : 1));
         for (const RenderQuality quality : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
             INFO((split ? "two runs" : "one run") << ", quality " << static_cast<int>(quality));
             CHECK(worstTone(v, quality, bins) < (quality == RenderQuality::Reference ? -80.0 : -60.0));
+        }
+    }
+}
+
+TEST_CASE("aliasing sweep: two shapers that both sound in one run", "[p3-dsp-026b][aliasing][sweep]") {
+    struct Pair {
+        int first, second;
+    };
+    const auto bins = km::test::sweepBins(48000.0, kFrame);
+    for (const Pair p : {Pair{kHard, kTanh}, Pair{kTanh, kTanh}}) {
+        ParamValues v;
+        group(v, 0, Route::Tok, p.first, 6.0f, 0);
+        group(v, 1, Route::Tok, p.second, 6.0f, 1);
+        const GraphDesc d = describeGraph(v.quantised(), CurveSet{});
+        REQUIRE(d.issues == kIssueNone);
+        REQUIRE(d.activeCount(Route::Tok) == 2);
+        for (const RenderQuality quality : {RenderQuality::Eco, RenderQuality::Live, RenderQuality::LiveHq, RenderQuality::Reference}) {
+            const double worst = worstTone(v, quality, bins);
+            INFO("types " << p.first << " into " << p.second << ", quality " << static_cast<int>(quality) << ": " << worst);
+            CHECK(worst < (quality == RenderQuality::Reference ? -80.0 : -60.0));
         }
     }
 }
