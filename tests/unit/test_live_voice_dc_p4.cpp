@@ -15,6 +15,7 @@
 // including real presets added later, is in the strict case, which may not fail. A guard checks the
 // list names real corpus combinations and that the two cases together cover the whole corpus.
 
+#include "BundledDcExceptions.h"
 #include "PresetCorpus.h"
 #include "RenderHelpers.h"
 #include "RenderInvariants.h"
@@ -87,7 +88,8 @@ void checkLiveDc(const CorpusEntry& e, int note, RenderQuality q) {
     const double peak = inv::maxAbs(kick);
     const double dc = inv::dcAfter100ms(kick, kSr);
     INFO("L=" << L << " peak=" << peak << " dc=" << dc);
-    CHECK(dc < inv::kDcLimit * std::max(1.0, peak));
+    // A bundled preset with an accepted reading of its own (D-661) may not get worse than that.
+    CHECK(dc < allowedLiveDc(e, note, kSr) * inv::kDcLimit * std::max(1.0, peak));
 }
 
 } // namespace

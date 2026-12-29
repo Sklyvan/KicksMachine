@@ -8,6 +8,7 @@
 // NOT covered, because it does not hold (D-631): the treble above 4 kHz, the overall level of a stored
 // kick above 48 kHz beyond a ratchet, a noise layer on its own, and the spectral distance of the contract.
 // A pass here is therefore not the acceptance of P1-ENG-007.
+#include "CaseParts.h"
 #include "PresetCorpus.h"
 #include "TestUtils.h"
 #include "engine/KickVoice.h"
@@ -48,14 +49,21 @@ constexpr double kPitchCents = 5.0;         // the acceptance text of P1-ENG-007
 constexpr double kOnsetSeconds = 1.0 / kAnchor; // stricter than the 0.05 ms of the contract's timing row
 constexpr double kEndSeconds = 0.005;       // the last moment above -60 dB; worst today 2.4 ms
 constexpr double kPeakDb = 0.05;            // delivered true peak of a stored kick
+/// The one preset over it, by up to 0.071 dB on notes 29 to 36. Accepted by Joan for this kick alone (D-661).
+constexpr std::string_view kPeakListed = "uptempo_03";
+constexpr double kPeakListedDb = 0.075;
 
 struct Range { int low, high; };
 struct Use { std::string_view prefix; Range notes; double bpm; };
 /// The notes and the tempo each bundled preset is made for. A new preset has to be added here.
-constexpr std::array<Use, 8> kUses{{{"euphoric_01", {29, 36}, 150.0}, {"raw_01", {29, 36}, 160.0},
+constexpr std::array<Use, 15> kUses{{{"euphoric_01", {29, 36}, 150.0}, {"raw_01", {29, 36}, 160.0},
                                     {"zaag_01", {29, 36}, 160.0}, {"zaag_02", {29, 36}, 150.0},
                                     {"zaag_03", {29, 36}, 150.0}, {"gabber_01", {29, 36}, 175.0},
-                                    {"frenchcore_01", {29, 36}, 200.0}, {"uptempo_01", {38, 46}, 200.0}}};
+                                    {"frenchcore_01", {29, 36}, 200.0}, {"uptempo_01", {38, 46}, 200.0},
+                                     {"uptempo_02", {29, 36}, 200.0}, {"uptempo_03", {29, 36}, 200.0},
+                                     {"uptempo_04", {29, 36}, 200.0}, {"uptempo_05", {29, 36}, 200.0},
+                                     {"uptempo_06", {29, 36}, 200.0}, {"uptempo_07", {28, 36}, 160.0},
+                                     {"uptempo_08", {28, 36}, 160.0}}};
 const Use* useOf(const std::string& name) {
     const auto it = std::find_if(kUses.begin(), kUses.end(), [&](const Use& u) { return u.prefix == name; });
     return it != kUses.end() ? &*it : nullptr;
@@ -264,11 +272,15 @@ std::vector<const test::CorpusEntry*> bundled() {
     return v;
 }
 
-/// Every bundled preset at the notes given by step, `sound` at each rate against 48 kHz.
-void checkBundled(bool reference, int step) {
+/// The bundled presets of a part at the notes given by step, `sound` at each rate against 48 kHz.
+void checkBundled(bool reference, int step, const test::Part& part = {}) {
     const auto presets = bundled();
     REQUIRE(presets.size() == kUses.size());
+    std::size_t index = 0;
     for (const auto* e : presets) {
+        if (!part.has(index++)) continue;
+        const double peakLimit = e->name == kPeakListed ? kPeakListedDb : kPeakDb;
+        double worstPeak = 0.0;
         INFO(e->name << (reference ? ", stored" : ", live voice"));
         REQUIRE(e->load.ok);
         const Use* use = useOf(e->name);
@@ -309,9 +321,13 @@ void checkBundled(bool reference, int step) {
                     CHECK(std::abs(attack.offset) <= kStoredOffsetDb);
                     CHECK(attack.shape <= kStoredShapeDb);
                 }
-                if (reference) CHECK(std::abs(truePeakDb(y) - peak) <= kPeakDb);
+                if (!reference) continue;
+                const double moved = std::abs(truePeakDb(y) - peak);
+                CHECK(moved <= peakLimit);
+                worstPeak = std::max(worstPeak, moved);
             }
         }
+        if (reference && e->name == kPeakListed) CHECK(worstPeak > kPeakDb); // inside the limit again: take the entry out
     }
 }
 
@@ -341,13 +357,12 @@ void checkBlocks(const std::vector<const test::CorpusEntry*>& presets) {
 
 } // namespace
 
-TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets", "[p1-eng-007][fast]") {
-    checkBundled(false, 7);
-}
+TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets, part 1 of 2", "[p1-eng-007][fast]") { checkBundled(false, 7, test::thisPart()); }
+TEST_CASE("sample rate: the live voice keeps body, attack, pitch and timing of the bundled presets, part 2 of 2", "[p1-eng-007][fast]") { checkBundled(false, 7, test::thisPart()); }
 
-TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak", "[p1-eng-007][fast]") {
-    checkBundled(true, 7);
-}
+TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak, part 1 of 3", "[p1-eng-007][fast]") { checkBundled(true, 7, test::thisPart()); }
+TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak, part 2 of 3", "[p1-eng-007][fast]") { checkBundled(true, 7, test::thisPart()); }
+TEST_CASE("sample rate: stored kicks of the bundled presets keep balance, pitch, timing and peak, part 3 of 3", "[p1-eng-007][fast]") { checkBundled(true, 7, test::thisPart()); }
 
 TEST_CASE("sample rate: every note the bundled presets are made for, live voice", "[p1-eng-007][slow]") {
     checkBundled(false, 1);

@@ -522,9 +522,10 @@ TEST_CASE("a biased layer sleeps soon after its signal ends", "[p4-eng-003][fast
 
 TEST_CASE("a stored kick of a bundled preset keeps the DC limit with Bias at both ends", "[p4-eng-003][fast][wiring]") {
     // The live voice does not (D-646): mostly its bus clipper makes DC of the lopsided wave. The stored kick takes it out.
-    std::size_t biased = 0;
+    std::size_t biased = 0, presets = 0;
     for (const CorpusEntry& e : corpus()) {
         if (e.fixture) continue;
+        ++presets;
         for (const float bias : {-1.0f, 1.0f}) {
             ParamValues v = e.effective;
             for (std::uint32_t g = 0; g < pid::kNumShaperGroups; ++g) v.set(pid::shaper(g, pid::ShaperSlot::Bias), bias);
@@ -539,7 +540,8 @@ TEST_CASE("a stored kick of a bundled preset keeps the DC limit with Bias at bot
                 }
         }
     }
-    CHECK(biased == 8u * 2u * 2u * 2u); // Bias sounds in each of them
+    CHECK(presets >= 8u);
+    CHECK(biased == presets * 2u * 2u * 2u); // Bias sounds in each of them
 }
 
 // Reverb Damping: one pass through the loop takes from the highs what a decay time of Decay x Damping / 8000 Hz would,
