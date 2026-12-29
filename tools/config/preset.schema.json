@@ -57,6 +57,30 @@
       }
     }
   },
+  "if": {
+    "properties": {
+      "format": {
+        "const": "kicksmachine.preset"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "macros": {
+        "items": {
+          "properties": {
+            "targets": {
+              "items": {
+                "properties": {
+                  "mode": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "$defs": {
     "metadata": {
       "type": "object",
