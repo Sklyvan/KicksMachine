@@ -3945,3 +3945,8 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - Ordered by the coordinator, 29 December 2026: optional `metadata.home_note`, a MIDI note. Before a note is played the window shows the kick on it, without it on F0. Display only: no value, seed, key or sound depends on it.
 - Filled where the table in `plugin/presets/README.md` states one: Uptempo 02 to 06 on 29, 07 and 08 on 28, 09 to 11 on 30.
 - It does not need the new format name: older builds warn about an unknown field and play the same (confirmed by the coordinator).
+
+## D-712 A project that a build refuses must not be lost (open)
+- Builds up to e0cb448 refuse a project with adding mappings as a whole and say nothing: the instance opens as a plain Init, and saving the project there replaces the kick. This is read from the code; the refusal itself was tried with the old loader. Those builds cannot be changed any more.
+- Agreed with the coordinator, 29 December 2026: later builds name a refused project in the window ("made by a newer version of KicksMachine") and keep the refused data, saved again unchanged until somebody loads a preset or changes a value.
+- When: after the layer cards (P7-UI-008, 009), and in any case before the next change of the preset format or the saved state. Tests first, full review, evaluator.

@@ -2,6 +2,9 @@
 
 Format: `BLOCKED <feature id>`: what failed, what was tried (models, efforts), flag that hides it, what would unblock it.
 
+## OPEN A refused project is lost in silence when it is saved again (D-712)
+- A build that cannot read a project opens a plain Init without a message, and the next save replaces the kick. To be fixed after the layer cards, and before any further change of the preset format or the saved state.
+
 ## OPEN P5-PAR-002 points through the wrapper on Windows and macOS
 - `plugin_points` runs on Linux only, so nobody has checked the samples with points through the wrapper on Windows or macOS. There the changed copy of JUCE's wrapper (D-650) is compiled, the unit tests of `HostPoints` run and pluginval loads the plugin.
 - **Would unblock it:** a port of the host in `plugin/probe/AutomationHost.cpp`. Not now (lead session). "Extra 2" of item 6 in `docs/03_ableton_checklist.md` checks it by ear in Live on Windows.
