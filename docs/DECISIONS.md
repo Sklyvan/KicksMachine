@@ -3825,3 +3825,4 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 
 ## D-687 Window pictures are not pictures of the analysis report
 - **Decision:** the name and reference checks of P2-DOC-002 leave out `docs/img/ui` (BRIEF 12, P7-UI-003), which has its own check for exactly the six pictures and no other folder; privacy and metadata checks still read all of `docs/img`.
+- **Links:** a symbolic link below `docs/img` is red, and a linked `docs/img/ui` is not left out; the planted link cases skip only where Windows refuses the right to create a link.

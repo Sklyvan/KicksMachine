@@ -265,10 +265,11 @@ def test_report_text_has_no_paths_dashes_or_audio_names() -> None:
 
 
 def _report_images(docs: Path) -> list[Path]:
-    """The report's own pictures: every file below ``img`` except those in the real folder ``img/ui``."""
+    """The report's own pictures: every file or link below ``img`` outside the real folder ``img/ui``."""
     ui = docs / "img" / UI_FOLDER
     skip_ui = ui.is_dir() and not ui.is_symlink()
-    files = (p for p in (docs / "img").rglob("*") if p.is_file())
+    # rglob lists a linked folder but does not look inside, so the link itself has to count.
+    files = (p for p in (docs / "img").rglob("*") if p.is_file() or p.is_symlink())
     return sorted(p for p in files if not (skip_ui and p.is_relative_to(ui)))
 
 
@@ -346,6 +347,33 @@ def _link_window_picture(docs: Path) -> None:
         report.write(f"\n![window](img/{UI_FOLDER}/{UI_IMAGES[0]})\n")
 
 
+def _link(link: Path, target: Path) -> None:
+    """Plant a symbolic link. Skips only where Windows refuses the right; any other failure is an error."""
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:  # ERROR_PRIVILEGE_NOT_HELD, never set on Linux
+            raise
+        pytest.skip("this Windows account may not create symbolic links")
+
+
+def _replace_by_link(path: Path, target: Path) -> None:
+    path.unlink()
+    _link(path, target)
+
+
+def _link_ui_folder(docs: Path) -> None:
+    elsewhere = docs.parent / "elsewhere"
+    (docs / "img" / UI_FOLDER).rename(elsewhere)
+    _link(docs / "img" / UI_FOLDER, elsewhere)
+
+
+def _move_style_picture(docs: Path) -> None:
+    """A valid name, once, in the wrong folder: only the folder rule of the name check can object."""
+    (docs / "img/other").mkdir()
+    (docs / "img/analysis/zaag.png").rename(docs / "img/other/zaag.png")
+
+
 # Fault: how to plant it in a copy of docs, and exactly which checks must turn red.
 ALL_RED = {"names", "references", "folders"}
 PLANTED = {
@@ -363,6 +391,17 @@ PLANTED = {
     "file directly in img": (lambda d: _plant(d / "img/zaag.png"), ALL_RED),
     "folder named ui in analysis": (lambda d: _plant(d / "img/analysis/ui/kick_playing_100.png"), ALL_RED),
     "report link to a window picture": (_link_window_picture, {"references"}),
+    "symlink for a window picture": (
+        lambda d: _replace_by_link(d / "img/ui/block_panel_200.png", d / "img/ui/block_panel_100.png"),
+        {"folders"},
+    ),
+    "symlink for a report picture": (
+        lambda d: _replace_by_link(d / "img/analysis/overview.png", d / "img/analysis/clusters.png"),
+        {"folders"},
+    ),
+    "ui folder is a symlink": (_link_ui_folder, ALL_RED),
+    "report picture in another folder": (_move_style_picture, ALL_RED),
+    "file in a folder starting with ui": (lambda d: _plant(d / "img/ui2/zaag.png"), ALL_RED),
 }
 
 
