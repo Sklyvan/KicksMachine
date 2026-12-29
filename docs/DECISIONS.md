@@ -195,6 +195,7 @@ Format: decision, alternatives, why, how to revert. Newest last.
 - **Alternatives:** a dedicated bit-depth parameter of 1 to 24 bits (needs a registry change, and below 8 bits the gate fails, BLOCKERS P3-DSP-004); a logarithmic Character mapping (no audible benefit over 8 bits of range).
 - **Why:** keeps the registry generic and keeps every reachable setting inside the aliasing gate. 16 bits is already near transparent for a kick at 0 dBFS.
 - **Revert:** `shape::Bitcrusher::bitsForCharacter` in `plugin/Source/dsp/Waveshapers.h`.
+- **Update (D-673, 28 December 2026):** this holds for the block. In a kick the bitcrusher always plays 8 bits: Character does not reach it.
 
 ## D-021 Retroactive contracts for the anti-aliasing core: readings and per-group budgets
 - **Decision:** the contracts for P1-DSP-012, 013, 015, 016, 016B, 017, 018 and 019 (`docs/contracts/`) were written after the implementation. They map each acceptance text to the existing tests and list every shortfall under "Gaps"; no acceptance text is reworded and every reading below stays open to the evaluator.
@@ -3651,7 +3652,7 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
   | inflator | curve -50 % | curve 0 | curve +50 % |
   | wavefolder | round corners (softness 1) | softness 0.5 | sharp corners (softness 0.25) |
 
-- **Not wired:** the other types ignore it. The bitcrusher plays 8 bits, while D-020 gives 12 bits at the default 0.5: wiring it would change saved kicks. This is an open point for Joan. The waveshaper has five separate curves and plays tanh. The remaining six have nothing to set.
+- **Not wired:** the other types ignore it. The bitcrusher plays 8 bits, while D-020 gives 12 bits at the default 0.5: wiring it would change saved kicks. It stays at 8 bits (D-673). The waveshaper has five separate curves and plays tanh. The remaining six have nothing to set.
 - **The diode above +36 dB of drive:** the upper half of Character closes, linearly in dB, from 1 at +36 dB to 0.5 at +44 dB. From +44 dB on, everything above 0.5 sounds like 0.5. Without this a live diode at Character 1 reads -54.1 dBFS at +48 dB against the limit of -60. With it the sweep (Character 0.5 to 1, +36 to +44 dB) reads -60.5 at worst. The lower half is open at every drive. The text for the user guide is in D-646.
 - **Tried:** a closing that ends at +48 dB. It read -59.4 between +44 and +47 dB, which a sweep in 6 dB steps does not show.
 - **Found on the way:** at the default Character the live diode is over the limit from about +46 dB, as on main: -59.92 at +46 and -59.70 at +47 dB, next to the known -59.5 at +48 dB (`docs/BLOCKERS.md`). Nothing here changes that sound.
@@ -3704,6 +3705,17 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Seen today:** the list "All parameters" shows every host parameter as a normal row, so the controls without effect look like the others: Character on the eight types that ignore it, Bias where the layout rule refuses it (D-646), phaser spread, reverb size and mod, and the blocks that only pass sound through.
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
+
+## D-655 Points that only repeat a value are left out (P5-PAR-002)
+
+- **Why:** many hosts send an automated value again in every block while it stands. That cost nearly as much as a moving value (BLOCKERS), and it is the common case.
+- **What:** `HostPoints::addQueue()` reads a queue up to the first point with another value than the one before the block. When there is none, the queue is left out and the parameter counts as one without points. What is heard does not change.
+- **Compared are plain values at the display step,** not the numbers of the host: JUCE's `getValue()` is worked back from the stored value and differs from the host's number by rounding. The curve between two numbers with the same plain value has that value too.
+- **A dip that comes back** keeps its queue. So does a second queue for a parameter that already has one, for the later one counts.
+- **`any()` still says that points came behind the first sample,** as an accepted test wants it. A note in such a block takes the way with points and gets the same values.
+- **A knob moved in the block itself,** beside repeated points, now counts for a note from the block's start, as without automation. Before, it counted from the last point on. A kick that already sounds no longer hears such a knob; before, it took it up behind the last point, against the rule of D-651.
+- **Checked by the reviewer** against the commit before: 57 songs and 800,000 random sets of queues, bit for bit the same but for that knob.
+- **More queues than parameters:** one left out takes no place, so a later one can now be heard that was dropped before.
 
 ## D-658 Uptempo 02 to 08 are bundled as accepted
 Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged. Six drafts hold attacks of 118 to 249 ms where 100 is the most; the loader takes them as 100, and that is what was heard and what the files hold. 02 to 06 are kicks for 200 BPM, 07 and 08 for 160, slower than the style's usual 190 to 260. No layer follows the tempo, so this changes no sound; it is the tempo of the tests and of the README.
@@ -3773,6 +3785,34 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **The headroom step of the fit** (D-620) takes free equalisers. 02, 03, 05 and 07 use all 20, so nothing changes there, as its text says. The Python test met such a preset for the first time and has that case as its own expectation, with the four names.
 - **The live rows also excuse Eco and LiveHq** at notes 29 and 36, where the strict case of P4-ENG-001 plays all three.
 
+## D-665 The tail test reads a kick of one beat at 180 BPM from 150 ms
+- **Why:** "the tail sits on the played note" (P5-PLG-002) reads from 250 ms to 50 ms before the end of the kick. Uptempo 09 to 11 last 333 ms, and what is left is less than the reader needs, so it gave infinity. That is red, but no reading.
+- **Rule:** where the reader can not read from 250 ms, it reads from 150 ms, for every kick that short. Reader and rule use one condition. The limit stays at 5 cents. Only these three kicks are that short, and the test asks for exactly that; the other 432 of 513 readings keep their window.
+- **150 ms leaves 133 ms to average.** It is not after every slide: the tail of 10 slides for 1004 ms and that of 11 for 726 ms, and that turns the reading. An early start does not make them look better: from 180 ms two of nine readings at 48 kHz are over 5 cents, from 150 ms five.
+- **Controls:** a synthetic kick of that length with 4, 6 and 20 cents planted reads right within 1 cent, and `uptempo_09` tuned 20 cents up or down is over the limit on all three notes. The evaluator judged the rule before it went in and asked for the shared condition and the second control.
+
+## D-666 Uptempo 09 to 11: bundled, with exceptions the lead session decided
+Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard the original, the accepted side and the stored render of the plugin at note 30 on 27 December 2026: "Yes, the width is good enough for all three". The mono sum is bit-identical to the drafts, 84 of 84 renders each. Attacks over 100 ms are held at 100, as in what was heard: the click on all three, the tail on 10 and 11.
+
+**The exceptions were decided by the lead session on 28 December 2026,** under a delegation of that day ("implement everything without asking me, you decide"). Joan has not said yes to these figures. The rule for them is that of 02 to 08 (D-661, D-663).
+
+| | 09 | 10 | 11 |
+|---|---|---|---|
+| Live DC as saved, 48 kHz, percent of the peak (note) | 13.7 (44) | 8.8 (38) | 12.7 (47) |
+| same, highest of four rates | 13.7 | 8.8 | 13.4 |
+| Highest under the macros, of a search at four rates | 14.9 | 12.8 | 15.6 |
+| Cap, at most 5 percent over it | 15.6 | 13.4 | 16.3 |
+| Tail, notes 29, 33, 36, cents at 48 kHz | +1.6, +4.7, +4.1 | +13.4, +10.1, +8.6 | +6.9, -13.0, -4.0 |
+| Live against stored, dB | 3.2 to 4.4 | 3.0 to 4.3 | 3.5 to 4.9 |
+
+- **Live DC** is listed per note and rate in `tests/BundledDcExceptions.h`, 5 percent above its reading. The stored render has none.
+- **Tail on the note:** 10 on 29, 33 and 36 and 11 on 29 and 33 are pinned per rate with their sign, and the sub alone has to be within 5 cents there. The tails of 10 and 11 still slide while the test reads (D-665). That this makes the offset is likely, not proven. 09 on 33 reads up to 4.83 cents, under the limit by 0.2, and is not listed; another compiler may read over it, then the lead session decides.
+- **The lane rule of D-585:** 09 reads 3.687 against 3.662 dB on note 26 and 3.636 against 3.578 on 31. Both are pinned, for this kick and these notes. The rule stays.
+- **At 192 kHz** no test holds the live DC. The evaluator searched there: 15.1, 13.0 and 15.7 percent under the macros, inside the caps.
+- **Reviewed and evaluated on 29 December 2026.** The evaluator passed it. The first review blocked it with four findings, on the probe and on texts; the second look approved the fixes. No preset or limit changed.
+- **Live cost** is over BRIEF 9b, as with 02 to 08. Figures in `plugin/presets/README.md`.
+- **Two tests met more presets than they were made for.** The cache part of the plugin probe came back to a sound whose late render was stored only by chance of its seed, and with this list not once in 80 changes. Now every third change goes back to the sound before the last, whose render was on its way when it was left. The count, its limit and the checker are as before. The onset case asked each part for half of all entries, which an odd number does not have; it asks for the exact count.
+
 ## D-656 The renderer's work buffers take what the longest kick needs, not twice that (P4-CCH-003)
 
 - **Why:** "memory at the highest rate" failed in the Linux Debug job on main b219634e and on the branch of #122, with 59,500,640 of 59,500,000 bytes. The same tree had passed as 3047b72. The limit stays.
@@ -3781,6 +3821,10 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Measured (Linux VM):** 56.519 MB with clang and gcc, Debug and Release alike, before 59.488. In the worst order of lengths a renderer held 23.8 MB, now what the longest kick alone takes.
 - **Why the figure differs between machines:** the case reads the C library's heap figures (`mallinfo2`), and those contain its own reserve of freed blocks. With one and the same program, `glibc.malloc.tcache_count=0` moves them by 5 to 13 KB. CI has Ubuntu 26.04, the VM 24.04. That this made the difference on CI was not tested there. Debug or Release, the compiler, the allocation guard and a long environment changed nothing.
 - **Not the engine's own:** the case also counts about 0.5 MB of sinc tables (`SincKernel::live()`, `reference()`), which all engines of a process share. Left as it is.
+
+## D-657 The slow kicklab grids run nightly
+- **Decision:** `ci.yml` has a job `kicklab-slow-grids` for the nightly schedule and manual runs: `test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`, on Ubuntu, one job. It fails when a case is skipped or fewer cases pass than the files hold today (14714 and 5059).
+- **Why:** no workflow set the variable, so the full grids never ran in CI. It is not part of `ci result`: pull requests do not wait for it.
 
 ## D-670 Every run of shapers is band-limited, KM_DSP_VERSION 9 to 10 (P3-DSP-026B)
 - **Decision:** the filter of D-355 runs before every run of shapers in a chain, not only the first. A run leaves content between 20 and 24 kHz; behind an effect or a gain-only group the next run mixed it down into the audible band.
@@ -3822,6 +3866,46 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 ## D-685 The window names notes as Ableton Live does: C3 is note 60
 - **Decision:** `ui::noteName()` gives F0 for note 29. Joan works in Live, where a clip shows that name.
 - **Not changed:** `render_cli`, the tests and the documents keep C4 = 60 (BRIEF, contracts P1-ENG-008 and P5-PLG-002). What `render_cli --note F1` renders is F0 in the window.
+
+## D-687 Window pictures are not pictures of the analysis report
+- **Decision:** the name and reference checks of P2-DOC-002 leave out `docs/img/ui` (BRIEF 12, P7-UI-003), which has its own check for exactly the six pictures and no other folder; privacy and metadata checks still read all of `docs/img`.
+- **Links:** a symbolic link below `docs/img` is red, and a linked `docs/img/ui` is not left out; the planted link cases skip only where Windows refuses the right to create a link.
+
+## D-672 Technical decisions and confirmed flips no longer wait for Joan
+- **Joan's word, 28 December 2026,** to the lead session: "I told you that I want you to implement everything without asking me, you decide."
+- **Reading of the lead session:** it decides technical questions and logs them here. A `passes` flag is flipped when the evaluator says PASS, and by the evaluator only. Without a PASS there is no flip.
+- **What it never covers:** making an acceptance sentence, a test or a limit smaller so that something passes.
+- **What still goes to Joan:** sound. A change that alters how a preset sounds is heard by Joan before it ships. The cases of `CLAUDE.md` rule 4 (missing path, admin rights, credentials, a conflict of rules) stay as well.
+- **First use (P5-PAR-002):** "within 1 sample" is read as in D-651: a change begins at the sample of its point and is complete after 4/3 ms.
+
+## D-673 The bitcrusher stays at 8 bits (updates D-020, P4-ENG-003)
+- **Decision by the lead session, 28 December 2026** (Joan the same day: "implement everything without asking me, you decide"): in a kick the bitcrusher plays 8 bits whatever Character says, as it always has. No sound changes.
+- **Why:** D-020 would give 12 bits at the default Character of 0.5, so wiring it would change every saved kick with a bitcrusher whose Character is above 0, and make it cleaner.
+- **Checked:** no bundled preset, on any branch, and no preset fixture uses the type. Tests that name 12 bits check the block and its formula `bitsForCharacter()`, which stay; none of them renders a kick.
+- **How to revert:** a branch for `sh::Bitcrusher` in `setCharacter()` (`LayerGraph.cpp`), with a mapping that gives 8 bits at 0.5 or a version step.
+
+## D-674 Reverb Damping shortens the highs, KM_DSP_VERSION 10 to 11 (P4-ENG-003)
+- **Found:** `revA.damping` and `revB.damping` did nothing. The graph set the frequency where damping begins, but never how much: `setHfDamping()` stayed at 1, so the highs always rang as long as the lows. On the plate not one sample moved, on the FDN only rounding (at most -93 dB of the kick's peak). A test that only asks whether samples change could not see it.
+- **Decision:** the graph sets the ratio between the decay of the highs and of the lows to Damping / 8000 Hz, never above 1. The loop's first-order shelf lies at Damping too.
+- **What it gives** at a Decay of 2 s (48 kHz, band at 6 kHz):
+
+  | Damping | Aim, 2 s x Damping / 8000 | Plate |
+  |---|---|---|
+  | 4 kHz | 1.00 s | 1.49 s |
+  | 2 kHz | 0.50 s | 1.19 s |
+  | 1 kHz | 0.25 s | 0.91 s |
+  | 500 Hz | 0.125 s | 0.66 s |
+
+  - The FDN comes near the aim from about three times Damping up (0.54 s at 2 kHz).
+  - The plate stays above it: its half loop lasts 0.38 s, and one first-order shelf per pass can not take more. At 18 kHz it never gets below about 0.55 s, and at a Decay of 0.6 s its highs go from 0.60 to 0.54 s at most. A steeper damper would be a change of the block, not made here.
+  - At a low Damping the shelf reaches the lows of the FDN: at 500 Hz the decay at 100 Hz is 1.71 s of 2, and 7.29 s of 10.
+- **At the default, 8 kHz, and above it nothing changes,** bit for bit. The range above has no effect, and the user guide should say so.
+- **Alternatives:** damping over the whole range with none at 20 kHz (every saved kick with a reverb at the default would get darker); a new parameter for the amount (one more knob, a schema step, and Damping alone would still do nothing).
+- **What moves:** kicks with a reverb whose Damping is under 8 kHz. No bundled preset has a reverb on, and the fixtures with one hold the default. Hence the version: stored renders are made again. The golden record holds version 11 with both Windows tags, equal on all 15 renders. None of the 15 moved, and no table or other golden file did.
+- **Real time:** one more setter per reverb at note-on (about 0.2 us per FDN on a cloud VM), nothing per sample. The loop gain only falls. The peak of a kick can still grow: by up to 10.8 percent, 0.9 dB (FDN), and 6.8 percent (plate), both on `uptempo_01` with a fully wet reverb on the bus and Damping at 500 Hz (evaluator: live at 48 kHz, bus clipper off, default kick and the eight bundled presets, three notes, Decay 0.1 to 10 s). A reverb has no level bound to break.
+- **Review:** approved in round 1. It found that the first text promised the aim for the plate as well.
+- **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
+- **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
 
 ## D-686 A macro knob resets to the value of its preset, and shows percent (P7-UI-010, P7-UI-011)
 - Context: the host default of every macro parameter is 0. A double click on Punch would switch the punch off, which nobody means by reset.

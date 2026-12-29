@@ -57,14 +57,15 @@ public:
     /// Another number for every block of the host: a block may reach the engine in several calls.
     [[nodiscard]] std::uint64_t block() const noexcept KM_REALTIME { return block_; }
     /// before: the value before this block, 0 to 1. At most one queue per slot; one over the capacity is
-    /// left out, and its parameter has the block's last value throughout.
+    /// left out, and its parameter has the block's last value throughout. So is one whose points only repeat the
+    /// value before the block: it is read once and then costs nothing.
     void addQueue(std::size_t slot, float before, const PointQueue& queue) noexcept KM_REALTIME;
     /// last: the plain values after the block, which are those of every parameter without points. It must
     /// stay until the next clear().
     void setLast(const float* last) noexcept KM_REALTIME;
-    /// Some value moves inside the block.
+    /// The host sent points behind the first sample.
     [[nodiscard]] bool any() const noexcept KM_REALTIME { return inside_ > 0; }
-    /// The host sent points, if only at the first sample.
+    /// Some value moves, if only at the first sample.
     [[nodiscard]] bool sent() const noexcept KM_REALTIME { return count_ > 0; }
     /// The points of one slot, from the start of the block, to be read apart from at(). False: it has none.
     bool curveOf(std::size_t slot, HostCurve& curve) const noexcept KM_REALTIME;
@@ -82,8 +83,8 @@ private:
     std::span<const HostParam> params_;
     std::array<Curve, kMaxAutomatable> curves_{};
     std::uint64_t block_ = 1;
-    std::size_t count_ = 0;  ///< curves
-    std::size_t inside_ = 0; ///< those that move behind the first sample
+    std::size_t count_ = 0;  ///< curves, without the queues left out
+    std::size_t inside_ = 0; ///< queues with points behind the first sample, also those left out
     const float* last_ = nullptr;
     std::array<float, kMaxAutomatable> values_{};
 };

@@ -1,9 +1,10 @@
 #pragma once
-// Live DC of the bundled Uptempo presets over the rule for a shipped kick (P4-ENG-001, 1e-3 x max(1, peak)), D-661.
+// Live DC of the bundled Uptempo presets over the rule for a shipped kick (P4-ENG-001, 1e-3 x max(1, peak)), D-661 and D-666.
 //
-// Joan accepted these kicks with their live DC on 2026-12-27, after hearing them. The stored render has none of it. Nothing
-// here changes the rule, a cap or an entry for any other preset. Readings of 2026-12-27 at DSP version 10, every run of
-// shapers band-limited (P3-DSP-026B), one row per preset and rate.
+// 02 to 08: Joan accepted these kicks with their live DC on 2026-12-27, after hearing them. 09 to 11: Joan accepted the sound and
+// the width; the live DC is a decision of the lead session of 2026-12-28 under Joan's delegation (D-666), not Joan's yes to it.
+// The stored render has none of it. Nothing here changes the rule, a cap or an entry for any other preset. Readings at
+// DSP version 10, 02 to 08 of 2026-12-27, 09 to 11 entered on 2026-12-28, every run of shapers band-limited (P3-DSP-026B), one row per preset and rate.
 
 #include "PresetCorpus.h"
 #include "RenderInvariants.h"
@@ -81,6 +82,30 @@ inline const std::vector<BundledDc>& bundledDcExceptions() {
                              2.27, 2.25, 186.3, 203.0, 209.7, 205.2, 178.9, 104.8, 11.47, 37.11, 104.1, 54.17}},
         {"uptempo_08", 96000.0, {29.32, 35.31, 44.75, 5.69, 24.75, 4.16, 2.34, 7.97, 30.51, 60.11, 40.52, 19.57,
                              2.50, 2.07, 185.7, 201.0, 210.3, 203.1, 178.7, 105.0, 11.39, 37.28, 103.9, 55.25}},
+        {"uptempo_09", 44100.0, {2.43, 1.35, 18.96, 37.20, 28.77, 32.86, 48.49, 14.11, 31.14, 37.49, 10.56, 11.42,
+                             32.28, 55.83, 62.09, 43.34, 28.23, 7.38, 48.34, 118.61, 137.13, 122.06, 50.93, 36.72}},
+        {"uptempo_09", 48000.0, {2.50, 1.26, 18.61, 36.01, 29.29, 32.94, 48.55, 14.39, 30.86, 37.16, 10.53, 11.51,
+                             32.29, 54.71, 61.63, 41.19, 28.59, 7.11, 47.95, 116.76, 137.10, 122.67, 50.38, 38.07}},
+        {"uptempo_09", 88200.0, {2.53, 0, 18.71, 37.06, 29.03, 32.93, 48.80, 15.09, 30.42, 37.28, 10.50, 11.43,
+                             32.40, 55.51, 62.93, 45.15, 29.87, 5.72, 47.42, 117.01, 136.97, 124.98, 47.87, 37.77}},
+        {"uptempo_09", 96000.0, {2.58, 0, 18.49, 37.05, 29.10, 33.25, 48.82, 15.39, 30.28, 37.15, 10.39, 11.40,
+                             32.32, 55.88, 60.34, 45.26, 29.93, 5.62, 47.05, 117.54, 135.55, 122.22, 44.72, 37.21}},
+        {"uptempo_10", 44100.0, {18.33, 22.40, 20.93, 9.69, 14.53, 21.07, 35.46, 4.29, 31.09, 23.62, 7.91, 5.62,
+                             1.57, 6.04, 88.06, 0, 10.84, 63.35, 76.22, 63.24, 20.10, 14.36, 19.61, 18.14}},
+        {"uptempo_10", 48000.0, {18.33, 21.98, 22.29, 9.44, 14.51, 21.22, 35.72, 4.35, 31.16, 23.63, 7.80, 5.61,
+                             1.52, 6.06, 88.09, 0, 10.80, 63.27, 77.66, 64.08, 20.89, 13.57, 20.37, 18.25}},
+        {"uptempo_10", 88200.0, {18.83, 23.04, 22.43, 9.29, 14.31, 20.82, 35.99, 4.61, 32.46, 23.91, 8.62, 5.63,
+                             1.47, 6.20, 87.80, 0, 13.19, 63.79, 75.93, 63.41, 20.44, 13.32, 20.70, 18.08}},
+        {"uptempo_10", 96000.0, {18.91, 22.70, 22.39, 9.27, 14.18, 21.16, 36.26, 4.63, 32.38, 24.02, 8.80, 5.58,
+                             1.46, 6.24, 88.34, 0, 12.49, 63.44, 76.02, 62.34, 20.48, 13.12, 20.72, 18.12}},
+        {"uptempo_11", 44100.0, {27.35, 11.18, 5.37, 30.05, 17.71, 24.81, 31.37, 32.27, 32.38, 2.45, 49.73, 39.18,
+                             60.74, 53.47, 62.91, 59.22, 61.31, 28.62, 8.00, 54.83, 72.97, 93.01, 116.76, 134.10}},
+        {"uptempo_11", 48000.0, {27.20, 11.55, 5.16, 31.84, 17.72, 24.02, 31.22, 31.51, 31.29, 2.55, 49.40, 39.38,
+                             60.14, 54.55, 63.07, 59.40, 60.37, 27.53, 8.19, 53.81, 73.52, 95.56, 115.93, 127.17}},
+        {"uptempo_11", 88200.0, {26.64, 11.31, 3.97, 34.12, 15.41, 24.05, 34.45, 31.07, 30.12, 2.96, 54.49, 38.87,
+                             56.61, 54.69, 63.62, 65.01, 64.93, 30.99, 7.44, 54.39, 73.61, 94.01, 116.14, 130.16}},
+        {"uptempo_11", 96000.0, {25.39, 10.44, 3.84, 32.97, 15.64, 23.02, 34.93, 31.04, 30.86, 2.61, 55.05, 37.53,
+                             57.43, 56.00, 63.54, 65.55, 59.15, 27.62, 8.26, 54.30, 73.31, 94.75, 113.20, 132.32}},
     };
     return rows;
 }
@@ -92,10 +117,11 @@ struct BundledMacroDc {
 };
 
 inline const std::vector<BundledMacroDc>& bundledMacroDcCaps() {
-    // The highest reading of a search (D-663) plus 5 percent at most, and none over 22.1 percent of the peak.
+    // The highest reading of a search (D-663, D-666) plus 5 percent at most, and none over 22.1 percent of the peak.
     static const std::vector<BundledMacroDc> rows{
         {"uptempo_02", 45.0}, {"uptempo_03", 26.5},  {"uptempo_04", 35.0}, {"uptempo_05", 25.0},
         {"uptempo_06", 25.0}, {"uptempo_07", 143.0}, {"uptempo_08", 221.0},
+        {"uptempo_09", 156.0}, {"uptempo_10", 134.0}, {"uptempo_11", 163.0},
     };
     return rows;
 }

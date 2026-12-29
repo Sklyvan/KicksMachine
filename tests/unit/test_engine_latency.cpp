@@ -146,6 +146,8 @@ void checkOnset(const Part& part) {
     constexpr std::array<std::int64_t, 7> positions{0, 1, 31, 32, 33, 127, 1000};
     constexpr std::array<int, 5> blocks{1, 64, 128, 333, 2048};
     int exact = 0, limited = 0, silent = 0, fixtures = 0, combination = 0, ran = 0;
+    int mine = 0; // entries of this part: half of an odd number is not a whole one
+    for (std::size_t i = 0; i < corpus().size(); ++i) mine += part.has(i) ? 1 : 0;
     for (const double sr : {44100.0, 48000.0, 96000.0, 192000.0}) {
         for (const RenderQuality mode : kModes) {
             std::size_t index = 0;
@@ -175,7 +177,8 @@ void checkOnset(const Part& part) {
     }
     INFO(exact << " compared bit for bit, " << limited << " by their first sample, " << silent << " silent; " << fixtures << " exact ones are fixtures");
     CHECK(combination >= 35 * 4);
-    CHECK(ran >= combination / static_cast<int>(part.count));
+    CHECK(ran == mine * 4 * static_cast<int>(kModes.size()));
+    CHECK(mine >= static_cast<int>(corpus().size() / part.count));
     // As measured, 153 in all; the bundled presets may change, the fixtures do not and stay in their part.
     constexpr std::array<int, 2> kExactFixtures{72, 81};
     REQUIRE(part.count == kExactFixtures.size());

@@ -11,9 +11,20 @@
   - Notes are named as in Ableton Live (C3 = 60, D-685); `render_cli` keeps C4 = 60.
   - Still to do with the real display (P7-UI-005): with extreme settings no bundled preset has, TAIL can touch "Hz" and pitch labels can meet.
   - No CI job compares the pictures with the code (Linux ctest `ui_mockups_current` only). Not covered: Windows, macOS.
+- **Repeated automation points, rate change, nightly grids (branch feat/cached-playback, D-655, D-657, D-672):**
+  - Points that only repeat a value cost next to nothing (P5-PAR-002).
+  - **Evaluator (f802eb0, `passes: true`, 133 of 279):** P5-PAR-002 PASS, with "within 1 sample" for a sounding kick read as in D-651. Windows job 162128253577: all 36 tests of the feature pass, the repeated points (D-655) among them. Not seen: D-655 on macOS (the 35 older tests passed there on b219634e, job 161304418508), points through the wrapper on Windows and macOS, a real host.
+  - After a rate change every stored kick is the reference render at the new rate, bit for bit (P5-PLG-005). The feature stays open: a note's first hit plays live and does not match, up to 3.76 dB. It needs P4-ENG-002.
+  - The slow kicklab grids run nightly. The job has not run on a CI runner yet.
+  - **Idle cost on Windows is at its limit** (P4-CCH-008, row 12): twenty idle instances read 0.0752 percent over a sleeper on 1f09fad (red) and 0.0312 on f802eb0 (green), limit 0.05. Next: Amendment 6 of its contract, a flag per instance.
+- **Reverb Damping now does something (P4-ENG-003, D-674, branch feat/reverb-damping); `passes` untouched:** below 8 kHz the highs of a reverb die sooner than its lows, for a dark reverb before the distortion. At the default and above nothing changes: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 10 to 11.
+  - **Evaluated on Linux, this slice passes** (28 December 2026); the golden record for version 11 is in place with both Windows tags. P4-ENG-003 itself stays open.
+  - P3-DSP-026B is not passed: what is missing is listed in BLOCKERS, NOTE P3-DSP-026B.
+  - Next: reverb modulation, the curves of the waveshaper, phaser spread.
 - **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed twice (D-664) and evaluated on Linux; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
   - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). The yes covers the seven final caps by number.
   - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
+- **Three more, Uptempo 09 to 11 (D-665, D-666, branch feat/uptempo-09-11); `passes` untouched:** accepted by Joan in sound and width, bit for bit in mono. The exceptions are the lead session's decision under Joan's delegation of 28 December 2026.
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
   - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.
@@ -26,7 +37,7 @@
   - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.
   - **Bias makes live DC,** up to 12.7 percent at full Bias (D-646). Stored kicks stay clean. Full Bias on the worst legal graph: stored render 122 ms on a cloud VM (101 without, budget 150). Not measured on the reference machine.
   - Still without effect: Character on the other eight types, phaser spread, reverb size and mod. The editor shows them as normal controls (proposal in D-649).
-  - **Open for Joan:** the bitcrusher plays 8 bits, D-020 says 12 at the default. Changing it would change saved kicks.
+  - The bitcrusher keeps its 8 bits (D-673).
   - **Evaluated, slice 1 passes on Linux.** `KM_DSP_VERSION` 8 to 9; the golden record is in place with both Windows tags. Bias is refused only inside one run of shapers: across two runs, split by an effect or a gain-only group, a clipper can alias over the limits, live and in the stored kick; on main it does so without any bias, and Bias makes some chains newly break the stored limit. The pass excludes this gap and the one behind loud layers (BLOCKERS "Bias and Character over the aliasing limits"). **The same for Character** behind loud layers: accepted as well, with a sweep of both and what it leaves out in BLOCKERS, and pinned rows. P4-ENG-003 is not passed while this is open.
 - **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 3, evaluated on Linux; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.
   - A set remembers its last notes (`"recent_notes"`, optional; older builds ignore it).
@@ -42,6 +53,7 @@
   - No editor, no window (P5-PLG-006): the processor no longer includes the editor's header, and plays every preset with no message thread in the process. Planted window calls fail in the static check and at run time.
   - Evaluated once: P5-PLG-006 passes, P5-PRF-001 failed for want of a pre-warm and passes since P4-CCH-010 (judged again on 77e0910c), P5-PLG-010 met its two sentences but not the joint contract (that part is added since). Findings on the tests are fixed, the fixes not evaluated again.
   - pluginval (P5-PLG-010): both acceptance sentences are met on Windows and macOS. New in both workflows: fixed seed, up to 192 kHz, blocks of 32 to 2048 (D-489), and a control run that must be refused. These have run on Linux only so far.
+  - **Evaluator (e05fa4c, `passes: true`, 132 of 279):** P5-PRF-001 and P5-PLG-010 PASS. Slowest start: 15.4 ms on Windows (1f09fad, job 162076657703), 12.4 ms on macOS (b219634e, job 161304418508), limit 200; pluginval at strictness 10 exits 0 in both jobs and its log is in the job summary. Not seen: macOS with DSP version 10, the pluginval step of `release.yml`.
 - **One render pool for all instances (P4-CCH-008, D-602 to D-604, D-612, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 1, evaluated on Linux; `passes` untouched:** the plugin now renders in the background on a quarter of the cores, for all instances together. Instances that play the same kick share one render and its samples. The sound does not change.
   - The renderer (23 MB at 192 kHz) belongs to a thread that works, not to each instance. One idle thread polls for all.
   - Leaving does not wait for a render under way. The last instance joins the threads; a test loads and unloads a module 20 times.
