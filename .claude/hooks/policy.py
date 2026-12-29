@@ -289,9 +289,26 @@ def run_privacy(*args: str, stdin: str | None = None) -> None:
         block("privacy scan failed:\n" + (proc.stdout + proc.stderr)[-2000:])
 
 
+# Global options between "git" and the command, such as "git -c user.name=x commit" (D-720): the checks
+# of pre_bash read the command without them. The three alternatives of _VALUE start differently, so
+# the match cannot backtrack for long.
+_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'])+"""
+GIT_OPTIONS = re.compile(
+    r"\bgit(?:\.exe)?(?:\s+(?:"
+    rf"-c\s+{_VALUE}|--(?:git-dir|work-tree|namespace|config-env|super-prefix|attr-source)\s+{_VALUE}|"
+    rf"-p\b|--[a-z][a-z-]*(?:={_VALUE})?))+(?=\s)",
+    re.IGNORECASE,
+)
+LINE_CONTINUATION = re.compile(r"[\\`]\r?\n")
+
+
+def without_git_options(cmd: str) -> str:
+    return GIT_OPTIONS.sub("git", LINE_CONTINUATION.sub(" ", cmd))
+
+
 def pre_bash(payload: dict) -> None:
     cmd = (payload.get("tool_input", {}) or {}).get("command", "")
-    low = cmd.lower()
+    low = re.sub(r"\bgit\.exe\b", "git", without_git_options(cmd).lower())
     if re.search(
         r"git\s+push\b[^\n]*(--force\b|--force-with-lease|\s-f\b|\s\+\S)", low
     ):

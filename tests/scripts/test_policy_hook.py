@@ -71,6 +71,87 @@ def test_bash_allowed(cmd: str) -> None:
     assert bash(cmd) == 0
 
 
+# Every way to put global options between "git" and the command (D-720).
+GIT_OPTIONS = [
+    "-c user.name=x",
+    "-c user.name=x -c user.email=x@example.invalid",
+    '-c "user.name=A B"',
+    "-c user.name='A B'",
+    '-c user.name="A B"',
+    "-C sub/dir",
+    '-C "a dir"',
+    "--git-dir=.git",
+    "--git-dir .git --work-tree .",
+    "--no-pager",
+    "-P -c a.b=c --literal-pathspecs",
+    "\\\n  -c user.name=x \\\n ",
+]
+ATTRIBUTED = "Co-Authored-" + "By: Claude <x@example.invalid>"
+
+
+@pytest.mark.parametrize("options", GIT_OPTIONS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "commit --no-verify -m x",
+        "commit -n -m x",
+        f'commit -m "x\n\n{ATTRIBUTED}"',
+        "push --force origin feat/x",
+        "push -f",
+        "push origin +feat/x",
+        "push -u origin main",
+        "push origin HEAD:main",
+    ],
+)
+def test_git_options_do_not_hide_a_forbidden_command(
+    options: str, command: str
+) -> None:
+    assert bash(f"git {command}") == 2
+    assert bash(f"git {options} {command}") == 2
+
+
+@pytest.mark.parametrize("git", ["git.exe", "/usr/bin/git", "cd x && git", "A=b git"])
+def test_other_spellings_of_git_are_seen(git: str) -> None:
+    assert bash(f"{git} -c user.name=x commit --no-verify -m x") == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git -c color.ui=never status",
+        "git -C sub/dir log --format=%an main",
+        "git --no-pager log -n 5 main",
+        "git -c a.b=c show main:docs/PROGRESS.md",
+        'git --no-pager log --grep "commit --no-verify"',
+    ],
+)
+def test_git_options_before_a_harmless_command_stay_allowed(cmd: str) -> None:
+    assert bash(cmd) == 0
+
+
+@pytest.mark.parametrize("options", ["", *GIT_OPTIONS])
+@pytest.mark.parametrize(
+    ("command", "scans"),
+    [("commit -m x", ["--staged"]), ("push -u origin feat/x", ["--all", "--stdin"])],
+)
+def test_git_options_do_not_skip_the_privacy_scan(
+    options: str, command: str, scans: list[str], tmp_path: Path
+) -> None:
+    script = tmp_path / "scripts" / "privacy_scan.py"
+    script.parent.mkdir()
+    log = tmp_path / "log.txt"
+    script.write_text(
+        f"import sys\nopen({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\n",
+        encoding="utf-8",
+    )
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": f"git {options} {command}"},
+    }
+    assert run("pre-bash", payload, {"CLAUDE_PROJECT_DIR": str(tmp_path)}) == 0
+    assert log.read_text(encoding="utf-8").split() == scans
+
+
 def edit(path: str, content: str, agent: str | None = None, tool: str = "Write") -> int:
     payload: dict = {
         "tool_name": tool,
