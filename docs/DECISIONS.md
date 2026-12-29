@@ -3784,13 +3784,22 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Golden record:** the fingerprint kicks hold Character at 0.25, so those with a waveshaper now play the algebraic curve and their renders move. The record holds version 12 with both Windows tags, equal on all 15 renders: the 11 with a waveshaper moved, the four "shaper types" renders did not, and no table or other golden file did. No bundled preset and no preset fixture moves.
 - **How to revert:** the waveshaper branch in `setCharacter()`, and another version step.
 
-## D-677 Phaser Spread fans the stages out (P4-ENG-003)
-- **Decision:** the first stage stays at Frequency and the last one goes up to two octaves away, the others at equal steps between them. The notches move about half as far: 0.73 to 1.14 octaves at the ends (2 to 16 stages, 200 Hz and 1 kHz), and the distance between two neighbours changes by at most 0.32 octaves (48 kHz, from the formula). Spread 0.5 puts all stages at Frequency, which is the phaser every kick had before, bit for bit. Above 0.5 the stages go up, below 0.5 down.
-- **Why both ways:** identical stages already have the closest notches this chain can make. A Spread that only widens would leave half of the knob without effect.
-- **What it does:** at mix 0.5 the notches are still true zeros, where the phases of the stages add up to an odd multiple of half a turn. Resonance is unchanged: each stage still passes every frequency at the same level.
-- **Level bound:** 10.8 / (1 - r) holds at both ends of Spread, 2 and 16 stages, breaks of 20 Hz to 5 kHz, 44.1 and 192 kHz. The worst reading is 10.05 (r 0, 16 stages, 40 Hz, Spread 0) against 9.78 before, so the margin is 7.5 percent.
-- **Open: live DC at a high resonance.** A low Spread can take the live voice over its DC limit; readings in `docs/BLOCKERS.md`, OPEN P4-ENG-003 phaser Spread. The limit stays as it is.
-- **Real time:** one coefficient per stage instead of one for all. 128 samples cost the same as before (2.43 us at 6 stages, 3.83 at 12, 4.91 at 16 against 4.86, on a cloud VM). A pow and a tan per stage at note-on, only with a Spread away from 0.5.
-- **Alternatives:** stages fanned out to both sides of Frequency (0 and 1 would sound the same); second-order stages for closer notches (another block).
-- **Review:** approved in round 1 for D-675 to D-677; the bound's margin and the DC reading come from it.
+## D-677 Phaser Spread pulls the notches apart (P4-ENG-003)
+- **Decision (with the lead session, 29 December 2026):** from the middle of the knob up, the stages fan out to both sides of Frequency, in equal steps, up to 6 octaves from the first to the last. Frequency stays the centre. At 0.5 all stages lie at Frequency: the phaser every kick had before, bit for bit.
+- **What it gives,** lowest to highest notch at a Frequency of 1 kHz (48 kHz, from the formula):
+
+  | Stages | Spread 0.5 | Spread 1 |
+  |---|---|---|
+  | 4 | 2.53 octaves | 4.49 |
+  | 6 | 3.77 | 5.82 |
+  | 12 | 5.74 | 7.57 |
+
+  With 2 or 3 stages there is one notch and nothing to pull apart.
+- **Below 0.5 nothing happens,** bit for bit. Identical first-order stages already have the closest notches this chain can make. The editor should show the knob from its centre upwards (`docs/PLAN_USABLE_PLUGIN.md`); schema, ID and saved range stay.
+- **Replaced before the merge:** a first version moved the stages to one side, up above 0.5 and down below it, by up to 2 octaves. Its notches moved together by about an octave, much as Frequency does, and the range from first to last hardly grew (3.77 to 3.95 octaves at 6 stages). Found by the evaluator.
+- **What stays:** at mix 0.5 the notches are true zeros, where the phases of the stages add up to an odd multiple of half a turn. Each stage passes every frequency at the same level.
+- **Level bound:** a wide fan can give higher peaks, so the bound that the layout rule and the oversampling tier use grows with Spread: (10.8 + 0.3 per octave) / (1 - r), 10.8 as before at 0.5. Worst readings at r 0 and 16 stages: 9.78 at 0 octaves, 10.05 at 2, 10.62 at 4, 11.26 at 6 (20 Hz to 20 kHz, 2 to 16 stages, r 0 to 0.98, 44.1 to 192 kHz), so at least 10 percent of margin.
+- **Open: live DC at a high resonance.** A Spread near 1 can take the live voice over its DC limit; readings in `docs/BLOCKERS.md`, OPEN P4-ENG-003 phaser Spread. The limit stays as it is.
+- **Real time:** one coefficient per stage instead of one for all. 128 samples cost the same as before (2.43 us at 6 stages, 3.83 at 12, 4.91 at 16 against 4.86, on a cloud VM). A pow and a tan per stage at note-on, only with a Spread above 0.5.
+- **Alternatives:** second-order stages for closer notches below 0.5 (another block).
 - **How to revert:** the `setSpread()` line in `LayerGraph::configure`, and another version step.

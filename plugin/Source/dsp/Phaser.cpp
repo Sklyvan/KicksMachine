@@ -50,7 +50,7 @@ void Phaser::setFrequency(float hz) noexcept {
 
 void Phaser::setSpread(float octaves) noexcept {
     if (!std::isfinite(octaves)) return;
-    spread_ = std::clamp(octaves, -kMaxSpreadOctaves, kMaxSpreadOctaves);
+    spread_ = std::clamp(octaves, 0.0f, kMaxSpreadOctaves);
     aimStages();
 }
 
@@ -65,7 +65,7 @@ void Phaser::setMix(float wet) noexcept {
 double Phaser::breakHz(int stage) const noexcept {
     double f = static_cast<double>(freq_);
     if (spread_ != 0.0f && stages_ > 1)
-        f *= std::exp2(static_cast<double>(spread_) * std::min(stage, stages_ - 1) / (stages_ - 1));
+        f *= std::exp2(static_cast<double>(spread_) * (static_cast<double>(std::min(stage, stages_ - 1)) / (stages_ - 1) - 0.5));
     return std::clamp(f, 10.0, 0.45 * sr_);
 }
 

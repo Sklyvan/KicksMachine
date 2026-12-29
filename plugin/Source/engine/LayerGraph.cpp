@@ -358,11 +358,11 @@ float bellBoundStored(const ParamValues& v, std::uint32_t b, BellBoundCache* cac
 /// Envelope constants of the measured L1 norms (D-254 round 2; probe over 44.1, 48 and 192 kHz,
 /// every parameter at its ends and between, worst case times a 1.1 margin):
 /// flanger wet part at most kFlangerWetL1 / (1 - g)^1.5 (measured 1.316 at g 0, 0.999 at g 0.95);
-/// phaser at most kPhaserL1 / (1 - r) for any mix above 0 (measured 9.78 at r 0, 5.45 at r 0.98;
-/// with Spread 10.05, a margin of 1.075, D-677);
+/// phaser at most kPhaserL1 / (1 - r) for any mix above 0 (measured 9.78 at r 0, 5.45 at r 0.98), and
+/// kPhaserSpreadL1 more per octave of spread (measured 10.05 at 2, 10.62 at 4 and 11.26 at 6 octaves, D-677);
 /// disperser wet part at most kDisperserL1 stages^kDisperserExp (measured 3.63 at 1 stage, 12.25
 /// at 16, 32.98 at 128).
-constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kDisperserL1 = 4.0, kDisperserExp = 0.46;
+constexpr double kFlangerWetL1 = 1.45, kPhaserL1 = 10.8, kPhaserSpreadL1 = 0.3, kDisperserL1 = 4.0, kDisperserExp = 0.46;
 
 /// Disperser stages a render runs: the registry value, at most kMaxLiveStages at the live qualities
 /// (BRIEF 6.1, D-415). The one place the cap is applied; the block, its bound and the warning use it.
@@ -378,6 +378,12 @@ double disperserBound(const ParamValues& v, int stages) noexcept {
     const double mix = std::clamp(static_cast<double>(v.get(pid::fx(pid::Fx::Disperser, 5))), 0.0, 1.0);
     if (stages == 0) return 1.0;
     return (1.0 - mix) + mix * kDisperserL1 * std::pow(static_cast<double>(stages), kDisperserExp);
+}
+
+/// Octaves from the phaser's first stage to its last (`phaser.spread`, D-677). None up to the middle of the
+/// knob, the phaser every kick had before: identical stages already have the closest notches.
+float phaserSpread(const ParamValues& v) noexcept {
+    return 2.0f * dsp::Phaser::kMaxSpreadOctaves * std::max(0.0f, v.get(pid::fx(pid::Fx::Phaser, 5)) - 0.5f);
 }
 
 /// Peak bound of a base-rate block other than a bell (bellBoundStored) for any input bounded by 1
@@ -397,7 +403,7 @@ double blockBound(const ParamValues& v, const GraphBlock& b) noexcept {
     case BlockKind::Phaser: {
         const double mix = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 6))), 0.0, 1.0);
         const double r = std::clamp(static_cast<double>(v.get(fx(Fx::Phaser, 3))), 0.0, 0.98);
-        return mix > 0.0 ? kPhaserL1 / (1.0 - r) : 1.0;
+        return mix > 0.0 ? (kPhaserL1 + kPhaserSpreadL1 * static_cast<double>(phaserSpread(v))) / (1.0 - r) : 1.0;
     }
     case BlockKind::Disperser: return disperserBound(v, disperserStages(v, disperserCap(RenderQuality::Reference)));
     case BlockKind::RingMod: return 1.0; // (1 - mix) x + mix x cos: |y| <= |x|
@@ -1050,8 +1056,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         ph.setFrequency(v.get(fx(Fx::Phaser, 2)));
                         ph.setResonance(v.get(fx(Fx::Phaser, 3)));
                         ph.setStages(v.getInt(fx(Fx::Phaser, 4)));
-                        // Spread (D-677): 0.5 is the phaser every kick had before, 0 and 1 two octaves down and up.
-                        ph.setSpread(2.0f * dsp::Phaser::kMaxSpreadOctaves * (v.get(fx(Fx::Phaser, 5)) - 0.5f));
+                        ph.setSpread(phaserSpread(v));
                         ph.setMix(v.get(fx(Fx::Phaser, 6)));
                         ph.reset();
                         break;

@@ -140,6 +140,18 @@ TEST_CASE("every block's bound holds for any input: impulse response L1, swept s
                                      v.set(fx(Fx::Phaser, 6), mix);
                                  },
                                  r > 0.9f ? 2.0 : 0.5});
+    for (float r : {0.0f, 0.99f})
+        for (float spread : {0.0f, 0.75f, 1.0f})
+            cases.push_back({"phaser spread " + std::to_string(spread) + " r " + std::to_string(r),
+                             [=](ParamValues& v) {
+                                 fxOn(v, Fx::Phaser);
+                                 v.set(fx(Fx::Phaser, 2), 73.0f);
+                                 v.set(fx(Fx::Phaser, 3), r);
+                                 v.set(fx(Fx::Phaser, 4), 16.0f);
+                                 v.set(fx(Fx::Phaser, 5), spread);
+                                 v.set(fx(Fx::Phaser, 6), 1.0f);
+                             },
+                             2.0});
     for (int st : {1, 16, 128})
         for (float sp : {0.1f, 1.0f, 10.0f})
             for (float mix : {0.5f, 1.0f})

@@ -168,6 +168,7 @@ Six hand-written presets, one per feature, built from the BRIEF 4 construction a
 | No designed UI | orchestrator (PD-2) | plain editor: preset drop-down, macro sliders, generic parameter list |
 | Controls without effect look like normal ones in the list | editor work | grey the row out with "no effect yet"; Character depends on the type of its group (D-649) |
 | Extra passes of a shaper often do nothing, and nothing says so | editor work | show at Passes how many the layout rule lets sound. Measured on the tail of a plain kick: hard clip from +2 dB, tanh and cubic from +12 dB, the diode from +6 dB and the overdrive at any drive play one pass whatever the knob says; below that at most two of them sound, for the hard clip at +0 dB more. The engine stays as it is (D-254) |
+| Phaser Spread does nothing below its middle | editor work | show the knob from its centre (0.5) upwards, as 0 to 100 %. The notches can not get closer than with equal stages, which is 0.5. Schema, ID and saved range (0 to 1) stay; a value below 0.5 shows as 0 % (D-677) |
 | `feature_list.json` holds 278 of at most 280 features | orchestrator (PD-5) | two ids left for the wiring gaps |
 | Install with admin rights, rescan in Live | Joan | `docs/FOR_JOAN.md` item 2 |
 | Ableton checklist at checkpoint A and at the milestone | Joan | P5-DOC-001; findings open wave 4 |

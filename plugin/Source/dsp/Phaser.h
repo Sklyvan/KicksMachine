@@ -28,9 +28,10 @@
 // damped. The notches do not move at all: with the D-164 dry tap they are zeros of 1 + A,
 // whatever the loop filter does to u.
 // Spread (D-677): the formulas above are for identical stages, spread 0. Else stage k of N breaks at
-// fb 2^(spread k / (N - 1)): the first at fb, the last `spread` octaves away. The notches then lie where
-// the sum of the stage phases is an odd multiple of -pi, still true zeros at mix 0.5.
-// Downwards the loop's low peak (below) falls too, as with a lower fb, and more of it reaches the subsonic range.
+// fb 2^(spread (k / (N - 1) - 1/2)): fanned out to both sides of fb, `spread` octaves from the first to the
+// last. The notches then lie where the sum of the stage phases is an odd multiple of -pi, further apart and
+// still true zeros at mix 0.5. Less than 0 does not exist: 1st-order stages have their closest notches when
+// they are identical.
 // The coefficients a and the resonance r are ramped per sample over 32 samples, so frequency and
 // resonance changes mid-note do not zipper. Non-finite parameter values are ignored.
 // Tails (D-051, D-189, D-444): every loop state is flushed, so it rests on multiples of 2^-90
@@ -53,7 +54,7 @@ public:
     // but its tail at 300 Hz and 12 stages is still at -93 dBFS 10 s after a burst (-168 at 0.98),
     // so the D-051 silence check of P3-DSP-027 fails there.
     static constexpr float kMaxResonance = 0.98f;
-    static constexpr float kMaxSpreadOctaves = 2.0f;
+    static constexpr float kMaxSpreadOctaves = 6.0f;
     static constexpr double kFeedbackHighPassHz = 6.0; // by measurement, D-444
 
     void prepare(double sampleRate, int maxBlock) noexcept;
@@ -61,7 +62,7 @@ public:
 
     void setStages(int n) noexcept;          // 1 to kMaxStages
     void setFrequency(float hz) noexcept;    // stage break frequency (90 degrees per stage), ramped
-    void setSpread(float octaves) noexcept;  // last stage against the first, -2 to 2, ramped; 0: identical
+    void setSpread(float octaves) noexcept;  // first stage to last, 0 to 6, ramped; 0: identical
     void setResonance(float r) noexcept;     // 0 to kMaxResonance, ramped
     void setMix(float wet) noexcept;         // 0 to 1, ramped over 32 samples
 

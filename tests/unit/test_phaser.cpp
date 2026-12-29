@@ -258,7 +258,7 @@ TEST_CASE("Phaser: non-finite parameters are ignored, NaN input does not latch",
 TEST_CASE("Phaser: spread stages put the notches where the sum of the stage phases says", "[phaser][p4-eng-003][fast]") {
     for (const double sr : {44100.0, 96000.0})
         for (const int stages : {2, 6, 7})
-            for (const float octaves : {-2.0f, -0.5f, 1.0f, 2.0f})
+            for (const float octaves : {0.5f, 2.0f, 6.0f})
                 for (const float res : {0.0f, 0.9f}) {
                     auto p = make(sr, stages, 600.0f, res);
                     p->setSpread(octaves);
@@ -270,7 +270,7 @@ TEST_CASE("Phaser: spread stages put the notches where the sum of the stage phas
                     for (double hz = 1.0; hz < 0.4999 * sr; hz *= 1.0002) {
                         double phase = 0.0;
                         for (int k = 0; k < stages; ++k) {
-                            const double fk = 600.0 * std::pow(2.0, static_cast<double>(octaves) * k / (stages - 1));
+                            const double fk = 600.0 * std::pow(2.0, static_cast<double>(octaves) * (static_cast<double>(k) / (stages - 1) - 0.5));
                             phase += 2.0 * std::atan(std::tan(std::numbers::pi * hz / sr) / std::tan(std::numbers::pi * fk / sr));
                         }
                         const double next = (2.0 * static_cast<double>(notches.size()) + 1.0) * std::numbers::pi;
@@ -315,26 +315,31 @@ TEST_CASE("Phaser: spread 0 is the phaser without it, and a spread moved mid-not
     before->reset();
     CHECK(maxAbsDiff(processChunked(*after, in, 64), processChunked(*before, in, 64)) == 0.0f);
 
-    // 15 kHz: the last stages sit at the frequency limit before and after, the ones between still move.
+    back->setSpread(-1.0f); // no such thing: identical stages
+    back->reset();
+    plain->reset();
+    CHECK(maxAbsDiff(processChunked(*plain, in, 64), processChunked(*back, in, 64)) == 0.0f);
+
+    // 15 kHz: the last stage sits at the frequency limit before and after, the others still move.
     for (const float hz : {500.0f, 15000.0f}) {
         std::vector<std::vector<float>> runs;
         for (const std::size_t block : {std::size_t{1}, std::size_t{32}, std::size_t{4096}}) {
             auto p = make(48000.0, 8, hz, 0.5f);
-            p->setSpread(1.0f);
+            p->setSpread(2.0f);
             p->reset();
             processChunked(*p, in, block);
-            p->setSpread(2.0f);
+            p->setSpread(4.0f);
             runs.push_back(processChunked(*p, in, block));
         }
         auto still = make(48000.0, 8, hz, 0.5f);
-        still->setSpread(2.0f);
+        still->setSpread(4.0f);
         still->reset();
         processChunked(*still, in, 32);
         const auto want = processChunked(*still, in, 32);
         INFO("break " << hz << " Hz");
         CHECK(maxAbsDiff(runs[0], runs[1]) == 0.0f);
         CHECK(maxAbsDiff(runs[0], runs[2]) == 0.0f);
-        float late = 0.0f; // after the ramp and the old state's tail it is the phaser set to 2 octaves from the start
+        float late = 0.0f; // after the ramp and the old state's tail it is the phaser set to 4 octaves from the start
         for (std::size_t i = 6000; i < want.size(); ++i) late = std::max(late, std::abs(want[i] - runs[0][i]));
         CHECK(late < 1e-4f);
     }

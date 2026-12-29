@@ -803,30 +803,70 @@ TEST_CASE("a waveshaper with another curve plays like the shaper type of that cu
             }
 }
 
-TEST_CASE("phaser Spread fans the stages out: down below 0.5, up above, and 0.5 is the phaser as before", "[p4-eng-003][fast][wiring]") {
+/// The notches of a phaser on the tail (1 kHz, resonance 0.6) between 10 Hz and 20 kHz, in Hz.
+std::vector<double> notchesOf(float spread, int stages, double sr, RenderQuality quality, std::vector<float>* response = nullptr) {
+    ParamValues v;
+    v.set(pid::fx(pid::Fx::Phaser, 0), 1.0f);
+    v.set(pid::fx(pid::Fx::Phaser, 1), static_cast<float>(Route::Tail));
+    v.set(pid::fx(pid::Fx::Phaser, 2), 1000.0f);
+    v.set(pid::fx(pid::Fx::Phaser, 3), 0.6f);
+    v.set(pid::fx(pid::Fx::Phaser, 4), static_cast<float>(stages));
+    v.set(pid::fx(pid::Fx::Phaser, 5), spread);
+    v.set(pid::fx(pid::Fx::Phaser, 6), 0.5f);
+    const auto h = chain(v, Route::Tail, impulse(0.3, sr), sr, quality);
+    if (response) *response = h;
+    std::vector<double> hz, mag, notches;
+    for (double f = 10.0; f < 20000.0; f *= 1.004) {
+        hz.push_back(f);
+        mag.push_back(magnitude(h, sr, f));
+    }
+    for (std::size_t i = 1; i + 1 < hz.size(); ++i)
+        if (mag[i] < mag[i - 1] && mag[i] <= mag[i + 1] && mag[i] < 0.1) notches.push_back(hz[i]);
+    return notches;
+}
+
+TEST_CASE("phaser Spread pulls the notches apart on both sides of Frequency, from the middle of the knob up",
+          "[p4-eng-003][fast][wiring]") {
     for (const double sr : {44100.0, 96000.0})
-        for (const float spread : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
-            ParamValues v;
-            v.set(pid::fx(pid::Fx::Phaser, 0), 1.0f);
-            v.set(pid::fx(pid::Fx::Phaser, 1), static_cast<float>(Route::Tail));
-            v.set(pid::fx(pid::Fx::Phaser, 2), 700.0f);
-            v.set(pid::fx(pid::Fx::Phaser, 3), 0.6f);
-            v.set(pid::fx(pid::Fx::Phaser, 4), 8.0f);
-            v.set(pid::fx(pid::Fx::Phaser, 5), spread);
-            v.set(pid::fx(pid::Fx::Phaser, 6), 0.5f);
+        for (const int stages : {4, 6, 9}) {
+            std::vector<float> plain, other;
+            auto before = notchesOf(0.5f, stages, sr, RenderQuality::Live, &plain);
+            REQUIRE(before.size() == static_cast<std::size_t>(stages / 2));
+            const double octaves = std::log2(before.back() / before.front());
+            for (const float spread : {0.6f, 0.75f, 0.9f, 1.0f}) {
+                const auto now = notchesOf(spread, stages, sr, RenderQuality::Live);
+                INFO(sr << " Hz, " << stages << " stages, Spread " << spread);
+                REQUIRE(now.size() == before.size());
+                INFO("lowest " << before.front() << " to " << now.front() << ", highest " << before.back() << " to " << now.back());
+                CHECK(now.front() < 0.99 * before.front());
+                CHECK(now.back() > 1.01 * before.back());
+                before = now;
+            }
+            CHECK(std::log2(before.back() / before.front()) > octaves + 1.0); // clearly wider, not just different
+            for (const float spread : {0.0f, 0.2f, 0.499f}) { // identical stages already have the closest notches
+                notchesOf(spread, stages, sr, RenderQuality::Live, &other);
+                CHECK(sameBytes(plain, other));
+            }
+        }
+}
+
+TEST_CASE("the phaser of the graph is the bare block at Spread's octaves, and at 0.5 the one without Spread", "[p4-eng-003][fast][wiring]") {
+    for (const double sr : {44100.0, 96000.0})
+        for (const auto& [spread, octaves] : {std::pair{0.5f, -1.0f}, {0.75f, 3.0f}, {1.0f, 6.0f}}) {
+            std::vector<float> got;
+            notchesOf(spread, 8, sr, RenderQuality::Live, &got);
             auto bare = std::make_unique<km::dsp::Phaser>();
             bare->prepare(sr, 32);
-            bare->setFrequency(700.0f);
+            bare->setFrequency(1000.0f);
             bare->setResonance(0.6f);
             bare->setStages(8);
-            if (spread != 0.5f) bare->setSpread(4.0f * spread - 2.0f);
+            if (octaves >= 0.0f) bare->setSpread(octaves);
             bare->setMix(0.5f);
             bare->reset();
-            const auto x = impulse(0.3, sr);
-            auto want = x;
+            auto want = impulse(0.3, sr);
             bare->process(want.data(), want.size());
             INFO(sr << " Hz, Spread " << spread);
-            CHECK(sameBytes(chain(v, Route::Tail, x, sr, RenderQuality::Live), want));
+            CHECK(sameBytes(got, want));
         }
 }
 
