@@ -560,13 +560,15 @@ struct Member {
 std::shared_ptr<RenderPool>
 makePool(RenderControl *control, unsigned cores = 8,
          std::chrono::milliseconds keepRenderer = 30s,
-         std::function<void()> beforeThread = {}) {
+         std::function<void()> beforeThread = {},
+         std::function<void()> onPass = {}) {
   RenderPool::Options options;
   options.cores = cores;
   options.keepRenderer = keepRenderer;
   if (control != nullptr)
     options.render = control->function();
   options.beforeThread = std::move(beforeThread);
+  options.onPass = std::move(onPass);
   return std::make_shared<RenderPool>(std::move(options));
 }
 
@@ -806,8 +808,12 @@ struct IdlePool {
   IdleWindow leader;
 };
 
+/// Where the leader's time is read: when it asks the first client, or at the
+/// start of its pass. The same lock and the same sample in both.
+enum class ReadAt { Client, Pass };
+
 /// `instances` idle clients on a pool of four threads for two seconds.
-IdlePool measureIdle(int instances) {
+IdlePool measureIdle(int instances, ReadAt readAt = ReadAt::Client) {
   IdlePool result;
   // Cheap on purpose: what the callback costs is counted against the pool. Only
   // the sampled client locks.
@@ -815,11 +821,22 @@ IdlePool measureIdle(int instances) {
   std::atomic<std::thread::id> leader{};
   std::atomic<bool> counting{false};
   std::atomic<std::uint64_t> otherCalls{0};
-  auto pool = makePool(nullptr, 16);
+  const auto sample = [&] {
+    const std::lock_guard lock(mutex);
+    if (counting.load())
+      result.leader.sample();
+  };
+  std::function<void()> onPass;
+  if (readAt == ReadAt::Pass)
+    onPass = [&] {
+      if (counting.load(std::memory_order_acquire))
+        sample();
+    };
+  auto pool = makePool(nullptr, 16, 30s, {}, std::move(onPass));
   std::vector<std::unique_ptr<Member>> members;
   for (int i = 0; i < instances; ++i) {
     members.push_back(std::make_unique<Member>(pool));
-    const bool first = i == 0;
+    const bool first = i == 0 && readAt == ReadAt::Client;
     members.back()->client.onPoll = [&, first] {
       if (!counting.load(std::memory_order_acquire))
         return;
@@ -828,9 +845,7 @@ IdlePool measureIdle(int instances) {
       if (!leader.compare_exchange_strong(seen, me) && seen != me) {
         ++otherCalls;
       } else if (first) {
-        const std::lock_guard lock(mutex);
-        if (counting.load())
-          result.leader.sample();
+        sample();
       }
     };
     REQUIRE(members.back()->start());
@@ -889,10 +904,10 @@ IdleWindow measureControl() {
 struct IdleBeside {
   double addedUs = 0.0, addedPercent = 0.0;
 };
-IdleBeside measureBeside(int instances) {
+IdleBeside measureBeside(int instances, ReadAt readAt = ReadAt::Client) {
   IdleWindow control;
   std::thread sleeper([&control] { control = measureControl(); });
-  const IdlePool pool = measureIdle(instances);
+  const IdlePool pool = measureIdle(instances, readAt);
   sleeper.join();
   return {pool.leader.wakeUs() - control.wakeUs(),
           (pool.leader.share() - control.share()) * 100.0};
@@ -2329,6 +2344,17 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
                 << " us none" << "\nKM_READING pool_idle_beside_20_" << i << " "
                 << all.addedUs << " us none"
                 << "\nKM_READING pool_idle_beside_percent_" << i << " "
+                << all.addedPercent << " percent none" << std::endl;
+    }
+    // The reading that Amendment 6 of the contract needs, taken on the pool as
+    // it is: it has to agree with the one above before the pool is changed.
+    for (int i = 1; i <= 3; ++i) {
+      const IdleBeside single = measureBeside(1, ReadAt::Pass),
+                       all = measureBeside(20, ReadAt::Pass);
+      std::cout << "KM_READING pool_idle_pass_1_" << i << " " << single.addedUs
+                << " us none" << "\nKM_READING pool_idle_pass_20_" << i << " "
+                << all.addedUs << " us none"
+                << "\nKM_READING pool_idle_pass_percent_" << i << " "
                 << all.addedPercent << " percent none" << std::endl;
     }
   }

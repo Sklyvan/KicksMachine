@@ -43,6 +43,9 @@ public:
         std::function<void()> beforeThread;
         /// A thread without a job for this long frees its renderer.
         std::chrono::milliseconds keepRenderer{30'000};
+        /// Tests: called at the start of each pass, by the thread that makes it, under the pool's mutex. May
+        /// not call the pool.
+        std::function<void()> onPass;
         Options();
     };
     struct Stats {

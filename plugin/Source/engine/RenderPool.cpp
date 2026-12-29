@@ -131,6 +131,7 @@ void RenderPool::Impl::run(Worker& me) noexcept {
 /// Notes nobody has played yet come after all others.
 bool RenderPool::Impl::pass(Worker& me) noexcept {
     ++polls;
+    if (options.onPass) options.onPass();
     for (std::size_t left = clients.size(); left > 0; --left) {
         Registration& r = clients[next];
         next = (next + 1) % clients.size();
