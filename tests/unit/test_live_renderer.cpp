@@ -14,6 +14,7 @@
 // Readings on main (KM_DSP_VERSION 6) are quoted where a case fails there.
 
 #include "AllocCounter.h"
+#include "CaseParts.h"
 #include "PresetCorpus.h"
 #include "RenderHelpers.h"
 #include "RenderInvariants.h"
@@ -59,16 +60,19 @@ constexpr std::array<int, 4> kNotes{29, 33, 36, 43}; // F1, A1, C2, G2
 double dcLimit(double peak) { return inv::kDcLimit * std::max(1.0, peak); }
 
 /// Row 1 without the ceiling rule: 64-sample blocks, one voice per quality and rate reused for the
-/// whole corpus (so a state left over from one kick would show in the next).
-void checkFiniteAndBounded(double sr) {
+/// entries of the part (so a state left over from one kick would show in the next).
+void checkFiniteAndBounded(double sr, const Part& part = {}) {
     constexpr std::size_t kBlock = 64;
-    std::size_t kicks = 0;
+    std::size_t kicks = 0, entries = 0;
+    for (std::size_t i = 0; i < corpus().size(); ++i) entries += part.has(i) ? 1 : 0;
     for (const auto q : kLiveQualities) {
         const auto voiceHeap = std::make_unique<KickVoice>(); // 0.8 MB: too large for a 1 MB stack
         KickVoice& voice = *voiceHeap;
         voice.prepare(sr, static_cast<int>(kBlock), q);
         voice.setTempo(150.0);
+        std::size_t index = 0;
         for (const auto& e : corpus()) {
+            if (!part.has(index++)) continue;
             for (const int velocity : {1, 127}) {
                 for (const int note : kNotes) {
                     voice.reset();
@@ -97,7 +101,7 @@ void checkFiniteAndBounded(double sr) {
             }
         }
     }
-    CHECK(kicks == corpus().size() * 3 * 2 * kNotes.size());
+    CHECK(kicks == entries * 3 * 2 * kNotes.size());
     CHECK(corpus().size() >= kExpectedFixtureCount + 6);
 }
 
@@ -105,9 +109,8 @@ void checkFiniteAndBounded(double sr) {
 
 // ------------------------------------------------------------------------------------------- row 1
 
-TEST_CASE("every corpus entry is finite and bounded at the live qualities", "[p4-eng-001][fast][live]") {
-    checkFiniteAndBounded(48000.0);
-}
+TEST_CASE("every corpus entry is finite and bounded at the live qualities, part 1 of 2", "[p4-eng-001][fast][live]") { checkFiniteAndBounded(48000.0, thisPart()); }
+TEST_CASE("every corpus entry is finite and bounded at the live qualities, part 2 of 2", "[p4-eng-001][fast][live]") { checkFiniteAndBounded(48000.0, thisPart()); }
 
 TEST_CASE("every corpus entry is finite and bounded at the live qualities at 44.1 and 96 kHz", "[p4-eng-001][slow][live]") {
     // The same rule, split off to keep the new fast tests under 15 s (contract, Budgets).

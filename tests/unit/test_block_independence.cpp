@@ -9,6 +9,7 @@
 //
 // Catch2 macros are never called between noteOn and the last chunk of a timeline (HostSim.h).
 
+#include "CaseParts.h"
 #include "HostSim.h"
 #include "PresetCorpus.h"
 #include "RenderHelpers.h"
@@ -72,9 +73,13 @@ TEST_CASE("block independence at host blocks 1 to 4096: delivered kick (Referenc
     }
 }
 
-TEST_CASE("block independence at host blocks 1 to 4096: voice process() at Eco Live LiveHq and Reference on a host timeline", "[p1-eng-006][fast][blocks]") {
+namespace {
+
+void checkVoiceBlocks(const Part& part) {
     const std::vector<HostEvent> events{{1000, kF1, 127}};
+    std::size_t index = 0;
     for (const auto& e : corpus()) {
+        if (!part.has(index++)) continue;
         for (const auto q : kQualities) {
             INFO("entry " << e.name << " quality " << qualityName(q));
             const HostRun base = playTimeline(e.effective, q, events, Chunking::whole());
@@ -97,6 +102,12 @@ TEST_CASE("block independence at host blocks 1 to 4096: voice process() at Eco L
         }
     }
 }
+
+} // namespace
+
+TEST_CASE("block independence at host blocks 1 to 4096: voice process() at Eco Live LiveHq and Reference on a host timeline, part 1 of 3", "[p1-eng-006][fast][blocks]") { checkVoiceBlocks(thisPart()); }
+TEST_CASE("block independence at host blocks 1 to 4096: voice process() at Eco Live LiveHq and Reference on a host timeline, part 2 of 3", "[p1-eng-006][fast][blocks]") { checkVoiceBlocks(thisPart()); }
+TEST_CASE("block independence at host blocks 1 to 4096: voice process() at Eco Live LiveHq and Reference on a host timeline, part 3 of 3", "[p1-eng-006][fast][blocks]") { checkVoiceBlocks(thisPart()); }
 
 TEST_CASE("block independence at host blocks 1 to 4096: cache product processTimbre at Reference", "[p1-eng-006][fast][blocks]") {
     const std::vector<HostEvent> events{{0, kA1, 127}};

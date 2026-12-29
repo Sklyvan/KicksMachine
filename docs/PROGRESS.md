@@ -7,6 +7,13 @@
   - After a rate change every stored kick is the reference render at the new rate, bit for bit (P5-PLG-005). The feature stays open: a note's first hit plays live and does not match, up to 3.76 dB. It needs P4-ENG-002.
   - The slow kicklab grids run nightly. The job has not run on a CI runner yet.
   - **Idle cost on Windows is at its limit** (P4-CCH-008, row 12): twenty idle instances read 0.0752 percent over a sleeper on 1f09fad (red) and 0.0312 on f802eb0 (green), limit 0.05. Next: Amendment 6 of its contract, a flag per instance.
+- **Reverb Damping now does something (P4-ENG-003, D-674, branch feat/reverb-damping); `passes` untouched:** below 8 kHz the highs of a reverb die sooner than its lows, for a dark reverb before the distortion. At the default and above nothing changes: bundled presets and fixtures are bit-identical. `KM_DSP_VERSION` 10 to 11.
+  - **Evaluated on Linux, this slice passes** (28 December 2026); the golden record for version 11 is in place with both Windows tags. P4-ENG-003 itself stays open.
+  - P3-DSP-026B is not passed: what is missing is listed in BLOCKERS, NOTE P3-DSP-026B.
+  - Next: reverb modulation, the curves of the waveshaper, phaser spread.
+- **Seven new presets, Uptempo 02 to 08 (D-658 to D-664, contract `uptempo-bundled.md`, branch feat/uptempo-presets), reviewed twice (D-664) and evaluated on Linux; `passes` untouched, no engine code changed:** the accepted kicks bit for bit in mono, with four macros each and width on six.
+  - Joan accepted the sound and the named exceptions on 27 December 2026 (D-661, D-663). The yes covers the seven final caps by number.
+  - The long tests over all presets run in parts, with a guard that no preset is left out (D-662).
 - **Cleaner Zaag 02 and 03 (P3-DSP-026B, D-670, branch feat/split-chain-bandlimit); `passes` untouched:** every run of shapers is band-limited, so two clippers split by an effect no longer fold treble down into the kick. Joan heard it and said yes. Only these two bundled presets change.
   - `KM_DSP_VERSION` 9 to 10: stored kicks are rendered again.
   - Accepted with it: live DC of a few notes up to 0.15 percent of the peak at 48 kHz.
@@ -19,7 +26,7 @@
   - Character's upper half on the diode and Bias on every type close at high drive, because the live voice would alias over its limit.
   - **Bias makes live DC,** up to 12.7 percent at full Bias (D-646). Stored kicks stay clean. Full Bias on the worst legal graph: stored render 122 ms on a cloud VM (101 without, budget 150). Not measured on the reference machine.
   - Still without effect: Character on the other eight types, phaser spread, reverb size and mod. The editor shows them as normal controls (proposal in D-649).
-  - **Open for Joan:** the bitcrusher plays 8 bits, D-020 says 12 at the default. Changing it would change saved kicks.
+  - The bitcrusher keeps its 8 bits (D-673).
   - **Evaluated, slice 1 passes on Linux.** `KM_DSP_VERSION` 8 to 9; the golden record is in place with both Windows tags. Bias is refused only inside one run of shapers: across two runs, split by an effect or a gain-only group, a clipper can alias over the limits, live and in the stored kick; on main it does so without any bias, and Bias makes some chains newly break the stored limit. The pass excludes this gap and the one behind loud layers (BLOCKERS "Bias and Character over the aliasing limits"). **The same for Character** behind loud layers: accepted as well, with a sweep of both and what it leaves out in BLOCKERS, and pinned rows. P4-ENG-003 is not passed while this is open.
 - **Pre-warm (P4-CCH-010, D-605, D-613, D-614, contract `P4-CCH-008.md`, branch feat/cached-playback), review approved in round 3, evaluated on Linux; `passes` untouched:** after a preset load, a restored set, a change of the sample rate, or a knob that has come to rest, the pool renders up to 12 notes before they are played: the ones played last, then the octave 24 to 35. So the first hit is the stored kick when there was time for it.
   - A set remembers its last notes (`"recent_notes"`, optional; older builds ignore it).
