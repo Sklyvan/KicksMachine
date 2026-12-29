@@ -66,12 +66,12 @@ struct MacroSet {
 constexpr bool isMacroParam(ParamId id) noexcept { return id >= pid::macro(0) && id < pid::macro(pid::kNumMacros); }
 
 /// Value of one mapping for a knob position m (0..1), before clamping and stacking.
-float macroTargetValue(const MacroTarget& t, float m) noexcept;
+float macroTargetValue(const MacroTarget& t, float m) noexcept KM_REALTIME;
 
 /// What an adding mapping gives for a knob position m (0..1): exactly 0 at m = 0.
-double macroTargetOffset(const MacroTarget& t, float m) noexcept;
+double macroTargetOffset(const MacroTarget& t, float m) noexcept KM_REALTIME;
 /// A value with the sum of its offsets, not yet in the range of its parameter.
-float withOffsets(float value, double offsets) noexcept;
+float withOffsets(float value, double offsets) noexcept KM_REALTIME;
 
 /// effective = base with every macro mapping applied (knob values read from base). Real-time safe. A mapping
 /// with NaN or infinity does nothing; the result is in range whatever the set holds.

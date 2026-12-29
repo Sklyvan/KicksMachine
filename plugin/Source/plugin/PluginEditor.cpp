@@ -194,12 +194,11 @@ void KicksMachineEditor::showPreset() {
     newValues_ = true; // the preset also holds values and macros that no host parameter shows
     const auto entries = KicksMachineProcessor::catalogue().entries();
     // A set can hold a preset that this release has changed or does not have. It is named, not selected:
-    // choosing the entry in the list then loads the one of this release.
-    if (session.isOwnCopy())
+    // choosing the entry in the list then loads the one of this release. So does the Init of older sets, which has no knobs.
+    if (session.isOwnCopy() || &session.current() == &KicksMachineProcessor::catalogue().plainInit())
         presets_.setText(text(session.current().preset.meta.name) + " (as saved)", juce::dontSendNotification);
     else
-        for (std::size_t i = 0; i < entries.size(); ++i) // by its id: the Init of older sets is not one of the entries
-            if (entries[i].id == session.current().id) presets_.setSelectedItemIndex(static_cast<int>(i), juce::dontSendNotification);
+        presets_.setSelectedItemIndex(static_cast<int>(&session.current() - entries.data()), juce::dontSendNotification);
     juce::StringArray names;
     const auto& values = session.current().preset.values;
     for (std::size_t i = 0; i < session.macroCount(); ++i) {

@@ -345,6 +345,7 @@ void requireSameMacros(const MacroSet& got, const MacroSet& want) {
             CHECK(a.from == b.from);
             CHECK(a.to == b.to);
             CHECK(a.curve == b.curve);
+            CHECK(a.mode == b.mode);
         }
     }
 }
@@ -867,6 +868,20 @@ TEST_CASE("a session plan holds the preset on the host's steps", "[p5-pre-001][s
     const auto& reg = ParamRegistry::instance();
     const auto list = hostParams();
 
+    // Init's four knobs by value, from the contract P5-PAR-006: Init has no file, so its plan is compared with
+    // its catalogue entry below, and this keeps that from comparing a mistake with itself.
+    MacroSet initKnobs;
+    const auto knob = [&](const char* name, std::string_view key, float from, float to) {
+        Macro macro{name};
+        macro.addTarget({idOf(key), from, to, 0.0f, MacroMode::Add});
+        initKnobs.add(macro);
+    };
+    knob("Punch", "punch.pitchStart", 36.0f, 60.0f);
+    knob("Tail", "tail.level", -3.0f, 6.0f);
+    knob("Drive", "busClip.drive", 6.0f, 24.0f);
+    knob("Length", "tail.ampHold", 150.0f, 900.0f);
+    requireSameMacros(catalogue.find(kInitPresetId)->preset.macros, initKnobs);
+
     for (const auto& entry : catalogue.entries()) {
         INFO(entry.id);
         const auto plan = session.planFor(entry.id);
@@ -879,6 +894,8 @@ TEST_CASE("a session plan holds the preset on the host's steps", "[p5-pre-001][s
                 std::find_if(presets.begin(), presets.end(), [&](const auto& p) { return p.id == entry.id; });
             REQUIRE(b != presets.end());
             REQUIRE(loadPreset(b->json, file).ok);
+        } else {
+            file.macros = entry.preset.macros; // the knobs pinned above; values and curves stay the defaults
         }
         std::vector<bool> automatable(reg.size(), false);
         for (std::size_t i = 0; i < list.size(); ++i) {
@@ -914,8 +931,11 @@ TEST_CASE("a session changes only when a preset is made current", "[p5-pre-001][
 
     const auto onInit = [&] {
         CHECK(session.current().id == kInitPresetId);
-        CHECK(session.macroCount() == 0);
-        for (std::size_t m = 0; m < 10; ++m)
+        CHECK(session.macroCount() == 4);
+        const char* const knobs[] = {"Punch", "Tail", "Drive", "Length"};
+        for (std::size_t m = 0; m < 4; ++m)
+            CHECK(session.macroName(m) == knobs[m]);
+        for (std::size_t m = 4; m < 10; ++m)
             CHECK(session.macroName(m).empty());
         CHECK_FALSE(session.macroOf(idOf("punch.level")).has_value());
     };

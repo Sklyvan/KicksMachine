@@ -42,7 +42,7 @@ bool MacroSet::add(const Macro& m) noexcept {
     return true;
 }
 
-float macroTargetValue(const MacroTarget& t, float m) noexcept {
+float macroTargetValue(const MacroTarget& t, float m) noexcept KM_REALTIME {
     const double s = dsp::Envelope::shape(static_cast<double>(std::clamp(m, 0.0f, 1.0f)), t.curve);
     // Only values far outside every parameter's range are cut here: a double beyond float has no conversion.
     constexpr double kLimit = static_cast<double>(std::numeric_limits<float>::max());
@@ -50,12 +50,12 @@ float macroTargetValue(const MacroTarget& t, float m) noexcept {
         std::clamp(static_cast<double>(t.from) + static_cast<double>(t.to - t.from) * s, -kLimit, kLimit));
 }
 
-double macroTargetOffset(const MacroTarget& t, float m) noexcept {
+double macroTargetOffset(const MacroTarget& t, float m) noexcept KM_REALTIME {
     return (static_cast<double>(t.to) - static_cast<double>(t.from)) *
            dsp::Envelope::shape(static_cast<double>(std::clamp(m, 0.0f, 1.0f)), t.curve);
 }
 
-float withOffsets(float value, double offsets) noexcept {
+float withOffsets(float value, double offsets) noexcept KM_REALTIME {
     constexpr double kLimit = static_cast<double>(std::numeric_limits<float>::max());
     return static_cast<float>(std::clamp(static_cast<double>(value) + offsets, -kLimit, kLimit));
 }

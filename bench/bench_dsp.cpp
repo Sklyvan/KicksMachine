@@ -781,7 +781,7 @@ BENCHMARK(BM_EnginePrepare)->Arg(48000)->Arg(192000)->Unit(benchmark::kMilliseco
 
 // P5-PAR-004: the macro pass of one block in which a host value changed, at its largest: eight macros of
 // eight curved targets each, all on different parameters. Budget 3 us.
-static void BM_ApplyMacros(benchmark::State& state) {
+static void applyMacros(benchmark::State& state, km::engine::MacroMode mode) {
     const auto& reg = km::engine::ParamRegistry::instance();
     km::engine::MacroSet set;
     std::size_t next = 0;
@@ -790,7 +790,7 @@ static void BM_ApplyMacros(benchmark::State& state) {
         while (macro.targetCount < km::engine::kMaxMacroTargets) {
             const auto& spec = reg[reg.automatable()[next++]];
             if (km::engine::isMacroParam(spec.id)) continue;
-            macro.addTarget({spec.id, spec.min, spec.max, 0.5f});
+            macro.addTarget({spec.id, spec.min, spec.max, 0.5f, mode});
         }
         set.add(macro);
     }
@@ -802,7 +802,10 @@ static void BM_ApplyMacros(benchmark::State& state) {
         benchmark::ClobberMemory();
     }
 }
+static void BM_ApplyMacros(benchmark::State& state) { applyMacros(state, km::engine::MacroMode::Set); }
 BENCHMARK(BM_ApplyMacros);
+static void BM_ApplyMacrosAdding(benchmark::State& state) { applyMacros(state, km::engine::MacroMode::Add); } // P5-PAR-006
+BENCHMARK(BM_ApplyMacrosAdding);
 
 // Worst case of P3-DSP-021/022 (PR #9 review): five tonal layers repitched +24 semitones (key track
 // 1, fixed note 41, played on note 65; live varispeeds +12 of them, D-083) and 8 punch retriggers,

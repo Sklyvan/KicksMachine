@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -168,10 +169,35 @@ TEST_CASE("the schema's macro and curve limits equal the engine's", "[p1-pre-001
     }
     SECTION("the file format string is the engine's") {
         const json::Value& format = prop(root, "format");
-        const json::Value* c = format.get("const");
-        INFO("format needs a const equal to kPresetFormat");
-        REQUIRE(c != nullptr);
-        CHECK(c->asString() == kPresetFormat);
+        INFO("format needs an enum of kPresetFormat and kPresetFormatAdding, nothing else, and no const");
+        CHECK(format.get("const") == nullptr);
+        const json::Value* names = format.get("enum");
+        REQUIRE(names != nullptr);
+        REQUIRE(names->isArray());
+        REQUIRE(names->size() == 2);
+        CHECK(std::set<std::string>{names->at(0).asString(), names->at(1).asString()} ==
+              std::set<std::string>{kPresetFormat, kPresetFormatAdding});
+
+        // The loader takes these two and no third one.
+        json::Value doc;
+        REQUIRE(json::parse(savePreset(Preset{}), doc).ok);
+        Preset out;
+        for (const char* name : {kPresetFormat, kPresetFormatAdding}) {
+            INFO(name);
+            doc.set("format", name);
+            CHECK(loadPreset(json::write(doc), out).ok);
+        }
+        for (const char* third : {"kicksmachine.preset.1", "kicksmachine.preset.3", "kicksmachine.preset.02", "kicksmachine.preset.2.0",
+                                  "kicksmachine.preset.2 ", "kicksmachine.preset.", "kicksmachine.preset2", "kicksmachine.preset ",
+                                  "KicksMachine.preset", "kicksmachine.presets", "kicksmachine.state", "kicksmachine", ""}) {
+            INFO("third name '" << third << "'");
+            doc.set("format", third);
+            CHECK_FALSE(loadPreset(json::write(doc), out).ok);
+        }
+        for (const json::Value& notAName : {json::Value(2), json::Value(true), json::Value(), json::Value::array()}) {
+            doc.set("format", notAName);
+            CHECK_FALSE(loadPreset(json::write(doc), out).ok);
+        }
     }
 }
 

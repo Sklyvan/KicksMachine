@@ -401,6 +401,62 @@ void checkReopenedSets();
 void checkStateFixtures();
 juce::Array<juce::var> checkHeadless();
 
+/// The state text without what P5-PAR-006 may change between a set of the new form and one of the old: the
+/// format name of its preset and the macros. Both are written over with those given.
+std::string withPresetFields(const juce::MemoryBlock& state, const char* format, const km::engine::json::Value& macros) {
+    km::engine::json::Value root;
+    if (!km::engine::json::parse({static_cast<const char*>(state.getData()), state.getSize()}, root).ok || root.get("preset") == nullptr)
+        throw std::runtime_error("the plugin's state does not parse");
+    km::engine::json::Value preset = *root.get("preset");
+    preset.set("format", format);
+    preset.set("macros", macros);
+    root.set("preset", std::move(preset));
+    return km::engine::json::write(root);
+}
+
+/// A version 1 set was made when Init had no knobs (P5-PAR-006 rows 2 and 9). `processor` has just restored
+/// `old`, which holds the values of `state`, a set of the new form.
+void checkOldFormRestored(KicksMachineProcessor& processor, juce::Random& random, const juce::MemoryBlock& state,
+                          const juce::MemoryBlock& old) {
+    const auto session = processor.session();
+    if (session.macroCount() != 0 || session.current().id != km::engine::kInitPresetId || session.isOwnCopy())
+        throw std::runtime_error("a version 1 set does not open as Init without knobs");
+
+    const juce::MemoryBlock next = stateOf(processor);
+    km::engine::json::Value written;
+    if (!km::engine::json::parse({static_cast<const char*>(state.getData()), state.getSize()}, written).ok)
+        throw std::runtime_error("the plugin's state does not parse");
+    const auto* preset = written.get("preset");
+    if (preset == nullptr || preset->get("format") == nullptr || preset->get("macros") == nullptr ||
+        preset->get("format")->asString() != km::engine::kPresetFormatAdding || preset->get("macros")->size() != 4)
+        throw std::runtime_error("the set of the new form does not hold Init's four knobs");
+    const std::string wanted = withPresetFields(state, km::engine::kPresetFormat, km::engine::json::Value::array());
+    if (std::string(static_cast<const char*>(next.getData()), next.getSize()) != wanted)
+        throw std::runtime_error("a version 1 set is saved again with more changed than the macros and the format name");
+    randomise(processor, random);
+    restore(processor, next);
+    if (stateOf(processor) != next) throw std::runtime_error("a version 1 set saved again is not saved byte for byte");
+
+    // The sound it had: the same values with no macro at all.
+    km::engine::PluginState bare;
+    if (!km::engine::loadState({static_cast<const char*>(state.getData()), state.getSize()}, bare).ok)
+        throw std::runtime_error("the engine does not read the plugin's state");
+    bare.preset.macros = {};
+    bare.loaded.reset();
+    const std::string text = km::engine::saveState(bare);
+    constexpr int kHit = static_cast<int>(kSampleRate) / 2;
+    const auto kickOf = [](const juce::MemoryBlock& data) {
+        const auto instance = std::make_unique<KicksMachineProcessor>();
+        restore(*instance, data);
+        prepare(*instance); // empties the render cache: the kick is live
+        return playBoth(*instance, kHit);
+    };
+    const Values before = kickOf(juce::MemoryBlock(text.data(), text.size()));
+    if (!(peak(before) > 1e-5f)) throw std::runtime_error("the kick of a version 1 set is silent");
+    if (kickOf(state) == before) throw std::runtime_error("the knobs of the new form are not heard: the comparison proves nothing");
+    if (kickOf(old) != before) throw std::runtime_error("a version 1 set does not sound as it did");
+}
+
 int runStateRoundtrip() {
     checkLargestError();
     juce::Random random(20261222);
@@ -415,8 +471,9 @@ int runStateRoundtrip() {
         if (largestError(saved, valuesOf(processor)) < 0.5) throw std::runtime_error("randomising changed nothing");
         restore(processor, *version);
         roundTrip = std::max(roundTrip, largestError(saved, valuesOf(processor)));
+        if (version == &state && stateOf(processor) != state) throw std::runtime_error("a restored state is not saved byte for byte");
     }
-    if (stateOf(processor) != state) throw std::runtime_error("a restored state is not saved byte for byte");
+    checkOldFormRestored(processor, random, state, old);
     const juce::Array<juce::var> headless = checkHeadless(); // first: no editor was open in this process
     checkReopenedSets();
     checkStateFixtures();
@@ -840,7 +897,8 @@ struct GestureCount final : juce::AudioProcessorParameter::Listener {
     int begun = 0, ended = 0;
 };
 
-/// Whether every parameter list entry and macro knob shows what the preset maps.
+/// Whether every parameter list entry and macro knob shows what the preset maps. A setting mapping locks its
+/// row and names its macro there; adding mappings leave the row free (P5-PAR-006 row 13).
 bool showsMapping(juce::Component& editor, const km::engine::PresetEntry& entry) {
     const auto& registry = km::engine::ParamRegistry::instance();
     const km::engine::MacroSet& macros = entry.preset.macros;
@@ -852,9 +910,11 @@ bool showsMapping(juce::Component& editor, const km::engine::PresetEntry& entry)
     for (const auto& p : km::engine::hostParams()) {
         juce::String wanted;
         for (std::size_t m = macros.count; m-- > 0;)
-            for (std::size_t t = 0; t < macros.macros[m].targetCount; ++t)
-                if (macros.macros[m].targets[t].param == registry[p.index].id)
+            for (std::size_t t = 0; t < macros.macros[m].targetCount; ++t) {
+                const km::engine::MacroTarget& target = macros.macros[m].targets[t];
+                if (target.param == registry[p.index].id && target.mode == km::engine::MacroMode::Set)
                     wanted = "macro: " + juce::String(std::string(macros.macros[m].name()));
+            }
         const auto found = controls.find(p.id);
         if (found == controls.end()) throw std::runtime_error("the list lacks " + p.id);
         juce::Component& c = *found->second;
@@ -922,8 +982,7 @@ void checkMacroRow() {
                     if (!juce::exactlyEqual(parameter.getValue(), 1.0f) || number->getText() != "100") fail("150 is not shown as 100");
                 }
         }
-        const bool blank = entry.id == km::engine::kInitPresetId;
-        if (blank ? shown != 0 : shown < 4 || shown > 8) fail("not 4 to 8 knobs");
+        if (shown < 4 || shown > 8) fail("not 4 to 8 knobs");
     }
 }
 
@@ -1033,6 +1092,73 @@ void checkEditorFollowsRestore() {
     if (!pumpUntil([&] { return select.getText() == listed; }) || !showsMapping(*editor, entryOf(kMacroPreset)))
         throw std::runtime_error("the editor does not follow a restore on another thread");
 #endif
+}
+
+/// Whether a macro of the preset sets the parameter, and whether one adds to it.
+std::pair<bool, bool> setsAndAdds(const km::engine::MacroSet& macros, const char* key) {
+    const auto& registry = km::engine::ParamRegistry::instance();
+    const auto id = registry[*registry.indexOf(key)].id;
+    std::pair<bool, bool> kinds{false, false};
+    for (std::size_t m = 0; m < macros.count; ++m)
+        for (std::size_t t = 0; t < macros.macros[m].targetCount; ++t)
+            if (macros.macros[m].targets[t].param == id)
+                (macros.macros[m].targets[t].mode == km::engine::MacroMode::Set ? kinds.first : kinds.second) = true;
+    return kinds;
+}
+
+/// The three kinds of mapped row (P5-PAR-006 row 13): only added to (Init), only set (a bundled preset), and
+/// both, which no listed preset has, so a saved set gives it. A row with both is locked by the setting macro,
+/// also when the adding one comes first.
+void checkRowsOfEveryKind() {
+    const auto require = [](bool right, const char* what) {
+        if (!right) throw std::runtime_error(std::string("the rows of the mappings: ") + what);
+    };
+    const std::pair<bool, bool> setOnly{true, false}, addOnly{false, true}, both{true, true};
+    for (const char* key : {"punch.pitchStart", "tail.level", "busClip.drive", "tail.ampHold"})
+        require(setsAndAdds(entryOf(km::engine::kInitPresetId).preset.macros, key) == addOnly, "Init no longer only adds");
+    require(setsAndAdds(entryOf(kMacroPreset).preset.macros, "tail.level") == setOnly, "the macro preset no longer sets");
+
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    require(processor->loadPreset(kMacroPreset), "the macro preset does not load");
+    const juce::MemoryBlock state = stateOf(*processor);
+    km::engine::PluginState mixed;
+    require(km::engine::loadState({static_cast<const char*>(state.getData()), state.getSize()}, mixed).ok,
+            "the engine does not read the plugin's state");
+    // In zaag_01 the first macro sets tail.level and the second busClip.drive; nothing sets punch.level.
+    const auto& registry = km::engine::ParamRegistry::instance();
+    const auto add = [&](std::size_t macro, const char* key, float from, float to) {
+        const km::engine::MacroTarget target{registry[*registry.indexOf(key)].id, from, to, 0.0f, km::engine::MacroMode::Add};
+        require(mixed.preset.macros.macros[macro].addTarget(target), "a macro of the macro preset is full");
+    };
+    add(0, "busClip.drive", 6.0f, 24.0f);
+    add(0, "punch.level", -6.0f, 0.0f);
+    add(1, "tail.level", -3.0f, 6.0f);
+    mixed.loaded.reset();
+    const std::string text = km::engine::saveState(mixed);
+
+    const Editor editor = openEditor(*processor);
+    restore(*processor, juce::MemoryBlock(text.data(), text.size()));
+    const auto own = processor->session();
+    require(setsAndAdds(own.current().preset.macros, "busClip.drive") == both &&
+                setsAndAdds(own.current().preset.macros, "tail.level") == both &&
+                setsAndAdds(own.current().preset.macros, "punch.level") == addOnly,
+            "the restored set has lost a kind of mapping");
+    require(showsMapping(*editor, own.current()), "a row is locked or free against its mappings");
+}
+
+/// A set from before Init had knobs says so in the window, and Init can be chosen from the list there: a drop-down
+/// that shows Init as selected would not tell anybody when it is chosen again.
+void checkOldInitInWindow() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    const Editor editor = openEditor(*processor);
+    auto& presets = control<juce::ComboBox>(*editor, "presetSelect");
+    const juce::String init = presets.getText();
+    restore(*processor, oldStateOf(*processor));
+    if (processor->session().macroCount() != 0 || presets.getText() != init + " (as saved)")
+        throw std::runtime_error("the window does not tell an old Init from the one with knobs");
+    presets.setSelectedItemIndex(0, juce::sendNotificationSync);
+    if (processor->session().macroCount() != 4 || presets.getText() != init)
+        throw std::runtime_error("choosing Init from the list does not give the knobs");
 }
 
 // ---- The controls and the host parameters (P5-PAR-004 rows 12 to 17, D-580) ----
@@ -1830,6 +1956,8 @@ int runEditor() {
 
     const Cycles cycles = openAndClose(processor, 50);
     checkEditorFollowsRestore();
+    checkRowsOfEveryKind();
+    checkOldInitInWindow();
     const bool refreshes = checkControls();
     std::cout << juce::JSON::toString(object({{"mode", "editor"},
                                               {"presetItems", items},
