@@ -114,6 +114,7 @@ KicksMachineProcessor::Input KicksMachineProcessor::readInput(const juce::MidiBu
     if (const auto* head = getPlayHead())
         if (const auto position = head->getPosition())
             if (const auto hostBpm = position->getBpm()) in.bpm = *hostBpm;
+    if (in.bpm == in.bpm) hostBpm_.store(in.bpm, std::memory_order_relaxed);
 
     loader_.beginBlock(); // after the host was asked, before the values are read; the loader's block call ends it
     for (std::size_t i = 0; i < parameterCount_; ++i) values_[i] = cached_[i]->load(std::memory_order_relaxed);

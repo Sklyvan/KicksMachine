@@ -3906,3 +3906,31 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **Review:** approved in round 1. It found that the first text promised the aim for the plate as well.
 - **Tests:** `test_engine_wiring.cpp`: decay at 6 kHz against the shelf's formula within 20 percent, and at 100 Hz within 15 percent of Decay (both reverbs, both types, 500 Hz to 8 kHz, 44.1 to 96 kHz, Decay 2 s); from the default up the same bits as the bare blocks without damping, at 0.1, 2 and 10 s; the same bits for every host block and after another kick.
 - **How to revert:** the `setHfDamping()` line in `LayerGraph::configure`, and another version step.
+
+## D-686 A macro knob resets to the value of its preset, and shows percent (P7-UI-010, P7-UI-011)
+- Context: the host default of every macro parameter is 0. A double click on Punch would switch the punch off, which nobody means by reset.
+- Decision: double click and "Reset" lead to the value the loaded preset was made with. The host's own default stays 0. The parameter list keeps the host default, as before.
+- The knob shows 0 to 100, as in the design Joan chose. Typed: "25", "25%" and "0.25" are all a quarter; the last is how the host writes it.
+- A click takes no keyboard focus, so the space bar still starts the host. Typing a number starts from the right click menu, or with Return or a digit when the knob has the focus by Tab. A click on the number would clash with the double click.
+- MIDI learn is not in the menu: nothing behind it exists yet.
+
+## D-688 The window gets its kick from the shared render pool (P7-UI-005)
+- Context: the centre display shows the kick that the next note plays, and nothing may be drawn again before a new render lands. The renders of the engine belong to the audio thread, and the plugin has less than 1 MB left of its 64 MB at 192 kHz (D-539), so a renderer of the window's own (over 5 MB) is out.
+- Decision: the open window is a second client of the pool (P4-CCH-008), served only when nobody waits for a kick that is played. The render key decides whether there is anything new. A kick that an instance holds under that key comes without a render.
+- Shown: the note played last, F0 until then, as in the design (no preset stores its home note); the host's tempo; velocity 127. Rendered at the host's rate up to 48 kHz, else at 48 kHz. Over 9.5 s the display says that the kick is too long, as the engine does not store it either.
+- While a knob turns: the newest state wins, at most one render at a time. After each the display waits 3 times as long as it took, at least 100 ms, so it takes a quarter of one pool thread at most.
+- Accepted: the pool does not interrupt a render, so a kick that is played may wait for one of the display that is under way. Before the pause was made proportional the review measured, with a window under constant automation and the dearest kicks (uptempo_02 with 8 s decays), a median of 190 instead of 120 ms until the stored render was there; with raw_01 nothing. Until it is there the kick plays live, so nothing is late or missing in the sound.
+- Accepted: a window of a processor that was never prepared is the pool's only owner; closing it then waits for the render under way (0.2 s for 8 s of kick).
+- A render that fails empties the display and is tried again once a second.
+- With punch retriggers, the punch ends where its last hit ends (D-682 left that open). Its pitch line is that of the first hit.
+- Memory: the window has 4.2 MB (64 less 59.5 for the engine and 0.3 for the processor, D-539), checked by the probe at 100 and 200 percent. The display as a cached image took it to 4.6 MB at 200 percent, so only the shape of the waveform is kept, one byte per pixel. Measured: 2.1 MB at 200 percent, at most 3.7 while the longest kick (9.5 s, loud to its end) arrives. That took two changes: the window frees the samples itself, before it draws, and it fills and draws the shape in strips, because the tables JUCE makes of a wide shape took it to 9.2 MB for a moment. Not in these figures: the image of the screen, which belongs to the window system, and the renderer of the shared pool.
+- TAIL is not written when there is no room for the word before the end of the kick; the mark stays.
+- A sweep that rounds to 0 semitones gets its handles and its time, but no label in semitones.
+- The waveform is drawn in strips of 48 pixels. They meet between two pixels of the screen at 100 to 200 percent in steps of 25, also when a host scales the editor inside its own window; otherwise faint lines show there.
+- The time axis is as long as the whole kick, silence at its end included (the coordinator's decision, 29 December 2026, under D-672): the test of the marks reads them on that axis, and changing an acceptance test is not worth it. Init shows 1.5 s of silence that way; the bundled presets at most 0.15 s.
+- Rejected: reading the engine's stored renders (needs a second way out of the audio thread, and a kick that was never played has none); a render on the message thread (blocks the window).
+
+## D-711 Joan approved the design: the six pictures of Design A (P7-UI-003)
+- **Asked by the lead session:** "Is Design A final? Say yes or tell me what to change", with the link to `docs/img/ui` on main. **Joan's answer, 29 December 2026, passed on by the lead session:** "Yes, keep the Uptempo kicks, Design A and stricter check".
+- **Read as:** yes to Design A as the pictures behind that link show it, then the six files of main cac662d0. Joan named neither files nor commit, and no separate word on single points was asked for or given.
+- The approval covers this design, not later changes of it: a visible departure from the pictures goes to Joan again.

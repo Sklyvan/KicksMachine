@@ -28,6 +28,7 @@
 #include "Sha256.h"
 #include "dsp/TruePeak.h"
 #include "engine/BundledPresets.h"
+#include "engine/HostParams.h"
 #include "engine/Json.h"
 #include "engine/KickEngine.h"
 #include "engine/Macros.h"
@@ -58,6 +59,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if JUCE_LINUX
+#include <malloc.h>
+#endif
 
 #if JUCE_LINUX || JUCE_WINDOWS
 namespace juce::detail {
@@ -867,6 +872,61 @@ bool showsMapping(juce::Component& editor, const km::engine::PresetEntry& entry)
     return right;
 }
 
+/// The macro row of a new window that stays open while every preset is loaded (P7-UI-010): the knobs of the
+/// preset, 4 to 8, named by it, and a double click goes back to the value of the preset.
+void checkMacroRow() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    const Editor editor = openEditor(*processor);
+    const juce::StringArray ids = idsOf(*processor);
+    for (const auto& entry : KicksMachineProcessor::catalogue().entries()) {
+        if (!processor->loadPreset(entry.id)) throw std::runtime_error("a preset does not load");
+        const auto fail = [&](const std::string& what) { throw std::runtime_error("the macro row of " + entry.id + ": " + what); };
+        const auto& macros = entry.preset.macros;
+        std::size_t shown = 0;
+        for (std::size_t m = 0; m < km::engine::kMaxMacros; ++m) {
+            auto& knob = control<juce::Slider>(*editor, "macroKnob" + juce::String(m + 1));
+            if (knob.isVisible() != (m < macros.count)) fail("a knob without a macro shows, or one with a macro does not");
+            if (!knob.isVisible()) continue;
+            ++shown;
+            if (knob.getTitle() != juce::String(m + 1) + " " + juce::String(std::string(macros.macros[m].name()))) fail("a wrong name");
+            auto& parameter = processor->hostParameter(static_cast<std::size_t>(ids.indexOf("macro" + juce::String(m + 1))));
+            const float saved = parameter.getValue();
+            parameter.setValueNotifyingHost(saved > 0.5f ? 0.1f : 0.9f);
+            dynamic_cast<KicksMachineEditor&>(*editor).showParameters();
+            const auto middle = knob.getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            knob.mouseDoubleClick({juce::Desktop::getInstance().getMainMouseSource(), middle, juce::ModifierKeys::leftButtonModifier, 0.0f,
+                                   0.0f, 0.0f, 0.0f, 0.0f, &knob, &knob, now, middle, now, 2, false});
+            if (std::abs(parameter.getValue() - saved) > 1e-3f) fail("a double click does not lead back to the preset");
+            if (knob.getTextFromValue(knob.getValue()) != juce::String(juce::roundToInt(100.0f * saved))) fail("a wrong number");
+            // The same knob bound to its parameter: Ctrl for a tenth, a trackpad's small moves, a number out of range.
+            constexpr int fine = juce::ModifierKeys::commandModifier;
+            parameter.setValueNotifyingHost(0.4f);
+            dynamic_cast<KicksMachineEditor&>(*editor).showParameters();
+            const auto event = [&](juce::Point<float> at, int mods, juce::Time when) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f,
+                                        0.0f, 0.0f, &knob, &knob, when, middle, now, 1, at != middle);
+            };
+            knob.mouseDown(event(middle, juce::ModifierKeys::leftButtonModifier | fine, now));
+            knob.mouseDrag(event(middle.translated(0.0f, -100.0f), juce::ModifierKeys::leftButtonModifier | fine, now));
+            knob.mouseUp(event(middle.translated(0.0f, -100.0f), juce::ModifierKeys::leftButtonModifier | fine, now));
+            if (std::abs(parameter.getValue() - 0.44f) > 1.1e-3f) fail("a fine drag is not a tenth");
+            for (int i = 1; i <= 100; ++i)
+                knob.mouseWheelMove(event(middle, fine, now + juce::RelativeTime::milliseconds(i)), {0.0f, 0.01f, false, false, false});
+            if (std::abs(parameter.getValue() - 0.455f) > 1.1e-3f) fail("small fine wheel moves are lost");
+            knob.showTextBox();
+            for (auto* child : knob.getChildren())
+                if (auto* number = dynamic_cast<juce::Label*>(child); number != nullptr && number->getCurrentTextEditor() != nullptr) {
+                    number->getCurrentTextEditor()->setText("150", false);
+                    number->hideEditor(false);
+                    if (!juce::exactlyEqual(parameter.getValue(), 1.0f) || number->getText() != "100") fail("150 is not shown as 100");
+                }
+        }
+        const bool blank = entry.id == km::engine::kInitPresetId;
+        if (blank ? shown != 0 : shown < 4 || shown > 8) fail("not 4 to 8 knobs");
+    }
+}
+
 /// Every label has room for its text.
 void checkLabelsFit(juce::Component& editor) {
     visitAll(editor, [](juce::Component& c) {
@@ -1090,6 +1150,194 @@ void checkControlsFollow() {
     }
     restore(*processor, undo);
     require(wrongControl(*editor, *processor).isEmpty(), "an undone load does not show");
+}
+
+/// The kick in the middle of the window (P7-UI-005): the one that the next note plays, and no work for it
+/// while nothing about it changes.
+void checkKickDisplay() {
+    const auto processor = std::make_unique<KicksMachineProcessor>();
+    require(processor->loadPreset("raw_01"), "raw_01 does not load");
+    prepare(*processor);
+    Editor editor = openEditor(*processor);
+    auto& display = control<km::ui::KickDisplay>(*editor, "kickDisplay");
+    const auto& plot = display.plot();
+    const auto draw = [&] { (void)editor->createComponentSnapshot(editor->getLocalBounds()); };
+    const auto look = [&] {
+        tick(*editor);
+        dynamic_cast<KicksMachineEditor&>(*editor).showKick();
+    };
+    /// Refreshes until the kick on show is this one.
+    const auto comes = [&](const auto& right) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < end) {
+            look();
+            if (right(plot.kick())) {
+                draw();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    const auto settle = [&] { // whatever is still on its way
+        for (int i = 0; i < 150; ++i) {
+            look();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        draw();
+    };
+    require(comes([](const auto& k) { return std::abs(k.lengthMs - 460.0) < 0.1; }), "a new window shows no kick");
+    require(plot.kick().note == 29, "before the first note the display does not show F0");
+
+    FixedTempo head;
+    processor->setPlayHead(&head);
+    juce::AudioBuffer<float> buffer(2, kBlock);
+    const auto play = [&](int note) {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, note, juce::uint8{127}), 0);
+        processor->processBlock(buffer, midi);
+    };
+    for (const int note : {33, 29}) {
+        play(note);
+        require(comes([note](const auto& k) { return k.note == note; }), "the display does not follow the note");
+    }
+    settle();
+
+    int waves = plot.wavesDrawn();
+    for (int i = 0; i < 100; ++i) {
+        play(29);
+        look();
+        draw();
+    }
+    settle();
+    require(plot.wavesDrawn() == waves, "a note without a new render draws the waveform again");
+    const auto slotOf = [&](const char* id) { return static_cast<std::size_t>(idsOf(*processor).indexOf(id)); };
+    processor->hostParameter(slotOf("master.gain")).setValueNotifyingHost(0.3f);
+    settle();
+    require(plot.wavesDrawn() == waves, "the master gain draws the waveform again");
+
+    // What a note plays, macros and host values included.
+    juce::Random random(505);
+    for (const char* id : {"zaag_02", "raw_01"}) {
+        require(processor->loadPreset(id), "a preset does not load");
+        randomise(*processor, random);
+        settle();
+        std::vector<float> host(km::engine::hostParams().size());
+        processor->readHostParameters(host.data());
+        const auto session = processor->session();
+        km::engine::ParamValues base = session.current().preset.values, played;
+        for (std::size_t i = 0; i < host.size(); ++i)
+            base.set(km::engine::ParamRegistry::instance()[km::engine::hostParams()[i].index].id, host[i]);
+        km::engine::KickEngine::playedValues(session.current().preset.macros, base, played);
+        const auto right = km::ui::pictureOf(played, 29, processor->hostBpm(), plot.kick().high.size());
+        const auto& shown = plot.kick();
+        require(std::abs(shown.lengthMs - right.lengthMs) < 1e-6 && shown.high == right.high && shown.low == right.low &&
+                    std::abs(shown.punchEndMs - right.punchEndMs) < 1e-6,
+                "the display shows another kick than the next note plays");
+        require(plot.wavesDrawn() > waves, "a new kick is not drawn");
+        waves = plot.wavesDrawn();
+    }
+
+    const long before = km::test::audioThreadAllocations();
+    {
+        const km::test::AudioThreadScope scope;
+        for (int i = 0; i < 200; ++i) look();
+    }
+    require(km::test::audioThreadAllocations() == before, "looking for a new kick allocates");
+
+#if JUCE_LINUX
+    // What the open window holds, seen as what closing it gives back; the pool keeps its renderer meanwhile.
+    // The engine may take 59.5 of the 64 MB (D-539), the processor 0.3: the rest is for the window, also on
+    // a screen with twice the pixels.
+    const auto held = [] {
+        const auto info = mallinfo2();
+        return static_cast<double>(info.uordblks + info.hblkhd) / 1.0e6;
+    };
+    for (const float scale : {1.0f, 2.0f}) {
+        if (editor == nullptr) editor = openEditor(*processor);
+        auto& plotNow = control<km::ui::KickDisplay>(*editor, "kickDisplay").plot();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (plotNow.kick().lengthMs <= 0.0 && std::chrono::steady_clock::now() < end) {
+            look();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        (void)editor->createComponentSnapshot(editor->getLocalBounds(), true, scale);
+        const double open = held();
+        editor.reset();
+        const double window = open - held();
+        std::cerr << "the open window holds " << window << " MB at " << scale << "\n";
+        require(!km::test::allocCounterActive() || window < 4.2, "the open window holds too much memory");
+    }
+
+    // The most it holds on the way: the longest kick (9.5 s), from the arrival of its samples to its picture, in a
+    // host at 192 kHz and on a screen with twice the pixels. The image that is drawn into is the screen's.
+    {
+        const auto big = std::make_unique<KicksMachineProcessor>();
+        juce::MemoryBlock saved;
+        big->getStateInformation(saved);
+        km::engine::PluginState state;
+        require(km::engine::loadState({static_cast<const char*>(saved.getData()), saved.getSize()}, state).ok, "no state");
+        using km::engine::pid::LayerSlot;
+        const auto tail = [&](LayerSlot s, float v) { state.preset.values.set(km::engine::pid::layer(km::engine::pid::Layer::Tail, s), v); };
+        tail(LayerSlot::LengthMode, 1.0f);
+        tail(LayerSlot::AmpHoldBeats, 4.0f); // 2 s, the tempo of a host without one is 120
+        tail(LayerSlot::AmpDecay, 7500.0f);
+        const std::string longest = km::engine::saveState(state);
+        big->setStateInformation(longest.data(), static_cast<int>(longest.size()));
+        big->setRateAndBufferSizeDetails(192000.0, kBlock);
+        big->prepareToPlay(192000.0, kBlock);
+        juce::Image screen(juce::Image::ARGB, 2 * 960, 2 * 620, true, juce::SoftwareImageType());
+        const auto paint = [&] {
+            juce::Graphics g(screen);
+            g.addTransform(juce::AffineTransform::scale(2.0f));
+            editor->paintEntireComponent(g, false);
+        };
+        const auto shown = [&]() -> const km::ui::KickPlot& { return control<km::ui::KickDisplay>(*editor, "kickDisplay").plot(); };
+        const auto refresh = [&] {
+            tick(*editor);
+            dynamic_cast<KicksMachineEditor&>(*editor).showKick();
+        };
+        double peak = 0.0;
+        std::size_t readings = 0;
+        for (int round = 0; round < 5; ++round) {
+            editor = openEditor(*big);
+            paint();
+            // The render is made while nobody looks; then everything until the picture is on the screen.
+            refresh();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            std::atomic<bool> done{false};
+            std::atomic<int> started{0};
+            double most = held();
+            std::thread reader([&] {
+                do {
+                    most = std::max(most, held());
+                    ++readings;
+                    started = 1;
+                } while (!done);
+            });
+            while (started == 0) std::this_thread::yield();
+            for (int i = 0; i < 5; ++i) {
+                refresh();
+                paint();
+            }
+            done = true;
+            reader.join();
+            require(std::abs(shown().kick().lengthMs - 9502.0) < 1.0, "the longest kick is not on show");
+            editor.reset();
+            peak = std::max(peak, most - held());
+        }
+        std::cerr << "the window holds at most " << peak << " MB while the longest kick arrives (" << readings << " readings)\n";
+        require(!km::test::allocCounterActive() || peak < 4.2, "the open window holds too much memory while a kick arrives");
+    }
+    editor = openEditor(*processor);
+#endif
+
+    // Closed while its kick is being made.
+    randomise(*processor, random);
+    look();
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    editor.reset();
+    processor->setPlayHead(nullptr);
 }
 
 /// The window on a screen shows automation with nobody calling it, and nothing of it runs on once it is
@@ -1417,8 +1665,10 @@ juce::Array<juce::var> checkHeadless() {
 
 /// Whether the refresh could be tried.
 bool checkControls() {
+    checkMacroRow();
     checkControlsFollow();
     checkControlsInUse();
+    checkKickDisplay();
     return checkWindowRefreshes();
 }
 
