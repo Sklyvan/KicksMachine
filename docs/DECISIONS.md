@@ -3871,6 +3871,14 @@ Three more kicks Joan accepted by ear, home note 30 (F#1), 180 BPM. Joan heard t
 - **Decision:** the name and reference checks of P2-DOC-002 leave out `docs/img/ui` (BRIEF 12, P7-UI-003), which has its own check for exactly the six pictures and no other folder; privacy and metadata checks still read all of `docs/img`.
 - **Links:** a symbolic link below `docs/img` is red, and a linked `docs/img/ui` is not left out; the planted link cases skip only where Windows refuses the right to create a link.
 
+## D-720 The command check reads git without its global options
+- **Decision (Joan, 29 December 2026):** asked whether the commit check may become stricter, "Yes, keep the Uptempo kicks, Design A and stricter check".
+- **Found:** `pre_bash` in `.claude/hooks/policy.py` looked for `git commit` and `git push` as two words in a row. With an option between them, as in `git -c user.name=x commit`, the privacy scan did not run, and `--no-verify`, attribution lines, force pushes and pushes to main were not seen. A search of the commits on seven branches afterwards found no attribution line and no em dash.
+- **Now:** the checks read the command twice: as written, so that whatever was blocked before still is, and without the options between `git` and `commit` or `push` (`-c`, `-C`, `-P`, `-p` and the long ones), quoted or not, on continued lines and for `git.exe` as well. The review found that a first version, which read only the second form, let `git push <address>.git --force` through.
+- **Accepted false positive:** a continued line counts as one line now, so `git push origin feat/x \` followed by `&& git checkout main` is refused, as it always was on one line. Write two commands.
+- **Not covered:** aliases, commands in a variable or a script file, nested `$(...)` in a value, and a commit in another worktree: the scan reads the index of the project folder. CI scans every pull request in full.
+- **Revert:** use `cmd.lower()` for `low` again and remove the tests.
+
 ## D-672 Technical decisions and confirmed flips no longer wait for Joan
 - **Joan's word, 28 December 2026,** to the lead session: "I told you that I want you to implement everything without asking me, you decide."
 - **Reading of the lead session:** it decides technical questions and logs them here. A `passes` flag is flipped when the evaluator says PASS, and by the evaluator only. Without a PASS there is no flip.
