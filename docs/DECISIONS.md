@@ -3706,6 +3706,17 @@ A local branch, not pushed: a table per rate, 18 kHz pass, 20 kHz stop, 100 dB. 
 - **Proposal for the editor work:** grey these rows out with the note "no effect yet". For Character this depends on the chosen type of its group, and the row must follow when the type changes. The list of such controls comes from the engine, next to the code that decides it, so that a control that starts to sound loses its mark in the same change.
 - **Host parameters are never removed.** Written into the plan (`docs/PLAN_USABLE_PLUGIN.md`, section 6).
 
+## D-655 Points that only repeat a value are left out (P5-PAR-002)
+
+- **Why:** many hosts send an automated value again in every block while it stands. That cost nearly as much as a moving value (BLOCKERS), and it is the common case.
+- **What:** `HostPoints::addQueue()` reads a queue up to the first point with another value than the one before the block. When there is none, the queue is left out and the parameter counts as one without points. What is heard does not change.
+- **Compared are plain values at the display step,** not the numbers of the host: JUCE's `getValue()` is worked back from the stored value and differs from the host's number by rounding. The curve between two numbers with the same plain value has that value too.
+- **A dip that comes back** keeps its queue. So does a second queue for a parameter that already has one, for the later one counts.
+- **`any()` still says that points came behind the first sample,** as an accepted test wants it. A note in such a block takes the way with points and gets the same values.
+- **A knob moved in the block itself,** beside repeated points, now counts for a note from the block's start, as without automation. Before, it counted from the last point on. A kick that already sounds no longer hears such a knob; before, it took it up behind the last point, against the rule of D-651.
+- **Checked by the reviewer** against the commit before: 57 songs and 800,000 random sets of queues, bit for bit the same but for that knob.
+- **More queues than parameters:** one left out takes no place, so a later one can now be heard that was dropped before.
+
 ## D-658 Uptempo 02 to 08 are bundled as accepted
 Seven kicks Joan accepted by ear go into the repo as schema 3 files. Their mono sum is bit-identical to the drafts, 84 of 84 renders each: Eco, Live, LiveHq and Reference at 44.1, 48 and 96 kHz on notes 24, 28, 29, 33, 38, 43 and 47, macros applied. `uptempo_01` is unchanged. Six drafts hold attacks of 118 to 249 ms where 100 is the most; the loader takes them as 100, and that is what was heard and what the files hold. 02 to 06 are kicks for 200 BPM, 07 and 08 for 160, slower than the style's usual 190 to 260. No layer follows the tempo, so this changes no sound; it is the tempo of the tests and of the README.
 
@@ -3783,6 +3794,10 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 - **Why the figure differs between machines:** the case reads the C library's heap figures (`mallinfo2`), and those contain its own reserve of freed blocks. With one and the same program, `glibc.malloc.tcache_count=0` moves them by 5 to 13 KB. CI has Ubuntu 26.04, the VM 24.04. That this made the difference on CI was not tested there. Debug or Release, the compiler, the allocation guard and a long environment changed nothing.
 - **Not the engine's own:** the case also counts about 0.5 MB of sinc tables (`SincKernel::live()`, `reference()`), which all engines of a process share. Left as it is.
 
+## D-657 The slow kicklab grids run nightly
+- **Decision:** `ci.yml` has a job `kicklab-slow-grids` for the nightly schedule and manual runs: `test_acc_boundary_grid.py` and `test_acc_tok_gate.py` with `KICKLAB_RUN_SLOW=1`, on Ubuntu, one job. It fails when a case is skipped or fewer cases pass than the files hold today (14714 and 5059).
+- **Why:** no workflow set the variable, so the full grids never ran in CI. It is not part of `ci result`: pull requests do not wait for it.
+
 ## D-670 Every run of shapers is band-limited, KM_DSP_VERSION 9 to 10 (P3-DSP-026B)
 - **Decision:** the filter of D-355 runs before every run of shapers in a chain, not only the first. A run leaves content between 20 and 24 kHz; behind an effect or a gain-only group the next run mixed it down into the audible band.
 - **Joan's yes, 27 December 2026,** to the lead session, after hearing before and after of twelve kicks in stored quality (`zaag_02`, `zaag_03`, the Uptempo kicks and three drafts): "All good, use the cleaner sound and ship them". The live DC below and the distance of `zaag_03` were named before.
@@ -3796,6 +3811,13 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 ## D-671 The rule on drive plus arriving level is parked (P4-ENG-003)
 - **Decision by the lead session, 27 December 2026:** neither step of the proposal (`docs/drafts/P4-ENG-003_level_rule.md` on branch docs/level-rule-proposal) is built now. Fading Bias by the engine's level bound would leave it dead behind a reverb, and the drive cap could silence a fold behind strong bells.
 - **So:** the gap in BLOCKERS "Bias and Character over the aliasing limits" stays open, and P4-ENG-003 is not passed.
+
+## D-672 Technical decisions and confirmed flips no longer wait for Joan
+- **Joan's word, 28 December 2026,** to the lead session: "I told you that I want you to implement everything without asking me, you decide."
+- **Reading of the lead session:** it decides technical questions and logs them here. A `passes` flag is flipped when the evaluator says PASS, and by the evaluator only. Without a PASS there is no flip.
+- **What it never covers:** making an acceptance sentence, a test or a limit smaller so that something passes.
+- **What still goes to Joan:** sound. A change that alters how a preset sounds is heard by Joan before it ships. The cases of `CLAUDE.md` rule 4 (missing path, admin rights, credentials, a conflict of rules) stay as well.
+- **First use (P5-PAR-002):** "within 1 sample" is read as in D-651: a change begins at the sample of its point and is complete after 4/3 ms.
 
 ## D-673 The bitcrusher stays at 8 bits (updates D-020, P4-ENG-003)
 - **Decision by the lead session, 28 December 2026** (Joan the same day: "implement everything without asking me, you decide"): in a kick the bitcrusher plays 8 bits whatever Character says, as it always has. No sound changes.
