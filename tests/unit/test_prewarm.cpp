@@ -595,11 +595,11 @@ TEST_CASE(
     "after a restore the cache is empty, then fills with at most 12 entries",
     "[p4-cch-010][threads]") {
   const auto states = restoredStates();
-  REQUIRE(states.size() == 17u); // the generators below name every index
+  REQUIRE(states.size() == 20u); // the generators below name every index
 #if defined(KM_TEST_TSAN)
-  const std::size_t which = GENERATE(as<std::size_t>{}, 0u, 15u, 16u);
+  const std::size_t which = GENERATE(as<std::size_t>{}, 0u, 18u, 19u);
 #else
-  const std::size_t which = GENERATE(range(std::size_t{0}, std::size_t{17}));
+  const std::size_t which = GENERATE(range(std::size_t{0}, std::size_t{20}));
 #endif
   const Named &s = states[which];
   CAPTURE(s.name);
