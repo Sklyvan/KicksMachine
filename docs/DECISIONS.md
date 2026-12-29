@@ -3822,3 +3822,6 @@ The highest reading per kick and rate, all 24 notes and any knob position, 300 s
 ## D-685 The window names notes as Ableton Live does: C3 is note 60
 - **Decision:** `ui::noteName()` gives F0 for note 29. Joan works in Live, where a clip shows that name.
 - **Not changed:** `render_cli`, the tests and the documents keep C4 = 60 (BRIEF, contracts P1-ENG-008 and P5-PLG-002). What `render_cli --note F1` renders is F0 in the window.
+
+## D-687 Window pictures are not pictures of the analysis report
+- **Decision:** the name and reference checks of P2-DOC-002 leave out `docs/img/ui` (BRIEF 12, P7-UI-003), which has its own check for exactly the six pictures and no other folder; privacy and metadata checks still read all of `docs/img`.
