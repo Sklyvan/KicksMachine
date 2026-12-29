@@ -1177,6 +1177,11 @@ TEST_CASE("idle poll T2: no wake is lost in 100,000 rounds",
     REQUIRE(m->client.flag() != nullptr);
   }
   REQUIRE(endlessExecutor.start(endless));
+  // It keeps the passes back to back. Without that each round costs a wait of
+  // 10 ms, and 100,000 of them outlast any time limit.
+  REQUIRE(waitUntil([&] { return endless.done.load() >= 16u; }, kSoon));
+  const auto giveUp = Clock::now() + 300s; // whatever else makes a round slow
+  std::atomic<bool> tooSlow{false};
 
   std::atomic<int> lost{0}, tardy{0}, lostRound{-1}, lostClient{-1}, up{0};
   std::atomic<std::uint64_t> churned{0}, rounds{0};
@@ -1192,6 +1197,10 @@ TEST_CASE("idle poll T2: no wake is lost in 100,000 rounds",
         lostClient = c;
       };
       for (int round = 0; round < each && lost.load() == 0; ++round) {
+        if (Clock::now() > giveUp) {
+          tooSlow = true;
+          return;
+        }
         const bool warm = rng() % 4 == 0;
         const RenderJob job = rng() % 16 == 0 ? fakeJob(++id) : shared;
         auto &taken = warm ? m.client.warmTaken : m.client.taken;
@@ -1229,6 +1238,7 @@ TEST_CASE("idle poll T2: no wake is lost in 100,000 rounds",
   for (auto &t : threads)
     t.join();
   CAPTURE(lostRound.load(), lostClient.load(), churned.load());
+  REQUIRE_FALSE(tooSlow.load());
   CHECK(lost.load() == 0);
   CHECK(tardy.load() == 0);
   CHECK(up.load() == 0);
