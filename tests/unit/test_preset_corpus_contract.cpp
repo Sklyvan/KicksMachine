@@ -300,7 +300,7 @@ struct Fitted {
     std::string_view name;
     int home, attackFrom;
 };
-constexpr std::array<Fitted, 9> kFitted{{
+constexpr std::array<Fitted, 12> kFitted{{
     {"zaag_02", 32, 24},
     {"zaag_03", 29, 24},
     {"uptempo_02", 29, 24},
@@ -310,6 +310,9 @@ constexpr std::array<Fitted, 9> kFitted{{
     {"uptempo_06", 29, 24},
     {"uptempo_07", 28, 24},
     {"uptempo_08", 28, 24},
+    {"uptempo_09", 30, 24},
+    {"uptempo_10", 30, 24},
+    {"uptempo_11", 30, 24},
 }};
 
 /// uptempo_04 on notes 24 to 26: mids of the attack against the median, dB. Accepted as they read (D-661), not lower.
@@ -349,7 +352,7 @@ TEST_CASE("no macro end of a shipped preset has a graph issue, and the fitted pr
                 CHECK(std::abs(change) <= 4.0);
             }
     }
-    CHECK(levels == 9 * 8);
+    CHECK(levels == 12 * 8);
 }
 
 TEST_CASE("a bundled Zaag preset keeps its attack over the play range", "[presets][corpus][attack]") {
@@ -403,7 +406,7 @@ TEST_CASE("a bundled Uptempo preset keeps its attack over its range", "[presets]
             if (note == 24) CHECK_FALSE(keeps); // else take the exception out
         }
     }
-    CHECK(kicks == 7);
+    CHECK(kicks == 10);
 }
 
 TEST_CASE("the attack meter can fail (controls)", "[presets][corpus][attack]") {

@@ -12,6 +12,19 @@ float plainOf(const HostParam& param, float normalised) noexcept KM_REALTIME {
     if (spec.type != ParamType::Int && spec.type != ParamType::Choice) return hostFromNormalised(param, normalised);
     return std::nearbyint(spec.min + normalised * (spec.max - spec.min)) + 0.0f; // a half goes to the even step; no -0
 }
+
+/// All points have the plain value from before the block: the curve says nothing new. Reads on from the first
+/// point, which the curve has, to the first one with another value.
+bool onlyRepeats(const HostCurve& curve, const HostParam& param) noexcept KM_REALTIME {
+    const auto before = static_cast<float>(curve.before);
+    HostCurve walk = curve;
+    while (walk.line) {
+        const auto value = static_cast<float>(walk.toValue);
+        if (value != before && plainOf(param, value) != plainOf(param, before)) return false;
+        walk.advance();
+    }
+    return true;
+}
 } // namespace
 
 void HostPoints::addQueue(std::size_t slot, float before, const PointQueue& queue) noexcept KM_REALTIME {
@@ -22,9 +35,13 @@ void HostPoints::addQueue(std::size_t slot, float before, const PointQueue& queu
     curve.before = std::clamp(static_cast<double>(before), 0.0, 1.0);
     curve.rewind();
     if (!curve.line) return;
-    ++count_;
     // One point at the start, as many hosts send it: the value of the whole block already.
     if (curve.to > 0 || queue.count != 1) ++inside_;
+    // Many hosts send a standing value again in every block. Left out, unless it overrules an earlier queue.
+    const bool first = std::none_of(curves_.begin(), curves_.begin() + static_cast<std::ptrdiff_t>(count_),
+                                    [slot](const Curve& c) noexcept KM_REALTIME { return c.slot == slot; });
+    if (first && onlyRepeats(curve, params_[slot])) return;
+    ++count_;
 }
 
 bool HostPoints::curveOf(std::size_t slot, HostCurve& curve) const noexcept KM_REALTIME {
@@ -39,7 +56,7 @@ bool HostPoints::curveOf(std::size_t slot, HostCurve& curve) const noexcept KM_R
 
 void HostPoints::setLast(const float* last) noexcept KM_REALTIME {
     last_ = last;
-    if (count_ > 0) std::copy_n(last, params_.size(), values_.begin());
+    if (count_ > 0 || inside_ > 0) std::copy_n(last, params_.size(), values_.begin());
 }
 
 void HostCurve::rewind() noexcept KM_REALTIME {

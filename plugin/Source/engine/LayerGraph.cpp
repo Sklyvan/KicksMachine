@@ -83,6 +83,10 @@ float groupBias(const ParamValues& v, std::uint32_t group) noexcept KM_REALTIME 
     return std::clamp(v.get(pid::shaper(group, pid::ShaperSlot::Bias)), -most, most);
 }
 
+/// Reverb Damping (`revX.damping`, D-674): the loop's shelf at it aims the highs at decay time x Damping / this. From
+/// here up, the default included, they decay as slowly as the lows, which is what every kick had before.
+constexpr float kUndampedHz = 8000.0f;
+
 float dbToGain(float db) noexcept { return static_cast<float>(std::pow(10.0, static_cast<double>(db) / 20.0)); }
 
 /// Linear drive of a shaper group for its drive in dB, with the voice clipper's tie rule at the
@@ -1063,6 +1067,7 @@ void LayerGraph::configure(const ParamValues& v, const CurveSet&, const GraphDes
                         auto setup = [&](auto& rv) {
                             rv.setDecay(v.get(fx(f, 3)));
                             rv.setDampingFrequency(v.get(fx(f, 4)));
+                            rv.setHfDamping(v.get(fx(f, 4)) / kUndampedHz); // the block holds it to at most 1
                             rv.setPreDelayMs(v.get(fx(f, 5)));
                             rv.setMix(v.get(fx(f, 8)));
                             rv.reset();
