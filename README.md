@@ -10,6 +10,8 @@ A VST3 instrument that **synthesizes** hard dance kick drums: hardstyle, rawstyl
 
 Status: under active development toward v0.1.0. See `docs/PROGRESS.md`.
 
+**How are these kicks made?** `docs/KICK_KNOWLEDGE.md` explains it for people and for LLMs, with a recipe that works without this plugin and a runnable example.
+
 ## Features (planned for v0.1.0)
 - Layered kick voice: Tok (+ Tick), Punch, Tail, Rumble and a Bus chain, each with configurable block chains.
 - Hard-dance blocks: reprocess passes (EQ, clip, distortion repeated), render and repitch, ADAA shapers with oversampling, static flanger and phaser, allpass disperser, resonator bank, vocoder, FDN reverb with gate, upward multiband dynamics, punch retrigger.

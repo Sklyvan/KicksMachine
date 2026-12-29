@@ -4,6 +4,8 @@ description: Hard-dance kick anatomy and per-style construction (BRIEF section 4
 ---
 # Kick style knowledge
 
+**Read `docs/KICK_KNOWLEDGE.md` first:** how the accepted Zaag and Uptempo kicks are built, what Joan heard, what failed, and how to start a new style. Where it differs from the tables below, it wins: it was judged by ear. Add what you learn there, in the same PR (its section "Keep taking notes").
+
 Source of truth: `docs/BRIEF.md` section 4 (style tables with confidence H/M/L). Measured findings are added below after MILESTONE 2 (`docs/02_analysis_report.md`, `data/targets/<style>.json`).
 
 ## Universal anatomy
