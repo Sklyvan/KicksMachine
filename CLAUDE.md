@@ -11,6 +11,7 @@ VST3 instrument that **synthesizes** hard dance kicks (hardstyle, rawstyle, hard
 6. Performance budgets in BRIEF 9b are requirements. No allocations, locks, I/O or logging on the audio thread.
 7. No AI attribution in commits, PRs, release notes, headers or metadata. No co-author trailers.
 8. Tests are the source of truth. Never weaken, skip or delete a test, golden file or tolerance.
+9. Take notes (Joan, 2026-12-29): whatever you learn about how a kick is made, from Joan's ears, a measurement or a failed try, goes into `docs/KICK_KNOWLEDGE.md` in the same PR, written so that another LLM can build kicks from it.
 
 ## Commands (PowerShell, from the repo root)
 ```powershell
@@ -41,6 +42,7 @@ Push a branch, open a PR, watch with `gh pr checks --watch`. The repo uses SHA-2
 - `tests/` Catch2 (`unit/`, `golden/` protected, `fixtures/` synthetic only). `tests/scripts/` pytest for scripts.
 - `tools/kicklab/` Python: scan, classify, analyze, targets, fit, report. `tools/config/style_keywords.yaml`.
 - `data/targets/` committed per-style stats (anonymised). `data/private/` git-ignored.
+- `docs/KICK_KNOWLEDGE.md` how the accepted kicks are made; read before touching a preset.
 - `docs/` PROGRESS, DECISIONS, BLOCKERS, FOR_JOAN, LICENSES, LISTENING_TODO, reports. `docs/private/` git-ignored.
 - `.claude/` agents, skills, hooks, settings. `.github/workflows/` CI.
 
