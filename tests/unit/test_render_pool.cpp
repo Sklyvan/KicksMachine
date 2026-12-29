@@ -434,8 +434,6 @@ public:
     if (!served.load())
       ++touchedWhileOut;
     ++polled;
-    if (onPoll)
-      onPoll();
     if (!pending_)
       return false;
     if (outstanding_)
@@ -543,7 +541,6 @@ public:
       CachedRender::destroy(entry);
   }
 
-  std::function<void()> onPoll; ///< set before start()
   std::atomic<bool> served{false};
   std::atomic<std::uint64_t> polled{0}, taken{0}, made{0}, failed{0};
   std::atomic<std::uint64_t> strayDone{0}, takenWhileOutstanding{0},
@@ -859,61 +856,41 @@ struct IdleWindow {
 };
 
 struct IdlePool {
-  std::uint64_t calls = 0;  ///< takeJob calls of one client in the window
-  std::uint64_t fewest = 0; ///< the same for the client asked least often
-  std::uint64_t polls = 0;  ///< Stats::polls in the window
-  std::uint64_t otherCalls =
-      0; ///< takeJob calls from another thread than the first one seen
+  std::uint64_t polls = 0; ///< Stats::polls in the window
+  std::uint64_t otherPasses =
+      0; ///< passes begun on another thread than the first one seen
   double processShare = 0.0;
-  IdleWindow leader;
+  IdleWindow leader; ///< one sample per pass of that thread, at its start
 };
 
-/// Where the leader's time is read: when it asks the first client, or at the
-/// start of its pass. The same lock and the same sample in both.
-enum class ReadAt { Client, Pass };
-
-/// `instances` idle clients on a pool of four threads for two seconds.
-IdlePool measureIdle(int instances, ReadAt readAt = ReadAt::Client) {
+/// `instances` idle clients on a pool of four threads for two seconds. An idle
+/// client is not asked, so the leader's time is read in the hook of the pass.
+IdlePool measureIdle(int instances) {
   IdlePool result;
-  // Cheap on purpose: what the callback costs is counted against the pool. Only
-  // the sampled client locks.
+  // Cheap on purpose: what the callback costs is counted against the pool.
   std::mutex mutex;
   std::atomic<std::thread::id> leader{};
   std::atomic<bool> counting{false};
-  std::atomic<std::uint64_t> otherCalls{0};
-  const auto sample = [&] {
+  std::atomic<std::uint64_t> otherPasses{0};
+  auto pool = makePool(nullptr, 16, 30s, {}, [&] {
+    if (!counting.load(std::memory_order_acquire))
+      return;
+    const auto me = std::this_thread::get_id();
+    std::thread::id seen{};
+    if (!leader.compare_exchange_strong(seen, me) && seen != me) {
+      ++otherPasses;
+      return;
+    }
     const std::lock_guard lock(mutex);
     if (counting.load())
       result.leader.sample();
-  };
-  std::function<void()> onPass;
-  if (readAt == ReadAt::Pass)
-    onPass = [&] {
-      if (counting.load(std::memory_order_acquire))
-        sample();
-    };
-  auto pool = makePool(nullptr, 16, 30s, {}, std::move(onPass));
+  });
   std::vector<std::unique_ptr<Member>> members;
   for (int i = 0; i < instances; ++i) {
     members.push_back(std::make_unique<Member>(pool));
-    const bool first = i == 0 && readAt == ReadAt::Client;
-    members.back()->client.onPoll = [&, first] {
-      if (!counting.load(std::memory_order_acquire))
-        return;
-      const auto me = std::this_thread::get_id();
-      std::thread::id seen{};
-      if (!leader.compare_exchange_strong(seen, me) && seen != me) {
-        ++otherCalls;
-      } else if (first) {
-        sample();
-      }
-    };
     REQUIRE(members.back()->start());
   }
   std::this_thread::sleep_for(200ms);
-  std::vector<std::uint64_t> before;
-  for (const auto &m : members)
-    before.push_back(m->client.polled.load());
   const std::uint64_t polls = pool->stats().polls;
   const double cpu = processCpuMs();
   const auto begin = Clock::now();
@@ -924,13 +901,8 @@ IdlePool measureIdle(int instances, ReadAt readAt = ReadAt::Client) {
     const std::lock_guard lock(mutex); // no sample is written after this
     counting = false;
   }
-  result.otherCalls = otherCalls.load();
+  result.otherPasses = otherPasses.load();
   result.polls = pool->stats().polls - polls;
-  result.calls = members.front()->client.polled.load() - before.front();
-  result.fewest = result.calls;
-  for (std::size_t i = 0; i < members.size(); ++i)
-    result.fewest =
-        std::min(result.fewest, members[i]->client.polled.load() - before[i]);
   // Without clients nobody polls.
   for (auto &m : members)
     stopOn(m->executor, m->client);
@@ -971,10 +943,10 @@ struct IdleBeside {
     return (pool.leader.share() - sleeper.share()) * 100.0;
   }
 };
-IdleBeside measureBeside(int instances, ReadAt readAt = ReadAt::Client) {
+IdleBeside measureBeside(int instances) {
   IdleBeside result;
   auto sleeper = std::async(std::launch::async, measureControl);
-  result.pool = measureIdle(instances, readAt);
+  result.pool = measureIdle(instances);
   result.sleeper = sleeper.get();
   return result;
 }
@@ -1379,8 +1351,13 @@ TEST_CASE("one instance has one render at a time, also with threads to spare",
   a.client.ask(fakeJob(41));
   REQUIRE(waitUntil([&] { return control.began(fakeJob(41).key); }));
   a.client.ask(fakeJob(42)); // three threads could take it
-  const auto polled = b.client.polled.load();
-  REQUIRE(waitUntil([&] { return b.client.polled.load() >= polled + 5; }));
+  // An idle client is asked when its flag is up: b's is raised five times, with
+  // no job behind it.
+  for (int k = 0; k < 5; ++k) {
+    const auto polled = b.client.polled.load();
+    b.client.raise();
+    REQUIRE(waitUntil([&] { return b.client.polled.load() > polled; }));
+  }
   CHECK(a.client.taken.load() == 1u);
   CHECK(control.running() == 1);
   CHECK_FALSE(control.began(fakeJob(42).key));
@@ -1790,24 +1767,37 @@ TEST_CASE("a render that fails may be asked for again: no memory at each step "
     SKIP("allocation failures cannot be injected under the sanitizers");
   RenderControl control;
   std::atomic<int> skip{-1};
+  // The failure armed after the render: whether its thread has yet to start its
+  // next pass, and how many of the armed failures happened.
+  std::atomic<bool> pending{false};
+  std::atomic<int> injected{0};
+  static thread_local bool armed = false;
   control.inRender = [](const RenderJob &) { km::test::failAllocation(0); };
   control.atEnd = [&] { // on the pool thread: the allocation after `skip` more
                         // ones fails, once
     const int n = skip.exchange(-1);
     km::test::failAllocation(n >= 0 ? 1u : 0u, n >= 0 ? n : 0);
+    armed = n >= 0;
   };
-  auto pool = makePool(&control, 8);
+  // An armed failure that did not fire ends when its thread next starts a pass,
+  // or renders: row 6 is about the steps from a render to its delivery, not
+  // about memory that is missing later. Not when a client is asked: with work
+  // flags another thread may be the one that asks.
+  const auto disarm = [&] {
+    if (armed) {
+      armed = false;
+      if (km::test::allocationFailed())
+        ++injected;
+      pending = false;
+    }
+    km::test::failAllocation(0);
+  };
+  auto pool = makePool(&control, 8, 30s, {}, disarm);
   Member a(pool), b(pool);
   const Opener opener{control};
-  // An armed failure that did not fire ends when its thread next asks a client
-  // for a job, or renders: row 6 is about the steps from a render to its
-  // delivery, not about memory that is missing later.
-  const auto disarm = [] { km::test::failAllocation(0); };
-  a.client.onPoll = disarm;
-  b.client.onPoll = disarm;
   REQUIRE(a.start());
   REQUIRE(b.start());
-  int roundsWithFailure = 0;
+  int roundsWithFailure = 0, steps = 0;
   for (int n = 0; n < 16; ++n) {
     CAPTURE(n);
     const RenderJob job = fakeJob(700 + static_cast<std::uint64_t>(n));
@@ -1815,6 +1805,8 @@ TEST_CASE("a render that fails may be asked for again: no memory at each step "
     const std::uint64_t doneB = b.client.made.load() + b.client.failed.load();
     const std::uint64_t failedBefore =
         a.client.failed.load() + b.client.failed.load();
+    const int injectedBefore = injected.load();
+    pending = true;
     skip = n;
     control.hold();
     a.client.ask(job);
@@ -1849,8 +1841,19 @@ TEST_CASE("a render that fails may be asked for again: no memory at each step "
     a.client.emptyCache();
     b.client.emptyCache();
     CHECK(waitUntil([&] { return pool->stats().blocks == 0u; }, 5s));
+    // The n-th allocation after the render has failed, or there is no n-th one,
+    // and then none after it either.
+    REQUIRE(waitUntil([&] { return !pending.load(); }));
+    if (injected.load() > injectedBefore) {
+      CHECK(steps == n); // no step left out
+      ++steps;
+    }
   }
   CHECK(roundsWithFailure >= 2); // the block of samples and an entry at least
+  CAPTURE(steps);
+  CHECK(injected.load() == steps);
+  CHECK(steps >= 3); // the block of samples and an entry for each of the two
+  CHECK(steps < 16); // the rounds reach past the last step
 }
 
 // ---- row 7: lifetime
@@ -2389,6 +2392,11 @@ TEST_CASE("which attempts of the idle case compare one instance with twenty",
   CHECK_FALSE(IdleRates{75, 75, std::nan(""), 75}.comparable());
 }
 
+// The CPU time is read at the start of a pass, so a window spans whole wakes,
+// from the start of one pass to the start of a later one: the work of every
+// pass between them is inside. An idle client is not asked any more (Amendment
+// 6): what a pass does with each client is judged by count in T3 and T3b
+// (test_render_pool_idle.cpp).
 TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   (void)km::bench::threadCpuMs(); // calibrates once (Windows) on this thread
   constexpr int kAttempts = 5;
@@ -2431,14 +2439,16 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
     if (!plainBuild())
       break;
   }
-  std::cout << "KM_READING pool_idle_calls_1 " << one.calls << " calls min 40"
-            << "\nKM_READING pool_idle_calls_20 " << many.calls
-            << " calls min 40" << "\nKM_READING pool_idle_leader_1 "
-            << one.leader.share() * 100.0 << " percent none"
-            << "\nKM_READING pool_idle_leader " << twenty.leader.share() * 100.0
-            << " percent " << (reportOnly ? "reported, on the reference machine max " : "max ")
-            << kIdleShare * 100.0 << "\nKM_READING pool_idle_added " << cost.added * 100.0
-            << " percent max " << cost.addedLimit * 100.0
+  // calls_1 and calls_20: passes of the leader, counted at their start.
+  std::cout << "KM_READING pool_idle_calls_1 " << one.leader.calls
+            << " calls min 40" << "\nKM_READING pool_idle_calls_20 "
+            << many.leader.calls << " calls min 40"
+            << "\nKM_READING pool_idle_leader_1 " << one.leader.share() * 100.0
+            << " percent none" << "\nKM_READING pool_idle_leader "
+            << twenty.leader.share() * 100.0 << " percent "
+            << (reportOnly ? "reported, on the reference machine max " : "max ")
+            << kIdleShare * 100.0 << "\nKM_READING pool_idle_added "
+            << cost.added * 100.0 << " percent max " << cost.addedLimit * 100.0
             << "\nKM_READING pool_idle_sleeper " << control.share() * 100.0
             << " percent none" << "\nKM_READING pool_idle_wake_1 "
             << one.leader.wakeUs() << " us none"
@@ -2446,9 +2456,9 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
             << " us none" << "\nKM_READING pool_idle_sleeper_wake "
             << control.wakeUs() << " us none" << "\nKM_READING pool_idle_rate "
             << twenty.leader.rate() * 1000.0 << " per s max "
-            << kMostPollsPerMs * 1000.0 << "\nKM_READING pool_idle_sleeper_rate "
-            << control.rate() * 1000.0 << " per s none"
-            << "\nKM_READING pool_idle_compared " << compared
+            << kMostPollsPerMs * 1000.0
+            << "\nKM_READING pool_idle_sleeper_rate " << control.rate() * 1000.0
+            << " per s none" << "\nKM_READING pool_idle_compared " << compared
             << " attempts min 1" << "\nKM_READING pool_idle_process "
             << twenty.processShare * 100.0 << " percent none"
             << "\nKM_READING pool_idle_attempts " << attempts
@@ -2456,17 +2466,6 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   if (plainBuild()) { // not judged: whether this scatters less is to be seen in CI
     for (int i = 1; i <= 3; ++i) {
       const IdleBeside a = measureBeside(1), b = measureBeside(20);
-      std::cout << "KM_READING pool_idle_beside_1_" << i << " " << a.addedUs()
-                << " us none" << "\nKM_READING pool_idle_beside_20_" << i << " "
-                << b.addedUs() << " us none"
-                << "\nKM_READING pool_idle_beside_percent_" << i << " "
-                << b.addedPercent() << " percent none" << std::endl;
-    }
-    // The reading that Amendment 6 of the contract needs, taken on the pool as
-    // it is: it has to agree with the one above before the pool is changed.
-    for (int i = 1; i <= 3; ++i) {
-      const IdleBeside a = measureBeside(1, ReadAt::Pass),
-                       b = measureBeside(20, ReadAt::Pass);
       std::cout << "KM_READING pool_idle_pass_1_" << i << " " << a.addedUs()
                 << " us none" << "\nKM_READING pool_idle_pass_20_" << i << " "
                 << b.addedUs() << " us none"
@@ -2480,13 +2479,12 @@ TEST_CASE("twenty idle instances cost one poll", "[p4-cch-008][perf]") {
   };
   for (const IdlePool *pool :
        std::initializer_list<const IdlePool *>{&one, &many, &twenty}) {
-    REQUIRE(pool->calls >= 40u);
-    CHECK(alike(pool->polls, pool->calls)); // one pass asks every client once
-    CHECK(alike(pool->fewest, pool->calls));
-    CHECK(pool->otherCalls == 0u); // one thread polls, the other three sleep
+    REQUIRE(pool->leader.calls >= 40u);
+    CHECK(alike(pool->polls, pool->leader.calls));
+    CHECK(pool->otherPasses == 0u); // one thread polls, the other three sleep
     CHECK(pool->leader.rate() <= kMostPollsPerMs);
   }
-  CHECK(alike(one.calls, many.calls));
+  CHECK(alike(one.leader.calls, many.leader.calls));
   CHECK(alike(one.polls, many.polls));
   if (plainBuild()) {
     CHECK(compared >= 1);
